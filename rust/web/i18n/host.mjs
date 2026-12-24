@@ -47,7 +47,7 @@ const WARNINGS = [
   'host/stream/src/stream/hdr.rs', 'host/stream/src/stream/hdr_picture.rs', 'host/stream/src/stream/keyboard_layout.rs',
   'host/stream/src/stream/video.rs', 'host/stream/src/stream/video/run/encode.rs', 'host/stream/src/stream/video/setup.rs',
   'host/webrtc/src/input.rs', 'host/webrtc/src/input/sink.rs', 'host/webrtc/src/server.rs',
-  'windows/io/src/input/administrator.rs', 'windows/io/src/input/gamepads/attach.rs', 'windows/io/src/input/virtual_route.rs', 'windows/io/src/nucleus/pads.rs',
+  'windows/io/src/input/administrator.rs', 'windows/io/src/input/gamepads/attach.rs', 'windows/io/src/input/mouse_removal.rs', 'windows/io/src/input/virtual_route.rs', 'windows/io/src/nucleus/pads.rs',
 ];
 /** Details of drivers and protocols stay in English: whoever acts on them searches for these words. */
 const DRIVER_TALK = /\b(NaN|FEC|PyroWave|WGC|RTSP|Dolby|HLG|negotiated|FFmpeg's|Rebuilding capture|Capturing with|Windows Graphics Capture sent)\b/;

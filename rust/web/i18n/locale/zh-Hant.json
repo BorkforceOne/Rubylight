@@ -2615,6 +2615,7 @@
 "Mouse": "滑鼠",
 "Mouse driver mode": "滑鼠驅動模式",
 "Mouse input": "滑鼠輸入",
+"VirtualBox Guest Additions on this PC crash Windows when a virtual mouse is removed. On Automatic, Rubylight therefore plugs in no virtual mouse, touchpad or Steam controller. Uninstall Oracle VirtualBox Guest Additions in Windows and restart the PC.": "這台電腦上的 VirtualBox Guest Additions 會在虛擬滑鼠被移除時導致 Windows 當機。因此在「自動」模式下，Rubylight 不會接上虛擬滑鼠、觸控板或 Steam 控制器。請在 Windows 中解除安裝「Oracle VirtualBox Guest Additions」，然後重新啟動電腦。",
 "Mouse input uses Windows injection instead of the virtual mouse, which needs administrator rights. Start Rubylight as administrator to use it, or set Mouse driver mode to Windows injection.": "虛擬滑鼠需要系統管理員權限，因此滑鼠使用 Windows 注入，而不是虛擬滑鼠。若要使用虛擬滑鼠，請以系統管理員身分啟動 Rubylight，或將「滑鼠驅動模式」設為「Windows 注入」。",
 "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse driver mode to Windows injection.": "滑鼠使用 Windows 注入，而不是虛擬滑鼠：{why}。請用安裝程式安裝 USB 音訊與觸覺回饋驅動程式，或將「滑鼠驅動模式」設為「Windows 注入」。",
 "Mouse is locked for relative motion. Press Esc or Ctrl+Alt+Shift+Z to release it.": "滑鼠已鎖定以進行相對移動。按 Esc 或 Ctrl+Alt+Shift+Z 可將其釋放。",

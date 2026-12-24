@@ -7,7 +7,7 @@ Rubylight can deliver mouse, keyboard, and touchpad input in two ways. **Windows
 ## Setup
 
 1. Install Rubylight with its standard **Virtual controller and input driver** (selected by default; `usbip-win2` is no longer required for the virtual keyboard, mouse, or Precision Touchpad, and remains an optional fallback).
-2. Leave **Mouse driver mode** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the VHF driver (or `usbip-win2`) is present, injection otherwise. **Virtual mouse (USB)** asks for it and says in the stream when it cannot be used; **Windows injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
+2. Leave **Mouse driver mode** (`mouse_mode`) on **Automatic**: the virtual mouse is used when the VHF driver (or `usbip-win2`) is present, injection otherwise and on a real PC with VirtualBox Guest Additions, which [crash Windows when a mouse is removed](troubleshooting.md#the-pc-crashes-or-restarts-when-a-stream-ends). **Virtual mouse (USB)** asks for it and says in the stream when it cannot be used; **Windows injection** never plugs it in. A game or device can choose its own method under **Games** or **Devices**.
 3. **Native touchpad gestures** (`native_touchpad`, on by default) offers devices the touchpad packets. Turn on **Touchpad gestures on the PC** in Nightjar; the touchpad's fingers then reach Windows' precision touchpad.
 
 ## What the devices are

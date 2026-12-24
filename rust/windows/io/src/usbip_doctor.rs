@@ -235,7 +235,7 @@ fn query_service(name: &str) -> ServiceProbe {
     }
 }
 
-fn read_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
+pub(crate) fn read_multi_sz(subkey: &str, value_name: &str) -> Option<Vec<String>> {
     let key_w = wide_nul(subkey);
     let val_w = wide_nul(value_name);
     // SAFETY: read-only registry open and `REG_MULTI_SZ` query; handle closed by `RegKey::drop`.

@@ -36,6 +36,7 @@ mod gamepads;
 mod keyboard_mouse;
 mod keyboard_scale;
 mod lock_curtain;
+mod mouse_removal;
 mod private_pad;
 mod steam_deck_pad;
 mod switch2_pad;
@@ -127,6 +128,7 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
         && config.boolean("native_touchpad", true)
         && (vhf_input::touchpad_available() || usbip_pad::usbip_available_cached())
         && crate::process::is_console_session_for_virtual_hid_quiet()
+        && !mouse_removal::breaks_this_pc()
     {
         // A tablet's physical touchpad, as Moonlight V+'s and Foundation Sunshine's packets
         // carry it: one contact (LI_FF_TOUCHPAD_EVENTS) or a whole frame
@@ -346,7 +348,10 @@ impl Injector {
         warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     ) -> Result<Self> {
         let profile = gamepad_profile(profile);
-        let policy = butterpollo_input_policy::input_policy::Policy::resolve(config)?;
+        let policy = mouse_removal::for_this_pc_reported(
+            butterpollo_input_policy::input_policy::Policy::resolve(config)?,
+            &warnings,
+        );
         // Keyboard, relative mouse and controllers must work before the
         // stream's display exists: a controller's arrival is sent only once.
         let mut injector = Self {

@@ -2613,6 +2613,7 @@
 "Mouse": "マウス",
 "Mouse driver mode": "マウスドライバーのモード",
 "Mouse input": "マウス入力",
+"VirtualBox Guest Additions on this PC crash Windows when a virtual mouse is removed. On Automatic, Rubylight therefore plugs in no virtual mouse, touchpad or Steam controller. Uninstall Oracle VirtualBox Guest Additions in Windows and restart the PC.": "この PC の VirtualBox Guest Additions は、仮想マウスが取り外されると Windows をクラッシュさせます。そのため「自動」では、Rubylight は仮想マウス、タッチパッド、Steam コントローラーを接続しません。Windows で「Oracle VirtualBox Guest Additions」をアンインストールし、PC を再起動してください。",
 "Mouse input uses Windows injection instead of the virtual mouse, which needs administrator rights. Start Rubylight as administrator to use it, or set Mouse driver mode to Windows injection.": "仮想マウスには管理者権限が必要なため、マウスは仮想マウスではなく Windows の入力挿入を使っています。仮想マウスを使うには Rubylight を管理者として起動するか、「マウスドライバーのモード」を「Windows の入力挿入」にしてください。",
 "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse driver mode to Windows injection.": "マウスは仮想マウスではなく Windows の入力挿入を使っています: {why}。セットアップで USB オーディオとハプティクスのドライバーをインストールするか、「マウスドライバーのモード」を「Windows の入力挿入」にしてください。",
 "Mouse is locked for relative motion. Press Esc or Ctrl+Alt+Shift+Z to release it.": "相対移動のためにマウスを固定しています。解除するには Esc または Ctrl+Alt+Shift+Z を押してください。",

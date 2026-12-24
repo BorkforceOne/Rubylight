@@ -1109,3 +1109,41 @@ fn multi_button_guide_chord_fires_on_hold_and_suppresses_staggered_release() {
         Some(chord)
     );
 }
+
+#[test]
+fn a_pc_that_breaks_on_mouse_removal_gets_no_mouse_on_automatic() {
+    let resolve = |text: &str| Policy::resolve(&Config::parse(text).unwrap()).unwrap();
+    let mut auto = resolve("");
+    assert!(auto.leave_out_mice());
+    assert_eq!(auto.mouse_mode, MouseMode::Injection);
+    assert!(!auto.native_touchpad);
+    assert_eq!(auto.steam_deck, DeckPad::VirtualPad);
+    // A physical Steam Controller and on-screen Steam controls, with Steam running.
+    let every = ((1 << 7) - 1) | (1 << (VHF_STEAM_CONTROLLER - 1));
+    auto.steam_app = true;
+    let steam = rubylight_protocol::steam_controller::LI_CCAP_STEAM_SETTINGS;
+    let pad = |policy: &Policy, configured| {
+        policy.controller_profile(configured, CTYPE_STEAM, steam, every, true)
+    };
+    assert_eq!(pad(&resolve(""), 0), Some(VHF_STEAM_CONTROLLER));
+    assert_eq!(pad(&auto, 0), Some(VHF_XBOX_SERIES));
+
+    // What was chosen by name stays, but the touchpad has no such choice.
+    let mut named = resolve("mouse_mode = virtual_mouse\nsteam_deck_controller = steam_deck\n");
+    assert!(named.leave_out_mice());
+    assert_eq!(named.mouse_mode, MouseMode::VirtualMouse);
+    assert_eq!(named.steam_deck, DeckPad::SteamDeck);
+    assert!(!named.native_touchpad);
+    assert_eq!(
+        pad(&named, VHF_STEAM_CONTROLLER),
+        Some(VHF_STEAM_CONTROLLER)
+    );
+
+    // The mouse chosen by name can still take the PC down, so that is told as well.
+    assert!(resolve("mouse_mode = virtual_mouse\nnative_touchpad = false\n").leave_out_mice());
+
+    // Nothing to tell when neither would have been plugged in, or a second time.
+    assert!(!resolve("mouse_mode = injection\nnative_touchpad = false\n").leave_out_mice());
+    assert!(!resolve("mouse = false\n").leave_out_mice());
+    assert!(!auto.leave_out_mice());
+}

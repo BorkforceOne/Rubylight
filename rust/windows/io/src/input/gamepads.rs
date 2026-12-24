@@ -293,7 +293,7 @@ impl Gamepads {
     ) -> Result<()> {
         self.reconciled = None;
         let was_steam = self.policy.steam_app;
-        self.policy = policy;
+        self.policy = super::mouse_removal::for_this_pc(policy);
         if !was_steam && self.policy.steam_app {
             self.steam_at_arrival.clear();
         }
@@ -334,6 +334,7 @@ impl Gamepads {
         warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     ) -> Result<Self> {
         let (backend, available) = gamepad_backend::Backend::open(profile)?;
+        let policy = super::mouse_removal::for_this_pc(policy);
         Ok(Self {
             backend,
             active: BTreeMap::new(),

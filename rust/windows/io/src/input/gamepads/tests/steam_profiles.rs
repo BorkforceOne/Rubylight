@@ -1013,3 +1013,30 @@ fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
         Some(PADDLES[0] | PADDLES[2])
     );
 }
+
+/// #362: both Steam pads have a mouse in them.
+#[test]
+fn steam_controls_get_no_steam_pad_where_a_removed_mouse_breaks_the_pc() {
+    use crate::input::mouse_removal::tests::{BREAKS, codes};
+    use butterpollo_input_policy::input_policy::{CTYPE_STEAM, DeckPad, Policy};
+    let policy = || Policy::resolve(&Default::default()).unwrap();
+    assert_eq!(broken_pads().policy.steam_deck, DeckPad::Auto);
+
+    BREAKS.set(true);
+    // As opened, and once a device's settings arrive.
+    let mut pads = broken_pads();
+    assert_eq!(pads.policy.steam_deck, DeckPad::VirtualPad);
+    pads.policy = policy();
+    pads.set_policy(policy()).unwrap();
+    assert!(pads.policy.mice_left_out);
+
+    // A Steam Deck hears why it is none, and so does a Steam Controller.
+    pads.arrivals.insert(0, (CTYPE_STEAM, 0));
+    assert!(!pads.ensure_deck(0).unwrap());
+    assert_eq!(codes(&pads.warnings), ["mouse_removal_crashes"]);
+    let mut pads = steam_controls_pads(true, || true);
+    let settings = rubylight_protocol::steam_controller::LI_CCAP_STEAM_SETTINGS;
+    let xbox = butterpollo_input_policy::input_policy::VHF_XBOX_SERIES;
+    pads.note_steam_controls(0, CTYPE_STEAM, settings, xbox);
+    assert_eq!(codes(&pads.warnings), ["mouse_removal_crashes"]);
+}

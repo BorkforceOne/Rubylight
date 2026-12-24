@@ -303,7 +303,11 @@ Windows can leave a new virtual display switched off, typically because it recal
 
 ## The PC crashes or restarts when a stream ends
 
-If the whole PC shows a blue screen, freezes or restarts each time a stream ends, a driver of another program may not cope with the virtual keyboard and mouse being removed. In the console, open **Settings → Sound & controls** and change three settings:
+If the whole PC shows a blue screen, freezes or restarts each time a stream ends, a driver of another program may not cope with the virtual keyboard and mouse being removed.
+
+One known cause is **VirtualBox Guest Additions** on a real PC: their mouse driver, `VBoxMouse.sys`, crashes Windows when a mouse is removed. They are only meant for the inside of a virtual machine, where nothing changes. On a real PC, uninstall **Oracle VirtualBox Guest Additions** under Windows' installed apps and restart it. VirtualBox itself can stay. Until then, **Mouse driver mode** on **Automatic** uses Windows injection on such a PC, native touchpad gestures are off, and the stream card says so. Controllers on Automatic do not become a Steam Deck or a Steam Controller there, because both have a mouse in them. Don't delete `VBoxMouse.sys` by hand, or your real mouse may stop working.
+
+If Guest Additions are not installed, open **Settings → Sound & controls** and change three settings:
 
 1. **Keyboard → Keyboard driver mode**: **Windows injection**
 2. **Mouse, pen and touch → Mouse driver mode**: **Windows injection**

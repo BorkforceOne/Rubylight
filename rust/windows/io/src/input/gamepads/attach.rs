@@ -472,7 +472,14 @@ impl Gamepads {
         }
         let mode = self.policy.steam_deck;
         if mode == DeckPad::VirtualPad {
-            self.deck_failed.insert(id);
+            let arrival = self.arrivals.get(&id).copied();
+            let identity = self.identities.get(&id).copied();
+            if self.deck_failed.insert(id)
+                && self.policy.mice_left_out
+                && wants_steam_deck(self.profile, DeckPad::Auto, arrival, identity)
+            {
+                mouse_removal::warn(&self.warnings);
+            }
             return Ok(false);
         }
         if !wants_steam_deck(
@@ -676,6 +683,11 @@ impl Gamepads {
                 profile = profile_name(profile),
                 "Steam Controller fell back to another virtual pad"
             );
+            if self.policy.mice_left_out {
+                self.forget_steam_fallback(id);
+                mouse_removal::warn(&self.warnings);
+                return;
+            }
             self.steam_fallbacks.insert(id);
             self.warnings.set("input_steam_controls", warning);
             return;

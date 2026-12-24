@@ -161,3 +161,24 @@ fn the_hosts_end_waits_only_between_them_and_leaves_the_answer_to_the_next_start
         ]
     );
 }
+
+#[test]
+fn only_the_guest_additions_on_a_real_pc_keep_the_virtual_mouse_away() {
+    let filters = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let additions = filters(&["VBoxMouse", "mouclass"]);
+    assert!(breaks_mouse_removal(&additions, Some("MS-7C56")));
+    assert!(breaks_mouse_removal(&additions, None));
+    assert!(breaks_mouse_removal(
+        &filters(&["mouclass", "vboxmouse "]),
+        None
+    ));
+    // Inside the virtual machine they are made for.
+    assert!(!breaks_mouse_removal(&additions, Some("VirtualBox")));
+    // VirtualBox itself, the program that runs virtual machines, is no reason.
+    assert!(!breaks_mouse_removal(
+        &filters(&["VBoxUSBMon", "mouclass"]),
+        None
+    ));
+    assert!(!breaks_mouse_removal(&filters(&["mouclass"]), None));
+    assert!(!breaks_mouse_removal(&[], None));
+}

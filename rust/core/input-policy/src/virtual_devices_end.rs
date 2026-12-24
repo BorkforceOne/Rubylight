@@ -89,5 +89,16 @@ pub fn next(now: Instant, connected: &Connected) -> Next {
     }
 }
 
+/// Whether a driver among the filters Windows puts on every mouse (the `UpperFilters` of its mouse
+/// class) takes the PC down once a mouse is removed. On a real PC, `VBoxMouse.sys` of VirtualBox
+/// Guest Additions did so at the end of every stream (#362). They belong inside a VirtualBox
+/// machine, which `product`, the name the firmware gives this PC, tells: nothing changes there.
+pub fn breaks_mouse_removal(mouse_filters: &[String], product: Option<&str>) -> bool {
+    mouse_filters
+        .iter()
+        .any(|name| name.trim().eq_ignore_ascii_case("VBoxMouse"))
+        && product.is_none_or(|name| !name.trim().eq_ignore_ascii_case("VirtualBox"))
+}
+
 #[cfg(test)]
 mod tests;

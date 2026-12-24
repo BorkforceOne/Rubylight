@@ -313,6 +313,8 @@ pub struct Policy {
     /// whose games read a virtual Steam Controller through Steam Input. The host sets it from
     /// the launch; [`Policy::resolve`] leaves it off.
     pub steam_app: bool,
+    /// Automatic picks no pad that brings a mouse of its own ([`Policy::leave_out_mice`]).
+    pub mice_left_out: bool,
 }
 impl Policy {
     pub fn resolve(config: &Config) -> Result<Self> {
@@ -395,7 +397,25 @@ impl Policy {
             guide_button_hotkey: crate::guide_hotkey::GuideHotkey::resolve(config),
             stand_in_past_xinput: !config.boolean(GAMEPAD_CHOSEN_KEY, false),
             steam_app: false,
+            mice_left_out: false,
         })
+    }
+    /// For a PC that goes down once a mouse is removed
+    /// ([`crate::virtual_devices_end::breaks_mouse_removal`]): leaves out what Automatic would
+    /// plug in with a mouse in it, which are the virtual mouse, the precision touchpad and the two
+    /// Steam pads. What was chosen by name stays. Returns whether the stream asked for a virtual
+    /// mouse or touchpad, so there is something to tell.
+    pub fn leave_out_mice(&mut self) -> bool {
+        self.mice_left_out = true;
+        if self.steam_deck == DeckPad::Auto {
+            self.steam_deck = DeckPad::VirtualPad;
+        }
+        let asked = self.mouse && (self.mouse_mode.wants_virtual() || self.native_touchpad);
+        if self.mouse_mode == MouseMode::Auto {
+            self.mouse_mode = MouseMode::Injection;
+        }
+        self.native_touchpad = false;
+        asked
     }
     /// Presses what each mapped back grip is set to press, in place of the
     /// grip. An unmapped grip stays as it came: the driver ignores it.
@@ -508,6 +528,7 @@ impl Policy {
                 VHF_SWITCH
             }
         } else if wants_steam_controller
+            && !self.mice_left_out
             && steam_running
             && available & (1 << (VHF_STEAM_CONTROLLER - 1)) != 0
         {
