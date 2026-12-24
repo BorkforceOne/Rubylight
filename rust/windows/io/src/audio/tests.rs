@@ -40,9 +40,10 @@ fn capture_samples_with_output_rate(
     output_rate: u32,
     matrix: Vec<Vec<f32>>,
 ) -> CaptureSamples {
+    let input_channels = matrix[0].len();
     let channels = matrix.len();
     CaptureSamples {
-        channels: 2,
+        channels: input_channels,
         bits: 32,
         float: true,
         resampler: butterpollo_media_policy::audio::Resampler::with_output_rate(
@@ -54,7 +55,7 @@ fn capture_samples_with_output_rate(
         output_rate,
         identity: butterpollo_media_policy::audio::mix_is_identity(&matrix),
         matrix: matrix.into_iter().flatten().collect(),
-        input: vec![0.; 2],
+        input: vec![0.; input_channels],
         output: vec![0.; channels],
         trimmed: 0,
     }
@@ -72,13 +73,11 @@ fn capture_samples(rate: u32) -> CaptureSamples {
 }
 
 fn captured(samples: &mut CaptureSamples, values: &[f32], flags: u32) {
-    assert_eq!(
-        (samples.channels, samples.bits, samples.float),
-        (2, 32, true)
-    );
-    assert!(values.len().is_multiple_of(2));
-    // SAFETY: values contains complete float stereo frames and outlives the call.
-    unsafe { samples.push_packet(values.as_ptr().cast(), values.len() / 2, flags) };
+    assert_eq!((samples.bits, samples.float), (32, true));
+    assert!(values.len().is_multiple_of(samples.channels));
+    let frames = values.len() / samples.channels;
+    // SAFETY: values contains complete float frames and outlives the call.
+    unsafe { samples.push_packet(values.as_ptr().cast(), frames, flags) };
 }
 
 /// What the capture path queued before the identity shortcut: the conversion
@@ -146,6 +145,54 @@ fn a_10_ms_endpoint_period_gives_two_5_ms_packets_per_wake_and_carries_nothing_o
         assert_eq!(samples.queued(48_000), 0, "wake {wake} carried audio over");
     }
     assert_eq!(samples.take_trimmed(48_000), 0);
+}
+
+#[test]
+fn stream_capture_follows_the_device_clock_across_bursts_and_skew() {
+    // With 480-frame bursts, the 20th 50-frame read leaves 440 frames.
+    // That is the rest of the burst, even on a perfectly steady clock.
+    for (rate, period) in [
+        (48_000, 128),
+        (48_000, 240),
+        (44_100, 441),
+        (48_000, 448),
+        (48_000, 480),
+        (96_000, 480),
+    ] {
+        for (channels, packet) in [(8, 50), (2, 240)] {
+            let matrix =
+                butterpollo_media_policy::audio::mix_matrix(channels, 0, channels).unwrap();
+            // Device skew of -100, 0 and +100 ppm.
+            for scale in [9_999, 10_000, 10_001] {
+                let mut samples = capture_samples_with_output_rate(rate, rate, matrix.clone());
+                let supplied = |tick: usize| tick * period * scale / 10_000;
+                let input: Vec<_> = (0..supplied(100) * channels)
+                    .map(|i| (i % 1021) as f32 / 512. - 1.)
+                    .collect();
+                let mut out = Vec::new();
+                let mut sent = 0;
+                for tick in 1usize..=100 {
+                    let chunk = &input[supplied(tick - 1) * channels..supplied(tick) * channels];
+                    captured(&mut samples, chunk, 0);
+                    if tick.is_multiple_of(7) {
+                        // A late wake drains two periods together next time.
+                        continue;
+                    }
+                    while samples.read_into(packet, &mut out) {
+                        assert!(
+                            out == input[sent * channels..(sent + packet) * channels],
+                            "{rate} Hz, {period} frames, {packet} per read, {scale}/10000 at {sent}"
+                        );
+                        sent += packet;
+                    }
+                    assert_eq!(samples.resampler.queued(), supplied(tick) % packet);
+                    assert_eq!(sent + samples.resampler.queued(), supplied(tick));
+                }
+                assert_eq!(samples.trimmed, 0);
+                assert_eq!(samples.resampler.drift_ppm(), 0.);
+            }
+        }
+    }
 }
 
 #[test]

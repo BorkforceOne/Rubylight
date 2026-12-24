@@ -50,10 +50,11 @@ impl TimedProcessLoopback {
     /// Capture timestamps track exact 48 kHz input-frame offsets across
     /// matching rates and PI clock-drift trimming. Never adopt samples that
     /// were queued before timing began.
-    pub fn new(capture: Loopback) -> Result<Self> {
+    pub fn new(mut capture: Loopback) -> Result<Self> {
         ensure!(capture.process_identity().is_some());
         ensure!(capture.rate == 48_000 && capture.samples.output_rate == capture.rate);
         ensure!(capture.samples.resampler.queued() == 0);
+        capture.samples.resampler.preallocate_drift_table();
         Ok(Self {
             capture,
             times: CaptureTimes::default(),
@@ -103,9 +104,13 @@ impl super::CaptureSamples {
         // A Work pull drains up to six 5 ms blocks. Preserve the tail of a
         // short stall for the next pull. Beyond the playback deadline keep
         // a single batch, still subject to each block's original timestamp.
-        // PI clock-drift correction stays enabled; `BoundedRead` reports the
-        // exact trimmed and consumed input frames plus starting fractional
-        // phase so `CaptureTimes` stays aligned without clearing timestamps.
-        self.read_bounded(frames, out, 50, 30, true)
+        // Only Work pulls on an independent clock. Adjust the next block
+        // after recording this block's exact input consumption and phase.
+        const TARGET_MS: u32 = 30;
+        let result = self.read_bounded(frames, out, 50, TARGET_MS);
+        if result.read.is_some() {
+            self.resampler.step_drift(TARGET_MS);
+        }
+        result
     }
 }

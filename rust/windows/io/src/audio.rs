@@ -179,12 +179,11 @@ impl Loopback {
                 mask,
                 output_channels,
             )?;
-            let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+            let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
                 f.nSamplesPerSec,
                 output_rate,
                 output_channels,
             )?;
-            resampler.preallocate_drift_table();
             // Start the keep-alive render stream before initializing loopback capture
             // so `IAudioClient3::InitializeSharedAudioStream(..., min_period, ...)`
             // settles the shared-mode engine period before the capture buffer is sized
@@ -323,12 +322,11 @@ impl Loopback {
         // before binding `client`, so any error drops `IAudioClient` before
         // `OwnedHandle` closes the event registered via `SetEventHandle`.
         let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
-        let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+        let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
             48_000,
             output_rate,
             output_channels,
         )?;
-        resampler.preallocate_drift_table();
         // SAFETY: COM is initialized by the caller; the format lives through
         // Initialize, and the owned event outlives the client capture.
         unsafe {
@@ -606,7 +604,9 @@ impl CaptureSamples {
         let rate = u64::from(self.output_rate.max(1));
         let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
         let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
-        self.read_bounded(frames, out, limit_ms, target_ms, true)
+        // Streams follow the capture clock and drain every available packet.
+        // Mid-drain queue depth reflects the size of the WASAPI burst.
+        self.read_bounded(frames, out, limit_ms, target_ms)
             .read
             .is_some()
     }
@@ -617,20 +617,15 @@ impl CaptureSamples {
         out: &mut Vec<f32>,
         limit_ms: u32,
         target_ms: u32,
-        adjust_drift: bool,
     ) -> BoundedRead {
         let trimmed_frames = self.resampler.bound(limit_ms, target_ms);
         if trimmed_frames > 0 {
             self.trimmed += trimmed_frames as u64;
             tracing::debug!("audio capture backlog dropped");
         }
-        let read = self.resampler.read_into_tracked(frames, out);
-        if read.is_some() && adjust_drift {
-            self.resampler.step_drift(target_ms);
-        }
         BoundedRead {
             trimmed_frames,
-            read,
+            read: self.resampler.read_into_tracked(frames, out),
         }
     }
 }
