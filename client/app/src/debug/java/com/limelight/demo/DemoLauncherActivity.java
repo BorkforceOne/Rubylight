@@ -77,6 +77,16 @@ public final class DemoLauncherActivity extends Activity {
             finish();
             return;
         }
+        String preview = getIntent().getStringExtra("preview");
+        if (preview != null) {
+            // "--es preview hide" / "--es preview show": the "Controls Preview" icon. Some home screens show one icon for
+            // an app and open this one instead of Nightjar.
+            getPackageManager().setComponentEnabledSetting(new ComponentName(this, "com.limelight.demo.ControlsPreview"),
+                    "hide".equals(preview) ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                            : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP);
+            finish();
+            return;
+        }
         // The demo screens that are not NightjarActivities have no setting to read; they follow the wrapper.
         DemoFocusLatency.wanted = getIntent().getBooleanExtra("focusLatency", false);
         DemoContext.forceTelevision = getIntent().getBooleanExtra("tv", false) || AppTheme.UI_MODE_TV.equals(ui);
@@ -166,6 +176,7 @@ public final class DemoLauncherActivity extends Activity {
                 .putExtra("touch", getIntent().getStringExtra("touch"))
                 .putExtra("pckeyboard", getIntent().getBooleanExtra("pckeyboard", false))
                 .putExtra("modern", getIntent().getBooleanExtra("modern", false))
+                .putExtra("second", getIntent().getBooleanExtra("second", false))
                 .putExtra("edit", getIntent().getBooleanExtra("edit", false))
                 .putExtra("align", getIntent().getStringExtra("align"))
                 .putExtra("orientation", getIntent().getStringExtra("orientation"))

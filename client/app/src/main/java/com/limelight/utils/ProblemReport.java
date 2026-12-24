@@ -187,14 +187,19 @@ public final class ProblemReport {
     }
 
     public static void show(Activity activity) {
-        UiHelper.showDialog(activity, new NavigationDialogBuilder(activity)
+        UiHelper.showDialog(activity, dialog(activity, activity));
+    }
+
+    /** The question before a report is shared, made for the screen {@code on} belongs to; the activity shares it. */
+    public static android.app.Dialog dialog(Activity activity, Context on) {
+        return new NavigationDialogBuilder(on)
                 .setTitle(R.string.report_problem)
                 .setMessage(R.string.report_problem_details)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.report_problem_share, (dialog, which) -> share(activity))
                 // A TV's share sheet may offer no app that takes a file: the report goes to a PC directly.
                 .setNeutralButton(R.string.files_share_label, (dialog, which) -> sendToPc(activity))
-                .create());
+                .create();
     }
 
     static void share(Activity activity) {

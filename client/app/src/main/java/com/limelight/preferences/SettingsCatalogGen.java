@@ -162,6 +162,7 @@ public class SettingsCatalogGen {
     static final String DURING_CALLS_PREF_STRING = "list_during_calls";
     static final String DUAL_SCREEN_PREF_STRING = "checkbox_dual_screen";
     static final String SECOND_SCREEN_RESOLUTION_PREF_STRING = "list_resolution_screen2";
+    static final String SECOND_SCREEN_PANEL_PREF_STRING = "checkbox_second_screen_panel";
     public static final String SECOND_SCREEN_NATIVE = "native";
     static final String REDUCE_REFRESH_RATE_PREF_STRING = "checkbox_reduce_refresh_rate";
     static final String FULL_RANGE_PREF_STRING = "checkbox_full_range";
@@ -457,6 +458,7 @@ public class SettingsCatalogGen {
             {"checkbox_internet_play", "away from home", "remote access", "vpn", "port forwarding", "outside network"},
             {"checkbox_wake_on_lan", "wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"},
             {"checkbox_dual_screen", "second monitor", "multi monitor", "two displays", "extended desktop"},
+            {"checkbox_second_screen_panel", "bottom screen", "lower screen", "companion screen", "second display"},
             {"checkbox_enable_pip", "small window", "pip", "multitasking"},
             {"checkbox_input_only_any_host", "controller only", "no video", "remote control"},
             {"theme", "dark mode", "light mode", "oled black", "colors"},

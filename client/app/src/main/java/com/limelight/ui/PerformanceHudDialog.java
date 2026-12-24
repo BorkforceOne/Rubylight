@@ -4,7 +4,6 @@
  */
 package com.limelight.ui;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.res.Resources;
 import android.view.View;
@@ -33,9 +32,10 @@ public final class PerformanceHudDialog {
     private PerformanceHudDialog() {
     }
 
-    public static AlertDialog create(Activity activity, PerformanceHudConfig initial, Listener listener) {
+    /** @param on what it opens over: a screen, or the Control Center on a second one */
+    public static AlertDialog create(Context on, PerformanceHudConfig initial, Listener listener) {
         final PerformanceHudConfig[] state = { initial != null ? initial : PerformanceHudConfig.defaults() };
-        Context context = StreamGlass.themed(activity);
+        Context context = StreamGlass.themed(on);
         Resources res = context.getResources();
         int edge = res.getDimensionPixelSize(R.dimen.space_l);
         int gap = res.getDimensionPixelSize(R.dimen.space_s);
@@ -146,7 +146,7 @@ public final class PerformanceHudDialog {
         });
         root.addView(resetPosButton);
 
-        return new NavigationDialogBuilder(activity)
+        return new NavigationDialogBuilder(on)
                 .setTitle(R.string.hud_customize_title)
                 .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null)

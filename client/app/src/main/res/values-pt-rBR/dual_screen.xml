@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">Resolução de vídeo enviada para a segunda tela.</string>
     <string name="resolution_screen2_native">Tamanho próprio da segunda tela</string>
     <string name="dual_screen_unavailable">Não foi possível abrir a segunda tela.</string>
+    <string name="title_second_screen_panel">Central de Controle na segunda tela</string>
+    <string name="summary_second_screen_panel">Mantém a Central de Controle e os dados da transmissão abertos na segunda tela deste aparelho enquanto você joga. O modo de tela dupla ocupa essa tela quando está ativado.</string>
+    <string name="second_screen_black">Tela preta</string>
+    <string name="tag_unused_no_second_screen">Sem segunda tela integrada</string>
 </resources>

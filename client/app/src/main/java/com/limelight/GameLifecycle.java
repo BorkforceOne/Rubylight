@@ -748,6 +748,7 @@ final class GameLifecycle {
     void onDestroy() {
         com.limelight.binding.video.DecoderBenchmark.setStreamActive(game, false);
         DualScreen.end(game);
+        game.secondScreen.destroy();
         game.safeArea.detach();
         if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
         if (game.streamHealthThread != null) game.streamHealthThread.shutdownNow();

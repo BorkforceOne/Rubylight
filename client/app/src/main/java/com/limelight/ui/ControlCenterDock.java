@@ -40,7 +40,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 
-public final class ControlCenterDock extends Dialog implements ControlCenterFrame.Listener {
+public final class ControlCenterDock extends Dialog implements ControlCenterFrame.Listener, ControlCenterHost {
     private static final int START = 1, SELECT = 2, LB = 4, RB = 8, CHORD = START | SELECT | LB | RB;
 
     /** A sheet in a window lower than this, for type at its usual size, has its ways out in the page. */
@@ -252,7 +252,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** The modules that have something, in order, and the chosen one. */
-    void setRail(List<String> shown, String selected) {
+    @Override
+    public void setRail(List<String> shown, String selected) {
         modules = new ArrayList<>(shown);
         rail.setModules(shown, selected);
         shownModule = selected;
@@ -263,7 +264,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
      * The two sides of a split screen, over the modules: the one this Control Center acts on is marked, and choosing the
      * other shows that one. Null names for a stream with the screen to itself.
      */
-    void setSides(String[] names, int shown, Runnable showOther) {
+    @Override
+    public void setSides(String[] names, int shown, Runnable showOther) {
         sides.set(names, shown, showOther);
         placeSides();
     }
@@ -283,7 +285,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         return placement;
     }
 
-    ControlCenterPage page() {
+    @Override
+    public ControlCenterPage page() {
         return page;
     }
 
@@ -292,8 +295,19 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** The Control Center itself, inside its window. */
-    View panel() {
+    @Override
+    public View panel() {
         return panel;
+    }
+
+    @Override
+    public Context viewContext() {
+        return context;
+    }
+
+    @Override
+    public boolean takesKeys() {
+        return true;
     }
 
     /** The surface the modules stand on. */
@@ -321,23 +335,27 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** A module was chosen; LB/RB, the triggers, an arrow or a swipe asked for the next one (true) or the one before. */
-    void setNavigation(Consumer<String> onSelect, Consumer<Boolean> onStep) {
+    @Override
+    public void setNavigation(Consumer<String> onSelect, Consumer<Boolean> onStep) {
         this.onSelect = onSelect;
         this.onStep = onStep;
     }
 
     /** The tiles' buttons: true when the key ran something. */
+    @Override
     public void setKeyHandler(IntPredicate handler) {
         keyHandler = handler;
     }
 
     /** Runs when the Control Center closes, however it closes. */
+    @Override
     public void setOnClosed(Runnable onClosed) {
         this.onClosed = onClosed;
     }
 
     /** Runs as the Control Center starts to close, its views still in their window: the focus is still where it was. */
-    void setOnClosing(Runnable onClosing) {
+    @Override
+    public void setOnClosing(Runnable onClosing) {
         this.onClosing = onClosing;
     }
 
@@ -352,6 +370,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** While set, Back, Escape and B run {@code handler} instead of closing: a page a level down has no modules over it. */
+    @Override
     public void setBackHandler(Runnable handler) {
         backHandler = handler;
         header.setOnPage(handler != null);
@@ -361,27 +380,32 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         showTriggers();
     }
 
+    @Override
     public void setHeading(CharSequence title) {
         header.heading.setText(title);
         ViewCompat.setAccessibilityPaneTitle(panel, title);
     }
 
-    CharSequence heading() {
+    @Override
+    public CharSequence heading() {
         return header.heading.getText();
     }
 
     /** The line of facts under the title; null or empty for none. */
+    @Override
     public void setSubtitle(CharSequence text) {
         header.subtitle.setText(text);
         header.subtitle.setVisibility(text != null && text.length() > 0 ? View.VISIBLE : View.GONE);
     }
 
+    @Override
     public TextView subtitle() {
         return header.subtitle;
     }
 
     /** Shows the controller's buttons beside what they run; they work either way. */
-    void setCapsShown(boolean shown) {
+    @Override
+    public void setCapsShown(boolean shown) {
         capsShown = shown;
         page.setCapsShown(shown);
         sides.setCapsShown(shown);
@@ -389,7 +413,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** The ways out keep their names even where the window is low and Return to stream is its icon beside them. */
-    MaterialButton setPrimary(CharSequence label) {
+    @Override
+    public MaterialButton setPrimary(CharSequence label) {
         boolean had = primary != null && primary.hasFocus();
         footer.removeAllViews();
         exits.removeAllViews();
@@ -438,7 +463,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** A way out under Return to stream; a {@code destructive} one ends something and is in the danger ink. */
-    MaterialButton addExit(int icon, CharSequence label, boolean destructive, String hotkey) {
+    @Override
+    public MaterialButton addExit(int icon, CharSequence label, boolean destructive, String hotkey) {
         MaterialButton button = ActionSheetRows.addFooterAction(context, exits, icon, label, destructive, hotkey, spacing,
                 capsShown, television);
         int touch = context.getResources().getDimensionPixelSize(R.dimen.nj_size_touch_min);
@@ -460,7 +486,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** Where the focus goes when the Control Center opens, such as the card it was on when it closed; null for the first. */
-    void setStartFocus(View view) {
+    @Override
+    public void setStartFocus(View view) {
         startFocus = view;
     }
 
@@ -484,17 +511,20 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     }
 
     /** Moves D-pad and keyboard focus to the page's first card or row, as when a page opens. */
+    @Override
     public void focusFirstAction() {
         View first = first();
         if (!panel.isInTouchMode() && first != null) first.requestFocus();
     }
 
-    boolean railFocused() {
+    @Override
+    public boolean railFocused() {
         return rail.isFocused(getCurrentFocus());
     }
 
     /** Puts the focus on the chosen module. */
-    void focusRail() {
+    @Override
+    public void focusRail() {
         rail.focusSelected(panel);
     }
 

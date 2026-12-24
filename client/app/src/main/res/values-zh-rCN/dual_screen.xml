@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">发送到副屏的视频分辨率。</string>
     <string name="resolution_screen2_native">第二屏幕的原生尺寸</string>
     <string name="dual_screen_unavailable">无法打开第二个屏幕。</string>
+    <string name="title_second_screen_panel">在第二屏幕显示控制中心</string>
+    <string name="summary_second_screen_panel">游戏时在此设备的第二屏幕上保持显示控制中心和串流数据。开启双屏模式时，该屏幕由双屏模式使用。</string>
+    <string name="second_screen_black">黑屏</string>
+    <string name="tag_unused_no_second_screen">没有第二块内置屏幕</string>
 </resources>

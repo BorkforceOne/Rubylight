@@ -263,6 +263,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean keepPlayingDuringCalls;
     public boolean dualScreen;
     public String secondScreenResolution = SECOND_SCREEN_NATIVE;
+    /** Control Center on the second screen ({@code GameSecondScreen}). */
+    public boolean secondScreenPanel;
     public boolean audioPassthrough;
     /** One Dolby codec bit, or zero for Automatic. */
     public int audioPassthroughCodec;

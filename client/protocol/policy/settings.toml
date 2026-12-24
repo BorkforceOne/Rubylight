@@ -1540,6 +1540,12 @@ type = "String"
 value = "list_resolution_screen2"
 
 [[android_const]]
+name = "SECOND_SCREEN_PANEL_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_second_screen_panel"
+
+[[android_const]]
 name = "SECOND_SCREEN_NATIVE"
 vis = "public"
 type = "String"
@@ -4094,6 +4100,17 @@ desktop_key = "second_screen_width"
 shown_while = { parent = "checkbox_dual_screen", on = true }
 shown_only = "while Dual screen mode is on"
 advice = "The resolution of the second screen's stream in Dual screen mode, apart from the first screen's: the second screen's own full size, or a standard size. Applies to the next stream."
+
+[[android_setting]]
+key = "checkbox_second_screen_panel"
+search = ["bottom screen", "lower screen", "companion screen", "second display"]
+category = "category_streaming"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+shown_only = "on a device with a second built-in screen"
+advice = "Enable on a handheld with two built-in screens to keep the Control Center open on the second one while you play: the stream's numbers, your shortcuts and every tile, with controllers and keys still going to the game. It dims while nobody touches it. Dual screen mode uses that screen for its second stream instead. Applies to the next stream."
 
 [[android_setting]]
 key = "checkbox_enable_pip"

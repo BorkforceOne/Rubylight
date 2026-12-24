@@ -490,6 +490,7 @@ final class SettingRules {
     static final String OVERLAY_OPACITY = PreferenceConfiguration.OVERLAY_OPACITY_PREF_STRING;
     static final String VIBRATE_STRENGTH = "seekbar_vibrate_fallback_strength";
     static final String SCREEN2_RESOLUTION = "list_resolution_screen2";
+    static final String SCREEN2_PANEL = "checkbox_second_screen_panel";
 
     /**
      * The rows shown only while some stream on this device can use them, decided by what no stream can change: this
@@ -506,7 +507,7 @@ final class SettingRules {
             MOMENTUM_GLIDE, TRACKPAD_AREA, FINGER_TAPS, FINGER_TAP_ON_CANCEL, PINCH_TO_ZOOM, TRACKPAD_SENSITIVITY_X, TRACKPAD_SENSITIVITY_Y, TRACKPAD_SWAP_AXIS, NATIVE_TOUCHPAD,
             STYLUS_BUTTON_PRIMARY, STYLUS_BUTTON_SECONDARY, STYLUS_BUTTON_TERTIARY, STYLUS_BUTTON_TAIL,
             BACK_AS_META, PreferenceConfiguration.SOUND_AS_MEDIA_PREF_STRING, OVERLAY_POSITION, OVERLAY_SIZE, OVERLAY_OPACITY,
-            SCREEN2_RESOLUTION,
+            SCREEN2_RESOLUTION, SCREEN2_PANEL,
             IGDB_SECRET);
 
     /**
@@ -578,6 +579,8 @@ final class SettingRules {
                 return overlayOn(prefs) || prefs.getBoolean("checkbox_dual_screen", false);
             case SCREEN2_RESOLUTION:
                 return prefs.getBoolean("checkbox_dual_screen", false);
+            case SCREEN2_PANEL:
+                return devices.secondScreen();
             case IGDB_SECRET:
                 return igdbClientIdSet(context);
             default:
@@ -637,6 +640,8 @@ final class SettingRules {
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.title_performance_overlay));
             case SCREEN2_RESOLUTION:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.title_checkbox_dual_screen));
+            case SCREEN2_PANEL:
+                return context.getString(R.string.tag_unused_no_second_screen);
             case IGDB_SECRET:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.game_info_igdb_id_title));
             default:

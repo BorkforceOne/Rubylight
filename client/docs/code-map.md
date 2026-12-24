@@ -76,6 +76,7 @@ A stream and the shared JSON models run on the Rust engine, `nightjar-core`, thr
 | --- | --- | --- |
 | Stream | `Game.java` and the `Game*.java` files beside it | The connection is `nvstream/NvConnection.java`. |
 | Control Center | `ui/StreamMenu.java` (what it offers), `ui/ControlCenterDock.java` (window, keys), `ui/ControlCenterPage.java` | Tests `ControlCenter*Test`, `StreamMenu*Test`, `StreamDoctorControllerTest`. |
+| Control Center on a handheld's second screen | `GameSecondScreen.java` (when it shows, its dialogs and keyboard), `ui/SecondScreenPanel.java` (window, own tabs, burn-in), `ui/SecondScreenGraphs.java` and `ui/SecondScreenHistory.java` (statistics tab), `BuiltInScreens.java` (which display) | Tests `GameSecondScreenTest`, `BuiltInScreensTest`, `SecondScreenPanelTest`, `DualScreenTest`. |
 | Video | `binding/video/MediaCodecDecoderRenderer.java` | PyroWave: `binding/video/PyroWaveDecoderRenderer.java`; own GPU drivers: `binding/video/GpuDriverStore.java`. |
 | Input, audio | `binding/input/ControllerHandler.java`, `binding/audio/AndroidAudioRenderer.java` | USB and Bluetooth controllers `binding/input/driver/`, on-screen controller `binding/input/pad/`, the touch zone that turns the gyro on `binding/input/TouchGyroSensor.java`, USB forwarding `binding/usb/`. |
 | Controller Studio | `ui/ControllerStudioCardView.java`, `preferences/ControllerTestActivity.java` | Tests `ControllerLiveTest`. |

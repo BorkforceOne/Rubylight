@@ -42,6 +42,9 @@ interface SettingDevices {
      */
     boolean touchscreen();
 
+    /** A second built-in screen, which the Control Center can stay open on (GameSecondScreen). */
+    default boolean secondScreen() { return false; }
+
     /** This device as Android reports it now. */
     static SettingDevices of(Context context) {
         Context app = context.getApplicationContext();
@@ -83,6 +86,10 @@ interface SettingDevices {
             @Override public boolean television() {
                 PackageManager pm = app.getPackageManager();
                 return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) || pm.hasSystemFeature("amazon.hardware.fire_tv");
+            }
+
+            @Override public boolean secondScreen() {
+                return com.limelight.BuiltInScreens.deviceHasSecond(app);
             }
         };
     }

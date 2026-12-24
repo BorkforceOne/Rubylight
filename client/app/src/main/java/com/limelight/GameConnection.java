@@ -469,6 +469,7 @@ final class GameConnection {
         clearVideoActive();
         if (game.connecting || game.connected) {
             game.connecting = game.connected = false;
+            game.runOnUiThread(game.secondScreen::update);
             if (game.modernController != null) game.modernController.refreshGyro();
             game.videoOutput.updatePipAutoEnter();
             game.videoOutput.updateCompositorHeartbeat();
@@ -699,6 +700,7 @@ final class GameConnection {
             LimeLog.info("Stream connected");
             game.connecting = false;
             DualScreen.start(game);
+            game.secondScreen.update();
             if (!game.streamRecovery.isRecoveryAttempt()) {
                 if (!game.prefConfig.disableWarnings) {
                     com.limelight.update.UpdateFlow.notifyForStream(game, game.conn.getHostDetails(),

@@ -350,6 +350,67 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
         return demoCoverArt;
     }
 
+    // "--ez second true" keeps the Control Center on a handheld's second built-in screen, as the setting does for a stream.
+    private com.limelight.ui.SecondScreenPanel secondScreen;
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!getIntent().getBooleanExtra("second", false) || secondScreen != null) return;
+        android.view.Display display = com.limelight.BuiltInScreens.forPanel(this, getWindowManager().getDefaultDisplay().getDisplayId());
+        com.limelight.LimeLog.info("Demo second screen: " + (display == null ? "none" : "display " + display.getDisplayId())
+                + " of " + com.limelight.BuiltInScreens.describe(this));
+        if (display == null) return;
+        com.limelight.ui.SecondScreenPanel panel = new com.limelight.ui.SecondScreenPanel(this, display, getString(StreamMenu.title(NvApp.Role.STREAM)));
+        StreamMenu.onSecondScreen(this, this::menuOptions, item -> {
+            if (item == StreamMenu.Item.TOUCH_MODE) secondScreenChoice(panel);
+            else onMenuItem(item);
+        }, null, new StreamMenu.Shortcuts() {
+            @Override public java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> saved() {
+                return com.limelight.binding.input.KeyboardShortcuts.load(DemoGameActivity.this);
+            }
+
+            @Override public void save(java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> shortcuts) { }
+
+            @Override public void send(int[] keys) { onMenuItem(StreamMenu.Item.SHORTCUTS); }
+        }, new StreamMenu.Session(), panel, shortcut -> showMenu());
+        panel.setKeyboard(context -> new PcKeyboardOverlay(context, "auto", com.limelight.binding.input.keyboard.PcKeyGroups.ALL, 100, 100,
+                (key, down, modifiers) -> com.limelight.LimeLog.info("Demo key " + Integer.toHexString(key) + (down ? " down" : " up")),
+                chosen -> { }, panel::closeKeyboard));
+        panel.offerKeyboard(true);
+        try {
+            panel.show();
+        } catch (WindowManager.InvalidDisplayException e) {
+            com.limelight.LimeLog.warning("Demo second screen: " + e);
+            return;
+        }
+        secondScreen = panel;
+        panel.setOnDismissListener(gone -> secondScreen = null);
+        secondScreenStats(panel, 0);
+        panel.showDevice(android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()), "80%");
+    }
+
+    /** A choice stands on the panel that asked for it, as in a stream. */
+    private void secondScreenChoice(com.limelight.ui.SecondScreenPanel panel) {
+        android.app.Dialog dialog = new com.limelight.ui.NavigationDialogBuilder(panel.viewContext()).setTitle(R.string.stream_touch_mode)
+                .setSingleChoiceItems(R.array.stream_touch_modes, 0, (chosen, which) -> {
+                    com.limelight.LimeLog.info("Demo second screen: choice " + which);
+                    chosen.dismiss();
+                }).setNegativeButton(android.R.string.cancel, null).create();
+        dialog.setOnDismissListener(gone -> panel.setCovered(false));
+        panel.showOver(dialog);
+    }
+
+    /** Scripted numbers, one set a second, with a short dip twice a minute: something for the graphs to show. */
+    private void secondScreenStats(com.limelight.ui.SecondScreenPanel panel, int second) {
+        if (secondScreen != panel) return;
+        boolean dip = second % 30 > 26;
+        float wave = (float) Math.sin(second / 4.0);
+        panel.showStats(new com.limelight.binding.video.PerformanceHudConfig.Snapshot("", dip ? 88 : 119.5f + wave / 2,
+                dip ? PerformanceOverlay.Health.POOR : PerformanceOverlay.Health.GOOD, 120, 120, 42.3f + 6 * wave, 44,
+                dip ? 2.4f : 0, dip ? 21 : 8 + Math.round(wave), 1, 3.1f + wave / 3, 1, 2.1f + wave / 5, 5, false, null, null, 0));
+        panel.getWindow().getDecorView().postDelayed(() -> secondScreenStats(panel, second + 1), 1_000);
+    }
+
     private void showMenu() {
         if (menu != null) return;
         findViewById(R.id.streamMenuHint).setVisibility(View.GONE);
@@ -492,6 +553,7 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
 
     @Override protected void onPause() {
         super.onPause();
+        if (secondScreen != null) secondScreen.dismiss();
         gameControls.releaseInput();
         controls.releaseInput();
     }

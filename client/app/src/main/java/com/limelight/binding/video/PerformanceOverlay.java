@@ -352,7 +352,7 @@ public final class PerformanceOverlay {
     // The overlay is always over video, so it takes the night (media) tones of the shared status tokens,
     // read from palette.xml (night_status_ok, night_status_warn, media_error, night_on_surface_variant and
     // night_tertiary), so they follow the 7.0 tokens instead of copies of them.
-    static int healthColor(Context context, Health health) {
+    public static int healthColor(Context context, Health health) {
         switch (health) {
             case GOOD: return ContextCompat.getColor(context, R.color.night_status_ok);
             case FAIR: return ContextCompat.getColor(context, R.color.night_status_warn);

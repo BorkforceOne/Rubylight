@@ -60,6 +60,21 @@ final class GameMenuActions {
         return streamMenuTerminal;
     }
 
+    /** For a plain question or choice: it opens on the screen whose Control Center asked for it. */
+    NavigationDialogBuilder dialogBuilder() {
+        return new NavigationDialogBuilder(dialogContext());
+    }
+
+    /** Asks whether to share a problem report, on the screen whose Control Center asked for it. */
+    void showProblemReport() {
+        if (dialogContext() == game) com.limelight.utils.ProblemReport.show(game);
+        else showStreamDialog(com.limelight.utils.ProblemReport.dialog(game, dialogContext()));
+    }
+
+    Context dialogContext() {
+        return game.secondScreen.dialogContext();
+    }
+
     void showStreamDialog(android.app.Dialog dialog) {
         showStreamDialog(dialog, false, null);
     }
@@ -79,6 +94,13 @@ final class GameMenuActions {
             streamMenuTerminal = terminal;
             return;
         }
+        if (!terminal && onDismiss == null && game.secondScreen.owns(dialog)) {
+            // The game goes on under it: nothing of the stream's input, focus or picture changes.
+            game.streamMenuAction = null;
+            game.secondScreen.showDialog(dialog);
+            return;
+        }
+        game.secondScreen.closeDialog();
         // On a split screen side it stands over the whole screen. One that says how the stream ended stays in its half.
         if (!terminal && splitSide() != null && !splitSide().splitStage.ready()) {
             // Callers reach for its buttons right after this.
@@ -219,11 +241,13 @@ final class GameMenuActions {
      */
     void showBitrate(int kbps, boolean usable) {
         if (streamMenuSheet != null) streamMenuSheet.showBitrate(kbps, usable);
+        if (game.secondScreen.menu() != null) game.secondScreen.menu().showBitrate(kbps, usable);
     }
 
     /** The player's bitrate was applied: an open menu offers to keep it. */
     void showStartBitrate() {
         if (streamMenuSheet != null) streamMenuSheet.showStartBitrate();
+        if (game.secondScreen.menu() != null) game.secondScreen.menu().showStartBitrate();
     }
 
     /** Toggles host microphone mute when triggered from the radial quick wheel. */
@@ -321,6 +345,7 @@ final class GameMenuActions {
 
         @Override public void save(java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> shortcuts) {
             com.limelight.binding.input.KeyboardShortcuts.save(game, shortcuts);
+            if (game.secondScreen.menu() != null) game.secondScreen.menu().redraw();
         }
 
         @Override public void send(int[] keys) {
@@ -348,6 +373,7 @@ final class GameMenuActions {
             });
             return;
         }
+        game.secondScreen.askedElsewhere();
         game.restoreInputAfterMenu = game.grabbedInput;
         // The menu takes the system keyboard away for as long as it is open; its Keyboard tile then closes it.
         systemKeyboardAtMenu = game.keyboardInput.isSystemKeyboardVisible();
@@ -377,12 +403,89 @@ final class GameMenuActions {
 
     // The stream's size or rate changed: a menu left open names the new ones in its header. UI thread.
     void refreshStreamMenu() {
-        if (streamMenuSheet == null) return;
+        refresh(streamMenuSheet);
+        refresh(game.secondScreen.menu());
+    }
+
+    private void refresh(com.limelight.ui.StreamMenu menu) {
+        if (menu == null) return;
         if (game.streamDvr != null && game.streamDvr.isNotifyingTextOnly()) {
-            streamMenuSheet.refreshDvr(game.streamDvr);
+            menu.refreshDvr(game.streamDvr);
             return;
         }
-        streamMenuSheet.refresh();
+        menu.refresh();
+    }
+
+    /** The Control Center for the second screen: the same offers, each run at once while the panel stays. */
+    com.limelight.ui.StreamMenu secondScreenMenu(com.limelight.ui.SecondScreenPanel panel, com.limelight.ui.StreamMenu.Session session) {
+        com.limelight.ui.StreamMenu.Shortcuts shortcuts = new com.limelight.ui.StreamMenu.Shortcuts() {
+            @Override public java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> saved() {
+                return menuShortcuts.saved();
+            }
+
+            @Override public void save(java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> list) {
+                menuShortcuts.save(list);
+            }
+
+            @Override public void send(int[] keys) {
+                runFromSecondScreen(() -> game.keyboardInput.sendMenuShortcut(keys));
+            }
+        };
+        com.limelight.ui.StreamMenu menu = com.limelight.ui.StreamMenu.onSecondScreen(game, this::secondScreenOptions,
+                this::onSecondScreenItem, hostActions.secondScreenNativeMenuController(), shortcuts, session, panel,
+                shortcut -> runFromSecondScreen(() -> {
+                    showStreamMenu(false);
+                    if (streamMenuSheet != null) streamMenuSheet.editShortcut(shortcut);
+                }));
+        hostActions.refreshHostAudio();
+        hostActions.refreshPrivacyCurtain();
+        hostActions.refreshSessionDisplays();
+        hostActions.quickSuspend.refresh();
+        hostActions.frameGeneration.refresh();
+        readOtherPcs();
+        return menu;
+    }
+
+    private com.limelight.ui.StreamMenu.Options secondScreenOptions() {
+        com.limelight.ui.StreamMenu.Options options = streamMenuOptions();
+        options.overlayCustomize = () -> runFromSecondScreen(game.overlays::showCustomizeHudDialog);
+        if (options.padPresetSwitch != null) {
+            options.padPresetSwitch = () -> runFromSecondScreen(game.touchInput::showTouchPresetSwitcherDialog);
+        }
+        return options;
+    }
+
+    private void onSecondScreenItem(com.limelight.ui.StreamMenu.Item item) {
+        if (switchInPlace(item)) {
+            refresh(streamMenuSheet);
+            return;
+        }
+        // One tap on a screen the hands rest on must not end the stream.
+        com.limelight.ui.StreamMenu.Item asked = item == com.limelight.ui.StreamMenu.Item.DISCONNECT
+                ? com.limelight.ui.StreamMenu.Item.CONFIRM_DISCONNECT : item;
+        systemKeyboardAtMenu = game.keyboardInput.isSystemKeyboardVisible();
+        Runnable action = menuAction(asked);
+        com.limelight.ui.StreamMenu menu = game.secondScreen.menu();
+        if (action != null) runFromSecondScreen(action);
+        if (menu == null || game.secondScreen.menu() != menu) return;
+        // "Return to stream" on a page a level down leads back to the modules; the overlay's page shows its new choice.
+        if (action == null) {
+            if (menu.page() != com.limelight.ui.StreamMenu.Page.MAIN) menu.back();
+        } else if (menu.page() == com.limelight.ui.StreamMenu.Page.OVERLAY) menu.redraw();
+        else menu.refresh();
+    }
+
+    /** Runs what was chosen on the second screen: at once, or as from the menu once an open dialog of the stream's has closed. */
+    private void runFromSecondScreen(Runnable action) {
+        if (!game.foreground || !game.connected || game.isFinishing()) return;
+        game.secondScreen.asked();
+        if (game.streamMenu == null) {
+            action.run();
+            return;
+        }
+        if (streamMenuTerminal) return;
+        game.streamMenuAction = action;
+        game.streamMenu.dismiss();
     }
 
     void onQuickSuspendControl(int requestId, int state, int reason, int suspendedCount, long suspendedSinceUnixMs) {
@@ -683,7 +786,7 @@ final class GameMenuActions {
             case PROBLEM_REPORT:
                 action = () -> {
                     com.limelight.utils.ProblemReport.setStreamDiagnostics(game.overlays.buildStreamDiagnosticsText());
-                    com.limelight.utils.ProblemReport.show(game);
+                    showProblemReport();
                 };
                 break;
             default: break;
@@ -701,6 +804,7 @@ final class GameMenuActions {
     void runWheelTile(String id) {
         com.limelight.ui.StreamMenu.Item item = com.limelight.ui.StreamMenu.offeredTile(game, streamMenuOptions(), id);
         if (item == null) return;
+        game.secondScreen.askedElsewhere();
         com.limelight.ui.StreamMenu.Page page = com.limelight.ui.StreamMenu.pageOf(item);
         if (page != null) {
             showStreamMenu(true);
@@ -815,7 +919,7 @@ final class GameMenuActions {
             game.messages.alert(R.string.host_update_none, Toast.LENGTH_LONG);
             return;
         }
-        AlertDialog dialog = new NavigationDialogBuilder(game).startOnCancel()
+        AlertDialog dialog = dialogBuilder().startOnCancel()
                 .setTitle(game.getString(R.string.host_update_title, details.displayName(), version))
                 .setMessage(game.getString(R.string.host_update_stream_confirm, version))
                 .setNegativeButton(android.R.string.cancel, null)
@@ -885,13 +989,13 @@ final class GameMenuActions {
             confirmHostExit(R.string.stream_leave_and_quit, R.string.stream_leave_and_quit_confirm, this::leaveStream);
             return;
         }
-        showStreamDialog(new NavigationDialogBuilder(game).startOnCancel().setTitle(R.string.stream_disconnect)
+        showStreamDialog(dialogBuilder().startOnCancel().setTitle(R.string.stream_disconnect)
                 .setMessage(R.string.stream_disconnect_confirm).setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.stream_disconnect, (prompt, which) -> game.streamMenuAction = this::disconnectFromMenu).create());
     }
 
     private void confirmHostExit(int title, int message, Runnable exit) {
-        showStreamDialog(hostExitDialog(game, title, message, () -> game.streamMenuAction = exit));
+        showStreamDialog(hostExitDialog(dialogContext(), title, message, () -> game.streamMenuAction = exit));
     }
 
     /**
@@ -1147,10 +1251,10 @@ final class GameMenuActions {
 
     private void showServerCommands(ComputerDetails details) {
         String[] names = details.serverCommands.subList(0, Math.min(256, details.serverCommands.size())).toArray(new String[0]);
-        showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.stream_server_commands)
+        showStreamDialog(dialogBuilder().setTitle(R.string.stream_server_commands)
                 .setItems(names, (dialog, index) -> {
                     dialog.dismiss();
-                    showStreamDialog(new NavigationDialogBuilder(game).startOnCancel().setTitle(names[index])
+                    showStreamDialog(dialogBuilder().startOnCancel().setTitle(names[index])
                             .setMessage(R.string.stream_command_confirm)
                             .setNegativeButton(android.R.string.cancel, null)
                             .setPositiveButton(R.string.stream_command_run, (confirmation, which) -> {

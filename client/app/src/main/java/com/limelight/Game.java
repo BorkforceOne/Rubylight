@@ -108,6 +108,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
                 }
             });
     final GameMenuActions menuActions = new GameMenuActions(this);
+    final GameSecondScreen secondScreen = new GameSecondScreen(this);
 
     String stylusButtonMapping(com.limelight.binding.input.StylusButtonMapper.Button button) {
         if (prefConfig == null || button == null) {
@@ -629,6 +630,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         super.onResume();
         com.limelight.ui.UiSoundscape.suspendForStream(this);
         if (!playedOnWhilePaused) lifecycle.onResume();
+        secondScreen.update();
         playedOnWhilePaused = false;
     }
 
@@ -636,6 +638,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     protected void onPause() {
         playedOnWhilePaused = playsWhilePaused() && !isFinishing();
         if (!playedOnWhilePaused) lifecycle.onPause();
+        secondScreen.update();
         super.onPause();
     }
 
@@ -1055,6 +1058,11 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override
     public void onPerfSnapshot(final com.limelight.binding.video.PerformanceHudConfig.Snapshot snapshot) {
         overlays.onPerfSnapshot(snapshot);
+    }
+
+    @Override
+    public boolean wantsSnapshots() {
+        return secondScreen.wantsStats();
     }
 
     @Override

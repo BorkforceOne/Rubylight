@@ -22,7 +22,6 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
-import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.ClipboardImages;
 import com.limelight.utils.ServerHelper;
 
@@ -107,7 +106,7 @@ final class GameHostActions {
 
         @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
             if (!game.connected) return;
-            menu.showStreamDialog(new NavigationDialogBuilder(game)
+            menu.showStreamDialog(menu.dialogBuilder()
                     .setTitle(title)
                     .setSingleChoiceItems(names, current, (dialog, which) -> {
                         dialog.dismiss();
@@ -398,7 +397,7 @@ final class GameHostActions {
                 currentIndex = i;
             }
         }
-        menu.showStreamDialog(new NavigationDialogBuilder(game)
+        menu.showStreamDialog(menu.dialogBuilder()
                 .setTitle(R.string.stream_switch_display)
                 .setSingleChoiceItems(labels, currentIndex, (dialog, which) -> {
                     dialog.dismiss();
@@ -759,19 +758,26 @@ final class GameHostActions {
         if (game.conn == null || !game.conn.hasNativeSessionActions() || game.app.getRole() != NvApp.Role.STREAM) {
             return null;
         }
-        if (nativeMenuController == null) {
-            java.util.concurrent.ScheduledExecutorService thread = nativeMenuThread();
-            Handler main = new Handler(Looper.getMainLooper());
-            nativeMenuController = new com.limelight.console.NativeMenuController(game.conn::nativeApiClient,
-                    (task, delayMs) -> {
-                        try {
-                            thread.schedule(task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-                        } catch (java.util.concurrent.RejectedExecutionException ignored) {
-                            // The stream is over.
-                        }
-                    }, main::post);
-        }
+        if (nativeMenuController == null) nativeMenuController = newNativeMenuController();
         return nativeMenuController;
+    }
+
+    /** One for the second screen's Control Center: each shows its page, and stops reading, on its own. */
+    com.limelight.console.NativeMenuController secondScreenNativeMenuController() {
+        return nativeMenuController() == null ? null : newNativeMenuController();
+    }
+
+    private com.limelight.console.NativeMenuController newNativeMenuController() {
+        java.util.concurrent.ScheduledExecutorService thread = nativeMenuThread();
+        Handler main = new Handler(Looper.getMainLooper());
+        return new com.limelight.console.NativeMenuController(game.conn::nativeApiClient,
+                (task, delayMs) -> {
+                    try {
+                        thread.schedule(task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                        // The stream is over.
+                    }
+                }, main::post);
     }
 
     java.util.concurrent.ScheduledExecutorService nativeMenuThread() {
@@ -832,7 +838,7 @@ final class GameHostActions {
                 ? details.uuid : game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
         String consoleCertSha256 = com.limelight.nativeapi.NativeCapabilities.consoleCertSha256(
                 com.limelight.nativeapi.KnownCapabilities.of(hostUuid));
-        AlertDialog dialog = new NavigationDialogBuilder(game).setTitle(R.string.host_administration_menu)
+        AlertDialog dialog = menu.dialogBuilder().setTitle(R.string.host_administration_menu)
                 .setMessage(game.getString(R.string.host_administration_help, url) + "\n\n" +
                         game.getString(R.string.stream_web_ui_leaves))
                 .setNegativeButton(android.R.string.cancel, null)
@@ -860,7 +866,7 @@ final class GameHostActions {
     void showFiles() {
         String uuid = game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
         if (uuid == null) return;
-        menu.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.files_menu)
+        menu.showStreamDialog(menu.dialogBuilder().setTitle(R.string.files_menu)
                 .setMessage(R.string.files_stream_leaves)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.files_open, (prompt, which) -> game.streamMenuAction = () ->
@@ -870,7 +876,7 @@ final class GameHostActions {
 
     /** The controller editor is Settings' Controller section: it opens over the launcher and leaves the stream. */
     void showControllerSettings() {
-        menu.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.controller_settings_menu)
+        menu.showStreamDialog(menu.dialogBuilder().setTitle(R.string.controller_settings_menu)
                 .setMessage(R.string.controller_settings_stream_leaves)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.files_open, (prompt, which) -> game.streamMenuAction = () ->
@@ -941,7 +947,7 @@ final class GameHostActions {
                 String message = result == null || measured < 5 ? game.getString(R.string.latency_test_failed) :
                         game.getString(R.string.latency_test_result, result[1], result[0], result[2], measured);
                 LimeLog.info("Latency test: " + message);
-                menu.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.latency_test)
+                menu.showStreamDialog(menu.dialogBuilder().setTitle(R.string.latency_test)
                         .setMessage(message).setPositiveButton(android.R.string.ok, null).create());
             });
         }, "Latency test").start();
@@ -976,7 +982,7 @@ final class GameHostActions {
         com.limelight.binding.usb.UsbForwarding forwarding = usbForwarding();
         java.util.List<android.hardware.usb.UsbDevice> allDevices = forwarding.allCandidates();
         java.util.List<android.hardware.usb.UsbDevice> devices = forwarding.candidates();
-        com.google.android.material.dialog.MaterialAlertDialogBuilder builder = new NavigationDialogBuilder(game)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder builder = menu.dialogBuilder()
                 .setTitle(R.string.usb_forwarding_pick_title);
         if (allDevices.isEmpty()) {
             builder.setMessage(R.string.usb_forwarding_none).setPositiveButton(android.R.string.ok, null);
@@ -1005,7 +1011,7 @@ final class GameHostActions {
             labels[i] = com.limelight.binding.usb.UsbForwarding.name(devices.get(i));
             ticked[i] = forwarding.isAuto(devices.get(i));
         }
-        menu.showStreamDialog(new NavigationDialogBuilder(game)
+        menu.showStreamDialog(menu.dialogBuilder()
                 .setTitle(R.string.usb_forwarding_auto_title)
                 .setMultiChoiceItems(labels, ticked, (dialog, which, on) -> ticked[which] = on)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> forwarding.setAuto(devices, ticked))
@@ -1028,7 +1034,7 @@ final class GameHostActions {
             labels[i] = com.limelight.binding.usb.UsbForwarding.name(models.get(i));
             ticked[i] = forwarding.isIgnored(models.get(i));
         }
-        menu.showStreamDialog(new NavigationDialogBuilder(game)
+        menu.showStreamDialog(menu.dialogBuilder()
                 .setTitle(R.string.usb_forwarding_hidden_title)
                 .setMultiChoiceItems(labels, ticked, (dialog, which, on) -> ticked[which] = on)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> forwarding.setIgnored(models, ticked))
@@ -1239,7 +1245,7 @@ final class GameHostActions {
         }
         status.append("\n\n").append(game.getString(!game.prefConfig.vrr ? R.string.stream_android_pacing :
                 game.useArr ? R.string.stream_android_arr : R.string.stream_android_max_refresh));
-        menu.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.stream_host_status)
+        menu.showStreamDialog(menu.dialogBuilder().setTitle(R.string.stream_host_status)
                 .setMessage(status).setPositiveButton(android.R.string.ok, null).create());
     }
 

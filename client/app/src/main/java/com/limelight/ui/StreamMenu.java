@@ -400,7 +400,7 @@ public final class StreamMenu {
     private final Listener listener;
     private final Shortcuts shortcuts;
     private final Session session;
-    private final ControlCenterDock dock;
+    private final ControlCenterHost dock;
     private final ControlCenterPage view;
     private final StreamMenuModulePage modulePage;
     private final StreamMenuShortcutsPage shortcutsPage;
@@ -435,6 +435,22 @@ public final class StreamMenu {
      */
     public StreamMenu(Activity activity, Supplier<Options> options, Listener listener, NativeMenuController radeon,
                       Shortcuts shortcuts, Session session) {
+        this(activity, options, listener, radeon, shortcuts, session, null, null);
+    }
+
+    /**
+     * The Control Center on a handheld's second screen, which {@code panel} shows. {@code editShortcut} opens the editor
+     * for a shortcut, or for a new one with null, over the stream: the panel has no keyboard.
+     */
+    public static StreamMenu onSecondScreen(Activity activity, Supplier<Options> options, Listener listener,
+                                            NativeMenuController radeon, Shortcuts shortcuts, Session session,
+                                            SecondScreenPanel panel, java.util.function.Consumer<KeyboardShortcuts.Shortcut> editShortcut) {
+        return new StreamMenu(activity, options, listener, radeon, shortcuts, session, panel, editShortcut);
+    }
+
+    private StreamMenu(Activity activity, Supplier<Options> options, Listener listener, NativeMenuController radeon,
+                       Shortcuts shortcuts, Session session, SecondScreenPanel panel,
+                       java.util.function.Consumer<KeyboardShortcuts.Shortcut> editShortcut) {
         askedAt = android.os.SystemClock.elapsedRealtime();
         this.activity = activity;
         this.options = options;
@@ -443,13 +459,13 @@ public final class StreamMenu {
         this.shortcuts = shortcuts;
         this.session = session;
         Options current = options.get();
-        dock = new ControlCenterDock(activity, activity.getString(title(current.role)));
+        dock = panel != null ? panel : new ControlCenterDock(activity, activity.getString(title(current.role)));
         view = dock.page();
         dock.setOnClosing(this::remember);
         dock.setOnClosed(this::stopRadeon);
         dock.setKeyHandler(this::hotkey);
         dock.setNavigation(this::select, this::step);
-        modulePage = new StreamMenuModulePage(activity, dock.getContext(), view, new StreamMenuModulePage.Host() {
+        modulePage = new StreamMenuModulePage(activity, dock.viewContext(), view, new StreamMenuModulePage.Host() {
             @Override public void choose(Entry entry) {
                 StreamMenu.this.choose(entry);
             }
@@ -470,6 +486,7 @@ public final class StreamMenu {
         shortcutsPage = new StreamMenuShortcutsPage(activity, view, shortcuts, this::back,
                 () -> render(Page.SHORTCUTS, options.get(), null, false),
                 () -> render(Page.EDITOR, options.get(), null, false));
+        shortcutsPage.setEditElsewhere(editShortcut);
         if (session != null && session.module != null) module = session.module;
         render(Page.MAIN, current, null, false);
         if (session != null && session.focused != null) dock.setStartFocus(rows.get(session.focused));
@@ -495,9 +512,22 @@ public final class StreamMenu {
         }
     }
 
-    /** The Control Center's window. */
+    /** The Control Center's window over the stream; the one on a second screen has none of these. */
     public ControlCenterDock sheet() {
-        return dock;
+        return (ControlCenterDock) dock;
+    }
+
+    /** Opens the editor for a saved shortcut, or for a new one with null. */
+    public void editShortcut(KeyboardShortcuts.Shortcut shortcut) {
+        shortcutsPage.edit(shortcut);
+    }
+
+    /** Draws the page that shows again, where it was scrolled to: what it lists changed, not only its switches. */
+    public void redraw() {
+        if (!dock.isShowing()) return;
+        int scrollY = view.scroll().getScrollY();
+        render(page, options.get(), null, false);
+        view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
     }
 
     public Page page() {
@@ -621,7 +651,7 @@ public final class StreamMenu {
         shortcutsPage.setHostPlatform(o.host != null ? o.host.hostPlatform : null);
         failure = null;
         // A remote has no face buttons: the caps show only while a controller could press them.
-        boolean caps = capsShown();
+        boolean caps = dock.takesKeys() && capsShown();
         dock.setCapsShown(caps);
         List<Entry> offered = offered(o);
         offeredItems = StreamMenuCatalog.items(offered);
@@ -886,7 +916,7 @@ public final class StreamMenu {
         for (Entry entry : list) (entry.section == Section.OVERLAY_STYLE ? modes : rest).add(entry);
         addRows(modes);
         if (o.overlayShown && o.overlaySizeChange != null) {
-            android.content.Context context = dock.getContext();
+            android.content.Context context = dock.viewContext();
             StepSlider slider = OverlaySizeSlider.inline(context, o.overlaySize);
             TextView shown = view.addSliderCard(activity.getString(R.string.overlay_size_section),
                     OverlaySizeSlider.text(context, OverlaySizeSlider.position(context, o.overlaySize)), slider);
@@ -896,7 +926,7 @@ public final class StreamMenu {
             });
         }
         if (o.overlayShown && o.overlayOpacityChange != null) {
-            StepSlider slider = OverlayOpacitySlider.inline(dock.getContext(), o.overlayOpacity);
+            StepSlider slider = OverlayOpacitySlider.inline(dock.viewContext(), o.overlayOpacity);
             TextView shown = view.addSliderCard(activity.getString(R.string.overlay_opacity_section),
                     OverlayOpacitySlider.text(o.overlayOpacity), slider);
             slider.setOnPositionChangeListener((bar, position) -> {

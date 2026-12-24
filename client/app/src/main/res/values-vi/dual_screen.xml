@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">Độ phân giải video gửi tới màn hình thứ hai.</string>
     <string name="resolution_screen2_native">Kích thước gốc của màn hình thứ hai</string>
     <string name="dual_screen_unavailable">Không thể mở màn hình thứ hai.</string>
+    <string name="title_second_screen_panel">Trung tâm điều khiển trên màn hình thứ hai</string>
+    <string name="summary_second_screen_panel">Giữ Trung tâm điều khiển và số liệu luồng luôn mở trên màn hình thứ hai của thiết bị này khi bạn chơi. Chế độ hai màn hình sẽ dùng màn hình đó khi được bật.</string>
+    <string name="second_screen_black">Màn hình đen</string>
+    <string name="tag_unused_no_second_screen">Không có màn hình tích hợp thứ hai</string>
 </resources>

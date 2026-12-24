@@ -491,6 +491,7 @@ final class PreferenceReader {
         config.keepPlayingDuringCalls = "keep".equals(prefs.getString(DURING_CALLS_PREF_STRING, "pause"));
         config.dualScreen = prefs.getBoolean(DUAL_SCREEN_PREF_STRING, false);
         config.secondScreenResolution = prefs.getString(SECOND_SCREEN_RESOLUTION_PREF_STRING, SECOND_SCREEN_NATIVE);
+        config.secondScreenPanel = prefs.getBoolean(SECOND_SCREEN_PANEL_PREF_STRING, false);
         config.reduceRefreshRate = prefs.getBoolean(REDUCE_REFRESH_RATE_PREF_STRING, DEFAULT_REDUCE_REFRESH_RATE);
         config.fullRange = prefs.getBoolean(FULL_RANGE_PREF_STRING, DEFAULT_FULL_RANGE);
         config.gamepadTouchpadAsMouse = prefs.getBoolean(GAMEPAD_TOUCHPAD_AS_MOUSE_PREF_STRING, DEFAULT_GAMEPAD_TOUCHPAD_AS_MOUSE);

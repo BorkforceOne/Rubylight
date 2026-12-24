@@ -385,6 +385,7 @@ final class GamePcKeyboardInput {
     void releaseAll() {
         // Sticky modifiers and held keys of the PC keyboard go up with everything else.
         if (game.pcKeyboard != null) game.pcKeyboard.releaseInputs();
+        game.secondScreen.releaseKeys();
         owner.pcKeyboardKeys.clear();
         owner.pcKeyboardAxisDevice = -1;
     }

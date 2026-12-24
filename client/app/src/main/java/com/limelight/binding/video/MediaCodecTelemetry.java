@@ -224,6 +224,10 @@ final class MediaCodecTelemetry {
             }
             latencyOverlay = text.toString();
             MediaCodecOverlayReport.updatePerformanceOverlay(r);
+        } else if (r.perfListener != null && r.perfListener.wantsSnapshots()) {
+            // The numbers alone, for the second screen: the timing block is the overlay's.
+            recentLatencySummary = r.frameLatencyStats.summarizeForStatistics(System.nanoTime());
+            MediaCodecOverlayReport.updatePerformanceOverlay(r);
         }
     }
 

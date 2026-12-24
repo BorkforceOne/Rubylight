@@ -12,6 +12,11 @@ public interface PerfOverlayListener {
     default void onPerfSnapshot(PerformanceHudConfig.Snapshot snapshot) {
     }
 
+    /** Whether somebody besides the overlay reads {@link #onPerfSnapshot}: they come then with the overlay off too. */
+    default boolean wantsSnapshots() {
+        return false;
+    }
+
     /** Whether the overlay is set to Debug: only who looks into a stream needs all its timings in the file. */
     default boolean isDebugOverlay() {
         return false;

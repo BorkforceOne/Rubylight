@@ -405,7 +405,7 @@ final class GameOverlays {
     /** Opens the interactive Performance HUD customization dialog over the running stream. */
     void showCustomizeHudDialog() {
         androidx.appcompat.app.AlertDialog dialog = com.limelight.ui.PerformanceHudDialog.create(
-                game, hudConfig, this::applyHudConfig);
+                game.menuActions.dialogContext(), hudConfig, this::applyHudConfig);
         game.menuActions.showStreamDialog(dialog);
     }
 
@@ -415,6 +415,7 @@ final class GameOverlays {
             return;
         }
         latestSnapshot = snapshot;
+        game.secondScreen.onStats(snapshot);
     }
 
     void setPerformanceOverlayVisible(boolean visible) {
@@ -718,7 +719,7 @@ final class GameOverlays {
         }
     }
 
-    private String compactBatteryText() {
+    String compactBatteryText() {
         if (game.foreground && !game.isFinishing() && !game.isDestroyed()) {
             if (!batteryReceiverRegistered) {
                 android.content.Intent sticky = game.registerReceiver(batteryReceiver,
@@ -765,7 +766,7 @@ final class GameOverlays {
         cachedBatteryText = null;
     }
 
-    private String compactClockText() {
+    String compactClockText() {
         java.util.Locale locale = game.getResources().getConfiguration().locale;
         long nowUptime = SystemClock.uptimeMillis();
         if (cachedTimeFormat == null
@@ -981,16 +982,18 @@ final class GameOverlays {
     void showStreamDiagnostics() {
         String text = buildStreamDiagnosticsText();
         com.limelight.utils.ProblemReport.setStreamDiagnostics(text);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(game);
-        TextView view = new TextView(game);
-        int pad = Math.round(16f * game.getResources().getDisplayMetrics().density);
+        Context context = game.menuActions.dialogContext();
+        android.widget.ScrollView scroll = new android.widget.ScrollView(context);
+        TextView view = new TextView(context);
+        int pad = Math.round(16f * context.getResources().getDisplayMetrics().density);
         view.setPadding(pad, pad / 2, pad, pad / 2);
         view.setTypeface(android.graphics.Typeface.MONOSPACE);
         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
-        view.setTextIsSelectable(true);
+        // Selecting needs the focus, which nothing on the second screen takes.
+        view.setTextIsSelectable(context == game);
         view.setText(text);
         scroll.addView(view);
-        androidx.appcompat.app.AlertDialog dialog = new com.limelight.ui.NavigationDialogBuilder(game)
+        androidx.appcompat.app.AlertDialog dialog = game.menuActions.dialogBuilder()
                 .setTitle(R.string.stream_diagnostics)
                 .setView(scroll)
                 .setPositiveButton(R.string.diagnostics_copy, (d, which) -> {
@@ -999,7 +1002,7 @@ final class GameOverlays {
                     boolean synced = game.clipboardSync != null && game.clipboardSync.sendText(text);
                     game.messages.alert(synced ? R.string.diagnostics_copied_synced : R.string.diagnostics_copied, Toast.LENGTH_SHORT);
                 })
-                .setNeutralButton(R.string.report_problem, (d, which) -> com.limelight.utils.ProblemReport.show(game))
+                .setNeutralButton(R.string.report_problem, (d, which) -> game.menuActions.showProblemReport())
                 .setNegativeButton(android.R.string.ok, null)
                 .create();
         game.menuActions.showStreamDialog(dialog);

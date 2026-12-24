@@ -30,6 +30,7 @@ final class StreamMenuShortcutsPage {
 
     // The shortcut being edited (null for a new one), and the editor's name and keys in their saved names.
     private KeyboardShortcuts.Shortcut editing;
+    private java.util.function.Consumer<KeyboardShortcuts.Shortcut> editElsewhere;
     private String draftName = "";
     private String hostPlatform;
     private final List<String> draftKeys = new ArrayList<>();
@@ -56,7 +57,16 @@ final class StreamMenuShortcutsPage {
         return editing == null ? R.string.keyboard_shortcuts_add : R.string.keyboard_shortcuts_edit;
     }
 
+    /** Set where the page has no keyboard: Add and a shortcut's row then ask for the editor here. */
+    void setEditElsewhere(java.util.function.Consumer<KeyboardShortcuts.Shortcut> editElsewhere) {
+        this.editElsewhere = editElsewhere;
+    }
+
     void edit(KeyboardShortcuts.Shortcut shortcut) {
+        if (editElsewhere != null) {
+            editElsewhere.accept(shortcut);
+            return;
+        }
         editing = shortcut;
         draftName = shortcut == null ? "" : shortcut.name;
         draftKeys.clear();

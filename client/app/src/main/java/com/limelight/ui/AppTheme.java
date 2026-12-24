@@ -213,6 +213,17 @@ public final class AppTheme {
         return wrapped;
     }
 
+    /**
+     * What {@link SecondScreenPanel} changes in its display's own configuration: the Control Center's size and the
+     * stream's language, which a display's context does not have from its activity.
+     */
+    static Configuration secondScreenConfig(Activity owner, Context display) {
+        Configuration scaled = scaledConfig(display, controlCenterScalePercent(owner), false);
+        Configuration config = scaled != null ? scaled : new Configuration(display.getResources().getConfiguration());
+        config.setLocales(owner.getResources().getConfiguration().getLocales());
+        return config;
+    }
+
     private static Configuration scaledConfig(Context context, int percent, boolean compactOnTelevision) {
         String mode = uiMode(context);
         int own = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;

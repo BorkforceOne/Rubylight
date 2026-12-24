@@ -53,7 +53,7 @@ public class SettingsHideTest {
 
     /** Device facts a test switches. */
     static final class Devices implements SettingDevices {
-        boolean touchpad, mouse, stylus, keyboard, leAudioEarbuds, folds, television, touchscreen = true;
+        boolean touchpad, mouse, stylus, keyboard, leAudioEarbuds, folds, television, secondScreen, touchscreen = true;
         @Override public boolean touchscreen() { return touchscreen; }
         @Override public boolean touchpad() { return touchpad; }
         @Override public boolean mouse() { return mouse; }
@@ -62,6 +62,7 @@ public class SettingsHideTest {
         @Override public boolean leAudioEarbuds() { return leAudioEarbuds; }
         @Override public boolean folds() { return folds; }
         @Override public boolean television() { return television; }
+        @Override public boolean secondScreen() { return secondScreen; }
     }
 
     private final Devices devices = new Devices();
@@ -295,6 +296,7 @@ public class SettingsHideTest {
             new Row("performance_overlay_panel_opacity", "streaming", NOTHING, (e, d) -> OverlayChoice.save(e, 1),
                     number("performance_overlay_panel_opacity", 60)),
             new Row("list_resolution_screen2", "streaming", NOTHING, on("checkbox_dual_screen"), set("list_resolution_screen2", "1280x720")),
+            new Row("checkbox_second_screen_panel", "streaming", true, NOTHING, (e, d) -> d.secondScreen = true, on("checkbox_second_screen_panel")),
             new Row("game_info_igdb_client_secret", "advanced", NOTHING,
                     (e, d) -> gameInfoKeys().edit().putString(com.limelight.console.GameInfo.KEY_IGDB_ID, "id").commit(),
                     (e, d) -> gameInfoKeys().edit().putString(com.limelight.console.GameInfo.KEY_IGDB_SECRET, "secret").commit()));
@@ -302,7 +304,7 @@ public class SettingsHideTest {
     private void reset(BiConsumer<SharedPreferences.Editor, Devices> state) {
         prefs().edit().clear().commit();
         gameInfoKeys().edit().clear().commit();
-        devices.touchpad = devices.mouse = devices.stylus = devices.keyboard = devices.leAudioEarbuds = devices.folds = devices.television = false;
+        devices.touchpad = devices.mouse = devices.stylus = devices.keyboard = devices.leAudioEarbuds = devices.folds = devices.television = devices.secondScreen = false;
         devices.touchscreen = true;
         SharedPreferences.Editor editor = prefs().edit();
         state.accept(editor, devices);
