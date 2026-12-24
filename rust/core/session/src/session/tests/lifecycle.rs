@@ -654,6 +654,7 @@ fn the_wait_for_the_graphics_card_is_told_apart_from_the_encoding_time() {
         pictures: 20,
         p50_us: 7_400,
         p95_us: 13_100,
+        mean_us: 8_000,
         max_us: 14_000,
         card_full: true,
     };

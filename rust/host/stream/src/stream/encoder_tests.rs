@@ -610,6 +610,7 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         device_loss: None,
         compute_fell_back: false,
         progress: None,
+        shown: Default::default(),
         held: None,
         queries: None,
         stall: crate::soak_fault::EncoderStall::new(None),

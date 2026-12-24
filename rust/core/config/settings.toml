@@ -2935,7 +2935,7 @@ category = "encoders"
 group = "Encoder"
 label = "High GPU priority for capture"
 description = "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
-details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate."
+details = "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this."
 control = { kind = "toggle" }
 
 [[setting]]
@@ -3681,12 +3681,12 @@ category = "display"
 group = "Streamed display"
 label = "D3D12 copy queue for virtual displays"
 description = "Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black."
-details = "Automatic turns it on for Radeon RX 7000 cards (RDNA 3) and uses D3D11 with every other card. Off always uses D3D11. While it is on, each picture takes up to half a millisecond longer in lighter games and on the desktop, in 4K HDR about one. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, Rubylight goes back to D3D11 for that display until it restarts."
+details = "Automatic turns it on for NVIDIA and Radeon cards and uses D3D11 with every other card. Radeon graphics built into the processor stay on D3D11. Off always uses D3D11: try it if 4K HDR feels slower. On a Radeon RX 7000, each picture takes up to half a millisecond longer with it in lighter games and on the desktop, in 4K HDR about one. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, Rubylight goes back to D3D11 for that display until it restarts."
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
 aliases_ref = "switchWords"
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "Can slow 4K HDR capture and encoding on some GPUs (for example RX 9070 XT)." }
+caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try Off." }
 validate = { kind = "tristate" }
 
 [[setting]]

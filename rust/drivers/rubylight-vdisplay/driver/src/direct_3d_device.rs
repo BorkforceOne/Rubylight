@@ -6,16 +6,15 @@
 //!
 //! Dual-mode:
 //! - Default (Windows 11 23H2 / IddCx 1.10, Windows 11 24H2+ without opt-in, or
-//!   `RLVD_FORCE_D3D11=1`): creates a pooled `ID3D11Device` with realtime GPU thread
-//!   priority on AMD adapters only (`SetGPUThreadPriority(7)`; on NVIDIA the top priority
-//!   immediate context starves the scheduler, #249/#263), `SetMaximumFrameLatency(1)`, and
-//!   multithread protection.
+//!   `RLVD_FORCE_D3D11=1`): creates a pooled `ID3D11Device` with the highest GPU thread
+//!   priority (`SetGPUThreadPriority(7)`) where [`raises`] allows it,
+//!   `SetMaximumFrameLatency(1)`, and multithread protection.
 //! - Opt-in on Windows 11 24H2/25H2+ with IddCx 1.11 (`ADD_FLAG_D3D12` or `RLVD_FORCE_D3D12=1`,
 //!   resolved per monitor by `crate::entry::resolve_d3d12`): creates a pooled free-threaded
 //!   `ID3D12Device` so each swap-chain worker runs on its own hardware DMA Copy Engine queue
 //!   (`Copier`) with zero 3D graphics queue contention against games.
 //!
-//! One device per `(render LUID, mode)`, pooled across swap-chain assignments ([`pooled_device`]):
+//! One device per `(render LUID, mode, priority asked for)`, pooled across swap-chain assignments ([`pooled_device`]):
 //! creating one per assignment leaked a vendor driver thread set and VRAM on every reconnect.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,6 +61,44 @@ pub enum DeviceBackend {
 
 /// PCI vendor ID for AMD adapters.
 const VENDOR_AMD: u32 = 0x1002;
+/// PCI vendor ID for NVIDIA adapters.
+const VENDOR_NVIDIA: u32 = 0x10de;
+/// The highest D3D11 GPU thread priority (-7 to 7).
+const HIGHEST_THREAD: i32 = 7;
+
+/// Set once an NVIDIA card was removed or reset under a device with raised priority. Every later
+/// device then stays at normal priority until this driver process ends, so that a card that can't
+/// take it is not asked again and again.
+static LOST_WHILE_RAISED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pictures are copied at the highest GPU priority, so that a game that fills the card
+/// does not hold them up: on AMD, and on NVIDIA when the host asked for it (`asked`) and no card was
+/// lost with it (`lost`). `RLVD_NO_RT_GPU` (`enabled` is false) turns it off for both. Other makes
+/// keep normal priority.
+///
+/// 7.7.1 to 8.1.2 left NVIDIA out because of two reports. #249 turned out to be Memory Integrity
+/// inside a virtual machine. #263 ended with the fix for repeated changes of the display layout,
+/// confirmed on 7.8.8. That version copied at normal priority on NVIDIA, so the report does not
+/// clear D3D11's priority 7: look here first when an NVIDIA card is reset. A game can lose frames
+/// to work that goes first.
+fn raises(vendor_id: u32, asked: bool, enabled: bool, lost: bool) -> bool {
+    match vendor_id {
+        VENDOR_AMD => enabled,
+        VENDOR_NVIDIA => asked && enabled && !lost,
+        _ => false,
+    }
+}
+
+/// Whether an NVIDIA card's pictures can go first in this driver process. The host asks for it only
+/// where the driver offers it (`CAP_COPY_PRIORITY`), so it knows what it gets.
+pub fn offers_nvidia_priority() -> bool {
+    raises(
+        VENDOR_NVIDIA,
+        true,
+        crate::swap_chain_processor::rt_gpu_enabled(),
+        LOST_WHILE_RAISED.load(Ordering::Acquire),
+    )
+}
 
 pub struct Direct3DDevice {
     _dxgi_factory: IDXGIFactory5,
@@ -71,6 +108,11 @@ pub struct Direct3DDevice {
     pub luid: LUID,
     /// PCI vendor ID of the render adapter (`0x1002` = AMD, `0x10de` = NVIDIA).
     vendor_id: u32,
+    /// Whether this device's copies go first ([`raises`]).
+    raised: bool,
+    /// The D3D11 GPU thread priority the card's driver really granted; `None` on D3D12, or when
+    /// it did not say.
+    thread_priority: Option<i32>,
     /// Minted per successful `init`, so a TDR recreate on the same LUID is a new epoch.
     epoch: u32,
     /// Set only after confirmed hardware removal (`GetDeviceRemovedReason() != S_OK`).
@@ -86,8 +128,14 @@ impl Direct3DDevice {
         self.epoch
     }
 
-    pub fn is_amd(&self) -> bool {
-        self.vendor_id == VENDOR_AMD
+    /// Whether the pictures copied on this device go ahead of a game's work.
+    pub fn raised(&self) -> bool {
+        self.raised
+    }
+
+    /// The D3D11 GPU thread priority in force, for the log.
+    pub fn thread_priority(&self) -> Option<i32> {
+        self.thread_priority
     }
 
     pub fn vendor_id(&self) -> u32 {
@@ -119,6 +167,14 @@ impl Direct3DDevice {
                 "[rlvd] D3D device epoch {} removed; workers stop, the pool recreates",
                 self.epoch
             );
+            if self.raised
+                && self.vendor_id == VENDOR_NVIDIA
+                && !LOST_WHILE_RAISED.swap(true, Ordering::AcqRel)
+            {
+                dbglog!(
+                    "[rlvd] the NVIDIA card was lost while pictures were copied at the highest GPU priority; normal priority until the driver restarts"
+                );
+            }
         }
     }
 
@@ -266,8 +322,8 @@ impl Direct3DDevice {
 
     fn init_d3d11(
         adapter: &IDXGIAdapter1,
-        vendor_id: u32,
-    ) -> Result<(ID3D11Device, ID3D11DeviceContext), Error> {
+        raised: bool,
+    ) -> Result<(ID3D11Device, ID3D11DeviceContext, Option<i32>), Error> {
         let mut device = None;
         let mut device_context = None;
         // Drop unused VIDEO_SUPPORT (in-driver encode was retired) to avoid extra video-engine
@@ -293,15 +349,17 @@ impl Direct3DDevice {
         let device = device.ok_or_else(|| Error::new(E_FAIL, "ID3D11Device not found"))?;
         let device_context =
             device_context.ok_or_else(|| Error::new(E_FAIL, "ID3D11DeviceContext not found"))?;
-        // Realtime GPU thread priority stays AMD-only, as `swap_chain_processor::use_rt_gpu`
-        // already gates the IddCx realtime priority: at priority 7 the immediate context's
-        // per-frame copies starve an NVIDIA scheduler under HAGS (#249), and on the D3D11
-        // path that missed this gate the adapter was removed outright (#263).
-        if vendor_id == VENDOR_AMD
-            && let Ok(dxgi) = device.cast::<IDXGIDevice>()
-        {
-            // SAFETY: plain priority setter on the live DXGI device.
-            let _ = unsafe { dxgi.SetGPUThreadPriority(7) };
+        let mut thread_priority = None;
+        if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+            if raised {
+                // SAFETY: plain priority setter on the live DXGI device.
+                if let Err(e) = unsafe { dxgi.SetGPUThreadPriority(HIGHEST_THREAD) } {
+                    // The copies then run at the priority the device has.
+                    dbglog!("[rlvd] D3D11 GPU thread priority {HIGHEST_THREAD} refused ({e:?})");
+                }
+            }
+            // SAFETY: plain priority getter on the live DXGI device.
+            thread_priority = unsafe { dxgi.GetGPUThreadPriority() }.ok();
         }
         if let Ok(dxgi1) = device.cast::<IDXGIDevice1>() {
             // SAFETY: plain frame-latency setter on the live DXGI device.
@@ -318,10 +376,10 @@ impl Direct3DDevice {
                 "[rlvd] ID3D11Multithread unavailable ({e:?}); immediate context unprotected"
             ),
         }
-        Ok((device, device_context))
+        Ok((device, device_context, thread_priority))
     }
 
-    fn init(adapter_luid: LUID, use_d3d12: bool) -> Result<Self, Error> {
+    fn init(adapter_luid: LUID, use_d3d12: bool, asked: bool) -> Result<Self, Error> {
         // SAFETY: a plain DXGI factory creation.
         let dxgi_factory =
             unsafe { CreateDXGIFactory2::<IDXGIFactory5>(DXGI_CREATE_FACTORY_FLAGS(0))? };
@@ -331,11 +389,17 @@ impl Direct3DDevice {
         let vendor_id = unsafe { adapter.GetDesc1() }
             .map(|d| d.VendorId)
             .unwrap_or(0);
-        let backend = if use_d3d12 {
-            DeviceBackend::D3d12(Self::init_d3d12(&adapter)?)
+        let raised = raises(
+            vendor_id,
+            asked,
+            crate::swap_chain_processor::rt_gpu_enabled(),
+            LOST_WHILE_RAISED.load(Ordering::Acquire),
+        );
+        let (backend, thread_priority) = if use_d3d12 {
+            (DeviceBackend::D3d12(Self::init_d3d12(&adapter)?), None)
         } else {
-            let (device, context) = Self::init_d3d11(&adapter, vendor_id)?;
-            DeviceBackend::D3d11 { device, context }
+            let (device, context, priority) = Self::init_d3d11(&adapter, raised)?;
+            (DeviceBackend::D3d11 { device, context }, priority)
         };
         let epoch = DEVICE_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
         let kind = match &backend {
@@ -349,6 +413,8 @@ impl Direct3DDevice {
             backend,
             luid: adapter_luid,
             vendor_id,
+            raised,
+            thread_priority,
             epoch,
             hw_removed: AtomicBool::new(false),
             retired: AtomicBool::new(false),
@@ -356,10 +422,10 @@ impl Direct3DDevice {
     }
 }
 
-type DevicePoolEntry = ((i64, bool), Arc<Direct3DDevice>);
+type DevicePoolEntry = ((i64, bool, bool), Arc<Direct3DDevice>);
 
-/// One device per `(render LUID, D3D12)` pair, bounded so a hybrid PC's two adapters do not
-/// evict each other.
+/// One device per render LUID, D3D12 or not, and priority asked for, bounded so a hybrid PC's two
+/// adapters do not evict each other.
 static DEVICE_POOL: Mutex<Vec<DevicePoolEntry>> = Mutex::new(Vec::new());
 const DEVICE_POOL_CAP: usize = 4;
 static DEVICE_EPOCH: AtomicU32 = AtomicU32::new(0);
@@ -384,12 +450,12 @@ pub fn luid_key(luid: LUID) -> i64 {
     (i64::from(luid.HighPart) << 32) | i64::from(luid.LowPart)
 }
 
-/// Get or create the pooled device for `(luid, use_d3d12)`, recreating one that was retired
-/// or removed. Switching between D3D11 and D3D12 on the same adapter evicts the opposite-mode
-/// entry only while no worker holds it, without retiring it, so any worker still holding its
-/// `Arc` finishes cleanly.
-pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>> {
-    let key = (luid_key(luid), use_d3d12);
+/// Get or create the pooled device for `(luid, use_d3d12, asked)`, recreating one that was
+/// retired or removed; `asked`: the host wants the highest GPU priority on NVIDIA too. Switching
+/// the mode on the same adapter evicts the other modes' entries only while no worker holds them,
+/// without retiring them, so any worker still holding its `Arc` finishes cleanly.
+pub fn pooled_device(luid: LUID, use_d3d12: bool, asked: bool) -> Option<Arc<Direct3DDevice>> {
+    let key = (luid_key(luid), use_d3d12, asked);
     let mut pool = crate::registry::lock(&DEVICE_POOL);
     if !crate::adapter::powered() {
         return None;
@@ -402,12 +468,12 @@ pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>>
         dev.retire();
         pool.remove(pos);
     }
-    // Release the opposite-mode device on the same adapter when switching modes, but only when
+    // Release the other modes' devices on the same adapter when switching modes, but only when
     // no swap-chain worker still holds it (the pool's own Arc is the only reference): a display
     // still running in the other mode keeps its device, so mixed-mode displays on one GPU do
     // not re-create a device on every reassignment.
-    pool.retain(|(k, d)| *k != (key.0, !use_d3d12) || Arc::strong_count(d) > 1);
-    match Direct3DDevice::init(luid, use_d3d12) {
+    pool.retain(|(k, d)| k.0 != key.0 || *k == key || Arc::strong_count(d) > 1);
+    match Direct3DDevice::init(luid, use_d3d12, asked) {
         Ok(d) => {
             let a = Arc::new(d);
             if pool.len() >= DEVICE_POOL_CAP {
@@ -419,6 +485,38 @@ pub fn pooled_device(luid: LUID, use_d3d12: bool) -> Option<Arc<Direct3DDevice>>
         Err(e) => {
             dbglog!("[rlvd] pooled Direct3DDevice::init failed: {e:?}");
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VENDOR_AMD, VENDOR_NVIDIA, raises};
+
+    const INTEL: u32 = 0x8086;
+
+    #[test]
+    fn amd_copies_first_whatever_the_host_asks_unless_it_is_turned_off() {
+        for bits in 0..4 {
+            let [asked, lost] = [bits & 1 != 0, bits & 2 != 0];
+            assert!(raises(VENDOR_AMD, asked, true, lost));
+            assert!(!raises(VENDOR_AMD, asked, false, lost), "RLVD_NO_RT_GPU");
+        }
+    }
+
+    #[test]
+    fn nvidia_copies_first_when_asked_until_a_card_was_lost_with_it() {
+        assert!(raises(VENDOR_NVIDIA, true, true, false));
+        // A host that doesn't know the flag, `RLVD_NO_RT_GPU`, and a card that was lost.
+        assert!(!raises(VENDOR_NVIDIA, false, true, false));
+        assert!(!raises(VENDOR_NVIDIA, true, false, false));
+        assert!(!raises(VENDOR_NVIDIA, true, true, true));
+    }
+
+    #[test]
+    fn other_makes_keep_normal_priority() {
+        for vendor in [INTEL, 0x1414, 0] {
+            assert!(!raises(vendor, true, true, false), "{vendor:#x}");
         }
     }
 }

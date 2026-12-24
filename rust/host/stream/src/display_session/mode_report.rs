@@ -115,6 +115,11 @@ impl ModeReportState {
             Some(trouble) => self.warnings.set("display_swap_chain", trouble.warning()),
             None => self.warnings.clear("display_swap_chain"),
         }
+        let priority = self.swap_chain.as_ref();
+        match priority.and_then(|decision| decision.priority.warning()) {
+            Some(warning) => self.warnings.set("display_copy_priority", warning),
+            None => self.warnings.clear("display_copy_priority"),
+        }
         let quiet = self.swap_chain.as_ref().filter(|_| trouble.is_none());
         let note = quiet.map(Decision::sentence);
         self.warnings.note("display_swap_chain", note);

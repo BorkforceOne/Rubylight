@@ -194,7 +194,7 @@ impl Session {
             Some(remote.clone()),
         )?;
         let now = Instant::now();
-        let copy_times = copy_times::Sampler::new(name, monitor.copy_queue);
+        let copy_times = copy_times::Sampler::new(name, &gpu.display.adapter, monitor.copy_queue);
         let mut session = Self {
             gpu,
             control,
@@ -461,9 +461,14 @@ impl Session {
         let detected = Instant::now();
         let taken = qpc_now().max(0) as u64;
         let meta = header.slot(index);
+        let shape = copy_times::Shape {
+            width: self.ring.layout.width,
+            height: self.ring.layout.height,
+            format: self.ring.layout.format,
+        };
         let drawn = self
             .copy_times
-            .picture(fences, u64::from(seq), meta.acquire_qpc, taken);
+            .picture(fences, shape, u64::from(seq), meta.acquire_qpc, taken);
         let slot = &self.ring.slots[index];
         if self.zero_copy {
             let compute_read = Arc::new(AtomicBool::new(false));
@@ -480,6 +485,7 @@ impl Session {
             let mut image = lend_fenced_slot(&self.gpu, slot, index, lent, ready);
             image.detected = detected;
             image.drawn = drawn;
+            image.copied_from = Some(self.monitor.registration);
             return Ok(Some((self.finish(&meta, taken), image)));
         }
         let copied = fences
@@ -502,6 +508,7 @@ impl Session {
         };
         image.detected = detected;
         image.drawn = drawn;
+        image.copied_from = Some(self.monitor.registration);
         Ok(Some((self.finish(&meta, taken), image)))
     }
 }
@@ -547,6 +554,7 @@ fn in_place_cached(
         ready: Some(ready),
         lease: Some(Arc::new(lease)),
         drawn: None,
+        copied_from: None,
         focus: None,
         origin: 0,
         desktop_updated: true,

@@ -73,6 +73,9 @@ pub struct Monitor {
     /// Whether this monitor opted into the IddCx 1.11 D3D12 Copy Engine swap chain
     /// (`ADD_FLAG_D3D12`).
     d3d12: bool,
+    /// Whether the host asks for the highest GPU priority on NVIDIA too
+    /// (`ADD_FLAG_COPY_PRIORITY`).
+    copy_priority: bool,
     /// The watchdog reap skips a monitor still initialising.
     pub created_at: Instant,
     object: OnceLock<SendMonitor>,
@@ -132,12 +135,14 @@ impl Monitor {
         session_id: u64,
         modes: Vec<Mode>,
         d3d12: bool,
+        copy_priority: bool,
     ) -> Self {
         Self {
             owner,
             id,
             session_id,
             d3d12,
+            copy_priority,
             created_at: Instant::now(),
             object: OnceLock::new(),
             arrival: OnceLock::new(),
@@ -179,6 +184,10 @@ impl Monitor {
 
     pub fn wants_d3d12(&self) -> bool {
         self.d3d12
+    }
+
+    pub fn wants_copy_priority(&self) -> bool {
+        self.copy_priority
     }
 
     pub fn object(&self) -> Option<iddcx::IDDCX_MONITOR> {
@@ -724,6 +733,7 @@ pub fn create_monitor(
         req.refresh_mhz,
         modes::advertised_screens(pair.as_ref(), requested, &[]),
         req.flags & control::ADD_FLAG_D3D12 != 0,
+        req.flags & control::ADD_FLAG_COPY_PRIORITY != 0,
     )
     .map_err(|e| match e {
         IdError::Busy => crate::STATUS_DEVICE_BUSY,
