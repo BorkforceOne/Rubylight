@@ -2968,7 +2968,7 @@
 "Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count} 次，最近一次：{lastSeen}"},
 "One always-on computer at home is enough to wake this PC from anywhere.": "家中只要有一部保持開機的電腦，就能從任何地方喚醒這部電腦。",
 "One choice for delay against picture quality. Balanced suits most networks, and a setting you change yourself overrides the preset.": "在延遲與畫質之間一次選定。「平衡」適合大多數網路；你自行變更的設定會優先於預設組合。",
-"One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game, and progress it has not saved is lost.": "一次僅限一部裝置，使用一個控制器和立體聲，且不能在使用工作站模式時進行。這部電腦已連接控制器或其他串流正在使用控制器時，遊戲不會啟動。之後若有控制器連接，遊戲會結束，未儲存的進度將會遺失。",
+"One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "一次僅限一部裝置，使用一個控制器和立體聲，且不能在使用工作站模式時進行。這部電腦已連接控制器或其他串流正在使用控制器時，遊戲不會啟動。之後若有控制器連接，遊戲會結束。這部電腦的喇叭切換時，遊戲也會結束，而傳送到其他裝置的一般串流通常會在開始和結束時切換喇叭。未儲存的進度將會遺失。",
 "One device is streaming": "一部裝置正在串流",
 "One file with the settings, apps, covers, each device’s own settings, game settings files and webhooks. Restore it here on this PC or another one.": "單一檔案包含設定、應用程式、封面、各裝置自己的設定、遊戲設定檔案和 webhook。可在這部電腦或其他電腦上還原。",
 "One for each device": "每部裝置一個",

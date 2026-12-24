@@ -845,7 +845,7 @@
                   A device can play a game in a Windows session of its own while you use this PC. It needs Isolated audio playback and Rubylight’s gamepad driver.
                 </p>
                 <p id="{uid}-background-games-limits">
-                  One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game, and progress it has not saved is lost.
+                  One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.
                 </p>
               </div>
               <Switch
