@@ -235,14 +235,14 @@ impl Slot {
                     None => ready.blocks.push_back(block),
                 },
             }
-            self.notify_ready(&ready);
+            self.notify_ready(ready);
             if !complete {
                 return false;
             }
         }
         let mut ready = self.ready.lock().unwrap();
         ready.open = false;
-        self.notify_ready(&ready);
+        self.notify_ready(ready);
         true
     }
 
@@ -252,21 +252,22 @@ impl Slot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         ready.wake_idle = true;
-        self.notify_ready(&ready);
+        self.notify_ready(ready);
     }
 
     fn replace(&self, frame: Prepared) -> bool {
         let mut ready = self.ready.lock().unwrap();
         let replaced = ready.replace(frame, &self.pool);
-        self.notify_ready(&ready);
+        self.notify_ready(ready);
         replaced
     }
 
     // Check under the same lock as the reset and arm in the transport.
-    fn notify_ready(&self, ready: &Ready) {
+    fn notify_ready(&self, ready: std::sync::MutexGuard<'_, Ready>) {
         if ready.timed_wait {
             let _ = self.ready_signal.set();
         }
+        drop(ready);
         self.ready_changed.notify_one();
     }
 }

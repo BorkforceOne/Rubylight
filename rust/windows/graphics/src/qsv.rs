@@ -631,14 +631,14 @@ impl Encoder {
         let converter = self.converter.as_mut().context("Quick Sync converter")?;
         converter.set_luminance(self.luminance);
         converter.set_overlay(self.overlay.as_ref());
-        let (slot_index, dispatched) = if let Some(index) = card_slot {
+        let (slot_index, readback_started) = if let Some(index) = card_slot {
             converter
                 .convert_and_copy(image, self.surfaces[index].texture()?)
                 .context(Conversion)?;
-            (index, Instant::now())
+            (index, None)
         } else {
             let converted = converter.convert(image).context(Conversion)?;
-            let dispatched = Instant::now();
+            let dispatched = first.then(Instant::now);
             let index = self.acquire_surface()?;
             surface::readback(
                 &self.gpu,
@@ -654,11 +654,12 @@ impl Encoder {
         if first && began.elapsed() >= SLOW_CONVERSION {
             tracing::warn!(
                 shader_ms = made.duration_since(began).as_millis() as u64,
-                dispatch_ms = dispatched.duration_since(made).as_millis() as u64,
-                readback_ms = dispatched.elapsed().as_millis() as u64,
+                card_prepare_ms = card_slot.map(|_| made.elapsed().as_millis() as u64),
+                dispatch_ms = readback_started.map(|at| at.duration_since(made).as_millis() as u64),
+                readback_ms = readback_started.map(|at| at.elapsed().as_millis() as u64),
                 driver = %driver_version(&self.gpu.device),
                 shader_cache = %crate::gpu_color::shader_cache(&self.gpu.device),
-                "Quick Sync's first colour conversion was slow; the Intel driver translated its shader just now"
+                "Quick Sync's first colour conversion was slow"
             );
         }
         if self.overlay.is_none() {
