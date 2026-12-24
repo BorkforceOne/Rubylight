@@ -167,7 +167,7 @@ async fn workstation_control_follows_the_live_work_grant() {
     assert_eq!(
         reply.json(),
         json!({"result": "refused", "request_id": 1,
-            "reason": "confirm_required",
+            "reason": "confirm_required", "code": "confirm_end",
             "message": "Confirm that you want to end the workstation. Unsaved work may be lost."})
     );
     let end_confirmed = session_body(

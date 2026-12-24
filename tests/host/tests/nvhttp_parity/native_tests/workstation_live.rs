@@ -1046,6 +1046,19 @@ fn managed_controller() -> (Setup, Arc<Stub>) {
     (s, stub)
 }
 
+/// The console's status once an End has signed Work out, or has failed to.
+async fn after_end(s: &Setup, auth: &(String, String)) -> Value {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let state = web(s, "/api/workstations", None, Some(auth)).await.json();
+        if state["session"]["phase"] != "ending" {
+            return state;
+        }
+        assert!(std::time::Instant::now() < until, "Work never stops ending");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 #[tokio::test]
 async fn console_status_keeps_repair_reachable_if_the_worker_dies_during_inventory() {
     let (s, stub) = managed_controller();
@@ -1081,7 +1094,7 @@ async fn console_status_keeps_repair_reachable_if_the_worker_dies_during_invento
     )
     .await;
     assert_eq!(end.status, StatusCode::OK);
-    assert_eq!(get().await.json()["session"]["phase"], "idle");
+    assert_eq!(after_end(&s, &auth).await["session"]["phase"], "idle");
 }
 
 #[tokio::test]
@@ -1111,14 +1124,15 @@ async fn console_end_retries_only_the_matching_generation_and_requires_cleanup_p
     let blocked = get().await.json();
     assert_eq!(blocked["repair"]["id"], "retry_cleanup");
     let generation = blocked["session"]["generation"].as_u64().unwrap();
-    assert!(
-        !command("end_session", &blocked, generation)
-            .await
-            .status
-            .is_success()
+    // End answers before the sign-out. Without proof of the cleanup the console
+    // goes from "ending" back to "blocked", never to an end.
+    assert_eq!(
+        command("end_session", &blocked, generation).await.status,
+        StatusCode::OK
     );
-    let pending = get().await.json();
+    let pending = after_end(&s, &auth).await;
     assert_eq!(pending["session"]["phase"], "blocked");
+    assert_eq!(pending["repair"]["id"], "retry_cleanup");
     stub.fail_release.store(false, Ordering::Release);
     assert_eq!(
         command("end_session", &pending, generation + 1)
@@ -1130,7 +1144,7 @@ async fn console_end_retries_only_the_matching_generation_and_requires_cleanup_p
         command("end_session", &pending, generation).await.status,
         StatusCode::OK
     );
-    let ended = get().await.json();
+    let ended = after_end(&s, &auth).await;
     assert_eq!(ended["session"]["phase"], "idle");
     assert!(ended["repair"].is_null());
 }
@@ -1164,8 +1178,22 @@ async fn console_management_checks_revision_and_generation() {
     assert_eq!(post(disconnect(t.generation)).await.status, StatusCode::OK);
     let detached = get().await.json();
     assert_eq!(detached["session"]["phase"], "detached");
-    assert_eq!(post(json!({"op":"end_session","expected_revision":rev+3,"generation":detached["session"]["generation"]})).await.status,StatusCode::OK);
-    assert_eq!(get().await.json()["session"]["phase"], "idle");
+    let end = |revision: u64, generation: u64| {
+        post(json!({"op":"end_session","expected_revision":revision,"generation":generation}))
+    };
+    let generation = detached["session"]["generation"].as_u64().unwrap();
+    assert_eq!(end(rev + 2, generation).await.status, StatusCode::CONFLICT);
+    assert_eq!(
+        end(rev + 3, generation + 1).await.status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(end(rev + 3, generation).await.status, StatusCode::OK);
+    // Never a second time, while it ends or after.
+    assert!(!end(rev + 3, generation).await.status.is_success());
+    let ended = after_end(&s, &auth).await;
+    assert_eq!(ended["session"]["phase"], "idle");
+    let now = ended["access"]["revision"].as_u64().unwrap();
+    assert_eq!(end(now, generation).await.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
