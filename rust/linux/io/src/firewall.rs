@@ -173,10 +173,11 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
         &default,
         &advertised_interfaces()?,
     );
-    if a_policy_may_let_in(&firewalld(&["--get-active-policies"])?, &own) {
+    let all: Vec<String> = own.iter().chain(&ranges).cloned().collect();
+    if a_policy_may_let_in(&firewalld(&["--get-active-policies"])?, &all) {
         return Ok(None);
     }
-    for zone in own.iter().chain(&ranges) {
+    for zone in &all {
         let zone = firewalld(&[&format!("--zone={zone}"), "--list-all"])?;
         if zone_lets_in(&zone, ports, |name| {
             firewalld(&[&format!("--info-service={name}")])
