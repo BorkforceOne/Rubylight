@@ -159,14 +159,50 @@ fn receive_path_cost() -> Result<()> {
 }
 
 fn dual_stack() -> std::io::Result<UdpSocket> {
+    takes_ipv4_too("[::]:0")
+}
+
+/// An IPv6 socket on `address` as the host opens it, not IPv6-only.
+fn takes_ipv4_too(address: &str) -> std::io::Result<UdpSocket> {
     let socket = socket2::Socket::new(
         socket2::Domain::IPV6,
         socket2::Type::DGRAM,
         Some(socket2::Protocol::UDP),
     )?;
     socket.set_only_v6(false)?;
-    socket.bind(&"[::]:0".parse::<SocketAddr>().unwrap().into())?;
+    socket.bind(&address.parse::<SocketAddr>().unwrap().into())?;
     Ok(socket.into())
+}
+
+/// With `bind_address` set to one IPv6 address the host didn't start: Windows refuses IPv4 options
+/// on such a socket. An IPv4 address written as IPv6 still takes IPv4 clients.
+#[test]
+fn a_host_on_one_ipv6_address_answers_its_clients() -> Result<()> {
+    use anyhow::Context;
+    for (bound, client) in [
+        ("[::1]:0", "[::1]:0"),
+        ("[::ffff:127.0.0.1]:0", "127.0.0.1:0"),
+    ] {
+        let step = |what: &str| format!("{bound}: {what}");
+        let socket = takes_ipv4_too(bound).with_context(|| step("bind"))?;
+        let host = ReplySocket::new(socket).with_context(|| step("options"))?;
+        host.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+        let client = UdpSocket::bind(client)?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+        let reached = client.local_addr()?.ip();
+        client.send_to(b"ping", (reached, host.local_addr()?.port()))?;
+        let mut buffer = [0u8; 64];
+        let (size, peer, local) = host.receive(&mut buffer).with_context(|| step("receive"))?;
+        assert_eq!(&buffer[..size], b"ping", "{bound}");
+        assert_eq!(local.map(|ip| ip.to_canonical()), Some(reached), "{bound}");
+        host.answer_from(peer, local);
+        host.send_to(b"pong", peer)
+            .with_context(|| step("answer"))?;
+        let (size, from) = client.recv_from(&mut buffer)?;
+        assert_eq!(&buffer[..size], b"pong", "{bound}");
+        assert_eq!(from.ip(), reached, "{bound}");
+    }
+    Ok(())
 }
 
 /// Sends `host`'s replies to `peer` on every path, each freshly pinned to

@@ -135,16 +135,21 @@ impl ReplySocket {
     /// Ask Windows for each datagram's local address on `socket`.
     pub fn new(socket: UdpSocket) -> std::io::Result<Self> {
         let raw = SOCKET(socket.as_raw_socket() as usize);
-        let ipv6 = socket.local_addr()?.is_ipv6();
-        let mut options = Vec::with_capacity(2);
-        // An IPv6-only socket receives no IPv4 datagrams.
-        if !ipv6 || !socket2::SockRef::from(&socket).only_v6()? {
-            options.push((IPPROTO_IP, IP_PKTINFO));
-        }
-        if ipv6 {
-            options.push((IPPROTO_IPV6, IPV6_PKTINFO));
-        }
-        for (level, option) in options {
+        let local = socket.local_addr()?.ip();
+        // Windows refuses the option of a family that the socket can't receive (WSAEINVAL). One on
+        // a single address, also an IPv4 one written as IPv6, receives only that address's.
+        let (ipv4, ipv6) = match (local, local.to_canonical()) {
+            (IpAddr::V6(local), IpAddr::V6(_)) => {
+                let both = local.is_unspecified() && !socket2::SockRef::from(&socket).only_v6()?;
+                (both, true)
+            }
+            _ => (true, false),
+        };
+        let options = [
+            (ipv4, IPPROTO_IP, IP_PKTINFO),
+            (ipv6, IPPROTO_IPV6, IPV6_PKTINFO),
+        ];
+        for (_, level, option) in options.into_iter().filter(|(wanted, ..)| *wanted) {
             // SAFETY: the borrowed socket stays open, and the option takes this 4-byte BOOL.
             if unsafe { setsockopt(raw, level.0, option, Some(&1u32.to_ne_bytes())) }
                 == SOCKET_ERROR

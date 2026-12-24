@@ -1,0 +1,1 @@
+- **Rubylight starts with one IPv6 address as its Listen address.** Until now it stopped right at the start.
