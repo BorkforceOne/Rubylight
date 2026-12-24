@@ -3616,6 +3616,22 @@
       "zh": "Low Latency Mode",
       "zh_TW": "低延遲模式"
     },
+    "Low delay": {
+      "de": "Geringe Verzögerung",
+      "es": "Poco retraso",
+      "fr": "Faible retard",
+      "it": "Ritardo ridotto",
+      "ja": "低遅延",
+      "ko": "낮은 지연",
+      "pl": "Małe opóźnienie",
+      "pt_BR": "Pouco atraso",
+      "ru": "Низкая задержка",
+      "tr": "Düşük gecikme",
+      "uk": "Низька затримка",
+      "vi": "Độ trễ thấp",
+      "zh": "低延迟",
+      "zh_TW": "低延遲"
+    },
     "Low latency": {
       "de": "Niedrige Latenz",
       "es": "Baja latencia",
@@ -3711,22 +3727,6 @@
       "vi": "Giảm sớm hơn",
       "zh": "更早降低",
       "zh_TW": "更早降低"
-    },
-    "Lowest delay": {
-      "de": "Geringste Verzögerung",
-      "es": "Mínimo retraso",
-      "fr": "Retard minimal",
-      "it": "Ritardo minimo",
-      "ja": "最小遅延",
-      "ko": "최소 지연",
-      "pl": "Najmniejsze opóźnienie",
-      "pt_BR": "Menor atraso",
-      "ru": "Минимальная задержка",
-      "tr": "En düşük gecikme",
-      "uk": "Мінімальна затримка",
-      "vi": "Độ trễ thấp nhất",
-      "zh": "最低延迟",
-      "zh_TW": "最低延遲"
     },
     "Lowest latency": {
       "de": "Niedrigste Latenz",
