@@ -359,7 +359,8 @@ fn host_stages(case: &mut Case) {
 
     let encode = stream.encode_p95_ms.filter(|ms| *ms >= frame);
     let encoding = encode.is_some() || is("encode");
-    // The encoding time holds the wait for a card that the game fills: not a slow encoder.
+    // The encoding time holds the wait for a full card: not a slow encoder. A game usually
+    // fills it, but a small one can be full without any, at a high resolution.
     let waits = encoding && stream.graphics_card_full == Some(true);
     if encoding && !waits {
         let faster = match stream.encoder.as_deref() {
@@ -400,19 +401,34 @@ fn host_stages(case: &mut Case) {
     }
     if waits || is("convert") {
         let wait = stream.drawing_wait_p95_ms.filter(|_| waits);
-        case.add(
-            Cause::GraphicsCardBusy,
-            (Certainty::Measured, weight),
-            "The graphics card is too busy with the game to prepare the pictures in time.",
-            evidence(wait.map(|ms| {
-                format!(
-                    "The encoder waited up to {ms} ms (95% within) until the graphics card had drawn the desktop's picture; its own work isn't what is slow."
-                )
-            })),
+        let headline = if waits {
+            "The graphics card is full, so Windows draws the pictures late."
+        } else {
+            "The graphics card is too busy with the game to prepare the pictures in time."
+        };
+        let advice: &[&str] = if waits {
+            &[
+                "Usually a game does that: limit its frame rate or lower its graphics settings.",
+                "Lower the frame rate or resolution on the device.",
+                "Close other programs that use the graphics card.",
+            ]
+        } else {
             &[
                 "Limit the game's frame rate to the stream's, or lower its graphics settings.",
                 "Close other programs that use the graphics card.",
-            ],
+            ]
+        };
+        // A lower resolution helps with and without a game.
+        let smaller = (waits && u64::from(stream.width) * u64::from(stream.height) > 2560 * 1440)
+            .then(|| {
+                case.suggest(
+                    "max_stream_resolution",
+                    "2560x1440",
+                    "A less sharp picture on all devices with a larger screen.",
+                )
+            })
+            .flatten();
+        let suggestion = smaller.or_else(|| {
             (case.value("frame_limiter_enable") == "off")
                 .then(|| {
                     case.suggest(
@@ -421,7 +437,19 @@ fn host_stages(case: &mut Case) {
                         "Games are held near the stream's rate. Needs RivaTuner (RTSS).",
                     )
                 })
-                .flatten(),
+                .flatten()
+        });
+        case.add(
+            Cause::GraphicsCardBusy,
+            (Certainty::Measured, weight),
+            headline,
+            evidence(wait.map(|ms| {
+                format!(
+                    "The encoder waited up to {ms} ms (95% within) until the graphics card had drawn the desktop's picture; its own work isn't what is slow."
+                )
+            })),
+            advice,
+            suggestion,
         );
     }
     let captured_short = match (stream.game_fps, stream.captured_fps) {

@@ -201,7 +201,7 @@ Compare the same moving scene at the same resolution, frame rate, codec and bitr
 | --- | --- |
 | **Home → Frame rate** | Frames sent by the host. Repeated pictures can count toward this rate. |
 | **Encode** (p95) | Slower conversion and encoding completions, including asynchronous encoder work. |
-| **Host waits for drawing** (Nightjar's Debug overlay; `drawing_wait_*` in `stream timings`) | The part of the encoding time in which the encoder waited for the graphics card to draw the picture. Long, and named in the log, when the game fills the card: limit the game's frame rate or lower its graphics settings. The encoder isn't slow then. |
+| **Host waits for drawing** (Nightjar's Debug overlay; `drawing_wait_*` in `stream timings`) | The part of the encoding time in which the encoder waited for the graphics card to draw the picture. Long, and named in the log, when the card is full. Usually a game does that: limit its frame rate or lower its graphics settings. A lower resolution helps too, also without a game. The encoder isn't slow then. |
 | **Host processing** | Moonlight's reported interval: from the capture and encode output tick to entry into packetization. Prepared-packet queueing and pacing are separate; asynchronous encode time is shown as **Encoder time**. |
 | **Frame age** | Waiting from the capture or presentation timestamp until the host claims the frame. |
 | **Present to sent** | New pictures, from Windows' present to the last packet sent: capture, the wait for the claim, encoding and sending. Compare this, not Moonlight's host latency, with another host's present-to-sent figure. |

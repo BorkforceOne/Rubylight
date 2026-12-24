@@ -7,8 +7,9 @@
 //! most. Beside a game that fills the card, Windows' own drawing waits in line behind the game's.
 //!
 //! This module measures that wait apart, for four pictures a second (the ones
-//! `display_copy_times` times), and says when so many of them wait long that a game must fill the
-//! card. No other figure changes. A monitor's capture has no such times.
+//! `display_copy_times` times), and says when so many of them wait long that the card must be
+//! full. Usually a game does that; a small card can be full without one, at a high resolution.
+//! No other figure changes. A monitor's capture has no such times.
 
 use serde::Serialize;
 use std::{
@@ -43,7 +44,7 @@ pub struct Drawing {
     pub p50_us: u32,
     pub p95_us: u32,
     pub max_us: u32,
-    /// The game fills the graphics card.
+    /// The graphics card has no time to spare.
     pub card_full: bool,
 }
 

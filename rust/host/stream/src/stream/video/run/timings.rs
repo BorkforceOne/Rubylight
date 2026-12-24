@@ -45,7 +45,7 @@ impl TimingsWindow {
         }
     }
 
-    /// Ends a window of the wait for the card's drawing, and names a game that fills the card:
+    /// Ends a window of the wait for the card's drawing, and says when the card is full:
     /// in the encoding time alone that would read as a slow encoder.
     fn end_drawing_window(&mut self, now: Instant) {
         let s = &self.session;
@@ -59,7 +59,7 @@ impl TimingsWindow {
                 client = %s.launch.client.name,
                 drawing_wait_p50_ms = ms(|all| all.p50_us),
                 drawing_wait_p95_ms = ms(|all| all.p95_us),
-                "the game fills the graphics card, so the pictures of the desktop are drawn late; the encoder waits for them"
+                "the graphics card is full, so Windows draws the pictures of the desktop late; the encoder waits for them"
             ),
             Some(false) => tracing::info!(
                 client = %s.launch.client.name,
@@ -392,7 +392,7 @@ mod tests {
             &f.host,
             &s,
             String::new(),
-            Box::new(move |shown, output| {
+            Arc::new(move |shown, output| {
                 asked.send((shown.to_owned(), output.to_owned())).unwrap();
                 let _ = answers.recv_timeout(limit);
                 Some(60_000)
@@ -437,6 +437,52 @@ mod tests {
             .recv_timeout(limit)
             .expect("the thread ends with its stream");
         end.join().unwrap();
+    }
+
+    /// The frame limit follows the display's mode: it must not stop with the thread.
+    #[test]
+    fn a_report_thread_that_dies_leaves_the_display_to_the_stream_thread() {
+        let f = Fixture::new();
+        let s = f.session(f.client(u32::MAX), Role::Stream);
+        let readers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = readers.clone();
+        let mut timings =
+            TimingsWindow::new(&f.host, &s, Duration::from_micros(16_667), String::new());
+        timings.reports = Reports::reading(
+            &f.host,
+            &s,
+            String::new(),
+            Arc::new(move |_, _| {
+                let thread = std::thread::current();
+                let name = thread.name().unwrap_or_default().to_owned();
+                seen.lock().unwrap().push(name.clone());
+                assert_ne!(name, "stream-timings", "the report thread dies here");
+                Some(60_000)
+            }),
+        );
+        let tick = |timings: &mut TimingsWindow| {
+            let window = timings.end_window(Instant::now(), |_| {});
+            timings.reports.send(Tick {
+                shown: "shown".into(),
+                output: "own".into(),
+                backend: "idd-push",
+                stream_mhz: 60_000,
+                window: Some(window),
+            });
+        };
+        tick(&mut timings);
+        let waited = Instant::now();
+        while timings.reports.busy() && waited.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!timings.reports.busy());
+        tick(&mut timings);
+        tick(&mut timings);
+        let here = std::thread::current().name().unwrap_or_default().to_owned();
+        assert_eq!(
+            *readers.lock().unwrap(),
+            ["stream-timings".to_owned(), here.clone(), here]
+        );
     }
 
     #[test]

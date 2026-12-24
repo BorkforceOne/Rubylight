@@ -4,8 +4,11 @@
 //! The stream's thread did this between two pictures. Reading the display's mode asks Windows,
 //! which can hold the caller while a display changes, and the line's 130 fields alone took 0.26 ms
 //! (p50, 0.5 ms at most) on a gaming PC. The stream's thread now only hands over what it counted.
+//! Should the thread die, the stream's own thread moves the frame limit again ([`Follower`]):
+//! the warnings and the line stop, the limit does not.
 
 use super::super::super::*;
+use butterpollo_media_policy::pipeline_rates::PipelineRates;
 use std::sync::{
     atomic::AtomicBool,
     mpsc::{Sender, channel},
@@ -44,7 +47,7 @@ pub(super) struct Window {
 }
 
 /// Reads the refresh rate of the display shown, else of the stream's own, in millihertz.
-type ReadDisplay = dyn Fn(&str, &str) -> Option<u32> + Send;
+type ReadDisplay = dyn Fn(&str, &str) -> Option<u32> + Send + Sync;
 
 fn display_mhz(shown: &str, output: &str) -> Option<u32> {
     butterpollo_win_display::display::mode(shown)
@@ -61,39 +64,30 @@ pub(super) struct Reports {
     ticks: Option<Sender<Tick>>,
     busy: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// What the stream's thread needs to move the frame limit itself, once the thread is gone.
+    spare: Spare,
+}
+
+enum Spare {
+    Waiting(Shared, Arc<Session>, String, Arc<ReadDisplay>),
+    Used(Box<Follower>),
 }
 
 impl Reports {
     pub(super) fn start(host: &Shared, session: &Arc<Session>, gpu_adapter: String) -> Self {
-        Self::reading(host, session, gpu_adapter, Box::new(display_mhz))
+        Self::reading(host, session, gpu_adapter, Arc::new(display_mhz))
     }
 
     pub(super) fn reading(
         host: &Shared,
         session: &Arc<Session>,
         gpu_adapter: String,
-        read_display: Box<ReadDisplay>,
+        read_display: Arc<ReadDisplay>,
     ) -> Self {
-        let mut pipeline_log = butterpollo_media_policy::pipeline_rates::Sampler::default();
-        // Baseline the rate sampler at the instant the first window starts,
-        // so the first timing window is the stream's first five seconds
-        // instead of a start-up grace window; a slow game then warns after
-        // three complete windows (15 s).
-        let _ = pipeline_log.sample(
-            Instant::now(),
-            session.pipeline_counts(),
-            Duration::from_secs(5),
-        );
         let mut reporter = Reporter {
-            host: host.clone(),
-            session: session.clone(),
-            gpu_adapter,
-            read_display,
-            display_read: Duration::ZERO,
-            pipeline_log,
+            follower: Follower::new(host, session, gpu_adapter.clone(), read_display.clone()),
             source_rate: Default::default(),
             warned_virtual_display: false,
-            display_refresh_mhz: None,
         };
         let (ticks, due) = channel();
         let busy = Arc::new(AtomicBool::new(false));
@@ -112,23 +106,41 @@ impl Reports {
             ticks: Some(ticks),
             busy,
             thread,
+            spare: Spare::Waiting(host.clone(), session.clone(), gpu_adapter, read_display),
         }
     }
 
     /// The last tick is still under way: the next one waits for it, with all it counts.
     /// A thread that is gone is never busy, so that the counts don't pile up for it.
     pub(super) fn busy(&self) -> bool {
-        self.busy.load(Ordering::Acquire)
-            && self
-                .thread
-                .as_ref()
-                .is_some_and(|thread| !thread.is_finished())
+        self.busy.load(Ordering::Acquire) && self.alive()
     }
 
-    pub(super) fn send(&self, tick: Tick) {
-        self.busy.store(true, Ordering::Release);
-        if let Some(ticks) = &self.ticks {
+    fn alive(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+    }
+
+    pub(super) fn send(&mut self, tick: Tick) {
+        if self.alive()
+            && let Some(ticks) = &self.ticks
+        {
+            self.busy.store(true, Ordering::Release);
+            // A thread that dies between the check and here loses one tick; the next finds it.
             let _ = ticks.send(tick);
+            return;
+        }
+        if let Spare::Waiting(host, session, gpu_adapter, read_display) = &self.spare {
+            tracing::warn!(
+                client = %session.launch.client.name,
+                "the thread that reports the stream's timings is gone; the stream's own thread follows the display's frame limit again"
+            );
+            let follower = Follower::new(host, session, gpu_adapter.clone(), read_display.clone());
+            self.spare = Spare::Used(Box::new(follower));
+        }
+        if let Spare::Used(follower) = &mut self.spare {
+            follower.tick(&tick);
         }
     }
 }
@@ -142,21 +154,54 @@ impl Drop for Reports {
     }
 }
 
-struct Reporter {
+/// The part of a tick that moves the frame limit.
+struct Follower {
     host: Shared,
     session: Arc<Session>,
     gpu_adapter: String,
-    read_display: Box<ReadDisplay>,
+    read_display: Arc<ReadDisplay>,
     /// The longest read of the display since the last line.
     display_read: Duration,
-    pipeline_log: butterpollo_media_policy::pipeline_rates::Sampler,
-    source_rate: butterpollo_media_policy::pipeline_rates::SourceRate,
-    warned_virtual_display: bool,
     display_refresh_mhz: Option<u32>,
+    pipeline_log: butterpollo_media_policy::pipeline_rates::Sampler,
 }
 
-impl Reporter {
-    fn tick(&mut self, tick: Tick) {
+/// What a tick found, for the warnings and the line.
+struct Followed {
+    display_mhz: Option<u32>,
+    /// Of the five seconds that ended with the tick.
+    pipeline: Option<PipelineRates>,
+}
+
+impl Follower {
+    fn new(
+        host: &Shared,
+        session: &Arc<Session>,
+        gpu_adapter: String,
+        read_display: Arc<ReadDisplay>,
+    ) -> Self {
+        let mut pipeline_log = butterpollo_media_policy::pipeline_rates::Sampler::default();
+        // Baseline the rate sampler at the instant the first window starts,
+        // so the first timing window is the stream's first five seconds
+        // instead of a start-up grace window; a slow game then warns after
+        // three complete windows (15 s).
+        let _ = pipeline_log.sample(
+            Instant::now(),
+            session.pipeline_counts(),
+            Duration::from_secs(5),
+        );
+        Self {
+            host: host.clone(),
+            session: session.clone(),
+            gpu_adapter,
+            read_display,
+            display_read: Duration::ZERO,
+            display_refresh_mhz: None,
+            pipeline_log,
+        }
+    }
+
+    fn tick(&mut self, tick: &Tick) -> Followed {
         let session = self.session.clone();
         let s = &*session;
         // What the stream can show: its own rate, or the captured
@@ -206,27 +251,48 @@ impl Reporter {
             crate::telemetry::clear_gpu_busy();
             None
         };
-        let Some(window) = tick.window else {
-            return;
-        };
         // Pipeline frame rates since the last summary; the
         // sampler was baselined at stream start. The
         // source-rate warning is not a logging concern: it
         // feeds the console at every `min_log_level`, so it
         // samples and runs before the INFO-only timing line.
-        let rates = self
-            .pipeline_log
-            .sample(window.at, window.counts, Duration::from_secs(5));
-        let pipeline = rates
-            .as_ref()
-            .map(butterpollo_media_policy::pipeline_rates::PipelineRates::from);
-        let raw_source_mhz = pipeline.as_ref().and_then(|r| r.source_mhz);
-        let capture_mhz = pipeline.as_ref().and_then(|r| r.capture_mhz);
-        if let Some(source_mhz) = raw_source_mhz
+        let pipeline = tick.window.as_ref().and_then(|window| {
+            self.pipeline_log
+                .sample(window.at, window.counts, Duration::from_secs(5))
+                .as_ref()
+                .map(PipelineRates::from)
+        });
+        if let Some(source_mhz) = pipeline.as_ref().and_then(|r| r.source_mhz)
             && butterpollo_win_io::limiter::queue_clamping()
         {
             butterpollo_win_io::limiter::follow_queue_clamp(source_mhz, gpu_busy);
         }
+        Followed {
+            display_mhz,
+            pipeline,
+        }
+    }
+}
+
+struct Reporter {
+    follower: Follower,
+    source_rate: butterpollo_media_policy::pipeline_rates::SourceRate,
+    warned_virtual_display: bool,
+}
+
+impl Reporter {
+    fn tick(&mut self, tick: Tick) {
+        let session = self.follower.session.clone();
+        let s = &*session;
+        let Followed {
+            display_mhz,
+            pipeline,
+        } = self.follower.tick(&tick);
+        let Some(window) = tick.window else {
+            return;
+        };
+        let raw_source_mhz = pipeline.as_ref().and_then(|r| r.source_mhz);
+        let capture_mhz = pipeline.as_ref().and_then(|r| r.capture_mhz);
         // What the stream can show: its own rate, or the
         // captured display's where that is lower (read above).
         // The source rate against what the stream can show. A
@@ -271,7 +337,7 @@ impl Reporter {
                     );
                     let message = below_message(
                         pushed,
-                        crate::stream::launch_app(&self.host, &s.launch).is_some(),
+                        crate::stream::launch_app(&self.follower.host, &s.launch).is_some(),
                         source_mhz,
                         limit_mhz,
                     );
@@ -314,7 +380,7 @@ impl Reporter {
         mut window: Window,
         pipeline: Option<&butterpollo_media_policy::pipeline_rates::PipelineRates>,
     ) {
-        let s = &self.session;
+        let s = &self.follower.session;
         // Sorted after the lock the sender records into is released.
         let (pictures, send_gaps) = {
             let mut performance = s.stats.performance.lock().unwrap();
@@ -446,7 +512,7 @@ impl Reporter {
             // mean/max ms; the watcher's longest lookup, off the hot path.
             stage_checks_ms = %window.checks.take(),
             // The longest read of the display's mode, on this thread.
-            display_read_max_ms = std::mem::take(&mut self.display_read).as_secs_f64() * 1000.,
+            display_read_max_ms = std::mem::take(&mut self.follower.display_read).as_secs_f64() * 1000.,
             link_lookup_max_ms = window.link_lookup.as_secs_f64() * 1000.,
             send_interval_p95_ms = timing["send_interval_p95_ms"].as_f64().unwrap_or(0.),
             send_interval_p99_ms = timing["send_interval_p99_ms"].as_f64().unwrap_or(0.),

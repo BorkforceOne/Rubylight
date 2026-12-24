@@ -238,9 +238,9 @@ const STUTTER_WORDS: Record<string, string> = {
   capture: 'capturing the picture', convert: 'converting it', encode: 'encoding it', packetize: 'packing it', send: 'sending it',
 };
 
-/** Where the time went. The encoder's own time holds its wait for a card that the game fills. */
+/** Where the time went. The encoder's own time holds its wait for a full graphics card. */
 function lostWhere(stream: StreamSession, stage: string): string | undefined {
-  if (stage === 'encode' && stream.drawing_wait?.card_full) return 'waiting for the graphics card, which the game fills';
+  if (stage === 'encode' && stream.drawing_wait?.card_full) return 'waiting for the graphics card, which is full';
   return STUTTER_WORDS[stage];
 }
 
@@ -321,7 +321,7 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
       const [half, most] = [shortMs(drawing.p50_us / 1000), shortMs(drawing.p95_us / 1000)];
       lines.push(`Of that, waiting for the graphics card to draw the picture: 50% under ${half} ms, 95% under ${most} ms`);
     }
-    if (drawing?.card_full) lines.push('The game fills the graphics card');
+    if (drawing?.card_full) lines.push('The graphics card is full');
   } else {
     lines.push('Frame rate: no new pictures in the last seconds (a still picture)');
   }

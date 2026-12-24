@@ -142,13 +142,13 @@ test('stream health is one word and one sentence, from the host’s own findings
     stages: [{ id: 'encode', lost_ms: 642.5, percent: 93 }, { id: 'send', lost_ms: 22, percent: 3 }] };
   assert.deepEqual(state({ stutter: late, stutter_recent: recent }), { level: 'attention', label: 'Attention',
     cause: 'In the last 30 seconds, 94 of 3600 new pictures left this PC late; 643 ms of their time was lost encoding it.' });
-  // The encoder's time holds its wait for a card that the game fills: that is not a slow encoder.
+  // The encoder's time holds its wait for a full card: that is not a slow encoder.
   const waiting = { pictures: 20, p50_us: 7_400, p95_us: 13_100, max_us: 14_000, card_full: true };
-  assert.match(state({ stutter_recent: recent, drawing_wait: waiting }).cause, /643 ms of their time was lost waiting for the graphics card, which the game fills\.$/);
+  assert.match(state({ stutter_recent: recent, drawing_wait: waiting }).cause, /643 ms of their time was lost waiting for the graphics card, which is full\.$/);
   assert.match(state({ stutter_recent: recent, drawing_wait: { ...waiting, card_full: false } }).cause, /lost encoding it\.$/);
   assert.match(state({ stutter_recent: { ...recent, dominant: 'send' }, drawing_wait: waiting }).cause, /lost sending it\.$/);
   const request = telemetry.diagnosticsText(stream({ drawing_wait: waiting }), null);
-  assert.match(request, /Encoding: .*\nOf that, waiting for the graphics card to draw the picture: 50% under 7\.4 ms, 95% under 13(\.1)? ms\nThe game fills the graphics card\n/);
+  assert.match(request, /Encoding: .*\nOf that, waiting for the graphics card to draw the picture: 50% under 7\.4 ms, 95% under 13(\.1)? ms\nThe graphics card is full\n/);
   assert.doesNotMatch(telemetry.diagnosticsText(stream({ drawing_wait: null }), null), /graphics card/);
   // A stall older than the window no longer counts, however long the stream's whole report is.
   assert.equal(state({ stutter: late, stutter_recent: { ...recent, late_pictures: 20 } }).level, 'healthy');

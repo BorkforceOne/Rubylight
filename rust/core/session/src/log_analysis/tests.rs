@@ -89,7 +89,7 @@ const LINES: &[(&str, &str)] = &[
     ),
     (
         "graphics_card_full",
-        "2026-12-24T01:30:15.088024Z  WARN butterpollo_stream::stream::video::run::timings: the game fills the graphics card, so the pictures of the desktop are drawn late; the encoder waits for them client=TV drawing_wait_p50_ms=7.4 drawing_wait_p95_ms=13.1",
+        "2026-12-24T01:30:15.088024Z  WARN butterpollo_stream::stream::video::run::timings: the graphics card is full, so Windows draws the pictures of the desktop late; the encoder waits for them client=TV drawing_wait_p50_ms=7.4 drawing_wait_p95_ms=13.1",
     ),
     (
         "port_in_use",

@@ -63,7 +63,7 @@ pub struct Measured {
     /// draw the desktop's picture, 95% within.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawing_wait_p95_ms: Option<f64>,
-    /// So many pictures waited long for it that the game must fill the graphics card.
+    /// So many pictures waited long for it that the graphics card must be full.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graphics_card_full: Option<bool>,
     /// From the picture on the PC's screen to its last packet, 95% within.

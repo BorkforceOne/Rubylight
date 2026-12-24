@@ -445,6 +445,10 @@ fn a_game_that_fills_the_card_is_not_blamed_on_the_encoder() {
     assert!(findings.contains("graphics_card_busy"), "{answer:#}");
     assert!(findings.contains("up to 13.1 ms"), "{answer:#}");
     assert!(!findings.contains("encoder_too_slow"), "{answer:#}");
+    // No game need be running, and the advice to lower the 4K stream's resolution stays.
+    assert!(findings.contains("The graphics card is full"), "{answer:#}");
+    assert!(!findings.contains("busy with the game"), "{answer:#}");
+    assert!(findings.contains("max_stream_resolution"), "{answer:#}");
 
     // Waits that a card with time to spare has too leave the finding as it was.
     let mut host = Fake::new();
