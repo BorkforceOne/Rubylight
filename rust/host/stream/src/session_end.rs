@@ -31,16 +31,20 @@ pub enum Step {
     /// The monitors come back, the virtual displays go.
     Displays,
     /// The virtual mouse, touchpad and keyboard go, one after the other: with the process they
-    /// would all go at once (#362). Last, once the displays are back.
+    /// would all go at once (#362). Once the displays are back.
     InputDevices,
+    /// The displays once more, if they needed longer than their time: the devices seldom need all
+    /// of theirs, and monitors that stay off are the worse fault.
+    LateDisplays,
 }
 impl Step {
-    pub const ORDER: [Self; 5] = [
+    pub const ORDER: [Self; 6] = [
         Self::Clients,
         Self::McpBridge,
         Self::Streams,
         Self::Displays,
         Self::InputDevices,
+        Self::LateDisplays,
     ];
     /// The most it takes when only the host stops.
     const fn usual(self) -> Duration {
@@ -49,10 +53,12 @@ impl Step {
             Self::McpBridge => 2,
             Self::Streams | Self::Displays => 5,
             Self::InputDevices => 3,
+            // The host goes on for seconds.
+            Self::LateDisplays => 0,
         })
     }
     /// What it has for certain when Windows ends the session, however long the ones before it
-    /// took. Together they are [`WAIT`].
+    /// took. Together they are [`WAIT`]. Work between two steps comes off the next one's time.
     const fn certain(self) -> Duration {
         Duration::from_millis(match self {
             Self::Clients => 500,
@@ -60,6 +66,7 @@ impl Step {
             Self::Streams => 750,
             Self::Displays => 1750,
             Self::InputDevices => 1250,
+            Self::LateDisplays => 0,
         })
     }
     /// The most it takes when Windows began to end the session `gone` ago: all that is left but
@@ -227,6 +234,21 @@ mod tests {
         // All three devices one after the other, with time for the lines on the disk.
         let pauses = BETWEEN_AT_HOST_END * (VirtualDevice::ORDER.len() as u32 - 1);
         assert!(Step::InputDevices.certain() >= pauses + Duration::from_millis(200));
+    }
+
+    #[test]
+    fn late_displays_get_what_the_input_devices_leave() {
+        let late = WAIT - Step::InputDevices.certain();
+        assert_eq!(late + Step::Displays.at_session_end(late), late);
+        // No device was connected.
+        let left = Step::LateDisplays.at_session_end(late);
+        assert_eq!(left, Step::InputDevices.certain());
+        // The devices used all of theirs.
+        let devices = Step::InputDevices.at_session_end(late);
+        assert_eq!(
+            Step::LateDisplays.at_session_end(late + devices),
+            Duration::ZERO
+        );
     }
 
     #[test]

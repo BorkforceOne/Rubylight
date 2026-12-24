@@ -921,28 +921,19 @@ async fn run_logged(
     while !h.sessions.lock().unwrap().idle() && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    if h.has_displays_to_release() {
-        let display_wait = left(session_end.time_for(session_end::Step::Displays));
-        let releasing = h.clone();
-        if !within(display_wait, "display restore at shutdown", move || {
-            releasing.release_displays_for_shutdown();
-        })
-        .await
-        {
-            tracing::warn!(
-                "the displays had not finished restoring when the host's shutdown wait ran out"
-            );
-        }
-    }
-    // One after the other, and before Windows may end the host: with the process they would all
-    // go at once (#362).
-    let devices_wait = left(session_end.time_for(session_end::Step::InputDevices));
-    within(
-        devices_wait,
-        "virtual input devices at shutdown",
-        move || butterpollo_win_io::input::remove_virtual_devices_at_host_end(devices_wait),
+    let releasing = h.clone();
+    if !displays_then_devices(
+        |step| left(session_end.time_for(step)),
+        h.has_displays_to_release()
+            .then_some(move || releasing.release_displays_for_shutdown()),
+        butterpollo_win_io::input::remove_virtual_devices_at_host_end,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(
+            "the displays had not finished restoring when the host's shutdown wait ran out"
+        );
+    }
     // Every step has been taken, or its time ran out: the session's end, if it waits, may go on.
     session_end.ready();
     drop(webrtc);
@@ -1109,9 +1100,46 @@ fn step(name: &str, work: impl FnOnce() + Send + 'static) -> Option<std::sync::m
         .map(|_| finished)
 }
 async fn finished(step: std::sync::mpsc::Receiver<()>, wait: Duration) -> bool {
-    tokio::task::spawn_blocking(move || step.recv_timeout(wait).is_ok())
-        .await
-        .unwrap_or(false)
+    matches!(ended(step, wait).await, Ok(true))
+}
+/// Whether the step came to its end or failed, or the step itself while it still runs.
+async fn ended(
+    step: std::sync::mpsc::Receiver<()>,
+    wait: Duration,
+) -> Result<bool, std::sync::mpsc::Receiver<()>> {
+    use std::sync::mpsc::RecvTimeoutError;
+    tokio::task::spawn_blocking(move || match step.recv_timeout(wait) {
+        Ok(()) => Ok(true),
+        Err(RecvTimeoutError::Disconnected) => Ok(false),
+        Err(RecvTimeoutError::Timeout) => Err(step),
+    })
+    .await
+    .unwrap_or(Ok(false))
+}
+/// The last steps before Windows may end the host: gives the displays back, then removes the
+/// virtual input devices, one after the other, as with the process they would all go at once
+/// (#362). Displays that need longer than their time get what the devices leave of theirs. True
+/// when the displays are back.
+async fn displays_then_devices(
+    time_for: impl Fn(session_end::Step) -> Duration,
+    displays: Option<impl FnOnce() + Send + 'static>,
+    devices: impl FnOnce(Duration) + Send + 'static,
+) -> bool {
+    use session_end::Step;
+    let mut restored = match displays.map(|work| step("display restore at shutdown", work)) {
+        Some(Some(step)) => ended(step, time_for(Step::Displays)).await,
+        Some(None) => Ok(false),
+        None => Ok(true),
+    };
+    let wait = time_for(Step::InputDevices);
+    within(wait, "virtual input devices at shutdown", move || {
+        devices(wait)
+    })
+    .await;
+    if let Err(late) = restored {
+        restored = ended(late, time_for(Step::LateDisplays)).await;
+    }
+    matches!(restored, Ok(true))
 }
 
 #[cfg(test)]
@@ -1257,10 +1285,75 @@ mod shutdown_tests {
             .skip(1)
             .map(|wait| wait.split([')', ';']).next().unwrap())
             .collect();
-        let known = session_end::Step::ORDER
-            .map(|step| format!("session_end.time_for(session_end::Step::{step:?}"));
+        let [first @ .., _, _, _] = session_end::Step::ORDER;
+        let mut known = first
+            .map(|step| format!("session_end.time_for(session_end::Step::{step:?}"))
+            .to_vec();
+        // The last three, in `displays_then_devices`.
+        known.push("session_end.time_for(step".into());
         assert_eq!(steps, known);
         assert!(!shutdown.contains("Duration::from_secs("));
+    }
+
+    /// Displays that are late, and devices that need `devices`, after which there is `left`.
+    /// Returns whether the displays came back, and the steps that were asked for their time.
+    async fn late_displays(devices: Duration, left: Duration) -> (bool, Vec<session_end::Step>) {
+        use session_end::Step;
+        let (restored, waits) = std::sync::mpsc::channel::<()>();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let back = displays_then_devices(
+            |step| {
+                asked.borrow_mut().push(step);
+                if step != Step::LateDisplays {
+                    return Duration::from_millis(50);
+                }
+                // They come back once the devices are done, if there is time left for it.
+                if !left.is_zero() {
+                    restored.send(()).unwrap();
+                }
+                left
+            },
+            Some(move || {
+                let _ = waits.recv();
+            }),
+            move |_| std::thread::sleep(devices),
+        )
+        .await;
+        (back, asked.into_inner())
+    }
+
+    #[tokio::test]
+    async fn late_displays_are_waited_for_again_when_no_device_was_connected() {
+        let started = Instant::now();
+        let (back, asked) = late_displays(Duration::ZERO, Duration::from_secs(20)).await;
+        assert!(back, "the displays came back within what the devices left");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(asked, session_end::Step::ORDER[3..]);
+    }
+
+    #[tokio::test]
+    async fn late_displays_get_no_more_time_when_the_devices_used_all_of_theirs() {
+        let started = Instant::now();
+        let (back, asked) = late_displays(Duration::from_secs(20), Duration::ZERO).await;
+        assert!(!back, "the displays are not back");
+        assert_eq!(asked, session_end::Step::ORDER[3..]);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "Windows goes on"
+        );
+    }
+
+    #[tokio::test]
+    async fn displays_in_time_are_not_waited_for_twice() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let time_for = |step| {
+            asked.borrow_mut().push(step);
+            Duration::from_secs(20)
+        };
+        assert!(displays_then_devices(time_for, Some(|| ()), |_| ()).await);
+        assert!(displays_then_devices(time_for, None::<fn()>, |_| ()).await);
+        use session_end::Step::{Displays, InputDevices};
+        assert_eq!(asked.into_inner(), [Displays, InputDevices, InputDevices]);
     }
 
     #[test]
