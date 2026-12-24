@@ -1,7 +1,6 @@
 <script lang="ts">
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
-  import { linuxHost } from '../../lib/platform';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
@@ -369,7 +368,7 @@
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
       {#if firstDevice}
-        <p class="muted">{linuxHost ? 'The first device gets Everything.' : 'The first device gets Everything. Work access requires separate permission in Workstations.'}</p>
+        <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
       {/if}
       {#if !welcome}
         <details class="alternatives">

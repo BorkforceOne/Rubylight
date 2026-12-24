@@ -1,5 +1,5 @@
 //! Signed-in console setup and Work permissions. Discovery has no path to a
-//! Windows settings write, a sign-in prompt, or a workstation attachment.
+//! settings write, a sign-in prompt or a workstation attachment.
 use super::{error, response};
 use axum::{
     body::Bytes,
@@ -14,23 +14,20 @@ use butterpollo_session::workstation::setup::{
 };
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
+#[cfg(any(windows, test))]
 use butterpollo_win_io::{
     audio_route::workstation::{PinRefusal, RouteChecks},
-    workstation::{
-        self, ConnectionStatus, SessionProtocol,
-        controllers::{self, Exposure},
-        supervisor::setup::ClipboardPreflight,
-    },
+    workstation::{self, controllers::Exposure, supervisor::setup::ClipboardPreflight},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Pass,
     Blocked,
+    #[cfg(any(windows, test))]
     Unknown,
     Pending,
 }
@@ -54,8 +51,87 @@ impl Check {
     }
 }
 
+/// Only Windows has OS settings to repair. Never infer a live desktop
+/// from the presence of its programs or a completed host codec probe.
+#[derive(Default)]
+struct ProviderHints {
+    windows: bool,
+    children: Option<bool>,
+    child_busy: Option<bool>,
+    listener: Option<bool>,
+}
+
+#[cfg(windows)]
+fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
+    let discovery = Discovery::read(h);
+    (discovery.hints(), discovery.checks())
+}
+
+#[cfg(target_os = "linux")]
+fn discover(h: &Shared) -> (ProviderHints, Vec<Check>) {
+    use State::*;
+    use butterpollo_win_io::workstation::supervisor::setup;
+    let (signed_in, login) = match setup::signed_in() {
+        Ok(()) => (Pass, "This PC has an active, unlocked desktop."),
+        Err(reason) => (Blocked, reason),
+    };
+    let ready = h.work_runtime.get().is_some();
+    let (provider, programs) = if !setup::installed(false) {
+        (Blocked, setup::DESKTOP_REQUIRED)
+    } else if ready {
+        (Pass, "Work opened and closed a private Linux desktop.")
+    } else {
+        (
+            Pending,
+            "The desktop programs are installed. Run the Work check to verify isolation.",
+        )
+    };
+    let (encoder, video) = if ready {
+        (
+            Pass,
+            "Work captured and encoded a picture using software H.264.",
+        )
+    } else {
+        (
+            Pending,
+            "Work checks the H.264 software encoder on the private display.",
+        )
+    };
+    let (audio, sound) = if setup::installed(true) {
+        (
+            Pending,
+            "Work checks its own private PipeWire server when sound is enabled.",
+        )
+    } else {
+        (Blocked, setup::AUDIO_REQUIRED)
+    };
+    (
+        ProviderHints::default(),
+        vec![
+            Check::new("console", signed_in, "Local sign-in", login),
+            Check::new("provider", provider, "Independent desktop", programs),
+            Check::new("encoder", encoder, "Software encoding", video),
+            Check::new("playback", audio, "Playback", sound),
+            Check::new("audio", audio, "Microphone", sound),
+            Check::new(
+                "isolation",
+                Pending,
+                "Display and input isolation",
+                "Work verifies its private screen, keyboard and mouse at startup.",
+            ),
+            Check::new(
+                "clipboard",
+                Pending,
+                "Clipboard privacy",
+                "Work uses a separate clipboard on the private display.",
+            ),
+        ],
+    )
+}
+
 /// No WTS IDs, account names, COM error strings, GPU identifiers or endpoint
 /// names cross the console boundary. Never infer isolation from discovery.
+#[cfg(any(windows, test))]
 struct Discovery {
     build: Option<u32>,
     edition: Option<workstation::Edition>,
@@ -71,8 +147,21 @@ struct Discovery {
     clipboard: ClipboardPreflight,
 }
 
+#[cfg(any(windows, test))]
 impl Discovery {
+    fn hints(&self) -> ProviderHints {
+        ProviderHints {
+            windows: true,
+            children: self.children,
+            child_busy: self.child_busy,
+            listener: self.listener,
+        }
+    }
+
+    #[cfg(windows)]
     fn read(h: &Shared) -> Self {
+        use butterpollo_win_io::workstation::{ConnectionStatus, SessionProtocol, controllers};
+        use std::sync::atomic::Ordering;
         // Asked first: the check can end while Windows answers, and its session is gone by then.
         let own_child = services::check_opens_child(h);
         let session = workstation::inventory().ok();
@@ -399,6 +488,33 @@ fn parse_agent_command(body: &[u8]) -> Option<AgentCommandKind> {
     }
 }
 
+/// Home polls this frequently. Read only the non-blocking local audience
+/// snapshot. No device identities, policy reads or desktop discovery here.
+pub(super) fn overview(h: &Shared) -> Option<Value> {
+    let endpoint = h.workspaces.get()?;
+    let control = endpoint.local_control()?;
+    let mut value = json!({"enabled":true, "readiness":"unavailable"});
+    if control.disconnect_pending() {
+        value["emergency"] = json!("disconnecting");
+    } else if control.requires_local_approval() {
+        value["emergency"] = json!("approval_required");
+    }
+    if let Some(state) = control.try_state() {
+        let phase = state.phase.console_name();
+        value["phase"] = json!(phase);
+        value["viewer_count"] = json!(state.viewers);
+        value["readiness"] = if phase == "blocked" {
+            json!("blocked")
+        } else {
+            json!("ready")
+        };
+        if let Some(port) = h.guest_net.browser_port() {
+            value["port"] = json!(port);
+        }
+    }
+    Some(value)
+}
+
 fn agent_hud_json(h: &Shared) -> Option<Value> {
     use butterpollo_session::mcp_bridge::unix_time_ms;
     use rubylight_native_api::mcp_ipc::AgentState;
@@ -570,7 +686,7 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
 fn enrich(
     h: &Shared,
     value: &mut Value,
-    discovery: &Discovery,
+    discovery: ProviderHints,
     guidance: Option<SetupRepairKind>,
 ) -> Result<(), AccessError> {
     use SetupRepairKind::*;
@@ -616,6 +732,21 @@ fn enrich(
         .as_ref()
         .map(|r| r.capabilities())
         .unwrap_or_default();
+    if let Some(port) = h.guest_net.browser_port() {
+        value["browser_port"] = json!(port);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use butterpollo_win_io::workstation::{
+            approval, identity::ApprovedExecutable, supervisor::setup,
+        };
+        let audio = setup::installed(true);
+        value["provisionable"] = json!({
+            "desktop_presentation":setup::installed(false),
+            "playback":audio, "microphone":audio, "local_approval":approval::available(),
+            "terminal": ApprovedExecutable::terminal_available(),
+        });
+    }
     value["capabilities"] = json!({
         "wheel_input":caps.wheel_input, "pen_input":caps.pen_input, "security_key":caps.security_key,
         "clipboard_image":caps.clipboard_image,"files_download":caps.files_download,
@@ -687,6 +818,19 @@ fn enrich(
                     row["detail"] = json!("Work verified its isolated playback route.");
                     continue;
                 }
+                Some("audio")
+                    if !discovery.windows
+                        && !policy.microphone
+                        && !unreadable
+                        && !matches!(
+                            blocker,
+                            Some(StartupBlocker::Audio | StartupBlocker::Microphone)
+                        ) =>
+                {
+                    row["state"] = json!("pass");
+                    row["detail"] = json!("Microphone forwarding is off.");
+                    continue;
+                }
                 Some("audio") => {
                     // Work without a microphone can be refused over sound too: keep that reason.
                     if !pending {
@@ -702,13 +846,16 @@ fn enrich(
                     continue;
                 }
                 Some("playback") if pending => continue,
-                Some("playback") => ConfigureVirtualAudio,
+                Some("playback") if discovery.windows => ConfigureVirtualAudio,
+                Some("playback") => continue,
                 Some("clipboard" | "isolation") if state == "ready" => {
                     row["state"] = json!("pass");
                     row["detail"] = json!("Checked when Work started.");
                     continue;
                 }
-                Some("clipboard") if row["state"] == json!("blocked") => DisableClipboardSync,
+                Some("clipboard") if discovery.windows && row["state"] == json!("blocked") => {
+                    DisableClipboardSync
+                }
                 Some("isolation") => {
                     if isolation_lost {
                         row["state"] = json!("blocked");
@@ -745,7 +892,7 @@ fn enrich(
             value["repair"] = repair(ConfigureApplications, blocker);
         } else if discovery.children == Some(false) {
             value["repair"] = repair(EnableChildSessions, blocker);
-        } else if clipboard_blocked {
+        } else if discovery.windows && clipboard_blocked {
             value["repair"] = repair(DisableClipboardSync, blocker);
         }
     }
@@ -825,6 +972,18 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         && let Ok(command) = serde_json::from_slice::<SetupCommand>(&body)
     {
         use SetupRepairKind::*;
+        #[cfg(target_os = "linux")]
+        if matches!(
+            command,
+            SetupCommand::Repair {
+                repair_id: EnableChildSessions
+                    | DisableClipboardSync
+                    | VerifyRdpListener
+                    | ConfigureVirtualAudio
+            }
+        ) {
+            return refused(AccessError::Invalid);
+        }
         if let SetupCommand::Repair {
             repair_id: kind @ (VerifyRdpListener | ConfigureVirtualAudio | ConfigureApplications),
         } = &command
@@ -881,9 +1040,9 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         let result = tokio::task::spawn_blocking(move || {
             let mut value = runtime.management(&h, op)?;
             if status {
-                let discovery = Discovery::read(&h);
-                value["checks"] = json!(discovery.checks());
-                enrich(&h, &mut value, &discovery, guidance)
+                let (discovery, checks) = discover(&h);
+                value["checks"] = json!(checks);
+                enrich(&h, &mut value, discovery, guidance)
                     .map_err(|_| rubylight_native_api::error::ErrorCode::Internal)?;
                 let config = h
                     .config
@@ -943,8 +1102,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
     };
     let result = tokio::task::spawn_blocking(move || -> Result<Value, AccessError> {
         let Some(request) = update else {
-            let discovery = Discovery::read(&h);
-            let mut checks = discovery.checks();
+            let (discovery, mut checks) = discover(&h);
             name_refusal(&h, &mut checks);
             let background_mode = {
                 let config = h.config.read().map_err(|_| AccessError::Unavailable)?;
@@ -962,7 +1120,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
                 "enabled": false, "checks": checks, "access": access,
                 "background_mode": background_mode, "background_start": background_start(&h),
             });
-            enrich(&h, &mut value, &discovery, guidance)?;
+            enrich(&h, &mut value, discovery, guidance)?;
             attach_agent_hud(&h, &mut value);
             return Ok(value);
         };
@@ -1411,7 +1569,7 @@ mod tests {
             .unwrap();
         let said = |phase: &str, repair: Value| {
             let mut value = json!({"session": {"phase": phase}, "repair": repair});
-            enrich(&f.host, &mut value, &unavailable(), None).unwrap();
+            enrich(&f.host, &mut value, unavailable().hints(), None).unwrap();
             let message = value["setup_message"].as_str().unwrap().to_owned();
             let offered = value["repair"]["id"] == "retry_cleanup";
             assert_eq!(message.starts_with("Work cleanup is pending"), offered);
@@ -1481,7 +1639,7 @@ mod tests {
         let mut checks = discovery.checks();
         name_refusal(host, &mut checks);
         let mut value = json!({ "checks": checks, "session": session });
-        enrich(host, &mut value, discovery, None).unwrap();
+        enrich(host, &mut value, discovery.hints(), None).unwrap();
         value
     }
 

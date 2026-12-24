@@ -1,33 +1,37 @@
-//! The helpers a workstation runs in. None start here.
-use super::{Never, unsupported};
+//! The same Work supervisor runs on a private X server and user-session audio graph.
+use super::unsupported;
 use crate::ipc::WorkstationMedia;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
-use butterpollo_session::{
-    audio_scope::Identity,
-    workstation::{
-        child::ChildSessions,
-        presentation::{
-            bridge::{ApprovalScope, Selection},
-            feed::WindowSource,
-        },
-        provider::ProviderError,
-        supervisor::{
-            AccountKey, Application, Channel, LaunchBackend, Launcher, Reply, Request,
-            SupervisedDesktop, VideoLauncher, WorkerStamp,
-        },
+use butterpollo_session::workstation::{
+    child::ChildSessions,
+    presentation::{
+        bridge::{ApprovalScope, Selection},
+        feed::WindowSource,
+    },
+    provider::ProviderError,
+    supervisor::{
+        AccountKey, Application, Channel, LaunchBackend, Launcher, Reply, Request,
+        SupervisedDesktop, VideoLauncher, WorkerStamp,
     },
 };
 use service::{Answer, Operation, Process};
 
+mod launcher;
+mod owner;
+mod sandbox;
 pub mod service;
 pub mod setup;
 pub mod share;
+mod worker;
+
+const DEFAULT_SIZE: (u32, u32) = (1280, 720);
 
 type ProviderResult<T> = std::result::Result<T, ProviderError>;
 
 use super::identity::ApprovedExecutable;
+use butterpollo_session::workstation::supervisor::approved;
 
 /// No Windows executable-sharing delay applies on this platform.
 pub fn patience_ends() -> std::time::Instant {
@@ -37,31 +41,36 @@ pub fn patience_ends() -> std::time::Instant {
 pub fn patiently(path: &std::path::Path, _: std::time::Instant) -> Result<ApprovedExecutable> {
     ApprovedExecutable::pin(path)
 }
-pub use super::identity::WorkerIdentity;
+pub use super::identity::{PlaybackSource, WorkerIdentity};
 
 #[derive(Clone)]
-pub struct ApprovedApplication(Never);
+pub struct ApprovedApplication {
+    id: u64,
+    program: approved::Program<ApprovedExecutable, [u8; 32]>,
+    video: AppVideo,
+}
 impl ApprovedApplication {
     pub fn new(
-        _id: u64,
-        _image: &ApprovedExecutable,
-        _negotiated: &Negotiated,
-        _config: &Config,
+        id: u64,
+        image: &ApprovedExecutable,
+        settings: &Negotiated,
+        config: &Config,
     ) -> Result<Self> {
-        Err(unsupported())
+        ensure!(id != 0);
+        Ok(Self {
+            id,
+            program: approved::Program::seen(image)?,
+            video: AppVideo::project(settings, config)?,
+        })
     }
     pub fn id(&self) -> u64 {
-        match self.0 {}
+        self.id
     }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlaybackSource {
-    pub app: u64,
-    pub identity: Identity,
 }
 
 pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     type Source: WindowSource<Encoded = Vec<u8>>;
+    fn damage_fd(source: &Self::Source) -> Option<std::os::fd::BorrowedFd<'_>>;
     fn configure_video(&mut self, video: AppVideo) -> Result<()>;
     fn approve(&mut self, id: u64, image: ApprovedExecutable, video: AppVideo) -> Result<()>;
     fn withdraw(&mut self, id: u64);
@@ -104,70 +113,63 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
         Ok(Vec::new())
     }
 }
-/// This process is never a helper.
-pub fn run_helper(_factory: impl WindowFactory) -> Option<Result<()>> {
-    None
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Setup {
+    parent: u32,
+    child: u32,
+    video: AppVideo,
+    playback: bool,
+    microphone: bool,
 }
 
-/// A launcher that starts nothing.
-struct Nowhere;
-struct NoHelper(Never);
-impl Channel for NoHelper {
-    fn stop(&mut self) {
-        match self.0 {}
-    }
-    fn exchange(&mut self, _request: Request) -> ProviderResult<Reply> {
-        match self.0 {}
-    }
-    fn reap(&mut self) -> ProviderResult<()> {
-        match self.0 {}
+fn private<T>(result: Result<T>) -> ProviderResult<T> {
+    result.map_err(|error| {
+        let refusal=super::refusal::classify(&error,butterpollo_session::workstation::supervisor::RefusalReason::WorkerCheck);
+        tracing::debug!(status=refusal.status,reason=?refusal.reason,"Work helper declined a request");
+        refusal.into_error()
+    })
+}
+
+fn checked<T>(result: ProviderResult<T>) -> Result<T> {
+    result.map_err(|_| anyhow::anyhow!("Work rejected a helper operation"))
+}
+
+pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
+    let mut args = std::env::args_os().skip(1);
+    let flag = args.next()?;
+    match flag.to_str()? {
+        sandbox::OWNER if args.next().is_none() => Some(owner::run()),
+        sandbox::WORKER => Some((|| {
+            let mut pid = || {
+                args.next()
+                    .and_then(|v| v.to_str()?.parse::<u32>().ok())
+                    .context("missing display process")
+            };
+            let (display, manager) = (pid()?, pid()?);
+            ensure!(args.next().is_none());
+            worker::run(factory, display, manager)
+        })()),
+        super::identity::RUN_APPROVED if args.next().is_none() => {
+            Some(super::identity::run_approved())
+        }
+        _ => None,
     }
 }
-impl Launcher for Nowhere {
-    type Handle = NoHelper;
-    fn owner(&mut self) -> ProviderResult<(NoHelper, u32)> {
-        Err(ProviderError::Unavailable)
-    }
-    fn worker(
-        &mut self,
-        owner: &NoHelper,
-        _pair: ChildSessions,
-    ) -> ProviderResult<(NoHelper, WorkerStamp)> {
-        match owner.0 {}
-    }
-    fn verify(
-        &self,
-        owner: &NoHelper,
-        _worker: &NoHelper,
-        _pair: ChildSessions,
-        _stamp: WorkerStamp,
-    ) -> ProviderResult<AccountKey> {
-        match owner.0 {}
-    }
-    fn verify_closed(&self, owner: &NoHelper, _patient: bool) -> ProviderResult<()> {
-        match owner.0 {}
-    }
-}
-impl VideoLauncher for Nowhere {
-    type Media = WorkstationMedia;
-    fn prepare_media(&self, worker: &NoHelper) -> ProviderResult<(WorkstationMedia, String)> {
-        match worker.0 {}
-    }
-    fn verify_media(&self, worker: &NoHelper, _media: &WorkstationMedia) -> ProviderResult<()> {
-        match worker.0 {}
-    }
-}
+
 pub fn provisioned_desktop(
-    _sign_in: super::desktop::SignIn,
-    _apps: Vec<ApprovedApplication>,
-    _link: service::WorkerLink,
-    _playback: bool,
-    _microphone: bool,
-    _needs_one: bool,
+    sign_in: super::desktop::SignIn,
+    apps: Vec<ApprovedApplication>,
+    link: service::WorkerLink,
+    playback: bool,
+    microphone: bool,
+    needs_one: bool,
 ) -> Result<
     SupervisedDesktop<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + use<>>,
 > {
-    Err::<SupervisedDesktop<Nowhere>, _>(unsupported())
+    ensure!(matches!(sign_in, super::desktop::SignIn::Automatic));
+    let launcher = launcher::Private::new(link, apps, playback, microphone, needs_one)?;
+    Ok(SupervisedDesktop::new(launcher, false))
 }
 
 pub fn game_launcher(
@@ -176,5 +178,5 @@ pub fn game_launcher(
     _video: (&Negotiated, &Config),
     _link: service::WorkerLink,
 ) -> Result<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static + use<>> {
-    Err::<Nowhere, _>(unsupported())
+    Err::<launcher::Private, _>(unsupported())
 }

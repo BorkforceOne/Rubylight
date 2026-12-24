@@ -61,6 +61,27 @@ reply address selection. Only socket operations, control messages and timers are
 specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven
 packets, advancing only by the number accepted before the next pacing deadline.
 
+### Linux Work sessions
+
+[Session policy](../rust/core/session/src/workstation) owns grants, attachments, application
+pinning, transfer limits, presentation pacing and the private supervisor RPC. The
+[host](../rust/host/stream/src/workstation) runs one coordinator for either platform.
+Only the local launcher, handles and worker routes depend on the operating system.
+
+The [Linux launcher](../rust/linux/io/src/workstation/supervisor) starts Bubblewrap under
+the active account. The owner and worker prove their identity with kernel credentials,
+process handles and the private namespaces. The owner holds Xvfb and Openbox. A profile
+lock lasts until the sandbox exits. The host passes a verified directory descriptor for
+Work Documents and a separate descriptor for each approved executable. The worker never
+asks the host to open an executable by name.
+
+A grant change interrupts the worker over a separate socket. Each service request also
+carries the grant generation that sent it. Old video, input, microphone and clipboard
+work stops at this boundary. XDamage wakes a quiet feed and the private PipeWire graph
+runs only when requested. A resize checks the live windows, retires the old input route
+and changes the single Xvfb output. Recovery checks the sandbox lock before forgetting
+the private panel. It cannot change a monitor on the local desktop.
+
 ## The Radeon frame path
 
 For standard H.264, HEVC and AV1 streams on supported AMD GPUs:

@@ -627,6 +627,15 @@ impl HostMcpDispatcher {
         self.lock_guard().config().enabled
     }
 
+    /// A physical consent dialog cannot run while an assistant can
+    /// operate the desktop or is awaiting its own local approval.
+    pub fn console_idle(&self, now_ms: u64) -> bool {
+        matches!(
+            self.lock_guard().state(now_ms),
+            AgentState::Disabled | AgentState::Idle | AgentState::Killed
+        )
+    }
+
     /// Returns the currently effective [`AgentGuardConfig`].
     pub fn config(&self) -> AgentGuardConfig {
         self.lock_guard().config().clone()

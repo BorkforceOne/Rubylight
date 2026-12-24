@@ -76,6 +76,9 @@ struct Hooks<D: ChildDesktop> {
     serve: Serve<D>,
     start_browser: StartBrowser<D>,
     launch_app: LaunchApp<D>,
+    watch_lock: fn(&Arc<WorkstationRuntime>, &Shared) -> AnyResult<()>,
+    #[cfg(target_os = "linux")]
+    browser_control_supported: bool,
 }
 
 pub enum Request {
@@ -99,6 +102,9 @@ pub struct WorkstationRuntime {
     pub(super) port: u16,
     pub(super) changed: tokio::sync::watch::Sender<u64>,
     lock: Mutex<Option<SessionLockWatch>>,
+    /// Public pages see only the setup result. Consent always checks the live seat.
+    #[cfg(target_os = "linux")]
+    pub browser_control_supported: bool,
     pub(super) management: Mutex<()>,
     pub(crate) admission: Mutex<()>,
 }
@@ -530,7 +536,7 @@ trait Plane: Send + Sync {
     fn sign_out(&self, h: &Shared);
     /// What to say of a request refused because Work is ending.
     fn ending_why(&self) -> Option<&'static str>;
-    fn pc_lock(&self, h: &Shared, lock: Lock);
+    fn pc_lock(&self, h: &Shared, lock: Lock, login: bool);
 }
 pub fn access_path(peer: SocketAddr) -> AccessPath {
     match network::peer_reach(peer) {
@@ -596,7 +602,7 @@ impl WorkstationRuntime {
     pub fn register(
         h: &Shared,
         evidence: &IsolationEvidence,
-        services: Arc<super::services::WindowsServices>,
+        services: Arc<super::services::DesktopServices>,
         socket: TcpListener,
         sign_in: SignIn,
         apps: Vec<ApprovedApplication>,
@@ -619,6 +625,9 @@ impl WorkstationRuntime {
             Hooks {
                 serve: listener::supervised,
                 start_browser: listener::start_browser,
+                watch_lock: Self::watch_lock,
+                #[cfg(target_os = "linux")]
+                browser_control_supported: butterpollo_win_io::pairing_popup::supports_approval(),
                 launch_app: |live, _, owner, app, allowed| {
                     live.launch_approved_application(owner, app, allowed)
                 },
@@ -643,6 +652,16 @@ impl WorkstationRuntime {
             Hooks {
                 serve: listener::fixture::connect,
                 start_browser: listener::fixture::start,
+                #[cfg(target_os = "linux")]
+                browser_control_supported: false,
+                #[cfg(target_os = "linux")]
+                watch_lock: |work, h| {
+                    let watch = SessionLockWatch::fixture(work.lock_handler(h, false));
+                    *work.lock.lock().unwrap() = Some(watch);
+                    Ok(())
+                },
+                #[cfg(not(target_os = "linux"))]
+                watch_lock: Self::watch_lock,
                 launch_app: |live, services, owner, app_id, allowed| {
                     let session = live
                         .owned_session()
@@ -673,6 +692,9 @@ impl WorkstationRuntime {
             serve,
             start_browser,
             launch_app,
+            watch_lock,
+            #[cfg(target_os = "linux")]
+            browser_control_supported,
         } = hooks;
         static INSTALL: Mutex<()> = Mutex::new(());
         let _guard = INSTALL
@@ -737,11 +759,16 @@ impl WorkstationRuntime {
             port,
             changed: tokio::sync::watch::channel(0).0,
             lock: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            browser_control_supported,
             management: Mutex::new(()),
             admission: Mutex::new(()),
         });
         let (start, handle) = listener::prepare(h, socket, &instance)?;
         *instance.listener.lock().unwrap() = Some(handle);
+        // Keep the listener parked and the catalog unpublished until Work
+        // can observe the login. A failed setup must be safe to repeat.
+        watch_lock(&instance, h)?;
         h.workspaces
             .set(endpoint)
             .map_err(|_| anyhow::anyhow!("Work catalog busy"))?;
@@ -757,27 +784,47 @@ impl WorkstationRuntime {
         start
             .send(())
             .map_err(|_| anyhow::anyhow!("Work listener unavailable"))?;
-        runtime(h).watch_lock(h);
         h.maintain_wake().notify_one();
         Ok(())
     }
-    /// From now on a lock of this PC reaches Work. Without the watch Work goes on, as with
-    /// the setting off.
-    fn watch_lock(self: &Arc<Self>, h: &Shared) {
+    fn lock_handler(self: &Arc<Self>, h: &Shared, _login: bool) -> impl Fn(Lock) + Send + 'static {
         let (host, work) = (Arc::downgrade(h), Arc::downgrade(self));
-        let watch = SessionLockWatch::start(move |lock| {
+        move |lock| {
             if let (Some(h), Some(work)) = (host.upgrade(), work.upgrade())
                 && let Ok(_gate) = work.enter()
             {
-                work.engine.pc_lock(&h, lock);
+                #[cfg(target_os = "linux")]
+                if _login && lock != Lock::Unlocked {
+                    // Close admission even if a status or audio call holds
+                    // the coordinator. Only wake listeners after retirement.
+                    h.work_locked.store(true, Ordering::Release);
+                }
+                work.engine.pc_lock(&h, lock, _login);
+                #[cfg(target_os = "linux")]
+                if _login {
+                    if lock == Lock::Unlocked {
+                        h.work_locked.store(false, Ordering::Release);
+                    }
+                    work.notify();
+                }
             }
-        });
+        }
+    }
+    /// On Linux the login watch must explicitly open the gate at startup.
+    fn watch_lock(self: &Arc<Self>, h: &Shared) -> AnyResult<()> {
+        #[cfg(target_os = "linux")]
+        h.work_locked.store(true, Ordering::Release);
+        let watch = SessionLockWatch::start(self.lock_handler(h, true));
         match watch {
             Ok(watch) => *self.lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(watch),
+            #[cfg(windows)]
             Err(error) => tracing::warn!(
-                "Windows doesn't tell when this PC is locked, so that disconnects nobody from Work: {error:#}"
+                "Screen lock notifications are unavailable. Work cannot disconnect on lock: {error:#}"
             ),
+            #[cfg(target_os = "linux")]
+            Err(error) => return Err(error.context("Work requires a screen lock watch")),
         }
+        Ok(())
     }
     /// Send the watch what Windows sends it when `session` is locked or unlocked. `idle` is how
     /// long ago the last input was then, or `None` if Windows doesn't say.
@@ -910,6 +957,9 @@ impl WorkstationRuntime {
         stream: listener::Stream,
     ) {
         let Ok(_gate) = self.enter() else { return };
+        if h.work_interrupted() {
+            return;
+        }
         let Ok(connection) = stream.sock.try_clone().map(Arc::new) else {
             return;
         };
@@ -1016,6 +1066,27 @@ impl Book {
     }
     fn prune<D: ChildDesktop>(&mut self, h: &Shared, live: &mut Live<D>) {
         let before = self.visits.len();
+        // A sender can observe the login lock and detach before the lock
+        // callback acquires the coordinator. Keep the reason in that race.
+        #[cfg(target_os = "linux")]
+        if h.work_locked.load(Ordering::Acquire)
+            && let Some(s) = live.workstation()
+        {
+            // While admission is closed a viewer may leave before the
+            // controller. Keep both visits until the generation advances.
+            if live.phase() == CoordinatorPhase::Active {
+                return;
+            }
+            if self.locked_out.0 != s.generation() {
+                self.locked_out = (s.generation(), BTreeSet::new());
+            }
+            self.locked_out.1.extend(
+                self.visits
+                    .iter()
+                    .filter(|v| !v.fenced)
+                    .map(|v| v.member.device.clone()),
+            );
+        }
         let control = self.browser_controls();
         self.visits.retain(|v| {
             if v.fenced {
@@ -1238,6 +1309,20 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         }
         live.expire_start();
         let mut grant = grant(h, c, path).ok_or(Denied)?;
+        #[cfg(target_os = "linux")]
+        if h.work_locked.load(Ordering::Acquire)
+            && !matches!(
+                &r,
+                Request::Status
+                    | Request::Session(wire::SessionRequest {
+                        action: wire::SessionAction::Disconnect {}
+                            | wire::SessionAction::End { .. },
+                        ..
+                    })
+            )
+        {
+            return Err(Denied);
+        }
         if matches!(
             live.phase(),
             CoordinatorPhase::Active | CoordinatorPhase::Detached
@@ -1246,8 +1331,25 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         }
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
         book.prune(h, &mut live);
-        let inventory = self.inventory(&live)?;
         let (blocked, provider_ready) = status_readiness(&live, &self.resources.journal);
+        // A locked login can report that it disconnected the device. It
+        // cannot enumerate apps, windows or processes for that device.
+        let (inventory, provider_ready) = if h.work_interrupted() {
+            (Inventory::default(), false)
+        } else {
+            match self.inventory(&live) {
+                Ok(inventory) => (inventory, provider_ready),
+                // The worker can see login1 lock before the host's watch.
+                // Status may report unavailable without enumerating apps.
+                Err(_)
+                    if h.work_interrupted()
+                        || (cfg!(target_os = "linux") && matches!(&r, Request::Status)) =>
+                {
+                    (Inventory::default(), false)
+                }
+                Err(error) => return Err(error),
+            }
+        };
         let facts = book.facts(&live, c, path, &inventory, blocked, provider_ready);
         if facts.attached && !facts.caller_is_controller {
             grant = CallerGrant::viewer(&viewer(h, c, path).ok_or(Denied)?);
@@ -1471,7 +1573,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         let current = || {
                             !cancel.load(Ordering::Acquire)
                                 && !h.stop.load(Ordering::Acquire)
-                                && !h.work_access.disconnect_pending()
+                                && !h.work_interrupted()
                         };
                         if !current() || (handoff && book.browser_controls()) {
                             let _ = live.cancel_start(attempt);
@@ -1911,7 +2013,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
     fn accept(&self, h: &Shared, c: Client, path: AccessPath, stream: listener::Stream) {
         self.connect(h, c, path, stream)
     }
-    fn pc_lock(&self, h: &Shared, lock: Lock) {
+    fn pc_lock(&self, h: &Shared, lock: Lock, _login: bool) {
         let Ok(mut live) = self.live.lock() else {
             return;
         };
@@ -1923,13 +2025,36 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                 let devices = live.workstation().map_or(BTreeSet::new(), |s| {
                     s.attachments().map(|a| a.device.clone()).collect()
                 });
+                #[cfg(target_os = "linux")]
+                if _login {
+                    live.set_lock_policy(LockPolicy::DisconnectOnLock);
+                }
                 let result = live.on_local_lock();
+                #[cfg(target_os = "linux")]
+                if _login {
+                    // The coordinator has now retired held input and obtained
+                    // its close acknowledgement. An earlier socket shutdown
+                    // could destroy that proof and block the entire desktop.
+                    self.resources.services.interrupt();
+                }
                 self.bump_auth_epoch();
                 // Disconnecting everybody begins a new generation.
                 let (generation, gone) = live.workstation().map_or((0, true), |s| {
                     (s.generation(), s.attachments().next().is_none())
                 });
-                if devices.is_empty() || !gone {
+                if !gone {
+                    return;
+                }
+                if devices.is_empty() {
+                    // A connection can retire the last attachment while its
+                    // sender still holds a visit. Attribute it before unlock.
+                    #[cfg(target_os = "linux")]
+                    if _login
+                        && live.phase() == CoordinatorPhase::Detached
+                        && let Ok(mut book) = self.book.lock()
+                    {
+                        book.prune(h, &mut live);
+                    }
                     return;
                 }
                 tracing::info!(
@@ -2013,17 +2138,33 @@ impl<D: ChildDesktop> Engine<D> {
         allowed: impl Fn() -> bool,
     ) -> Result<Inventory, ErrorCode> {
         live.recheck_isolation().map_err(error)?;
-        let s = live.owned_session().ok_or(Stale)?;
+        let s = live.owned_session().ok_or(Stale)?.clone();
         if !allowed() {
             return Err(Denied);
         }
-        let result = self.resources.apply(s.generation, &action, || {
+        let changes = self
+            .resources
+            .services
+            .plan(s.generation, &action)
+            .map_err(|_| Unavailable)?;
+        // Resizing and restarting drop the worker's old video sockets. Confirm
+        // release on the old input socket first, while it can still answer.
+        // A refused or unchanged size must leave the live route untouched.
+        if matches!(action, Action::RestartApps)
+            || (matches!(action, Action::Displays(_)) && !changes.is_empty())
+        {
+            if !allowed() {
+                return Err(Denied);
+            }
+            live.release_window_input().map_err(error)?;
+        }
+        let result = self.resources.apply(s.generation, changes, || {
             // Planning and the journal flush can outlive a permission. Treat
             // a revoked command as a failed mutation while rollback is armed.
             if !allowed() {
                 return Err(ProviderError::Unavailable);
             }
-            self.resources.services.execute(s, &action, &allowed)?;
+            self.resources.services.execute(&s, &action, &allowed)?;
             allowed().then_some(()).ok_or(ProviderError::Unavailable)
         });
         live.recheck_isolation().map_err(error)?;

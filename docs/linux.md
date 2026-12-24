@@ -53,7 +53,50 @@ display at the requested size and rate, and routes its sound and input to that s
 If the game is silent, desktop audio should stay out of the stream.
 
 This uses the signed-in account. It provides no separate account or filesystem isolation.
-Windows Workstation sessions and Nucleus Co-op require a Windows host.
+Windows background games and Nucleus Co-op require a Windows host.
+
+## Work
+
+Open **Workstations** in the console to give a paired Nightjar device its own offline
+desktop. The person at the PC can keep using the normal desktop. Pairing for games
+gives the device no access to Work.
+
+1. [Install the Work packages](linux-install.md#optional-features). Sign in locally
+   and unlock the desktop. Work checks that it can start a private X server and
+   close it cleanly before accepting connections.
+2. Select **Desktop** for keyboard and mouse control. Approve native executables
+   using absolute paths, for example `/usr/bin/xterm`, without arguments.
+   Individual application windows can be viewed separately. Linux input goes
+   only to the whole private desktop.
+3. Grant access per device. Enable sound, microphone, terminal, clipboard and file
+   access only as needed. In Nightjar choose **Work**, connect and open an app.
+   Work uses a separate TCP port, normally `55421`. A browser guest needs an
+   invitation. To allow control, approve the visit on the PC with **F8** on a
+   physical keyboard. This requires SDL 3 and access to that keyboard.
+4. Save files in `~/Documents` inside Work. Disconnect to leave apps running.
+   **End** closes them. Only Documents survives the desktop closing or Rubylight
+   stopping. It lives in `Work Documents` in the host's settings directory.
+
+Locking the Linux desktop disconnects everyone from Work, including when the
+screen locks automatically. The apps keep running until Work ends or the idle
+policy closes it. Unlock the PC before you resume in Nightjar.
+
+A clipboard upload goes to Work Documents. Copying a file back requires permission
+to read both files and the clipboard, and an approved shared folder covering the file.
+To let a device browse a directory on the PC, add that directory as a shared folder.
+Review write access separately. Shared folders remain outside the desktop unless
+they are part of Work Documents.
+
+The private desktop runs under your Linux account in separate namespaces with its
+own display, clipboard and optional PipeWire graph. It has no network connection,
+physical devices or access to the rest of your home directory. Use trusted apps.
+An approved terminal can run other tools installed under `/usr`.
+
+Work starts at 1280 × 720, with a single SDR screen at 100% scale. Each dimension
+can be an even number from 240 to 2560 pixels. Reduce a large window before
+shrinking the desktop. Work fits that screen into a 720p30 H.264 software stream.
+This choice is independent of the encoder used for games. Pen and security key
+forwarding are unavailable in Linux Work.
 
 ## Picture and latency
 
@@ -114,5 +157,17 @@ python3 tools/dev.py check --local --paths Cargo.toml
 test host, process and ports in a run manifest. Run them in a disposable session
 with its own compositor, PipeWire server, input devices and network namespace.
 The software path works without a render node. Keep the installed host idle.
+
+To check Linux Work, build the [Linux console and host](linux-install.md) and run
+the following from the checkout. The first command prints the path to the test
+executable. The smoke check uses Bubblewrap, a private desktop and a test login
+service. Install the Work dependencies including xterm, plus Sway, pactl, dbus-run-session,
+and the system Python packages requests, dbus-python and PyGObject.
+
+```sh
+python3 tools/dev.py cargo -- test --locked -p rubylight-interop --test workstation_interop --no-run
+tests/linux/work.sh /path/to/host /path/to/workstation_interop-HASH
+```
+
 See the [release-build measurements](../rust/PERFORMANCE.md#december-24-linux-host-integration)
 for latency, pacing and CPU use, including the limits of the hardware results.

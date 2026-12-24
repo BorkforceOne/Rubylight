@@ -1,163 +1,71 @@
-//! Programs and windows of a workstation. None exist here.
-use super::{Never, unsupported};
-use anyhow::Result;
-use butterpollo_session::workstation::{
-    presentation::feed::{self, video::Topology},
-    provider::ProviderError,
+//! Process and display identities of one private Work desktop.
+use crate::process::PinnedProcess;
+use anyhow::{Result, ensure};
+use rubylight_linux_desktop::x11::PrivateDisplay;
+use std::{
+    process::Child,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
-use std::path::Path;
 
-pub fn stop_of(
-    error: &anyhow::Error,
-) -> Option<butterpollo_session::workstation::supervisor::InputStop> {
-    error.downcast_ref().copied()
-}
+mod application;
+pub use application::{ApprovedExecutable, BoundProcess, PlaybackSource, PreparedApplication};
+pub(crate) use application::{RUN_APPROVED, run_approved};
+mod display;
+pub use display::{ChildDisplayPin, ResizeDesktopObservation};
 
-macro_rules! none {
-    ($(#[$meta:meta])* $name:ident { $(fn $method:ident(&self $(, $arg:ident: $ty:ty)*) $(-> $out:ty)?;)* }) => {
-        $(#[$meta])*
-        pub struct $name(Never);
-        #[allow(unused_variables)]
-        impl $name {
-            $(pub fn $method(&self $(, $arg: $ty)*) $(-> $out)? { match self.0 {} })*
-        }
-    };
+mod input;
+pub use input::{FocusPin, WindowInput, stop_of};
+
+mod window;
+pub use window::{ApplicationWindows, BoundWindow};
+
+/// Shared by the capture and input pins. Losing the display, window manager
+/// or host ends this generation even if the same names come back.
+#[derive(Clone)]
+pub struct WorkerIdentity {
+    display: PrivateDisplay,
+    retired: Arc<AtomicBool>,
+    manager: Option<PinnedProcess>,
+    children: Arc<Mutex<Vec<Child>>>,
 }
-#[derive(Default)]
-pub struct ApplicationWindows {
-    pub main: Vec<BoundWindow>,
-    pub dialogs: Vec<BoundWindow>,
-    pub unproven: Vec<usize>,
-}
-none!(#[derive(Clone)] WorkerIdentity {
-    fn recheck(&self) -> Result<()>;
-    fn bind_process(&self, pid: u32) -> Result<BoundProcess>;
-    fn recheck_process(&self, process: &BoundProcess) -> Result<()>;
-    fn application_windows(&self, process: &BoundProcess) -> Result<ApplicationWindows>;
-    fn application_window(&self, process: &BoundProcess) -> Result<BoundWindow>;
-    fn prepare_application(&self, image: &ApprovedExecutable) -> Result<PreparedApplication>;
-    fn prepare_terminal(&self) -> Result<(ApprovedExecutable, PreparedApplication)>;
-    fn bind_window(&self, process: &BoundProcess, hwnd: usize) -> Result<BoundWindow>;
-    fn desktop_foreground(&self) -> Result<BoundWindow>;
-    fn terminal_window(&self, host: &BoundProcess, shell: &BoundProcess) -> Result<BoundWindow>;
-});
 impl WorkerIdentity {
+    pub(crate) fn new(display: PrivateDisplay, retired: Arc<AtomicBool>) -> Self {
+        Self {
+            display,
+            retired,
+            manager: None,
+            children: Default::default(),
+        }
+    }
+    pub(crate) fn managed_by(mut self, manager: PinnedProcess) -> Self {
+        self.manager = Some(manager);
+        self
+    }
+    pub fn window_manager(&self) -> Option<u32> {
+        self.manager.as_ref().map(|p| p.identity.pid)
+    }
+    pub fn display(&self) -> &PrivateDisplay {
+        &self.display
+    }
+
+    pub fn recheck(&self) -> Result<()> {
+        ensure!(
+            !self.retired.load(Ordering::Acquire)
+                && self.manager.as_ref().is_none_or(PinnedProcess::alive),
+            "the workstation closed"
+        );
+        self.display.check()
+    }
+    pub(crate) fn reap(&self) {
+        self.children
+            .lock()
+            .unwrap()
+            .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+    }
     pub fn refusal(_error: &anyhow::Error) -> Option<&'static str> {
         None
-    }
-}
-none!(#[derive(Clone)] BoundProcess {
-    fn creation_stamp(&self) -> u64;
-    fn pid(&self) -> u32;
-    fn exited(&self) -> Result<bool>;
-});
-none!(#[derive(Clone)] ApprovedExecutable {
-    fn same_file(&self, other: &Self) -> bool;
-    fn verify_instance(&self, bound: &BoundProcess) -> Result<()>;
-});
-impl ApprovedExecutable {
-    pub fn pin(_path: &Path) -> Result<Self> {
-        Err(unsupported())
-    }
-}
-none!(PreparedApplication {
-    fn process(&self) -> &BoundProcess;
-});
-impl PreparedApplication {
-    pub fn start(self, _until: std::time::Instant) -> Result<BoundProcess> {
-        match self.0 {}
-    }
-    pub fn start_terminal(self, _until: std::time::Instant) -> Result<BoundProcess> {
-        match self.0 {}
-    }
-}
-none!(BoundWindow {
-    fn recheck_application(&self, worker: &WorkerIdentity) -> Result<()>;
-    fn recheck_worker(&self, worker: &WorkerIdentity) -> Result<()>;
-    fn recheck(&self) -> Result<()>;
-    fn follow_dialogs(&self, known: impl FnOnce(Option<usize>) -> Option<usize>);
-    fn instance(&self) -> [u64; 3];
-    fn handle(&self) -> usize;
-    fn pid(&self) -> u32;
-    fn audio_process(&self) -> Result<crate::process::AudioProcess>;
-    fn client_origin(&self) -> (i32, i32);
-    fn dpi(&self) -> u32;
-    fn size(&self) -> (u32, u32);
-    fn check_keyboard_target(&self) -> Result<()>;
-    fn pin_keyboard_target(&self) -> Result<FocusPin>;
-    fn check_pointer_target(&self, x: u32, y: u32) -> Result<()>;
-    fn pin_pointer_target(&self, x: u32, y: u32) -> Result<FocusPin>;
-    fn pin_desktop_pointer(&self, origin: (i32, i32), x: u32, y: u32) -> Result<FocusPin>;
-    fn activate_for_control(&self) -> Result<()>;
-    fn private_input(&self) -> Result<WindowInput>;
-    fn request_close(&self) -> Result<()>;
-});
-none!(FocusPin {
-    fn recheck(&self) -> Result<()>;
-    fn recheck_pointer(&self, x: u32, y: u32) -> Result<()>;
-});
-pub struct WindowInput(Never);
-impl WindowInput {
-    pub fn for_monitor(self, _origin: (i32, i32)) -> Self {
-        match self.0 {}
-    }
-    pub fn wheel(&mut self, _x: u32, _y: u32, _delta: i16, _horizontal: bool) -> Result<()> {
-        match self.0 {}
-    }
-    pub fn send(&mut self, _event: feed::input::Event) -> Result<()> {
-        match self.0 {}
-    }
-    pub fn current(&self) -> bool {
-        match self.0 {}
-    }
-    pub fn release(&mut self) -> Result<()> {
-        match self.0 {}
-    }
-}
-impl feed::input::Endpoint for WindowInput {
-    fn recheck_input(&mut self) -> Result<bool, ProviderError> {
-        match self.0 {}
-    }
-    fn deliver(&mut self, _event: feed::input::Event) -> Result<bool, ProviderError> {
-        match self.0 {}
-    }
-    fn release_pen(&mut self) -> Result<bool, ProviderError> {
-        match self.0 {}
-    }
-    fn close(self: Box<Self>) -> Result<(), ProviderError> {
-        match self.0 {}
-    }
-}
-pub enum ResizeDesktopObservation {
-    Pinned(Box<ChildDisplayPin>),
-    TransientGeometryChange,
-}
-#[derive(PartialEq)]
-pub struct ChildDisplayPin(Never);
-#[allow(unused_variables)]
-impl ChildDisplayPin {
-    pub fn desktop(worker: &WorkerIdentity) -> Result<Self> {
-        match worker.0 {}
-    }
-    pub fn observe_desktop_for_resize(
-        worker: &WorkerIdentity,
-        expected_slot: u64,
-    ) -> Result<ResizeDesktopObservation> {
-        match worker.0 {}
-    }
-    pub fn acquire(target: &BoundWindow) -> Result<Self> {
-        match target.0 {}
-    }
-    pub fn check_desktop(&self, worker: &WorkerIdentity) -> Result<()> {
-        match self.0 {}
-    }
-    pub fn recheck(&self, target: &BoundWindow) -> Result<()> {
-        match self.0 {}
-    }
-    pub fn topology(&self) -> &Topology {
-        match self.0 {}
-    }
-    pub fn monitor(&self, worker: &WorkerIdentity) -> Result<(&str, usize, u32)> {
-        match self.0 {}
     }
 }

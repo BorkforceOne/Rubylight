@@ -15,3 +15,4 @@ pub use model::{
     Action, Applies, Availability, Control, Menu, Setting, Snapshot, Strings, Target, items,
 };
 pub use render::render;
+pub use widgets::Canvas;

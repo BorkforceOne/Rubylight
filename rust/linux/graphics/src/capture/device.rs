@@ -111,8 +111,7 @@ impl Device {
             shown: Arc::default(),
         })
     }
-    /// No GPU and no display, for tests of the software encoder.
-    #[cfg(test)]
+    /// A software encoder that needs neither a GPU nor a public display.
     pub(crate) fn none() -> Self {
         Self {
             display: Arc::default(),

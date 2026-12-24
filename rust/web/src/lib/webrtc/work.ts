@@ -1238,6 +1238,18 @@ export async function transcodeClipboardImageToPng(
   );
 }
 
+/** The standalone Work page cannot use the signed-in console's setup API. */
+export async function offersWorkControl(fetcher: typeof fetch = globalThis.fetch): Promise<boolean> {
+  try {
+    const response = await fetcher('/work/', {
+      method: 'HEAD', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(3000),
+    });
+    return response.ok && response.headers.get('x-rubylight-work-approval') === '1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Authorize a browser workstation session via `/work/auth`.
  * Uses `credentials: 'omit'` so admin-console cookies are never sent or accepted as workstation authority.

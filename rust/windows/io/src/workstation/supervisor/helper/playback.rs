@@ -7,7 +7,7 @@
 
 use super::super::service::{
     self,
-    media_wire::{self, PlaybackReq, PlaybackRespKind},
+    media_wire::{self, PlaybackReq, PlaybackRespKind, Stereo, encode_packets, mix_into},
 };
 use super::super::wait_for_pipe;
 use crate::audio::{ProcessActivation, TimedProcessLoopback};
@@ -309,7 +309,7 @@ impl Engine {
                 self.samples_buf.zeroize();
                 self.samples_buf.clear();
             } else if !self.read_buf.is_empty() {
-                mix_into(&mut self.mixed, &mut self.read_buf);
+                mix_into(&mut self.mixed, self.read_buf.drain(..));
             }
         }
         if !gate.is_valid(Instant::now()) {
@@ -340,75 +340,6 @@ enum Capture {
     Opening(ProcessActivation),
     Live(Box<TimedProcessLoopback>),
     RetryAt(Instant),
-}
-
-struct Stereo {
-    at: Instant,
-    samples: [f32; SAMPLES],
-}
-
-impl Drop for Stereo {
-    fn drop(&mut self) {
-        self.samples.zeroize();
-    }
-}
-
-// Align the newest complete blocks from different application processes.
-// A silent or still opening app must not truncate another source's output.
-fn mix_into(output: &mut [Option<Stereo>], source: &mut Vec<Stereo>) {
-    for (slot, block) in output.iter_mut().rev().zip(source.drain(..).rev()) {
-        match slot {
-            None => *slot = Some(block),
-            Some(mixed) => {
-                mixed.at = mixed.at.min(block.at);
-                for (out, sample) in mixed.samples.iter_mut().zip(&block.samples) {
-                    *out += sample;
-                }
-            }
-        }
-    }
-}
-
-fn encode_packets(
-    mixed: &[Option<Stereo>],
-    began: Instant,
-    generation: u64,
-    sequence: u64,
-    out: &mut Vec<u8>,
-) -> Result<usize> {
-    let mut latest = began;
-    let mut ages = [0u32; MAX_PLAYBACK_BLOCKS];
-    let mut indices = [0usize; MAX_PLAYBACK_BLOCKS];
-    let mut count = 0usize;
-    for (idx, slot) in mixed.iter().enumerate().rev() {
-        let Some(block) = slot.as_ref() else {
-            continue;
-        };
-        if count >= MAX_PLAYBACK_BLOCKS {
-            break;
-        }
-        // Clamp conservatively across sources. Starting a new RPC or
-        // mixing a later source must never make older samples younger.
-        latest = latest.min(block.at);
-        let age = began.checked_duration_since(latest).unwrap_or_default();
-        if age >= BLOCK_EXPIRY {
-            break;
-        }
-        ages[count] = age.as_nanos().div_ceil(1000) as u32;
-        indices[count] = idx;
-        count += 1;
-    }
-    media_wire::write_playback_resp_header(
-        out,
-        generation,
-        sequence,
-        PlaybackRespKind::Audio { count: count as u8 },
-    )?;
-    for k in (0..count).rev() {
-        let block = mixed[indices[k]].as_ref().expect("indexed mixed block");
-        media_wire::append_playback_block_f32(out, ages[k], &block.samples)?;
-    }
-    Ok(count)
 }
 
 impl Source {
@@ -488,59 +419,8 @@ mod tests {
     use super::*;
     use butterpollo_media_policy::workstation::playback::CaptureTimes;
 
-    fn decode_packets(mixed: &[Option<Stereo>], began: Instant) -> Vec<service::PlaybackPacket> {
-        let mut buf = Vec::new();
-        encode_packets(mixed, began, 1, 1, &mut buf).unwrap();
-        let (_, _, media_wire::PlaybackResp::Audio(packets)) =
-            media_wire::decode_playback_response(&buf).unwrap()
-        else {
-            panic!("expected audio response");
-        };
-        packets
-    }
-
     #[test]
-    fn short_and_silent_sources_preserve_the_longer_stream_and_clip_the_sum() {
-        let start = Instant::now();
-        let now = start + PERIOD * 3;
-        let sample = |n, value| Stereo {
-            at: start + PERIOD * n,
-            samples: [value; SAMPLES],
-        };
-        let mut mix = vec![None, None, None];
-        let mut src_a = vec![sample(0, -0.5), sample(1, 0.75)];
-        let mut src_b = vec![sample(2, 0.5)];
-        let mut empty = Vec::new();
-        mix_into(&mut mix, &mut src_a);
-        mix_into(&mut mix, &mut src_b);
-        mix_into(&mut mix, &mut empty);
-        let frames = decode_packets(&mix, now);
-        assert_eq!(frames.len(), 2);
-        assert_eq!(frames[0].age_us, 15000);
-        assert_eq!(frames[0].samples, vec![-16383; SAMPLES]);
-        assert_eq!(frames[1].age_us, 10000);
-        assert_eq!(frames[1].samples, vec![32767; SAMPLES]);
-    }
-
-    #[test]
-    fn capture_age_is_preserved_and_expired_blocks_are_dropped() {
-        let start = Instant::now();
-        let old = Stereo {
-            at: start,
-            samples: [0.25; SAMPLES],
-        };
-        let fresh_block = Stereo {
-            at: start + PERIOD * 8,
-            samples: [0.5; SAMPLES],
-        };
-        let later = start + PERIOD * 10;
-        // The old block is 50 ms old (>= BLOCK_EXPIRY) and must be dropped;
-        // the fresh block keeps its own 10 ms original age.
-        let frames = decode_packets(&[Some(old), Some(fresh_block)], later);
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].age_us, 10000);
-        assert_eq!(frames[0].samples, vec![16383; SAMPLES]);
-
+    fn original_capture_times_expire() {
         let start = Instant::now();
         let mut times = CaptureTimes::default();
         times.push(480, Some(start), 480);

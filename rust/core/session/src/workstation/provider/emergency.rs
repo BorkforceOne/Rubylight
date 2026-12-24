@@ -59,6 +59,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
     pub(in crate::workstation) fn local_state(&self) -> super::super::catalog::LocalState {
         use super::super::Role;
         let mut state = super::super::catalog::LocalState {
+            phase: self.phase(),
             pending: self
                 .starting
                 .as_ref()

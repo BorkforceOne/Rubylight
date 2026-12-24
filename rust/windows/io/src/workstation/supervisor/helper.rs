@@ -4,7 +4,7 @@
 mod beside;
 mod playback;
 mod services;
-use super::service::{self, Answer, HelperStep, LastWords, Operation, Process, Setup};
+use super::service::{self, Answer, HelperStep, Operation, Process, Setup};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::{
     ChildPlaybackPin, FirstSound, Opening, PinRefusal, PlaybackCandidate,
@@ -387,7 +387,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
     let served = attend(&pipe, args, factory);
     if let Err(error) = &served {
         // The host reads this once it misses an answer.
-        let _ = pipe.send(&LastWords::of(error));
+        let _ = pipe.send(&service::last_words(error));
     }
     served
 }

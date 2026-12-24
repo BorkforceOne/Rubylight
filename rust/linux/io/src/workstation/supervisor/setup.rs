@@ -55,3 +55,45 @@ pub enum ClipboardPreflight {
 pub fn clipboard_privacy_preflight() -> ClipboardPreflight {
     ClipboardPreflight::Unknown
 }
+
+/// Setup availability is distinct from a successful session measurement.
+pub fn installed(audio: bool) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let available = |name: &str| {
+        std::fs::metadata(format!("/usr/bin/{name}"))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    ["bwrap", "Xvfb", "openbox", "dbus-daemon"]
+        .into_iter()
+        .all(available)
+        && (!audio
+            || ["pipewire", "pipewire-pulse", "wireplumber"]
+                .into_iter()
+                .all(available))
+}
+
+pub const DESKTOP_REQUIRED: &str =
+    "Work needs Bubblewrap, Xvfb, Openbox and D-Bus. Install the missing programs and check again.";
+pub const AUDIO_REQUIRED: &str = "Work audio needs PipeWire, pipewire-pulse and WirePlumber.";
+
+pub fn preflight(audio: bool) -> Result<(), &'static str> {
+    if !installed(false) {
+        return Err(DESKTOP_REQUIRED);
+    }
+    if audio && !installed(true) {
+        return Err(AUDIO_REQUIRED);
+    }
+    signed_in()
+}
+
+pub fn signed_in() -> Result<(), &'static str> {
+    super::sandbox::Login::current()
+        .map(|_| ())
+        .map_err(|_| "Sign in to an unlocked graphical desktop on this PC and check Work again.")
+}
+
+/// Bubblewrap keeps the profile lock until its PID namespace is gone. Never
+/// adopt or kill a session on the strength of a recovery file.
+pub fn confirm_closed(profile: &Path) -> Result<()> {
+    super::sandbox::closed(profile, true)
+}

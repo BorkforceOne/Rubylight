@@ -54,7 +54,7 @@ fn address(path: &std::path::Path) -> Result<libc::sockaddr_un> {
     }
     Ok(address)
 }
-pub(crate) fn credentials(fd: &OwnedFd) -> Result<libc::ucred> {
+pub(crate) fn credentials(fd: &impl AsRawFd) -> Result<libc::ucred> {
     let mut peer = libc::ucred {
         pid: 0,
         uid: u32::MAX,
@@ -248,25 +248,8 @@ impl Pipe {
     }
 }
 
-/// The pipe a workstation's pictures come through. Never made here
-/// ([`crate::workstation`]).
-pub struct WorkstationMedia(std::convert::Infallible);
-impl butterpollo_session::workstation::presentation::bridge::Port for WorkstationMedia {
-    fn try_send(
-        &mut self,
-        _data: &[u8],
-    ) -> std::result::Result<bool, butterpollo_session::workstation::provider::ProviderError> {
-        match self.0 {}
-    }
-    fn try_receive(
-        &mut self,
-    ) -> std::result::Result<
-        Option<Vec<u8>>,
-        butterpollo_session::workstation::provider::ProviderError,
-    > {
-        match self.0 {}
-    }
-}
+mod work;
+pub use work::WorkstationMedia;
 
 #[cfg(test)]
 mod tests {

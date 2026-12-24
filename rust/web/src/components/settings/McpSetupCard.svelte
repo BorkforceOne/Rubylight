@@ -4,7 +4,6 @@
    * Offers a 1-click JSON config snippet (strictly no --dev flags or secrets),
    * live bridge status, and quick Pause / Take over / Reset controls.
    */
-  import { linuxHost } from '../../lib/platform';
   import { onDestroy, onMount } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -242,7 +241,7 @@
         Refresh
       </Button>
       <Button size="sm" variant="ghost" href="/workstations" icon="external">
-        {linuxHost ? 'MCP computer use' : 'Workstations'}
+        Workstations
       </Button>
     </div>
   </div>

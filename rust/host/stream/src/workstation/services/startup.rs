@@ -8,9 +8,11 @@ use butterpollo_session::workstation::setup::{self, SetupRepairKind, Workstation
 #[cfg(any(windows, test))]
 use butterpollo_session::workstation::supervisor::Refusal;
 use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
-use butterpollo_win_io::workstation::supervisor::setup as windows;
+#[cfg(windows)]
+use butterpollo_win_io::workstation::Edition;
+use butterpollo_win_io::workstation::supervisor::setup as native;
 use butterpollo_win_io::workstation::{
-    Edition, SignedIn,
+    SignedIn,
     desktop::SignIn,
     identity::ApprovedExecutable,
     signed_in_at_the_screen,
@@ -30,13 +32,24 @@ const CONFIG: &str = "Review approved applications, local folder paths and the W
 const PORT_OVERLAP: &str = "The Work port overlaps a host service. Choose another port.";
 const PORT_TAKEN: &str =
     "The configured Work TLS port is unavailable. Choose a free port in Setup.";
+#[cfg(target_os = "linux")]
+const PARENT: &str = "Sign in to an unlocked graphical desktop on this PC and check Work again.";
+#[cfg(windows)]
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
+#[cfg(any(windows, test))]
 const LISTENER: &str = "Windows Remote Desktop must own the loopback RDP listener.";
 const ACL: &str = "Work can't use its settings: there is a link on the way to Rubylight's settings folder. Put a normal folder there, then check again.";
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
+#[cfg(target_os = "linux")]
+const CHECKING: &str = "Checking the private Linux desktop and the saved Work settings.";
+#[cfg(windows)]
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
 const NOTHING_OPENS: &str = RefusalReason::Application.text();
+#[cfg(target_os = "linux")]
+const APPS_READY: &str =
+    "Work applications are ready. The private desktop did not produce a verified picture.";
+#[cfg(windows)]
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
@@ -59,6 +72,9 @@ const CHILD_MICROPHONE: &str = RefusalReason::ChildMicrophone.text();
 const CHILD_DESKTOP: &str = RefusalReason::ChildDesktop.text();
 /// The host crashed or was ended while a background game ran.
 const GAME_LEFT: &str = "A background game from before Rubylight restarted is still open on this PC, in a Windows session of its own that shows no window. To close it, save your work, sign out of Windows and sign in again. What the game has not saved is lost.";
+#[cfg(target_os = "linux")]
+const RECOVER: &str = "Work could not confirm that the previous private desktop closed. Check for an existing session before retrying cleanup.";
+#[cfg(windows)]
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
 
 /// Which readiness check row best explains the last startup refusal.
@@ -75,18 +91,30 @@ pub enum StartupBlocker {
 }
 
 pub fn blocker(path: &Path) -> Option<StartupBlocker> {
-    match readiness(path) {
+    use StartupBlocker::*;
+    let reason = readiness(path);
+    match reason {
         DISABLED | CHECKING | READY | APPS_READY => None,
-        CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(StartupBlocker::Setup),
-        CLIPBOARD_HISTORY | CLIPBOARD_ROAMING | CLIPBOARD_PRIVACY => {
-            Some(StartupBlocker::Clipboard)
+        CONFIG | NOTHING_OPENS | PORT_OVERLAP | PORT_TAKEN => Some(Setup),
+        #[cfg(target_os = "linux")]
+        native::AUDIO_REQUIRED => Some(Audio),
+        _ if [CLIPBOARD_HISTORY, CLIPBOARD_ROAMING, CLIPBOARD_PRIVACY].contains(&reason) => {
+            Some(Clipboard)
         }
-        CHILD_AUDIO | OWNER_PLAYBACK => Some(StartupBlocker::Audio),
-        OWNER_MICROPHONE | CHILD_MICROPHONE => Some(StartupBlocker::Microphone),
-        OWNER_IDENTITY | OWNER_REDIRECTION | OWNER_SECURITY_KEY | CHILD_DESKTOP | MEASURE => {
-            Some(StartupBlocker::Isolation)
+        _ if [CHILD_AUDIO, OWNER_PLAYBACK].contains(&reason) => Some(Audio),
+        _ if [OWNER_MICROPHONE, CHILD_MICROPHONE].contains(&reason) => Some(Microphone),
+        _ if [
+            OWNER_IDENTITY,
+            OWNER_REDIRECTION,
+            OWNER_SECURITY_KEY,
+            CHILD_DESKTOP,
+            MEASURE,
+        ]
+        .contains(&reason) =>
+        {
+            Some(Isolation)
         }
-        _ => Some(StartupBlocker::Provider),
+        _ => Some(Provider),
     }
 }
 
@@ -278,6 +306,11 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
     if state == "ready" && !names.is_empty() {
         return (
             state,
+            #[cfg(target_os = "linux")]
+            format!(
+                "Work is ready, but can't open {names}. Check the paths and permissions of the approved programs in Setup."
+            ),
+            #[cfg(windows)]
             format!(
                 "Work is ready, but can't open {names}. Either the file was moved, Windows does not let Work open it, or it was just being updated. Check the approved applications in Setup."
             ),
@@ -293,11 +326,15 @@ pub fn provisioning_revision(h: &Shared) -> u64 {
 pub fn provisioning(h: &Shared) -> std::result::Result<WorkstationProvisioning, &'static str> {
     let dir = &h.directory;
     let path = setup::policy_path(dir);
-    if !windows::policy_exists(&path).map_err(|_| ACL)? {
-        return Ok(WorkstationProvisioning::default());
+    if !native::policy_exists(&path).map_err(|_| ACL)? {
+        return Ok(WorkstationProvisioning {
+            #[cfg(target_os = "linux")]
+            presentation_default: setup::PresentationMode::Desktop,
+            ..Default::default()
+        });
     }
-    let _dir = windows::pin_policy(dir, true).map_err(|_| ACL)?;
-    let _file = windows::pin_policy(&path, false).map_err(|_| ACL)?;
+    let _dir = native::pin_policy(dir, true).map_err(|_| ACL)?;
+    let _file = native::pin_policy(&path, false).map_err(|_| ACL)?;
     setup::load_provisioning(dir)
         .map_err(|_| CONFIG)?
         .ok_or(CONFIG)
@@ -307,7 +344,9 @@ pub fn provisioning(h: &Shared) -> std::result::Result<WorkstationProvisioning, 
 /// command-line port overrides and both enabled WebRTC listeners.
 pub fn host_reserved_ports(h: &Shared) -> std::result::Result<(u16, Vec<u16>), &'static str> {
     let config = h.config.read().map_err(|_| CONFIG)?;
-    let mut extra = vec![3389];
+    let mut extra = Vec::new();
+    #[cfg(windows)]
+    extra.push(3389);
     extra.extend(config.dsu_server_port());
     if config.webrtc_server() {
         extra.extend([config.webrtc_port(), config.webrtc_media_port()]);
@@ -321,6 +360,19 @@ pub fn host_reserved_ports(h: &Shared) -> std::result::Result<(u16, Vec<u16>), &
 
 fn validate(h: &Shared, policy: &WorkstationProvisioning) -> std::result::Result<(), &'static str> {
     policy.validate().map_err(|_| CONFIG)?;
+    #[cfg(target_os = "linux")]
+    if policy.background_games
+        || policy
+            .applications
+            .iter()
+            .any(|app| !app.path.is_absolute())
+        || policy
+            .shared_folders
+            .iter()
+            .any(|dir| !dir.path.is_absolute())
+    {
+        return Err(CONFIG);
+    }
     let (base, extra) = host_reserved_ports(h)?;
     policy
         .validate_against_host_ports(base, &extra)
@@ -387,23 +439,32 @@ pub fn configure(
         validate(h, policy)?;
         policy.to_json_pretty().map_err(|_| CONFIG)?;
     }
+    #[cfg(target_os = "linux")]
+    if matches!(
+        repair,
+        Some(EnableChildSessions | VerifyRdpListener | DisableClipboardSync)
+    ) {
+        return Err(CONFIG);
+    }
+    #[cfg(windows)]
     if matches!(repair, Some(EnableChildSessions))
         && workstation::inventory()
             .ok()
             .and_then(|i| i.child_sessions_enabled)
             != Some(true)
     {
-        windows::enable_children().map_err(|_| "Windows could not enable child sessions. Check the installed service and Windows edition.")?;
+        native::enable_children().map_err(|_| "Windows could not enable child sessions. Check the installed service and Windows edition.")?;
         setup.sign_out.store(true, Ordering::Release);
     }
+    #[cfg(windows)]
     if matches!(repair, Some(DisableClipboardSync)) {
-        windows::disable_clipboard_sync().map_err(|_| "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.")?;
+        native::disable_clipboard_sync().map_err(|_| "Open Windows Settings, System, Clipboard. Turn off history and sync for the signed-in account.")?;
     }
     if let Some(policy) = save {
-        let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+        let _dir = native::pin_policy(&h.directory, true).map_err(|_| ACL)?;
         let path = setup::policy_path(&h.directory);
-        if windows::policy_exists(&path).map_err(|_| ACL)? {
-            windows::pin_policy(&path, false).map_err(|_| ACL)?;
+        if native::policy_exists(&path).map_err(|_| ACL)? {
+            native::pin_policy(&path, false).map_err(|_| ACL)?;
         }
         let mut shares_only = false;
         if let Some(runtime) = h.work_runtime.get() {
@@ -746,7 +807,7 @@ fn confirm_child_gone(h: &Shared, browser: &Arc<dyn BrowserPeers>) -> bool {
     if let Some(gone) = h.work_setup.gone.get() {
         return gone(h);
     }
-    let Ok(_dir) = windows::pin_policy(&h.directory, true) else {
+    let Ok(_dir) = native::pin_policy(&h.directory, true) else {
         return false;
     };
     let host = Arc::downgrade(h);
@@ -782,14 +843,14 @@ fn provider(
     initial: u64,
     apps: Approved,
     browser: Arc<dyn BrowserPeers>,
-) -> WindowsServices {
+) -> DesktopServices {
     // Internal identities are never inserted into the local launch catalog.
     let mut ids = (1..=(1u64 << 53) - 1)
         .rev()
         .filter(|id| !apps.contains_key(id));
     let desktop_id = ids.next().expect("bounded application catalog");
     let terminal_id = ids.next().expect("bounded application catalog");
-    WindowsServices {
+    DesktopServices {
         desktop_id,
         terminal_id,
         surfaces: Mutex::default(),
@@ -798,8 +859,14 @@ fn provider(
         desktop_verified: AtomicBool::new(false),
         selected: Arc::default(),
         transfers: Mutex::default(),
-        host,
+        #[cfg(target_os = "linux")]
+        worker: host
+            .upgrade()
+            .map(|h| WorkerLink::in_profile(&h.directory))
+            .unwrap_or_default(),
+        #[cfg(windows)]
         worker: WorkerLink::default(),
+        host,
         playback,
         microphone,
         initial,
@@ -847,7 +914,7 @@ pub(in crate::workstation) fn for_game(
     host: Weak<Host>,
     app: u32,
     video: butterpollo_media_policy::workstation::app_video::AppVideo,
-) -> WindowsServices {
+) -> DesktopServices {
     let apps = Approved::from([(app.into(), Default::default())]);
     let mut services = provider(host, true, false, app.into(), apps, Arc::new(NoBrowser));
     services.worker = services.worker.with_video(video).for_game(app);
@@ -869,7 +936,7 @@ fn install(
     let policy = provisioning(h)?;
     validate(h, &policy)?;
     if cleanup {
-        let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+        let _dir = native::pin_policy(&h.directory, true).map_err(|_| ACL)?;
         let services = provider(
             Arc::downgrade(h),
             false,
@@ -883,12 +950,13 @@ fn install(
     if !policy.enabled {
         return Err(DISABLED.into());
     }
-    let _dir = windows::pin_policy(&h.directory, true).map_err(|_| ACL)?;
+    let _dir = native::pin_policy(&h.directory, true).map_err(|_| ACL)?;
     if policy.applications.is_empty()
         && policy.presentation_default == setup::PresentationMode::Apps
     {
         return Err(CONFIG.into());
     }
+    #[cfg(windows)]
     if !matches!(
         workstation::windows_edition(),
         Some(Edition::Pro | Edition::Education | Edition::Enterprise)
@@ -897,6 +965,7 @@ fn install(
             "Work requires a verified Windows Pro, Education, or Enterprise edition.".into(),
         );
     }
+    #[cfg(windows)]
     if !butterpollo_win_io::process::is_system() {
         return Err("Start the installed host service in the signed-in console session.".into());
     }
@@ -909,11 +978,21 @@ fn install(
         browser.clone(),
     );
     check_left_game(&h.directory, &desk)?;
+    #[cfg(windows)]
     workstation::inventory()
         .and_then(|i| i.check_child_parent())
         .map_err(|error| refused_check("child_parent_err", &error, PARENT))?;
+    #[cfg(windows)]
     workstation::rdp::check().map_err(|error| refused_check("rdp_err", &error, LISTENER))?;
+    #[cfg(windows)]
     let config = h.config.read().map_err(|_| CONFIG)?.clone();
+    #[cfg(target_os = "linux")]
+    let config = {
+        native::preflight(policy.playback || policy.microphone)?;
+        // Work owns a private CPU-only display. Never inherit a GPU or
+        // physical display selection from ordinary game streaming.
+        butterpollo_config::config::Config::parse("encoder = software").map_err(|_| CONFIG)?
+    };
     let video = Negotiated::webrtc(1280, 720, 30, WebRtcCodec::H264, false, 8000, 2);
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
@@ -985,7 +1064,12 @@ fn install(
     let unopened = check.unopened_applications().to_vec();
     drop(check);
     let proof = measurement_result(proof, closed, restored)?;
-    policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup.")?;
+    policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
+        #[cfg(windows)]
+        { "Windows could not verify isolated full desktop capture. Check the child display, WGC and hardware encoder in Setup." }
+        #[cfg(target_os="linux")]
+        {            CHILD_DESKTOP }
+    })?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED.into());
     }
@@ -1114,7 +1198,7 @@ fn measurement_result<T>(
 
 fn measure(
     d: &mut impl ChildDesktop,
-    services: &WindowsServices,
+    services: &DesktopServices,
     generation: u64,
 ) -> Result<IsolationEvidence> {
     let started = Instant::now();

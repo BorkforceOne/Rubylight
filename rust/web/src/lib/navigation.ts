@@ -16,9 +16,9 @@ export const primary: NavItem[] = [
   { path: '/library', label: 'Games', icon: 'library', keywords: 'library apps covers' },
   {
     path: '/workstations',
-    label: linuxHost ? 'MCP computer use' : 'Workstations',
+    label: 'Workstations',
     icon: 'monitor',
-    keywords: linuxHost ? 'mcp agent approval takeover' : 'work desktop background independent workspace isolation access permissions',
+    keywords: linuxHost ? 'work desktop independent workspace isolation access permissions mcp agent approval takeover' : 'work desktop background independent workspace isolation access permissions',
   },
   { path: '/devices', label: 'Devices', icon: 'devices', keywords: 'clients phones tablets tv paired' },
   { path: '/settings', label: 'Settings', icon: 'settings', keywords: 'preferences options every setting configuration' },

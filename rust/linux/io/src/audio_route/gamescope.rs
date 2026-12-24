@@ -33,7 +33,7 @@ struct Mirror {
 }
 
 impl Samples for CouchMirrorRing {
-    fn process(&self, samples: &mut [f32], channels: usize) {
+    fn process(&self, samples: &mut [f32], channels: usize, _: u64) {
         self.push_interleaved(samples, channels);
     }
 }

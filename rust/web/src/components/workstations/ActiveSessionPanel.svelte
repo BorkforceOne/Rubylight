@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { untrack } from 'svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
@@ -260,7 +261,7 @@
 <Dialog
   open={confirmKind === 'restart'}
   title="Restart workstation session?"
-  description="Restarts only the workstation session and its worker. This never reboots this PC or interrupts local games on the physical desktop."
+  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Restarts only the workstation session and its worker. This never reboots this PC or interrupts local games on the physical desktop.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -287,7 +288,7 @@
 <Dialog
   open={confirmKind === 'end'}
   title="End workstation session?"
-  description="Signs out the workstation session and closes every application running inside it. Any unsaved documents in the workstation will be lost."
+  description={linuxHost ? 'Only files in ~/Documents are kept. Disconnect to keep apps running.' : 'Signs out the workstation session and closes every application running inside it. Any unsaved documents in the workstation will be lost.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >

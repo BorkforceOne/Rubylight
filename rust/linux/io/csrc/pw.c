@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <spa/utils/hook.h>
 
@@ -28,7 +29,8 @@ static bool game_sink(const char *name)
 }
 
 typedef void (*rl_changed)(void *user);
-typedef void (*rl_data)(void *user, float *samples, uint32_t frames, uint32_t channels);
+typedef void (*rl_data)(void *user, float *samples, uint32_t frames, uint32_t channels,
+			uint64_t first_ns);
 typedef void (*rl_state)(void *user, int state, const char *error);
 
 struct node {
@@ -67,6 +69,9 @@ struct rl_pw {
 	// Current and user-configured default sink and source names.
 	char *defaults[4];
 	atomic_bool game_is_default;
+	// A Work lease must notice even a default that changed and changed back.
+	atomic_uint_fast64_t topology;
+	bool isolated;
 	struct spa_list waits;
 	atomic_bool broken;
 	rl_changed changed;
@@ -108,20 +113,36 @@ static struct client *client_by_id(struct rl_pw *pw, uint32_t id)
 	return NULL;
 }
 
+static bool endpoint(const char *class)
+{
+	return class && (!strncmp(class, "Audio/Sink", 10) ||
+			 !strncmp(class, "Audio/Source", 12) || !strcmp(class, "Audio/Duplex"));
+}
+
 static void read_node(struct node *node, const struct spa_dict *props)
 {
 	const char *text;
 	if (!props)
 		return;
-	replace(&node->name, spa_dict_lookup(props, PW_KEY_NODE_NAME));
+	const char *class = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+	const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+	if ((endpoint(node->class) || endpoint(class)) &&
+	    ((class && (!node->class || strcmp(node->class, class))) ||
+	     (name && (!node->name || strcmp(node->name, name)))))
+		atomic_fetch_add(&node->pw->topology, 1);
+	replace(&node->name, name);
 	replace(&node->description, spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION));
-	replace(&node->class, spa_dict_lookup(props, PW_KEY_MEDIA_CLASS));
+	replace(&node->class, class);
 	replace(&node->position, spa_dict_lookup(props, "audio.position"));
 	replace(&node->binary, spa_dict_lookup(props, PW_KEY_APP_PROCESS_BINARY));
 	replace(&node->app, spa_dict_lookup(props, PW_KEY_APP_NAME));
 	replace(&node->driver, spa_dict_lookup(props, "device.api"));
-	if ((text = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL)))
-		node->serial = strtoull(text, NULL, 10);
+	if ((text = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL))) {
+		uint64_t serial = strtoull(text, NULL, 10);
+		if (node->serial && node->serial != serial && endpoint(node->class))
+			atomic_fetch_add(&node->pw->topology, 1);
+		node->serial = serial;
+	}
 	if ((text = spa_dict_lookup(props, PW_KEY_AUDIO_CHANNELS)))
 		node->channels = atoi(text);
 }
@@ -201,8 +222,12 @@ static int metadata_property(void *data, uint32_t subject, const char *key, cons
 	}
 	for (int i = 0; i < 4; i++) {
 		if (!key || !strcmp(key, keys[i])) {
+			char *name = key ? json_name(value) : NULL;
+			if ((name || pw->defaults[i]) &&
+			    (!name || !pw->defaults[i] || strcmp(name, pw->defaults[i])))
+				atomic_fetch_add(&pw->topology, 1);
 			free(pw->defaults[i]);
-			pw->defaults[i] = key ? json_name(value) : NULL;
+			pw->defaults[i] = name;
 			if (i == 0)
 				atomic_store(&pw->game_is_default, game_sink(pw->defaults[i]));
 		}
@@ -240,9 +265,12 @@ static void global(void *data, uint32_t id, uint32_t permissions, const char *ty
 		if (client->proxy)
 			pw_client_add_listener(client->proxy, &client->listener, &client_events, client);
 		spa_list_append(&pw->clients, &client->link);
-	} else if (!strcmp(type, PW_TYPE_INTERFACE_Metadata) && !pw->metadata && props) {
+	} else if (!strcmp(type, PW_TYPE_INTERFACE_Metadata) && props) {
 		const char *name = spa_dict_lookup(props, PW_KEY_METADATA_NAME);
 		if (name && !strcmp(name, "default")) {
+			atomic_fetch_add(&pw->topology, 1);
+			if (pw->metadata)
+				return;
 			pw->metadata = pw_registry_bind(pw->registry, id, type, PW_VERSION_METADATA, 0);
 			pw->metadata_id = id;
 			if (pw->metadata)
@@ -282,9 +310,14 @@ static void free_client(struct client *client)
 static void drop_metadata(struct rl_pw *pw)
 {
 	if (pw->metadata) {
+		atomic_fetch_add(&pw->topology, 1);
 		spa_hook_remove(&pw->metadata_listener);
 		pw_proxy_destroy((struct pw_proxy *)pw->metadata);
 		pw->metadata = NULL;
+		for (int i = 0; i < 4; i++) {
+			free(pw->defaults[i]);
+			pw->defaults[i] = NULL;
+		}
 		struct node *node;
 		spa_list_for_each(node, &pw->nodes, link)
 			stream_target(node, NULL, NULL);
@@ -297,6 +330,8 @@ static void global_remove(void *data, uint32_t id)
 	struct client *client;
 	spa_list_for_each(node, &pw->nodes, link)
 		if (node->id == id) {
+			if (endpoint(node->class))
+				atomic_fetch_add(&pw->topology, 1);
 			free_node(node);
 			tell(pw);
 			return;
@@ -315,7 +350,10 @@ static const struct pw_registry_events registry_events = {
 };
 static void core_info(void *data, const struct pw_core_info *info)
 {
-	((struct rl_pw *)data)->cookie = info->cookie;
+	struct rl_pw *pw = data;
+	if (pw->cookie != info->cookie)
+		atomic_fetch_add(&pw->topology, 1);
+	pw->cookie = info->cookie;
 }
 // Waits release the loop lock. Keep each sync until its own caller wakes.
 struct sync_wait {
@@ -372,7 +410,7 @@ static int round_trip(struct rl_pw *pw)
 }
 
 void rl_pw_close(struct rl_pw *pw);
-struct rl_pw *rl_pw_open(rl_changed changed, void *user, int *error)
+struct rl_pw *rl_pw_open(rl_changed changed, void *user, int *error, int fd)
 {
 	static pthread_once_t once = PTHREAD_ONCE_INIT;
 	extern void rl_pw_init_once(void);
@@ -381,19 +419,23 @@ struct rl_pw *rl_pw_open(rl_changed changed, void *user, int *error)
 	spa_list_init(&pw->nodes);
 	spa_list_init(&pw->clients);
 	atomic_init(&pw->game_is_default, false);
+	atomic_init(&pw->topology, 0);
+	pw->isolated = fd >= 0;
 	spa_list_init(&pw->waits);
 	pw->loop = pw_thread_loop_new("rubylight-audio", NULL);
 	pw->context = pw_context_new(pw_thread_loop_get_loop(pw->loop), NULL, 0);
 	if (!pw->context || pw_thread_loop_start(pw->loop) < 0) {
 		*error = -errno;
+		if (fd >= 0)
+			close(fd);
 		rl_pw_close(pw);
 		return NULL;
 	}
 	pw_thread_loop_lock(pw->loop);
-	pw->core = pw_context_connect(
-		pw->context,
-		pw_properties_new(PW_KEY_APP_NAME, "Rubylight", PW_KEY_APP_ICON_NAME, "rubylight", NULL),
-		0);
+	struct pw_properties *props =
+		pw_properties_new(PW_KEY_APP_NAME, "Rubylight", PW_KEY_APP_ICON_NAME, "rubylight", NULL);
+	pw->core = fd >= 0 ? pw_context_connect_fd(pw->context, fd, props, 0)
+			   : pw_context_connect(pw->context, props, 0);
 	if (!pw->core) {
 		*error = -errno;
 		pw_thread_loop_unlock(pw->loop);
@@ -435,11 +477,10 @@ void rl_pw_close(struct rl_pw *pw)
 		pw_context_destroy(pw->context);
 	if (pw->loop)
 		pw_thread_loop_destroy(pw->loop);
-	for (int i = 0; i < 4; i++)
-		free(pw->defaults[i]);
 	free(pw);
 }
 int rl_pw_broken(struct rl_pw *pw) { return pw->broken; }
+uint64_t rl_pw_topology(struct rl_pw *pw) { return atomic_load(&pw->topology); }
 uint32_t rl_pw_cookie(struct rl_pw *pw)
 {
 	pw_thread_loop_lock(pw->loop);
@@ -629,6 +670,21 @@ void rl_pw_destroy_proxy(struct rl_pw *pw, struct pw_proxy *proxy)
 	pw_thread_loop_unlock(pw->loop);
 }
 
+// Only the Work graph has a fixed clock and needs the device timestamp on
+// the wire. Keep the driver's monotonic timestamp, including positive graph
+// delay and the portion still buffered. Never re-date an undated packet.
+static uint64_t first_sample(struct rl_stream *s, uint32_t frames)
+{
+	struct pw_time t = { 0 };
+	if (!s->rate || pw_stream_get_time_n(s->stream, &t, sizeof(t)) < 0 || t.now <= 0 ||
+	    t.rate.num != 1 || t.rate.denom != s->rate || t.delay > s->rate ||
+	    t.buffered > s->rate || t.queued > s->rate)
+		return 0;
+	uint64_t count = (uint64_t)frames + t.buffered + t.queued + SPA_MAX(t.delay, 0);
+	uint64_t duration = (count * SPA_NSEC_PER_SEC + s->rate - 1) / s->rate;
+	return (uint64_t)t.now > duration ? t.now - duration : 0;
+}
+
 static void stream_process(void *data)
 {
 	struct rl_stream *stream = data;
@@ -646,7 +702,7 @@ static void stream_process(void *data)
 			if (buffer->requested)
 				frames = SPA_MIN(frames, buffer->requested);
 #endif
-			stream->data(stream->user, plane->data, frames, stream->channels);
+			stream->data(stream->user, plane->data, frames, stream->channels, 0);
 			plane->chunk->offset = 0;
 			plane->chunk->stride = stride;
 			plane->chunk->size = frames * stride;
@@ -655,7 +711,8 @@ static void stream_process(void *data)
 			uint32_t size = SPA_MIN(plane->chunk->size, plane->maxsize - offset);
 			if (size >= stride)
 				stream->data(stream->user, SPA_PTROFF(plane->data, offset, float),
-					     size / stride, stream->channels);
+					     size / stride, stream->channels,
+					     stream->pw->isolated ? first_sample(stream, size / stride) : 0);
 		}
 	}
 	pw_stream_queue_buffer(stream->stream, buffer);
@@ -733,8 +790,14 @@ struct rl_stream *rl_pw_stream(struct rl_pw *pw, int kind, const char *target, c
 	}
 	if (kind == 2) {
 		pw_properties_set(props, PW_KEY_NODE_NAME, target);
-		pw_properties_set(props, PW_KEY_MEDIA_CLASS, "Audio/Source/Virtual");
+		// This stream produces samples directly. Audio/Source/Virtual makes
+		// WirePlumber look for a monitor on a sink and leaves it unlinked.
+		pw_properties_set(props, PW_KEY_MEDIA_CLASS, "Audio/Source");
 		pw_properties_set(props, PW_KEY_NODE_VIRTUAL, "true");
+		// In the Work graph WirePlumber 0.4 may otherwise prefer the
+		// sink's monitor when the two candidates have equal priority.
+		if (pw->isolated)
+			pw_properties_set(props, PW_KEY_PRIORITY_SESSION, "1000");
 	} else if (target) {
 		pw_properties_set(props, PW_KEY_TARGET_OBJECT, target);
 	}

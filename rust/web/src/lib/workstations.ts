@@ -3,6 +3,7 @@
 import { readBackgroundStart, type BackgroundStart } from './background-start';
 import { sourceText } from './i18n';
 import { neutral } from './neutral';
+import { linuxHost } from './platform';
 
 export type WorkstationCheckState = 'pass' | 'blocked' | 'unknown' | 'pending';
 
@@ -181,6 +182,8 @@ export type WorkstationOverviewReadiness =
 
 export interface WorkstationOverviewSummary {
   enabled: boolean;
+  /** Browser Work uses the guest HTTPS listener, distinct from the workstation TCP port. */
+  port?: number;
   readiness: WorkstationOverviewReadiness;
   phase?: WorkstationSessionPhase;
   controller?: string | null;
@@ -344,6 +347,15 @@ export interface WorkstationStatus {
   checks: WorkstationCheck[];
   access: WorkstationAccess;
   capabilities?: WorkstationCapabilities;
+  /** Setup eligibility before the first session, independent of the runtime's verified capabilities. */
+  provisionable?: {
+    desktop_presentation: boolean;
+    playback: boolean;
+    microphone: boolean;
+    terminal: boolean;
+    local_approval: boolean;
+  };
+  browser_port?: number;
   provisioning?: WorkstationProvisioning;
   /** Optional optimistic concurrency revision returned by hosts supporting provisioning revision checks (H12). */
   provisioning_revision?: number;
@@ -488,7 +500,7 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   control: {
     key: 'control',
     label: 'Control workstation',
-    hint: 'Use keyboard, mouse and applications in the workstation. Requires View workstation.',
+    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use keyboard, mouse and applications in the workstation. Requires View workstation.',
     group: 'access',
     requires: 'view',
   },
@@ -511,38 +523,38 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   clipboard_read: {
     key: 'clipboard_read',
     label: 'Read clipboard',
-    hint: 'Read text, images and files copied inside the workstation.',
+    hint: linuxHost ? 'Read the private desktop’s clipboard.' : 'Read text, images and files copied inside the workstation.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Lets this device read clipboard contents from your signed-in Windows account.',
+    confirmReason: linuxHost ? 'Read the private desktop’s clipboard.' : 'Lets this device read clipboard contents from your signed-in Windows account.',
   },
   clipboard_write: {
     key: 'clipboard_write',
     label: 'Write clipboard',
-    hint: 'Paste text, images and files from this device into the workstation.',
+    hint: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Paste text, images and files from this device into the workstation.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Lets this device send clipboard text and files into the workstation.',
+    confirmReason: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Lets this device send clipboard text and files into the workstation.',
   },
   files_read: {
     key: 'files_read',
     label: 'Read files',
-    hint: 'Browse and download files accessible to your signed-in Windows account.',
+    hint: linuxHost ? 'Browse and download files from shared folders.' : 'Browse and download files accessible to your signed-in Windows account.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Lets this device browse and download files from your Windows account.',
+    confirmReason: linuxHost ? 'Browse and download files from shared folders.' : 'Lets this device browse and download files from your Windows account.',
   },
   files_write: {
     key: 'files_write',
     label: 'Write files',
-    hint: 'Upload, modify and delete files accessible to your signed-in Windows account.',
+    hint: linuxHost ? 'Upload and change files in writable shared folders.' : 'Upload, modify and delete files accessible to your signed-in Windows account.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Lets this device upload, modify or delete files under your Windows account.',
+    confirmReason: linuxHost ? 'Upload and change files in writable shared folders.' : 'Lets this device upload, modify or delete files under your Windows account.',
   },
   notifications: {
     key: 'notifications',
@@ -611,11 +623,11 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   terminal: {
     key: 'terminal',
     label: 'Integrated terminal',
-    hint: 'Open a workstation shell under your signed-in Windows account.',
+    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a workstation shell under your signed-in Windows account.',
     group: 'system',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Grants shell command access under your signed-in Windows account.',
+    confirmReason: linuxHost ? 'Run shell commands inside the private desktop.' : 'Grants shell command access under your signed-in Windows account.',
   },
 };
 
@@ -726,7 +738,9 @@ export const IDLE_MODE_OPTIONS: readonly {
   {
     id: 'idle_timeout',
     label: 'End workstation after idle timeout',
-    hint: 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
+    hint: linuxHost
+      ? 'End the private desktop after the last device disconnects and the timer runs out. Reconnecting stops the timer.'
+      : 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
   },
 ] as const;
 
@@ -756,7 +770,7 @@ export const DEFAULT_HOST_PORT_RESERVATIONS: Readonly<HostPortReservations> = Ob
   basePort: DEFAULT_HOST_BASE_PORT,
   spanStart: HOST_PORT_SPAN_START,
   spanEnd: HOST_PORT_SPAN_END,
-  extraPorts: [RDP_DEFAULT_PORT],
+  extraPorts: linuxHost ? [] : [RDP_DEFAULT_PORT],
 });
 
 export const DEFAULT_WORKSTATION_CAPABILITIES: Readonly<WorkstationCapabilities> = Object.freeze({
@@ -775,7 +789,7 @@ export const DEFAULT_WORKSTATION_PROVISIONING: Readonly<WorkstationProvisioning>
   port: DEFAULT_WORK_PORT,
   playback: false,
   microphone: false,
-  presentation_default: 'apps',
+  presentation_default: linuxHost ? 'desktop' : 'apps',
   applications: [],
   shared_folders: [],
 });
@@ -1419,7 +1433,7 @@ export function resolveHostPortReservations(raw?: Record<string, unknown> | null
   let basePort = DEFAULT_HOST_BASE_PORT;
   let spanStart = HOST_PORT_SPAN_START;
   let spanEnd = HOST_PORT_SPAN_END;
-  const extras = new Set<number>([RDP_DEFAULT_PORT]);
+  const extras = new Set(DEFAULT_HOST_PORT_RESERVATIONS.extraPorts);
 
   const addValidPort = (val: unknown) => {
     if (typeof val === 'number' && Number.isSafeInteger(val) && val > 0 && val <= 65535) {
@@ -1500,10 +1514,10 @@ export function resolveHostPortReservations(raw?: Record<string, unknown> | null
 export function formatReservedPortsHint(
   reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
 ): string {
-  const otherExtras = reservations.extraPorts.filter((p) => p !== RDP_DEFAULT_PORT);
-  const hasRdp =
+  const otherExtras = reservations.extraPorts.filter((p) => linuxHost || p !== RDP_DEFAULT_PORT);
+  const hasRdp = !linuxHost && (
     reservations.extraPorts.includes(RDP_DEFAULT_PORT) ||
-    (RDP_DEFAULT_PORT >= reservations.spanStart && RDP_DEFAULT_PORT <= reservations.spanEnd);
+    (RDP_DEFAULT_PORT >= reservations.spanStart && RDP_DEFAULT_PORT <= reservations.spanEnd));
   const parts = [`ports ${reservations.spanStart}–${reservations.spanEnd}`];
   if (hasRdp) parts.push(`Windows RDP (${RDP_DEFAULT_PORT})`);
   if (otherExtras.length > 0) parts.push(`reserved host ports (${otherExtras.join(', ')})`);
@@ -1526,7 +1540,7 @@ export function formatHostPortConflict(
   port: number,
   reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
 ): string {
-  if (port === RDP_DEFAULT_PORT) {
+  if (!linuxHost && port === RDP_DEFAULT_PORT) {
     return `Port ${port} is reserved by Windows Remote Desktop (RDP). Choose another port such as ${DEFAULT_WORK_PORT}.`;
   }
   if (port >= reservations.spanStart && port <= reservations.spanEnd) {
@@ -1628,6 +1642,18 @@ function parseProvisioningItemId(raw: unknown): { id: number; unsafeId?: string 
     if (raw > Number.MAX_SAFE_INTEGER) return { id: 0, unsafeId: String(raw) };
   }
   return null;
+}
+
+/** Work accepts paths, never a command. The host checks the executable itself. */
+export function validateWorkPath(raw: string, executable: boolean): ReturnType<typeof validateWindowsDrivePath> {
+  if (!linuxHost) return validateWindowsDrivePath(raw, executable);
+  if (utf8ByteLength(raw) > MAX_WORKSTATION_PATH_BYTES) {
+    return { ok: false, reason: `Path must be at most ${MAX_WORKSTATION_PATH_BYTES} bytes.` };
+  }
+  if (!raw.startsWith('/') || !raw.slice(1).split('/').every(isSafePathSegment)) {
+    return { ok: false, reason: executable ? 'Enter the full path to a native Linux executable.' : 'Enter the full path to a local folder.' };
+  }
+  return { ok: true };
 }
 
 /**
@@ -1750,7 +1776,7 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
   const presentation_default: WorkstationPresentationDefault =
     typeof entry.presentation_default === 'string' && VALID_PRESENTATION_DEFAULTS.has(entry.presentation_default)
       ? (entry.presentation_default as WorkstationPresentationDefault)
-      : 'apps';
+      : DEFAULT_WORKSTATION_PROVISIONING.presentation_default;
 
   const applications: WorkstationApprovedApp[] = [];
   let hasUnsafeIds = false;
@@ -2032,7 +2058,7 @@ export function validateProvisioning(
     ) {
       err.name = `Name must be at most ${MAX_WORKSTATION_NAME_BYTES} bytes without control characters.`;
     }
-    const pathCheck = validateWindowsDrivePath(app.path.trim(), true);
+    const pathCheck = validateWorkPath(app.path.trim(), true);
     if (!pathCheck.ok) {
       err.path = pathCheck.reason;
     }
@@ -2077,7 +2103,7 @@ export function validateProvisioning(
         }
       }
     }
-    const pathCheck = validateWindowsDrivePath(folder.path.trim(), false);
+    const pathCheck = validateWorkPath(folder.path.trim(), false);
     if (!pathCheck.ok) {
       err.path = pathCheck.reason;
     }
@@ -2597,6 +2623,15 @@ export function presentationLabel(mode: WorkstationPresentationMode, customLabel
   }
 }
 
+/** Always keep the console's hostname. The host supplies only the live TLS port. */
+export function workBrowserUrl(port?: number): string | undefined {
+  if (!port || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  const url = new URL('/work/', location.origin);
+  url.protocol = 'https:';
+  url.port = String(port);
+  if (url.origin !== location.origin) return url.href;
+}
+
 export function extractWorkstationOverview(
   metadata: unknown,
   sessionStatus?: unknown,
@@ -2607,13 +2642,14 @@ export function extractWorkstationOverview(
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
     return candidate as Record<string, unknown>;
   };
-  const raw = pick(sessionStatus) ?? pick(metadata);
+  const live = pick(sessionStatus);
+  const raw = live ?? pick(metadata);
   if (!raw) return null;
   const enabled = raw.enabled === true;
   const readiness: WorkstationOverviewReadiness =
     typeof raw.readiness === 'string' && VALID_OVERVIEW_READINESS.has(raw.readiness)
       ? (raw.readiness as WorkstationOverviewReadiness)
-      : enabled
+      : enabled && !linuxHost
         ? 'ready'
         : 'unavailable';
   const phase =
@@ -2650,6 +2686,8 @@ export function extractWorkstationOverview(
   const agent = normalizeAgentState(raw.agent);
   const summary: WorkstationOverviewSummary = {
     enabled,
+    // Keep an old metadata snapshot useful for the label, never for a cross-port link.
+    ...(typeof live?.port === 'number' ? { port: live.port } : {}),
     readiness,
     phase,
     controller,
@@ -2724,6 +2762,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ? data.checks.map((item, index) => normalizeCheck((item ?? {}) as Partial<WorkstationCheck>, index))
     : [];
   const capabilities = normalizeCapabilities(data.capabilities);
+  const setup = data.provisionable;
   const provisioning = normalizeProvisioning(data.provisioning);
   const provisioning_revision =
     typeof data.provisioning_revision === 'number' &&
@@ -2775,6 +2814,16 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     checks,
     access: normalizeAccess(data.access),
     ...(capabilities !== undefined ? { capabilities } : {}),
+    ...(typeof data.browser_port === 'number' ? { browser_port: data.browser_port } : {}),
+    ...(setup && typeof setup === 'object' && !Array.isArray(setup) ? {
+      provisionable: {
+        desktop_presentation: setup.desktop_presentation === true,
+        playback: setup.playback === true,
+        terminal: setup.terminal === true,
+        microphone: setup.microphone === true,
+        local_approval: setup.local_approval === true,
+      },
+    } : {}),
     ...(provisioning !== undefined ? { provisioning } : {}),
     ...(provisioning_revision !== undefined ? { provisioning_revision } : {}),
     ...(port_reservations !== undefined ? { port_reservations } : {}),

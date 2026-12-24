@@ -1,6 +1,9 @@
 //! Nightjar's paired native requests and private Work connection against the
 //! host runtime. Only the child desktop, its services and window pixels are synthetic.
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "workstation_interop/linux.rs"]
+mod linux;
 
 use anyhow::Result;
 use api::{AttachmentTicket, SessionAction, SessionReply, WorkPhase};
@@ -922,8 +925,17 @@ impl Work {
         action: SessionAction,
         current: Option<&AttachmentTicket>,
     ) -> SessionReply {
-        let status = self.client.workstation_status().unwrap();
-        self.client
+        Self::request(&self.client, request_id, action, current)
+    }
+
+    fn request(
+        client: &HostClient,
+        request_id: u64,
+        action: SessionAction,
+        current: Option<&AttachmentTicket>,
+    ) -> SessionReply {
+        let status = client.workstation_status().unwrap();
+        client
             .workstation_session(&api::SessionRequest {
                 attachment: current
                     .map(|t| t.attachment_token.clone())
@@ -1624,15 +1636,24 @@ fn abc_digest() -> [u8; 32] {
     std::array::from_fn(|i| u8::from_str_radix(&ABC_HEX[2 * i..2 * i + 2], 16).unwrap())
 }
 fn scratch() -> std::fs::File {
-    use std::os::windows::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0).custom_flags(0x04000000);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options
         .create_new(true)
         .read(true)
         .write(true)
-        .share_mode(0)
-        .custom_flags(0x04000000)
-        .open(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()))
-        .unwrap()
+        .open(&path)
+        .unwrap();
+    #[cfg(unix)]
+    std::fs::remove_file(path).unwrap();
+    file
 }
 impl Connection {
     fn other(&mut self) -> Vec<u8> {
@@ -2545,8 +2566,7 @@ impl<const N: usize> Windows<N> {
         windows
     }
 
-    /// Type a letter into one window and see in which one it arrives.
-    async fn type_into(&mut self, work: &Work, at: usize) -> Vec<(u64, u16)> {
+    async fn bind_input(&mut self, at: usize) -> work_connection::Route {
         self.live.windows.focus_surface(self.keys[at]).unwrap();
         self.live
             .channels
@@ -2560,10 +2580,16 @@ impl<const N: usize> Windows<N> {
             input.is_some()
         })
         .await;
+        input.unwrap()
+    }
+
+    /// Type a letter into one window and see in which one it arrives.
+    async fn type_into(&mut self, work: &Work, at: usize) -> Vec<(u64, u16)> {
+        let input = self.bind_input(at).await;
         let key = self.live.windows.queue_key(0x04, true).unwrap();
         self.live
             .channels
-            .dispatch(&mut self.live.windows, &input.unwrap(), key)
+            .dispatch(&mut self.live.windows, &input, key)
             .unwrap();
         let held = &work.child.held_keys;
         until("the key arrives", Duration::from_secs(5), || {

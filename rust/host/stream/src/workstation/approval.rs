@@ -7,6 +7,15 @@ use butterpollo_session::workstation::provider::{
 };
 use std::sync::{Arc, atomic::Ordering};
 
+pub(super) fn local_only(host: &Shared) -> bool {
+    crate::mcp_bridge::active_bridge(host).is_none_or(|bridge| {
+        bridge
+            .dispatcher()
+            .console_idle(butterpollo_session::mcp_bridge::unix_time_ms())
+            && !bridge.assist().has_access()
+    })
+}
+
 /// Call after reserving a paired start, resume, handoff or viewer. Return
 /// immediately so no locks are held while the user reads the question.
 /// Poll the handle before completing the same admission. Drop it on loss
@@ -31,6 +40,7 @@ pub fn prompt<P: WorkstationProvider>(
                 !host.stop.load(Ordering::Acquire)
                     && !host.restart.load(Ordering::Acquire)
                     && !host.sessions.is_poisoned()
+                    && local_only(&host)
             })
     };
     let Some((request, pending)) = coordinator.prepare_local_approval(attempt, available)? else {

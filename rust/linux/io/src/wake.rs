@@ -368,7 +368,10 @@ pub fn idle_seconds() -> Result<u32> {
     if let Some(at) = crate::local_input::last_input() {
         return Ok(at.elapsed().as_secs().min(604_800) as u32);
     }
-    let bus = crate::dbus::session()?;
+    desktop_idle_seconds(&crate::dbus::session()?)
+}
+
+pub(crate) fn desktop_idle_seconds(bus: &zbus::blocking::Connection) -> Result<u32> {
     let mutter = bus
         .call_method(
             Some("org.gnome.Mutter.IdleMonitor"),

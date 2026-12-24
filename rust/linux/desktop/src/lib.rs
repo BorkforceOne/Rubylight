@@ -10,7 +10,7 @@ mod mutter;
 mod wayland;
 pub mod windows;
 mod wlr;
-mod x11;
+pub mod x11;
 
 pub use heads::{Change, Head, Mode, add_mode, apply, heads, nearest};
 pub use wayland::connect;

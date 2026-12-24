@@ -43,7 +43,10 @@ use butterpollo_session::workstation::{
 };
 use butterpollo_win_io::workstation::{
     self,
-    supervisor::service::{Answer, Operation, WorkerLink, bulk::Payload},
+    supervisor::service::{
+        Answer, Operation, WorkerLink,
+        bulk::{self, Payload},
+    },
 };
 use rubylight_native_api::workstation as wire;
 use serde_json::Value;
@@ -150,7 +153,7 @@ impl Default for Counters {
         }
     }
 }
-pub struct WindowsServices {
+pub struct DesktopServices {
     host: Weak<Host>,
     pub(super) worker: WorkerLink,
     pub(super) playback: bool,
@@ -458,9 +461,7 @@ fn video_record_into(
 }
 
 fn live(h: &Shared) -> bool {
-    !h.stop.load(Ordering::Acquire)
-        && !h.restart.load(Ordering::Acquire)
-        && !h.work_access.disconnect_pending()
+    !h.stop.load(Ordering::Acquire) && !h.restart.load(Ordering::Acquire) && !h.work_interrupted()
 }
 fn current(h: &Shared, m: &Attachment) -> bool {
     live(h)
@@ -481,7 +482,7 @@ fn current(h: &Shared, m: &Attachment) -> bool {
                 })
         })
 }
-impl WindowsServices {
+impl DesktopServices {
     fn browser_target(&self) -> Option<u64> {
         let id = self.browser_app.load(Ordering::Acquire);
         (id != 0 && id != self.terminal_id).then_some(id)
@@ -734,7 +735,10 @@ impl WindowsServices {
         require(confirmed)
     }
 }
+#[cfg(windows)]
 const OWNER: &str = "rubylight.windows.child.v1";
+#[cfg(target_os = "linux")]
+const OWNER: &str = "rubylight.linux.private.v1";
 pub(super) fn desktop(generation: u64) -> Mutation {
     Mutation {
         step: Step::Desktop,
@@ -745,7 +749,7 @@ pub(super) fn desktop(generation: u64) -> Mutation {
         desired: true.into(),
     }
 }
-impl Recovery for WindowsServices {
+impl Recovery for DesktopServices {
     fn restore_if_owned(&self, m: &Mutation) -> anyhow::Result<Outcome> {
         if m.step == Step::Display {
             return self.restore_display(m);
@@ -754,10 +758,29 @@ impl Recovery for WindowsServices {
             m.generation != 0 && *m == desktop(m.generation),
             "unknown Work ownership"
         );
-        child_gone(
-            &workstation::inventory()?,
-            butterpollo_win_io::input::ensure_live_dwm,
-        )
+        #[cfg(windows)]
+        {
+            child_gone(
+                &workstation::inventory()?,
+                butterpollo_win_io::input::ensure_live_dwm,
+            )
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.private_desktop_closed()
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl DesktopServices {
+    fn private_desktop_closed(&self) -> anyhow::Result<Outcome> {
+        let host = self
+            .host
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("Work host unavailable"))?;
+        workstation::supervisor::setup::confirm_closed(&host.directory)?;
+        Ok(Outcome::AlreadyReleased)
     }
 }
 
@@ -768,6 +791,7 @@ impl Recovery for WindowsServices {
 /// late, Work's, a background game's and one that an earlier run left. Its window manager leaves
 /// its number with Windows' Xbox controller drivers, so `controllers` gives them the console's
 /// again, before anyone plugs one in at the PC.
+#[cfg(any(windows, test))]
 fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyhow::Result<Outcome> {
     ensure!(
         now.child_session_id_known && now.child_session_id.is_none(),
@@ -776,13 +800,13 @@ fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyho
     controllers();
     Ok(Outcome::AlreadyReleased)
 }
-fn windows_capabilities(
+fn worker_capabilities(
     desktop_presentation: bool,
     microphone: bool,
 ) -> wire::WorkstationCapabilities {
     wire::WorkstationCapabilities {
         wheel_input: true,
-        pen_input: true,
+        pen_input: cfg!(windows),
         multi_app: true,
         microphone,
         desktop_presentation,
@@ -794,9 +818,9 @@ fn windows_capabilities(
     }
 }
 
-impl Services for WindowsServices {
+impl Services for DesktopServices {
     fn capabilities(&self) -> wire::WorkstationCapabilities {
-        windows_capabilities(
+        worker_capabilities(
             self.desktop_verified.load(Ordering::Acquire),
             self.microphone,
         )
@@ -1625,8 +1649,11 @@ impl Services for WindowsServices {
         let Answer::Data(data) = self.rpc(&session, op, &allowed)? else {
             return Err(Unavailable);
         };
-        let paths = data.into_paths().map_err(|_| Unavailable)?;
-        let offer = files::Uploads::outbound(paths, &policy, &expected, &allowed)
+        let paths = bulk::into_paths(data).map_err(|_| Unavailable)?;
+        let clipboard = self
+            .clipboard_files(&session, &expected)
+            .map_err(|_| Unavailable)?;
+        let offer = files::Uploads::outbound(paths, &policy, clipboard, &allowed)
             .map_err(|_| Unavailable)?;
         Ok(Box::new(move || {
             require(
@@ -1674,7 +1701,9 @@ impl Services for WindowsServices {
         self.uploads
             .lock()
             .ok()?
-            .prepare(&h, m, offer, kind, download, &expected)
+            .prepare(&h, m, offer, kind, download, |name| {
+                self.clipboard_files(&session, &expected)?.destination(name)
+            })
     }
     fn file_bound(
         &self,
@@ -1746,7 +1775,7 @@ impl Services for WindowsServices {
                 .map_err(|_| Unavailable)?;
             if let Some(files) = finished {
                 let authorized = || clipboard_write && allowed();
-                let data = Payload::paths(&files.paths).map_err(|_| Unavailable)?;
+                let data = bulk::paths(&files.paths).map_err(|_| Unavailable)?;
                 match self.rpc(
                     &session,
                     Operation::Write(files.revision, data),
@@ -1775,7 +1804,12 @@ impl Services for WindowsServices {
         let mark = self.epoch.load(Ordering::Acquire);
         let epoch = self.epoch.clone();
         let allowed = butterpollo_session::workstation::provider::approval::confirm_browser(
-            move || idle.current() && live(&h) && epoch.load(Ordering::Acquire) == mark,
+            move || {
+                idle.current()
+                    && live(&h)
+                    && super::approval::local_only(&h)
+                    && epoch.load(Ordering::Acquire) == mark
+            },
             |request| workstation::approval::show(request).is_ok(),
         );
         if !allowed || !self.valid(m) {
@@ -2406,16 +2440,16 @@ mod tests {
     }
 
     #[test]
-    fn windows_services_advertises_native_pen_input_capability() {
-        let apps_only = windows_capabilities(false, false);
-        assert!(apps_only.pen_input);
+    fn native_pen_is_advertised_only_by_workers_that_can_deliver_it() {
+        let apps_only = worker_capabilities(false, false);
+        assert_eq!(apps_only.pen_input, cfg!(windows));
         assert!(apps_only.wheel_input);
         assert!(apps_only.multi_app);
         assert!(!apps_only.microphone);
         assert!(!apps_only.desktop_presentation);
 
-        let with_desktop_and_mic = windows_capabilities(true, true);
-        assert!(with_desktop_and_mic.pen_input);
+        let with_desktop_and_mic = worker_capabilities(true, true);
+        assert_eq!(with_desktop_and_mic.pen_input, cfg!(windows));
         assert!(with_desktop_and_mic.microphone);
         assert!(with_desktop_and_mic.desktop_presentation);
     }

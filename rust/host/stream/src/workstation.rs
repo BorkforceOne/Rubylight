@@ -285,6 +285,10 @@ impl LaunchBackend<WorkerIdentity> for WindowOffers {
 
 impl WindowFactory for WindowOffers {
     type Source = WindowVideo;
+    #[cfg(target_os = "linux")]
+    fn damage_fd(source: &Self::Source) -> Option<std::os::fd::BorrowedFd<'_>> {
+        source.capture.damage_fd()
+    }
     fn configure_video(&mut self, video: AppVideo) -> Result<()> {
         self.local.video = Some(video.expand()?);
         Ok(())
@@ -563,6 +567,11 @@ impl CapturePin {
         }
     }
     fn private_input(&self) -> Result<butterpollo_win_io::workstation::identity::WindowInput> {
+        #[cfg(target_os = "linux")]
+        if let Self::Monitor(_, d) = self {
+            self.check()?;
+            return d.0.desktop_input();
+        }
         self.focus(|w, origin| {
             if origin.is_none() {
                 w.activate_for_control()?;
@@ -577,6 +586,24 @@ impl CapturePin {
     }
     /// `lost` gets the reason when the pin or a later look through it fails.
     fn focus_pin(&self, target: InputTarget, lost: &TargetLost) -> Result<TargetPin> {
+        // A whole-desktop grant addresses the worker's private seat. An
+        // application grant must never be widened to that seat, even briefly.
+        #[cfg(target_os = "linux")]
+        if let Self::Monitor(_, d) = self {
+            self.check()?;
+            let pin = note_lost(lost, d.0.pin_desktop_input())?;
+            if let InputTarget::Pointer { x, y } = target {
+                note_lost(lost, pin.recheck_pointer(x, y))?;
+            }
+            let lost = lost.clone();
+            return Ok(Box::new(move |next| {
+                let check = match next {
+                    Some(InputTarget::Pointer { x, y }) => pin.recheck_pointer(x, y),
+                    _ => pin.recheck(),
+                };
+                note_lost(&lost, check).is_ok()
+            }));
+        }
         let result = self.focus(|w, origin| {
             let pin = match (target, origin) {
                 (InputTarget::Keyboard {}, _) => w.pin_keyboard_target()?,

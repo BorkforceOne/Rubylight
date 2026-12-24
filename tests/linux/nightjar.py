@@ -20,7 +20,7 @@ def approve(port, pin, stop, seen):
     while not stop.wait(.2):
         for request in s.get(web + '/api/clients/pending', timeout=5).json()['requests']:
             r = s.post(web + '/api/pin', json={'pin': pin, 'name': 'nightjar-test', 'uniqueid': request['uniqueid']}, timeout=10)
-            seen.append(('pin', r.status_code)); r.raise_for_status(); return
+            seen.append(('pin', r.status_code)); r.raise_for_status(); return s
 
 
 def summary(path):

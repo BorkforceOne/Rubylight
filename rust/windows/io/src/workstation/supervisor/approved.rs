@@ -11,7 +11,8 @@ use super::{LaunchTarget, Login};
 use anyhow::{Result, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
-use std::path::{Path, PathBuf};
+use butterpollo_session::workstation::supervisor::approved;
+use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
@@ -51,48 +52,20 @@ impl ApprovedApplication {
     }
 }
 
-/// One approved file: what it was at the last look, and the hold on it.
-#[derive(Clone)]
-pub(super) struct Program {
-    path: PathBuf,
-    seen: FileStamp,
-    pub(super) held: Option<ApprovedExecutable>,
-}
+pub(super) type Program = approved::Program<ApprovedExecutable, FileStamp>;
 
-/// What opening a program for a session found.
-#[derive(Debug, PartialEq, Eq)]
-enum Opened {
-    AsBefore,
-    /// Another file, or the same one written since the last look.
-    Changed,
-}
-
-impl Program {
-    fn seen(image: &ApprovedExecutable) -> Result<Self> {
-        Ok(Self {
-            path: image.path().into(),
-            seen: image.stamp()?,
-            held: None,
-        })
+impl approved::Image<FileStamp> for ApprovedExecutable {
+    fn describe(&self) -> Result<(&Path, FileStamp)> {
+        Ok((self.path(), self.stamp()?))
     }
-
-    pub(super) fn same_file(&self, other: &Self) -> bool {
-        self.seen.same_file(&other.seen)
+    fn reopen(path: &Path, until: Instant) -> Result<Self> {
+        patiently(path, until)
     }
-
-    /// Every check of [`ApprovedExecutable::pin`] runs again. A file that is
-    /// only in use at the moment is worth waiting for until `until`.
-    fn open(&mut self, until: Instant) -> Result<Opened> {
-        self.held = None;
-        let image = patiently(&self.path, until)?;
-        let seen = image.stamp()?;
-        let before = std::mem::replace(&mut self.seen, seen);
-        self.held = Some(image);
-        Ok(if before == seen {
-            Opened::AsBefore
-        } else {
-            Opened::Changed
-        })
+    fn same_file(a: &FileStamp, b: &FileStamp) -> bool {
+        a.same_file(b)
+    }
+    fn status(error: &anyhow::Error) -> Option<i32> {
+        refusal::status(error)
     }
 }
 
@@ -124,36 +97,7 @@ pub(super) fn open(apps: &mut [ApprovedApplication]) -> Vec<u64> {
 }
 
 fn open_programs<'a>(programs: impl Iterator<Item = (u64, &'a mut Program)>) -> Vec<u64> {
-    let until = patience_ends();
-    let mut open: Vec<&Program> = vec![];
-    let mut missing = vec![];
-    for (id, program) in programs {
-        let status = match program.open(until) {
-            Ok(opened) if !open.iter().any(|other| other.same_file(program)) => {
-                if opened == Opened::Changed {
-                    tracing::info!(
-                        application = id,
-                        "an approved program has changed since Work last opened it"
-                    );
-                }
-                open.push(program);
-                continue;
-            }
-            // Two entries that became the same file. One running copy is one entry's.
-            Ok(_) => {
-                program.held = None;
-                None
-            }
-            Err(error) => refusal::status(&error),
-        };
-        tracing::warn!(
-            application = id,
-            status,
-            "Work starts without a program it can't open now"
-        );
-        missing.push(id);
-    }
-    missing
+    approved::open_programs(programs, patience_ends())
 }
 
 /// Let go, so that the apps can be updated until the next session starts.
@@ -167,8 +111,9 @@ pub(super) fn release(apps: &mut [ApprovedApplication]) {
 mod tests {
     use super::super::{Installed, WorkerLink};
     use super::*;
+    use approved::Opened;
     use butterpollo_session::workstation::supervisor::{Launcher, RefusalReason};
-    use std::fs;
+    use std::{fs, path::PathBuf};
 
     struct Folder {
         _temp: tempfile::TempDir,
@@ -289,12 +234,12 @@ mod tests {
     #[test]
     fn a_program_that_is_gone_or_doubled_is_left_out_and_the_others_open() {
         let folder = Folder::new();
-        let (_, mut mail) = folder.program("mail.exe");
+        let (mail_path, mut mail) = folder.program("mail.exe");
         let (gone, mut notes) = folder.program("notes.exe");
         let (twin, mut paint) = folder.program("paint.exe");
         fs::remove_file(&gone).unwrap();
         fs::remove_file(&twin).unwrap();
-        fs::hard_link(&mail.path, &twin).unwrap();
+        fs::hard_link(&mail_path, &twin).unwrap();
         let mut session = || {
             let programs = [(1, &mut mail), (2, &mut notes), (3, &mut paint)];
             let missing = open_programs(programs.into_iter());

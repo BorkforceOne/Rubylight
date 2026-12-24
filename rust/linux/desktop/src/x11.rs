@@ -1,4 +1,7 @@
 //! An X11 desktop's outputs through RandR.
+mod private;
+pub use private::PrivateDisplay;
+
 use crate::{Output, RECT, Shared};
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;

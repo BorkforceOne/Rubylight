@@ -698,7 +698,7 @@ async fn run_logged(
         let acceptor = tls::console_acceptor(&h.console)?;
         let router = web::guest_router_with(h.clone(), Some(webrtc_service.clone()));
         tokio::spawn(async move {
-            if let Err(error) = tls::serve(address, router, Some(acceptor)).await {
+            if let Err(error) = tls::serve_guest(address, router, acceptor, &h.guest_net).await {
                 let error = format!("{error:#}");
                 tracing::error!(%error, %address, "the guest page's listener failed");
                 h.warnings.set(

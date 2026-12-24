@@ -28,7 +28,7 @@ pub struct ChildSessions {
 }
 
 impl ChildSessions {
-    pub(super) fn validate(self) -> Result<(), ProviderError> {
+    pub fn validate(self) -> Result<(), ProviderError> {
         if matches!(self.parent, 0 | u32::MAX)
             || matches!(self.child, 0 | u32::MAX)
             || self.parent == self.child

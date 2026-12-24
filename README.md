@@ -208,7 +208,9 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-1. **Set it up once.** It needs the installed service and **Windows Pro, Education or Enterprise**. **Workstations** in the console leads you through and checks the PC before it accepts a connection.
+[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Disconnect to keep apps running. Save files in the private desktop’s Documents folder to keep them after the session ends.
+
+1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. **Workstations** in the console leads you through and checks the PC before it accepts a connection.
 2. **Decide per device.** Pairing a device for games gives it no access to Work. **Edit access** allows viewing, control, the terminal, the clipboard, shared folders or sound, one by one.
 3. **Connect from Nightjar or a browser.** Single app windows or the whole desktop. Apps keep running when you leave, and **Emergency disconnect** at the PC ends every session at once.
 
@@ -223,7 +225,7 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-The ordinary **Desktop** entry shares your current Windows session instead. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
+The ordinary **Desktop** entry shares your current session. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
 
 [Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
 
@@ -292,7 +294,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 
 | | Requirement |
 | --- | --- |
-| **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
+| **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
 | **Linux** | [Build and run the Linux host](docs/linux.md) on a Wayland or X11 desktop with PipeWire. |

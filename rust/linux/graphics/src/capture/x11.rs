@@ -9,6 +9,7 @@ use cursor::Cursor;
 use rubylight_linux_desktop::{
     self as desktop,
     windows::{x11_connection, x11_owner},
+    x11::PrivateDisplay,
     x11rb::{
         self,
         connection::Connection,
@@ -46,6 +47,7 @@ const BUFFERS: usize = 6;
 struct Target {
     window: u32,
     drawable: u32,
+    fixed_position: Option<(i16, i16)>,
     rect: Rectangle,
     fourcc: u32,
 }
@@ -80,12 +82,13 @@ impl Target {
         Ok(Self {
             window: root,
             drawable: root,
+            fixed_position: None,
             rect,
             fourcc: buffer::format(c, visual)?,
         })
     }
 
-    fn window(c: &RustConnection, root: u32, window: u32, pid: u32) -> Result<Self> {
+    fn window(c: &RustConnection, root: u32, window: u32, pid: u32, fixed: bool) -> Result<Self> {
         ensure!(
             window != root && x11_owner(c, window)? == pid,
             "X11 window owner changed"
@@ -122,6 +125,7 @@ impl Target {
         Ok(Self {
             window,
             drawable,
+            fixed_position: fixed.then_some((g.x, g.y)),
             rect,
             fourcc,
         })
@@ -151,7 +155,21 @@ impl Capture {
         cursor: bool,
         refresh_mhz: u32,
     ) -> Result<Self> {
-        let (c, root) = x11_connection()?;
+        Self::open_on(None, output, target, cursor, refresh_mhz)
+    }
+
+    pub(super) fn private(display: &PrivateDisplay, target: Option<(u64, u32)>) -> Result<Self> {
+        Self::open_on(Some(display), display.name(), target, false, 0)
+    }
+
+    fn open_on(
+        private: Option<&PrivateDisplay>,
+        output: &str,
+        target: Option<(u64, u32)>,
+        cursor: bool,
+        refresh_mhz: u32,
+    ) -> Result<Self> {
+        let (c, root) = private.map_or_else(x11_connection, PrivateDisplay::connect)?;
         let shm = c.shm_query_version()?.reply()?;
         ensure!(
             (shm.major_version, shm.minor_version) >= (1, 2),
@@ -166,7 +184,7 @@ impl Capture {
         c.change_window_attributes(window, &ChangeWindowAttributesAux::new().event_mask(mask))?
             .check()?;
         let target = match target {
-            Some((_, pid)) => Target::window(&c, root, window, pid)?,
+            Some((_, pid)) => Target::window(&c, root, window, pid, private.is_some())?,
             None => Target::output(&c, root, output)?,
         };
         let damage = c.generate_id()?;
@@ -202,7 +220,30 @@ impl Capture {
         }
     }
 
-    fn events(&mut self) -> Result<(), Error> {
+    pub(super) fn size(&self) -> (u32, u32) {
+        (
+            self.target.rect.width.into(),
+            self.target.rect.height.into(),
+        )
+    }
+
+    /// A private Work feed is paced by its receiver. If damage has already
+    /// been read from X, the notification can be sent as soon as its pipe drains.
+    pub(super) fn damage_fd(&self) -> Option<BorrowedFd<'_>> {
+        (!self.dirty).then(|| self.connection.stream().as_fd())
+    }
+
+    pub(super) fn arrived(&mut self) -> Result<bool, Error> {
+        self.events()?;
+        Ok(self.dirty)
+    }
+
+    /// Take a fresh XShm snapshot on the original connection even for a motionless app.
+    pub(super) fn refresh(&mut self) {
+        self.dirty = true;
+    }
+
+    pub(super) fn events(&mut self) -> Result<(), Error> {
         while let Some(event) = self.connection.poll_for_event().map_err(lost)? {
             match event {
                 Event::DamageNotify(_) => self.dirty = true,
@@ -210,9 +251,16 @@ impl Capture {
                 Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) => {
                     return Err(Error::Changed);
                 }
+                Event::GravityNotify(_) | Event::ReparentNotify(_)
+                    if self.target.fixed_position.is_some() =>
+                {
+                    return Err(Error::Changed);
+                }
                 Event::ConfigureNotify(e) if self.target.is_window() => {
                     let r = self.target.rect;
-                    if (e.width, e.height, e.border_width) != (r.width, r.height, r.x as u16) {
+                    if (e.width, e.height, e.border_width) != (r.width, r.height, r.x as u16)
+                        || self.target.fixed_position.is_some_and(|p| p != (e.x, e.y))
+                    {
                         return Err(Error::Changed);
                     }
                     if let Some(cursor) = &mut self.cursor {
@@ -237,10 +285,9 @@ impl Capture {
             if self.dirty {
                 if now >= self.due {
                     if let Some(frame) = self
-                        .snapshot()
+                        .take_dirty()
                         .map_err(|e| Error::Buffer(format!("{e:#}")))?
                     {
-                        self.dirty = false;
                         self.due += self.period;
                         if self.due <= now {
                             self.due = now + self.period;
@@ -278,7 +325,12 @@ impl Capture {
         }
     }
 
-    fn snapshot(&mut self) -> Result<Option<Frame>> {
+    /// Workstation's scheduler already paces the pictures and calls events() before each
+    /// acquisition. Read the newest pixels without a second timer or refresh-rate limit.
+    pub(super) fn take_dirty(&mut self) -> Result<Option<Frame>> {
+        if !self.dirty {
+            return Ok(None);
+        }
         let c = &self.connection;
         let slot = if let Some(i) = self.buffers.iter().position(|b| Arc::strong_count(b) == 1) {
             &mut self.buffers[i]
@@ -292,6 +344,7 @@ impl Capture {
         // Rearm damage before the copy. A redraw during readback will wake the next wait.
         c.damage_subtract(self.damage, x11rb::NONE, x11rb::NONE)?;
         let frame = Buffer::snapshot(slot, c, &self.target, self.cursor.as_mut())?;
+        self.dirty = false;
         Ok(Some(frame))
     }
 }

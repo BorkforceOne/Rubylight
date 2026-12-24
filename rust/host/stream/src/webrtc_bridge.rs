@@ -22,7 +22,7 @@ use std::{
     net::SocketAddr,
     sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU16, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -184,12 +184,18 @@ fn unix_deadline(exp: u64, now_sys: SystemTime, now: Instant) -> Option<Instant>
 /// Shared network/port-mapping state for browser guests read by `network` and `web`.
 #[derive(Default)]
 pub struct GuestNetworkState {
+    /// Actual bound HTTPS guest/play/Work port. Zero while the socket is down.
+    pub(crate) browser_port: AtomicU16,
     deadlines: Mutex<GuestNetDeadlines>,
     internet_round: AtomicU64,
     mapping_notify: Notify,
 }
 
 impl GuestNetworkState {
+    pub fn browser_port(&self) -> Option<u16> {
+        std::num::NonZeroU16::new(self.browser_port.load(Ordering::Acquire)).map(|port| port.get())
+    }
+
     pub fn update(&self, deadlines: GuestNetDeadlines) {
         *self
             .deadlines

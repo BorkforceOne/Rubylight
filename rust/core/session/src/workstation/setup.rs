@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use super::transfer::ShareId;
 
 /// Profile-relative filename for local Workstation Mode provisioning.
+#[cfg(not(target_os = "linux"))]
 pub const POLICY_FILE: &str = "workstation-windows.json";
+#[cfg(target_os = "linux")]
+pub const POLICY_FILE: &str = "workstation.json";
 /// Default mTLS listener port for `rubylight-work/1` (outside the default host
 /// port span `47984..=48010`).
 pub const DEFAULT_WORK_PORT: u16 = 55421;
@@ -76,6 +79,10 @@ impl ApprovedAppConfig {
         {
             return Err(SetupError::InvalidApplicationName(self.id));
         }
+        #[cfg(target_os = "linux")]
+        if self.path.is_absolute() {
+            return linux_path(&self.path).map_err(|_| SetupError::InvalidApplicationPath(self.id));
+        }
         validate_windows_drive_path(&self.path, true)
             .map_err(|_| SetupError::InvalidApplicationPath(self.id))
     }
@@ -125,15 +132,8 @@ impl SharedFolderConfig {
         }
         #[cfg(target_os = "linux")]
         if self.path.is_absolute() {
-            let Some(raw) = self.path.to_str() else {
-                return Err(SetupError::InvalidSharedFolderPath(self.id));
-            };
-            // Only a named local subdirectory can be shared. Validate the original text
-            // because Path::components would silently normalize repeated separators and dots.
-            if raw.len() > MAX_PATH_BYTES || !raw[1..].split('/').all(is_safe_path_segment) {
-                return Err(SetupError::InvalidSharedFolderPath(self.id));
-            }
-            return Ok(());
+            return linux_path(&self.path)
+                .map_err(|_| SetupError::InvalidSharedFolderPath(self.id));
         }
         validate_windows_drive_path(&self.path, false)
             .map_err(|_| SetupError::InvalidSharedFolderPath(self.id))
@@ -538,7 +538,7 @@ impl fmt::Display for SetupError {
             Self::InvalidApplicationPath(id) => {
                 write!(
                     f,
-                    "application path for id {id} must be an absolute local Windows .exe path"
+                    "application path for id {id} must be an absolute local executable path"
                 )
             }
             Self::InvalidSharedFolderId => write!(f, "shared folder id must be nonzero"),
@@ -624,6 +624,16 @@ pub fn save_provisioning(
     let bytes = config.to_json_pretty()?;
     crate::state::atomic_write(&policy_path(profile), &bytes)
         .map_err(|err| SetupError::Io(err.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_path(path: &Path) -> Result<(), ()> {
+    // Path::components would silently normalize repeated separators and dots.
+    let raw = path.to_str().ok_or(())?;
+    let relative = raw.strip_prefix('/').ok_or(())?;
+    (raw.len() <= MAX_PATH_BYTES && relative.split('/').all(is_safe_path_segment))
+        .then_some(())
+        .ok_or(())
 }
 
 fn validate_windows_drive_path(path: &Path, require_exe: bool) -> Result<(), ()> {
@@ -959,11 +969,29 @@ mod tests {
         };
         assert_eq!(zero_port.validate(), Err(SetupError::InvalidPort));
 
+        for name in ["/usr/bin/app.exe", "/foo"] {
+            assert!(validate_windows_drive_path(Path::new(name), true).is_err());
+            #[cfg(target_os = "linux")]
+            assert!(
+                ApprovedAppConfig {
+                    id: 1,
+                    name: String::new(),
+                    path: name.into()
+                }
+                .validate()
+                .is_ok()
+            );
+        }
         // Bad app paths rejected (parity with `launch.rs:708-785`).
         for bad_path in [
             "app.exe",
+            #[cfg(not(target_os = "linux"))]
             "/usr/bin/app.exe",
+            #[cfg(not(target_os = "linux"))]
             "/foo",
+            "/",
+            "/usr/bin/../app",
+            "/usr//bin/app",
             r".\app.exe",
             r"C:app.exe",
             r"C:\",

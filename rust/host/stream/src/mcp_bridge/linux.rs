@@ -69,6 +69,12 @@ impl StreamMcpBackend {
     }
 
     pub(super) fn check_linux_desktop(&self, guard: &ExecutionGuard) -> Result<(), McpIpcError> {
+        if butterpollo_win_io::workstation::approval::showing() {
+            return Err(McpIpcError::new(
+                McpErrorCode::Preempted,
+                "a local Work approval is open",
+            ));
+        }
         if self.verified_spectator_for_guard(guard)?.is_some() {
             return Err(McpIpcError::new(
                 McpErrorCode::Unsupported,

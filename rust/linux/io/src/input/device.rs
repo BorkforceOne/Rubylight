@@ -156,7 +156,20 @@ pub(super) fn evdev_key(input: &KEYBDINPUT) -> Option<u16> {
         }
         return crate::keylayout::evdev_of_vk(input.wVk.0, None);
     }
-    let scan = input.wScan;
+    scan_evdev(input.wScan, extended)
+}
+
+/// USB keyboard usage on a Linux evdev keymap. Pause is a key of its
+/// own there, separate from the extended Break scan code.
+pub(crate) fn hid_evdev(usage: u8) -> Option<u16> {
+    if usage == 0x48 {
+        return Some(119);
+    }
+    let (scan, extended) = butterpollo_input_policy::hid_keymap::keyboard_scancode(usage)?;
+    scan_evdev(scan, extended)
+}
+
+fn scan_evdev(scan: u16, extended: bool) -> Option<u16> {
     if extended {
         return Some(match scan {
             0x1c => 96,
@@ -561,6 +574,10 @@ mod tests {
     }
     #[test]
     fn scan_codes_become_evdev_keys() {
+        assert_eq!(hid_evdev(0x04), Some(30));
+        assert_eq!(hid_evdev(0x48), Some(119));
+        assert_eq!(hid_evdev(0x58), Some(96));
+        assert_eq!(hid_evdev(0xe4), Some(97));
         assert_eq!(scan(0x1e, false), Some(30));
         assert_eq!(scan(0x4b, true), Some(105));
         assert_eq!(scan(0x4b, false), Some(75));

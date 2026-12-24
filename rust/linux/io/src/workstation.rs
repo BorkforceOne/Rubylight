@@ -1,10 +1,11 @@
-//! Workstation Mode's surface. The mode runs a second Windows session of one account over the
-//! system's own remote desktop, which Linux has no counterpart for. Everything here says so: no
-//! session is made, so the types that stand for one ([`Never`]) have no values.
+//! Linux Work uses a supervised, same-user desktop with independent IPC,
+//! display, input and sound. Windows-only devices and services stay unavailable.
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 
 pub mod approval;
+pub mod audio;
+pub mod clipboard;
 pub mod controllers;
 #[path = "../../../windows/io/src/workstation/readback.rs"]
 mod readback;
@@ -62,7 +63,7 @@ pub mod refusal {
 pub(crate) use std::convert::Infallible as Never;
 
 pub(crate) fn unsupported() -> anyhow::Error {
-    anyhow!("Workstation Mode needs Windows and is not available on Linux")
+    anyhow!("This Work component is unavailable on Linux")
 }
 
 /// No Windows build: every check of one fails.

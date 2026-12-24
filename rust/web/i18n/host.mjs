@@ -22,6 +22,7 @@ const PLACES = [
   'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs', 'host/stream/src/gamepad_driver.rs',
   'host/stream/src/gamepad_driver/linux.rs', 'host/stream/src/gamescope.rs',
   'linux/io/src/input/vgamepad.rs', 'linux/io/src/usbip_doctor.rs', 'linux/io/src/limiter.rs',
+  'linux/io/src/workstation/supervisor/setup.rs',
   'host/stream/src/radeon_session.rs', 'host/stream/src/settings_backup.rs', 'host/stream/src/wake_relay.rs',
   'host/stream/src/webhooks.rs', 'host/stream/src/dvr_store.rs', 'host/stream/src/dvr_store', 'host/stream/src/quick_suspend.rs',
   'host/stream/src/workstation',

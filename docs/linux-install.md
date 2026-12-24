@@ -108,6 +108,12 @@ installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup er
   `/usr/share/rubylight/gnome/README.md`. The package leaves the optional
   extension outside GNOME Shell's search path until you install it yourself.
 - Install `rtkit` to let media threads request real-time scheduling.
+- For a private Work desktop, install `bubblewrap` and `openbox`, plus
+  `xvfb` and `dbus-daemon` on Debian or Ubuntu, or `xorg-server-xvfb` and
+  `dbus` on Arch. Work needs unprivileged user namespaces and a current
+  distro package of Bubblewrap with `--bind-fd` and `--ro-bind-fd`.
+  Install `xterm` for the terminal. Work audio needs PipeWire,
+  `pipewire-pulse` and WirePlumber.
 - For private game sessions install Gamescope, libei and Xwayland where
   available (`gamescope`, `libei` and `xorg-xwayland` on Arch).
   Enable Gamescope for the game in the console. Close any already-running

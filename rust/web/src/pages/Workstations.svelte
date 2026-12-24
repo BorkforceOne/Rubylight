@@ -49,6 +49,7 @@
     provisioningEqual,
     requiresGrantConfirmation,
     transitionalPollDelayMs,
+    workBrowserUrl,
     type GrantDiff,
     type WorkstationAccess,
     type WorkstationActionReply,
@@ -154,6 +155,13 @@
   const savedIdlePolicy = $derived(normalizeIdlePolicy(status?.access.idle_policy) ?? DEFAULT_IDLE_POLICY);
   const savedProvisioning = $derived(status?.provisioning ?? DEFAULT_WORKSTATION_PROVISIONING);
   const workstationCapabilities = $derived(status?.capabilities ?? DEFAULT_WORKSTATION_CAPABILITIES);
+  const provisionable = $derived(linuxHost ? status?.provisionable ?? {
+    desktop_presentation: workstationCapabilities.desktop_presentation,
+    playback: false,
+    microphone: workstationCapabilities.microphone,
+    terminal: false,
+    local_approval: false,
+  } : undefined);
   const portReservations = $derived(status?.port_reservations ?? DEFAULT_HOST_PORT_RESERVATIONS);
   const profileCapabilities = $derived(status?.profile_capabilities ?? DEFAULT_PROFILE_CAPABILITIES);
   const pendingRepairGuidance = $derived(
@@ -210,12 +218,19 @@
   );
   const stale = $derived(conflict !== '' || loadError !== '');
   const actionsLocked = $derived(mutating || refreshing || stale);
+  const workUrl = $derived(
+    status?.enabled && status.setup_state === 'ready' && !status.access.emergency &&
+      !actionsLocked && !pollError && activeSession?.phase !== 'blocked'
+      ? workBrowserUrl(status.browser_port)
+      : undefined,
+  );
   // Owners can manage saved grants even while Work is unavailable. Only
   // suggest new access when the host offers Work and all required checks pass
   // (optional pending capability checks like unsupported microphone don't block readiness).
   const suggestAccess = $derived(
     Boolean(
       status?.enabled &&
+        (!linuxHost || status.setup_state === 'ready') &&
         !stale &&
         !status.access.emergency &&
         status.checks.length &&
@@ -385,6 +400,19 @@
       // an access conflict. Only setup transitions need a full background reload.
       if (options.background && (stale || !isTransitionalSetupState(status?.setup_state))) {
         liveAgent = next.agent ?? next.session?.agent ?? null;
+        if (status && !stale) {
+          // Keep the access and setup revisions the owner edited. Runtime and listener state can change independently.
+          if (linuxHost) {
+            loadedStatus = {
+              ...next,
+              access: { ...status.access, emergency: next.access.emergency, activity: next.access.activity },
+              provisioning: status.provisioning,
+              provisioning_revision: status.provisioning_revision,
+            };
+          } else if (status.browser_port !== next.browser_port) {
+            loadedStatus = { ...status, browser_port: next.browser_port };
+          }
+        }
         pollErrorCount = 0;
         pollError = '';
         pollTick += 1;
@@ -930,12 +958,13 @@
 
 <div class="page">
   {#snippet refresh()}
+    {#if workUrl}<Button icon="external" href={workUrl}>Open Work</Button>{/if}
     <span class="checked" role="status">{refreshing ? 'Checking…' : `Checked ${checkedAt}`}</span>
     <Button icon="refresh" disabled={mutating} busy={refreshing} onclick={() => void load(true)}>Refresh</Button>
   {/snippet}
   <PageHeader
-    title={linuxHost ? 'MCP computer use' : 'Workstations'}
-    subtitle={linuxHost ? 'Review requests to control this desktop.' : 'A second Windows desktop on this PC, for work from your other devices.'}
+    title="Workstations"
+    subtitle={linuxHost ? 'A private, offline desktop that runs under your Linux account.' : 'A second Windows desktop on this PC, for work from your other devices.'}
     actions={status && !stale ? refresh : undefined}
   />
 
@@ -955,13 +984,11 @@
 
   {#if status === null}
     {#if loadError}
-      <LoadState error={loadError} what={linuxHost ? 'MCP computer use' : 'workstation setup'} onretry={() => load(false)} />
+      <LoadState error={loadError} what="workstation setup" onretry={() => load(false)} />
       <a class="home" href="/" use:link>Back to Home</a>
-    {:else if linuxHost}
-      <Skeleton shape="block" height="148px" label="MCP computer use" />
     {:else}
       <div class="loading-stack">
-        <p class="visually-hidden">Check this PC and prepare device access for a separate Windows desktop.</p>
+        <p class="visually-hidden">{linuxHost ? 'Review device access for a private desktop.' : 'Check this PC and prepare device access for a separate Windows desktop.'}</p>
         <Skeleton shape="block" height="148px" label="Loading workstation setup" />
         <Skeleton shape="block" height="164px" />
         <Skeleton shape="block" height="200px" />
@@ -969,7 +996,7 @@
     {/if}
   {:else}
     {#if loadError && !conflict}
-      <LoadState error={loadError} what={linuxHost ? 'MCP computer use' : 'workstation setup'} stale onretry={() => load(true)} />
+      <LoadState error={loadError} what="workstation setup" stale onretry={() => load(true)} />
     {/if}
 
     {#if pollError && !stale}
@@ -1028,7 +1055,7 @@
       {/key}
     {/if}
 
-    {#if linuxHost}
+    {#if linuxHost && !status.provisioning && !status.provisionable && !activeSession}
       {#if !activeAgent}<p class="muted">No pending request or active agent.</p>{/if}
       <Button href="/settings/advanced?setting=mcp_computer_use_enabled" icon="settings">MCP settings</Button>
     {:else}
@@ -1039,6 +1066,7 @@
     {/if}
 
     {#if activeSession && !stale}
+      {#key activeSession.generation}
       <ActiveSessionPanel
         session={activeSession}
         agentOverride={activeAgent}
@@ -1056,6 +1084,7 @@
         ondenyagent={handleDenyAgent}
         onresetagent={handleResetAgent}
       />
+      {/key}
     {/if}
 
     <div class="mode">
@@ -1077,6 +1106,7 @@
         bind:draft={provisioningDraft}
         checks={status.checks}
         capabilities={workstationCapabilities}
+        {provisionable}
         {portReservations}
         setupState={status.setup_state}
         setupMessage={status.setup_message}
@@ -1095,7 +1125,7 @@
         serverError={setupError}
         onrefresh={() => void load(true, { preserveDirty: true })}
         onrepair={(action) => (pendingRepair = action)}
-        onendsession={handleEndSession}
+        onendsession={linuxHost ? undefined : handleEndSession}
         onsave={saveSetup}
         onreset={() => {
           provisioningDraft = cloneProvisioning(savedProvisioning);
@@ -1129,6 +1159,7 @@
           {#each devices as device (device.id)}
             <DeviceGrantCard
               {device}
+              {provisionable}
               primary={suggestAccess && devices.length === 1 && grantedDevices.length === 0}
               temporaryApproval={Boolean(status.access.emergency)}
               draft={draftFor(device)}
@@ -1146,7 +1177,7 @@
     </section>
 
     <div class="options">
-      {#if !stale}
+      {#if !linuxHost && !stale}
         <BackgroundGames
           mode={status.background_mode}
           start={status.background_start}
@@ -1157,21 +1188,23 @@
           onstop={handleStopBackgroundGame}
         />
       {/if}
-      <ProfilePanel
-        saved={status.access.profile}
-        bind:draft={profileDraft}
-        savedCustom={savedCustomProfile}
-        bind:customDraft={customProfileDraft}
-        capabilities={profileCapabilities}
-        enabled={status.enabled}
-        saving={savingProfile}
-        disabled={actionsLocked}
-        onsave={saveProfile}
-        onreset={() => {
-          profileDraft = status?.access.profile ?? 'balanced';
-          customProfileDraft = normalizeCustomProfile(status?.access.custom_profile);
-        }}
-      />
+      {#if !linuxHost}
+        <ProfilePanel
+          saved={status.access.profile}
+          bind:draft={profileDraft}
+          savedCustom={savedCustomProfile}
+          bind:customDraft={customProfileDraft}
+          capabilities={profileCapabilities}
+          enabled={status.enabled}
+          saving={savingProfile}
+          disabled={actionsLocked}
+          onsave={saveProfile}
+          onreset={() => {
+            profileDraft = status?.access.profile ?? 'balanced';
+            customProfileDraft = normalizeCustomProfile(status?.access.custom_profile);
+          }}
+        />
+      {/if}
       {#if status.access.idle_policy !== undefined || status.enabled}
         <IdlePolicyPanel
           saved={savedIdlePolicy}
@@ -1184,6 +1217,7 @@
           }}
         />
       {/if}
+      {#key activeSession?.generation}
       {#if status.displays !== undefined || status.peripherals !== undefined || activeSession}
         <DisplaysAndPeripheralsPanel
           displays={status.displays ?? []}
@@ -1204,6 +1238,7 @@
           onterminate={handleTerminateProcess}
         />
       {/if}
+      {/key}
       {#if status.access.activity !== undefined}
         <ActivityPanel activity={status.access.activity} />
       {/if}
@@ -1215,7 +1250,7 @@
 <Dialog
   open={pendingGrant !== null}
   title={pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
-  description="Workstation sessions run under your signed-in Windows account. Review the access this device will have."
+  description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Workstation sessions run under your signed-in Windows account. Review the access this device will have.'}
   dismissible={savingDeviceId === null}
   onclose={() => {
     if (savingDeviceId === null) pendingGrant = null;

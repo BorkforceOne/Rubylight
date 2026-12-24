@@ -10,6 +10,7 @@ pub mod ahead;
 mod compositor;
 mod device;
 mod driver;
+mod exact;
 mod picture;
 pub mod prepared;
 mod priority;
@@ -35,14 +36,15 @@ pub use adapters::{
     stream_adapter, stream_gpu, stream_gpu_vendor,
 };
 pub use device::{Device, cursor_at};
+pub use exact::{ExactWindow, SurfaceLoss};
 pub use picture::{GpuImage, Image, Picture, Pixel, PointerShape, capture_output_rgba};
 pub(crate) use priority::EncoderPriority;
 pub use priority::Priority;
 pub use rubylight_linux_desktop::windows::WAITING as WAITING_WINDOW;
 pub use source::set_portal_directory;
 pub use window::{
-    ExactWindow, SurfaceLoss, WindowTarget, app_window_target, app_windows, app_windows_complete,
-    check_window, foreground_window, window_target_rect,
+    WindowTarget, app_window_target, app_windows, app_windows_complete, check_window,
+    foreground_window, window_target_rect,
 };
 
 /// How long a capture may take to show its first picture.

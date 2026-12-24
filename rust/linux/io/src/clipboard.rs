@@ -183,15 +183,24 @@ pub fn write_files(paths: &[PathBuf]) -> Result<()> {
         "clipboard files need absolute paths"
     );
     let list = uris(paths);
-    let mut gnome = b"copy\n".to_vec();
-    gnome.extend_from_slice(list.trim_ascii_end());
+    let gnome = gnome_uris(&list);
     control()?.offer(vec![
         (FILES, list.into()),
         // Nautilus and its kin paste files only from this.
         ("x-special/gnome-copied-files", gnome.into()),
     ])
 }
-fn uris(paths: &[PathBuf]) -> Vec<u8> {
+pub(crate) fn gnome_uris(list: &[u8]) -> Vec<u8> {
+    let mut gnome = b"copy\n".to_vec();
+    gnome.extend(
+        list.trim_ascii_end()
+            .iter()
+            .copied()
+            .filter(|b| *b != b'\r'),
+    );
+    gnome
+}
+pub(crate) fn uris(paths: &[PathBuf]) -> Vec<u8> {
     let mut list = vec![];
     for path in paths {
         list.extend_from_slice(b"file://");
@@ -200,7 +209,14 @@ fn uris(paths: &[PathBuf]) -> Vec<u8> {
                 b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
                     list.push(*byte);
                 }
-                _ => list.extend_from_slice(format!("%{byte:02X}").as_bytes()),
+                _ => {
+                    let hex = b"0123456789ABCDEF";
+                    list.extend_from_slice(&[
+                        b'%',
+                        hex[(byte >> 4) as usize],
+                        hex[(byte & 15) as usize],
+                    ]);
+                }
             }
         }
         list.extend_from_slice(b"\r\n");
@@ -210,29 +226,30 @@ fn uris(paths: &[PathBuf]) -> Vec<u8> {
 /// The local files of a `text/uri-list`.
 fn paths(list: &[u8]) -> Vec<PathBuf> {
     list.split(|byte| *byte == b'\n')
-        .filter_map(|line| {
-            let rest = line.trim_ascii().strip_prefix(b"file://")?;
-            // A remote file URI must never become an offer of a same-named local file.
-            let (authority, path) = rest.split_at(rest.iter().position(|byte| *byte == b'/')?);
-            if !authority.is_empty() && !authority.eq_ignore_ascii_case(b"localhost") {
-                return None;
-            }
-            let mut bytes = Vec::with_capacity(path.len());
-            let mut at = 0;
-            while at < path.len() {
-                if path[at] == b'%' {
-                    let digits = std::str::from_utf8(path.get(at + 1..at + 3)?).ok()?;
-                    bytes.push(u8::from_str_radix(digits, 16).ok()?);
-                    at += 3;
-                } else {
-                    bytes.push(path[at]);
-                    at += 1;
-                }
-            }
-            (!bytes.contains(&0) && !bytes.starts_with(b"//"))
-                .then(|| std::ffi::OsString::from_vec(bytes).into())
-        })
+        .filter_map(|line| uri_path(line.trim_ascii()))
         .collect()
+}
+pub(crate) fn uri_path(line: &[u8]) -> Option<PathBuf> {
+    let rest = line.strip_prefix(b"file://")?;
+    // A remote file URI must never become an offer of a same-named local file.
+    let (authority, path) = rest.split_at(rest.iter().position(|byte| *byte == b'/')?);
+    if !authority.is_empty() && !authority.eq_ignore_ascii_case(b"localhost") {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut at = 0;
+    while at < path.len() {
+        if path[at] == b'%' {
+            let digits = std::str::from_utf8(path.get(at + 1..at + 3)?).ok()?;
+            bytes.push(u8::from_str_radix(digits, 16).ok()?);
+            at += 3;
+        } else {
+            bytes.push(path[at]);
+            at += 1;
+        }
+    }
+    (!bytes.contains(&0) && !bytes.starts_with(b"//"))
+        .then(|| std::ffi::OsString::from_vec(bytes).into())
 }
 
 #[cfg(test)]

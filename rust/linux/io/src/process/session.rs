@@ -93,8 +93,19 @@ pub(super) fn login_session_on(
     bus: &zbus::blocking::Connection,
     owner: &str,
 ) -> Result<zbus::blocking::Proxy<'static>> {
+    Ok(zbus::blocking::Proxy::new(
+        bus,
+        owner.to_owned(),
+        login_path(bus, owner)?,
+        "org.freedesktop.login1.Session",
+    )?)
+}
+pub(super) fn login_path(
+    bus: &zbus::blocking::Connection,
+    owner: &str,
+) -> Result<zbus::zvariant::OwnedObjectPath> {
     let name = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into());
-    let path: zbus::zvariant::OwnedObjectPath = bus
+    Ok(bus
         .call_method(
             Some(owner),
             "/org/freedesktop/login1",
@@ -103,26 +114,15 @@ pub(super) fn login_session_on(
             &(name,),
         )?
         .body()
-        .deserialize()?;
-    Ok(zbus::blocking::Proxy::new(
-        bus,
-        owner.to_owned(),
-        path,
-        "org.freedesktop.login1.Session",
-    )?)
+        .deserialize()?)
 }
+pub(super) const SAVER: &str = "org.freedesktop.ScreenSaver";
+pub(super) const SAVER_PATH: &str = "/org/freedesktop/ScreenSaver";
 pub fn session_locked() -> Result<bool> {
     let login = || -> Result<bool> { Ok(login_session()?.get_property("LockedHint")?) };
     login().or_else(|_| {
-        const SAVER: &str = "org.freedesktop.ScreenSaver";
         Ok(crate::dbus::session()?
-            .call_method(
-                Some(SAVER),
-                "/org/freedesktop/ScreenSaver",
-                Some(SAVER),
-                "GetActive",
-                &(),
-            )?
+            .call_method(Some(SAVER), SAVER_PATH, Some(SAVER), "GetActive", &())?
             .body()
             .deserialize()?)
     })

@@ -10,7 +10,7 @@ use crate::{
     state::{Host, Session, Shared},
     workstation::{
         recovery::{Recovery, RecoveryJournalV2},
-        services::{self, WindowsServices},
+        services::{self, DesktopServices},
         worker::{Action, Resources, Services, Worker},
     },
 };
@@ -104,7 +104,7 @@ struct Windows<F> {
     journal: PathBuf,
     launcher: F,
     order: Option<Order>,
-    open: Option<(Arc<WindowsServices>, Arc<Resources>)>,
+    open: Option<(Arc<DesktopServices>, Arc<Resources>)>,
     worker: Link,
 }
 

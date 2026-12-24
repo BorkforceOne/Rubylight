@@ -1,5 +1,4 @@
 import { tick } from 'svelte';
-import { linuxHost } from './platform';
 
 // History routing for the console's handful of pages.
 
@@ -32,7 +31,7 @@ const TITLES: Record<string, string> = {
   '/': 'Home',
   '/library': 'Games',
   '/library/import': 'Add games',
-  '/workstations': linuxHost ? 'MCP computer use' : 'Workstations',
+  '/workstations': 'Workstations',
   '/devices': 'Devices',
   '/settings': 'Settings',
   '/logs': 'Logs',

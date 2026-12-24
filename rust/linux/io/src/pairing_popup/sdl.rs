@@ -48,7 +48,9 @@ api! {
     SDL_GetPrimaryDisplay() -> SDL_DisplayID;
     SDL_GetDisplayBounds(SDL_DisplayID, *mut SDL_Rect) -> bool;
     SDL_CreateWindow(*const c_char, i32, i32, SDL_WindowFlags) -> *mut SDL_Window;
+    SDL_PumpEvents();
     SDL_GetKeyboardFocus() -> *mut SDL_Window;
+    SDL_GetWindowFlags(*mut SDL_Window) -> SDL_WindowFlags;
     SDL_CreateRenderer(*mut SDL_Window, *const c_char) -> *mut SDL_Renderer;
     SDL_SetRenderLogicalPresentation(*mut SDL_Renderer, i32, i32, SDL_RendererLogicalPresentation) -> bool;
     SDL_CreateTexture(*mut SDL_Renderer, SDL_PixelFormat, SDL_TextureAccess, i32, i32) -> *mut SDL_Texture;
@@ -73,102 +75,182 @@ impl Drop for Sdl {
 
 const BORDER: i32 = 32;
 
+pub(super) fn available() -> bool {
+    // The host never initializes SDL or opens a display on a status query.
+    // SAFETY: load the same fixed local soname as the helper, call no symbols.
+    unsafe { libloading::Library::new("libSDL3.so.0").is_ok() }
+}
+
+pub(super) struct Screen {
+    sdl: Sdl,
+    window: *mut SDL_Window,
+    renderer: *mut SDL_Renderer,
+    texture: *mut SDL_Texture,
+    bounds: SDL_FRect,
+    login: zbus::blocking::Proxy<'static>,
+    opened: Instant,
+    pub focused: bool,
+}
+
+impl Screen {
+    pub fn open(title: &std::ffi::CStr, [w, h]: [i32; 2]) -> Result<Self> {
+        let login = crate::process::login_session()?;
+        // Populate the proxy cache and listen for changes before drawing. The
+        // event loop below never waits on the bus and treats invalidation as loss.
+        ensure!(
+            login.get_property::<bool>("Active")? && !login.get_property::<bool>("LockedHint")?
+        );
+        let sdl = Sdl::load()?;
+
+        let bounds = SDL_FRect {
+            x: BORDER as f32,
+            y: BORDER as f32,
+            w: w as f32,
+            h: h as f32,
+        };
+        // SAFETY: run only in the foreground helper. SDL owns these non-null
+        // handles until SDL_Quit. Read each event union member only for its tag.
+        unsafe {
+            ensure!((sdl.SDL_Init)(SDL_INIT_VIDEO));
+            // An unmanaged X11 screen may have no window manager to resize us.
+            let mut screen = SDL_Rect::default();
+            ensure!((sdl.SDL_GetDisplayBounds)(
+                (sdl.SDL_GetPrimaryDisplay)(),
+                &mut screen
+            ));
+            let window =
+                (sdl.SDL_CreateWindow)(title.as_ptr(), screen.w, screen.h, SDL_WINDOW_FULLSCREEN);
+            ensure!(!window.is_null());
+            let renderer = (sdl.SDL_CreateRenderer)(window, null());
+            ensure!(!renderer.is_null());
+            ensure!((sdl.SDL_SetRenderLogicalPresentation)(
+                renderer,
+                w + 2 * BORDER,
+                h + 2 * BORDER,
+                SDL_LOGICAL_PRESENTATION_LETTERBOX
+            ));
+            let texture = (sdl.SDL_CreateTexture)(
+                renderer,
+                SDL_PIXELFORMAT_RGBA32,
+                SDL_TEXTUREACCESS_STATIC,
+                w,
+                h,
+            );
+            ensure!(!texture.is_null());
+
+            Ok(Self {
+                sdl,
+                window,
+                renderer,
+                texture,
+                bounds,
+                login,
+                opened: Instant::now(),
+                focused: false,
+            })
+        }
+    }
+
+    pub fn draw(&self, rgba: &[u8]) -> Result<()> {
+        let w = self.bounds.w as i32;
+        ensure!(rgba.len() == (w * self.bounds.h as i32 * 4) as usize);
+        let sdl = &self.sdl;
+        // SAFETY: the pixel buffer has the checked full texture size. All
+        // pointers belong to this helper's live SDL instance.
+        unsafe {
+            ensure!(
+                (sdl.SDL_UpdateTexture)(self.texture, null(), rgba.as_ptr().cast(), w * 4)
+                    && (sdl.SDL_RenderClear)(self.renderer)
+                    && (sdl.SDL_RenderTexture)(self.renderer, self.texture, null(), &self.bounds)
+                    && (sdl.SDL_RenderPresent)(self.renderer)
+            );
+        }
+        Ok(())
+    }
+
+    pub fn still_focused(&self) -> bool {
+        // SAFETY: refresh the compositor state before consuming a local
+        // confirmation. The screen and its SDL instance are both live.
+        unsafe {
+            (self.sdl.SDL_PumpEvents)();
+        }
+        self.focused && self.visible_focus()
+    }
+
+    fn visible_focus(&self) -> bool {
+        // SAFETY: the screen owns this window until SDL_Quit.
+        unsafe {
+            let flags = (self.sdl.SDL_GetWindowFlags)(self.window);
+            (self.sdl.SDL_GetKeyboardFocus)() == self.window
+                && flags.0 & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED).0 == 0
+        }
+    }
+
+    pub fn next(&mut self, timeout: i32) -> Result<(SDL_EventType, SDL_Event)> {
+        let mut event = SDL_Event::default();
+        // SAFETY: the event queue is read on the SDL main thread.
+        let kind = unsafe {
+            if (self.sdl.SDL_WaitEventTimeout)(&mut event, timeout) {
+                SDL_EventType(event.r#type)
+            } else {
+                SDL_EventType(0)
+            }
+        };
+        let active = self.visible_focus();
+        if self.login.cached_property::<bool>("Active")? != Some(true)
+            || self.login.cached_property::<bool>("LockedHint")? != Some(false)
+            || (self.focused && !active)
+            || (!self.focused && self.opened.elapsed() > Duration::from_secs(5))
+            || matches!(
+                kind,
+                SDL_EVENT_QUIT
+                    | SDL_EVENT_WINDOW_CLOSE_REQUESTED
+                    | SDL_EVENT_WINDOW_MINIMIZED
+                    | SDL_EVENT_WINDOW_FOCUS_LOST
+            )
+        {
+            return Ok((SDL_EVENT_QUIT, event));
+        }
+        if active && kind == SDL_EVENT_WINDOW_FOCUS_GAINED {
+            self.focused = true;
+        }
+        Ok((kind, event))
+    }
+}
+
 pub(super) fn run(state: &mut PinPopupState) -> Result<PopupOutcome> {
-    let login = crate::process::login_session()?;
-    // Populate the proxy cache and listen for changes before drawing. The
-    // event loop below never waits on the bus and treats invalidation as loss.
-    ensure!(login.get_property::<bool>("Active")? && !login.get_property::<bool>("LockedHint")?);
-    let sdl = Sdl::load()?;
-    let [w, h] = SIZE;
-    let bounds = SDL_FRect {
-        x: BORDER as f32,
-        y: BORDER as f32,
-        w: w as f32,
-        h: h as f32,
-    };
+    let mut screen = Screen::open(c"Rubylight Pairing", SIZE)?;
     let mut panel = Panel::new(&state.device_name, &state.source);
     let mut pointer = Pointer::default();
     let mut pads = HashMap::<SDL_JoystickID, Pad>::new();
     let mut frame = None;
-    let mut focused = false;
-    // SAFETY: run only in the foreground helper. SDL owns these non-null
-    // handles until SDL_Quit. Read each event union member only for its tag.
+    // SAFETY: all handles are owned by this screen. Each event union
+    // member is read only after checking its corresponding event type.
     unsafe {
-        ensure!((sdl.SDL_Init)(SDL_INIT_VIDEO));
-        // An unmanaged X11 screen may have no window manager to resize us.
-        let mut screen = SDL_Rect::default();
-        ensure!((sdl.SDL_GetDisplayBounds)(
-            (sdl.SDL_GetPrimaryDisplay)(),
-            &mut screen
-        ));
-        let window = (sdl.SDL_CreateWindow)(
-            c"Rubylight Pairing".as_ptr(),
-            screen.w,
-            screen.h,
-            SDL_WINDOW_FULLSCREEN,
-        );
-        ensure!(!window.is_null());
-        let renderer = (sdl.SDL_CreateRenderer)(window, null());
-        ensure!(!renderer.is_null());
-        ensure!((sdl.SDL_SetRenderLogicalPresentation)(
-            renderer,
-            w + 2 * BORDER,
-            h + 2 * BORDER,
-            SDL_LOGICAL_PRESENTATION_LETTERBOX
-        ));
-        let texture = (sdl.SDL_CreateTexture)(
-            renderer,
-            SDL_PIXELFORMAT_RGBA32,
-            SDL_TEXTUREACCESS_STATIC,
-            w,
-            h,
-        );
-        ensure!(!texture.is_null());
         // A missing controller subsystem must not prevent keyboard or touch use.
-        (sdl.SDL_Init)(SDL_INIT_GAMEPAD);
+        (screen.sdl.SDL_Init)(SDL_INIT_GAMEPAD);
         loop {
             let now = Instant::now();
             if let Some(outcome) = state.handle(PopupInput::Tick(now)) {
                 return Ok(outcome);
             }
             let view = (state.focus, state.len(), state.remaining_seconds(now));
+
             if frame != Some(view) {
-                let rgba = panel.draw(view.0, view.1, view.2);
-                ensure!(
-                    (sdl.SDL_UpdateTexture)(texture, null(), rgba.as_ptr().cast(), w * 4)
-                        && (sdl.SDL_RenderClear)(renderer)
-                        && (sdl.SDL_RenderTexture)(renderer, texture, null(), &bounds)
-                        && (sdl.SDL_RenderPresent)(renderer)
-                );
+                screen.draw(panel.draw(view.0, view.1, view.2))?;
                 frame = Some(view);
             }
-            let mut event = SDL_Event::default();
-            let received = (sdl.SDL_WaitEventTimeout)(&mut event, 150);
-            let active = (sdl.SDL_GetKeyboardFocus)() == window;
-            if login.cached_property::<bool>("Active")? != Some(true)
-                || login.cached_property::<bool>("LockedHint")? != Some(false)
-                || (focused && !active)
-                || (!focused && state.created.elapsed() > Duration::from_secs(5))
-            {
-                return Ok(PopupOutcome::Cancelled);
-            }
-            if !received {
-                continue;
-            }
-            let kind = SDL_EventType(event.r#type);
+            let (kind, mut event) = screen.next(150)?;
+            let sdl = &screen.sdl;
             let input = match kind {
-                SDL_EVENT_QUIT
-                | SDL_EVENT_WINDOW_CLOSE_REQUESTED
-                | SDL_EVENT_WINDOW_MINIMIZED
-                | SDL_EVENT_WINDOW_FOCUS_LOST => return Ok(PopupOutcome::Cancelled),
+                SDL_EVENT_QUIT => return Ok(PopupOutcome::Cancelled),
                 SDL_EVENT_WINDOW_EXPOSED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED => {
                     frame = None;
                     continue;
                 }
-                SDL_EVENT_WINDOW_FOCUS_GAINED if active => {
-                    focused = true;
+                SDL_EVENT_WINDOW_FOCUS_GAINED if screen.focused => {
                     for pad in pads.values_mut() {
-                        pad.sample(&sdl, false);
+                        pad.sample(sdl, false);
                     }
                     continue;
                 }
@@ -181,7 +263,7 @@ pub(super) fn run(state: &mut PinPopupState) -> Result<PopupOutcome> {
                             buttons: 0,
                             stick: None,
                         };
-                        pad.sample(&sdl, false);
+                        pad.sample(sdl, false);
                         pads.insert(id, pad);
                     }
                     continue;
@@ -192,7 +274,7 @@ pub(super) fn run(state: &mut PinPopupState) -> Result<PopupOutcome> {
                     }
                     continue;
                 }
-                _ if !focused || !active => continue,
+                _ if !screen.focused => continue,
                 SDL_EVENT_KEY_DOWN => keyboard(event.key, state),
                 SDL_EVENT_GAMEPAD_BUTTON_DOWN
                 | SDL_EVENT_GAMEPAD_BUTTON_UP
@@ -203,7 +285,7 @@ pub(super) fn run(state: &mut PinPopupState) -> Result<PopupOutcome> {
                         event.gbutton.which
                     };
                     pads.get_mut(&id)
-                        .and_then(|pad| pad.sample(&sdl, !state.is_empty()))
+                        .and_then(|pad| pad.sample(sdl, !state.is_empty()))
                 }
                 SDL_EVENT_MOUSE_BUTTON_DOWN
                 | SDL_EVENT_MOUSE_BUTTON_UP
@@ -211,7 +293,8 @@ pub(super) fn run(state: &mut PinPopupState) -> Result<PopupOutcome> {
                 | SDL_EVENT_FINGER_UP
                 | SDL_EVENT_FINGER_CANCELED => {
                     ensure!((sdl.SDL_ConvertEventToRenderCoordinates)(
-                        renderer, &mut event
+                        screen.renderer,
+                        &mut event
                     ));
                     pointer.input(&event, kind)
                 }

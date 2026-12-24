@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 
+pub mod approved;
 pub mod beside;
 pub mod confirmation;
 mod endpoint;
@@ -25,6 +26,7 @@ pub mod handshake;
 mod launch;
 mod provision;
 mod refusal;
+pub mod rpc;
 pub mod standing;
 pub use endpoint::{Endpoint, HelperPlatform, WorkerHandler};
 pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchTicket};
@@ -264,7 +266,7 @@ fn phase_after(generation: u64, command: Command, status: Status) -> Result<Phas
 
 /// One lifetime per authenticated pipe. Only explicit cleanup remains
 /// possible after a refusal. A framing error terminates the conversation.
-struct Responder {
+pub struct Responder {
     role: Role,
     phase: Phase,
     generation: Option<u64>,
@@ -380,18 +382,83 @@ pub struct WorkerStamp {
 /// this key travels over either helper pipe. Every login must still establish
 /// its own worker, generation, isolation, grants and attachment.
 #[derive(PartialEq, Eq)]
-pub struct AccountKey(String);
+pub struct AccountKey {
+    digest: String,
+    provider: &'static str,
+    desktop: &'static str,
+}
 
 impl AccountKey {
     pub fn matches(&self, account: &str) -> bool {
-        self.0 == account
+        self.digest == account
     }
     pub fn from_verified_pair(console: &str, worker: &str) -> Result<Self> {
         require(!console.trim().is_empty() && console == worker)?;
+        Ok(Self::derive(
+            b"Rubylight.Workstation.WindowsAccount.v1\0",
+            console.as_bytes(),
+            "native child session",
+            r"WinSta0\Default",
+        ))
+    }
+    /// Both IDs are read by the supervisor in the host's user namespace.
+    /// A UID from inside the child's user namespace is not account evidence.
+    pub fn from_unix_pair(console: u32, worker: u32) -> Result<Self> {
+        require(console == worker && !matches!(console, 0 | u32::MAX))?;
+        Ok(Self::derive(
+            b"Rubylight.Workstation.UnixAccount.v1\0",
+            &console.to_be_bytes(),
+            "Linux private session",
+            "X11",
+        ))
+    }
+    fn derive(
+        namespace: &[u8],
+        account: &[u8],
+        provider: &'static str,
+        desktop: &'static str,
+    ) -> Self {
         let mut digest = Sha256::new();
-        digest.update(b"Rubylight.Workstation.WindowsAccount.v1\0");
-        digest.update(console.as_bytes());
-        Ok(Self(hex::encode(digest.finalize())))
+        digest.update(namespace);
+        digest.update(account);
+        Self {
+            digest: hex::encode(digest.finalize()),
+            provider,
+            desktop,
+        }
+    }
+    /// Reconstruct the session identity only from the verified pair and the
+    /// launcher-owned process stamp. No service request supplies this data.
+    pub fn evidence(self, pair: ChildSessions, stamp: WorkerStamp) -> Result<SessionEvidence> {
+        let ChildSessions { parent, child } = pair;
+        let WorkerStamp {
+            pid,
+            created,
+            logon,
+        } = stamp;
+        let account = self.digest;
+        let evidence = SessionEvidence {
+            target: SessionIdentity {
+                provider: self.provider.into(),
+                session_id: child,
+                account: account.clone(),
+                logon_id: logon,
+                desktop: self.desktop.into(),
+                worker_pid: pid,
+                worker_created: created,
+            },
+            console_session_id: parent,
+            console_account: account,
+            console_active: true,
+            target_active: true,
+        };
+        evidence.verify().map_err(|_| ProviderError::Unavailable)?;
+        Ok(evidence)
+    }
+    fn matches_session(&self, session: &SessionIdentity) -> bool {
+        self.matches(&session.account)
+            && self.provider == session.provider
+            && self.desktop == session.desktop
     }
 }
 
@@ -577,7 +644,10 @@ impl<L: Launcher> SupervisedDesktop<L> {
             child: evidence.target.session_id,
         };
         let stamp = Self::worker_stamp(&evidence);
-        require(self.check_pair(pair, stamp)?.0 == evidence.target.account)?;
+        require(
+            self.check_pair(pair, stamp)?
+                .matches_session(&evidence.target),
+        )?;
         self.evidence = Some(evidence.clone());
         Ok(evidence)
     }
@@ -762,23 +832,7 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
         drop(opening);
         let verified = self.check_pair(pair, stamp)?;
         self.provision_applications(pair, stamp, &verified)?;
-        let account = verified.0;
-        let evidence = SessionEvidence {
-            target: SessionIdentity {
-                provider: "native child session".into(),
-                session_id: child,
-                account: account.clone(),
-                logon_id: logon,
-                desktop: r"WinSta0\Default".into(),
-                worker_pid: pid,
-                worker_created: created,
-            },
-            console_session_id: parent,
-            console_account: account,
-            console_active: true,
-            target_active: true,
-        };
-        evidence.verify().map_err(|_| ProviderError::Unavailable)?;
+        let evidence = verified.evidence(pair, stamp)?;
         self.evidence = Some(evidence);
         Ok(pair)
     }
@@ -819,7 +873,7 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
         let before = self
             .launcher
             .verify(&owner.handle, &worker.handle, pair, stamp)?;
-        require(before.0 == evidence.target.account)?;
+        require(before.matches_session(&evidence.target))?;
         Self::check_helpers(owner, worker)?;
         let result = run(Some(&evidence));
         Self::check_helpers(owner, worker)?;

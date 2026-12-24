@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { returnFocus } from '../../lib/design/focus';
   import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
@@ -22,10 +23,12 @@
     type GrantKey,
     type WorkstationDevice,
     type WorkstationGrant,
+    type WorkstationStatus,
   } from '../../lib/workstations';
 
   let {
     device,
+    provisionable,
     draft,
     open = false,
     primary = false,
@@ -38,6 +41,7 @@
     onsave,
   }: {
     device: WorkstationDevice;
+    provisionable?: WorkstationStatus['provisionable'];
     draft: WorkstationGrant;
     open?: boolean;
     primary?: boolean;
@@ -60,7 +64,14 @@
   const dirty = $derived(!grantsEqual(saved, currentDraft));
   const diff = $derived(diffGrants(saved, currentDraft));
   const needsConfirm = $derived(requiresGrantConfirmation(diff));
-  const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft));
+  const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft) && diff.added.every(available));
+  // Keep old grants visible for revocation even when the current host can't offer them.
+  function available(key: GrantKey): boolean {
+    if (!linuxHost) return true;
+    if (key === 'playback' || key === 'microphone' || key === 'terminal') return provisionable?.[key] === true;
+    if (key === 'require_approval') return provisionable?.local_approval === true;
+    return !['webcam', 'printer', 'usb', 'tablet', 'security_key'].includes(key);
+  }
   /** The saved access in words; the ones that let a device in from outside or unasked stand out. */
   const rights = $derived(
     [
@@ -76,7 +87,7 @@
 
   function updateField(key: GrantKey, nextValue: boolean) {
     if (saving || disabled) return;
-    if (nextValue && !canToggleGrantField(device.enabled, saved, currentDraft, key)) return;
+    if (nextValue && (!available(key) || !canToggleGrantField(device.enabled, saved, currentDraft, key))) return;
     const next = setGrantField(currentDraft, key, nextValue);
     if (!grantAllowedForDevice(device.enabled, saved, next)) return;
     ondraftchange(next);
@@ -95,6 +106,7 @@
 
   function hintFor(key: GrantKey): string {
     const meta = GRANT_META[key];
+    if (!available(key)) return 'Unavailable on this host.';
     if (!device.enabled && !saved[key]) {
       return 'Disabled devices cannot acquire workstation rights.';
     }
@@ -112,7 +124,7 @@
   <div class="toggles">
     {#each keys as key (key)}
       {@const meta = GRANT_META[key]}
-      {@const canToggle = !saving && !disabled && canToggleGrantField(device.enabled, saved, currentDraft, key)}
+      {@const canToggle = !saving && !disabled && (currentDraft[key] || available(key)) && canToggleGrantField(device.enabled, saved, currentDraft, key)}
       <div class="grant-row">
         <Toggle
           label={meta.label}
@@ -184,20 +196,21 @@
 
       {#if !readOnlyDisabled}
         <p class="trust-note">
-          Work uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.
+          {linuxHost ? 'Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'Work uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
         </p>
 
         {#each GRANT_GROUPS as group (group.id)}
+          {@const keys = group.keys.filter(key => available(key) || saved[key] || currentDraft[key])}
           {#if group.id === 'access'}
             <fieldset class="base-access">
               <legend>{group.title}</legend>
-              {@render fields(group.keys)}
+              {@render fields(keys)}
             </fieldset>
-          {:else if currentDraft.control}
-            {@const count = group.keys.filter((key) => currentDraft[key]).length}
+          {:else if currentDraft.control && keys.length}
+            {@const count = keys.filter((key) => currentDraft[key]).length}
             <details class="optional">
               <summary>{group.title} <span>{count} allowed</span></summary>
-              {@render fields(group.keys)}
+              {@render fields(keys)}
             </details>
           {/if}
         {/each}

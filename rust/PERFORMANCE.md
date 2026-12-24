@@ -90,6 +90,19 @@ the still half and lost 0.08–0.29 dB on the moving half. In a separate
 180-frame 1080p60 run, conversion time rose from 0.39–0.40 to 0.59–0.61 ms.
 These are synthetic scenes. The option is off by default.
 
+In an isolated 720p30 H.264 Work session, 5 ms microphone calls could
+repeatedly beat a pending picture to the coordinator. The sender now starts
+the picture check early and gives it up to 0.25 ms to finish when a microphone
+block is also ready. In four alternating release runs per build, each with a
+two-second typing sequence before and after reconnect, Nightjar decoded
+213 distinct pictures before the change and 477 after. The 95th percentile
+interval between received pictures across those sequences fell from 395 to
+46 ms. The median number of playback blocks received per sequence was 397
+on the new build. All 112 keystrokes arrived each time. The member, video
+feed and private worker main threads together used 12.8% of one core before
+and 12.1% after at the median. This excludes the encoder threads, which
+processed more pictures. These short runs include scheduler noise.
+
 The following VA-API runs **precede a hardware timeout**. Each used a
 12-second Moonlight stream. The host timed the first picture from launch.
 The receiver counted intervals over 1.5 frame periods after a two-second

@@ -220,7 +220,7 @@ fn step(capture: &mut Source, device: &Device, desktop: bool, slot: &Slot) -> Re
     slot.put(picture(frame, device, desktop));
     Ok(())
 }
-fn picture(mut frame: Frame, device: &Device, desktop: bool) -> GpuImage {
+pub(super) fn picture(mut frame: Frame, device: &Device, desktop: bool) -> GpuImage {
     let detected = Instant::now();
     let stamp = instant(frame.presented_ns(), detected);
     // Only PipeWire reports the transfer function. A 10-bit Wayland format on

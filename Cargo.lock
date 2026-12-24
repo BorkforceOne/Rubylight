@@ -3599,6 +3599,7 @@ dependencies = [
  "rubylight-vdisplay-proto",
  "rubylight-vgamepad-proto",
  "rusqlite",
+ "rustix",
  "sdl3-sys",
  "serde",
  "serde_json",
@@ -3609,6 +3610,8 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+ "x11rb",
  "zbus",
  "zeroize",
 ]

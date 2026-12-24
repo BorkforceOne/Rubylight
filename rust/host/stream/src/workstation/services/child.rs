@@ -458,7 +458,7 @@ impl WindowOffers {
                 if wait {
                     let until = Instant::now() + Duration::from_secs(3);
                     while !running.process.exited()? {
-                        ensure!(Instant::now() < until);
+                        ensure!(!service::fenced() && Instant::now() < until);
                         butterpollo_win_graphics::timing::wait(Duration::from_millis(5));
                     }
                 }

@@ -2,6 +2,8 @@
 
 [Rubylight docs](README.md) › [Everyday use](README.md#everyday-use) · [Getting started](getting-started.md) · [Configuration](configuration.md) · [Troubleshooting](troubleshooting.md)
 
+For a Linux host, follow [Work on Linux](linux.md#work). A manual or automatic screen lock disconnects devices from Linux Work. Unlock the PC to resume your apps. The rest of this guide describes Windows.
+
 Workstation Mode runs approved apps in a separate Windows child session while someone else uses the PC. A paired Nightjar device connects over mutual TLS 1.3 (`rubylight-work/1`). Invited browsers open `/work/` over HTTPS and stream over WebRTC. Both see only the applications or child desktop shared with them.
 
 **On this page:** [Prerequisites](#prerequisites) · [Guided setup in the console](#guided-setup-in-the-console) · [Manage access and sessions](#manage-access-and-sessions) · [Browser access (`/work/`)](#browser-access-work) · [Limits](#limits) · [FAQ](#faq)

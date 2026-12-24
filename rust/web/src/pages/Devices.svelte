@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { linuxHost } from '../lib/platform';
   import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
@@ -414,12 +413,10 @@
         </li>
       {/each}
     </ul>
-    {#if !linuxHost}
     <p class="work-link">
       <Icon name="lock" size={16} />
       <span>Work access is separate. <a href="/workstations#device-access" use:link>Review Device access in Workstations</a></span>
     </p>
-    {/if}
   {/if}
 </Panel>
 

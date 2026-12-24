@@ -212,7 +212,7 @@ struct Player {
     on_fault: Option<OnFault>,
 }
 impl Samples for Player {
-    fn process(&self, samples: &mut [f32], _channels: usize) {
+    fn process(&self, samples: &mut [f32], _channels: usize, _: u64) {
         let frames = self.ring.pop_stereo_frames(samples);
         samples[frames * 2..].fill(0.);
     }

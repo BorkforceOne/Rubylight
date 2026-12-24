@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
   import WorkSection from './WorkSection.svelte';
@@ -90,7 +91,7 @@
         Peripherals are scoped strictly to the workstation session. Detach ends the live attachment; Revoke also removes the device’s saved permission for that class.
       </p>
       {#if peripherals.length === 0}
-        <p class="empty">No audio, camera, printer, USB, drawing tablet or security key peripherals are currently attached.</p>
+        <p class="empty">{linuxHost ? 'No peripherals attached.' : 'No audio, camera, printer, USB, drawing tablet or security key peripherals are currently attached.'}</p>
       {:else}
         <ul class="items">
           {#each peripherals as item (item.id)}

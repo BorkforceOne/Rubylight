@@ -4,6 +4,7 @@
  * `describeWorkEnding` names the case. What the host itself said replaces the sentence here, so an
  * owner's reason always reaches the person. An action the host has not confirmed never reads as done.
  */
+import { linuxHost } from '../lib/platform';
 import { describeWorkEnding, type WorkEnding } from '../lib/webrtc/work';
 
 export interface EndingWords {
@@ -16,7 +17,7 @@ const LOOK = 'On the PC, open Rubylight and look at Workstations to see whether 
 const NEW_CODE = 'To come back, ask for a new code.';
 const WORDS: Readonly<Record<string, EndingWords>> = {
   disconnected: { title: 'You’re disconnected', what: 'Your apps keep running on the PC.', next: NEW_CODE },
-  'workstation-ended': { title: 'The workstation ended', what: 'It was signed out and its apps are closed.', next: 'To start again, ask for a new code.' },
+  'workstation-ended': { title: 'The workstation ended', what: linuxHost ? 'The private desktop and its apps are closed.' : 'It was signed out and its apps are closed.', next: 'To start again, ask for a new code.' },
   'workstation-restarting': { title: 'The workstation is restarting', what: 'The PC itself keeps running.', next: 'Give it a moment, then come back with a new code.' },
   'expired-grant': { title: 'Your time is up', what: 'The code was good for a limited time. Your apps keep running on the PC.', next: NEW_CODE },
   'approval-declined': { title: 'Not allowed', what: 'Someone at the PC said no.', next: 'Talk to the PC’s owner before you try again.' },

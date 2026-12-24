@@ -99,6 +99,8 @@ WORKSTATION_INPUTS = (
     'rust/windows/io/src/tray.rs', 'rust/windows/io/src/tray/status.rs',
     'rust/windows/graphics/src/capture/wgc/exact.rs',
     'rust/windows/io/src/workstation.rs', 'rust/windows/io/src/workstation/',
+    'rust/linux/io/src/workstation.rs', 'rust/linux/io/src/workstation/',
+    'rust/linux/io/src/ipc/work.rs', 'rust/linux/desktop/src/x11/private.rs',
     'rust/windows/io/src/ipc/workstation.rs',
     'rust/windows/io/src/audio_route/workstation.rs', 'rust/windows/io/src/audio_route/workstation/',
     'rust/windows/io/src/process/spawn/workstation.rs', 'rust/windows/io/src/process/spawn/workstation/',
@@ -623,7 +625,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
     local_tests = local and not fast
     if host_dirs:
         affected = dependants(host, host_dirs)
-        # Windows host adapters call into the session crate alongside the
+        # Host adapters call into the session crate alongside the
         # probe. Neither depends on the other, so include the portable
         # integration check even when only an adapter changed.
         workstation = not is_windows and 'rust/probes' in host and any(

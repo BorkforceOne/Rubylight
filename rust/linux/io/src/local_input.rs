@@ -50,6 +50,7 @@ struct Hub {
     // One stable snapshot per read, even when a callback drops a subscription.
     subscribers: Mutex<Arc<HashMap<u64, Arc<Subscriber>>>>,
     healthy: Arc<AtomicBool>,
+    f8: AtomicBool,
     alive: Arc<AtomicBool>,
     stop: Event,
 }
@@ -99,6 +100,11 @@ impl RawInputSubscription {
     pub fn is_healthy(&self) -> bool {
         self.is_alive() && self.hub.healthy.load(Ordering::Acquire)
     }
+    /// The ordinary device scan already reads the key capabilities.
+    /// A mouse alone is sufficient for takeover, but cannot confirm Work.
+    pub(crate) fn has_f8(&self) -> bool {
+        self.is_healthy() && self.hub.f8.load(Ordering::Acquire)
+    }
     pub fn is_alive(&self) -> bool {
         self.hub.alive.load(Ordering::Acquire)
     }
@@ -126,12 +132,14 @@ const EV_ABS: u16 = 3;
 const EV_SYN: u16 = 0;
 const BTN_LEFT: u16 = 0x110;
 const KEY_A: u16 = 30;
+const KEY_F8: u16 = 66;
 const BTN_TOUCH: u16 = 0x14a;
 // Include devices without a letter row, such as a USB numeric keypad or a drawing tablet.
 const TAKEOVER_KEYS: [u16; 7] = [KEY_A, 2, 28, 96, BTN_LEFT, 0x140, BTN_TOUCH];
 
 struct Device {
     fd: OwnedFd,
+    f8: bool,
     mouse: (i32, i32, u16),
     digitizer: bool,
 }
@@ -189,6 +197,7 @@ fn open(name: &str) -> std::io::Result<Option<Device>> {
     }
     Ok(Some(Device {
         fd,
+        f8: has(&keys, KEY_F8),
         mouse: (0, 0, 0),
         digitizer: false,
     }))
@@ -437,6 +446,8 @@ fn pump(hub: Weak<Hub>, stop: Event, folder: OwnedFd, mut devices: BTreeMap<Stri
         if rescan || !gone.is_empty() {
             devices.retain(|_, device| !gone.contains(&device.fd.as_raw_fd()));
             let (_, refused) = scan(&mut devices);
+            hub.f8
+                .store(devices.values().any(|d| d.f8), Ordering::Release);
             hub.set_healthy(!devices.is_empty() && refused == 0);
             polls.clear();
         }
@@ -459,6 +470,7 @@ fn hub() -> Result<Arc<Hub>> {
     let hub = Arc::new(Hub {
         subscribers: Mutex::default(),
         healthy: Arc::new(AtomicBool::new(!devices.is_empty() && refused == 0)),
+        f8: AtomicBool::new(devices.values().any(|d| d.f8)),
         alive: Arc::new(AtomicBool::new(true)),
         stop: Event::new()?,
     });
@@ -601,6 +613,7 @@ mod tests {
     fn a_frame_of_mouse_events_is_one_packet() {
         let mut device = Device {
             fd: std::fs::File::open("/dev/null").unwrap().into(),
+            f8: false,
             mouse: (0, 0, 0),
             digitizer: false,
         };
@@ -637,6 +650,14 @@ mod tests {
             })
         ));
         assert_eq!(packet(&mut device, event(EV_KEY, KEY_A, 2)), None);
+        assert!(matches!(
+            packet(&mut device, event(EV_KEY, KEY_F8, 0)),
+            Some(RawInputPacket::Keyboard {
+                vkey: 0x77,
+                flags: 1,
+                ..
+            })
+        ));
         assert_eq!(packet(&mut device, event(EV_ABS, 0x35, 91)), None);
         assert_eq!(packet(&mut device, event(EV_ABS, 0x36, 23)), None);
         assert!(matches!(

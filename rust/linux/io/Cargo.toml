@@ -27,6 +27,9 @@ rubylight-linux-desktop = { path = "../desktop" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rubylight-transport = { path = "../../transport" }
+x11rb = { version = "0.13", features = ["xtest", "res"] }
+rustix = { version = "1", features = ["event", "net", "stdio", "process", "fs", "time"] }
+uuid = { version = "1.18", features = ["v4"] }
 sdl3-sys = { version = "0.7", default-features = false, features = ["no-link"] }
 libc = "0.2"
 tempfile = "3.23"

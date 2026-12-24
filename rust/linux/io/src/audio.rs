@@ -33,7 +33,7 @@ struct Waiting {
     position: u64,
 }
 impl Samples for Inbox {
-    fn process(&self, samples: &mut [f32], channels: usize) {
+    fn process(&self, samples: &mut [f32], channels: usize, _: u64) {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         let frames = (samples.len() / channels) as u64;
         let position = waiting.position;

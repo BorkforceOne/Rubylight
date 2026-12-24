@@ -17,7 +17,7 @@ use windows::{
 };
 const TEXT: u32 = 13;
 use crate::workstation::supervisor::service::bulk::{
-    Bytes, Kind, MAX_IMAGE_RGBA_BYTES, MAX_TEXT_UTF16_BYTES, Payload, wipe,
+    self, Bytes, Kind, MAX_IMAGE_RGBA_BYTES, MAX_TEXT_UTF16_BYTES, Payload, wipe,
 };
 use butterpollo_session::{clipboard_image, workstation::provider::clipboard::Item};
 const DIB: u32 = 8;
@@ -358,7 +358,7 @@ impl Bridge {
                 Payload::from_item(&mut image)?
             }
             Kind::Files => read_data(DROP, MAX_TEXT_UTF16_BYTES, |data| {
-                Payload::paths(&crate::clipboard::decode_dropfiles(data)?)
+                bulk::paths(&crate::clipboard::decode_dropfiles(data)?)
             })?,
         };
         ensure!(self.available(expected, kind)?);
@@ -381,7 +381,7 @@ impl Bridge {
         } else if data.kind == Kind::Files {
             // Only the trusted supervisor can supply paths, after every
             // offered file has been committed. Never publish remote names.
-            let paths = data.into_paths()?;
+            let paths = bulk::into_paths(data)?;
             ensure!(paths.iter().all(|p| p.is_absolute()));
             (DROP, Bytes(crate::clipboard::encode_dropfiles(&paths)?))
         } else {

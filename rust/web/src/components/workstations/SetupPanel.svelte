@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { api, type App } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
   import { textWidth } from '../../lib/format';
@@ -36,7 +37,7 @@
     summarizeChecks,
     toAsciiLowerCase,
     validateProvisioning,
-    validateWindowsDrivePath,
+    validateWorkPath,
     type HostPortReservations,
     type WorkstationApprovedApp,
     type WorkstationCapabilities,
@@ -44,6 +45,7 @@
     type WorkstationProvisioning,
     type WorkstationRepairAction,
     type WorkstationSetupState,
+    type WorkstationStatus,
     type WorkstationSharedFolder,
   } from '../../lib/workstations';
 
@@ -52,6 +54,7 @@
     draft = $bindable(),
     checks,
     capabilities = DEFAULT_WORKSTATION_CAPABILITIES,
+    provisionable,
     portReservations = DEFAULT_HOST_PORT_RESERVATIONS,
     setupState,
     setupMessage,
@@ -78,6 +81,7 @@
     draft: WorkstationProvisioning;
     checks: WorkstationCheck[];
     capabilities?: WorkstationCapabilities;
+    provisionable?: WorkstationStatus['provisionable'];
     portReservations?: HostPortReservations;
     setupState?: WorkstationSetupState;
     setupMessage?: string;
@@ -102,6 +106,11 @@
   } = $props();
 
   const uid = $props.id();
+  const executableLabel = linuxHost ? 'Executable path' : 'Executable path (.exe)';
+  const executableExample = linuxHost ? '/usr/bin/xclock' : 'C:\\Program Files\\App\\app.exe';
+  const desktopSupported = $derived(provisionable?.desktop_presentation ?? capabilities.desktop_presentation);
+  const playbackSupported = $derived(!linuxHost || provisionable?.playback === true);
+  const microphoneSupported = $derived(provisionable?.microphone ?? capabilities.microphone);
 
   let newAppName = $state('');
   let newAppPath = $state('');
@@ -186,8 +195,8 @@
   const effectivePortText = $derived(syncedPortValue === null ? String(draft.port) : portText);
   const enableValidation = $derived(
     validateProvisioning(draft, {
-      desktopPresentationVerified: capabilities.desktop_presentation,
-      microphoneSupported: capabilities.microphone,
+      desktopPresentationVerified: desktopSupported,
+      microphoneSupported,
       portReservations,
       portText: effectivePortText,
       targetEnabled: true,
@@ -195,8 +204,8 @@
   );
   const draftValidation = $derived(
     validateProvisioning(draft, {
-      desktopPresentationVerified: capabilities.desktop_presentation,
-      microphoneSupported: capabilities.microphone,
+      desktopPresentationVerified: desktopSupported,
+      microphoneSupported,
       portReservations,
       portText: effectivePortText,
       targetEnabled: false,
@@ -227,6 +236,7 @@
   );
   const canEnableOrSave = $derived(
     !locked &&
+      (playbackSupported || !draft.playback) &&
       enableValidation.valid &&
       (saved.enabled ? dirty || setupState === 'blocked' : true),
   );
@@ -235,8 +245,9 @@
   const appsFull = $derived(locked || draft.applications.length >= MAX_WORKSTATION_APPLICATIONS);
   const foldersFull = $derived(locked || draft.shared_folders.length >= MAX_WORKSTATION_SHARED_FOLDERS);
 
+  const pathKey = (path: string) => linuxHost ? path : path.toLowerCase();
   const configuredPaths = $derived(
-    new Set(draft.applications.map((app) => app.path.trim().toLowerCase())),
+    new Set(draft.applications.map((app) => pathKey(app.path.trim()))),
   );
 
   const importableLibraryApps = $derived.by(() => {
@@ -249,7 +260,7 @@
         uuid: app.uuid ?? `${entries.length}-${exe}`,
         name: app.name?.trim() || inferExeDisplayName(exe),
         path: exe,
-        added: configuredPaths.has(exe.toLowerCase()),
+        added: configuredPaths.has(pathKey(exe)),
       });
     }
     return entries;
@@ -313,9 +324,9 @@
       `${draft.applications.length} ${draft.applications.length === 1 ? 'app' : 'apps'}`,
       `${draft.shared_folders.length} shared ${draft.shared_folders.length === 1 ? 'folder' : 'folders'}`,
       draft.port === 0 ? 'Port 0 (disabled)' : `Port ${draft.port}`,
-      draft.playback ? 'Playback on' : 'Playback off',
-      ...(capabilities.microphone || draft.microphone ? [draft.microphone ? 'Mic on' : 'Mic off'] : []),
-      ...(draft.background_games && draft.playback ? ['Background games on'] : []),
+      ...(playbackSupported || draft.playback ? [draft.playback ? 'Playback on' : 'Playback off'] : []),
+      ...(microphoneSupported || draft.microphone ? [draft.microphone ? 'Mic on' : 'Mic off'] : []),
+      ...(!linuxHost && draft.background_games && draft.playback ? ['Background games on'] : []),
     ].join(' · '),
   );
 
@@ -341,12 +352,12 @@
       return;
     }
     const path = newAppPath.trim();
-    const check = validateWindowsDrivePath(path, true);
+    const check = validateWorkPath(path, true);
     if (!check.ok) {
       newAppError = check.reason;
       return;
     }
-    if (configuredPaths.has(path.toLowerCase())) {
+    if (configuredPaths.has(pathKey(path))) {
       newAppError = 'That executable is already in your approved applications list.';
       return;
     }
@@ -404,7 +415,7 @@
 
   function importLibraryApp(entry: { name: string; path: string }) {
     if (locked || draft.applications.length >= MAX_WORKSTATION_APPLICATIONS) return;
-    if (configuredPaths.has(entry.path.toLowerCase())) return;
+    if (configuredPaths.has(pathKey(entry.path))) return;
     const nextId = allocateProvisioningId('applications', draft.applications);
     const nextApp: WorkstationApprovedApp = {
       id: nextId,
@@ -422,7 +433,7 @@
       return;
     }
     const path = newFolderPath.trim();
-    const check = validateWindowsDrivePath(path, false);
+    const check = validateWorkPath(path, false);
     if (!check.ok) {
       newFolderError = check.reason;
       return;
@@ -598,7 +609,7 @@
       {/if}
 
       <section class="step" aria-labelledby="{uid}-step-1">
-        {@render stepHead(1, 'PC checks', 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
+        {@render stepHead(1, 'PC checks', linuxHost ? 'Disconnect to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.' : 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
         <div class="step-body">
           {#if orderedChecks.length === 0}
             <p class="empty-note">No PC checks have been reported yet. Check again after Rubylight finishes startup.</p>
@@ -629,7 +640,7 @@
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-2">
-        {@render stepHead(2, 'Approved applications', `Only these Windows programs (.exe) can start in the workstation, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
+        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Only these Windows programs (.exe) can start in the workstation, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
         <div class="step-body">
           {#if applicationsBanner}
             <Banner tone="warn" live title="Approved applications required">{applicationsBanner}</Banner>
@@ -642,10 +653,10 @@
                 <li class="item">
                   {@render value(`app-name-${app.id}`, 'Application name', app.name, (name) => updateApp(app.id, { name }), err.name ?? '', 'Display name', locked)}
                   {@render path(
-                    `app-path-${app.id}`, 'Executable path (.exe)', 'executable', app.path,
+                    `app-path-${app.id}`, executableLabel, 'executable', app.path,
                     (next) => updateApp(app.id, { path: next }),
                     (picked) => updateApp(app.id, { path: picked, name: app.name.trim() ? app.name : inferExeDisplayName(picked) }),
-                    err.path ?? '', 'C:\\Program Files\\App\\app.exe', locked,
+                    err.path ?? '', executableExample, locked,
                   )}
                   <div class="item-actions">
                     <Button size="sm" variant="ghost" icon="up" title="Move {app.name || 'application'} up" disabled={locked || index === 0} onclick={() => moveApp(index, -1)}>
@@ -664,18 +675,19 @@
           {/if}
 
           <div class="composer item">
-            {@render value('new-app-name', 'Display name', newAppName, (next) => (newAppName = next), '', 'e.g. Visual Studio Code', appsFull)}
+            {@render value('new-app-name', 'Display name', newAppName, (next) => (newAppName = next), '', linuxHost ? 'Clock' : 'e.g. Visual Studio Code', appsFull)}
             {@render path(
-              'new-app', 'Executable path (.exe)', 'executable', newAppPath,
+              'new-app', executableLabel, 'executable', newAppPath,
               (next) => { newAppPath = next; newAppError = ''; },
               (picked) => { newAppPath = picked; newAppError = ''; if (!newAppName.trim()) newAppName = inferExeDisplayName(picked); },
-              newAppError, 'C:\\Program Files\\App\\app.exe', appsFull,
+              newAppError, executableExample, appsFull,
             )}
             <div class="item-add">
               <Button size="sm" icon="plus" disabled={appsFull || !newAppPath.trim()} onclick={handleAddApp}>Add application</Button>
             </div>
           </div>
 
+          {#if !linuxHost}
           <div class="import">
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
               {libraryOpen ? 'Close Games' : 'Import from Games'}
@@ -719,11 +731,12 @@
               {/if}
             </div>
           {/if}
+          {/if}
         </div>
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-3">
-        {@render stepHead(3, 'Shared folders', 'Optional. Folders a controlling device can open and exchange files with. Drive roots like C:\\ are blocked for safety.', draft.shared_folders.length > 0 && !sharedFoldersBanner, draft.shared_folders.length ? `${draft.shared_folders.length} of ${MAX_WORKSTATION_SHARED_FOLDERS}` : '')}
+        {@render stepHead(3, 'Shared folders', linuxHost ? 'Optional. Devices with file access can transfer files here. These folders stay outside the private desktop.' : 'Optional. Folders a controlling device can open and exchange files with. Drive roots like C:\\ are blocked for safety.', draft.shared_folders.length > 0 && !sharedFoldersBanner, draft.shared_folders.length ? `${draft.shared_folders.length} of ${MAX_WORKSTATION_SHARED_FOLDERS}` : '')}
         <div class="step-body">
           {#if sharedFoldersBanner}
             <Banner tone="warn" live title="Check shared folders">{sharedFoldersBanner}</Banner>
@@ -739,7 +752,7 @@
                     `folder-path-${folder.id}`, 'Folder path', 'directory', folder.path,
                     (next) => updateFolder(folder.id, { path: next }),
                     (picked) => updateFolder(folder.id, { path: picked, name: folder.name.trim() ? folder.name : inferFolderDisplayName(picked) }),
-                    err.path ?? '', 'C:\\Users\\Name\\Documents\\Work', locked,
+                    err.path ?? '', linuxHost ? '/home/alex/Documents/Work' : 'C:\\Users\\Name\\Documents\\Work', locked,
                   )}
                   <div class="item-actions">
                     <Toggle label="Read-only" hint={folder.read_only ? undefined : 'Devices can change and upload files here.'} checked={folder.read_only} disabled={locked} onchange={(next) => updateFolder(folder.id, { read_only: next })} />
@@ -758,7 +771,7 @@
               'new-folder', 'Folder path', 'directory', newFolderPath,
               (next) => { newFolderPath = next; newFolderError = ''; },
               (picked) => { newFolderPath = picked; newFolderError = ''; if (!newFolderName.trim()) newFolderName = inferFolderDisplayName(picked); },
-              newFolderError, 'C:\\Users\\Name\\Work', foldersFull,
+              newFolderError, linuxHost ? '/home/alex/Work' : 'C:\\Users\\Name\\Work', foldersFull,
             )}
             <div class="item-add">
               <Button size="sm" icon="plus" disabled={foldersFull || !newFolderPath.trim()} onclick={handleAddFolder}>Add shared folder</Button>
@@ -810,18 +823,25 @@
                 />
               </div>
             </div>
-            <div class="option">
-              <div class="option-copy">
-                <label for="{uid}-playback">Isolated audio playback</label>
-                <p id="{uid}-playback-hint">Workstation sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.</p>
+            {#if playbackSupported || draft.playback}
+              <div class="option">
+                <div class="option-copy">
+                  <label for="{uid}-playback">Isolated audio playback</label>
+                  <p id="{uid}-playback-hint">
+                    {linuxHost
+                      ? playbackSupported ? 'Send sound from approved applications to the controlling device.' : 'Unavailable on this host.'
+                      : 'Workstation sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.'}
+                  </p>
+                </div>
+                <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
               </div>
-              <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
-            </div>
+            {/if}
+            {#if !linuxHost || microphoneSupported || draft.microphone}
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-microphone">Isolated microphone</label>
                 <p id="{uid}-microphone-hint">
-                  {capabilities.microphone
+                  {microphoneSupported
                     ? 'Nightjar controllers with Microphone permission can send their voice into the workstation. Browser sessions only play sound.'
                     : draft.microphone
                       ? 'Saved on (unsupported): this host cannot forward an isolated microphone. Turn it off before saving.'
@@ -832,12 +852,14 @@
                 id="{uid}-microphone"
                 describedby="{uid}-microphone-hint"
                 checked={draft.microphone}
-                disabled={locked || (!capabilities.microphone && !draft.microphone)}
+                disabled={locked || (!microphoneSupported && !draft.microphone)}
                 onchange={(next) => {
-                  if (capabilities.microphone || !next) draft = { ...draft, microphone: next };
+                  if (microphoneSupported || !next) draft = { ...draft, microphone: next };
                 }}
               />
             </div>
+            {/if}
+            {#if !linuxHost}
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-background-games">Games in the background</label>
@@ -856,8 +878,9 @@
                 onchange={(next) => (draft = { ...draft, background_games: next })}
               />
             </div>
+            {/if}
           </div>
-          {#if !capabilities.microphone && draft.microphone}
+          {#if !microphoneSupported && draft.microphone}
             <Banner tone="warn" live title="Saved microphone setting is unsupported on this build">
               {microphoneError}
               {#snippet actions()}
@@ -872,18 +895,18 @@
             disabled={locked}
             onchange={(next) => (draft = { ...draft, presentation_default: next })}
             choices={[
-              { id: 'apps', label: 'Approved applications', tag: 'Default', hint: 'Devices see only the windows of the programs above. The rest of the session stays private.' },
+              { id: 'apps', label: 'Approved applications', tag: linuxHost ? undefined : 'Default', hint: linuxHost ? 'View one app at a time. Choose Desktop to use the keyboard and mouse.' : 'Devices see only the windows of the programs above. The rest of the session stays private.' },
               {
                 id: 'desktop',
                 label: 'Full workstation desktop',
-                tag: capabilities.desktop_presentation ? undefined : 'Not verified on this host',
-                hint: capabilities.desktop_presentation ? 'Devices see the whole workstation desktop with all its windows.' : 'Use Approved applications for now.',
-                disabled: !capabilities.desktop_presentation,
+                tag: desktopSupported ? (linuxHost ? 'Default' : undefined) : 'Not verified on this host',
+                hint: desktopSupported ? 'Devices see the whole workstation desktop with all its windows.' : 'Use Approved applications for now.',
+                disabled: !desktopSupported,
               },
             ]}
           />
           {#if presentationError}<p class="field-error" role="alert">{presentationError}</p>{/if}
-          <p class="empty-note">The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.</p>
+          <p class="empty-note">{linuxHost ? 'One 1280 × 720 SDR display at 30 Hz, with software H.264 encoding.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
         </div>
       </section>
 

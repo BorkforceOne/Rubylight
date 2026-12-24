@@ -58,7 +58,7 @@ use keyboard_mouse::{
 pub use usbip_pad::{UsbipDriver, invalidate_usbip_cache};
 use win::*;
 
-pub(crate) use device::nudge;
+pub(crate) use device::{hid_evdev, nudge};
 
 static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
     std::sync::Mutex::new(BTreeMap::new());

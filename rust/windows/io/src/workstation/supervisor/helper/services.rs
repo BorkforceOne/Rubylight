@@ -387,7 +387,7 @@ impl Server {
         ensure!(request.generation == generation && self.sequence.checked_add(1) == Some(sequence));
         self.sequence = sequence;
         if let Operation::Write(_, data) = &mut request.body {
-            data.receive(&self.pipe, Awake::now() + Duration::from_secs(10))?;
+            service::bulk::receive(data, &self.pipe, Awake::now() + Duration::from_secs(10))?;
         }
         let send = |body| {
             service::write(
@@ -399,7 +399,7 @@ impl Server {
                 },
             )?;
             if let Answer::Data(data) = body {
-                data.send(&self.pipe, Awake::now() + Duration::from_secs(10))?;
+                service::bulk::send(&data, &self.pipe, Awake::now() + Duration::from_secs(10))?;
             }
             Ok::<_, anyhow::Error>(())
         };

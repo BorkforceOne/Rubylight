@@ -4,18 +4,24 @@
 //! zeroization of sensitive PCM buffers.
 
 use super::PlaybackPacket;
+use crate::workstation::provider::audio::MAX_PLAYBACK_BLOCKS;
 use anyhow::{Result, bail, ensure};
-use butterpollo_session::workstation::provider::audio::MAX_PLAYBACK_BLOCKS;
+use butterpollo_media_policy::workstation::playback::BLOCK_EXPIRY;
+use std::time::Instant;
 use zeroize::Zeroize;
 
-pub(in crate::workstation) const MIC_SAMPLES: usize = 240;
-pub(in crate::workstation) const PLAYBACK_SAMPLES: usize = 480;
+pub const MIC_SAMPLES: usize = 240;
+pub const PLAYBACK_SAMPLES: usize = 480;
 
-pub(in crate::workstation) const MIC_REQ_HEADER_LEN: usize = 32;
-pub(in crate::workstation) const MIC_RESP_LEN: usize = 24;
-pub(in crate::workstation) const PLAYBACK_REQ_LEN: usize = 32;
-pub(in crate::workstation) const PLAYBACK_RESP_HEADER_LEN: usize = 28;
-pub(in crate::workstation) const PLAYBACK_BLOCK_HEADER_LEN: usize = 8;
+pub const MIC_REQ_HEADER_LEN: usize = 32;
+pub const MIC_RESP_LEN: usize = 24;
+pub const PLAYBACK_REQ_LEN: usize = 32;
+pub const PLAYBACK_RESP_HEADER_LEN: usize = 28;
+pub const PLAYBACK_BLOCK_HEADER_LEN: usize = 8;
+
+pub const MAX_MIC_REQUEST: usize = MIC_REQ_HEADER_LEN + MIC_SAMPLES * 2;
+pub const MAX_PLAYBACK_RESPONSE: usize = PLAYBACK_RESP_HEADER_LEN
+    + MAX_PLAYBACK_BLOCKS * (PLAYBACK_BLOCK_HEADER_LEN + PLAYBACK_SAMPLES * 2);
 
 const MIC_REQ_MAGIC: &[u8; 4] = b"RWMI";
 const MIC_RESP_MAGIC: &[u8; 4] = b"RWMO";
@@ -34,7 +40,7 @@ const PLAYBACK_RESP_DONE: u8 = 2;
 const PLAYBACK_RESP_DENIED: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workstation) struct MicRequest {
+pub struct MicRequest {
     pub generation: u64,
     pub sequence: u64,
     pub age_us: u32,
@@ -42,13 +48,13 @@ pub(in crate::workstation) struct MicRequest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workstation) enum PlaybackReq {
+pub enum PlaybackReq {
     Pull { route: u64, limit: u8 },
     Stop { route: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::workstation) enum PlaybackRespKind {
+pub enum PlaybackRespKind {
     Audio {
         count: u8,
     },
@@ -58,7 +64,7 @@ pub(in crate::workstation) enum PlaybackRespKind {
     Denied,
 }
 
-pub(in crate::workstation) enum PlaybackResp {
+pub enum PlaybackResp {
     Audio(Vec<PlaybackPacket>),
     Done,
     Denied,
@@ -88,7 +94,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> Result<u64> {
     Ok(u64::from_le_bytes(slice))
 }
 
-pub(in crate::workstation) fn encode_mic_request(
+pub fn encode_mic_request(
     out: &mut Vec<u8>,
     generation: u64,
     sequence: u64,
@@ -120,7 +126,7 @@ pub(in crate::workstation) fn encode_mic_request(
     Ok(())
 }
 
-pub(in crate::workstation) fn update_mic_request_age(frame: &mut [u8], age_us: u32) -> Result<()> {
+pub fn update_mic_request_age(frame: &mut [u8], age_us: u32) -> Result<()> {
     ensure!(
         frame.len() >= MIC_REQ_HEADER_LEN && &frame[0..4] == MIC_REQ_MAGIC,
         "invalid mic request buffer"
@@ -129,7 +135,7 @@ pub(in crate::workstation) fn update_mic_request_age(frame: &mut [u8], age_us: u
     Ok(())
 }
 
-pub(in crate::workstation) fn decode_mic_request(
+pub fn decode_mic_request(
     bytes: &[u8],
     samples_out: &mut [i16; MIC_SAMPLES],
 ) -> Result<MicRequest> {
@@ -176,7 +182,7 @@ pub(in crate::workstation) fn decode_mic_request(
     })
 }
 
-pub(in crate::workstation) fn encode_mic_reply(
+pub fn encode_mic_reply(
     generation: u64,
     sequence: u64,
     delivered: bool,
@@ -191,7 +197,7 @@ pub(in crate::workstation) fn encode_mic_reply(
     Ok(out)
 }
 
-pub(in crate::workstation) fn decode_mic_reply(bytes: &[u8]) -> Result<(u64, u64, bool)> {
+pub fn decode_mic_reply(bytes: &[u8]) -> Result<(u64, u64, bool)> {
     ensure!(
         bytes.len() == MIC_RESP_LEN
             && &bytes[0..4] == MIC_RESP_MAGIC
@@ -210,7 +216,7 @@ pub(in crate::workstation) fn decode_mic_reply(bytes: &[u8]) -> Result<(u64, u64
     Ok((generation, sequence, delivered))
 }
 
-pub(in crate::workstation) fn encode_playback_request(
+pub fn encode_playback_request(
     generation: u64,
     sequence: u64,
     req: PlaybackReq,
@@ -240,9 +246,7 @@ pub(in crate::workstation) fn encode_playback_request(
     Ok(out)
 }
 
-pub(in crate::workstation) fn decode_playback_request(
-    bytes: &[u8],
-) -> Result<(u64, u64, PlaybackReq)> {
+pub fn decode_playback_request(bytes: &[u8]) -> Result<(u64, u64, PlaybackReq)> {
     ensure!(
         bytes.len() == PLAYBACK_REQ_LEN
             && &bytes[0..4] == PLAYBACK_REQ_MAGIC
@@ -276,7 +280,7 @@ pub(in crate::workstation) fn decode_playback_request(
     Ok((generation, sequence, req))
 }
 
-pub(in crate::workstation) fn write_playback_resp_header(
+pub fn write_playback_resp_header(
     out: &mut Vec<u8>,
     generation: u64,
     sequence: u64,
@@ -313,11 +317,79 @@ pub(in crate::workstation) fn write_playback_resp_header(
     Ok(())
 }
 
-pub(in crate::workstation) fn append_playback_block_f32(
+/// One five-millisecond stereo block, with the original capture time.
+pub struct Stereo {
+    pub at: Instant,
+    pub samples: [f32; PLAYBACK_SAMPLES],
+}
+
+impl Drop for Stereo {
+    fn drop(&mut self) {
+        self.samples.zeroize();
+    }
+}
+
+// Align the newest complete blocks from different application processes.
+// A silent or still opening app must not truncate another source's output.
+pub fn mix_into(output: &mut [Option<Stereo>], source: impl DoubleEndedIterator<Item = Stereo>) {
+    for (slot, block) in output.iter_mut().rev().zip(source.rev()) {
+        match slot {
+            None => *slot = Some(block),
+            Some(mixed) => {
+                mixed.at = mixed.at.min(block.at);
+                for (out, sample) in mixed.samples.iter_mut().zip(&block.samples) {
+                    *out += sample;
+                }
+            }
+        }
+    }
+}
+
+/// Write directly into the reusable RPC buffer after mixing. Consume the
+/// newest contiguous valid suffix and send those blocks in playback order.
+pub fn encode_packets(
+    mixed: &[Option<Stereo>],
+    began: Instant,
+    generation: u64,
+    sequence: u64,
     out: &mut Vec<u8>,
-    age_us: u32,
-    samples: &[f32],
-) -> Result<()> {
+) -> Result<usize> {
+    let mut latest = began;
+    let mut ages = [0u32; MAX_PLAYBACK_BLOCKS];
+    let mut indices = [0usize; MAX_PLAYBACK_BLOCKS];
+    let mut count = 0usize;
+    for (idx, slot) in mixed.iter().enumerate().rev() {
+        let Some(block) = slot.as_ref() else {
+            continue;
+        };
+        if count >= MAX_PLAYBACK_BLOCKS {
+            break;
+        }
+        // Clamp conservatively across sources. Starting a new RPC or
+        // mixing a later source must never make older samples younger.
+        latest = latest.min(block.at);
+        let age = began.checked_duration_since(latest).unwrap_or_default();
+        if age >= BLOCK_EXPIRY {
+            break;
+        }
+        ages[count] = age.as_nanos().div_ceil(1000) as u32;
+        indices[count] = idx;
+        count += 1;
+    }
+    write_playback_resp_header(
+        out,
+        generation,
+        sequence,
+        PlaybackRespKind::Audio { count: count as u8 },
+    )?;
+    for k in (0..count).rev() {
+        let block = mixed[indices[k]].as_ref().expect("indexed mixed block");
+        append_playback_block_f32(out, ages[k], &block.samples)?;
+    }
+    Ok(count)
+}
+
+fn append_playback_block_f32(out: &mut Vec<u8>, age_us: u32, samples: &[f32]) -> Result<()> {
     ensure!(
         samples.len() == PLAYBACK_SAMPLES,
         "invalid playback block sample count"
@@ -325,16 +397,14 @@ pub(in crate::workstation) fn append_playback_block_f32(
     out.extend_from_slice(&age_us.to_le_bytes());
     out.extend_from_slice(&(PLAYBACK_SAMPLES as u16).to_le_bytes());
     out.extend_from_slice(&[0u8; 2]);
-    for &sample in samples {
-        let quantized = (sample.clamp(-1., 1.) * 32767.) as i16;
-        out.extend_from_slice(&quantized.to_le_bytes());
+    for sample in samples {
+        let value = (sample.clamp(-1., 1.) * 32767.) as i16;
+        out.extend_from_slice(&value.to_le_bytes());
     }
     Ok(())
 }
 
-pub(in crate::workstation) fn decode_playback_response(
-    bytes: &[u8],
-) -> Result<(u64, u64, PlaybackResp)> {
+pub fn decode_playback_response(bytes: &[u8]) -> Result<(u64, u64, PlaybackResp)> {
     ensure!(
         bytes.len() >= PLAYBACK_RESP_HEADER_LEN
             && &bytes[0..4] == PLAYBACK_RESP_MAGIC
@@ -408,6 +478,59 @@ pub(in crate::workstation) fn decode_playback_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PERIOD: std::time::Duration = std::time::Duration::from_millis(5);
+
+    fn decode_packets(mixed: &[Option<Stereo>], began: Instant) -> Vec<PlaybackPacket> {
+        let mut buf = Vec::new();
+        encode_packets(mixed, began, 1, 1, &mut buf).unwrap();
+        let (_, _, PlaybackResp::Audio(packets)) = decode_playback_response(&buf).unwrap() else {
+            panic!("expected audio response");
+        };
+        packets
+    }
+
+    #[test]
+    fn short_and_silent_sources_preserve_the_longer_stream_and_clip_the_sum() {
+        let start = Instant::now();
+        let now = start + PERIOD * 3;
+        let sample = |n, value| Stereo {
+            at: start + PERIOD * n,
+            samples: [value; PLAYBACK_SAMPLES],
+        };
+        let mut mix = vec![None, None, None];
+        let src_a = vec![sample(0, -0.5), sample(1, 0.75)];
+        let src_b = vec![sample(2, 0.5)];
+        let empty = Vec::new();
+        mix_into(&mut mix, src_a.into_iter());
+        mix_into(&mut mix, src_b.into_iter());
+        mix_into(&mut mix, empty.into_iter());
+        let frames = decode_packets(&mix, now);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].age_us, 15000);
+        assert_eq!(frames[0].samples, vec![-16383; PLAYBACK_SAMPLES]);
+        assert_eq!(frames[1].age_us, 10000);
+        assert_eq!(frames[1].samples, vec![32767; PLAYBACK_SAMPLES]);
+    }
+
+    #[test]
+    fn capture_age_is_preserved_and_expired_blocks_are_dropped() {
+        let start = Instant::now();
+        let old = Stereo {
+            at: start,
+            samples: [0.25; PLAYBACK_SAMPLES],
+        };
+        let fresh_block = Stereo {
+            at: start + PERIOD * 8,
+            samples: [0.5; PLAYBACK_SAMPLES],
+        };
+        let later = start + PERIOD * 10;
+        // The old block is 50 ms old (>= BLOCK_EXPIRY) and must be dropped;
+        // the fresh block keeps its own 10 ms original age.
+        let frames = decode_packets(&[Some(old), Some(fresh_block)], later);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].age_us, 10000);
+        assert_eq!(frames[0].samples, vec![16383; PLAYBACK_SAMPLES]);
+    }
 
     #[test]
     fn microphone_binary_frame_round_trips_and_rejects_malformed_inputs() {

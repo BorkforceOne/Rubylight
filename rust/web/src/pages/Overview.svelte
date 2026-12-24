@@ -19,7 +19,7 @@
   import PairingBanner from '../components/PairingBanner.svelte';
   import PairPanel from '../components/devices/PairPanel.svelte';
   import ConnectionList from '../components/overview/ConnectionList.svelte';
-  import { extractWorkstationOverview } from '../lib/workstations';
+  import { extractWorkstationOverview, workBrowserUrl } from '../lib/workstations';
   import { checkLink, gameAccess, gameStep, type GameAccess } from '../components/overview/game-readiness';
   import ReviewFix from '../components/overview/ReviewFix.svelte';
   import HostReadiness from '../components/overview/HostReadiness.svelte';
@@ -266,13 +266,11 @@
   const browseGames = $derived(allowPair && checkAccess && access === 'ready' && apps?.length);
   const pcState = $derived(unavailable ? 'Status unavailable' : !metadata ? 'Checking…' : 'Online');
   const workOverview = $derived(extractWorkstationOverview(metadata, status));
-  const showOpenWork = $derived(
-    Boolean(
-      workOverview &&
-        (workOverview.readiness === 'ready' ||
-          workOverview.phase === 'active' ||
-          workOverview.phase === 'detached'),
-    ),
+  const workUrl = $derived(
+    !unavailable && workOverview && !workOverview.emergency && workOverview.phase !== 'blocked' &&
+      (workOverview.readiness === 'ready' || workOverview.phase === 'active' || workOverview.phase === 'detached')
+      ? workBrowserUrl(workOverview.port)
+      : undefined,
   );
   const workAgent = $derived(
     workOverview?.agent &&
@@ -281,17 +279,11 @@
       : null,
   );
   const workCard = $derived.by(() => {
-    if (linuxHost) {
-      return {
-        href: '/workstations', mode: 'MCP computer use',
-        detail: 'Review requests to control this desktop.', tone: 'accent' as const,
-      };
-    }
     if (!workOverview) {
       return {
         href: '/workstations',
         mode: 'Check availability',
-        detail: 'Review device access for a separate Windows desktop.',
+        detail: linuxHost ? 'Review device access for a private desktop.' : 'Review device access for a separate Windows desktop.',
         tone: 'accent' as 'accent' | 'ok' | 'warn' | 'danger',
       };
     }
@@ -335,7 +327,7 @@
         mode: 'Ready',
         detail: workOverview.next_action?.label
           ? `${workOverview.next_action.label}${workOverview.next_action.detail ? ` — ${workOverview.next_action.detail}` : ''}`
-          : 'Separate Windows desktop is ready. Review device access and resource profiles.',
+          : linuxHost ? 'Review device access for a private desktop.' : 'Separate Windows desktop is ready. Review device access and resource profiles.',
         tone: 'ok' as const,
       };
     }
@@ -366,7 +358,7 @@
     return {
       href,
       mode: 'Unavailable',
-      detail: workOverview.next_action?.label || 'Review readiness checks and device access for a separate Windows desktop.',
+      detail: workOverview.next_action?.label || (linuxHost ? 'Review device access for a private desktop.' : 'Review readiness checks and device access for a separate Windows desktop.'),
       tone: 'accent' as const,
     };
   });
@@ -719,19 +711,19 @@
   <GuestsCard status={deviceGuests} onchange={syncDeviceGuests} />
 {/if}
 
-<!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
+<!-- Opening Workstations checks the host. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
-  <nav class="work" aria-label={linuxHost ? 'MCP computer use' : 'Workstations'} bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
+  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
-        <strong>{linuxHost ? 'MCP computer use' : 'Workstations'}</strong>
+        <strong>Workstations</strong>
         <span>{workCard.detail}</span>
       </span>
       <span class="mode {workCard.tone}">{workCard.mode}</span>
       <Icon name="chevron" size={17} />
     </a>
-    {#if showOpenWork || workAgent}
+    {#if workUrl || workAgent}
       <div class="work-actions">
         {#if workAgent}
           <span class="agent-pill" class:paused={workAgent.paused || workAgent.awaiting_approval} role="status">
@@ -739,16 +731,16 @@
           </span>
           <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
         {/if}
-        {#if !linuxHost && showOpenWork}
+        {#if workUrl}
           <!-- Work is a page of its own, outside the console's router. -->
-          <a class="open-work" href="/work"><Icon name="external" size={16} /> Open Work</a>
+          <a class="open-work" href={workUrl}><Icon name="external" size={16} /> Open Work</a>
         {/if}
       </div>
     {/if}
   </nav>
 {/snippet}
 
-{#if workFirst && (!linuxHost || workAgent)}{@render workstations()}{/if}
+{#if workFirst}{@render workstations()}{/if}
 
 <section class="games" aria-label="Games">
   <div class="games-heading">
@@ -783,7 +775,7 @@
 {#if invites && paired}
   <InviteCard {invites} onchange={syncInvites} />
 {/if}
-{#if !workFirst && !linuxHost}{@render workstations()}{/if}
+{#if !workFirst}{@render workstations()}{/if}
 
 <style>
   .anchor {

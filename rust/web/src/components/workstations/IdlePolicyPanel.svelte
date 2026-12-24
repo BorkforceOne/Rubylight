@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { returnFocus } from '../../lib/design/focus';
   import Button from '../Button.svelte';
   import Choices from '../Choices.svelte';
@@ -95,6 +96,7 @@
       </div>
     {/if}
 
+    {#if !linuxHost}
     <div class="row">
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
@@ -111,6 +113,7 @@
         onchange={(next) => (draft = { ...draft, disconnect_on_lock: next })}
       />
     </div>
+    {/if}
 
     {#if dirty}
       <div class="footer">

@@ -270,7 +270,27 @@ async fn page(State(h): State<Shared>, method: Method, uri: Uri) -> Response {
         if !root.join("index.html").is_file() {
             return StatusCode::NOT_FOUND.into_response();
         }
-        app_file(&root, &method, &path, GUEST_POLICY)
+        let response = app_file(&root, &method, &path, GUEST_POLICY);
+        #[cfg(target_os = "linux")]
+        if method == Method::HEAD
+            && matches!(path.as_str(), "/" | "")
+            && response.status().is_success()
+            && h.work_runtime
+                .get()
+                .is_some_and(|runtime| runtime.browser_control_supported)
+        {
+            let mut response = response;
+            response.headers_mut().insert(
+                "x-rubylight-work-approval",
+                header::HeaderValue::from_static("1"),
+            );
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("no-store"),
+            );
+            return response;
+        }
+        response
     })
     .await
     .unwrap_or_else(|_| denied())

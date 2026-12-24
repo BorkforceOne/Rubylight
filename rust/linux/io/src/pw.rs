@@ -3,8 +3,12 @@
 use anyhow::{Context, Result, bail};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
+    os::fd::{IntoRawFd, OwnedFd},
     ptr::NonNull,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{
+        Arc, Mutex, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[repr(C)]
@@ -27,13 +31,15 @@ struct RawNode {
     target_revision: u64,
 }
 type Changed = unsafe extern "C" fn(*mut c_void);
-type Data = unsafe extern "C" fn(*mut c_void, *mut f32, u32, u32);
+type Data = unsafe extern "C" fn(*mut c_void, *mut f32, u32, u32, u64);
 type State = unsafe extern "C" fn(*mut c_void, c_int, *const c_char);
 unsafe extern "C" {
-    fn rl_pw_open(changed: Changed, user: *mut c_void, error: *mut c_int) -> *mut c_void;
+    fn rl_pw_open(changed: Changed, user: *mut c_void, error: *mut c_int, fd: c_int)
+    -> *mut c_void;
     fn rl_pw_close(pw: *mut c_void);
     fn rl_pw_broken(pw: *mut c_void) -> c_int;
     fn rl_pw_cookie(pw: *mut c_void) -> u32;
+    fn rl_pw_topology(pw: *mut c_void) -> u64;
     fn rl_pw_game_video(pw: *mut c_void, id: u32, pid: u32, cookie: *mut u32) -> u64;
     fn rl_pw_nodes(
         pw: *mut c_void,
@@ -99,7 +105,7 @@ pub(crate) struct Node {
     pub(crate) id: u32,
     pub(crate) serial: u64,
     pub(crate) pid: Option<u32>,
-    pulse_server: u32,
+    pub(crate) pulse_server: u32,
     pub(crate) channels: u32,
     pub(crate) running: bool,
     pub(crate) name: String,
@@ -261,13 +267,8 @@ pub(crate) fn connect() -> Result<Arc<Connection>> {
     if let Some(connection) = slot.as_ref().filter(|connection| !connection.broken()) {
         return Ok(connection.clone());
     }
-    let mut error = 0;
-    // SAFETY: `changed` ignores its argument; the error is written before the call returns.
-    let raw = unsafe { rl_pw_open(changed, std::ptr::null_mut(), &mut error) };
-    let raw = NonNull::new(raw)
-        .ok_or_else(|| std::io::Error::from_raw_os_error(-error))
+    let connection = Connection::open(None)
         .context("connecting to PipeWire; audio needs a running PipeWire session")?;
-    let connection = Arc::new(Connection(raw));
     *slot = Some(connection.clone());
     Ok(connection)
 }
@@ -299,6 +300,27 @@ fn pulse_server(pid: u32) -> bool {
 }
 
 impl Connection {
+    /// Keep a Work session on the validated daemon socket. Never cache or
+    /// reopen it through the process's desktop connection.
+    pub(crate) fn isolated(socket: OwnedFd) -> Result<Arc<Self>> {
+        Self::open(Some(socket)).context("connecting to the Work audio server")
+    }
+
+    fn open(socket: Option<OwnedFd>) -> std::io::Result<Arc<Self>> {
+        let fd = socket.map_or(-1, IntoRawFd::into_raw_fd);
+        let mut error = 0;
+        // SAFETY: the callee consumes the descriptor even on failure. The
+        // callback ignores its user pointer, and error lives through the call.
+        let raw = unsafe { rl_pw_open(changed, std::ptr::null_mut(), &mut error, fd) };
+        let raw = NonNull::new(raw).ok_or_else(|| std::io::Error::from_raw_os_error(-error))?;
+        Ok(Arc::new(Self(raw)))
+    }
+
+    pub(crate) fn topology(&self) -> u64 {
+        // SAFETY: the connection is live and the counter is atomic.
+        unsafe { rl_pw_topology(self.0.as_ptr()) }
+    }
+
     pub(crate) fn game_video(
         &self,
         node: u32,
@@ -510,6 +532,7 @@ impl Connection {
         let name = text(open.name)?;
         let user = Box::new(User {
             samples: sink,
+            streaming: AtomicBool::new(false),
             failed: Mutex::new(None),
         });
         thread_local! {
@@ -522,6 +545,7 @@ impl Connection {
             samples: *mut f32,
             frames: u32,
             channels: u32,
+            first_ns: u64,
         ) {
             RAISED.with(|_| ());
             // SAFETY: the user data outlives the stream; the buffer holds that many samples.
@@ -530,17 +554,19 @@ impl Connection {
                     std::slice::from_raw_parts_mut(samples, frames as usize * channels as usize);
                 (*user.cast::<User>())
                     .samples
-                    .process(samples, channels as usize);
+                    .process(samples, channels as usize, first_ns);
             }
         }
         unsafe extern "C" fn state(user: *mut c_void, state: c_int, error: *const c_char) {
+            // SAFETY: the user data lives through the final state callback.
+            let user = unsafe { &*user.cast::<User>() };
+            user.streaming.store(state == 3, Ordering::Release); // PW_STREAM_STATE_STREAMING
             // PW_STREAM_STATE_ERROR, and PW_STREAM_STATE_UNCONNECTED: the target went.
             if state > 0 {
                 return;
             }
             // SAFETY: as above; the error text lives for the call.
             unsafe {
-                let user = &*user.cast::<User>();
                 let error = if error.is_null() {
                     "the audio device went away".to_owned()
                 } else {
@@ -633,11 +659,13 @@ pub(crate) struct Open<'a> {
 /// The other end of a stream. Runs on PipeWire's data thread, so it must not block.
 pub(crate) trait Samples: Send + Sync {
     /// Reads captured samples, or writes every one to play.
-    fn process(&self, samples: &mut [f32], channels: usize);
+    /// Only Work capture requests a first-sample CLOCK_MONOTONIC timestamp.
+    fn process(&self, samples: &mut [f32], channels: usize, first_ns: u64);
     fn ended(&self) {}
 }
 struct User {
     samples: Arc<dyn Samples>,
+    streaming: AtomicBool,
     failed: Mutex<Option<String>>,
 }
 pub(crate) struct Stream {
@@ -650,6 +678,10 @@ unsafe impl Send for Stream {}
 // SAFETY: as above.
 unsafe impl Sync for Stream {}
 impl Stream {
+    pub(crate) fn streaming(&self) -> bool {
+        self.user.streaming.load(Ordering::Acquire)
+    }
+
     /// Why the stream ended, once it has.
     pub(crate) fn check(&self) -> Result<()> {
         if let Some(error) = &*self

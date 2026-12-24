@@ -249,7 +249,7 @@ impl Book {
         self.sign_out.retry(pending, Instant::now(), || {
             // Asked for hours if need be, so only the end is worth a line.
             if live.retry_cleanup().is_ok() {
-                tracing::info!("Windows confirmed the end of Work's session after all");
+                tracing::info!("Work session cleanup confirmed");
             }
         });
     }
@@ -521,13 +521,7 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                let phase = match live.phase() {
-                    CoordinatorPhase::Active => "active",
-                    CoordinatorPhase::Starting => "starting",
-                    CoordinatorPhase::Detached => "detached",
-                    CoordinatorPhase::Blocked => "blocked",
-                    _ => "idle",
-                };
+                let phase = live.phase().console_name();
                 let controller = audience.iter().find(|v| v["role"] == "controller");
                 let viewers = audience
                     .iter()

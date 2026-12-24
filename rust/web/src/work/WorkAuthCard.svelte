@@ -25,6 +25,7 @@
     code = $bindable(''),
     deviceName = $bindable(''),
     requestedRole = $bindable<WorkRole>('controller'),
+    offerControl = true,
     theme = 'system',
     error = '',
     ending = null,
@@ -41,6 +42,7 @@
     code?: string;
     deviceName?: string;
     requestedRole?: WorkRole;
+    offerControl?: boolean;
     theme?: WorkTheme;
     error?: string;
     ending?: WorkEnding | null;
@@ -87,7 +89,7 @@
     void onsubmit({
       code: code.trim(),
       deviceName: deviceName.trim(),
-      requestedRole,
+      requestedRole: offerControl ? requestedRole : 'viewer',
     });
   }
 </script>
@@ -131,14 +133,18 @@
           bind:value={() => deviceName, (next) => (deviceName = String(next ?? ''))}
         />
       </Field>
-      <WorkSegments
-        legend="What you want to do"
-        hideLegend
-        options={ROLES}
-        value={requestedRole}
-        disabled={busy}
-        onchange={(next) => (requestedRole = next)}
-      />
+      {#if offerControl}
+        <WorkSegments
+          legend="What you want to do"
+          hideLegend
+          options={ROLES}
+          value={requestedRole}
+          disabled={busy}
+          onchange={(next) => (requestedRole = next)}
+        />
+      {:else}
+        <p>Only watch</p>
+      {/if}
       <div class="submit">
         <WorkButton variant="primary" type="submit" disabled={!canSubmit} {busy}>{busy ? 'Connecting…' : 'Connect'}</WorkButton>
       </div>

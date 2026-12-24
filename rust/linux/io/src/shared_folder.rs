@@ -46,20 +46,20 @@ impl SharedFolder {
             )
             .into());
         }
-        Ok(Self {
-            root: final_path(&handle)?,
-            handle: Arc::new(handle),
-        })
+        Self::from_directory(handle)
     }
     pub fn open_in_context(root: &Path, user: &UserContext) -> Result<Self, UserFolderError> {
         user.verify()?;
         let handle = super::user_folder::open_directory(root)?;
-        let folder = Self {
-            root: final_path(&handle)?,
-            handle: Arc::new(handle),
-        };
+        let folder = Self::from_directory(handle)?;
         user.verify()?;
         Ok(folder)
+    }
+    pub(crate) fn from_directory(handle: File) -> Result<Self, UserFolderError> {
+        Ok(Self {
+            root: final_path(&handle)?,
+            handle: Arc::new(handle),
+        })
     }
     /// For tests of the callers.
     #[cfg(feature = "test-folder")]

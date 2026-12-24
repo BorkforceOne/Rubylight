@@ -1,102 +1,122 @@
-//! Binary clipboard payloads following one authenticated RPC envelope. The
-//! RPC mutex serializes both directions. Frame order is enforced by the pipe.
-use anyhow::{Result, ensure};
-use butterpollo_session::workstation::provider::clipboard::{Format, Item};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+//! Only absolute paths in the worker's Documents mount cross the local RPC.
+//! The supervisor maps that namespace to its own separately authorized share.
+use anyhow::{Context, Result, ensure};
+use butterpollo_session::file_transfer;
+pub use butterpollo_session::workstation::supervisor::rpc::bulk::*;
+use std::path::{Path, PathBuf};
 
-pub const MAX_TEXT_UTF16_BYTES: usize = 1024 * 1024;
-pub const MAX_IMAGE_RGBA_BYTES: usize = 32 * 1024 * 1024;
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Kind {
-    Text,
-    Image,
-    Files,
-}
-impl From<Kind> for Format {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Text => Self::Text,
-            Kind::Image => Self::Image,
-            Kind::Files => Self::Files,
-        }
+pub const DOCUMENTS: &str = "/home/work/Documents";
+const MAX_FILES: usize = 128;
+
+fn validate(paths: &[PathBuf]) -> Result<()> {
+    ensure!((1..=MAX_FILES).contains(&paths.len()));
+    let mut seen = std::collections::HashSet::with_capacity(paths.len());
+    for path in paths {
+        // Path::components normalizes internal "." and duplicate separators.
+        // Compare the original spelling, including every folder boundary.
+        let name = path.to_str().context("invalid Work file name")?;
+        let relative = name
+            .strip_prefix(DOCUMENTS)
+            .and_then(|tail| tail.strip_prefix('/'))
+            .context("outside Work Documents")?;
+        ensure!(
+            name.len() < libc::PATH_MAX as usize
+                && !file_transfer::folder_path(relative)?.is_empty()
+                && seen.insert(path)
+        );
     }
-}
-impl From<Format> for Kind {
-    fn from(kind: Format) -> Self {
-        match kind {
-            Format::Text => Self::Text,
-            Format::Image => Self::Image,
-            Format::Files => Self::Files,
-        }
-    }
-}
-#[derive(Default)]
-pub struct Bytes(pub Vec<u8>);
-pub fn wipe<T: Default + Copy>(data: &mut [T]) {
-    for byte in data {
-        // SAFETY: each byte is exclusively borrowed, valid and initialized.
-        unsafe {
-            std::ptr::write_volatile(byte, T::default());
-        }
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-}
-impl Drop for Bytes {
-    fn drop(&mut self) {
-        wipe(&mut self.0)
-    }
+    Ok(())
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct Payload {
-    pub kind: Kind,
-    width: u32,
-    height: u32,
-    size: usize,
-    #[serde(skip)]
-    data: Bytes,
+pub fn paths(paths: &[PathBuf]) -> Result<Payload> {
+    validate(paths)?;
+    Payload::files(Bytes(crate::clipboard::uris(paths)))
 }
-impl Payload {
-    pub fn from_item(item: &mut Item) -> Result<Self> {
-        ensure!(item.validate().is_ok());
-        let kind = item.format().into();
-        let (width, height, bytes) = match item {
-            Item::Text(s) => (0, 0, std::mem::take(s).into_bytes()),
-            Item::Image {
-                width,
-                height,
-                rgba,
-            } => (*width, *height, std::mem::take(rgba)),
-            Item::Files(_) => (0, 0, vec![]),
-        };
-        Ok(Self {
-            kind,
-            width,
-            height,
-            size: bytes.len(),
-            data: Bytes(bytes),
-        })
+
+pub fn into_paths(data: Payload) -> Result<Vec<PathBuf>> {
+    decode(data.file_data()?)
+}
+
+/// One malformed entry rejects the whole list. Never silently omit a file or
+/// turn a remote authority or escaped separator into a local path.
+pub(in crate::workstation) fn decode(bytes: &[u8]) -> Result<Vec<PathBuf>> {
+    ensure!(bytes.len() <= MAX_TEXT_UTF16_BYTES);
+    let mut paths = Vec::new();
+    for line in std::str::from_utf8(bytes)?.lines() {
+        let uri = line.as_bytes();
+        ensure!(
+            paths.len() < MAX_FILES
+                && uri.starts_with(b"file:///")
+                && uri.iter().all(u8::is_ascii_graphic)
+                && !line.contains(['#', '?'])
+                && !uri.windows(3).any(|s| s.eq_ignore_ascii_case(b"%2f"))
+        );
+        paths.push(crate::clipboard::uri_path(uri).context("invalid Work file URI")?);
     }
-    pub fn paths(_paths: &[PathBuf]) -> Result<Self> {
-        Err(crate::workstation::unsupported())
+    validate(&paths)?;
+    Ok(paths)
+}
+
+/// The worker can inspect the private bind mount. The supervisor cannot, and
+/// independently opens the corresponding real file under its own share pin.
+pub(in crate::workstation) fn verify_files(paths: &[PathBuf]) -> Result<()> {
+    let base = Path::new(DOCUMENTS);
+    let root = crate::user_folder::open_directory(base)?;
+    for path in paths {
+        document(&root, base, path)?;
     }
-    pub fn into_paths(self) -> Result<Vec<PathBuf>> {
-        Err(crate::workstation::unsupported())
-    }
-    pub fn into_item(mut self) -> Result<Item> {
-        ensure!(self.size == self.data.0.len());
-        let bytes = std::mem::take(&mut self.data.0);
-        let item = match self.kind {
-            Kind::Text => Item::Text(String::from_utf8(bytes)?),
-            Kind::Image => Item::Image {
-                width: self.width,
-                height: self.height,
-                rgba: bytes,
-            },
-            Kind::Files => anyhow::bail!("file paths require local approval"),
-        };
-        ensure!(item.validate().is_ok());
-        Ok(item)
+    Ok(())
+}
+
+/// Resolve a private clipboard URI against a pin in the caller's own
+/// namespace. O_PATH never opens a FIFO, socket or device for I/O.
+pub(in crate::workstation::supervisor) fn document(
+    root: &std::fs::File,
+    base: &Path,
+    path: &Path,
+) -> Result<std::fs::File> {
+    use crate::user_folder::final_path;
+    use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
+    use std::{fs::File, os::unix::fs::MetadataExt};
+    let relative = path.strip_prefix(DOCUMENTS)?;
+    let file = File::from(openat2(
+        root,
+        relative,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+    )?);
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && final_path(&file)?.as_os_str() == base.join(relative).as_os_str()
+    );
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_bad_work_file_refuses_the_whole_selection() {
+        let valid = PathBuf::from("/home/work/Documents/folder/Grüße #1.txt");
+        let data = paths(std::slice::from_ref(&valid)).unwrap();
+        assert_eq!(into_paths(data).unwrap(), [valid]);
+        for bad in [
+            "file://elsewhere/home/work/Documents/a",
+            "file:///home/work/Documents-old/a",
+            "file:///home/work/Documents/../a",
+            "file:///home/work/Documents/b//a",
+            "file:///home/work/Documents/b%2Fa",
+            "file:///home/work/Documents/b%ZZ",
+            "file:///home/work/Documents/b%00",
+            "file:///home/work/Documents/b#fragment",
+            "file:///home/work/Documents/a",
+        ] {
+            let mixed = format!("file:///home/work/Documents/a\r\n{bad}\r\n");
+            assert!(decode(mixed.as_bytes()).is_err());
+        }
     }
 }

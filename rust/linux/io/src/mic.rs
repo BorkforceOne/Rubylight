@@ -17,7 +17,7 @@ struct Queue {
     wanted: Condvar,
 }
 impl Samples for Queue {
-    fn process(&self, samples: &mut [f32], channels: usize) {
+    fn process(&self, samples: &mut [f32], channels: usize, _: u64) {
         let mut queue = self.samples.lock().unwrap_or_else(PoisonError::into_inner);
         for frame in samples.chunks_exact_mut(channels) {
             frame.fill(queue.pop_front().unwrap_or(0.));

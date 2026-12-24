@@ -948,6 +948,8 @@ impl Host {
             graphics_check: Default::default(),
             hub,
             work_access,
+            #[cfg(target_os = "linux")]
+            work_locked: Default::default(),
             workspaces: Default::default(),
             work_runtime: Default::default(),
             work_setup: Default::default(),

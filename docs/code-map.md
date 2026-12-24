@@ -107,16 +107,18 @@ This table has the areas whose files are named differently, and what their heade
 | Private game session | `rust/host/stream/src/gamescope.rs` reserves the launch. `rust/linux/desktop/src/gamescope.rs` tracks its display. `rust/linux/screencast/src/lib.rs` opens the matching PipeWire node. |
 | Seat change, input and pacing | `rust/linux/io/src/process/seat.rs`, `rust/linux/io/src/input.rs`, `rust/linux/io/src/limiter.rs` and `rust/transport/src/linux.rs`. |
 | Encoder selection and loss | `rust/linux/graphics/src/encoder.rs`, `rust/linux/graphics/src/device_loss.rs`, `rust/linux/encode/src/lib.rs`. |
+| Private Work desktop | `rust/linux/io/src/workstation/supervisor/`, `rust/linux/desktop/src/x11/private.rs` and [Linux Work checks](linux.md#verification). |
 | Package and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
 
 ### Workstation, Work and background games
 
-The plan and what still needs a Windows check are in [Workstation mode](designs/32-workstation-mode.md). The decisions are in `rust/core/session/src/workstation/`, Windows in `rust/windows/io/src/workstation/`, the wiring in `rust/host/stream/src/workstation/`: `python tools/code_map.py index <folder>` says what each file does. On the wire and in Nightjar the files are `work_*.rs` in `client/protocol/{wire,client}/src/` and `client/protocol/policy/src/workstation/`; [how to drive the channels](designs/00-protocol-reservations.md#private-work-controller-bindings).
+The plan and what still needs a Windows check are in [Workstation mode](designs/32-workstation-mode.md). The decisions are in `rust/core/session/src/workstation/`, Windows in `rust/windows/io/src/workstation/`, Linux in `rust/linux/io/src/workstation/`, the wiring in `rust/host/stream/src/workstation/`: `python tools/code_map.py index <folder>` says what each file does. On the wire and in Nightjar the files are `work_*.rs` in `client/protocol/{wire,client}/src/` and `client/protocol/policy/src/workstation/`; [how to drive the channels](designs/00-protocol-reservations.md#private-work-controller-bindings).
 
 *probe* stands for `python3 tools/dev.py cargo --incremental -- test --locked -p butterpollo-probes --bin workstation_probe -- <filter>`, *session* for `python3 tools/dev.py cargo --incremental -- test --locked -p butterpollo-session -- <filter>`.
 
 | Change | Start | Narrowest test |
 | --- | --- | --- |
+| Worker RPC, media and approved images | `supervisor/rpc.rs`, `supervisor/approved.rs`, `services.rs` | session `workstation::supervisor`, probe without a filter |
 | Setup, provider, isolation | `provider.rs`, `setup.rs`, `access.rs`, `supervisor.rs` | session `workstation::`, probe without a filter |
 | Why Windows refused the child sign-in, Credential Guard | `rust/windows/io/src/workstation/credential_guard.rs`, `services/startup.rs` (`sign_in_reason`) | On Windows `python3 tools/dev.py cargo --incremental -- test -p butterpollo-win-io -p butterpollo-stream credential_guard` |
 | How often the full check runs, beside pictures, sound and input | `provider/watch.rs`, `rust/core/media-policy/src/workstation/playback.rs` | session `workstation::provider::tests::watching`, probe `sound_goes_on` |

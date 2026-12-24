@@ -1,6 +1,7 @@
-//! One opt-in PIN prompt per host. SDL owns the main thread of a short-lived
+//! Local PIN and Work questions. SDL owns the main thread of a short-lived
 //! helper. Each request gets a fresh private socket and a cancellable slot.
 mod sdl;
+mod work;
 
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::pairing_popup::{POPUP_TIMEOUT, PinPopupState, PopupOutcome};
@@ -83,45 +84,82 @@ pub fn show(
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum Question {
+    Pin(String, String, u64),
+    Work { question: String, body: String },
+}
+
+/// Only stable helper support is advertised to browser visitors. The
+/// grant prompt checks the current seat, keyboard and pending PIN at use.
+pub fn supports_approval() -> bool {
+    video_driver().is_some() && sdl::available()
+}
+
+pub(crate) fn approval_available() -> bool {
+    active().is_none() && supports_approval()
+}
+
+pub(crate) fn confirm(question: &str, body: &str, current: impl Fn() -> bool) -> Result<bool> {
+    let ask = Question::Work {
+        question: question.to_owned(),
+        body: body.to_owned(),
+    };
+    Ok(exchange(&ask, || current() && active().is_none())?.as_deref() == Some(b"allow"))
+}
+
 fn prompt(id: &Arc<str>, name: &str, source: &str, deadline: Instant) -> Result<PopupOutcome> {
-    if !current(id) || !interactive_session() {
-        return Ok(PopupOutcome::Cancelled);
-    }
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Ok(PopupOutcome::TimedOut);
     }
-    let (parent, child) = UnixDatagram::pair()?;
     let label = |s: &str| {
         s.chars()
             .filter(|c| !c.is_control())
             .take(64)
             .collect::<String>()
     };
-    parent.send(&serde_json::to_vec(&(
-        label(name),
-        label(source),
-        remaining.as_millis(),
-    ))?)?;
-    parent.set_nonblocking(true)?;
+    let ask = Question::Pin(label(name), label(source), remaining.as_millis() as u64);
+    let response = exchange(&ask, || {
+        current(id) && Instant::now() < deadline && !crate::workstation::approval::showing()
+    })?;
+    if Instant::now() >= deadline {
+        return Ok(PopupOutcome::TimedOut);
+    }
+    Ok(match response.as_deref().unwrap_or_default() {
+        b"deny" => PopupOutcome::Denied,
+        b"time" => PopupOutcome::TimedOut,
+        pin if pin.len() == 4 && pin.iter().all(u8::is_ascii_digit) => {
+            PopupOutcome::Approved(std::str::from_utf8(pin)?.to_owned())
+        }
+        _ => PopupOutcome::Cancelled,
+    })
+}
 
-    if !current(id) {
-        return Ok(PopupOutcome::Cancelled);
+const MAX_QUESTION: usize = 4096;
+
+fn exchange(ask: &Question, current: impl Fn() -> bool) -> Result<Option<Vec<u8>>> {
+    if !current() || !interactive_session() {
+        return Ok(None);
+    }
+    let (parent, child) = UnixDatagram::pair()?;
+    let encoded = serde_json::to_vec(ask)?;
+    ensure!(encoded.len() <= MAX_QUESTION);
+    parent.send(&encoded)?;
+    parent.set_nonblocking(true)?;
+    if !current() {
+        return Ok(None);
     }
     let mut child = helper_command(child)?.spawn()?;
     let status = loop {
-        if !current(id)
+        if !current()
             || crate::process::console_moved_on()
             || rubylight_linux_desktop::gamescope::reserved()
-            || Instant::now() >= deadline
         {
             let _ = child.kill();
             let _ = child.wait();
-            return Ok(if Instant::now() >= deadline {
-                PopupOutcome::TimedOut
-            } else {
-                PopupOutcome::Cancelled
-            });
+            return Ok(None);
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -139,20 +177,7 @@ fn prompt(id: &Arc<str>, name: &str, source: &str, deadline: Instant) -> Result<
     );
     let mut reply = [0; 6];
     let len = parent.recv(&mut reply)?;
-    if !interactive_session() {
-        return Ok(PopupOutcome::Cancelled);
-    }
-    if Instant::now() >= deadline {
-        return Ok(PopupOutcome::TimedOut);
-    }
-    Ok(match &reply[..len] {
-        b"deny" => PopupOutcome::Denied,
-        b"time" => PopupOutcome::TimedOut,
-        pin if pin.len() == 4 && pin.iter().all(u8::is_ascii_digit) => {
-            PopupOutcome::Approved(std::str::from_utf8(pin)?.to_owned())
-        }
-        _ => PopupOutcome::Cancelled,
-    })
+    Ok((interactive_session() && current()).then(|| reply[..len].to_vec()))
 }
 
 fn helper_command(child: UnixDatagram) -> Result<Command> {
@@ -230,10 +255,17 @@ fn helper() -> Result<()> {
     ensure!((host.dev(), host.ino()) == (own.dev(), own.ino()));
     let socket = UnixDatagram::from(fd);
     socket.set_nonblocking(true)?;
-    let mut data = [0; 1024];
+    let mut data = [0; MAX_QUESTION + 1];
     let len = socket.recv(&mut data)?;
-    let (name, source, millis): (String, String, u64) = serde_json::from_slice(&data[..len])?;
-    ensure!(interactive_session());
+    ensure!(len <= MAX_QUESTION && interactive_session());
+    let (name, source, millis) = match serde_json::from_slice(&data[..len])? {
+        Question::Pin(name, source, millis) => (name, source, millis),
+        Question::Work { question, body } => {
+            let approved = work::confirm(&question, &body)?;
+            socket.send(if approved { b"allow" } else { b"deny" })?;
+            return Ok(());
+        }
+    };
     let mut state = PinPopupState::new(
         "",
         name,

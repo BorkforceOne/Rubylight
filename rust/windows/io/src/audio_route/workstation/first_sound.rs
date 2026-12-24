@@ -26,7 +26,6 @@
 use super::policy;
 use crate::{audio::MixFormat, os_helpers::ComGuard, workstation::refusal::status};
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Serialize};
 use std::{
     ffi::CStr,
     sync::mpsc,
@@ -57,32 +56,10 @@ const CHANNEL: &CStr = c"AUDIO_PLAYBACK_LOSSY_DVC";
 /// For the client to open its playback device, which takes some 50 ms. Nobody waits for it.
 const PAUSE: Duration = Duration::from_secs(1);
 
-/// How a session's speakers opened for the first time, for the host's log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FirstSound {
-    /// What became of the question to the client.
-    pub client: Step,
-    /// What became of the opening after it.
-    pub speakers: Step,
-    /// How long the opening took: ten seconds if it had to wait for the client.
-    pub ms: u32,
-}
+pub use butterpollo_session::workstation::supervisor::rpc::{FirstSound, Step};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Step {
-    Done,
-    /// A program had its sound open before.
-    TooLate,
-    /// Left out, because the step before it failed.
-    NotTried,
-    /// With Windows' error number, if there is one.
-    Refused(Option<i32>),
-}
-
-impl From<Result<()>> for Step {
-    fn from(result: Result<()>) -> Self {
-        result.map_or_else(|error| Self::Refused(status(&error)), |()| Self::Done)
-    }
+fn step(result: Result<()>) -> Step {
+    result.map_or_else(|error| Step::Refused(status(&error)), |()| Step::Done)
 }
 
 /// The opening on its way, beside everything else the worker does.
@@ -97,7 +74,7 @@ impl Opening {
             .name("first-sound".into())
             .spawn(move || {
                 let first = Windows::here().and_then(|session| prepare(&session));
-                let _ = tell.send(first.unwrap_or_else(|error| neither(Err(error).into())));
+                let _ = tell.send(first.unwrap_or_else(|error| neither(step(Err(error)))));
             });
         Self(told)
     }
@@ -122,12 +99,12 @@ fn prepare(session: &impl Session) -> Result<FirstSound> {
     if session.has_sound()? {
         return Ok(neither(Step::TooLate));
     }
-    let client = session.tell_client(CHANNEL, &question()).into();
+    let client = step(session.tell_client(CHANNEL, &question()));
     let begun = Instant::now();
     let speakers = match client {
         // Nobody here can see whether the client has answered: that goes to the audio service.
         // A late answer has to be used up as well, or the first program gets it.
-        Step::Done => session.open_speakers().into(),
+        Step::Done => step(session.open_speakers()),
         _ => Step::NotTried,
     };
     Ok(FirstSound {
