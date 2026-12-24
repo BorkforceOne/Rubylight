@@ -202,7 +202,10 @@ impl Encoder {
                         config.ten_bit(),
                     )
                 }) {
-                Ok(converter) => Some(converter),
+                Ok(mut converter) => {
+                    converter.prefer_fixed_shader();
+                    Some(converter)
+                }
                 Err(error) => {
                     warnings.set("pyrowave_conversion", &format!("PyroWave compute conversion unavailable ({error:#}); converting on the graphics queue. Game rendering may delay frames; update the AMD driver or lower GPU load."));
                     None

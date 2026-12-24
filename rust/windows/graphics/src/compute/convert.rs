@@ -382,6 +382,9 @@ impl Converter {
             let convert = pipeline(&self.compute.device, &root, self.layout.shader_entry())?;
             self.yuv = Some((root, convert));
         }
+        if !focus_active {
+            self.poll_shader(false)?;
+        }
         // SAFETY: The slot's last conversion has finished (waited above), so its constants and
         // views may be rewritten, and every view and barrier names a live resource on this device.
         unsafe {
@@ -400,7 +403,7 @@ impl Converter {
                 Some(focus) => (&focus.root, &focus.convert),
                 None => {
                     let (root, convert) = self.yuv.as_ref().expect("YUV pipeline ensured above");
-                    (root, convert)
+                    (root, self.fixed_shader(false).unwrap_or(convert))
                 }
             };
             allocator.Reset()?;

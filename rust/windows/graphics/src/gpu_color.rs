@@ -375,9 +375,33 @@ fn prepare_source_views(
     let pointer_view = pointer.map(|c| c.d3d11_view(gpu)).transpose()?;
     Ok([Some(source), pointer_view])
 }
-/// The 4:2:0 conversion's shader for the kind of stream and capture that `values`, a `cbuffer
-/// Config`, describes. Only for Intel's driver: it takes about ten seconds to translate the shader
-/// for every kind on a UHD 620 (#257). `None` for that one.
+/// Keep 10-bit SDR on the general shader. For three planes, the general shader's
+/// four-sample half-size path was also faster on the RX 7900 XT in 4:4:4.
+pub(crate) fn radeon_shader(values: &[u32; 20], planar: bool) -> Option<&'static [u8]> {
+    let shader = fixed::find(values, values[17])?;
+    if !shader.radeon() || values[5] != values[8] {
+        return None;
+    }
+    if planar
+        && values[11] != 0
+        && values[0] == values[2].saturating_mul(2)
+        && values[1] == values[3].saturating_mul(2)
+    {
+        return None;
+    }
+    Some(
+        if planar {
+            shader.pyro_name
+        } else {
+            shader.name
+        }
+        .as_bytes(),
+    )
+}
+
+/// Intel needs a small shader to avoid a ten-second translation on the UHD 620 (#257). Radeon gets
+/// its own only on D3D12 ([`radeon_shader`]), where a worker makes it beside the stream: here a
+/// change of the capture would translate one between two pictures.
 fn fixed_yuv420(vendor: u32, values: &[u32; 20]) -> Option<&'static [u8]> {
     if !butterpollo_media_policy::encoder_gpu::is_intel(vendor) {
         return None;

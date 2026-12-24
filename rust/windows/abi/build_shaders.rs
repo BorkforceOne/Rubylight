@@ -81,21 +81,23 @@ const ENTRIES: [(&str, &str); 19] = [
 /// [`ENTRIES`] and the shaders for one kind of stream and capture each.
 #[cfg(not(test))]
 fn all_entries() -> Vec<(&'static str, &'static str)> {
-    let fixed = fixed::ALL
-        .iter()
-        .map(|shader| (fixed_name(shader), "cs_5_0"));
+    let fixed = fixed_entries().map(|(name, _, _)| (name, "cs_5_0"));
     ENTRIES.into_iter().chain(fixed).collect()
 }
 
-fn fixed_name(shader: &fixed::Fixed) -> &'static str {
-    shader.name.trim_end_matches('\0')
+fn fixed_entries() -> impl Iterator<Item = (&'static str, &'static str, &'static fixed::Fixed)> {
+    fixed::ALL.iter().flat_map(|shader| {
+        let yuv = (shader.name.trim_end_matches('\0'), "yuv420_cs", shader);
+        let pyro = (shader.pyro_name.trim_end_matches('\0'), "pyro_cs", shader);
+        std::iter::once(yuv).chain(shader.radeon().then_some(pyro))
+    })
 }
 
 /// What `D3DCompile` gets for `name`: the source, which begins with the fixed values if `name` is
 /// one of [`fixed::ALL`], and the entry point. The cache's key covers both.
 #[cfg(any(windows, test))]
 fn source_for<'a>(name: &'a str, source: &str) -> (String, &'a str) {
-    let Some(shader) = fixed::ALL.iter().find(|shader| fixed_name(shader) == name) else {
+    let Some((_, entry, shader)) = fixed_entries().find(|(key, _, _)| *key == name) else {
         return (source.to_owned(), name);
     };
     let mut fixed = format!(
@@ -105,7 +107,7 @@ fn source_for<'a>(name: &'a str, source: &str) -> (String, &'a str) {
     if shader.native {
         fixed.push_str("#define FIXED_NATIVE\n");
     }
-    (fixed + source, "yuv420_cs")
+    (fixed + source, entry)
 }
 
 #[cfg(all(windows, not(test)))]
@@ -718,12 +720,12 @@ mod tests {
             assert_eq!(source_for(name, SOURCE), (SOURCE.to_owned(), name));
         }
         let mut sources = HashSet::new();
-        for shader in fixed::ALL {
-            let (source, entry) = source_for(fixed_name(shader), SOURCE);
-            assert_eq!(entry, "yuv420_cs");
+        for (name, target, shader) in fixed_entries() {
+            let (source, entry) = source_for(name, SOURCE);
+            assert_eq!(entry, target);
             assert!(source.ends_with(SOURCE));
             assert_eq!(source.contains("#define FIXED_NATIVE\n"), shader.native);
-            assert!(sources.insert(source), "{} has a double", shader.name);
+            assert!(sources.insert((source, entry)), "{name} has a double");
         }
     }
 

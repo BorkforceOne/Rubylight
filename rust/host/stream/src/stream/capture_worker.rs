@@ -92,7 +92,7 @@ fn keep_until_consumers_released<C>(
 }
 
 /// Before a capture opens again with `kind`: waits for a thread that still holds the lost
-/// capture's device because it makes the couch menu's step ([`ahead::on_the_side`]). Only where
+/// capture's device because it still makes a shader ([`ahead::on_the_side`]). Only where
 /// the stale adapter hurts: with Desktop Duplication, which loses access on it at once, and while
 /// the GPU itself was lost (`gpu_lost`), whose dead device D3D12 hands out until it is let go.
 /// Every other capture opens beside the thread, so a game that changes the display's size or HDR
@@ -120,7 +120,7 @@ fn waited_for_the_old_device(
         gave_up = waited.gave_up,
         gpu_lost,
         kind,
-        "capture recovery waited for the couch menu's step on the lost device"
+        "capture recovery waited for a shader still being made on the lost device"
     );
     true
 }

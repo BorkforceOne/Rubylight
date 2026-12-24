@@ -249,6 +249,8 @@ impl Encoder {
             ).and_then(|mut converter| {
                 if config.chroma_packing != 0 {
                     converter.pack_chroma()?;
+                } else {
+                    converter.prefer_fixed_shader();
                 }
                 converter.prepare_yuv()?;
                 Ok(converter)

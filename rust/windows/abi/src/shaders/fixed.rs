@@ -1,11 +1,12 @@
-//! `yuv420_cs` compiled for one kind of stream and capture each (`FIXED_*` in color.hlsl), for
-//! graphics drivers that take seconds to translate the shader for all of them: Intel's takes ten
-//! for that one and under one for each of these. Used by the build script and at run time.
+//! Stream-specific variants of `yuv420_cs` and `pyro_cs` from color.hlsl. Shared by the build
+//! script and the converters so the compiled constants agree with the stream at dispatch.
 
 /// One such shader.
 pub struct Fixed {
     /// Its name among the precompiled shaders, NUL-terminated.
     pub name: &'static str,
+    /// Its three-plane equivalent for the stream kinds measured on Radeon.
+    pub pyro_name: &'static str,
     /// `hdr` in color.hlsl: 0 for SDR, 1 for PQ, 2 for HLG.
     pub hdr: u32,
     /// `pixel` in color.hlsl: 0 for BGRA8, 1 for scRGB, 2 for HDR10, 3 for HDR10 in FP16.
@@ -16,11 +17,22 @@ pub struct Fixed {
     pub native: bool,
 }
 
+impl Fixed {
+    /// BGRA8 SDR, tone-mapped scRGB, and scRGB or HDR10 to PQ.
+    pub fn radeon(&self) -> bool {
+        matches!(
+            (self.pixel, self.hdr, self.tone_map),
+            (0, 0, 0) | (1, 0, 1) | (1 | 2, 1, 0)
+        )
+    }
+}
+
 macro_rules! fixed {
     ($($kind:literal: $hdr:literal $pixel:literal $tone_map:literal,)*) => {
         &[$(
             Fixed {
                 name: concat!("yuv420_", $kind, "_cs\0"),
+                pyro_name: concat!("pyro_", $kind, "_cs\0"),
                 hdr: $hdr,
                 pixel: $pixel,
                 tone_map: $tone_map,
@@ -28,6 +40,7 @@ macro_rules! fixed {
             },
             Fixed {
                 name: concat!("yuv420_", $kind, "_scaled_cs\0"),
+                pyro_name: concat!("pyro_", $kind, "_scaled_cs\0"),
                 hdr: $hdr,
                 pixel: $pixel,
                 tone_map: $tone_map,

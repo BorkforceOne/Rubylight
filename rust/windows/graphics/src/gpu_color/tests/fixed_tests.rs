@@ -1,7 +1,6 @@
-//! The 4:2:0 conversion for one kind of stream and capture (`fixed_yuv420`), which Intel's streams
-//! get, against the one for every kind: the same picture, whatever its size.
+//! Compare the 4:2:0 shader for one kind of stream and capture with the general shader.
 use super::*;
-use butterpollo_media_policy::encoder_gpu::INTEL_VENDOR;
+use butterpollo_media_policy::encoder_gpu::{AMD_VENDOR, INTEL_VENDOR, NVIDIA_VENDOR};
 use windows::Win32::Graphics::Dxgi::*;
 
 /// Captures and streams at the same size, enlarged, at half, a third and a twelfth, between them,
@@ -106,6 +105,19 @@ fn pointers(gpu: &Device) -> Result<[Option<crate::cursor::Cursor>; 3]> {
     Ok([None, Some(arrow), Some(text)])
 }
 
+/// Rounding may fall the other way where a value lies between two codes.
+fn differences(expected: &[u16], actual: &[u16]) -> Option<(usize, u16)> {
+    assert_eq!(expected.len(), actual.len());
+    let codes = expected.iter().zip(actual);
+    let far = codes
+        .clone()
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    let differ = codes.filter(|(a, b)| a != b).count();
+    (far > 1 || differ * 50 > expected.len()).then_some((differ, far))
+}
+
 /// Where two pictures of `width` columns differ: the first few places, with the code `software`
 /// has there, if it is known.
 fn places(expected: &[u16], actual: &[u16], software: Option<&[u16]>, width: usize) -> String {
@@ -182,13 +194,9 @@ fn compare(gpu: &Device, pixel: Pixel, ten_bit: bool, software: Option<&Device>)
                     expected.iter().max() > expected.iter().min(),
                     "{name}: empty"
                 );
-                let apart = |(a, b): (&u16, &u16)| a.abs_diff(*b);
-                let far = expected.iter().zip(&actual).map(apart).max().unwrap_or(0);
-                let differ = expected.iter().zip(&actual).filter(|(a, b)| a != b).count();
-                // Rounding may fall the other way where a value lies between two codes.
-                if far <= 1 && differ * 50 <= expected.len() {
+                let Some((differ, far)) = differences(&expected, &actual) else {
                     continue;
-                }
+                };
                 let known = match (software, &software_cursors) {
                     (Some(software), Some(cursors)) => {
                         let mut image = GpuImage::upload_settled(software, &picture(pixel, from))?;
@@ -245,10 +253,45 @@ fn a_shader_for_one_kind_of_stream_draws_the_same_composed_picture() -> Result<(
     compare_in_software(Pixel::RgbaF16Pq)
 }
 
+/// Force the reference path even on a card that normally uses the specialized shader.
+fn general_device() -> Result<Device> {
+    let mut gpu = Device::new("")?;
+    gpu.vendor = 0;
+    Ok(gpu)
+}
+
+#[test]
+fn radeon_uses_only_the_measured_kinds() {
+    for shader in butterpollo_win_abi::shaders::fixed::ALL {
+        let mut values = [0; 20];
+        let width = if shader.native { 1920 } else { 3840 };
+        values[..6].copy_from_slice(&[width, 1080, 1920, 1080, shader.pixel, shader.hdr]);
+        values[8] = u32::from(shader.hdr != 0);
+        values[17] = shader.tone_map;
+        let entry = Some(shader.name.as_bytes());
+        assert_eq!(fixed_yuv420(INTEL_VENDOR, &values), entry);
+        for vendor in [AMD_VENDOR, NVIDIA_VENDOR] {
+            assert_eq!(fixed_yuv420(vendor, &values), None);
+        }
+        let measured = matches!(
+            (shader.pixel, shader.hdr, shader.tone_map),
+            (0, 0, 0) | (1, 0, 1) | (1 | 2, 1, 0)
+        );
+        assert_eq!(
+            radeon_shader(&values, false),
+            measured.then_some(shader.name.as_bytes())
+        );
+        if shader.hdr == 0 {
+            values[8] = 1;
+            assert_eq!(radeon_shader(&values, false), None);
+        }
+    }
+}
+
 fn compare_on_the_card(pixel: Pixel) -> Result<()> {
     let _com = ComGuard::new()?;
     let software = Device::warp_for_test()?;
-    compare(&Device::new("")?, pixel, true, Some(&software))
+    compare(&general_device()?, pixel, true, Some(&software))
 }
 
 #[test]
@@ -276,8 +319,21 @@ fn gpu_shader_for_one_kind_of_stream_draws_the_same_composed_picture() -> Result
 #[test]
 #[ignore = "requires an idle GPU; prints the conversion's GPU time"]
 fn gpu_time_of_a_shader_for_one_kind_of_stream() -> Result<()> {
+    time_kinds(false)
+}
+
+#[test]
+#[ignore = "requires an idle AMD D3D12 GPU with NV12 and P010 UAVs"]
+fn gpu_d3d12_fixed_yuv420_pixels_and_timing() -> Result<()> {
+    time_kinds(true)
+}
+
+fn time_kinds(d3d12: bool) -> Result<()> {
     let _com = ComGuard::new()?;
-    let gpu = Device::new("")?;
+    let gpu = general_device()?;
+    let queue = d3d12
+        .then(|| crate::compute::Compute::for_device(&gpu.device))
+        .transpose()?;
     let mut intel = gpu.clone();
     intel.vendor = INTEL_VENDOR;
     for (pixel, hdr, sdr_tone_map) in [
@@ -288,6 +344,7 @@ fn gpu_time_of_a_shader_for_one_kind_of_stream() -> Result<()> {
     ] {
         for (from, to) in [
             ([1920, 1080], [1920, 1080]),
+            ([3840, 2160], [3840, 2160]),
             ([3840, 2160], [1920, 1080]),
             ([3840, 2160], [1280, 720]),
             ([2560, 1440], [1920, 1080]),
@@ -302,6 +359,46 @@ fn gpu_time_of_a_shader_for_one_kind_of_stream() -> Result<()> {
                 sdr_tone_map,
                 ..Default::default()
             };
+            if let Some(queue) = &queue {
+                let opened = queue.open(&source.texture)?;
+                let values = constants(&config, (from[0], from[1], pixel), [203., 1.25], None);
+                let entry = fixed_yuv420(INTEL_VENDOR, &values).context("a shader")?;
+                let mut expected = Vec::new();
+                let mut times = Vec::new();
+                for fixed in [false, true, true, false] {
+                    let mut converter =
+                        crate::compute::Converter::new(queue.clone(), to[0], to[1], hdr)?;
+                    converter.values = values;
+                    if fixed {
+                        converter.prefer_fixed_shader();
+                        converter.wait_for_fixed_shader(false)?;
+                    }
+                    let mut convert =
+                        || converter.convert(&opened, crate::compute::format(pixel), None, &source);
+                    if times.len() < 2 {
+                        let output = convert()?;
+                        output.wait()?;
+                        let codes = readback_compute(queue, &output.texture)?;
+                        assert!(codes.iter().max() > codes.iter().min(), "empty picture");
+                        if fixed {
+                            let name = String::from_utf8_lossy(entry);
+                            assert_eq!(
+                                differences(&expected, &codes),
+                                None,
+                                "{name} {from:?} to {to:?}"
+                            );
+                        } else {
+                            expected = codes;
+                        }
+                    }
+                    times.push(sdr_tone_map_timing::time_compute(queue, convert)?);
+                    assert_eq!(converter.fixed_shader(false).is_some(), fixed);
+                }
+                eprintln!(
+                    "{pixel:?} hdr {hdr} tone mapping {sdr_tone_map} {from:?} to {to:?}: D3D12 ABBA ms {times:?}"
+                );
+                continue;
+            }
             let mut runs = Vec::new();
             for gpu in [&gpu, &intel, &intel, &gpu] {
                 let mut converter = Converter::new(gpu, &config, (from[0], from[1], pixel))?;
@@ -319,3 +416,67 @@ fn gpu_time_of_a_shader_for_one_kind_of_stream() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an AMD D3D12 GPU with NV12 UAVs"]
+fn gpu_d3d12_fixed_yuv420_source_changes() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::new("")?;
+    let queue = crate::compute::Compute::for_device(&gpu.device)?;
+    let cursors = pointers(&gpu)?;
+    let mut general = crate::compute::Converter::new(queue.clone(), 64, 32, false)?;
+    let mut fixed = crate::compute::Converter::new(queue.clone(), 64, 32, false)?;
+    fixed.prefer_fixed_shader();
+    let mut waited = false;
+    // Two scaled sizes select the same shader. Native size, a different source
+    // format or disabled tone mapping need the general shader until it matches again.
+    for (from, pixel, tone, desktop, cursor, specialized) in [
+        ([96, 48], Pixel::RgbaF16, true, false, 1, true),
+        ([128, 64], Pixel::RgbaF16, true, true, 2, true),
+        ([64, 32], Pixel::RgbaF16, true, false, 1, false),
+        ([128, 64], Pixel::Bgra8, true, false, 0, false),
+        ([128, 64], Pixel::RgbaF16, false, false, 2, false),
+        ([96, 48], Pixel::RgbaF16, true, true, 1, true),
+    ] {
+        let mut source = GpuImage::upload_settled(&gpu, &picture(pixel, from))?;
+        source.cursor = cursors[cursor].clone();
+        let opened = queue.open(&source.texture)?;
+        let config = butterpollo_media_policy::rtsp::Negotiated {
+            width: 64,
+            height: 32,
+            codec: 1,
+            sdr_tone_map: tone,
+            csc_mode: if desktop { 5 } else { 2 },
+            ..Default::default()
+        };
+        let values = frame_constants_for(&config, &source, [203., 1.25], Some(!desktop), 800);
+        if !std::mem::replace(&mut waited, true) {
+            fixed.values = values;
+            fixed.wait_for_fixed_shader(false)?;
+        }
+        let draw = |converter: &mut crate::compute::Converter| -> Result<_> {
+            converter.values = values;
+            let pointer = source
+                .cursor
+                .as_ref()
+                .map(|cursor| converter.pointer(cursor))
+                .transpose()?;
+            let output = converter.convert(
+                &opened,
+                crate::compute::format(pixel),
+                pointer.as_ref(),
+                &source,
+            )?;
+            output.wait()?;
+            readback_compute(&queue, &output.texture)
+        };
+        let expected = draw(&mut general)?;
+        let actual = draw(&mut fixed)?;
+        assert_eq!(fixed.fixed_shader(false).is_some(), specialized);
+        assert_eq!(differences(&expected, &actual), None, "{pixel:?} {from:?}");
+    }
+    Ok(())
+}
+
+#[path = "fixed_pyro.rs"]
+mod pyro;

@@ -44,6 +44,7 @@ use retained::allow_compute_generation;
 pub use retained::drain_retained;
 mod convert;
 mod device;
+mod fixed;
 mod focus;
 mod pipeline;
 
@@ -64,6 +65,8 @@ pub struct Converter {
     /// `yuv444_ayuv_cs`). `None` on a planar-only converter until `convert` or
     /// `pack_chroma` needs it.
     yuv: Option<(ID3D12RootSignature, ID3D12PipelineState)>,
+    /// One stream-specific pipeline alongside the general one, retained for in-flight lists.
+    fixed: fixed::Selection,
     /// PyroWave's three planes (`pyro_cs`), made at creation by
     /// [`Self::new_planar`] or when [`Self::convert_planes`] is first used.
     planar: Option<(ID3D12RootSignature, ID3D12PipelineState)>,
@@ -252,6 +255,7 @@ impl Converter {
             Ok(Self {
                 compute,
                 yuv,
+                fixed: fixed::Selection::General,
                 planar,
                 heap,
                 increment,
@@ -357,6 +361,9 @@ impl Drop for Converter {
         let mut work = RetainedWork::new(&self.compute, &self.compute.queue);
         if let Some((root, pipeline)) = &self.yuv {
             work.keep(root);
+            work.keep(pipeline);
+        }
+        if let fixed::Selection::Ready(_, pipeline) = &self.fixed {
             work.keep(pipeline);
         }
         if let Some((root, pipeline)) = &self.planar {

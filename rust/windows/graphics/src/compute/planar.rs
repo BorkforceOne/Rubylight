@@ -112,6 +112,7 @@ impl Converter {
                 (root, planar)
             }
         };
+        self.poll_shader(true)?;
         let slot = self.slot;
         self.slot = (self.slot + 1) % SLOTS;
         self.compute.wait(self.slots[slot].last())?;
@@ -178,7 +179,7 @@ impl Converter {
                 allocator, list, ..
             } = &self.slots[slot];
             allocator.Reset()?;
-            list.Reset(allocator, &planar)?;
+            list.Reset(allocator, self.fixed_shader(true).unwrap_or(&planar))?;
             if let Some(uploads) = &pointer_uploads {
                 Self::record_pointer_uploads(list, &uploads.buffer, &uploads.copies);
             }

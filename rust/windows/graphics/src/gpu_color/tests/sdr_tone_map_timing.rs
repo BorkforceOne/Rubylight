@@ -5,9 +5,17 @@ use super::*;
 use windows::Win32::Graphics::Direct3D12::*;
 
 /// Median GPU ms of 128 conversions on the compute queue, back to back.
-fn time_compute(
+pub(super) fn time_compute(
     queue: &crate::compute::Compute,
-    mut convert: impl FnMut() -> Result<crate::compute::Converted>,
+    convert: impl FnMut() -> Result<crate::compute::Converted>,
+) -> Result<f64> {
+    time_on_queue(queue, convert, |converted| converted.wait())
+}
+
+pub(super) fn time_on_queue<T>(
+    queue: &crate::compute::Compute,
+    mut convert: impl FnMut() -> Result<T>,
+    wait: impl Fn(T) -> Result<()>,
 ) -> Result<f64> {
     const SAMPLES: u32 = 128;
     // SAFETY: Test-owned objects on the live device. The allocator is never reset, and every
@@ -52,7 +60,7 @@ fn time_compute(
             queue.execute(&list)
         };
         for _ in 0..32 {
-            convert()?.wait()?;
+            wait(convert()?)?;
         }
         let mut last = 0;
         for sample in 0..SAMPLES {
