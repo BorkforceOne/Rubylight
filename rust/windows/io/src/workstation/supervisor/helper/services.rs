@@ -1,6 +1,7 @@
 //! Limited-thread service dispatcher. Every route is minted once after a
 //! real child observation and retired permanently on an uncertain sample.
 use super::super::service::Envelope;
+use super::beside::Turn;
 use super::playback::PlaybackServer;
 use super::*;
 use crate::workstation::{
@@ -461,13 +462,11 @@ impl Server {
             ensure!(matches!(request.body, Operation::Observe));
             let devices = video.devices()?;
             self.routes = Some(Routes::acquire(worker, &mut video.factory, devices)?);
-            if self.game {
-                beside::start(worker)?;
-            }
         }
         let observing = matches!(request.body, Operation::Observe);
         let game = self.game;
         let watched = request.body.checks_as_a_picture(game);
+        let turn = beside::turn(&request.body, game, worker.beside.get().is_some());
         let result = {
             let routes = self.routes.as_mut().context("missing Work routes")?;
             // Sequence polls read no clipboard content, and a game's list names
@@ -502,6 +501,7 @@ impl Server {
                         Ok(())
                     })?
                 }
+                Operation::Resize { .. } if turn == Turn::Refused => Answer::Denied,
                 Operation::Resize { previous, desired } => {
                     routes.check(worker)?;
                     ensure!(routes.display.topology().encode() == previous);
@@ -692,6 +692,9 @@ impl Server {
                     .dispatch(&worker.identity, op, &allowed)
                     .unwrap_or(Answer::Denied),
             };
+            if turn == Turn::Starts && matches!(result, Answer::Done) {
+                beside::start(worker)?;
+            }
             if watched {
                 worker.check_live()?;
             } else if !observing {
