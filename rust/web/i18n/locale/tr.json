@@ -4538,6 +4538,7 @@
 "Streaming to <device/>": "Yayın alan cihaz: <device/>",
 "Streaming to {device}{more}": "Yayınlanıyor: {device}{more}",
 "Streams": "Yayınlar",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Oyun Modu’nu ekranın kendi çözünürlüğünde, HDR ve fare imleci olmadan yayınlar. Dokunma ve kalem fare gibi çalışır. Steam’in başlattıkları görünür. Diğer her şey için Masaüstü Modu’na geç.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Yayınlar bitince burada nasıl geçtikleri ve neden durduklarıyla birlikte görünür.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Yayınlar biter ve cihazdan başlatılan oyunlar kapanır, bu yüzden önce oyununuzu kaydedin. Rubylight yüklemeden sonra yeniden başlar.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Seçilen monitör takılı değilse veya kapalıysa yayınlar başlamaz (“Fiziksel monitör eylemi” onu açacak şekilde ayarlanmadıkça).",

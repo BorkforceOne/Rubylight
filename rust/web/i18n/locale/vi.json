@@ -4458,6 +4458,7 @@
 "Streaming to <device/>": "Đang stream tới <device/>",
 "Streaming to {device}{more}": "Đang stream tới {device}{more}",
 "Streams": "Stream",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Truyền Chế độ chơi game ở độ phân giải riêng của màn hình, không có HDR và con trỏ chuột. Cảm ứng và bút hoạt động như chuột. Màn hình hiện những gì Steam khởi chạy. Với mọi thứ khác, hãy chuyển sang Chế độ máy tính.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Stream xuất hiện ở đây sau khi kết thúc, kèm chất lượng và lý do dừng.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Các stream kết thúc và trò chơi bắt đầu từ thiết bị sẽ đóng, nên hãy lưu trò chơi trước. Rubylight khởi động lại sau khi cài.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Stream không bắt đầu được nếu màn hình đã chọn bị rút cáp hoặc tắt nguồn (trừ khi “Thao tác với màn hình vật lý” được đặt để bật màn hình).",

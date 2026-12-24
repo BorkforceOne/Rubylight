@@ -4481,6 +4481,7 @@
 "Streaming to <device/>": "Трансляция на <device/>",
 "Streaming to {device}{more}": "Трансляция на {device}{more}",
 "Streams": "Трансляции",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Транслирует игровой режим в собственном разрешении экрана, без HDR и без указателя мыши. Касания и перо работают как мышь. Показывается то, что запускает Steam. Для всего остального переключитесь в режим рабочего стола.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Трансляции появляются здесь после завершения: как они прошли и почему закончились.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Трансляции завершатся, а игры, запущенные с устройств, закроются, поэтому сначала сохраните игру. После установки Rubylight перезапустится.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Трансляция не запустится, если выбранный монитор отсоединён или выключен (кроме случая, когда «Действие с физическим монитором» включает его).",

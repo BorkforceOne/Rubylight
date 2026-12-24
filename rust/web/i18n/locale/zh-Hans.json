@@ -4470,6 +4470,7 @@
 "Streaming to <device/>": "正在串流到 <device/>",
 "Streaming to {device}{more}": "正在串流到 {device}{more}",
 "Streams": "串流",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "以显示器自身的分辨率串流游戏模式，不带 HDR 和鼠标指针。触控和触控笔会作为鼠标使用。画面显示由 Steam 启动的内容。其他用途请切换到桌面模式。",
 "Streams appear here once they end, with how they ran and why they stopped.": "串流结束后会显示在这里，包括运行情况和停止原因。",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "串流会结束，从设备启动的游戏会关闭，因此请先保存游戏。安装后 Rubylight 会重启。",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "如果所选显示器已拔出或关闭电源，串流将无法启动（除非“物理显示器操作”设为开启它）。",

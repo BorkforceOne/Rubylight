@@ -4439,6 +4439,7 @@
 "Streaming this PC's screen straight to browser guests. Your monitor and speakers stay untouched, and starting a normal stream ends it.": "Der Bildschirm dieses PCs wird direkt an Gäste im Browser gestreamt. Monitor und Lautsprecher bleiben unberührt; ein normaler Stream beendet dies.",
 "Streaming to <device/>": "Streamt an <device/>",
 "Streaming to {device}{more}": "Streamt an {device}{more}",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Streamt den Spielmodus in der eigenen Auflösung des Displays, ohne HDR und ohne Mauszeiger. Touch und Stift wirken wie eine Maus. Zu sehen ist, was Steam startet. Wechsle für alles andere in den Desktop-Modus.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Streams erscheinen hier, sobald sie enden, mit Verlauf und Grund für das Ende.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Streams enden, und von einem Gerät gestartete Spiele werden geschlossen; speichere also zuerst dein Spiel. Rubylight startet nach der Installation neu.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Streams starten nicht, wenn der gewählte Monitor abgezogen oder ausgeschaltet ist (außer „Aktion für den physischen Monitor“ schaltet ihn ein).",

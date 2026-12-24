@@ -4469,6 +4469,7 @@
 "Streaming to <device/>": "<device/> にストリーミング中",
 "Streaming to {device}{more}": "{device}{more} にストリーミング中",
 "Streams": "ストリーム",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "ゲームモードをディスプレイ本来の解像度で、HDR とマウスポインターなしで配信します。タッチとペンはマウスとして動作します。表示されるのは Steam が起動したものです。それ以外はデスクトップモードに切り替えてください。",
 "Streams appear here once they end, with how they ran and why they stopped.": "ストリームが終わると、動作の様子と終了の理由とともにここに表示されます。",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "ストリームが終了し、デバイスから起動したゲームも閉じます。先にゲームを保存してください。インストール後、Rubylight が再起動します。",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "選択したモニターが取り外されているか電源が切れていると、ストリームを開始できません（「物理モニターの扱い」でモニターをオンにする設定にしている場合を除く）。",

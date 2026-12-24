@@ -111,11 +111,11 @@ pub(super) fn download_folder(h: &Shared) -> Result<PathBuf> {
 /// Hands the downloaded package to whoever installs it and restarts the host into the new version,
 /// which ends its streams.
 pub(super) fn start(h: &Shared, package: &Path, version: &str, _install_now: bool) -> Result<()> {
-    let (mut command, missing);
-    if Format::installed() == Some(Format::Home) {
+    let home = Format::installed() == Some(Format::Home);
+    let mut command;
+    if home {
         command = Command::new(std::env::current_exe()?.with_file_name("rubylight-home"));
         command.arg("update").arg(package).stdin(Stdio::null());
-        missing = "This copy is incomplete. Update";
     } else {
         command = Command::new("pkexec");
         command
@@ -123,13 +123,17 @@ pub(super) fn start(h: &Shared, package: &Path, version: &str, _install_now: boo
             .arg(Path::new(FOLDER).join("rubylight-update"))
             .arg(version)
             .stdin(File::open(package)?);
-        missing = "pkexec is missing. Install polkit, or update";
     }
     let child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("{missing} with: {INSTALL_COMMAND}"))?;
+        .with_context(|| {
+            if home {
+                return refusal(None, "").to_string();
+            }
+            format!("pkexec is missing. Install polkit, or update with: {INSTALL_COMMAND}")
+        })?;
     let (h, version) = (h.clone(), version.to_owned());
     let download = package.parent().map(Path::to_path_buf);
     std::thread::spawn(move || {

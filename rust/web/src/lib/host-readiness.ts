@@ -181,6 +181,12 @@ function capture(meta: Metadata): Check {
     };
   }
   const displays = monitors(meta);
+  if (displays && status.game_mode) {
+    return {
+      ...base, tone: 'ok', state: 'Ready', headline: 'Ready',
+      text: 'Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.',
+    };
+  }
   if (displays) {
     return { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: `${method} ${plural(displays, 'display', 'displays')} found.` };
   }

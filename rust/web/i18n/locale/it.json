@@ -4433,6 +4433,7 @@
 "Streaming to <device/>": "In streaming su <device/>",
 "Streaming to {device}{more}": "Streaming su {device}{more}",
 "Streams": "Stream",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Trasmette la modalità Gioco alla risoluzione propria dello schermo, senza HDR né puntatore del mouse. Tocco e penna funzionano come un mouse. Mostra ciò che avvia Steam. Per tutto il resto, passa alla modalità Desktop.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Gli stream compaiono qui quando finiscono, con il loro andamento e il motivo della fine.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Gli stream terminano e i giochi avviati da un dispositivo si chiudono, quindi prima salva la partita. Dopo l’installazione Rubylight si riavvia.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Se il monitor scelto è scollegato o spento, lo stream non parte (a meno che «Azione sul monitor fisico» non sia impostata per accenderlo).",

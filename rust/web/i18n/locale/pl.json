@@ -4457,6 +4457,7 @@
 "Streaming to <device/>": "Strumieniowanie do: <device/>",
 "Streaming to {device}{more}": "Strumieniowanie do: {device}{more}",
 "Streams": "Strumienie",
+"Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.": "Przesyła tryb gry we własnej rozdzielczości ekranu, bez HDR i bez wskaźnika myszy. Dotyk i rysik działają jak mysz. Widać to, co uruchamia Steam. Do wszystkiego innego przełącz się na tryb pulpitu.",
 "Streams appear here once they end, with how they ran and why they stopped.": "Strumienie pojawiają się tu po zakończeniu, z przebiegiem i przyczyną zatrzymania.",
 "Streams end and games started from a device close, so save your game first. Rubylight restarts after installing.": "Strumienie się zakończą, a gry uruchomione z urządzenia zamkną, więc najpierw zapisz grę. Po instalacji Rubylight uruchomi się ponownie.",
 "Streams fail to start if the selected monitor is unplugged or powered off (unless Physical monitor action is set to turn it on).": "Strumienie się nie uruchomią, jeśli wybrany monitor jest odłączony lub wyłączony (chyba że „Działanie na monitorze fizycznym” ma go włączać).",

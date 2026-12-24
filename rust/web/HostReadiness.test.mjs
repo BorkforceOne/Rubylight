@@ -294,3 +294,12 @@ test('Home leads with a stream, then what stops streams, then pairing, then a pr
   assert.equal(lead({ probing: true }), 'checking');
   assert.equal(lead({ unavailable: true, live: true }), 'unavailable');
 });
+
+test('Game Mode says what its streams show', () => {
+  const at = (game_mode) => hostChecks({
+    ...metadata, capture_status: { displays: [{ name: 'gamescope' }], error: null, game_mode },
+  }).find((check) => check.id === 'capture');
+  assert.match(at(true).text, /own resolution, without HDR or a mouse pointer\. .*It shows what Steam starts/);
+  assert.equal(at(true).tone, 'ok');
+  assert.match(at(false).text, /1 display found/);
+});
