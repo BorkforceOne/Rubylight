@@ -370,6 +370,7 @@ struct Record {
     d3d12: bool,
     /// Since when the driver copies it at [`CopyPriority::Highest`].
     raised: Option<Instant>,
+    /// The first report of a lost device.
     lost: Option<Instant>,
     trouble: Option<Trouble>,
 }
@@ -457,10 +458,14 @@ impl Ledger {
         let trouble = match event {
             Event::EncoderStopped => return,
             Event::CopyTimeout => Trouble::CopyTimeout,
-            Event::DeviceLost => match record.lost.replace(now) {
-                Some(before) if now.duration_since(before) >= SAME_LOSS => Trouble::DeviceLost,
-                _ => return,
-            },
+            Event::DeviceLost => {
+                // The first report stays: a card reset every few seconds must count as well.
+                let first = *record.lost.get_or_insert(now);
+                if now.saturating_duration_since(first) < SAME_LOSS {
+                    return;
+                }
+                Trouble::DeviceLost
+            }
         };
         record.trouble.get_or_insert(trouble);
     }

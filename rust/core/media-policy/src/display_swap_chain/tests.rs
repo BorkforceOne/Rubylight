@@ -405,6 +405,17 @@ fn an_nvidia_display_that_fails_on_the_copy_queue_goes_back_and_says_why() {
 }
 
 #[test]
+fn a_card_that_is_reset_every_few_seconds_leaves_the_copy_queue() {
+    let start = Instant::now();
+    let mut ledger = Ledger::new();
+    ledger.created(1, 10, &on(true), start);
+    for (seconds, trouble) in [(0, None), (5, None), (10, Some(Trouble::DeviceLost))] {
+        ledger.report(10, Event::DeviceLost, start + Duration::from_secs(seconds));
+        assert_eq!(ledger.leaves(1), trouble, "after {seconds} s");
+    }
+}
+
+#[test]
 fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
     let start = Instant::now();
     let after = |s| start + Duration::from_secs(s);
