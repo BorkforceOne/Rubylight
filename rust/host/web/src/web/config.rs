@@ -427,6 +427,7 @@ fn hardware_inventory(
         virtual_display["d3d12"] = json!({ "note": note });
     }
     let lan_addresses = butterpollo_stream::network::device_addresses(&config).unwrap_or_default();
+    let vpn_addresses = butterpollo_stream::network::vpn_addresses(&config);
     let inventory = json!({
         "_hardware_inventory": true,
         "virtual_display": virtual_display,
@@ -437,6 +438,7 @@ fn hardware_inventory(
         "audio_sinks": audio.as_ref().ok(),
         "audio_error": audio.as_ref().err().map(|e| e.to_string()),
         "lan_addresses": lan_addresses,
+        "vpn_addresses": vpn_addresses,
     });
     *shared.metadata.lock().unwrap() = Some((Instant::now(), inventory.clone()));
     Ok(CachedMetadata::Inventory(inventory))
@@ -469,20 +471,29 @@ fn metadata(
             }
         }
     };
-    let addresses = inventory["lan_addresses"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|host| address(host.to_owned()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let listed = |key: &str| {
+        inventory[key]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|host| address(host.to_owned()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut addresses = listed("lan_addresses");
     let pc_address = addresses
         .first()
         .cloned()
         .unwrap_or_else(|| address(std::env::var("COMPUTERNAME").unwrap_or_default()));
+    // Shown after this PC's own; never the one to copy, and in no code or link.
+    for vpn in listed("vpn_addresses") {
+        if !addresses.contains(&vpn) {
+            addresses.push(vpn);
+        }
+    }
     let webrtc_status = shared.webrtc_service().map_or_else(
         || butterpollo_stream::webrtc_bridge::default_status_json(&config),
         |s| s.status_json(&config),

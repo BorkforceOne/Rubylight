@@ -108,6 +108,39 @@ fn the_pcs_address_names_the_port_only_when_it_is_not_moonlights_default() {
 }
 
 #[test]
+fn a_vpns_address_is_listed_after_the_pcs_own_with_the_port() {
+    let fixture = Fixture::new();
+    *fixture.host.config.write().unwrap() = Config::parse("port = 48589\n").unwrap();
+    let read = || {
+        metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap()
+    };
+    read();
+    let seed = |lan: Value, vpn: Value| {
+        let mut cached = fixture.host.metadata.lock().unwrap();
+        let (_, inventory) = cached.as_mut().unwrap();
+        inventory["lan_addresses"] = lan;
+        inventory["vpn_addresses"] = vpn;
+    };
+    seed(json!(["192.0.2.10"]), json!(["100.64.0.5"]));
+    let value = read();
+    assert_eq!(value["pc_address"], "192.0.2.10:48589");
+    assert_eq!(
+        value["pc_addresses"],
+        json!(["192.0.2.10:48589", "100.64.0.5:48589"])
+    );
+    // With no network of its own the address to copy stays what it was.
+    seed(json!([]), json!(["100.64.0.5"]));
+    let value = read();
+    assert_ne!(value["pc_address"], "100.64.0.5:48589");
+    assert_eq!(value["pc_addresses"], json!(["100.64.0.5:48589"]));
+}
+
+#[test]
 fn metadata_returns_populated_cache_without_hardware_enumeration_while_streaming() {
     let fixture = Fixture::new();
     let initial = metadata(

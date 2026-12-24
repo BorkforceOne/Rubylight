@@ -90,7 +90,7 @@ unsafe fn is_hyper_v_row(
 /// The unicast addresses of interfaces that are up, without loopback and
 /// link-local ones.
 pub fn unicast_addresses() -> Result<Vec<IpAddr>> {
-    collect_unicast_addresses(false)
+    collect_unicast_addresses(|_| true)
 }
 
 /// The unicast addresses worth advertising over mDNS: physical Ethernet/Wi-Fi
@@ -102,10 +102,49 @@ pub fn unicast_addresses() -> Result<Vec<IpAddr>> {
 /// address a user adds by hand otherwise. Empty when this PC has no physical
 /// adapter: the caller falls back to [`unicast_addresses`].
 pub fn advertise_addresses() -> Result<Vec<IpAddr>> {
-    collect_unicast_addresses(true)
+    collect_unicast_addresses(|row| {
+        // SAFETY: `collect_unicast_addresses` passes a row of its live table.
+        let (hardware, hyper_v) = unsafe { (is_hardware_interface(row.Luid), is_hyper_v_row(row)) };
+        is_advertised(
+            row.IfType,
+            hardware,
+            hyper_v,
+            !row.FirstGatewayAddress.is_null(),
+        )
+    })
 }
 
-fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
+/// The IPv4 addresses of running Tailscale, WireGuard and ZeroTier adapters, which
+/// [`advertise_addresses`] and [`lan_interfaces`] leave out. Only for showing them.
+pub fn vpn_addresses() -> Result<Vec<IpAddr>> {
+    let mut addresses = collect_unicast_addresses(|row| {
+        // SAFETY: NUL-terminated strings in `collect_unicast_addresses`'s live table, or null.
+        let text = |s: windows::core::PWSTR| unsafe {
+            (!s.is_null())
+                .then(|| s.to_string().ok())
+                .flatten()
+                .unwrap_or_default()
+        };
+        is_vpn_adapter(&text(row.Description), &text(row.FriendlyName))
+    })?;
+    addresses.retain(IpAddr::is_ipv4);
+    Ok(addresses)
+}
+
+/// Whether an adapter is Tailscale's, WireGuard's or ZeroTier's. Its driver gives the
+/// description; a WireGuard adapter's name is the tunnel's and says nothing.
+pub fn is_vpn_adapter(description: &str, name: &str) -> bool {
+    [description, name].iter().any(|text| {
+        let text = text.to_ascii_lowercase();
+        ["tailscale", "wireguard", "zerotier"]
+            .iter()
+            .any(|vpn| text.contains(vpn))
+    })
+}
+
+fn collect_unicast_addresses(
+    keep: impl Fn(&windows::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH) -> bool,
+) -> Result<Vec<IpAddr>> {
     use windows::Win32::{
         Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, ERROR_SUCCESS},
         NetworkManagement::IpHelper::*,
@@ -146,13 +185,9 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
         unsafe {
             let mut adapter = first;
             while let Some(row) = adapter.as_ref() {
-                if physical_only {
-                    let hardware = is_hardware_interface(row.Luid);
-                    let default_gateway = !row.FirstGatewayAddress.is_null();
-                    if !is_advertised(row.IfType, hardware, is_hyper_v_row(row), default_gateway) {
-                        adapter = row.Next;
-                        continue;
-                    }
+                if !keep(row) {
+                    adapter = row.Next;
+                    continue;
                 }
                 let mut unicast = if row.OperStatus.0 == 1 {
                     row.FirstUnicastAddress

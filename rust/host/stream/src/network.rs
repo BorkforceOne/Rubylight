@@ -216,6 +216,20 @@ pub fn device_addresses(config: &Config) -> Result<Vec<IpAddr>> {
     }))
 }
 
+/// The addresses of a running Tailscale, WireGuard or ZeroTier adapter, for the console to
+/// show beside [`device_addresses`] and for nothing else: pairing codes, guest links and
+/// discovery leave them out. A host bound to one address shows that one only.
+pub fn vpn_addresses(config: &Config) -> Vec<IpAddr> {
+    let (bind, only_v6) = resolve_bind_address(config, None);
+    if !bind.is_unspecified() || (bind.is_ipv6() && only_v6) {
+        return Vec::new();
+    }
+    butterpollo_win_io::net::vpn_addresses().unwrap_or_else(|error| {
+        tracing::warn!(error = %format!("{error:#}"), "the VPN addresses could not be read");
+        Vec::new()
+    })
+}
+
 /// The addresses of a host bound to `bind`: the one it is bound to, none for loopback, and for a
 /// host listening everywhere this PC's `ipv4` ones, or its `ipv6` ones when it listens on IPv6 and
 /// takes no IPv4 (`only_v6`) or has none.

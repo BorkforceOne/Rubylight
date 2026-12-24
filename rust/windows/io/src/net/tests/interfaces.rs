@@ -507,3 +507,23 @@ fn configure_udp_sets_four_megabyte_send_buffer() -> Result<()> {
     assert!(socket2::SockRef::from(&socket).send_buffer_size()? >= SEND_BUFFER_DEFAULT);
     Ok(())
 }
+
+#[test]
+fn only_tailscale_wireguard_and_zerotier_adapters_count_as_the_vpns_shown() {
+    for (description, name) in [
+        ("Tailscale Tunnel", "Tailscale"),
+        ("WireGuard Tunnel", "office"),
+        ("ZeroTier Virtual Port", "Ethernet 3"),
+        ("", "ZeroTier One [8056c2e21c000001]"),
+    ] {
+        assert!(is_vpn_adapter(description, name), "{description} {name}");
+    }
+    for (description, name) in [
+        ("Intel(R) Ethernet Controller I226-V", "Ethernet"),
+        ("Hyper-V Virtual Ethernet Adapter", "vEthernet (WSL)"),
+        ("TAP-Windows Adapter V9", "Ethernet 2"),
+        ("VirtualBox Host-Only Ethernet Adapter", "Ethernet 4"),
+    ] {
+        assert!(!is_vpn_adapter(description, name), "{description} {name}");
+    }
+}
