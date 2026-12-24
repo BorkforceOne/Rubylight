@@ -668,6 +668,7 @@ pub(crate) fn frame_policy(
     )?;
     if !virtual_mode {
         // A monitor lists the stream's rate, not what the device's own display was measured at.
+        // The two only differ on Linux, see `game_rate`.
         framegen.display_rate = Rate(stream.fps_millihz());
     }
     if let Some((_, _, rate)) = device_mode {
