@@ -28,7 +28,7 @@ use windows::Win32::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(2);
-const HEARTBEAT_MS: u32 = 250;
+const HEARTBEAT: Duration = Duration::from_millis(250);
 // Start the background privacy read well before the verified feed's 100 ms
 // readback deadline expires, so a healthy monitor never forces the worker
 // control thread to block on a synchronous WinRT read during a live feed.
@@ -43,6 +43,8 @@ struct Pump {
     failed: AtomicBool,
     refreshing: AtomicBool,
     verified: Mutex<Option<Instant>>,
+    /// Reads on by itself, see [`SettingsMonitor::read_ahead`].
+    ahead: AtomicBool,
 }
 
 fn unavailable() -> anyhow::Error {
@@ -62,6 +64,7 @@ impl Pump {
             failed: AtomicBool::new(false),
             refreshing: AtomicBool::new(false),
             verified: Mutex::new(None),
+            ahead: AtomicBool::new(false),
         })
     }
 
@@ -83,14 +86,14 @@ impl Pump {
         unsafe { SetEvent(HANDLE(self.wake.as_raw_handle())) }.map_err(|_| unavailable())
     }
 
-    fn wait(&self) -> Result<()> {
+    fn wait(&self, longest: Duration) -> Result<()> {
         let event = HANDLE(self.wake.as_raw_handle());
         // SAFETY: the event stays valid throughout the call. Wake on already
         // queued messages as well as messages arriving during the wait.
         let status = unsafe {
             MsgWaitForMultipleObjectsEx(
                 Some(&[event]),
-                HEARTBEAT_MS,
+                longest.as_millis() as u32,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             )
@@ -146,6 +149,24 @@ impl Pump {
         Ok(true)
     }
 
+    fn read_ahead(&self, on: bool) -> Result<()> {
+        if self.ahead.swap(on, Ordering::AcqRel) != on {
+            self.signal()?;
+        }
+        Ok(())
+    }
+
+    /// Whether to read now: a feed has asked for it, or the last reading grows old while the
+    /// monitor reads ahead.
+    fn refresh_due(&self, now: Instant) -> Result<bool> {
+        if self.refreshing.load(Ordering::Acquire) {
+            return Ok(true);
+        }
+        let last = *self.verified.lock().map_err(|_| unavailable())?;
+        Ok(self.ahead.load(Ordering::Acquire)
+            && last.is_some_and(|at| now.saturating_duration_since(at) >= REFRESH_AFTER))
+    }
+
     fn serve(
         &self,
         requests: Receiver<Reply>,
@@ -156,7 +177,8 @@ impl Pump {
         self.drain()?;
         ready.send(Ok(())).map_err(|_| unavailable())?;
         loop {
-            self.wait()?;
+            let ahead = self.ahead.load(Ordering::Acquire);
+            self.wait(if ahead { REFRESH_AFTER } else { HEARTBEAT })?;
             self.drain()?;
             match requests.try_recv() {
                 Ok(reply) => {
@@ -167,7 +189,7 @@ impl Pump {
                 Err(TryRecvError::Disconnected) => return Ok(()),
                 Err(TryRecvError::Empty) => (),
             }
-            if self.refreshing.load(Ordering::Acquire) {
+            if self.refresh_due(Instant::now())? {
                 super::stable_snapshot(events, 0, || {
                     let result = read();
                     self.drain()?;
@@ -277,6 +299,14 @@ impl SettingsMonitor {
         self.pump.mark_verified(started)
     }
 
+    /// Reads on by itself, about every 50 ms, so that whoever asks finds a reading that still
+    /// counts. Begun only when asked, one often isn't ready for the next question: it takes a
+    /// picture's time or more, and a background game's pictures waited for it. One reading costs
+    /// about 6 ms of processor time (24 December 2026), so only a game's stream switches this on.
+    pub(super) fn read_ahead(&self, on: bool) -> Result<()> {
+        self.pump.read_ahead(on)
+    }
+
     pub(super) fn recent(&self) -> Result<bool> {
         self.pump.recent(Instant::now())
     }
@@ -372,6 +402,64 @@ mod tests {
         assert_eq!(reads, 2);
         assert!(!pump.healthy());
         assert_eq!(*pump.verified.lock().unwrap(), Some(at));
+    }
+
+    /// The monitor's own thread with a reading that costs nothing. Counts the readings.
+    fn serving() -> (
+        Arc<Pump>,
+        SyncSender<Reply>,
+        Arc<AtomicU64>,
+        JoinHandle<Result<()>>,
+    ) {
+        let pump = Arc::new(Pump::new().unwrap());
+        let (peer, reads) = (Arc::clone(&pump), Arc::new(AtomicU64::new(0)));
+        let count = Arc::clone(&reads);
+        let (ready, startup) = mpsc::sync_channel(1);
+        let (send, requests) = mpsc::sync_channel(1);
+        let task = thread::spawn(move || {
+            peer.serve(requests, ready, &AtomicU64::new(0), || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(disabled())
+            })
+        });
+        startup.recv_timeout(TIMEOUT).unwrap().unwrap();
+        (pump, send, reads, task)
+    }
+
+    #[test]
+    fn a_monitor_that_reads_ahead_always_has_an_answer_that_counts() {
+        let (pump, send, _, task) = serving();
+        pump.mark_verified(Instant::now()).unwrap();
+        pump.read_ahead(true).unwrap();
+        // Asked more seldom than a reading counts: only one that reads by itself can answer.
+        let answered = (0..8).filter(|_| {
+            thread::sleep(Duration::from_millis(120));
+            pump.recent(Instant::now()).unwrap()
+        });
+        // A busy PC may hold the thread up once.
+        assert!(answered.count() >= 7);
+        drop(send);
+        pump.signal().unwrap();
+        task.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_monitor_reads_ahead_only_while_it_is_told_to() {
+        let (pump, send, reads, task) = serving();
+        pump.mark_verified(Instant::now()).unwrap();
+        thread::sleep(HEARTBEAT * 2);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+        pump.read_ahead(true).unwrap();
+        thread::sleep(HEARTBEAT);
+        assert!(reads.load(Ordering::SeqCst) > 2);
+        pump.read_ahead(false).unwrap();
+        thread::sleep(HEARTBEAT);
+        let last = reads.load(Ordering::SeqCst);
+        thread::sleep(HEARTBEAT * 2);
+        assert_eq!(reads.load(Ordering::SeqCst), last);
+        drop(send);
+        pump.signal().unwrap();
+        task.join().unwrap().unwrap();
     }
 
     #[test]

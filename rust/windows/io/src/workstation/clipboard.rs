@@ -238,6 +238,12 @@ impl ClipboardPrivacyWatch {
         self.monitor.verified(std::time::Instant::now())
     }
 
+    /// Whether the settings are read on by themselves, for a feed that must not wait for them.
+    /// The limit on how old a reading may be stays the same.
+    pub(in crate::workstation) fn read_ahead(&self, on: bool) -> Result<()> {
+        self.monitor.read_ahead(on)
+    }
+
     /// Only for non-content feed operations bracketed by live worker checks.
     /// A slow or idle monitor must complete fresh reads synchronously.
     /// Clipboard content operations always use `recheck` under their lock.

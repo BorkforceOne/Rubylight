@@ -346,6 +346,7 @@ impl Server {
             // published, the way stays shut, and only the look at the worker itself is left.
             self.playback.start(generation)?;
             let streams = !video.feeds.is_empty();
+            worker.clipboard.read_ahead(streams)?;
             if self.routes.is_some() && own_look_due(worker.live.get(), streams, Instant::now()) {
                 worker.check_live()?;
             }
