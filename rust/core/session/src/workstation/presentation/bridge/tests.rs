@@ -1024,6 +1024,8 @@ fn a_worker_that_says_more_than_it_may_loses_its_window() {
             say(1, Reply::Arrived {});
             assert_eq!(remote.arrived().unwrap(), Some(true));
             say(sequence, reply);
+            // The answer lies behind it, so only the word too many can be what fails.
+            say(2, Reply::Checked {});
             assert!(remote.recheck().is_err());
         } else {
             say(sequence, reply);
@@ -1034,6 +1036,7 @@ fn a_worker_that_says_more_than_it_may_loses_its_window() {
     // One that can't tell is never listened to between two requests.
     let (mut remote, say) = host_end(NextPicture::None);
     say(0, Reply::Arrived {});
+    say(1, Reply::Checked {});
     assert_eq!(remote.arrived().unwrap(), None);
     assert!(remote.recheck().is_err());
 }
