@@ -97,7 +97,11 @@ fn reference(
         (cw, ch) = (tw as f64, th as f64);
     }
     let (scale_x, scale_y) = (cw / sw as f64, ch / sh as f64);
-    let (ox, oy) = ((tw as f64 - cw) / 2., (th as f64 - ch) / 2.);
+    let (mut ox, mut oy) = ((tw as f64 - cw) / 2., (th as f64 - ch) / 2.);
+    // Pixel for pixel, the bars are whole pixels.
+    if scale == 1. {
+        (ox, oy) = (ox.floor(), oy.floor());
+    }
     let mut output = Vec::with_capacity(tw * th * 3 / 2);
     for y in 0..th {
         for x in 0..tw {
@@ -242,6 +246,8 @@ fn gpu_downscale_coverage_matches_independent_reference() -> Result<()> {
             (96, 48, 8, 4),
             (95, 51, 32, 24), // Fractional bars cross an edge pixel's footprint.
             (95, 49, 32, 16), // Subpixel aspect mismatch fills both target axes.
+            (96, 45, 96, 48), // Odd difference, pixel for pixel: whole-pixel bars.
+            (93, 48, 96, 48),
         ] {
             let config = butterpollo_media_policy::rtsp::Negotiated {
                 width,

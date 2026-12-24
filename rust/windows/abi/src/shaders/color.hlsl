@@ -277,7 +277,11 @@ bool content(float2 target, out float2 p, out float2 footprint) {
         footprint = 1 / ratio;
         return true;
     }
-    float2 at = target + 0.5 - (float2(targetSize) - size) * 0.5;
+    float2 corner = (float2(targetSize) - size) * 0.5;
+    // Pixel for pixel the bars are whole pixels: half a one would mix every row
+    // or column with its neighbour, and lines one pixel wide would be lost.
+    if (scale == 1) corner = floor(corner);
+    float2 at = target + 0.5 - corner;
     p = at / scale - 0.5;
     footprint = 1 / scale;
     return all(at >= 0) && all(at < size);
