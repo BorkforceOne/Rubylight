@@ -13,6 +13,7 @@ use std::{
 
 mod follow;
 pub mod hooks;
+pub(crate) mod rtss_processes;
 mod sign_in;
 
 use follow::{
@@ -365,6 +366,7 @@ fn restore_with(
                 || restore_live_rtss(&change.root, change.disabled, &restore),
                 || {
                     if let Some((_, process)) = owned.take() {
+                        rtss_processes::host_closes(process.pid);
                         process
                             .stop()
                             .context("close the RTSS started for the stream")?;
@@ -378,8 +380,13 @@ fn restore_with(
         } else if !start_closed && !rtss::running(&change.root) {
             tracing::debug!("RTSS was closed; its profile has the user's frame limit back");
         } else if rtss::available(&change.root) {
-            let _process = rtss::start(&change.root)?;
-            restore_live_rtss(&change.root, change.disabled, &restore)?;
+            let process = rtss::start(&change.root)?;
+            let restored = restore_live_rtss(&change.root, change.disabled, &restore);
+            // One started only for this ends with it.
+            if let Some(process) = &process {
+                rtss_processes::host_closes(process.pid);
+            }
+            restored?;
         } else if rtss::running(&change.root) {
             bail!(
                 "RTSS is still running but its hooks are unavailable; retaining exclusive limiter ownership"
@@ -690,7 +697,7 @@ impl Lease {
                 .as_ref()
                 .is_some_and(|(owned_root, _)| owned_root != &root)
         {
-            process.take();
+            close_owned(&mut process);
         }
         let (mut active, mut rate, mut message, mut follow, mut pending_sign_in) =
             (String::from("none"), None, String::new(), None, None);
@@ -763,6 +770,9 @@ impl Lease {
                 tracing::debug!(provider = policy.provider.name(), rtss_root = %root.display(), rtss_available = rtss::available(&root), "frame limiter stays off: no provider was asked for or is available");
             }
         }
+        if use_rtss {
+            rtss_processes::stream_started();
+        }
         let mut guard = state().lock().unwrap();
         guard.active = active;
         guard.rate = rate;
@@ -795,6 +805,7 @@ impl Drop for Lease {
             sync_flags(state);
             (state.directory.clone(), state.process.take())
         };
+        rtss_processes::stream_ended();
         let restored = restore(&directory, &mut process, false);
         let mut guard = state().lock().unwrap();
         if !restore_ended(&mut guard, process, restored) {
@@ -1285,6 +1296,14 @@ fn stand_down_for_retarget(directory: &Path, root: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Ends the RTSS this host started, if it still runs.
+fn close_owned(owned: &mut ManagedProcess) {
+    if let Some((_, process)) = owned.take()
+        && process.exit_code().ok().flatten().is_none()
+    {
+        rtss_processes::host_closes(process.pid);
+    }
+}
 /// Journal RTSS's values as they are and give it a stream's cap. `process`: the RTSS this
 /// host started, if it had to.
 fn apply_cap(
@@ -1313,7 +1332,7 @@ fn apply_cap(
         Ok(reply) => reply,
         Err(error) => {
             if started_now {
-                *process = None;
+                close_owned(process);
             }
             return Err(error);
         }

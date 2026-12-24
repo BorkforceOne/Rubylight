@@ -163,6 +163,7 @@ pub fn start(root: &Path) -> Result<Option<Process>> {
     })
     .with_context(|| format!("start RTSS at {}", executable.display()))?;
     drop(pinned);
+    crate::limiter::rtss_processes::host_started(process.pid);
     // RTSSHooks hands profile calls to RTSS's message loop. Until that loop
     // runs they block, as Vibepollo found: a host check's restore to an RTSS
     // started a moment earlier timed out in the helper.
