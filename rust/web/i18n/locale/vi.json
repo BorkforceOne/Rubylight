@@ -733,6 +733,7 @@
 "Can play games, share the clipboard and run PC commands.": "Chơi được trò chơi, dùng chung bảng nhớ tạm và chạy lệnh PC.",
 "Caps game frame rates during streams through RTSS. Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit.": "Giới hạn tốc độ khung hình của trò chơi khi phát bằng RTSS. Nếu không có RTSS, Rubylight đặt giới hạn khung hình của trình điều khiển NVIDIA.",
 "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only.": "Giới hạn trò chơi theo tốc độ khung hình của luồng phát bằng RivaTuner Statistics Server (RTSS). Tự động chỉ làm vậy trên màn hình ảo.",
+"Game Mode has none. Streams show the PC’s own screen, as people at the PC see it. The setting counts in Desktop Mode.": "Chế độ chơi game không có. Stream hiển thị màn hình của chính PC, đúng như những người ngồi trước PC nhìn thấy. Cài đặt này áp dụng trong Chế độ máy tính.",
 "If 4K HDR feels slower, try Off.": "Nếu 4K HDR có vẻ chậm hơn, hãy thử “Tắt”.",
 "Can slow 4K HDR encoding or cause driver timeouts on some AMD GPUs (for example RX 9070 XT).": "Có thể làm chậm mã hóa 4K HDR hoặc khiến trình điều khiển quá thời gian chờ trên một số GPU AMD (ví dụ RX 9070 XT).",
 "Can start games and use the controls.": "Bắt đầu được trò chơi và điều khiển được.",

@@ -67,6 +67,8 @@ On SteamOS, **Desktop** streams Game Mode's screen: Steam's interface, the game 
 menu, with sound, controllers, keyboard and mouse. The picture has the display's own resolution and
 refresh rate, and Rubylight scales it for your device.
 
+- It is the PC's own screen, which people at the PC see too. Virtual displays, scaling and rotation are
+  for Desktop Mode.
 - HDR games stream in SDR, and the stream has no mouse pointer.
 - Game Mode only brings what Steam starts to the front. Add another program to Steam first, or
   stream it from Desktop Mode.

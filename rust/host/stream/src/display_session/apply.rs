@@ -2,7 +2,7 @@
 use super::lifecycle::{Ready, StreamPreparation};
 use super::mode_report::ModeReport;
 use super::policy::{
-    client_display, display_ask, display_changes, frame_policy, inherited_layout,
+    client_display, display_ask, display_changes, display_is_fixed, frame_policy, inherited_layout,
     joined_hdr_mismatch, joined_report, joining_physical_game, layout_owner, layout_reason,
     profile_choice, stream_mode,
 };
@@ -238,7 +238,7 @@ impl Prepared {
             output_override,
             output,
             physical_only,
-            joining_physical,
+            joining_physical || display_is_fixed(background),
         )?;
         let virtual_mode = selection.virtual_mode;
         if virtual_mode {
@@ -327,6 +327,7 @@ impl Prepared {
                 app_scale,
             );
         let joined_any = joined_mode.is_some() || joining_physical;
+        let keeps_physical = joining_physical || display_is_fixed(background);
         let mut request = butterpollo_media_policy::display_policy::display_request_rate(
             config,
             render_width,
@@ -335,7 +336,7 @@ impl Prepared {
             stream.hdr,
             virtual_mode,
         )?;
-        if joining_physical {
+        if keeps_physical {
             request.resolution = None;
             request.refresh = None;
             request.hdr = None;
@@ -369,7 +370,7 @@ impl Prepared {
         let ((width, height), rate, display_hdr) =
             display_ask(joined_mode, (width, height), own_rate, request.hdr);
         let activates = !virtual_mode
-            && !joining_physical
+            && !keeps_physical
             && launch.role != Role::RemoteMonitor
             && matches!(
                 config.get("dd_configuration_option", "verify_only"),
@@ -425,13 +426,14 @@ impl Prepared {
         let follow = (config.dd_rotation_option()
             == butterpollo_config::config::DisplayAdjust::Auto
             && retained.is_none()
-            && !joined_any)
+            && !joined_any
+            && !keeps_physical)
             .then_some(if virtual_mode {
                 Follow::Virtual
             } else {
                 Follow::Physical
             });
-        let turn = if physical && !joining_physical {
+        let turn = if physical && !keeps_physical {
             plan_physical_turn(
                 config,
                 (display_width, display_height),
@@ -445,7 +447,7 @@ impl Prepared {
                 ..Default::default()
             }
         };
-        if request.prefer_highest && physical && !joining_physical {
+        if request.prefer_highest && physical && !keeps_physical {
             request.refresh = Some(display::highest_refresh(output, turn.before)?.0);
         }
         let hdr_volume = crate::stream::effective_hdr_calibration(launch, config);
@@ -534,7 +536,7 @@ impl Prepared {
             )
         };
         if physical
-            && !joining_physical
+            && !keeps_physical
             && let Some(guard) = display.as_mut()
         {
             adjust_physical(guard, turn.degrees, physical_scale(&launch.client))?;

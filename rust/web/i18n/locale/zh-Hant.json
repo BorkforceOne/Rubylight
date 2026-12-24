@@ -733,6 +733,7 @@
 "Can play games, share the clipboard and run PC commands.": "可以玩遊戲、共用剪貼簿並執行電腦指令。",
 "Caps game frame rates during streams through RTSS. Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit.": "串流期間透過 RTSS 限制遊戲影格率。沒有 RTSS 時，Rubylight 會設定 NVIDIA 驅動程式的影格率限制。",
 "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only.": "使用 RivaTuner Statistics Server (RTSS) 將遊戲限制為串流的影格率。「自動」僅在虛擬顯示器上這樣做。",
+"Game Mode has none. Streams show the PC’s own screen, as people at the PC see it. The setting counts in Desktop Mode.": "遊戲模式沒有虛擬顯示器。串流會顯示電腦本身的螢幕，與電腦前的人看到的一致。此設定在桌面模式下生效。",
 "If 4K HDR feels slower, try Off.": "如果感覺 4K HDR 變慢，請試試「關閉」。",
 "Can slow 4K HDR encoding or cause driver timeouts on some AMD GPUs (for example RX 9070 XT).": "在部分 AMD GPU（例如 RX 9070 XT）上可能讓 4K HDR 編碼變慢，或造成驅動程式逾時。",
 "Can start games and use the controls.": "可以啟動遊戲並使用控制方式。",

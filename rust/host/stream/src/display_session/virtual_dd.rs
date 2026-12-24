@@ -1,8 +1,9 @@
 //! Virtual display resolution, shared/joined identity selection, and display
 //! arrangement acquisition and verification during stream preparation.
 use super::policy::{
-    REMEMBERED_RESOLUTION, asked_game_display, browser_keeps_monitors, is_second_screen,
-    second_monitor, virtual_display_identity, virtual_display_layout, virtual_display_mode,
+    REMEMBERED_RESOLUTION, asked_game_display, browser_keeps_monitors, display_is_fixed,
+    is_second_screen, second_monitor, virtual_display_identity, virtual_display_layout,
+    virtual_display_mode,
 };
 use crate::state::{Launch, Shared};
 use anyhow::Result;
@@ -92,21 +93,21 @@ pub(super) fn select_virtual_mode<'a>(
     output_override: Option<&'a str>,
     output: &str,
     physical_only: bool,
-    joining_physical_game: bool,
+    keeps_physical: bool,
 ) -> Result<VirtualSelection<'a>> {
     let mode = virtual_display_mode(config, &launch.client, app, display::virtual_display_os());
     let client_virtual = launch
         .options
         .get("virtualDisplay")
         .map(|value| value != "0");
-    if joining_physical_game {
+    if keeps_physical {
         if launch.is_guest_room() {
             tracing::info!(
                 client = %launch.client.name,
                 output = %output,
                 "opening this PC to browser guests; streaming the physical display without changing its mode or creating a virtual display"
             );
-        } else {
+        } else if launch.guest().is_some() {
             tracing::info!(
                 client = %launch.client.name,
                 "guest is joining a game running on the physical display; streaming the physical display without creating a virtual display"
@@ -424,6 +425,7 @@ pub(super) fn acquire_and_verify_layout<'a>(
     // from it; the remote monitor layout places it.
     let parsed = if !matches!(launch.role, Role::Stream | Role::RemoteMonitor)
         || matches!(selection, "disabled" | "verify_only")
+        || display_is_fixed(butterpollo_session::background::enabled(config))
     {
         None
     } else {

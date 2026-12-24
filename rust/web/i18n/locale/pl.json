@@ -732,6 +732,7 @@
 "Can play games, share the clipboard and run PC commands.": "Może grać, współdzielić schowek i uruchamiać polecenia PC.",
 "Caps game frame rates during streams through RTSS. Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit.": "Ogranicza liczbę klatek w grach podczas strumieni przez RTSS. Gdy brakuje RTSS, Rubylight ustawia limit klatek sterownika NVIDIA.",
 "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only.": "Ogranicza gry do liczby klatek strumienia przez RivaTuner Statistics Server (RTSS). „Automatycznie” robi to tylko na wirtualnych ekranach.",
+"Game Mode has none. Streams show the PC’s own screen, as people at the PC see it. The setting counts in Desktop Mode.": "Tryb gry go nie ma. Strumienie pokazują własny ekran komputera, tak jak widzą go osoby przy komputerze. Ustawienie działa w trybie pulpitu.",
 "If 4K HDR feels slower, try Off.": "Jeśli 4K HDR działa wolniej, wypróbuj „Wył.”.",
 "Can slow 4K HDR encoding or cause driver timeouts on some AMD GPUs (for example RX 9070 XT).": "Może spowolnić kodowanie 4K HDR lub powodować przekroczenia czasu sterownika na niektórych GPU AMD (na przykład RX 9070 XT).",
 "Can start games and use the controls.": "Może uruchamiać gry i sterować.",
