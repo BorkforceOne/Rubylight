@@ -1152,7 +1152,7 @@ fn wait_for_capture_or_recovery<T, E: EncoderOutput>(
                 if recovery_or_menu_pending(s, menu, target) {
                     break Ok(Some(current));
                 }
-                latest.wait_if_current_or(
+                let output_woke = latest.wait_if_current_or(
                     timer,
                     capture_wake,
                     &current,
@@ -1181,7 +1181,10 @@ fn wait_for_capture_or_recovery<T, E: EncoderOutput>(
                         // NVENC lock can consume a wake without yielding bytes.
                         // Resume the encoder's event or timed poll even when
                         // the desktop stays still for the rest of this period.
-                        let idle = output.is_empty()
+                        // A served recovery request can still bypass the wait. Suppress
+                        // only an encoder event that actually woke us without progress.
+                        let idle = output_woke
+                            && output.is_empty()
                             && !encoder.as_ref().is_some_and(EncoderOutput::output_held);
                         send_output(output, poll_tick)?;
                         if recovery_or_menu_pending(s, menu, target) {
@@ -1249,6 +1252,7 @@ mod tests {
     struct FakePendingEncoder {
         outputs: std::collections::VecDeque<Vec<butterpollo_win_graphics::encoder::Encoded>>,
         pending_count: usize,
+        joined: bool,
         event: Option<Arc<butterpollo_win_graphics::timing::Signal>>,
     }
 
@@ -1273,7 +1277,7 @@ mod tests {
         }
         fn output_held(&self) -> bool {
             // An empty batch before another scripted batch models a held slice.
-            !self.outputs.is_empty()
+            self.joined && !self.outputs.is_empty()
         }
     }
 
@@ -1296,6 +1300,7 @@ mod tests {
                 vec![],
                 vec![crate::stream::encoder_tests::frame(true)],
             ]),
+            joined: true,
             pending_count: 1,
             event: Some(signal),
         });
@@ -1318,6 +1323,53 @@ mod tests {
         )?;
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
         assert_eq!(sent, 1, "the encoder completed before the next capture");
+        Ok(())
+    }
+
+    #[test]
+    fn a_served_idr_does_not_mask_later_encoder_completion() -> Result<()> {
+        let fixture = crate::state::test_support::Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        let latest = capture::Latest::new();
+        let image = Arc::new(7u8);
+        latest.publish_captured(image.clone(), Instant::now())?;
+        let wake = latest.subscribe(std::sync::Weak::new())?;
+        wake.wake_on_recovery(&session);
+        session.request_idr();
+        // Encoding served the request before the next capture wait consumed its wake.
+        assert!(session.idr.swap(false, Ordering::AcqRel));
+        let event = Arc::new(butterpollo_win_graphics::timing::Signal::new()?);
+        let mut encoder = Some(FakePendingEncoder {
+            outputs: std::collections::VecDeque::from([
+                vec![],
+                vec![crate::stream::encoder_tests::frame(true)],
+            ]),
+            joined: false,
+            pending_count: 1,
+            event: Some(event.clone()),
+        });
+        let mut sent = 0;
+        wait_for_capture_or_recovery(
+            &session,
+            &mut crate::couch_menu::VideoOverlay::default(),
+            [1920, 1080],
+            &mut encoder,
+            &mut EncoderRecovery::default(),
+            &latest,
+            &butterpollo_win_graphics::timing::Timer::new()?,
+            &wake,
+            &Some(Arc::downgrade(&image)),
+            Instant::now() + Duration::from_secs(1),
+            |batch, _| {
+                // Complete just after the empty poll. No new capture will wake the wait.
+                if batch.is_empty() {
+                    event.set()?;
+                }
+                sent += batch.len();
+                Ok(())
+            },
+        )?;
+        assert_eq!(sent, 1);
         Ok(())
     }
 
@@ -1364,6 +1416,7 @@ mod tests {
                     presentation: Some(t2),
                 }],
             ]),
+            joined: false,
             pending_count: 2,
             event: None,
         });
@@ -1413,8 +1466,10 @@ mod tests {
         // must keep waiting until `capture_deadline` rather than bouncing immediately.
         let signal = Arc::new(butterpollo_win_graphics::timing::Signal::new()?);
         signal.set()?;
+        let mut empty_polls = 0;
         let mut idle_encoder = Some(FakePendingEncoder {
             outputs: std::collections::VecDeque::new(),
+            joined: false,
             pending_count: 1,
             event: Some(signal),
         });
@@ -1431,8 +1486,12 @@ mod tests {
             &wake,
             &last_image,
             deadline,
-            |_, _| Ok(()),
+            |_, _| {
+                empty_polls += 1;
+                Ok(())
+            },
         )?;
+        assert_eq!(empty_polls, 1);
         assert!(Arc::ptr_eq(&got.unwrap(), &image));
         assert!(
             started.elapsed() >= Duration::from_millis(12),
@@ -1462,6 +1521,7 @@ mod tests {
                     presentation: None,
                 },
             ]]),
+            joined: false,
             pending_count: 2,
             event: Some(out_signal),
         });

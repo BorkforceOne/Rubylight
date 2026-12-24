@@ -1,7 +1,7 @@
 //! Latest-frame ownership and notifications shared by capture consumers.
 use anyhow::{Result, bail};
 use butterpollo_win_graphics::device_loss::DeviceLost;
-use butterpollo_win_graphics::timing::{Signal, Timer};
+use butterpollo_win_graphics::timing::{Signal, Timer, WaitEnd};
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -577,7 +577,7 @@ impl<T> Latest<T> {
         precise: bool,
         extra: Option<&Signal>,
         predicate: impl FnOnce(&State<T>) -> bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let state = self.state.lock().unwrap();
         state.check()?;
         if predicate(&state) && wake.prepare_wait()? {
@@ -585,10 +585,10 @@ impl<T> Latest<T> {
             if precise {
                 timer.until_or_signal_precise(deadline, wake)?;
             } else {
-                timer.until_or_signals(deadline, wake, extra)?;
+                return Ok(timer.until_or_signals(deadline, wake, extra)? == WaitEnd::Extra);
             }
         }
-        Ok(())
+        Ok(false)
     }
     pub(super) fn wait_for_frame(
         &self,
@@ -616,7 +616,7 @@ impl<T> Latest<T> {
         self.current()
     }
     /// Wait while `image` is still the newest picture; `extra`, such as the
-    /// encoder's output event, also ends the wait.
+    /// encoder's output event, also ends the wait. True only when `extra` woke us.
     pub(super) fn wait_if_current_or(
         &self,
         timer: &Timer,
@@ -624,7 +624,7 @@ impl<T> Latest<T> {
         image: &Arc<T>,
         deadline: Instant,
         extra: Option<&Signal>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.wait_if(timer, wake, deadline, false, extra, |state| {
             state
                 .image
@@ -646,7 +646,8 @@ impl<T> Latest<T> {
                 .image
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, image))
-        })
+        })?;
+        Ok(())
     }
 }
 

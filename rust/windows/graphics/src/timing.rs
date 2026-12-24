@@ -23,6 +23,13 @@ const PACED_LEAD_MAX_US: u32 = 1000;
 /// pay the coarse scheduler tick for every UDP datagram. The second field is
 /// the measured wake lateness of paced waits, in microseconds.
 pub struct Timer(HANDLE, AtomicU32);
+/// Which handle ended a two-signal wait. A simultaneous wake favors the first signal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WaitEnd {
+    Deadline,
+    Signal,
+    Extra,
+}
 /// Each capture consumer owns a separate unnamed event. Resetting it cannot
 /// consume another client's notification, and publishing before a wait is safe.
 pub struct Signal {
@@ -262,16 +269,16 @@ impl Timer {
     /// Wait for capture or the precise encoder/static-frame deadline, without
     /// a coarse condition-variable timeout or a polling/spinning thread.
     pub fn until_or_signal(&self, deadline: Instant, signal: &Signal) -> Result<bool> {
-        self.wait_until(deadline, &[signal], arm_timer)
+        Ok(self.wait_until(deadline, &[signal], arm_timer)? != WaitEnd::Deadline)
     }
     /// Wait for `signal`, `extra` (such as an encoder's output event) or the
-    /// deadline; true when either event ended the wait.
+    /// deadline. Preserve the wake source without querying either handle again.
     pub fn until_or_signals(
         &self,
         deadline: Instant,
         signal: &Signal,
         extra: Option<&Signal>,
-    ) -> Result<bool> {
+    ) -> Result<WaitEnd> {
         match extra {
             Some(extra) => self.wait_until(deadline, &[signal, extra], arm_timer),
             None => self.wait_until(deadline, &[signal], arm_timer),
@@ -280,7 +287,7 @@ impl Timer {
     /// A deadline wait that `event`, when there is one, ends early.
     pub fn until_or_event(&self, deadline: Instant, event: Option<&Signal>) -> Result<bool> {
         match event {
-            Some(event) => self.wait_until(deadline, &[event], arm_timer),
+            Some(event) => self.until_or_signal(deadline, event),
             None => {
                 self.until(deadline);
                 Ok(false)
@@ -288,13 +295,13 @@ impl Timer {
         }
     }
     /// Waits for the first of `signals` (lower indices win a tie) or the
-    /// deadline; true when a signal ended the wait.
+    /// deadline.
     fn wait_until(
         &self,
         deadline: Instant,
         signals: &[&Signal],
         arm: impl Fn(HANDLE, &i64) -> windows::core::Result<()>,
-    ) -> Result<bool> {
+    ) -> Result<WaitEnd> {
         let mut handles = [HANDLE::default(); 3];
         for (handle, signal) in handles.iter_mut().zip(signals) {
             *handle = signal.handle;
@@ -304,7 +311,7 @@ impl Timer {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Ok(false);
+                return Ok(WaitEnd::Deadline);
             }
             // Round up so converting to Windows' 100 ns units never expires early.
             let ticks = -(remaining.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64);
@@ -338,7 +345,11 @@ impl Timer {
             };
             // WAIT_OBJECT_0 is 0: the first `count` results are the signals.
             if result.0 < WAIT_OBJECT_0.0 + count as u32 {
-                return Ok(true);
+                return Ok(if result == WAIT_OBJECT_0 {
+                    WaitEnd::Signal
+                } else {
+                    WaitEnd::Extra
+                });
             }
             if result != WAIT_TIMEOUT && !(armed && result.0 == WAIT_OBJECT_0.0 + count as u32) {
                 return Err(windows::core::Error::from_thread().into());
