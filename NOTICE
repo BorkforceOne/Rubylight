@@ -87,7 +87,9 @@ https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz.
 
 The Linux packages contain FFmpeg 9.1 (LGPL-2.1-or-later) and x264 (GPL-2.0-or-later,
 https://code.videolan.org/videolan/x264), built by rust/tools/build_codecs_linux.sh and
-linked into the host. Their license texts and build-info.txt are installed under
+linked into the host. On 2026-12-24 Rubylight changed FFmpeg's
+libavcodec/vaapi_encode_h265.c to align HEVC pictures to AMD's blocks; the script holds
+the change. Their license texts and build-info.txt are installed under
 /usr/share/licenses/rubylight/codecs. Source:
 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.
 
