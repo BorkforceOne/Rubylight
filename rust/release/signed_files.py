@@ -28,8 +28,9 @@ from driver_update import PARTS, api, sha256
 KEPT = 'signed-files-before-release-'  # and the number of the build's run; signing-check.yml
 TESTED = 'tested-signed-files-'  # and the SHA-256 of SHA256SUMS; driver-update.yml
 PACKAGE = 'butterpollo-rust-windows-x64'
-# A green run may have skipped a job: these say that the tests passed and the package was made and installed.
-BUILT = {'checks', 'windows', 'installed'}
+# A green run may have skipped a job: these say that the tests passed and the packages were made and installed.
+# The release takes the unsigned Linux packages from the same run.
+BUILT = {'checks', 'windows', 'installed', 'linux-package'}
 RED = {'failure', 'timed_out', 'startup_failure', 'action_required'}
 # Nightjar's release run signs with the same account. The other two lead to one.
 LOGINS = (('RamazanKara/nightjar', 'release.yml'), ('RamazanKara/nightjar', 'rc.yml'), (None, 'nightjar-mirror.yml'))

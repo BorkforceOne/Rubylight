@@ -1,8 +1,7 @@
 post_install() {
 	cat <<-'MSG'
 	  Open Rubylight from the applications menu to start the host and pair a device.
-	  For automatic startup, run systemctl --user enable --now rubylight.service
-	  from your graphical session. See /usr/share/doc/rubylight/linux-install.md.
+	  It then starts with your desktop. See /usr/share/doc/rubylight/linux-install.md.
 	MSG
 }
 

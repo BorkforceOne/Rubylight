@@ -801,7 +801,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, checks, windows, installed, certum]\n', publish)
+        self.assertIn('    needs: [tag, checks, windows, linux-package, installed, certum]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -865,7 +865,7 @@ class Signing(unittest.TestCase):
         phase = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8').split("($Phase -eq 'CheckSigned') {")[1].split('} elseif')[0]
         self.assertEqual((phase.count('Assert-Publisher '), phase.count('Assert-Covered ')), (3, 1))
         publish = job('publish')
-        self.assertIn('needs: [tag, checks, windows, installed, certum]', publish)
+        self.assertIn('needs: [tag, checks, windows, linux-package, installed, certum]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
@@ -1033,8 +1033,8 @@ class Signing(unittest.TestCase):
         self.assertIn('contents: read\n', jobs['installed'])
         self.assertIn('gh release download v8.0.1 ', jobs['installed'])
         # A release waits for it, in its own run or in the main run whose build it takes.
-        self.assertIn("needs.windows.result == 'success' && needs.installed.result == 'success'))", jobs['publish'])
-        self.assertEqual(signed_files.BUILT, {'checks', 'windows', 'installed'})
+        self.assertIn("needs.windows.result == 'success' && needs.linux-package.result == 'success' && needs.installed.result == 'success'))", jobs['publish'])
+        self.assertEqual(signed_files.BUILT, {'checks', 'windows', 'installed', 'linux-package'})
         script = (ROOT / 'rust/release/check-installed.ps1').read_text(encoding='utf-8')
         guard = script.index("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'")
         self.assertIn("$env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT", script)

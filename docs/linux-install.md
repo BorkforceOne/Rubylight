@@ -1,84 +1,49 @@
 # Install Rubylight on Linux
 
-Build on x86-64 as your desktop user. The host needs PipeWire with a session
-manager such as WirePlumber. Install `pipewire-pulse` for games using PulseAudio
-and your GPU's video driver for hardware encoding.
-
-## Debian 13 and Ubuntu 24.04
-
-Install [rustup](https://rustup.rs/) and [Node.js](https://nodejs.org/en/download)
-with npm. Use Node.js 22.12 or newer for the console. From the
-[Rubylight source tree](https://github.com/RamazanKara/Rubylight), run
+Run this in a terminal, as the user whose desktop you want to stream:
 
 ```sh
-sudo apt update
-sudo apt-get --no-install-recommends build-dep ./packaging
-rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-out=$(mktemp -d)
-packaging/debian/build.sh "$out"
-sudo apt install "$out"/rubylight_*_amd64.deb
-systemctl --user daemon-reload
+curl -fsSL https://rubylight.de/install.sh | sh
 ```
 
-APT reads the build dependencies from `packaging/debian/control`. Build
-on the distribution and release you intend to run. The package derives
-its runtime dependencies from the linked FFmpeg, x264 and PipeWire libraries.
-Omit the last two commands to build without installing. With no output
-directory argument, the package goes to `packaging/debian/work/`.
+It downloads the package for your distribution from the
+[newest release](https://github.com/RamazanKara/Rubylight/releases/latest), checks it, installs it with
+your package manager and opens the console in your browser. Set a password there and pair your
+device. From then on Rubylight starts with your desktop.
 
-## Arch Linux and CachyOS
+The same command updates an installed copy. [Read the script](../packaging/linux/install.sh) first if you
+like: it is short.
 
-From the [Rubylight source tree](https://github.com/RamazanKara/Rubylight), run
+| Distribution | Package |
+| --- | --- |
+| Debian 13, Ubuntu 24.04 or newer, and what builds on them (Linux Mint 22, Pop!_OS 24.04) | `rubylight-<version>-linux-x86_64.deb` |
+| Fedora 40 or newer, Nobara, Bazzite, openSUSE Tumbleweed | `rubylight-<version>-linux-x86_64.rpm` |
+| Arch Linux, CachyOS, EndeavourOS, Manjaro | `rubylight-<version>-linux-x86_64.pkg.tar.zst` |
+
+You need a 64-bit Intel or AMD processor and a desktop with PipeWire, which these distributions
+have. SteamOS keeps its system read-only and can't install the package. On Bazzite, Silverblue and other
+image-based systems the installation takes a restart.
+
+To install by hand, download the package from the release page and run one of these:
 
 ```sh
-sudo pacman -S --needed base-devel git rustup
-rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
-packaging/arch/build.sh --syncdeps --install
+sudo apt install ./rubylight-*-linux-x86_64.deb
+sudo dnf install ./rubylight-*-linux-x86_64.rpm
+sudo pacman -U rubylight-*-linux-x86_64.pkg.tar.zst
 ```
 
-`makepkg` asks for missing dependencies and permission to install the package.
-The build uses the current checkout, Cargo's shared build cache, the Linux web
-console and the pinned PyroWave SDK. To build without installing, omit
-`--install`. Packages are written to `packaging/arch/work/`.
-
-## Other distributions
-
-Build on the target distribution so the FFmpeg and x264 libraries match.
-Use the pinned Rust toolchain above, a C/C++17 toolchain, binutils, Git,
-Python 3, CMake, Ninja, pkg-config, jq, bsdtar, glslangValidator, Node.js
-22.12 or a current LTS release and npm.
-Install Vulkan and SQLite development files and check the other headers with
-
-```sh
-pkg-config --print-errors --exists 'libpipewire-0.3 >= 0.3.65' 'libdrm >= 2.4' \
-  'x264 >= 0.155' 'libavcodec >= 60' 'libavfilter >= 9' 'libavutil >= 58'
-```
-
-Create a native package tree and archive for your distribution's package manager
-without writing to the running system.
-
-```sh
-out=$(mktemp -d)
-mkdir "$out/build" "$out/root"
-packaging/linux/build.sh "$out/build"
-packaging/linux/stage.sh "$out/build" "$out/root"
-tar -C "$out/root" --owner=0 --group=0 -czf "$out/rubylight-linux.tar.gz" usr
-```
-
-The tree includes the user service, udev rules and desktop entries. Account for
-systemd, xdg-utils, Opus, libxkbcommon, GBM, VA-API and the Vulkan loader in
-addition to the linked libraries and your desktop's display server.
+The package brings its own FFmpeg and x264. Hardware encoding uses your graphics driver: Mesa for AMD,
+`intel-media-driver` for Intel, NVIDIA's own driver for NVIDIA. Fedora and openSUSE leave H.264 and
+HEVC out of their Mesa. On Fedora, get it from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia)
+(`mesa-va-drivers-freeworld`).
 
 ## First launch
 
 Choose **Rubylight** in the applications menu or run `rubylight-start`. It
 starts the user service and opens the configured console, normally
-<https://localhost:47990>. Set a password and pair the client. To start
-automatically with a desktop that activates `graphical-session.target`, run
-
-```sh
-systemctl --user enable --now rubylight.service
-```
+<https://localhost:47990>. Set a password and pair the client. The first launch
+also makes Rubylight start with your desktop. To stop that, run
+`systemctl --user disable rubylight.service`; it stays off.
 
 For standalone compositors, see [session startup](linux.md#first-start).
 Run `rubylight` in a terminal for foreground operation after stopping the unit.
@@ -86,7 +51,7 @@ The host runs as the signed-in user. Settings and pairings live under
 `$XDG_CONFIG_HOME/rubylight` (normally `~/.config/rubylight`), data under
 `$XDG_DATA_HOME/rubylight` (normally `~/.local/share/rubylight`).
 
-The package configures `uinput` and `uhid` to load at boot. Its udev rules
+The package loads `uinput` and `uhid`, at boot too. Its udev rules
 grant device access to the active local seat. If input is unavailable after
 installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup errors with
 `journalctl --user -u rubylight.service -b`.
@@ -123,17 +88,49 @@ installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup er
 - [Virtual displays via DKMS](linux-vdisplay-install.md) are optional and
   require headers matching each target kernel.
 
-## Update or remove
+## Update
 
-End active streams first. To update, build and install from the updated checkout
-and run `systemctl --user try-restart rubylight.service`. Before uninstalling,
-run `systemctl --user disable --now rubylight.service`. Then use the package
-manager for your distribution.
+Open **Settings → This PC → Updates** in the console, or press **Update** on the PC in Nightjar.
+**Install when idle** waits until nothing streams, **Install now** doesn't. **Automatic updates** does it
+by itself. Rubylight checks the download against GitHub's checksum, your package manager installs it, and the
+host starts again. The user signed in at the PC needs no password for this: the part that runs as
+root asks GitHub itself which package belongs to a release, and installs nothing else.
+
+Updates in the console need a release package and the user service. Otherwise, use the
+command from the top of this page. Image-based systems always do.
+
+## Remove
 
 ```sh
-sudo apt remove rubylight  # Debian or Ubuntu
-sudo pacman -R rubylight   # Arch Linux or CachyOS
+systemctl --user disable --now rubylight.service
+sudo apt remove rubylight  # or: sudo dnf remove rubylight, sudo pacman -R rubylight
 ```
 
-The package manager preserves user profiles. Remove the optional virtual
-display package separately if it is installed.
+Your settings and pairings stay in your profile. Remove the optional virtual display package
+separately if it is installed.
+
+## Build it yourself
+
+On Arch Linux and CachyOS, this builds a package from a checkout of the
+[Rubylight source tree](https://github.com/RamazanKara/Rubylight), against the distribution's own FFmpeg and x264:
+
+```sh
+sudo pacman -S --needed base-devel git rustup
+rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+packaging/arch/build.sh --syncdeps --install
+```
+
+On Debian and Ubuntu, this builds the three release packages. Install
+[rustup](https://rustup.rs/) and [Node.js](https://nodejs.org/en/download) 22.12 or newer first.
+The packages run on your release and newer ones.
+
+```sh
+sudo apt-get --no-install-recommends build-dep ./packaging
+rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+packaging/linux/package.sh "$HOME/rubylight-packages"
+```
+
+Elsewhere, `packaging/linux/build.sh <build folder>` compiles everything and `packaging/linux/stage.sh <build
+folder> <empty folder>` lays out the files for your package manager. `packaging/debian/control`
+lists what the build needs. A copy you built yourself tells you about new versions, but doesn't
+install them.

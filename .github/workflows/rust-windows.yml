@@ -75,6 +75,8 @@ jobs:
               'rust/tests/collect_environment.ps1',
               'rust/windows/abi/include/*.h',
               'rust/codec-patches/**',
+              'packaging/linux/**',
+              'packaging/debian/**',
               'rust/compatibility/**',
               'third-party/**',
               '.cargo/**',
@@ -534,6 +536,67 @@ jobs:
           fi
           echo "::error::test, lint, web-lint, linux: $RESULTS"
           exit 1
+  # The Linux host's packages (packaging/linux/package.sh): built once, then installed, started and
+  # removed on clean systems. Those are the newest images on purpose: people install on them.
+  linux-package:
+    needs: [tag, changes]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && !inputs.notes && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RUBYLIGHT_CARGO_JOBS: 4
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: rust/web/package-lock.json
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get -y --no-install-recommends build-dep ./packaging
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        id: codecs
+        with: &linux-codecs
+          path: ${{ runner.temp }}/package-cache/codecs
+          key: linux-codecs-${{ hashFiles('rust/tools/build_codecs_linux.sh', 'client/protocol/desktop-media/ffmpeg-deps-linux.sh') }}
+      - name: Build the packages
+        env:
+          RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
+          RUBYLIGHT_PACKAGE_CACHE: ${{ runner.temp }}/package-cache
+        run: packaging/linux/package.sh "$PWD/dist"
+      - name: Install, start and remove them on clean systems
+        run: |
+          check() {
+            for _ in 1 2 3; do
+              docker pull -q "$1" && break
+              sleep 20
+            done
+            docker run --rm -v "$PWD:/check:ro" "$1" bash /check/packaging/linux/check-package.sh /check/dist > "$2.log" 2>&1
+          }
+          images=(ubuntu:24.04 debian:13 fedora:latest archlinux:latest)
+          jobs=()
+          for i in "${!images[@]}"; do check "${images[i]}" "$i" & jobs+=($!); done
+          failed=0
+          for i in "${!images[@]}"; do
+            if wait "${jobs[i]}"; then tail -n 1 "$i.log"; else failed=1; echo "::error::${images[i]}"; tail -n 60 "$i.log"; fi
+          done
+          exit $failed
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rubylight-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
+      - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        if: github.ref == 'refs/heads/main' && steps.codecs.outputs.cache-hit != 'true'
+        with: *linux-codecs
   # The release build and package, and a release's signing.
   windows:
     needs: [tag, changes]
@@ -918,7 +981,7 @@ jobs:
             ~/.cargo/git
           key: ${{ steps.nvidia-cache.outputs.cache-primary-key }}
   # Every green main run becomes a release candidate: a prerelease vX.Y.Z-rc.N
-  # with this run's unsigned Windows build and the host commits since the
+  # with this run's unsigned Windows build, its Linux packages and the host commits since the
   # previous release as its text (.github/scripts/rc.mjs). X.Y.Z is Cargo.toml's
   # version, or the patch after it once that is released. The files are named
   # rubylight-rc-*, which in-app updates and rust/release/previous_service.py
@@ -926,8 +989,8 @@ jobs:
   # together only the newest run's RC is published. RCs stay until the next full
   # release, which removes them. Full releases stay manual (tag and publish).
   rc:
-    needs: [checks, windows]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.result == 'success' && needs.windows.result == 'success' }}
+    needs: [checks, windows, linux-package]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.result == 'success' && needs.windows.result == 'success' && needs.linux-package.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -965,7 +1028,7 @@ jobs:
         if: steps.newest.outputs.skip != 'true'
         env:
           TAG: ${{ steps.plan.outputs.tag }}
-          RC_PATHSPEC: rust client/protocol tests Cargo.toml Cargo.lock rust-toolchain.toml .cargo clippy.toml third-party
+          RC_PATHSPEC: rust client/protocol tests packaging Cargo.toml Cargo.lock rust-toolchain.toml .cargo clippy.toml third-party
           RC_INTRO: >-
             Release candidate: a build of main for testing, not a full release. Its Windows
             files are unsigned and report version ${{ steps.plan.outputs.built }}. In-app
@@ -981,6 +1044,8 @@ jobs:
           mkdir out
           mv build/butterpollo-setup-*.exe "out/rubylight-rc-setup-$VERSION.exe"
           mv build/butterpollo-rust-release.zip "out/rubylight-rc-$VERSION-x64.zip"
+          gh run download "$GITHUB_RUN_ID" -n rubylight-linux-x86_64 -D linux
+          for file in linux/*; do mv "$file" "out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"; done
           (cd out && sha256sum * > SHA256SUMS)
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Rubylight $VERSION" --notes-file body.md \
             --prerelease --latest=false out/*
@@ -1028,9 +1093,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
-    needs: [tag, checks, windows, installed, certum]
+    needs: [tag, checks, windows, linux-package, installed, certum]
     # With CERTUM_SIGNING nothing is published but the signed files certum took.
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.linux-package.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1067,6 +1132,11 @@ jobs:
             mv build/butterpollo-rust-release.zip "out/rubylight-$VERSION-windows-x64.zip"
             (cd out && sha256sum * > SHA256SUMS)
           fi
+          # The Linux packages with a list of their own: SHA256SUMS is what the signed Windows files were tested with.
+          gh run download "$BUILD" -n rubylight-linux-x86_64 -D linux
+          for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
+          (cd linux && sha256sum * > SHA256SUMS-linux)
+          mv linux/* out/
           flags=()
           if [[ $LOCAL_SIGNING == true ]]; then
             flags+=(--draft)

@@ -35,7 +35,7 @@
 
 ## Get started in three steps
 
-On Linux, follow the [Linux installation and first stream guide](docs/linux.md). The steps below cover Windows.
+On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` in a terminal: it [installs the package for your distribution](docs/linux-install.md) and opens the console. Then go on with step 2.
 
 1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
 2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Under **Devices**, select **Pair a device**. Scan the QR code with [Nightjar](client/README.md#download), or enter the 4-digit PIN another client shows.
@@ -297,7 +297,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
-| **Linux** | [Build and run the Linux host](docs/linux.md) on a Wayland or X11 desktop with PipeWire. |
+| **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. |
 | **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
 

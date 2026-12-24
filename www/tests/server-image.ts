@@ -232,6 +232,7 @@ test('typed addresses lead where they should, and keep what stands behind the qu
   await leads('/github', 302, 'https://github.com/RamazanKara/Rubylight')
   await leads('/GitHub/', 302, 'https://github.com/RamazanKara/Rubylight')
   for (const path of ['/apk', '/apk/', '/APK']) await leads(path, 302, 'https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar.apk')
+  await leads('/install.sh', 302, 'https://raw.githubusercontent.com/RamazanKara/Rubylight/main/packaging/linux/install.sh')
   assert.equal((await ask('/pc/?a=b')).status, 200)
   const health = await ask('/health')
   assert.equal(health.body.toString(), 'ok\n')

@@ -1,0 +1,94 @@
+#!/bin/sh
+# Installs Rubylight on Linux, or updates it to the newest release:
+#
+#   curl -fsSL https://rubylight.de/install.sh | sh
+#
+# It downloads the package for this distribution from GitHub, checks it and hands it to the
+# package manager, which asks for your password.
+set -eu
+
+repository=https://github.com/RamazanKara/Rubylight
+
+stop() {
+	printf '\n%s\n' "$1" >&2
+	exit 1
+}
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# A function, so that a download that breaks off half-way runs nothing.
+main() {
+	guide="See $repository/blob/main/docs/linux-install.md"
+	[ "$(uname -s) $(uname -m)" = 'Linux x86_64' ] || stop "Rubylight's packages are for Linux on 64-bit Intel and AMD processors. $guide"
+	has curl || stop 'Install curl first, then run this again.'
+	glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed 's/^glibc //')
+	[ "$(printf '%s\n' 2.39 "${glibc:-0}" | sort -V | head -n1)" = 2.39 ] ||
+		stop "This distribution is too old for the package. It needs Ubuntu 24.04, Debian 13, Fedora 40 or newer. $guide"
+
+	if [ "$(. /etc/os-release && echo "${ID:-}")" = steamos ]; then
+		stop "SteamOS keeps its system read-only, so the package can't be installed there."
+	elif [ -e /run/ostree-booted ]; then
+		format=rpm manager=rpm-ostree
+	elif has apt-get; then
+		format=deb manager=apt
+	elif has pacman; then
+		format=pkg.tar.zst manager=pacman
+	elif has dnf; then
+		format=rpm manager=dnf
+	elif has zypper; then
+		format=rpm manager=zypper
+	else
+		stop "There is no package for this distribution. $guide"
+	fi
+
+	latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repository/releases/latest") || stop 'GitHub did not answer. Try again later.'
+	tag=${latest##*/}
+	package=rubylight-${tag#v}-linux-x86_64.$format
+	folder=$(mktemp -d)
+	trap 'rm -rf "$folder"' EXIT
+	# The package manager reads the file as another user.
+	chmod 755 "$folder"
+	cd "$folder"
+	echo "Downloading Rubylight ${tag#v}"
+	curl -fsSL -O "$repository/releases/download/$tag/SHA256SUMS-linux" ||
+		stop "Release ${tag#v} has no Linux packages. $guide"
+	curl -fL --progress-bar -O "$repository/releases/download/$tag/$package" || stop 'The download broke off. Try again.'
+	grep " $package\$" SHA256SUMS-linux | sha256sum -c --quiet - || stop 'The download is damaged. Try again.'
+
+	if [ "$(id -u)" = 0 ]; then
+		root=
+	elif has sudo; then
+		root=sudo
+	else
+		stop "Run this as root, or install sudo: $manager needs it."
+	fi
+	case $manager in
+	apt)
+		$root apt-get update -q || true
+		$root apt-get install -y "$folder/$package"
+		;;
+	pacman) $root pacman -U --noconfirm "$folder/$package" ;;
+	dnf) $root dnf install -y "$folder/$package" ;;
+	zypper) $root zypper --non-interactive install --allow-unsigned-rpm "$folder/$package" ;;
+	rpm-ostree)
+		if rpm -q rubylight >/dev/null 2>&1; then
+			$root rpm-ostree uninstall rubylight --install "$folder/$package"
+		else
+			$root rpm-ostree install "$folder/$package"
+		fi
+		printf '\nRubylight %s is installed. Restart the PC, then open it from the applications menu.\n' "${tag#v}"
+		exit 0
+		;;
+	esac
+
+	if [ "$(id -u)" != 0 ] && systemctl --user is-active --quiet rubylight.service; then
+		systemctl --user daemon-reload
+		systemctl --user restart rubylight.service
+		printf '\nRubylight %s is installed and running.\n' "${tag#v}"
+	elif [ "$(id -u)" != 0 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+		printf '\nRubylight %s is installed. Its console opens in your browser.\n' "${tag#v}"
+		rubylight-start
+	else
+		printf '\nRubylight %s is installed. Open it from the applications menu.\n' "${tag#v}"
+	fi
+}
+main
