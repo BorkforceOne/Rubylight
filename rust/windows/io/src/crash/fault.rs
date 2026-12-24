@@ -113,6 +113,12 @@ pub fn crash_place(path: &Path) -> Option<CrashPlace> {
     crash(&mut File::open(path).ok()?).map(|crash| crash.place())
 }
 
+/// Whether a process the host had started for one task left the dump at `path`, whose place is
+/// `place`: the host itself went on. `None`: nobody can tell.
+pub fn crash_of_helper(path: &Path, place: Option<&CrashPlace>) -> Option<bool> {
+    Dump::of(path.to_owned())?.by_helper(place.and_then(|place| place.rubylight.as_deref()))
+}
+
 /// The dumps in the folder `crashes`, oldest first.
 pub(super) fn dumps(crashes: &Path) -> Vec<Dump> {
     let mut dumps: Vec<_> = std::fs::read_dir(crashes)

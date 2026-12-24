@@ -206,16 +206,18 @@ fn ensure_support_dir(directory: &Path) -> Result<PathBuf> {
 }
 
 /// Where the newest crash of the last week happened, from its dump: when, the exception's code, the
-/// module, both versions and the offset. Null without one.
+/// module, both versions and the offset, and whether it was a helper of the host, which itself
+/// went on (null: not known). Null without one.
 fn last_crash(h: &Shared, redactor: &Redactor) -> Value {
     let Some(dump) = newest_dump(h) else {
         return Value::Null;
     };
     let mut place = butterpollo_win_io::crash::crash_place(&dump.path);
+    let helper = butterpollo_win_io::crash::crash_of_helper(&dump.path, place.as_ref());
     if let Some(module) = place.as_mut().and_then(|place| place.module.as_mut()) {
         *module = redactor.line(module);
     }
-    json!({"at": iso(dump.modified), "place": place})
+    json!({"at": iso(dump.modified), "helper": helper, "place": place})
 }
 
 pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) -> Result<PathBuf> {
@@ -517,7 +519,18 @@ mod tests {
         let named = last();
         assert!(named["at"].is_string(), "{named}");
         assert_eq!(named["place"], Value::Null);
+        // Windows wrote this one, and its name doesn't say.
+        assert_eq!(named["helper"], Value::Null);
         std::fs::remove_file(&dump).unwrap();
+        for (name, helper) in [
+            ("butterpollo.1234.5.dmp", false),
+            ("butterpollo.helper.1234.5.dmp", true),
+        ] {
+            let dump = dump.with_file_name(name);
+            std::fs::write(&dump, "MDMP").unwrap();
+            assert_eq!(last()["helper"], helper);
+            std::fs::remove_file(&dump).unwrap();
+        }
         assert_eq!(last(), Value::Null);
     }
 
