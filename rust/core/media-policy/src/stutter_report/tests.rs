@@ -306,3 +306,18 @@ fn a_report_since_an_earlier_one_names_only_what_came_after() {
     assert_eq!(recent.lost_us(Stage::Encode), 0);
     assert_eq!(totals.report().since(&totals.report()).dominant(), None);
 }
+
+#[test]
+fn median_matches_the_lower_middle_of_sorted_samples() {
+    // Includes empty, singleton, odd, even, repeated and full-window samples.
+    for count in [0, 1, 2, 3, 10, 11, 12, 300, 601, 1800] {
+        let mut values: Vec<u64> = (0..count).map(|i| (i * 43 + 17) % 97).collect();
+        let mut sorted = values.clone();
+        sorted.sort_unstable();
+        let middle = sorted.len().saturating_sub(1) / 2;
+        assert_eq!(
+            median(&mut values),
+            sorted.get(middle).copied().unwrap_or(0)
+        );
+    }
+}

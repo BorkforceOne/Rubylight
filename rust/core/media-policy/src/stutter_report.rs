@@ -355,14 +355,13 @@ impl Totals {
     }
 }
 
-/// The middle value (the lower one of an even count) of `values`, which are
-/// sorted in place. Zero for none.
+/// The lower middle value, partitioning the scratch samples in place. Zero for none.
 fn median(values: &mut [u64]) -> u64 {
     if values.is_empty() {
         return 0;
     }
-    values.sort_unstable();
-    values[(values.len() - 1) / 2]
+    let middle = (values.len() - 1) / 2;
+    *values.select_nth_unstable(middle).1
 }
 
 /// The index of the largest value; the first one on a tie.
