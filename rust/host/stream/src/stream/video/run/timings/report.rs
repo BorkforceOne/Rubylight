@@ -447,6 +447,10 @@ impl Reporter {
                 ms("p99_ms")
             )
         };
+        let encode_without_wait = drawing.map(|all| {
+            let mean = |name: &str| timing["stages"][name]["mean_ms"].as_f64().unwrap_or(0.);
+            all.encoding_ms(["convert", "encode_hw", "collect"].map(mean).iter().sum())
+        });
         // How old the newest capture is when the stream takes it: p50/p95/p99 ms.
         let age = |name: &str| {
             let ms = |key: &str| timing["stages"][name][key].as_f64().unwrap_or(0.);
@@ -498,6 +502,8 @@ impl Reporter {
             drawing_wait_p95_ms = drawing_ms(|all| all.p95_us),
             drawing_wait_max_ms = drawing_ms(|all| all.max_us),
             drawing_wait_pictures = drawing.map(|all| all.pictures),
+            // From the claim to the encoded picture without that wait.
+            encode_without_wait_mean_ms = encode_without_wait,
             detect_mean_ms,
             detect_p95_ms,
             claim_wait_mean_ms,

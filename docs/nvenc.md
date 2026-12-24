@@ -161,7 +161,7 @@ The rows above pass the fake-driver tests. These behaviours follow NVIDIA's head
 
 - Keyframes within the one-frame VBV (which the driver does not guarantee), and `KeyframeCapScale` tightening/relaxing a wider VBV (`vbvBufferSize` / `vbvInitialDelay` >= `two_frames` via in-place `NvEncReconfigureEncoder`) after keyframe overshoots.
 - The display driver's copies at the highest GPU priority, with D3D11 and with the copy queue, and the way back after a reset or an encoder that stopped.
-- The D3D12 copy queue as Automatic's choice, and the way back to D3D11 after a display without a picture, copies that stop, or two resets. A copy queue that is only slow is not noticed by itself: compare the copy times in the log with **D3D12 copy queue for virtual displays** on Off.
+- The D3D12 copy queue as Automatic's choice, and the way back to D3D11 after a display without a picture, copies that stop, or two resets. A copy queue that is only slow is not noticed by itself: compare the copy times and `drawing_wait_*` in the log with **D3D12 copy queue for virtual displays** on Off.
 - Rate control changes with frames in flight, including VBR peak and quality retention, CBR filler data and AV1 padding. The fake driver checks the submitted parameters.
 - Minimum QP by codec, H.264 CAVLC, and HEVC weighted prediction. The fake driver checks that weighted prediction explicitly disables even automatic HEVC splitting on API 12.2 and newer.
 - The stall policy's waits during game loading, including the oldest input fence check before restarting NVENC.
