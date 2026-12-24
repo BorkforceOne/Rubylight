@@ -1,6 +1,9 @@
 use super::*;
 use alloc::vec::Vec;
 
+/// An `ADD_FLAG_*` no version has.
+const UNKNOWN_FLAG: u32 = 1 << 31;
+
 #[test]
 fn ioctl_codes_are_buffered_any_access_and_distinct() {
     assert_eq!(IOCTL_GET_INFO, 0x0022_2C00);
@@ -100,7 +103,13 @@ fn add_request_refuses_bad_sizes_and_fields() {
             },
             "monitor id",
         ),
-        (AddRequest { flags: 4, ..good }, "flags"),
+        (
+            AddRequest {
+                flags: UNKNOWN_FLAG,
+                ..good
+            },
+            "flags",
+        ),
     ] {
         assert_eq!(
             AddRequest::decode(&bad.encode()),
@@ -200,7 +209,13 @@ fn a_pair_request_refuses_what_the_plain_one_does_and_a_bad_other_size() {
     };
     let plain = |add| AddPairRequest { add, ..good };
     let add = good.add;
-    assert_eq!(refused(plain(AddRequest { flags: 4, ..add })), "flags");
+    assert_eq!(
+        refused(plain(AddRequest {
+            flags: UNKNOWN_FLAG,
+            ..add
+        })),
+        "flags"
+    );
     assert_eq!(refused(plain(AddRequest { width: 0, ..add })), "mode");
     for (width, height) in [(0, 1848), (2448, 0), (16_385, 1848), (1972, 1248)] {
         let pair = AddPairRequest {
