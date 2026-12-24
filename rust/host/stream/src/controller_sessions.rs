@@ -46,26 +46,24 @@ pub fn acquire_for(h: &Shared, launch: &Launch, config: &Config) -> Result<Arc<G
     acquire_for_checked(h, launch, config).map(|(pads, _)| pads)
 }
 
-fn acquire_for_checked(
-    h: &Shared,
-    launch: &Launch,
-    config: &Config,
-) -> Result<(Arc<GamepadThread>, bool)> {
-    let steam_app = crate::stream::launched_through_steam(h, launch);
-    let mut kept: BTreeSet<String> = {
-        let sessions = h.sessions.lock().unwrap();
-        let running = sessions.active.values().filter(|s| !s.stopping());
-        sessions
-            .pending
-            .values()
-            .chain(running.map(|s| &s.launch))
-            .map(key)
-            .collect()
-    };
-    // Spare the running game owner's parked stream pad while the owner reconnects, so a guest
-    // connecting meanwhile never evicts player 1 (#164 / H3).
+/// Whose controllers a launch or a stream under way uses, also before it has taken them.
+pub(crate) fn under_way(h: &Shared) -> BTreeSet<String> {
+    let sessions = h.sessions.lock().unwrap();
+    let running = sessions.active.values().filter(|s| !s.stopping());
+    (sessions.pending.values())
+        .chain(running.map(|s| &s.launch))
+        .map(key)
+        .collect()
+}
+
+/// These, and the parked ones of the device whose app still runs, as it may only have lost its
+/// connection: a guest connecting meanwhile never evicts player 1 (#164 / H3). `here`: a device
+/// that starts something else instead of coming back.
+pub(crate) fn expected(h: &Shared, here: Option<&str>) -> BTreeSet<String> {
+    let mut kept = under_way(h);
     if let Some(app) = h.current_app.lock().unwrap().as_ref()
         && !app.owner.is_empty()
+        && here.is_none_or(|here| !crate::nvhttp::same_device(here, &app.owner))
     {
         kept.insert(format!(
             "{}:{:?}",
@@ -73,6 +71,16 @@ fn acquire_for_checked(
             butterpollo_session::session::Role::Stream
         ));
     }
+    kept
+}
+
+fn acquire_for_checked(
+    h: &Shared,
+    launch: &Launch,
+    config: &Config,
+) -> Result<(Arc<GamepadThread>, bool)> {
+    let steam_app = crate::stream::launched_through_steam(h, launch);
+    let kept = expected(h, None);
     let taken = h
         .controller_sessions
         .acquire_keeping_checked(launch, config, steam_app, &kept);
@@ -416,7 +424,7 @@ impl Pool {
             tracing::info!(
                 streams = released,
                 pads = plugged,
-                "parked controllers released for the co-op helper"
+                "parked controllers released"
             );
         }
         Ok(plugged)

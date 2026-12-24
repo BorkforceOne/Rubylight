@@ -607,7 +607,9 @@ fn launch_back_half(
                 size,
                 config: &config,
                 warnings: launch.warnings.clone(),
-                release_parked: &|| release_parked_pads(h),
+                release_parked: &|| {
+                    release_parked_pads(h, &crate::controller_sessions::under_way(h))
+                },
                 instances,
             })?;
             tracing::info!(client = %launch.client.name, session = seat.session, slot = seat.slot, "Co-op seat taken");

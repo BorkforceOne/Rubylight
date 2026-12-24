@@ -33,27 +33,25 @@ const ACL: &str = "Work can't use its settings: there is a link on the way to Ru
 pub const STALE_SETUP: &str = "Work settings changed or are being saved. Refresh Setup and review the current settings before saving again.";
 const CHECKING: &str = "Checking the isolated Windows child and the saved Work settings.";
 const READY: &str = "Work is ready.";
-const NOTHING_OPENS: &str = "Work can't open any approved application. Either the files were moved, Windows does not let Work open them, or they were just being updated. Check the approved applications in Setup.";
+const NOTHING_OPENS: &str = RefusalReason::Application.text();
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
     "End the current workstation after saving your work, then apply these settings again.";
-const MEASURE: &str = "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying.";
-const CLIPBOARD_HISTORY: &str = "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
-const CLIPBOARD_ROAMING: &str = "Windows Clipboard sync across devices is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again.";
-const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again.";
-const OWNER_CONSOLE: &str = "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running.";
-const OWNER_CONTROL: &str = "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC.";
-const OWNER_SIGN_IN: &str = "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password.";
+const MEASURE: &str = RefusalReason::WorkerCheck.text();
+const CLIPBOARD_HISTORY: &str = RefusalReason::ClipboardHistory.text();
+const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
+const CLIPBOARD_PRIVACY: &str = RefusalReason::ClipboardPrivacy.text();
+const OWNER_SIGN_IN: &str = RefusalReason::OwnerSignIn.text();
 const CREDENTIAL_GUARD: &str = "Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.";
-const OWNER_IDENTITY: &str = "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying.";
-const OWNER_REDIRECTION: &str = "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection.";
-const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry.";
-const OWNER_MICROPHONE: &str = "Work could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes.";
-const OWNER_SECURITY_KEY: &str = "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins.";
-const CHILD_AUDIO: &str = "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again.";
-const CHILD_MICROPHONE: &str = "Windows could not verify the microphone inside the child session. Check microphone redirection or turn off isolated microphone in Setup and retry.";
-const CHILD_DESKTOP: &str = "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying.";
+const OWNER_IDENTITY: &str = RefusalReason::OwnerIdentity.text();
+const OWNER_REDIRECTION: &str = RefusalReason::OwnerRedirection.text();
+const OWNER_PLAYBACK: &str = RefusalReason::OwnerPlayback.text();
+const OWNER_MICROPHONE: &str = RefusalReason::OwnerMicrophone.text();
+const OWNER_SECURITY_KEY: &str = RefusalReason::OwnerSecurityKey.text();
+const CHILD_AUDIO: &str = RefusalReason::ChildAudio.text();
+const CHILD_MICROPHONE: &str = RefusalReason::ChildMicrophone.text();
+const CHILD_DESKTOP: &str = RefusalReason::ChildDesktop.text();
 /// The host crashed or was ended while a background game ran.
 const GAME_LEFT: &str = "A background game from before Rubylight restarted is still open on this PC, in a Windows session of its own that shows no window. To close it, save your work, sign out of Windows and sign in again. What the game has not saved is lost.";
 const RECOVER: &str = "Work recovery could not confirm cleanup. Check the existing Windows child session and recovery journal locally.";
@@ -108,22 +106,9 @@ fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
 ) -> &'static str {
     match RefusalReason::from_error(error) {
-        Some(RefusalReason::OwnerConsole) => OWNER_CONSOLE,
-        Some(RefusalReason::OwnerControl) => OWNER_CONTROL,
         Some(RefusalReason::OwnerSignIn) => sign_in_reason(error, credential_guard::running),
-        Some(RefusalReason::OwnerIdentity) => OWNER_IDENTITY,
-        Some(RefusalReason::OwnerRedirection) => OWNER_REDIRECTION,
-        Some(RefusalReason::OwnerPlayback) => OWNER_PLAYBACK,
-        Some(RefusalReason::OwnerMicrophone) => OWNER_MICROPHONE,
-        Some(RefusalReason::OwnerSecurityKey) => OWNER_SECURITY_KEY,
-        Some(RefusalReason::ClipboardHistory) => CLIPBOARD_HISTORY,
-        Some(RefusalReason::ClipboardRoaming) => CLIPBOARD_ROAMING,
-        Some(RefusalReason::ClipboardPrivacy) => CLIPBOARD_PRIVACY,
-        Some(RefusalReason::ChildAudio) => CHILD_AUDIO,
-        Some(RefusalReason::ChildMicrophone) => CHILD_MICROPHONE,
-        Some(RefusalReason::ChildDesktop) => CHILD_DESKTOP,
-        Some(RefusalReason::Application) => NOTHING_OPENS,
-        Some(RefusalReason::WorkerCheck) | None => MEASURE,
+        Some(reason) => reason.text(),
+        None => MEASURE,
     }
 }
 static STATUS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> = LazyLock::new(Default::default);
@@ -1094,17 +1079,18 @@ mod tests {
         use RefusalReason::*;
         use StartupBlocker::*;
         let path = Path::new("workstation-owner-blocker-test");
-        for (reason, message, row) in [
-            (OwnerConsole, OWNER_CONSOLE, Provider),
-            (OwnerControl, OWNER_CONTROL, Provider),
-            (OwnerSignIn, OWNER_SIGN_IN, Provider),
-            (OwnerIdentity, OWNER_IDENTITY, Isolation),
-            (OwnerRedirection, OWNER_REDIRECTION, Isolation),
-            (OwnerPlayback, OWNER_PLAYBACK, Audio),
-            (OwnerMicrophone, OWNER_MICROPHONE, Microphone),
-            (ChildMicrophone, CHILD_MICROPHONE, Microphone),
-            (OwnerSecurityKey, OWNER_SECURITY_KEY, Isolation),
+        for (reason, row) in [
+            (OwnerConsole, Provider),
+            (OwnerControl, Provider),
+            (OwnerSignIn, Provider),
+            (OwnerIdentity, Isolation),
+            (OwnerRedirection, Isolation),
+            (OwnerPlayback, Audio),
+            (OwnerMicrophone, Microphone),
+            (ChildMicrophone, Microphone),
+            (OwnerSecurityKey, Isolation),
         ] {
+            let message = reason.text();
             let proof = Err::<(), _>(reason.into_error());
             assert_eq!(
                 measurement_result(proof.clone(), false, true),

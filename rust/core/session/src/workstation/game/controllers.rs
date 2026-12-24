@@ -3,6 +3,7 @@
 //! In particular, Raw Input can omit devices redirected over RDP.
 
 use super::refusal::Refusal;
+use crate::workstation::supervisor::RefusalReason;
 use serde::Serialize;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -30,6 +31,14 @@ impl Exposure {
             Self::NoneVisible | Self::SessionScoped => None,
             Self::Unrestricted | Self::UnmappedXinput => Some(Refusal::PcController),
             Self::Unknown | Self::Changed | Self::OtherSession => Some(Refusal::Controllers),
+        }
+    }
+
+    /// The same as the game's worker says it to the host.
+    pub fn reason(self) -> RefusalReason {
+        match self.refusal() {
+            Some(Refusal::PcController) => RefusalReason::PcController,
+            _ => RefusalReason::Controllers,
         }
     }
 
@@ -166,6 +175,9 @@ mod tests {
             NoneVisible,
         ] {
             assert_eq!(state.refusal().is_some(), state.blocks_launch());
+            if let Some(refusal) = state.refusal() {
+                assert_eq!(Refusal::opening(&state.reason().into_error()), refusal);
+            }
         }
         assert_eq!(UnmappedXinput.refusal(), Some(Refusal::PcController));
         assert_eq!(Unrestricted.refusal(), Some(Refusal::PcController));

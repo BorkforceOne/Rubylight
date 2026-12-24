@@ -252,12 +252,12 @@ struct WindowsVideo<F: WindowFactory> {
 }
 
 impl<F: WindowFactory> WindowsVideo<F> {
-    fn devices(&mut self) -> Result<Rc<WorkerDevices>> {
+    fn devices(&mut self) -> ProviderResult<Rc<WorkerDevices>> {
         if let Some(devices) = &self.devices {
             return Ok(devices.clone());
         }
         let devices = WorkerDevices::acquire(self.game.is_some())
-            .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
+            .map_err(|exposure| exposure.reason().into_error())?;
         Ok(self.devices.insert(Rc::new(devices)).clone())
     }
 
@@ -279,7 +279,8 @@ impl<F: WindowFactory> WindowsVideo<F> {
 impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
     fn provision(&mut self, worker: &Rc<PrivateWorker>, approval: Provision) -> ProviderResult<()> {
         let (id, handle, fingerprint, video) = approval.into_parts();
-        private(worker.recheck())?;
+        let recheck = || (worker.recheck()).map_err(|_| RefusalReason::WorkerCheck.into_error());
+        recheck()?;
         // SAFETY: this private handler runs only on the owner- and PID-checked
         // SYSTEM pipe. Installed created a fresh duplicate into this exact
         // pinned process. Endpoint checks the generation, sequence and unused
@@ -287,14 +288,14 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
         let image = unsafe { ApprovedExecutable::accept_from_host(handle, fingerprint) };
         // A game's worker is there for that one program, Work's for all the others too.
         let image = image.map_err(|error| match self.game {
-            Some(_) => ProviderError::Unavailable,
+            Some(_) => RefusalReason::Game.into_error(),
             None => Refusal {
                 status: crate::workstation::refusal::status(&error),
                 ..RefusalReason::Application.into()
             }
             .into_error(),
         })?;
-        private(worker.recheck())?;
+        recheck()?;
         if let Some((game, entered)) = &mut self.game {
             // One game, once. Its sound needs the isolated output.
             if *entered || id != u64::from(*game) || !worker.sound.playback {
@@ -302,14 +303,24 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
             }
             *entered = true;
             let game = *game;
-            let devices = private(self.devices())?;
+            let devices = self.devices()?;
             let live = Rc::downgrade(worker);
             let speakers = move || {
                 let worker = live.upgrade().context(RefusalStep::FeedPrivacy)?;
                 ensure!(worker.clipboard.unchanged(), RefusalStep::FeedPrivacy);
                 worker.check_speakers()
             };
-            private(self.factory.enter_game(game, devices, Box::new(speakers)))?;
+            (self.factory)
+                .enter_game(game, devices.clone(), Box::new(speakers))
+                .map_err(|_| {
+                    if devices.unchanged() {
+                        RefusalReason::ChildAudio.into_error()
+                    } else {
+                        RefusalReason::Controllers.into_error()
+                    }
+                })?;
+            return (self.factory.approve(id, image, video))
+                .map_err(|_| RefusalReason::Game.into_error());
         }
         private(self.factory.approve(id, image, video))
     }

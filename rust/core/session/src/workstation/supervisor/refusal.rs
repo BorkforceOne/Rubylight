@@ -2,6 +2,7 @@
 //! failed and one Windows status number. Never text, paths or identities.
 
 use super::ProviderError;
+use crate::workstation::game::refusal::Refusal as Game;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -56,6 +57,12 @@ codes! {
         WorkerCheck = "worker_check",
         /// One approved program. The worker itself is fine.
         Application = "application",
+        /// The one program that a game's worker is there for.
+        Game = "game",
+        /// A controller besides the game's own is readable in its session.
+        PcController = "pc_controller",
+        /// Nobody can say which controllers are.
+        Controllers = "controllers",
     }
 }
 
@@ -170,6 +177,63 @@ impl RefusalReason {
 
     pub fn into_error(self) -> ProviderError {
         Refusal::from(self).into_error()
+    }
+
+    /// What the console says about it, and a device whose game it kept closed.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::OwnerConsole => {
+                "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running."
+            }
+            Self::OwnerControl => {
+                "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC."
+            }
+            Self::OwnerSignIn => {
+                "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password."
+            }
+            Self::OwnerIdentity => {
+                "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying."
+            }
+            Self::OwnerRedirection => {
+                "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection."
+            }
+            Self::OwnerPlayback => {
+                "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry."
+            }
+            Self::OwnerMicrophone => {
+                "Work could not set up the private Remote Desktop microphone. Turn off isolated microphone in Setup and retry to check the other routes."
+            }
+            Self::OwnerSecurityKey => {
+                "The private Remote Desktop security key channel could not start. Check the Rubylight installation and Windows policies for Remote Desktop plug-ins."
+            }
+            Self::ChildDesktop => {
+                "Windows could not verify the isolated child desktop after sign-in. If you recently enabled child sessions, save your work, sign out of Windows, and sign back in before retrying."
+            }
+            Self::ClipboardHistory => {
+                "Windows Clipboard history is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again."
+            }
+            Self::ClipboardRoaming => {
+                "Windows Clipboard sync across devices is turned on for the signed-in account. Turn off Clipboard history and sync (or use Repair), then try again."
+            }
+            Self::ClipboardPrivacy => {
+                "Windows could not verify that Clipboard history and cloud sync are turned off. Open Windows Settings → System → Clipboard (or use Repair), then try again."
+            }
+            Self::ChildAudio => {
+                "Windows could not verify the isolated audio route inside the child session. Check your virtual audio devices or turn off isolated audio/microphone in Setup, then try again."
+            }
+            Self::ChildMicrophone => {
+                "Windows could not verify the microphone inside the child session. Check microphone redirection or turn off isolated microphone in Setup and retry."
+            }
+            Self::WorkerCheck => {
+                "Windows could not verify the private child display, encoder, input, audio, clipboard and device routes. Check child sign-in and privacy settings before retrying."
+            }
+            Self::Application => {
+                "Work can't open any approved application. Either the files were moved, Windows does not let Work open them, or they were just being updated. Check the approved applications in Setup."
+            }
+            Self::Game => Game::Start.text(),
+            Self::PcController => Game::PcController.text(),
+            Self::Controllers => Game::Controllers.text(),
+        }
     }
 
     pub fn at(self, step: RefusalStep) -> Refusal {

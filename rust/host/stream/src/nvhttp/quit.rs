@@ -29,30 +29,24 @@ pub fn terminate_refused(h: &Shared, client: &str) -> bool {
 pub fn same_device(a: &str, b: &str) -> bool {
     butterpollo_session::state::device_uuid(a) == butterpollo_session::state::device_uuid(b)
 }
-/// Unplug the controllers that streams which ended still park and wait until XInput shows them
-/// gone, so a new Nucleus Co-op session's players take the first free slots (#56). A pending
-/// launch's controllers stay: Nightjar prepares them before its stream takes them. So do a
-/// running stream's, which its control stream takes only at its first input (or never, when
-/// its injector failed); a superseded or ended stream is stopping or gone. Nothing to do, and
-/// XInput isn't read, when nothing is parked.
-pub(super) fn release_parked_pads(h: &Shared) -> Result<()> {
+/// Unplug the controllers that streams which ended still park, except those in `kept`, and wait
+/// until XInput shows them gone: so a new Nucleus Co-op session's players take the first free
+/// slots (#56), and a background game reads none but its own. `kept` always has a pending
+/// launch's controllers, which Nightjar prepares before its stream takes them, and a running
+/// stream's, which its control stream takes only at its first input (or never, when its injector
+/// failed); a superseded or ended stream is stopping or gone. Nothing to do, and XInput isn't
+/// read, when nothing is parked.
+pub(crate) fn release_parked_pads(
+    h: &Shared,
+    kept: &std::collections::BTreeSet<String>,
+) -> Result<()> {
     use butterpollo_win_io::nucleus::pads;
-    let pending: std::collections::BTreeSet<String> = {
-        let sessions = h.sessions.lock().unwrap();
-        let running = sessions.active.values().filter(|s| !s.stopping());
-        sessions
-            .pending
-            .values()
-            .chain(running.map(|s| &s.launch))
-            .map(crate::controller_sessions::key)
-            .collect()
-    };
-    if !h.controller_sessions.parked(&pending) {
+    if !h.controller_sessions.parked(kept) {
         return Ok(());
     }
     pads::released(&mut pads::System::open()?, || {
         h.controller_sessions
-            .release_parked(pads::RETIRE_TIMEOUT, &pending)
+            .release_parked(pads::RETIRE_TIMEOUT, kept)
     })
 }
 /// A Nucleus Co-op player's quit (Moonlight's cancel, WebRTC's stop-host-session): its own

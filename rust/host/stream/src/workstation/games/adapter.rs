@@ -4,7 +4,8 @@
 
 use super::{PrivateGames, Refusal};
 use crate::{
-    nvhttp::wait_for_teardown,
+    controller_sessions,
+    nvhttp::{release_parked_pads, wait_for_teardown},
     state::{Launch, Session, Shared},
     stream::{Media, audio_encoder::launch_channels},
 };
@@ -459,6 +460,19 @@ where
         drop(canceled);
         if !wait_for_teardown(&h.sessions, &ending, Duration::from_secs(5)) {
             bail!(Refusal::Closing);
+        }
+        // A stream that is over leaves its controllers plugged in for a while, and the game would
+        // read them. One that was interrupted keeps them: then the game stays closed.
+        let running = {
+            let mut plays = self.plays();
+            plays.tick();
+            plays.busy()
+        };
+        if !running {
+            let kept = controller_sessions::expected(h, Some(&launch.client.uuid));
+            if let Err(error) = release_parked_pads(h, &kept) {
+                tracing::warn!(%error, "an ended stream's controllers are still there for the background game");
+            }
         }
         {
             let mut plays = self.plays();

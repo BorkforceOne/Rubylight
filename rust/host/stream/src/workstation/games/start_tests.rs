@@ -8,6 +8,7 @@ use butterpollo_session::workstation::game::{
     play::{Desk, Game, Lease, Plays, Sound, Stage, Want},
     refusal::Refusal,
 };
+use butterpollo_session::workstation::supervisor::RefusalReason;
 use butterpollo_win_io::workstation::{Readback, controllers::WorkerDevices};
 use std::{
     cell::{Cell, RefCell},
@@ -110,13 +111,14 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(&self) -> anyhow::Result<()> {
+    fn start(&self) -> Result<(), RefusalReason> {
         let seen = self.seen.clone();
         let devices = WorkerDevices::with_pads(SESSION, move || seen.pc().controllers.clone())
-            .map_err(|exposure| anyhow::anyhow!("controllers: {exposure:?}"))?;
+            .map_err(|exposure| exposure.reason())?;
         let devices = Rc::new(devices);
         let windows = self.windows.clone();
-        let route = Route::new(APP, devices.clone(), Box::new(move || windows.check()))?;
+        let route = Route::new(APP, devices.clone(), Box::new(move || windows.check()))
+            .map_err(|_| RefusalReason::ChildAudio)?;
         *self.up.borrow_mut() = Some((devices, Rc::new(route)));
         Ok(())
     }
@@ -141,7 +143,8 @@ impl Desk for Worker {
         seat: &mut dyn FnMut(u32) -> Result<(), Refusal>,
     ) -> Result<u32, Refusal> {
         seat(SESSION)?;
-        self.start().map_err(|_| Refusal::Session)?;
+        self.start()
+            .map_err(|reason| Refusal::opening(&reason.into_error()))?;
         Ok(SESSION)
     }
     fn prove(&mut self, at: Stage) -> Result<Lease, Refusal> {
@@ -217,12 +220,12 @@ fn a_game_starts_and_sounds_with_its_own_pad_in_the_session() {
 #[test]
 fn a_controller_at_the_pc_or_lost_speakers_keep_the_game_closed() {
     let (worker, mut plays) = pc(&[Owner::Foreign]);
-    assert_eq!(launch(&mut plays), Err(Refusal::Session));
+    assert_eq!(launch(&mut plays), Err(Refusal::PcController));
     assert!(!worker.started.get() && !plays.busy());
 
     let (worker, mut plays) = pc(&[]);
     worker.windows.gone.set(true);
-    assert_eq!(launch(&mut plays), Err(Refusal::Session));
+    assert_eq!(launch(&mut plays), Err(Refusal::Sound));
     assert!(!worker.started.get() && !plays.busy());
 }
 

@@ -1,6 +1,7 @@
 //! Why a background game stays closed or ends, in the words its device
 //! shows. Each one says what to do next where something can be done.
 
+use crate::workstation::{provider::ProviderError, supervisor::RefusalReason};
 use std::fmt;
 
 const CONTROLLERS_CHANGED: &str =
@@ -28,6 +29,8 @@ pub enum Refusal {
     Surround,
     /// Windows opened no separate session, or its worker did not answer.
     Session,
+    /// The worker or the sign-in said what was wrong.
+    Worker(RefusalReason),
     Picture,
     /// The graphics card started no encoder for the stream.
     Encoder,
@@ -50,6 +53,19 @@ pub enum Refusal {
 }
 
 impl Refusal {
+    /// Why no session was opened for a game. [`Self::Session`] is left for an error that came
+    /// without a reason.
+    pub fn opening(error: &ProviderError) -> Self {
+        match RefusalReason::from_error(error) {
+            Some(RefusalReason::OwnerPlayback | RefusalReason::ChildAudio) => Self::Sound,
+            Some(RefusalReason::Game | RefusalReason::Application) => Self::Start,
+            Some(RefusalReason::PcController) => Self::PcController,
+            Some(RefusalReason::Controllers) => Self::Controllers,
+            Some(reason) => Self::Worker(reason),
+            None => Self::Session,
+        }
+    }
+
     pub const fn text(self) -> &'static str {
         match self {
             Self::NotReady => {
@@ -88,6 +104,7 @@ impl Refusal {
             Self::Session => {
                 "Windows could not open a separate session for the game. Sign in at the PC, then check Workstations in Rubylight’s console."
             }
+            Self::Worker(reason) => reason.text(),
             Self::Picture => {
                 "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Workstations in Rubylight’s console."
             }
@@ -224,6 +241,26 @@ mod tests {
             assert!(text.ends_with('.') && !text.contains('\''), "{text}");
             assert!(seen.insert(text), "{text}");
         }
+    }
+
+    #[test]
+    fn every_reason_of_the_worker_reaches_the_device() {
+        for &reason in RefusalReason::ALL {
+            let told = Refusal::opening(&reason.into_error());
+            assert_ne!(told, Refusal::Session, "{reason}");
+            let own = match reason {
+                // Said with the game in mind.
+                RefusalReason::OwnerPlayback | RefusalReason::ChildAudio => Refusal::Sound.text(),
+                RefusalReason::Application => Refusal::Start.text(),
+                _ => reason.text(),
+            };
+            assert_eq!(told.text(), own, "{reason}");
+            assert!(own.ends_with('.'), "{own}");
+        }
+        assert_eq!(
+            Refusal::opening(&ProviderError::Unavailable),
+            Refusal::Session
+        );
     }
 
     #[test]

@@ -82,6 +82,7 @@ pub use launch_steps::{
 pub use pairing::pairing_id;
 use pairing::*;
 use probe::*;
+pub(crate) use quit::release_parked_pads;
 use quit::*;
 pub use quit::{
     StopStreams, quit_nucleus_stream, same_device, stop_streams, stop_streams_for,

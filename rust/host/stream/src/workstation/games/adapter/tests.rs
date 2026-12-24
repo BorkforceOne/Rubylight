@@ -2,6 +2,7 @@
 //! is a fake. The host, its sessions and the media sockets are real.
 use super::*;
 use crate::{
+    process::RunningApp,
     state::test_support::Fixture,
     workstation::games::fake::{PICTURE, SOUND, World},
 };
@@ -337,6 +338,40 @@ fn a_refusal_opens_nothing_and_touches_no_other_stream() {
         assert!(!other.stopping());
         drop(pc);
         assert!(!test.games.busy());
+    }
+}
+
+/// The game reads every controller of the PC's own session, also one that waits for a device.
+#[test]
+fn a_stream_that_is_over_gives_up_its_controller_and_an_interrupted_one_keeps_it() {
+    let none = Default::default();
+    for (player, runs, waits) in [
+        // Its app was closed, so nothing calls that device back.
+        ("tv", false, false),
+        // The connection was lost and the app goes on: the device can come back to it.
+        ("tv", true, true),
+        // The same device, which starts the background game instead.
+        ("phone", true, false),
+    ] {
+        let test = Test::new();
+        let host = &test.fixture.host;
+        let mut client = test.client.clone();
+        if player == "tv" {
+            client.uuid = "tv".into();
+        }
+        let other = test.fixture.launch(client, Role::Stream);
+        drop(controller_sessions::acquire_for(host, &other, &Config::default()).unwrap());
+        assert!(host.controller_sessions.parked(&none));
+        if runs {
+            let mut app =
+                RunningApp::with_environment(&App::desktop(), Default::default()).unwrap();
+            app.owner = other.client.uuid.clone();
+            *host.current_app.lock().unwrap() = Some(app);
+        }
+        test.open(test.launch()).unwrap();
+        let what = format!("{player}, its app runs: {runs}");
+        assert_eq!(host.controller_sessions.parked(&none), waits, "{what}");
+        test.games.stop(End::HostStopping);
     }
 }
 

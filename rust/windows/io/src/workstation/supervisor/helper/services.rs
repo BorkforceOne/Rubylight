@@ -461,7 +461,9 @@ impl Server {
         }
         if self.routes.is_none() {
             ensure!(matches!(request.body, Operation::Observe));
-            let devices = video.devices()?;
+            let devices = video
+                .devices()
+                .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
             self.routes = Some(Routes::acquire(worker, &mut video.factory, devices)?);
         }
         let observing = matches!(request.body, Operation::Observe);

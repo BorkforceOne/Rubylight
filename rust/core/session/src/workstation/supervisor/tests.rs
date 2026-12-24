@@ -359,6 +359,9 @@ impl Channel for Handle {
                 ),
                 Command::ProvisionApplication { approval } => {
                     let key = approval.key;
+                    if state.fail.get() == "controller" {
+                        return Err(RefusalReason::PcController.into_error());
+                    }
                     let status = if state.fail.get() == "unopened" && key.id() == 7 {
                         Status::Unopened {
                             key,
@@ -973,6 +976,19 @@ fn partial_or_unacknowledged_provision_never_publishes_worker_and_rolls_back() {
             assert!(!events.contains(&"duplicate"));
         }
     }
+}
+
+/// A game's worker looks at the controllers before it takes the game's program.
+#[test]
+fn a_worker_that_refuses_the_program_says_why() {
+    let (mut host, state) = fixture();
+    *state.apps.borrow_mut() = vec![7];
+    state.fail.set("controller");
+    assert_eq!(
+        host.connect(4).unwrap_err(),
+        RefusalReason::PcController.into_error()
+    );
+    host.end(4).unwrap();
 }
 
 /// Rubylight#341: a program the limited worker can't open ended the whole start.

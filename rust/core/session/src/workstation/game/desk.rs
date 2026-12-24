@@ -21,7 +21,7 @@ use crate::{
             ProviderError, ProviderSession, StartRequest, WorkstationProvider,
         },
         supervisor::{
-            AccountKey, Launcher, Provision, Refusal as WorkerRefusal, RefusalReason, RefusalStep,
+            AccountKey, Launcher, Provision, Refusal as WorkerRefusal, RefusalStep,
             SupervisedDesktop, VideoLauncher, WorkerStamp,
         },
     },
@@ -259,10 +259,7 @@ pub struct SessionDesk<S: Stand> {
 fn refused(error: &CoordinatorError) -> Refusal {
     tracing::warn!(?error, "no Windows session for the background game");
     match error {
-        CoordinatorError::Provider(error) => match RefusalReason::from_error(error) {
-            Some(RefusalReason::OwnerPlayback | RefusalReason::ChildAudio) => Refusal::Sound,
-            _ => Refusal::Session,
-        },
+        CoordinatorError::Provider(error) => Refusal::opening(error),
         CoordinatorError::Isolation(_) | CoordinatorError::InvalidFirstFrame => Refusal::Picture,
         _ => Refusal::Session,
     }
