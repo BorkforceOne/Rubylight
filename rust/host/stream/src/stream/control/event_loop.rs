@@ -1217,7 +1217,7 @@ mod goodbye_tests {
                     let (_, kind, payload) = butterpollo_media_policy::packet::decrypt_control(
                         &self.session.launch.key,
                         packet.data(),
-                        false,
+                        self.session.config.encryption & 1 != 0,
                     )
                     .unwrap();
                     if kind == 0x0109 {
