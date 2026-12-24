@@ -59,7 +59,7 @@ pub struct Guard {
 /// Active virtual monitor, expected timing, and expected HDR state.
 pub type VirtualWarmState<'a> = (&'a Monitor, Timing, Option<bool>);
 
-fn choose(monitors: &[Monitor], output: &str) -> Option<Monitor> {
+pub(super) fn choose(monitors: &[Monitor], output: &str) -> Option<Monitor> {
     if output.is_empty() {
         let primary = monitors.iter().find(|monitor| monitor.primary);
         return primary.or(monitors.first()).cloned();
