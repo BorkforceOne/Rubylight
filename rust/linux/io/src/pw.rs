@@ -6,7 +6,7 @@ use std::{
     os::fd::{IntoRawFd, OwnedFd},
     ptr::NonNull,
     sync::{
-        Arc, Mutex, PoisonError, Weak,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -703,16 +703,6 @@ impl Drop for Stream {
         // SAFETY: closed once; no callback runs after it, and `user` drops afterwards.
         unsafe { rl_pw_stream_close(self.raw.as_ptr()) };
     }
-}
-
-/// `weak` for callers that must not keep the connection.
-#[allow(dead_code)]
-pub(crate) fn existing() -> Weak<Connection> {
-    CONNECTION
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-        .map_or_else(Weak::new, Arc::downgrade)
 }
 
 #[cfg(test)]

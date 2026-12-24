@@ -18,28 +18,11 @@ fn stream(codec: u8) -> Negotiated {
     }
 }
 #[test]
-fn the_known_vcn_timeout_is_rejected_before_hardware_access() {
-    let stream = Negotiated {
-        width: 1920,
-        height: 1080,
-        rate_millihz: 60_000,
-        hdr: true,
-        csc_mode: 0,
-        ..stream(2)
-    };
-    let affected = hawk_point_av1_pq("amf", 0x1900, &stream);
-    assert!(
-        check_rate(affected, 60_000)
-            .unwrap_err()
-            .is::<BlockedMode>()
-    );
-    assert!(check_rate(affected, 30_000).is_ok());
-    assert!(!hawk_point_av1_pq("software", 0x1900, &stream));
-    assert!(!hawk_point_av1_pq(
-        "amf",
-        0x1900,
-        &Negotiated { codec: 1, ..stream }
-    ));
+fn only_strix_halo_refuses_av1() {
+    assert!(resets_the_gpu("amf", 0x1586, 2));
+    assert!(!resets_the_gpu("amf", 0x1586, 1));
+    assert!(!resets_the_gpu("amf", 0x1900, 2));
+    assert!(!resets_the_gpu("software", 0x1586, 2));
 }
 
 /// A picture that differs from the others, as a moving game does.

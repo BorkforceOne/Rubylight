@@ -2,10 +2,9 @@
 
 use crate::map::{os, poll};
 use crate::{
-    Color, Cursor, CursorImage, Display, DisplayConfig, DisplayId, DisplayOps, DriverInfo,
-    DriverOps, Error, Features, FrameInfo, HdrMetadata, ListedDisplay, Mode, Phase, PhaseRequest,
-    Plane, Properties, RawFrame, Ready, Reconfigure, Rect, Released, Result, State, Stats, TurnOn,
-    uapi,
+    Cursor, CursorImage, Display, DisplayConfig, DisplayId, DisplayOps, DriverInfo, DriverOps,
+    Error, Features, FrameInfo, HdrMetadata, ListedDisplay, Mode, Plane, Properties, RawFrame,
+    Ready, Reconfigure, Rect, Released, Result, State, Stats, TurnOn, uapi,
 };
 use std::ffi::CString;
 use std::io;
@@ -464,76 +463,6 @@ impl DisplayOps for KernelDisplay {
         }
     }
 
-    fn color(&self) -> Result<Color> {
-        let mut entries = 0usize;
-        loop {
-            let mut degamma = vec![uapi::ColorLut::default(); entries];
-            let mut gamma = degamma.clone();
-            let mut color = uapi::Color {
-                degamma_ptr: address(&degamma),
-                gamma_ptr: address(&gamma),
-                degamma_len: length(entries)?,
-                gamma_len: length(entries)?,
-                ..uapi::Color::default()
-            };
-            // The kernel writes through these addresses: take them from the unique borrows.
-            if entries != 0 {
-                color.degamma_ptr = degamma.as_mut_ptr() as u64;
-                color.gamma_ptr = gamma.as_mut_ptr() as u64;
-            }
-            ioctl(self.fd.as_fd(), uapi::IOC_COLOR, &mut color)
-                .map_err(|e| failed("read a virtual display's colour pipeline", e))?;
-            let needed = color.degamma_len.max(color.gamma_len) as usize;
-            if needed > entries {
-                entries = needed;
-                continue;
-            }
-            let table = |lut: &[uapi::ColorLut], len: u32| {
-                lut.iter()
-                    .take(len as usize)
-                    .map(|entry| [entry.red, entry.green, entry.blue])
-                    .collect()
-            };
-            return Ok(Color {
-                serial: color.serial,
-                degamma: table(&degamma, color.degamma_len),
-                ctm: (color.ctm_valid != 0).then(|| color.ctm.map(sign_magnitude)),
-                gamma: table(&gamma, color.gamma_len),
-            });
-        }
-    }
-
-    fn phase(&self, request: Option<&PhaseRequest>) -> Result<Phase> {
-        let mut phase = uapi::Phase::default();
-        if let Some(request) = request {
-            phase.flags = uapi::PHASE_SET;
-            if let Some(anchor) = request.anchor_ns {
-                phase.flags |= uapi::PHASE_ANCHOR;
-                phase.anchor_ns = anchor;
-            }
-            if let Some(shift) = request.shift_ns {
-                phase.flags |= uapi::PHASE_SHIFT;
-                phase.shift_ns = shift;
-            }
-            if let Some(rate) = request.rate_ppb {
-                phase.flags |= uapi::PHASE_RATE;
-                phase.rate_ppb = rate;
-            }
-            if let Some(slew) = request.max_slew {
-                phase.max_slew_ns = u32::try_from(slew.as_nanos()).unwrap_or(u32::MAX);
-            }
-        }
-        ioctl(self.fd.as_fd(), uapi::IOC_PHASE, &mut phase)
-            .map_err(|e| failed("set a virtual display's vblank phase", e))?;
-        Ok(Phase {
-            last_vblank_ns: phase.last_vblank_ns,
-            next_vblank_ns: phase.next_vblank_ns,
-            vblank_count: phase.vblank_count,
-            period_ps: phase.period_ps,
-            pending_ns: phase.pending_ns,
-        })
-    }
-
     fn stats(&self) -> Result<Stats> {
         let mut s = uapi::Stats::default();
         ioctl(self.fd.as_fd(), uapi::IOC_STATS, &mut s)
@@ -568,15 +497,5 @@ impl DisplayOps for KernelDisplay {
             Error::Os { source, .. } if source.raw_os_error() == Some(libc::ENODEV) => Ok(()),
             error => Err(error),
         }
-    }
-}
-
-/// DRM's S31.32 colour matrix entries: a sign bit and a magnitude.
-fn sign_magnitude(value: u64) -> f64 {
-    let magnitude = (value & !(1 << 63)) as f64 / 4_294_967_296.0;
-    if value >> 63 == 0 {
-        magnitude
-    } else {
-        -magnitude
     }
 }

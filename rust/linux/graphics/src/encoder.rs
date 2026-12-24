@@ -64,7 +64,6 @@ pub struct Encoder {
     /// The number of the next picture, which is the stream's frame number.
     next: u64,
     bitrate_kbps: u32,
-    hawk_point_av1_pq: bool,
     rate_millihz: u32,
     vbv_increase: u32,
     /// The host's cap on one picture, in bytes.
@@ -218,6 +217,10 @@ fn open(
         // keeps eight rows of blocks, so that prediction across their edges is hardly missed.
         slices = slices.max(threads.min(stream.height.div_ceil(128)));
     }
+    ensure!(
+        !resets_the_gpu(backend, device.pci_device, stream.codec),
+        "AV1 can reset the GPU on AMD Radeon 8050S/8060S with the current Mesa driver. Choose HEVC or H.264."
+    );
     let (nvenc_preset, nvenc) = nvenc_choices(backend, tuning, stream)?;
     let settings = native::Settings {
         backend: match backend {
@@ -253,12 +256,10 @@ fn open(
         hdr: (stream.hdr && !stream.hlg()).then(|| static_metadata(device.hdr_metadata())),
         preset: nvenc_preset,
         nvenc,
-        options: None,
+        // A constant rate pads still pictures to the full bitrate on AMD, and in AV1 the
+        // padding hangs VCN 4. The peak stays the bitrate, so pictures keep their size.
+        options: (backend == "amf").then(|| "rc_mode=VBR".to_owned()),
     };
-    // A real VCN queue timeout and GPU reset occurred with this AV1 Main10 mode. Check
-    // both opens and live rate changes. Do not retry the mode or silently change encoders.
-    let hawk_point_av1_pq = hawk_point_av1_pq(backend, device.pci_device, stream);
-    check_rate(hawk_point_av1_pq, settings.bitrate_kbps)?;
     let started = Instant::now();
     let on_gpu = !in_software && image.is_some_and(takes_buffer);
     // Here, as the stream takes a first picture that lasts this long for a stalled encoder.
@@ -327,7 +328,6 @@ fn open(
         codec: stream.codec,
         next: 1,
         bitrate_kbps: settings.bitrate_kbps,
-        hawk_point_av1_pq,
         rate_millihz: rate,
         vbv_increase,
         cap: None,
@@ -374,29 +374,10 @@ fn vbv(kbps: u32, rate_millihz: u32, increase: u32) -> u32 {
         u64::from(kbps) * 1000 * u64::from(100 + increase) / (100 * u64::from(rate_millihz.max(1)));
     share.clamp(1, u64::from(u32::MAX)) as u32
 }
-fn hawk_point_av1_pq(backend: &str, pci_device: u32, stream: &Negotiated) -> bool {
-    backend == "amf"
-        && pci_device == 0x1900
-        && stream.codec == 2
-        && !stream.yuv444
-        && colour(stream) == native::Colour::BT2020_PQ
-        && stream.coded_size() == (1920, 1080)
-        && stream.fps_millihz() == 60_000
-}
-
-/// Retrying a blocked configuration could cause a hardware reset.
-#[derive(Debug)]
-pub struct BlockedMode;
-impl std::fmt::Display for BlockedMode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AV1 HDR at 1080p60 and 60 Mbps triggered a GPU reset on AMD Radeon 760M/780M (1002:1900). Choose another codec or stream mode.")
-    }
-}
-impl std::error::Error for BlockedMode {}
-
-fn check_rate(hawk_point_av1_pq: bool, kbps: u32) -> Result<()> {
-    ensure!(!(hawk_point_av1_pq && kbps == 60_000), BlockedMode);
-    Ok(())
+/// Mesa hands Strix Halo's AV1 encoder an uncleared buffer of an earlier encoder in the process,
+/// and its firmware follows what is in it (github.com/ideaconnect/clipra-desktop/pull/83).
+fn resets_the_gpu(backend: &str, pci_device: u32, codec: u8) -> bool {
+    backend == "amf" && pci_device == 0x1586 && codec == 2
 }
 
 fn colour(stream: &Negotiated) -> native::Colour {
@@ -550,7 +531,6 @@ impl Encoder {
             return Err(loss.into());
         }
         if bitrate > 0 {
-            check_rate(self.hawk_point_av1_pq, bitrate)?;
             self.bitrate_kbps = bitrate;
         }
         if self.worker.backlog() < REFUSE {

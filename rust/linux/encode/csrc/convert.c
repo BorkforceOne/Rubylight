@@ -306,7 +306,6 @@ struct rl_convert *rl_convert_open(AVBufferRef *device, const struct rl_settings
 	frames->height = s->height;
 	if (target == RL_IMAGES || target == RL_PLANAR) ((AVVulkanFramesContext *)frames->hwctx)->flags = AV_VK_FRAME_FLAG_DISABLE_MULTIPLANE;
 	ret = av_hwframe_ctx_init(c->frames);
-	gpu_result(ret);
 	if (ret >= 0 && ((AVVulkanFramesContext *)frames->hwctx)->usage & VK_IMAGE_USAGE_STORAGE_BIT) return c;
 	if (ret >= 0) ret = AVERROR(ENOSYS);
 	snprintf(error, room, "GPU pictures for the encoder: %s", av_err2str(ret));
@@ -798,7 +797,6 @@ struct rl_convert *rl_probe_open(const char *node, char *error, size_t room)
 	if (ret >= 0) ret = av_hwdevice_ctx_create_derived(&device, AV_HWDEVICE_TYPE_VULKAN, drm, 0);
 	av_buffer_unref(&drm);
 	if (ret < 0) {
-		gpu_result(ret);
 		snprintf(error, room, "opening a Vulkan probe: %s", av_err2str(ret));
 		return NULL;
 	}

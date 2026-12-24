@@ -33,9 +33,6 @@ impl BoundWindow {
     pub fn pin_keyboard_target(&self) -> Result<FocusPin> {
         bail!(InputStop::NotDelivered)
     }
-    pub fn check_pointer_target(&self, _x: u32, _y: u32) -> Result<()> {
-        bail!(InputStop::NotDelivered)
-    }
     pub fn pin_pointer_target(&self, _x: u32, _y: u32) -> Result<FocusPin> {
         bail!(InputStop::NotDelivered)
     }

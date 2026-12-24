@@ -343,7 +343,7 @@ impl SessionThread<'_> {
                 *encoder = None;
             }
             #[cfg(target_os = "linux")]
-            crate::stream::client_refresh::steer(h, s, &stream);
+            crate::stream::client_refresh::steer(s, &stream);
             if Instant::now() >= live_at {
                 live_at = Instant::now() + Duration::from_millis(250);
                 // Release retained GPU work whose fences completed since

@@ -3,7 +3,6 @@ mod window;
 use crate::{
     BUFFERS, Error, Frame, Options, Output, Rect,
     buffer::{Buffer, Gbm, Returns, memory_file},
-    monotonic_ns,
     share::{Share, layouts, place_buffers},
 };
 use std::{
@@ -160,8 +159,20 @@ impl State {
             .map(|(.., output)| output.clone())
             .collect()
     }
+    /// Whether the output's pictures lie in the buffer other than upright.
+    pub fn turned(&self) -> bool {
+        self.chosen.as_ref().is_some_and(|(chosen, _)| {
+            self.known
+                .iter()
+                .any(|(known, _, output)| known == chosen && output.transform != 0)
+        })
+    }
     /// Something that ended the capture.
     pub fn check(&mut self) -> Result<(), Error> {
+        // The encoder reads GPU buffers as they are. Opened again, the capture uses memory.
+        if self.share.is_some() && self.turned() {
+            return Err(Error::Changed);
+        }
         self.trouble.take().map_or(Ok(()), Err)
     }
     pub fn choose_output(&mut self, name: &str) -> Result<(), Error> {
@@ -221,10 +232,8 @@ impl State {
         };
         self.share = place.as_ref().map(|(_, share)| *share);
         for _ in 0..BUFFERS {
-            let buffer = match options.dmabuf.as_ref().zip(place.as_ref()) {
-                Some((wanted, place)) => {
-                    self.gpu_buffer(handle, &shape, wanted, place, options.ten_bit)?
-                }
+            let buffer = match &place {
+                Some(place) => self.gpu_buffer(handle, &shape, place, options.ten_bit)?,
                 None => self.shared_buffer(handle, &shape, options.ten_bit)?,
             };
             self.slots.push(Slot {
@@ -279,7 +288,6 @@ impl State {
         &self,
         handle: &QueueHandle<Self>,
         shape: &Shape,
-        wanted: &crate::DmaBuf,
         (node, share): &(PathBuf, Share),
         ten_bit: bool,
     ) -> Result<Buffer, Error> {
@@ -293,33 +301,7 @@ impl State {
             .filter(|(fourcc, _)| rank(*fourcc, ten_bit).is_some())
             .filter_map(|(fourcc, modifiers)| {
                 let modifiers = &layouts(*share, modifiers)?;
-                if wanted.accepted.is_empty() {
-                    return Some((*fourcc, modifiers.clone()));
-                }
-                let mut accepted = wanted
-                    .accepted
-                    .iter()
-                    .filter(|(f, _)| f == fourcc)
-                    .peekable();
-                accepted.peek()?;
-                let accepted: Vec<u64> = accepted.map(|(_, m)| *m).collect();
-                if modifiers.is_empty() {
-                    // The compositor takes what its driver chooses; linear is safe to share.
-                    return Some((
-                        *fourcc,
-                        if accepted.contains(&0) {
-                            vec![0]
-                        } else {
-                            Vec::new()
-                        },
-                    ));
-                }
-                let common: Vec<u64> = modifiers
-                    .iter()
-                    .copied()
-                    .filter(|m| accepted.contains(m))
-                    .collect();
-                (!common.is_empty()).then_some((*fourcc, common))
+                Some((*fourcc, modifiers.clone()))
             })
             .collect();
         choices.sort_by_key(|(fourcc, _)| rank(*fourcc, ten_bit));
@@ -462,8 +444,6 @@ impl State {
             buffer: self.slots[at].buffer.clone(),
             returns: self.returns.clone(),
             presented_ns: facts.presented_ns,
-            arrived_ns: monotonic_ns(),
-            damage: facts.damage,
             transform: facts.transform,
             upside_down: facts.upside_down,
         });

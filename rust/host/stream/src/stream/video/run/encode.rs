@@ -710,10 +710,6 @@ pub(super) fn encode_frame(
                 counted_failures.device_loss(recovery.failure_epoch);
                 return Ok(EncodeStep::Continue);
             }
-            #[cfg(target_os = "linux")]
-            if error.is::<butterpollo_win_graphics::encoder::BlockedMode>() {
-                return Err(error);
-            }
             // The first frame at a size the client asked for failed:
             // go back to the mode the stream had, as when the encoder
             // cannot be created at it.

@@ -10,7 +10,7 @@ mod buffer;
 mod share;
 mod state;
 
-use buffer::{Buffer, Gbm, Returns};
+use buffer::{Buffer, Returns};
 pub use share::{Share, plan, shared_layouts};
 use state::{Session, State};
 use std::{
@@ -94,9 +94,6 @@ pub struct DmaBuf {
     /// The render node of the GPU that reads the pictures. The compositor's own when `None`.
     /// When it is another one the buffers are made so that both can use them.
     pub node: Option<PathBuf>,
-    /// The (fourcc, modifier) pairs the encoder can import. Everything the compositor offers
-    /// when empty.
-    pub accepted: Vec<(u32, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,10 +128,6 @@ pub struct Frame {
     returns: Arc<Returns>,
     /// When the compositor showed the picture, `CLOCK_MONOTONIC`. 0 if it did not say.
     pub presented_ns: u64,
-    /// When this process learned of the picture, `CLOCK_MONOTONIC`.
-    pub arrived_ns: u64,
-    /// What changed since the picture before. Empty: unknown, take everything as changed.
-    pub damage: Vec<Rect>,
     /// `wl_output.transform` of the picture
     pub transform: u32,
     /// The first row in memory is the bottom one.
@@ -171,10 +164,6 @@ impl Frame {
                 .map(AsFd::as_fd)
                 .zip(self.buffer.planes.iter().copied())
         })
-    }
-    /// Names the buffer: imports of it can be kept by this, as long as the capture lives.
-    pub fn buffer_id(&self) -> u64 {
-        self.buffer.id
     }
 }
 impl Drop for Frame {
@@ -226,6 +215,11 @@ impl Capture {
         let handle = queue.handle();
         if id.is_none() {
             state.choose_output(options.output.as_deref().unwrap_or(""))?;
+            if options.dmabuf.is_some() && state.turned() {
+                return Err(Error::Buffer(
+                    "a turned monitor's pictures are set upright in memory".into(),
+                ));
+            }
         }
         state.start(&handle)?;
         let events = watch(&[connection.as_fd(), state.returns.fd().as_fd()])
@@ -416,9 +410,4 @@ fn wait(
     }
     queue.dispatch_pending(state)?;
     Ok(true)
-}
-
-/// Whether GPU buffers can be made on `node`, or on any GPU.
-pub fn gpu_buffers(node: Option<&std::path::Path>) -> Result<(), Error> {
-    Gbm::open(node).map(|_| ())
 }

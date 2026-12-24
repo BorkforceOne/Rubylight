@@ -367,10 +367,6 @@ impl Frame {
             0
         }
     }
-    /// The same for every picture in one buffer.
-    pub fn buffer_id(&self) -> u64 {
-        self.data.raw.id
-    }
     pub fn bytes(&self) -> Option<&[u8]> {
         (self.data.raw.dmabuf == 0 && !self.data.raw.bytes.is_null()).then(|| {
             // SAFETY: a mapping of at least this length that the picture owns a share of.
@@ -397,7 +393,7 @@ impl Frame {
         if let Some((fd, _)) = self.dmabuf().and_then(|mut planes| planes.next()) {
             // SAFETY: this newly dequeued frame holds its memory until after the wait.
             match unsafe { rl_cast_acquire(&self.data.raw) } {
-                0 if !wait(fd, 100) => {
+                0 if !wait(fd, 1000) => {
                     return Err(Error::Lost(
                         "the compositor's GPU fence did not signal".into(),
                     ));

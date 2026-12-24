@@ -169,14 +169,6 @@ pub fn create_folder_administrators_readable(path: &Path) -> std::io::Result<()>
 pub fn create_folder_administrators_only(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
-pub fn create_file_administrators_readable(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-}
 
 /// Who may write the open file or folder, or change its permissions: its owner, root, and the
 /// group or everyone where the mode lets them.

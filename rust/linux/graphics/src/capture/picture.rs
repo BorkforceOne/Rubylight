@@ -2,6 +2,7 @@
 use super::{Device, route::Maker, source::Frame};
 use crate::cursor::Cursor;
 use anyhow::{Context, Result, ensure};
+use rayon::prelude::*;
 use rubylight_linux_convert as convert;
 use rubylight_linux_encode as encode;
 use rubylight_linux_vdisplay as vdisplay;
@@ -34,6 +35,21 @@ impl Picture {
         Self::own(320, 180, 320 * 4, convert::XRGB8888, vec![0; 320 * 180 * 4])
     }
     pub(super) fn compositor(frame: Frame) -> Self {
+        if let Frame::Copy(copy) = &frame
+            && (copy.transform != 0 || copy.upside_down)
+            && let Some(bytes) = copy.bytes()
+        {
+            let size = (copy.width() as usize, copy.height() as usize);
+            let (width, bytes) = upright(
+                bytes,
+                copy.stride() as usize,
+                size,
+                copy.transform,
+                copy.upside_down,
+            );
+            let height = bytes.len() / (width * 4);
+            return Self::own(width as u32, height as u32, width * 4, copy.fourcc(), bytes);
+        }
         Self {
             width: frame.width(),
             height: frame.height(),
@@ -140,7 +156,7 @@ impl Picture {
                     return Ok(None);
                 }
                 let info = frame.info();
-                frame.wait_rendered(Some(std::time::Duration::from_millis(100)))?;
+                frame.drawn()?;
                 let fds = frame.dmabuf()?;
                 Some(encode::DmaBuf {
                     planes: info
@@ -161,6 +177,60 @@ impl Picture {
             Memory::Own { .. } => None,
         })
     }
+}
+
+/// A turned monitor's picture as its user sees it: the width and the pixels without gaps.
+/// `transform` is `wl_output.transform`, `upside_down` tells that the last row comes first.
+fn upright(
+    from: &[u8],
+    stride: usize,
+    (columns, rows): (usize, usize),
+    transform: u32,
+    upside_down: bool,
+) -> (usize, Vec<u8>) {
+    /// Pixels on a side of the squares copied at once, so that both pictures stay in the cache.
+    const SQUARE: usize = 32;
+    let (width, height) = if transform & 1 == 1 {
+        (rows, columns)
+    } else {
+        (columns, rows)
+    };
+    let place = |x: usize, y: usize| {
+        let (left, up) = (width - 1 - x, height - 1 - y);
+        let (column, row) = match transform {
+            1 => (y, left),
+            2 => (left, up),
+            3 => (up, x),
+            4 => (left, y),
+            5 => (y, x),
+            6 => (x, up),
+            7 => (up, left),
+            _ => (x, y),
+        };
+        let row = if upside_down { rows - 1 - row } else { row };
+        row * stride + column * 4
+    };
+    let step = if width > 1 {
+        place(1, 0).wrapping_sub(place(0, 0))
+    } else {
+        0
+    };
+    let mut to = vec![0; width * height * 4];
+    to.par_chunks_mut(width * 4 * SQUARE)
+        .enumerate()
+        .for_each(|(band, lines)| {
+            for x in (0..width).step_by(SQUARE) {
+                let end = (x + SQUARE).min(width);
+                for (line, to) in lines.chunks_mut(width * 4).enumerate() {
+                    let mut at = place(x, band * SQUARE + line);
+                    for pixel in to[x * 4..end * 4].as_chunks_mut::<4>().0 {
+                        pixel.copy_from_slice(&from[at..at + 4]);
+                        at = at.wrapping_add(step);
+                    }
+                }
+            }
+        });
+    (width, to)
 }
 
 /// One captured picture, shared with every stream that shows it.
@@ -384,15 +454,19 @@ pub fn capture_output_rgba(output: &str) -> Result<(u32, u32, Vec<u8>)> {
     let frame = source
         .next(Some(Instant::now() + super::WGC_START_TIMEOUT))?
         .context("the desktop gave no picture")?;
-    let (width, height) = (frame.width(), frame.height());
+    let picture = Picture::compositor(frame);
+    let (width, height) = (picture.width, picture.height);
     ensure!(
         !gamescope::reserved() && (width, height) == (display.width, display.height),
         "the selected output changed during capture"
     );
-    let bytes = frame
-        .bytes()
-        .context("the desktop gave no readable pixels")?;
-    let stride = frame.stride() as usize;
+    let fourcc = picture.fourcc();
+    let rgba = picture
+        .with_bytes(|bytes, stride| rgba(bytes, stride, (width, height), fourcc))?
+        .context("the desktop gave no readable pixels")??;
+    Ok((width, height, rgba))
+}
+fn rgba(bytes: &[u8], stride: usize, (width, height): (u32, u32), fourcc: u32) -> Result<Vec<u8>> {
     let row = width as usize * 4;
     ensure!(
         row > 0
@@ -402,14 +476,13 @@ pub fn capture_output_rgba(output: &str) -> Result<(u32, u32, Vec<u8>)> {
         "the capture is incomplete"
     );
     let mut rgba = Vec::with_capacity(row * height as usize);
-    let fourcc = frame.fourcc();
     for line in bytes.chunks(stride).take(height as usize) {
         for pixel in line[..row].as_chunks::<4>().0 {
             let [b, g, r, a] = repack(u32::from_le_bytes(*pixel), fourcc, false).to_le_bytes();
             rgba.extend([r, g, b, a]);
         }
     }
-    Ok((width, height, rgba))
+    Ok(rgba)
 }
 
 /// A pixel of the layout `fourcc` as opaque BGRA, or as RGBA with 10 bits a colour.
@@ -445,6 +518,37 @@ fn repack(value: u32, fourcc: u32, ten_bit: bool) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How a compositor lays `wanted`, `width` pixels wide, into a turned monitor's buffer: the
+    /// monitor's own top row is the picture's right edge at 90, its left edge at 270.
+    #[test]
+    fn turned_pictures_come_out_upright() {
+        let pixels = |numbers: &[u8]| numbers.iter().flat_map(|n| [*n; 4]).collect::<Vec<u8>>();
+        // 1 2 3
+        // 4 5 6
+        let wanted = pixels(&[1, 2, 3, 4, 5, 6]);
+        for (transform, size, buffer) in [
+            (0, (3, 2), [1, 2, 3, 4, 5, 6]),
+            (1, (2, 3), [3, 6, 2, 5, 1, 4]),
+            (2, (3, 2), [6, 5, 4, 3, 2, 1]),
+            (3, (2, 3), [4, 1, 5, 2, 6, 3]),
+            (4, (3, 2), [3, 2, 1, 6, 5, 4]),
+            (5, (2, 3), [1, 4, 2, 5, 3, 6]),
+            (6, (3, 2), [4, 5, 6, 1, 2, 3]),
+            (7, (2, 3), [6, 3, 5, 2, 4, 1]),
+        ] {
+            let stride = size.0 * 4 + 8;
+            let mut rows: Vec<Vec<u8>> = pixels(&buffer)
+                .chunks(size.0 * 4)
+                .map(|row| [row, &[0xee; 8]].concat())
+                .collect();
+            let turned = upright(&rows.concat(), stride, size, transform, false);
+            assert_eq!(turned, (3, wanted.clone()), "{transform}");
+            rows.reverse();
+            let turned = upright(&rows.concat(), stride, size, transform, true);
+            assert_eq!(turned, (3, wanted.clone()), "{transform} upside down");
+        }
+    }
 
     #[test]
     fn layouts_become_bgra() {

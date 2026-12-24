@@ -84,13 +84,6 @@ impl std::fmt::Display for UnsupportedSurfaceFormat {
     }
 }
 impl std::error::Error for UnsupportedSurfaceFormat {}
-/// AMD Direct Capture's last present.
-#[derive(Clone, Copy, Debug)]
-pub struct Presented {
-    pub index: u64,
-    pub time: Instant,
-}
-
 pub fn wgc_captures_displays() -> bool {
     true
 }
@@ -176,9 +169,6 @@ impl Capture {
             session.set_hardware_cursor(enabled);
         }
     }
-    pub fn amd_presented(&self) -> Option<(Option<Presented>, u64)> {
-        None
-    }
     pub fn backend(&self) -> &'static str {
         match self {
             Self::Driver(_) => "idd-push",
@@ -206,9 +196,6 @@ impl Capture {
     pub fn wait_interval(&self, _idle: Duration, poll: Duration) -> Duration {
         event_driven_wait_interval(false, poll)
     }
-    pub fn enable_frame_notifications(&mut self) -> Result<()> {
-        Ok(())
-    }
     pub fn wait_until(&self, timer: &crate::timing::Timer, deadline: Instant) -> Result<()> {
         match self.frame_signal() {
             Some(signal) => {
@@ -217,15 +204,6 @@ impl Capture {
             None => timer.until(deadline),
         }
         Ok(())
-    }
-    pub fn open_for_stream_reported(
-        name: &str,
-        kind: &str,
-        hdr: bool,
-        config: &Config,
-        warnings: Arc<dyn WarningSink>,
-    ) -> Result<Self> {
-        Self::open_for_stream_with_env(name, kind, hdr, config, warnings, &CaptureEnv::default())
     }
     pub fn open_for_stream_with_env(
         name: &str,

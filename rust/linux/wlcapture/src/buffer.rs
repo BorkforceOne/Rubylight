@@ -11,7 +11,7 @@ use std::{
     ptr::NonNull,
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 use wayland_client::protocol::wl_buffer::WlBuffer;
@@ -70,7 +70,6 @@ impl Returns {
 }
 
 pub(crate) struct Buffer {
-    pub id: u64,
     pub width: u32,
     pub height: u32,
     pub fourcc: u32,
@@ -80,10 +79,6 @@ pub(crate) struct Buffer {
     pub busy: AtomicBool,
     pub proxy: WlBuffer,
     memory: Memory,
-}
-pub(crate) fn next_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 impl Buffer {
     pub fn shared(
@@ -109,7 +104,6 @@ impl Buffer {
             .flatten()
             .ok_or_else(|| Error::Buffer(std::io::Error::last_os_error().to_string()))?;
         Ok(Self {
-            id: next_id(),
             width,
             height,
             fourcc,
@@ -122,7 +116,6 @@ impl Buffer {
     }
     pub fn gpu(object: Allocated, proxy: WlBuffer) -> Self {
         Self {
-            id: next_id(),
             width: object.width,
             height: object.height,
             fourcc: object.fourcc,

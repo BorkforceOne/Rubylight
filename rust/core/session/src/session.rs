@@ -347,6 +347,9 @@ pub struct Session<P = (), A = ()> {
     pub phase_sync: std::sync::Mutex<butterpollo_media_policy::phase_sync::PhaseSync>,
     /// Measures the client's display refresh from the same reports. Linux only.
     pub client_refresh: butterpollo_media_policy::client_refresh::ClientRefresh,
+    /// Its last result in millihertz, 0 before the first: the video thread reads it for every
+    /// limit it steers, and must not wait for the devices' lock. Linux only.
+    pub measured_refresh_mhz: AtomicU32,
     /// Steers the game's frame limit to the client's latch. Linux only.
     pub limit_phase: std::sync::Mutex<butterpollo_media_policy::limit_phase::LimitPhase>,
     /// The stream's current mode and the client's 0x5532 requests to change it.
@@ -567,6 +570,7 @@ impl<P, A> Session<P, A> {
             fec_split_full: AtomicU32::new(0),
             phase_sync: Default::default(),
             client_refresh: Default::default(),
+            measured_refresh_mhz: Default::default(),
             limit_phase: Default::default(),
             reconfigure: std::sync::Mutex::new(reconfigure),
             applied_mode: AtomicU64::new(applied_mode),

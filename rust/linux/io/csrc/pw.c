@@ -847,10 +847,3 @@ void rl_pw_stream_close(struct rl_stream *stream)
 	pw_thread_loop_unlock(stream->pw->loop);
 	free(stream);
 }
-uint32_t rl_pw_stream_node(struct rl_stream *stream)
-{
-	pw_thread_loop_lock(stream->pw->loop);
-	uint32_t id = pw_stream_get_node_id(stream->stream);
-	pw_thread_loop_unlock(stream->pw->loop);
-	return id;
-}

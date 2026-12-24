@@ -280,12 +280,6 @@ impl DisplayOps for Handle {
         }))
     }
 
-    fn color(&self) -> Result<Color> {
-        Ok(Color::default())
-    }
-    fn phase(&self, _: Option<&PhaseRequest>) -> Result<Phase> {
-        Ok(Phase::default())
-    }
     fn stats(&self) -> Result<Stats> {
         Ok(Stats::default())
     }

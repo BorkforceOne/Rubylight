@@ -3,7 +3,7 @@
 //! H.264 on the CPU uses libx264 directly: it hands over each slice as soon as it is done,
 //! changes its bitrate in place and leaves lost pictures out as references. PyroWave runs
 //! directly on Vulkan through its optional 1.x SDK. The remaining video encoding
-//! goes through FFmpeg's libavcodec: VA-API (AMD, Intel), NVENC, Vulkan and Quick Sync, and
+//! goes through FFmpeg's libavcodec: VA-API (AMD, Intel), NVENC, and
 //! x265 and libaom on the CPU.
 //!
 //! One picture goes in and its bitstream comes out before the call returns; no encoder here
@@ -41,7 +41,6 @@ pub enum Backend {
     Vaapi,
     Nvenc,
     Vulkan,
-    Qsv,
 }
 /// Colour as ITU-T H.273 numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +135,7 @@ impl Settings {
     /// FFmpeg's name of the encoder.
     pub fn encoder_name(&self) -> &'static str {
         match (self.backend, self.codec) {
-            (_, Codec::PyroWave) => "pyrowave",
+            (_, Codec::PyroWave) | (Backend::Vulkan, _) => "pyrowave",
             (Backend::Software, Codec::H264) => "libx264",
             (Backend::Software, Codec::Hevc) => "libx265",
             (Backend::Software, Codec::Av1) => "libaom-av1",
@@ -146,12 +145,6 @@ impl Settings {
             (Backend::Nvenc, Codec::H264) => "h264_nvenc",
             (Backend::Nvenc, Codec::Hevc) => "hevc_nvenc",
             (Backend::Nvenc, Codec::Av1) => "av1_nvenc",
-            (Backend::Vulkan, Codec::H264) => "h264_vulkan",
-            (Backend::Vulkan, Codec::Hevc) => "hevc_vulkan",
-            (Backend::Vulkan, Codec::Av1) => "av1_vulkan",
-            (Backend::Qsv, Codec::H264) => "h264_qsv",
-            (Backend::Qsv, Codec::Hevc) => "hevc_qsv",
-            (Backend::Qsv, Codec::Av1) => "av1_qsv",
         }
     }
 }
@@ -385,8 +378,10 @@ impl Encoder {
     /// Reuse a prepared VA display only if the settings still name this exact GPU.
     pub fn open_prepared(settings: &Settings, vaapi: Option<&Vaapi>) -> Result<Self, Error> {
         let s = settings;
-        if s.codec == Codec::PyroWave && s.backend != Backend::Vulkan {
-            return Err(Error("PyroWave requires the Vulkan encoder".into()));
+        if (s.codec == Codec::PyroWave) != (s.backend == Backend::Vulkan) {
+            return Err(Error(
+                "PyroWave and the Vulkan encoder belong together".into(),
+            ));
         }
         let vaapi = vaapi
             .filter(|gpu| {

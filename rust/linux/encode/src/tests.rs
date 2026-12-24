@@ -424,7 +424,7 @@ fn every_codec_keeps_up_with_motion() {
     }
 }
 
-/// The shaders that convert for NVENC (into a buffer) and for Vulkan's encoder (into images), on
+/// The shaders that convert into a buffer and into images, on
 /// whatever Vulkan device there is, also one on the CPU.
 #[test]
 fn the_gpu_conversion_gives_the_exact_codes() {

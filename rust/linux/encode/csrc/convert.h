@@ -8,9 +8,11 @@
 #include <libavutil/frame.h>
 #include <vulkan/vulkan_core.h>
 
-/* Only classify errors from our GPU's own operations, before they can be
- * translated into a generic import refusal. Producer fences use the same errno
- * values. Vulkan results have a different numbering from FFmpeg errors. */
+/* How long a compositor may take to finish a picture it handed over: a busy game, not a hang. */
+#define RL_DRAWN_MS 1000
+
+/* Only for work this GPU was given. A device that does not open, or a producer's late fence, gives
+ * the same errno values and is no hang. Vulkan results have a different numbering from FFmpeg errors. */
 static inline void gpu_result(int ret)
 {
 	if (ret == AVERROR(EIO) || ret == AVERROR(ETIMEDOUT)) rl_gpu_stop();
@@ -24,9 +26,9 @@ static inline VkResult vk_result(VkResult code)
 
 struct rl_convert;
 struct rl_wave;
-/* Where the planes go: an image for each, one image with all as Vulkan's encoder wants them, or a buffer,
+/* Where the planes go: an image for each, or a buffer,
  * which NVENC reads without a copy. */
-enum rl_target { RL_IMAGES, RL_ONE_IMAGE, RL_BUFFER, RL_PLANAR, RL_WARP };
+enum rl_target { RL_IMAGES, RL_BUFFER, RL_PLANAR, RL_WARP };
 /* A buffer with rows of `pitch` bytes, a multiple of 8, and the planes one after the other. The timeline
  * semaphore `done` gets `value` when they are written. `host`: this device's own memory, for tests. */
 struct rl_linear {

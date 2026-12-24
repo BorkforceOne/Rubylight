@@ -222,7 +222,7 @@ int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to)
 	AVVkFrame *f;
 	int ret;
 
-	while ((ret = poll(&written, 1, 100)) < 0 && errno == EINTR);
+	while ((ret = poll(&written, 1, RL_DRAWN_MS)) < 0 && errno == EINTR);
 	if (ret <= 0) return ret ? AVERROR(errno) : AVERROR(ETIMEDOUT);
 	if (!(written.revents & POLLIN)) return AVERROR(EIO);
 	if (fstat(drm->objects[0].fd, &buffer) < 0) return AVERROR(errno);

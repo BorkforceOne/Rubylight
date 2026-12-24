@@ -33,7 +33,8 @@
 #include "wave.h"
 #include "import.h"
 
-enum kind { SOFTWARE, VAAPI, NVENC, VULKAN, QSV };
+/* VULKAN is PyroWave and the frame warp; video codecs do not use it. */
+enum kind { SOFTWARE, VAAPI, NVENC, VULKAN };
 
 struct rl_av {
 	struct rl_settings s;
@@ -49,7 +50,7 @@ struct rl_av {
 	/* GPU conversion */
 	AVBufferRef *drm, *drm_frames;
 	AVFilterGraph *graph;
-	AVFilterContext *source, *sink;    /* VA-API and QSV */
+	AVFilterContext *source, *sink;    /* VA-API */
 	AVBufferRef *vulkan, *vulkan_frames;
 	struct rl_convert *convert;        /* NVENC, VA-API and Vulkan */
 	struct rl_wave *wave;
@@ -145,7 +146,7 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 	c->rc_buffer_size = s->vbv_kbits * 1000;
 	c->rc_initial_buffer_occupancy = c->rc_buffer_size * 3 / 4;
 	/* VA-API keeps the length of a group in 16 bits. */
-	c->gop_size = e->kind == VAAPI || e->kind == VULKAN ? INT16_MAX : INT_MAX;
+	c->gop_size = e->kind == VAAPI ? INT16_MAX : INT_MAX;
 	c->keyint_min = c->gop_size;
 	c->max_b_frames = 0;
 	c->refs = e->kind == SOFTWARE ? 1 : s->references;
@@ -170,12 +171,6 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 		set(c->priv_data, "async_depth", "1");
 		set(c->priv_data, "idr_interval", "0");
 		break;
-	case VULKAN:
-		set(c->priv_data, "async_depth", "1");
-		set(c->priv_data, "tune", "ull");
-		set(c->priv_data, "usage", "stream");
-		set(c->priv_data, "content", "rendered");
-		break;
 	case NVENC:
 		set(c->priv_data, "preset", e->preset ? e->preset : "p1");
 		set(c->priv_data, "tune", "ull");
@@ -191,12 +186,7 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 		set(c->priv_data, "split_encode_mode", text);
 		set(c->priv_data, "aud", "0");
 		break;
-	case QSV:
-		set(c->priv_data, "preset", e->preset ? e->preset : "veryfast");
-		set(c->priv_data, "async_depth", "1");
-		set(c->priv_data, "low_delay_brc", "1");
-		set(c->priv_data, "forced_idr", "1");
-		set(c->priv_data, "recovery_point_sei", "0");
+	case VULKAN: /* no codec of FFmpeg's */
 		break;
 	case SOFTWARE:
 		if (!strcmp(e->codec->name, "libx265")) {
@@ -238,7 +228,6 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
 	else ret = avcodec_open2(c, e->codec, NULL);
 	if (ret >= 0) return 0;
-	if (e->kind != SOFTWARE) gpu_result(ret);
 failed:
 	fail(error, room, e->codec->name, ret);
 	avcodec_free_context(&e->ctx);
@@ -265,12 +254,11 @@ static int memory_input(struct rl_av *e, char *error, size_t room)
 		frames = av_hwframe_ctx_alloc(e->device);
 		if (!frames) return fail(error, room, "no memory for GPU pictures", AVERROR(ENOMEM));
 		f = (AVHWFramesContext *)frames->data;
-		f->format = e->kind == VAAPI ? AV_PIX_FMT_VAAPI : e->kind == QSV ? AV_PIX_FMT_QSV :
-			    e->kind == NVENC ? AV_PIX_FMT_CUDA : AV_PIX_FMT_VULKAN;
+		f->format = e->kind == VAAPI ? AV_PIX_FMT_VAAPI : AV_PIX_FMT_CUDA;
 		f->sw_format = e->memory_format;
 		f->width = e->s.width;
 		f->height = e->s.height;
-		f->initial_pool_size = e->kind == VULKAN ? 0 : 8;
+		f->initial_pool_size = 8;
 		ret = av_hwframe_ctx_init(frames);
 		if (ret < 0) {
 			av_buffer_unref(&frames);
@@ -296,10 +284,7 @@ void *rl_vaapi_open(const char *node, char *error, size_t room)
 	start_log();
 	log_line[0] = 0;
 	int ret = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0);
-	if (ret < 0) {
-		gpu_result(ret);
-		fail(error, room, "opening VA-API", ret);
-	}
+	if (ret < 0) fail(error, room, "opening VA-API", ret);
 	return device;
 }
 
@@ -335,7 +320,6 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 		ret = av_hwdevice_ctx_create(&e->drm, AV_HWDEVICE_TYPE_DRM, e->device_name, NULL, 0);
 		if (ret >= 0) ret = shared_vulkan(e);
 		if (ret < 0) {
-			gpu_result(ret);
 			fail(error, room, "opening Vulkan for PyroWave", ret);
 			goto fail;
 		}
@@ -351,8 +335,6 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	}
 	if (strstr(s->codec, "_vaapi")) { e->kind = VAAPI; type = AV_HWDEVICE_TYPE_VAAPI; }
 	else if (strstr(s->codec, "_nvenc")) { e->kind = NVENC; type = AV_HWDEVICE_TYPE_CUDA; }
-	else if (strstr(s->codec, "_vulkan")) { e->kind = VULKAN; type = AV_HWDEVICE_TYPE_VULKAN; }
-	else if (strstr(s->codec, "_qsv")) { e->kind = QSV; type = AV_HWDEVICE_TYPE_QSV; }
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) { stopped(error, room); goto fail; }
 	e->memory_format = gpu_format(s);
 	if (e->kind == SOFTWARE) {
@@ -365,13 +347,6 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	if (type == AV_HWDEVICE_TYPE_VAAPI && vaapi) {
 		e->device = av_buffer_ref(vaapi);
 		ret = e->device ? 0 : AVERROR(ENOMEM);
-	} else if (type == AV_HWDEVICE_TYPE_VULKAN || type == AV_HWDEVICE_TYPE_QSV) {
-		/* Through the render node, so that the right one of two GPUs is used. */
-		AVBufferRef *base = NULL;
-		ret = av_hwdevice_ctx_create(&base, type == AV_HWDEVICE_TYPE_QSV ? AV_HWDEVICE_TYPE_VAAPI :
-					     AV_HWDEVICE_TYPE_DRM, e->device_name, NULL, 0);
-		if (ret >= 0) ret = av_hwdevice_ctx_create_derived(&e->device, type, base, 0);
-		av_buffer_unref(&base);
 	} else if (type == AV_HWDEVICE_TYPE_NONE || type == AV_HWDEVICE_TYPE_CUDA) {
 		/* CUDA is derived from the exact GPU's Vulkan device at input setup. */
 		ret = 0;
@@ -379,7 +354,6 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 		ret = av_hwdevice_ctx_create(&e->device, type, e->device_name, NULL, 0);
 	}
 	if (ret < 0) {
-		gpu_result(ret);
 		fail(error, room, "the GPU's encoder is not available", ret);
 		goto fail;
 	}
@@ -420,10 +394,7 @@ int rl_av_planes(struct rl_av *e, struct rl_plane planes[3], char *error, size_t
 
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->by_dmabuf) return fail(error, room, "the encoder takes GPU buffers", AVERROR(EINVAL));
-	if (!e->input && (ret = memory_input(e, error, room)) < 0) {
-		if (e->kind != SOFTWARE) gpu_result(ret);
-		return ret;
-	}
+	if (!e->input && (ret = memory_input(e, error, room)) < 0) return ret;
 	if (!e->input) return fail(error, room, "the encoder did not start", AVERROR(EINVAL));
 	/* The encoder may still hold the last picture; then this makes a new one. */
 	ret = av_frame_make_writable(e->input);
@@ -514,7 +485,6 @@ int rl_av_prepare(const char *device, char *error, size_t room)
 	if (ret >= 0) ret = shared_vulkan(&e);
 	av_buffer_unref(&e.vulkan);
 	av_buffer_unref(&e.drm);
-	gpu_result(ret);
 	return ret < 0 ? fail(error, room, "opening the GPU with Vulkan", ret) : 0;
 }
 
@@ -528,9 +498,8 @@ static int make_convert(struct rl_av *e, const struct rl_dmabuf *image, char *er
 	ret = drm_input(e, image, format, error, room);
 	if (ret < 0) return ret;
 	if (!e->vulkan) {
-		if (e->kind == VULKAN && !e->warp) e->vulkan = av_buffer_ref(e->device);
-		else ret = shared_vulkan(e);
-		if (ret < 0 || !e->vulkan) return fail(error, room, "opening the GPU with Vulkan", ret);
+		ret = shared_vulkan(e);
+		if (ret < 0) return fail(error, room, "opening the GPU with Vulkan", ret);
 	}
 	ret = av_hwframe_ctx_create_derived(&e->vulkan_frames, AV_PIX_FMT_VULKAN, e->vulkan, e->drm_frames, AV_HWFRAME_MAP_READ);
 	if (ret >= 0) e->import = rl_import_open(e->vulkan_frames, &ret);
@@ -538,7 +507,7 @@ static int make_convert(struct rl_av *e, const struct rl_dmabuf *image, char *er
 	/* It keeps no size of the source: only the target's, which stays. */
 	if (!e->convert) {
 		enum AVPixelFormat output = gpu_format(&e->s);
-		enum rl_target target = e->kind == VULKAN ? RL_ONE_IMAGE : RL_BUFFER;
+		enum rl_target target = RL_BUFFER;
 		if (e->warp) target = RL_WARP;
 		else if (e->wave) {
 			target = RL_PLANAR;
@@ -629,10 +598,10 @@ static int make_graph(struct rl_av *e, const struct rl_dmabuf *image, char *erro
 			 (w - image->width) / 2, (h - image->height) / 2);
 	}
 	snprintf(text, sizeof(text),
-		 "hwmap=mode=read%s,%sscale_vaapi=w=%d:h=%d:format=%s:mode=fast:out_color_matrix=%s:out_range=%s%s",
-		 e->kind == VAAPI ? "" : ":derive_device=vaapi", pad, s->width, s->height, av_get_pix_fmt_name(gpu_format(s)),
+		 "hwmap=mode=read,%sscale_vaapi=w=%d:h=%d:format=%s:mode=fast:out_color_matrix=%s:out_range=%s",
+		 pad, s->width, s->height, av_get_pix_fmt_name(gpu_format(s)),
 		 s->matrix == AVCOL_SPC_BT2020_NCL ? "bt2020nc" : s->matrix == AVCOL_SPC_BT709 ? "bt709" : "smpte170m",
-		 s->full_range ? "full" : "limited", e->kind == QSV ? ",hwmap=derive_device=qsv" : "");
+		 s->full_range ? "full" : "limited");
 	out->name = av_strdup("in");
 	out->filter_ctx = e->source;
 	in->name = av_strdup("out");
@@ -640,7 +609,7 @@ static int make_graph(struct rl_av *e, const struct rl_dmabuf *image, char *erro
 	ret = avfilter_graph_parse_ptr(e->graph, text, &in, &out, NULL);
 	/* VASurfaceID belongs to a display. Use the same one as the encoder and
 	 * Vulkan outputs, even if a format change rebuilds this filter graph. */
-	if (ret >= 0 && e->kind == VAAPI) {
+	if (ret >= 0) {
 		AVFilterContext *map = e->source->outputs[0]->dst;
 		map->hw_device_ctx = av_buffer_ref(e->device);
 		if (!map->hw_device_ctx) ret = AVERROR(ENOMEM);
@@ -687,11 +656,7 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 		e->import = NULL;
 		av_buffer_unref(&e->vulkan_frames);
 		ret = vulkan ? make_convert(e, image, error, room) : make_graph(e, image, error, room);
-		if (ret < 0) {
-			/* Device, frame pool and filter graph setup precede producer import. */
-			gpu_result(ret);
-			return ret;
-		}
+		if (ret < 0) return ret;
 		e->in_width = image->width;
 		e->in_height = image->height;
 		e->in_fourcc = image->fourcc;
@@ -740,8 +705,16 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 	ret = av_buffersrc_add_frame(e->source, frame);
 	av_frame_free(&frame);
 	if (ret >= 0) ret = av_buffersink_get_frame(e->sink, converted);
-	gpu_result(ret);
 	return ret < 0 ? fail(error, room, "converting on the GPU", ret) : 0;
+}
+
+/* A late picture, or a moment without memory or descriptors, says nothing about whether this GPU
+ * can read the buffers. */
+static int not_imported(int ret)
+{
+	if (rl_gpu_stopped()) return AVERROR(EIO);
+	return ret == AVERROR(ETIMEDOUT) || ret == AVERROR(ENOMEM) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE) ?
+		ret : RL_REFUSED;
 }
 
 struct rl_av *rl_warp_open(const char *node)
@@ -776,7 +749,7 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 		e->budget = budget;
 		ret = from_dmabuf(e, image, converted, error, room);
 		av_frame_free(&converted);
-		if (ret < 0) return rl_gpu_stopped() ? AVERROR(EIO) : RL_REFUSED;
+		if (ret < 0) return not_imported(ret);
 	} else {
 		if (!e->input) return fail(error, room, "no picture was given", AVERROR(EINVAL));
 		ret = rl_wave_upload(e->wave, e->input, budget, error, room);
@@ -837,7 +810,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 		e->by_dmabuf = 1;
 		ret = from_dmabuf(e, image, frame, error, room);
 		if (ret < 0) {
-			ret = rl_gpu_stopped() ? AVERROR(EIO) : RL_REFUSED;
+			ret = not_imported(ret);
 			goto done;
 		}
 		if (ret >= 0 && !e->ctx) ret = open_codec(e, frame->hw_frames_ctx, error, room);
@@ -878,6 +851,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
 	if (ret >= 0) ret = avcodec_send_frame(e->ctx, frame);
 	if (ret < 0) {
+		if (e->kind != SOFTWARE) gpu_result(ret);
 		fail(error, room, "encoding", ret);
 		goto done;
 	}
@@ -888,6 +862,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 		goto done;
 	}
 	if (ret < 0) {
+		if (e->kind != SOFTWARE) gpu_result(ret);
 		fail(error, room, "encoding", ret);
 		goto done;
 	}
@@ -895,7 +870,6 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	emit(context, &(struct rl_piece){ e->packet->data, e->packet->size, 1, ret });
 	av_packet_unref(e->packet);
 done:
-	if (e->kind != SOFTWARE) gpu_result(ret);
 	av_frame_free(&frame);
 	return ret;
 }
@@ -980,7 +954,7 @@ done:
 }
 
 /* For tests: converts one BGR0 picture on the first Vulkan device, which may run on the CPU.
- * `slices`: 1 for all planes in one image, 2 for a buffer. `out` gets the planes one after the other without gaps. */
+ * `slices`: 2 for a buffer. `out` gets the planes one after the other without gaps. */
 int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width, int height, uint8_t *out, size_t length,
 		    int times, char *error, size_t room)
 {
@@ -999,7 +973,7 @@ int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width,
 		if (!rl_gpu_stopped()) ret = 1;
 		goto done;
 	}
-	convert = rl_convert_open(device, s, gpu_format(s), s->slices == 2 ? RL_BUFFER : s->slices ? RL_ONE_IMAGE : RL_IMAGES, 0,
+	convert = rl_convert_open(device, s, gpu_format(s), s->slices == 2 ? RL_BUFFER : RL_IMAGES, 0,
 				  error, room);
 	if (!convert) { ret = AVERROR_EXTERNAL; goto done; }
 	frames = av_hwframe_ctx_alloc(device);

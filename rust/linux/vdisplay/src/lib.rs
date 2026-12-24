@@ -543,41 +543,6 @@ pub struct State {
     pub turn_on: TurnOn,
 }
 
-/// The colour pipeline for [`Properties::COLOR`]: degamma, matrix, gamma. Empty tables are
-/// linear.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Color {
-    pub serial: u64,
-    pub degamma: Vec<[u16; 3]>,
-    /// Row major.
-    pub ctm: Option<[f64; 9]>,
-    pub gamma: Vec<[u16; 3]>,
-}
-
-/// A change to the vblank grid. The timer moves there by at most `max_slew` per vblank.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PhaseRequest {
-    /// Put vblanks at this CLOCK_MONOTONIC time plus whole periods.
-    pub anchor_ns: Option<u64>,
-    /// Move the grid once; positive is later.
-    pub shift_ns: Option<i64>,
-    /// Run faster by so many parts per billion, within 5,000,000 (0.5 %).
-    pub rate_ppb: Option<i32>,
-    /// `None`: 1/64 of a period.
-    pub max_slew: Option<Duration>,
-}
-
-/// Where the vblank grid is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Phase {
-    pub last_vblank_ns: u64,
-    pub next_vblank_ns: u64,
-    pub vblank_count: u64,
-    pub period_ps: u64,
-    /// The part of the last request still to be slewed.
-    pub pending_ns: i64,
-}
-
 /// Counters since the display was created.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -615,8 +580,6 @@ pub(crate) trait DisplayOps: Send + Sync {
     fn configure(&self, change: &Reconfigure) -> Result<()>;
     fn state(&self) -> Result<State>;
     fn cursor(&self, known_image: u64) -> Result<Cursor>;
-    fn color(&self) -> Result<Color>;
-    fn phase(&self, request: Option<&PhaseRequest>) -> Result<Phase>;
     fn stats(&self) -> Result<Stats>;
     fn destroy(&self) -> Result<()>;
 }
@@ -818,18 +781,6 @@ impl Display {
         self.inner.ops.cursor(known_image)
     }
 
-    pub fn color(&self) -> Result<Color> {
-        self.inner.ops.color()
-    }
-
-    pub fn phase(&self) -> Result<Phase> {
-        self.inner.ops.phase(None)
-    }
-
-    pub fn set_phase(&self, request: &PhaseRequest) -> Result<Phase> {
-        self.inner.ops.phase(Some(request))
-    }
-
     pub fn stats(&self) -> Result<Stats> {
         self.inner.ops.stats()
     }
@@ -889,10 +840,21 @@ impl Frame {
         }
     }
 
+    /// Waits for the picture, but not for ever: a compositor whose GPU hangs never finishes it.
+    pub fn drawn(&self) -> Result<()> {
+        if self.wait_rendered(Some(Duration::from_secs(1)))? {
+            return Ok(());
+        }
+        Err(Error::Os {
+            operation: "wait for the compositor to finish a picture",
+            source: std::io::ErrorKind::TimedOut.into(),
+        })
+    }
+
     /// The pixels, for software encoders: waits for the fence, then maps the buffer. The
     /// mapping is kept for the buffer's next frame.
     pub fn map(&self) -> Result<CpuImage<'_>> {
-        self.wait_rendered(None)?;
+        self.drawn()?;
         let fds = self.dmabuf()?;
         self.display.inner.buffers.map(&self.info, &fds)
     }

@@ -3,9 +3,6 @@
 //! capture already uses, so there is nothing to refine.
 use std::time::Instant;
 
-pub fn start_failures() -> u32 {
-    0
-}
 pub fn last_error() -> Option<String> {
     None
 }

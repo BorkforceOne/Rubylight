@@ -56,7 +56,6 @@ impl Session {
             ten_bit: hdr,
             dmabuf: gpu.then(|| wl::DmaBuf {
                 node: device.node.clone(),
-                accepted: Vec::new(),
             }),
         };
         let (runner, ()) = Runner::start("desktop-capture", move |slot, ready| {
