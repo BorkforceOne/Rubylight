@@ -918,23 +918,32 @@ impl Media {
                     // preserves (18) instead of the cancelled one `new`
                     // leaves (14); without MMCSS both raise the same way.
                     leases.priority = Some(Priority::input());
-                    leases.display_power = stream_display_power();
-                    leases.streaming = Some(crate::win_bridge::enter_streaming_scope());
-                    let Some(config) = session.configure(&mut workers)? else {
+                    let timeline = &s.launch.timeline;
+                    leases.display_power = timeline.step("display power", stream_display_power);
+                    leases.streaming = Some(timeline.step("priorities", || {
+                        crate::win_bridge::enter_streaming_scope()
+                    }));
+                    let configured = timeline.step("settings", || session.configure(&mut workers));
+                    let Some(config) = configured? else {
                         return Ok(());
                     };
-                    let Some(display) =
-                        session.prepare_display(&config.c, &mut leases.stream_preparation)?
-                    else {
+                    let taken = timeline.step("stream display", || {
+                        session.prepare_display(&config.c, &mut leases.stream_preparation)
+                    });
+                    let Some(display) = taken? else {
                         return Ok(());
                     };
-                    leases.privacy_curtain = Some(h.privacy_curtain.begin_stream(
-                        s.launch.id.clone(),
-                        &config.c,
-                        Some(display.output.clone()),
-                        &h.directory,
-                    ));
-                    leases.app_window = session.start_app_window(&config.c, &display.prepared)?;
+                    leases.privacy_curtain = Some(timeline.step("curtain", || {
+                        h.privacy_curtain.begin_stream(
+                            s.launch.id.clone(),
+                            &config.c,
+                            Some(display.output.clone()),
+                            &h.directory,
+                        )
+                    }));
+                    leases.app_window = timeline.step("app window", || {
+                        session.start_app_window(&config.c, &display.prepared)
+                    })?;
                     let Some(capture) = session.start_capture(
                         &config.c,
                         &config.timer,
