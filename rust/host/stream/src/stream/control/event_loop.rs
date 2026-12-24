@@ -1163,7 +1163,13 @@ mod goodbye_tests {
             let fixture = crate::state::test_support::Fixture::new();
             let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
             launch.isolated = true;
-            let session = Session::new(launch, Default::default());
+            // The first control encryption, whose nonce names no direction, so that `goodbye` can
+            // open what the host sealed.
+            let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+                encryption: 0,
+                ..Default::default()
+            };
+            let session = Session::new(launch, negotiated);
             fixture
                 .host
                 .sessions
@@ -1217,7 +1223,7 @@ mod goodbye_tests {
                     let (_, kind, payload) = butterpollo_media_policy::packet::decrypt_control(
                         &self.session.launch.key,
                         packet.data(),
-                        self.session.config.encryption & 1 != 0,
+                        false,
                     )
                     .unwrap();
                     if kind == 0x0109 {
