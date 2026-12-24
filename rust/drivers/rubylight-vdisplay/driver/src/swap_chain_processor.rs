@@ -61,7 +61,7 @@ fn hr_success(hr: NTSTATUS) -> bool {
 
 /// Raise the swap chain's processing queue/device to realtime GPU priority (default on), so a
 /// GPU-saturating game does not starve the copy every frame depends on. `RLVD_NO_RT_GPU`
-/// (any value, then a device restart) turns it off.
+/// (any value, then a device restart) turns it and the D3D11 GPU thread priority off.
 pub fn rt_gpu_enabled() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
@@ -216,7 +216,7 @@ impl SwapChainProcessor {
         target_id: u32,
     ) {
         let (wake, available_buffer_event) = events;
-        let mut copier = match Copier::new(d3d12, rt_gpu_enabled() && device.raised()) {
+        let mut copier = match Copier::new(d3d12, device.raised()) {
             Ok(c) => c,
             Err(e) => {
                 dbglog!(
@@ -443,7 +443,7 @@ impl SwapChainProcessor {
         // `GPU thread` is what the card's driver granted this device; a refusal of either leaves
         // the copies at the priority they have.
         let thread = device.thread_priority();
-        if rt_gpu_enabled() && device.raised() {
+        if device.raised() {
             let rt = IDARG_IN_SETREALTIMEGPUPRIORITY {
                 pDevice: dxgi_device.as_raw().cast(),
             };

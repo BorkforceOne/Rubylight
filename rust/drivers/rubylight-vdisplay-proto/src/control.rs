@@ -241,8 +241,10 @@ pub const CAP_D3D12_SWAP_CHAIN: u32 = 1 << 6;
 /// [`InfoReply::caps`]: [`IOCTL_ADD_PAIR`] creates a monitor that lists two sizes on arrival.
 /// Windows fixes what it can set then, so a host without this bit offers no change of size.
 pub const CAP_ADD_PAIR: u32 = 1 << 7;
-/// [`InfoReply::caps`]: [`ADD_FLAG_COPY_PRIORITY`] is known. An older driver refuses the flag, so
-/// a host sends it only to one with this bit.
+/// [`InfoReply::caps`]: [`ADD_FLAG_COPY_PRIORITY`] is known and will be followed. An older driver
+/// refuses the flag, so a host sends it only to one with this bit. A driver told by
+/// `RLVD_NO_RT_GPU` not to raise any priority, or that lost an NVIDIA card with it, leaves the bit
+/// out and copies at normal priority.
 pub const CAP_COPY_PRIORITY: u32 = 1 << 8;
 
 /// [`IOCTL_GET_INFO`] reply.

@@ -49,8 +49,10 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 | CAP_SCOPED_CLEAR
                 | CAP_FENCE_RING
                 | CAP_HARDWARE_CURSOR
-                | CAP_ADD_PAIR
-                | CAP_COPY_PRIORITY;
+                | CAP_ADD_PAIR;
+            if crate::direct_3d_device::offers_nvidia_priority() {
+                caps |= CAP_COPY_PRIORITY;
+            }
             // Advertise keyed-mutex D3D11 rings unless every monitor is forced onto D3D12,
             // and advertise opt-in IddCx 1.11 D3D12 swap chains when the OS supports them.
             if !crate::entry::force_d3d12() {

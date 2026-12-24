@@ -72,19 +72,32 @@ const HIGHEST_THREAD: i32 = 7;
 static LOST_WHILE_RAISED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the pictures are copied at the highest GPU priority, so that a game that fills the card
-/// does not hold them up: always on AMD, on NVIDIA when the host asked for it (`asked`),
-/// `RLVD_NO_RT_GPU` is not set (`enabled`) and no card was lost with it (`lost`). Other makes keep
-/// normal priority.
+/// does not hold them up: on AMD, and on NVIDIA when the host asked for it (`asked`) and no card was
+/// lost with it (`lost`). `RLVD_NO_RT_GPU` (`enabled` is false) turns it off for both. Other makes
+/// keep normal priority.
 ///
 /// 7.7.1 to 8.1.2 left NVIDIA out because of two reports. #249 turned out to be Memory Integrity
-/// inside a virtual machine. #263 ended with the fix for repeated changes of the display layout
-/// (confirmed on 7.8.8). A game can lose frames to work that goes first.
+/// inside a virtual machine. #263 ended with the fix for repeated changes of the display layout,
+/// confirmed on 7.8.8. That version copied at normal priority on NVIDIA, so the report does not
+/// clear D3D11's priority 7: look here first when an NVIDIA card is reset. A game can lose frames
+/// to work that goes first.
 fn raises(vendor_id: u32, asked: bool, enabled: bool, lost: bool) -> bool {
     match vendor_id {
-        VENDOR_AMD => true,
+        VENDOR_AMD => enabled,
         VENDOR_NVIDIA => asked && enabled && !lost,
         _ => false,
     }
+}
+
+/// Whether an NVIDIA card's pictures can go first in this driver process. The host asks for it only
+/// where the driver offers it (`CAP_COPY_PRIORITY`), so it knows what it gets.
+pub fn offers_nvidia_priority() -> bool {
+    raises(
+        VENDOR_NVIDIA,
+        true,
+        crate::swap_chain_processor::rt_gpu_enabled(),
+        LOST_WHILE_RAISED.load(Ordering::Acquire),
+    )
 }
 
 pub struct Direct3DDevice {
@@ -483,10 +496,11 @@ mod tests {
     const INTEL: u32 = 0x8086;
 
     #[test]
-    fn amd_copies_first_whatever_the_host_asks() {
-        for bits in 0..8 {
-            let [asked, enabled, lost] = [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0];
-            assert!(raises(VENDOR_AMD, asked, enabled, lost));
+    fn amd_copies_first_whatever_the_host_asks_unless_it_is_turned_off() {
+        for bits in 0..4 {
+            let [asked, lost] = [bits & 1 != 0, bits & 2 != 0];
+            assert!(raises(VENDOR_AMD, asked, true, lost));
+            assert!(!raises(VENDOR_AMD, asked, false, lost), "RLVD_NO_RT_GPU");
         }
     }
 
