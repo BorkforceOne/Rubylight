@@ -230,6 +230,58 @@ fn a_helper_that_never_starts_is_tried_less_and_less_often() {
     assert_eq!(log.matches("WARN").count(), 1, "{log}");
 }
 
+/// Nothing is started on a hung card, and a helper that dies while a card is
+/// hung is none of the three crashes.
+#[test]
+fn a_hung_card_starts_no_probe_and_counts_no_crash() {
+    use std::{any::Any, sync::Mutex, sync::OnceLock};
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    static CARDS: OnceLock<crate::stall_watch::Cards> = OnceLock::new();
+    static HUNG: Mutex<Option<Box<dyn Any + Send>>> = Mutex::new(None);
+    fn hang() {
+        let card = CARDS.get().unwrap().silent_card(Duration::from_secs(60));
+        *HUNG.lock().unwrap() = Some(Box::new(card));
+    }
+    fn answer() {
+        HUNG.lock().unwrap().take();
+    }
+    fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
+        // The first two die in the reset that ends a hang.
+        if CALLS.fetch_add(1, Ordering::AcqRel) < 2 {
+            hang();
+        }
+        Err(Crashed::new("exited before replying (0xc0000005)").into())
+    }
+    let f = Fixture::new();
+    f.host.codecs.store(STANDARD, Ordering::Release);
+    CARDS.set(f.host.cards.clone()).ok().unwrap();
+    hang();
+    let config = f.host.config.read().unwrap().clone();
+    let (_, later) = f.host.pass_pyrowave_probe(&config, 0, true, probe);
+    assert!(later.is_some());
+    let host = f.host.clone();
+    let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(CALLS.load(Ordering::Acquire), 0, "started on a hung card");
+    answer();
+    // The second try comes at once, the third only when the gate says so.
+    for (died, wait) in [(1, Duration::from_millis(700)), (2, PYROWAVE_AGAIN * 2)] {
+        until("the probe after the hang", || {
+            CALLS.load(Ordering::Acquire) == died
+        });
+        std::thread::sleep(wait);
+        assert_eq!(
+            CALLS.load(Ordering::Acquire),
+            died,
+            "started on a hung card"
+        );
+        answer();
+    }
+    // Three crashes of its own keep it off, the two in resets not counted.
+    assert_eq!(retry.join().unwrap(), 5);
+    assert!(warning(&f).unwrap().contains("crashed 3 times"));
+}
+
 #[test]
 fn a_stream_that_starts_stops_the_probe_until_it_ends() {
     static CALLS: AtomicU32 = AtomicU32::new(0);

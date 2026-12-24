@@ -229,7 +229,7 @@ pub(super) fn pyrowave_pass(result: Result<u32>, previous: u32) -> (u32, Option<
         Ok(optional) => (optional, None),
         Err(error) if error.is::<butterpollo_win_graphics::codec_probe::Interrupted>() => {
             tracing::debug!(
-                "optional PyroWave probe stopped for a stream; it runs again once no stream runs"
+                "optional PyroWave probe stopped for a stream or a hung card; it runs again later"
             );
             (previous, Some(Duration::from_secs(5)))
         }
@@ -826,7 +826,8 @@ impl Host {
             return (pyrowave, None);
         }
         let streaming = || !self.sessions.lock().unwrap().idle();
-        let result = if streaming() {
+        // Nothing new is started on a hung card either.
+        let result = if streaming() || self.cards.hung() {
             Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
         } else {
             probe(config, &streaming)
@@ -871,7 +872,8 @@ impl Host {
             }
             Err(error) => error,
         };
-        if error.is::<Crashed>() {
+        // A crash while a card is hung is not one of the three.
+        if error.is::<Crashed>() && !self.cards.hung() {
             self.pyrowave_crashes
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
@@ -1042,6 +1044,9 @@ impl Host {
             // Another check may have found it while this one waited.
             if !ready || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0 {
                 return attempts;
+            }
+            if self.cards.hung() {
+                continue;
             }
             let config = self.config.read().unwrap().clone();
             let result = {
