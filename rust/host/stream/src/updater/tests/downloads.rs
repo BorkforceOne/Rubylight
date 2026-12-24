@@ -524,9 +524,9 @@ fn a_paused_download_resumes_only_the_same_installer_and_only_from_a_matching_ra
     Ok(())
 }
 /// A temporary folder, removed with what is in it.
-struct Temporary(PathBuf);
+pub(in crate::updater) struct Temporary(pub PathBuf);
 impl Temporary {
-    fn new() -> Self {
+    pub(in crate::updater) fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "butterpollo-download-test-{}",
             uuid::Uuid::new_v4()

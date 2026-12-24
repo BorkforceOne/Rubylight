@@ -36,12 +36,6 @@ pub fn is_installed_host(profile: &Path) -> bool {
         && std::env::current_exe().is_ok_and(|program| program.parent().is_some_and(installed_in))
 }
 
-/// A locally built distribution package has no updater command the host can promise.
-pub fn package_manager(
-    _installed: bool,
-) -> Option<butterpollo_session::installed_by::PackageManager> {
-    None
-}
 pub fn name() -> &'static str {
     NAME
 }

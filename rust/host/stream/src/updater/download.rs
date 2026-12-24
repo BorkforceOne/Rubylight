@@ -1,6 +1,6 @@
 //! Installer download, range resumption, staging folder security, and cleanup.
 
-use super::{Installer, busy, client_with, now, supported};
+use super::{Installer, busy, client_with, now, platform};
 use crate::state::Shared;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -73,7 +73,9 @@ pub(super) async fn download(h: &Shared, id: &str, candidate: &Installer) -> Res
             let kept = h.updates.lock().unwrap()["partial"].take();
             match resumable(&kept, &candidate) {
                 Some(path) => Ok(path),
-                None => Ok(prepare_download(&install_folder()?, &id)?.join("setup.exe")),
+                None => {
+                    Ok(prepare_download(&platform::download_folder(&h)?, &id)?.join("setup.exe"))
+                }
             }
         })
         .await??
@@ -124,13 +126,6 @@ pub(super) fn resumable(kept: &Value, candidate: &Installer) -> Option<PathBuf> 
     (metadata.is_file() && metadata.len() > 0 && metadata.len() < candidate.size).then_some(path)
 }
 
-/// The folder this host runs from, which setup installed and secured.
-fn install_folder() -> Result<PathBuf> {
-    Ok(std::env::current_exe()?
-        .parent()
-        .context("installation folder missing")?
-        .to_path_buf())
-}
 /// Setup's staging folder in the installation folder (setup's
 /// `install::staging_root`). The installer is downloaded there, never to
 /// ProgramData: Defender's cloud model scores an unsigned setup that runs
@@ -262,11 +257,11 @@ pub(super) fn tidy_downloads(h: &Shared) {
     // A paused or broken-off download's folder stays for its next try.
     if matches!(phase.as_str(), Some("downloading" | "ready" | "installing"))
         || partial
-        || !supported(h)
+        || !platform::supported(h)
     {
         return;
     }
-    let Ok(install) = install_folder() else {
+    let Ok(install) = platform::download_folder(h) else {
         return;
     };
     let staging = staging_folder(&install);

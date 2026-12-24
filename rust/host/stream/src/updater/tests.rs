@@ -1,6 +1,6 @@
 //! Unit tests for updater scheduling, queue transitions, and polling.
 
-mod downloads;
+pub(super) mod downloads;
 
 use super::*;
 struct Fixture {
@@ -157,13 +157,7 @@ fn install_now_does_not_wait_for_an_idle_host() {
     // no installed service, so that step fails.
     let state = h.updates.lock().unwrap();
     assert_eq!(state["phase"], "failed");
-    assert!(
-        state["error"]
-            .as_str()
-            .unwrap()
-            .contains("installed Windows service"),
-        "{state}"
-    );
+    assert_eq!(state["error"], platform::UNSUPPORTED);
     drop(state);
     // Without it the busy host keeps the update waiting.
     *h.updates.lock().unwrap() = json!({"phase":"ready","idle_since":0});
@@ -191,12 +185,7 @@ fn the_installer_is_hashed_with_no_lock_held_and_checked_again_after() {
     assert_eq!(hashes.get(), 1);
     let state = h.updates.lock().unwrap().clone();
     assert_eq!(state["phase"], "failed");
-    assert!(
-        state["error"]
-            .as_str()
-            .unwrap()
-            .contains("installed Windows service")
-    );
+    assert_eq!(state["error"], platform::UNSUPPORTED);
     // Cancelled and downloaded again while it was hashed: nothing starts,
     // and the next poll hashes the new download.
     *h.updates.lock().unwrap() = ready.clone();
@@ -536,10 +525,7 @@ fn the_daily_check_counts_the_last_check_before_a_restart() {
 #[ignore = "downloads the official public installer; never executes it"]
 async fn official_release_download_verifies_with_github_digest() -> Result<()> {
     let f = Fixture::new();
-    let releases: Vec<Value> = super::releases(&client(Duration::from_secs(35))?)
-        .await?
-        .json()
-        .await?;
+    let releases = release_list(&client(Duration::from_secs(35))?).await?;
     let candidate = releases
         .iter()
         .find_map(|r| installer(r).ok())

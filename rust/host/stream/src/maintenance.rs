@@ -34,15 +34,21 @@ fn compatible_release(release: &Value, config: &butterpollo_config::config::Conf
     release["draft"] != true
         && (release["prerelease"] != true || config.boolean("notify_pre_releases", false))
         && release["assets"].as_array().is_some_and(|assets| {
-            assets.iter().any(|asset| {
-                asset["name"].as_str().is_some_and(|name| {
-                    (name.starts_with("butterpollo-rust-") && name.ends_with(".zip"))
-                        || (name.starts_with("butterpollo-setup-") && name.ends_with(".exe"))
-                        || (name.starts_with("rubylight-") && name.ends_with("-windows-x64.zip"))
-                        || (name.starts_with("rubylight-setup-") && name.ends_with(".exe"))
-                })
-            })
+            assets
+                .iter()
+                .any(|asset| asset["name"].as_str().is_some_and(for_this_system))
         })
+}
+#[cfg(windows)]
+fn for_this_system(name: &str) -> bool {
+    (name.starts_with("butterpollo-rust-") && name.ends_with(".zip"))
+        || (name.starts_with("butterpollo-setup-") && name.ends_with(".exe"))
+        || (name.starts_with("rubylight-") && name.ends_with("-windows-x64.zip"))
+        || (name.starts_with("rubylight-setup-") && name.ends_with(".exe"))
+}
+#[cfg(not(windows))]
+fn for_this_system(name: &str) -> bool {
+    name.starts_with("rubylight-") && name.contains("-linux-x86_64.")
 }
 
 fn release_metadata(mut release: Value) -> Value {
@@ -90,15 +96,7 @@ pub fn trigger_update(h: &Shared) {
     tokio::spawn(async move {
         let result = async {
             let client = crate::updater::client(Duration::from_secs(35))?;
-            let mut response = crate::updater::releases(&client).await?;
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await? {
-                if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                    bail!("release response exceeds the limit");
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            let releases: Vec<Value> = serde_json::from_slice(&bytes)?;
+            let releases = crate::updater::release_list(&client).await?;
             // This executable must never advertise an installer for the former C++ host.
             Ok::<_, anyhow::Error>(
                 releases
@@ -508,12 +506,25 @@ mod tests {
 
     #[test]
     fn release_notifications_require_a_rust_package_and_prereleases_require_opt_in() {
-        for asset in [
-            "butterpollo-rust-2.0.0.zip",
-            "butterpollo-setup-2.0.0.exe",
-            "rubylight-2.0.0-windows-x64.zip",
+        #[cfg(windows)]
+        let (ours, theirs) = (
+            [
+                "butterpollo-rust-2.0.0.zip",
+                "butterpollo-setup-2.0.0.exe",
+                "rubylight-2.0.0-windows-x64.zip",
+                "rubylight-setup-2.0.0.exe",
+            ],
+            "rubylight-2.0.0-linux-x86_64.deb",
+        );
+        #[cfg(not(windows))]
+        let (ours, theirs) = (
+            [
+                "rubylight-2.0.0-linux-x86_64.deb",
+                "rubylight-2.0.0-linux-x86_64.pkg.tar.zst",
+            ],
             "rubylight-setup-2.0.0.exe",
-        ] {
+        );
+        for asset in ours {
             let mut release = json!({"draft":false,"prerelease":false,"assets":[{"name":asset}]});
             assert!(compatible_release(&release, &Config::default()));
             release["prerelease"] = true.into();
@@ -527,6 +538,7 @@ mod tests {
             json!([]),
             json!([{"name":"Vibepollo.exe"}]),
             json!([{"name":"source.zip"}]),
+            json!([{"name":theirs}]),
         ] {
             assert!(!compatible_release(
                 &json!({"assets":assets}),
