@@ -844,4 +844,24 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    #[cfg(windows)]
+    fn uncapped_games_are_told_once_and_forgotten_with_a_limiter() {
+        use butterpollo_media_policy::framegen::Rate;
+        let directory = tempdir().unwrap();
+        let warnings = Warnings::default();
+        let config = butterpollo_config::config::Config::default();
+        let stream = |limiter: bool| {
+            let policy = Policy::resolve(&config, Rate(60_000), true, "none", false).unwrap();
+            games_uncapped(&warnings, &policy.with_provider_available(limiter));
+            visible(directory.path(), &warnings).len()
+        };
+        assert_eq!((stream(true), stream(false), stream(false)), (0, 1, 1));
+        // It is about a missing program, not about something broken.
+        assert_eq!(problem(directory.path(), &warnings), None);
+        dismiss(directory.path(), &warnings, GAMES_UNCAPPED).unwrap();
+        assert_eq!(stream(false), 0, "a dismissed one stays away");
+        assert_eq!((stream(true), stream(false)), (0, 0));
+    }
 }
