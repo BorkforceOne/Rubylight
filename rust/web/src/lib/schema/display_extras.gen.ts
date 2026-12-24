@@ -25,8 +25,8 @@ export const settings: Setting[] = [
   {
     key: 'frame_limiter_enable',
     label: 'Frame limiter',
-    description: "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS), or with the NVIDIA driver where RTSS is missing. Automatic does this on virtual displays only.",
-    details: "The NVIDIA driver's limit counts whole frames, applies to every program during the stream, and a game that is already open may need a restart. Your own limit comes back afterwards. AMD and Intel cards need RTSS. In Automatic mode, RTSS stops capping if the display refresh is below 1.5x the cap to avoid periodic stutter.",
+    description: "Caps games at the stream's frame rate with RivaTuner Statistics Server (RTSS). Automatic does this on virtual displays only.",
+    details: "Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit. The NVIDIA driver's limit counts whole frames, applies to every program during the stream, and a game that is already open may need a restart. Your own limit comes back afterwards. AMD and Intel cards need RTSS. In Automatic mode, RTSS stops capping if the display refresh is below 1.5x the cap to avoid periodic stutter.",
     category: 'frame-limiting',
     group: 'Frame limiter',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic (virtual displays)' }, { value: 'always', label: 'Always (physical and virtual)' }, { value: 'off', label: 'Off (never limit games)' }] },

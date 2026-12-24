@@ -30,7 +30,7 @@
   const provider = (name: string) => providers[name] ?? (name ? 'Other limiter' : 'None');
 </script>
 
-<Panel title="Frame limiter" level={3} description={linuxHost ? 'Limits Vulkan games while streaming.' : 'Caps game frame rates during streams through RTSS, or through the NVIDIA driver where RTSS is missing.'}>
+<Panel title="Frame limiter" level={3} description={linuxHost ? 'Limits Vulkan games while streaming.' : "Caps game frame rates during streams through RTSS. Where RTSS is missing, Rubylight sets the NVIDIA driver's frame limit."}>
   {#snippet actions()}
     {#if limiter}<StatusPill status={limiter.enabled ? 'ready' : 'idle'} label={limiter.enabled ? 'On' : 'Off'} />{/if}
   {/snippet}

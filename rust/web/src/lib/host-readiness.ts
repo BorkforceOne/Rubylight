@@ -237,7 +237,7 @@ const WARNING_TITLES: Record<string, string> = {
   nvidia_limiter_retired: 'NVIDIA frame limiter setting removed',
   display_layout_learned: 'Device display layout updated',
   codec_support: 'Codecs missing',
-  games_uncapped: 'Games run faster than the stream',
+  games_uncapped: 'No frame limiter for games',
   pyrowave_check: 'Codecs missing',
   firewall_blocked: linuxHost ? 'A firewall blocks Rubylight' : 'Windows Firewall blocks Rubylight',
   webrtc_server: 'Browser streaming can’t start',
