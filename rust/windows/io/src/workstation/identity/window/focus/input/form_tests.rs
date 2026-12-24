@@ -65,6 +65,7 @@ struct Form {
     clicked: Arc<Mutex<Vec<Click>>>,
     has_read: mpsc::Receiver<()>,
     running: Option<std::thread::JoinHandle<()>>,
+    _pointer: AtRest,
 }
 
 unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -111,6 +112,47 @@ unsafe extern "system" fn answer(dialog: HWND, message: u32, w: WPARAM, l: LPARA
     }
 }
 
+/// As long as one is there, the pointer of this PC rests in a corner that no form covers. A list
+/// that opens under it would mark the line there.
+struct AtRest;
+
+/// How many there are, and where the pointer was before the first one.
+static AT_REST: Mutex<(usize, (i32, i32))> = Mutex::new((0, (0, 0)));
+
+impl AtRest {
+    fn new() -> Self {
+        let mut rests = AT_REST.lock().unwrap();
+        if rests.0 == 0 {
+            rests.1 = pointer();
+            set_pointer((2, 2));
+        }
+        rests.0 += 1;
+        Self
+    }
+}
+
+impl Drop for AtRest {
+    fn drop(&mut self) {
+        let mut rests = AT_REST.lock().unwrap();
+        rests.0 -= 1;
+        if rests.0 == 0 {
+            set_pointer(rests.1);
+        }
+    }
+}
+
+fn pointer() -> (i32, i32) {
+    let mut at = POINT::default();
+    // SAFETY: fills a live local.
+    unsafe { GetCursorPos(&mut at) }.unwrap();
+    (at.x, at.y)
+}
+
+fn set_pointer((x, y): (i32, i32)) {
+    // SAFETY: moves the pointer of the PC that runs this test.
+    let _ = unsafe { SetCursorPos(x, y) };
+}
+
 impl Form {
     fn open() -> Self {
         Self::open_with(|_| {})
@@ -118,6 +160,7 @@ impl Form {
 
     /// `more` runs in the form's own thread and adds to the form.
     fn open_with(more: impl FnOnce(HWND) + Send + 'static) -> Self {
+        let _pointer = AtRest::new();
         let (ready, opened) = mpsc::channel();
         let read = Arc::<Mutex<Vec<_>>>::default();
         let clicked = Arc::<Mutex<Vec<_>>>::default();
@@ -223,6 +266,7 @@ impl Form {
             clicked,
             has_read,
             running: Some(running),
+            _pointer,
         }
     }
 

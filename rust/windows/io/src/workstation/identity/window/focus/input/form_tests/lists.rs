@@ -175,6 +175,11 @@ impl Lists {
         )
     }
 
+    /// The first line that the list shows.
+    fn first_shown(&self) -> isize {
+        self.form.ask(self.list, LB_GETTOPINDEX, 0, 0)
+    }
+
     fn is_open(&self) -> bool {
         std::thread::sleep(PAUSE);
         self.form.ask(self.field, CB_GETDROPPEDSTATE, 0, 0) != 0
@@ -445,6 +450,134 @@ fn on_the_full_desktop_the_scroll_bar_of_a_long_list_works() {
         work.click(line);
         assert!(!lists.is_open());
         assert_eq!(lists.choice(), "Gamma");
+    });
+}
+
+#[test]
+fn on_the_full_desktop_the_wheel_scrolls_an_open_list() {
+    with_each_kind(|_, lists| {
+        lists.fill();
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let (x, y) = lists.line(&work, 1);
+        let dx = 0;
+        for (dy, scrolled) in [(-120, true), (120, false)] {
+            assert!(work.send(Event::Wheel { x, y, dx, dy }));
+            lists.form.reads_all();
+            assert_eq!(lists.first_shown() > 0, scrolled);
+        }
+        assert!(lists.is_open());
+        lists.hide();
+    });
+}
+
+/// While a button is down the list looks for the pointer itself, again and again.
+#[test]
+fn on_the_full_desktop_a_list_goes_on_scrolling_while_its_scroll_bar_is_held() {
+    with_each_kind(|_, lists| {
+        lists.fill();
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        // A click on the lower arrow is one line, and one right above it a page of four at most.
+        for (above, click) in [(0, 1), (14, 4)] {
+            work.click(arrow);
+            lists.is_open_with_the_mouse();
+            lists.form.ask(lists.list, LB_SETTOPINDEX, 0, 0);
+            let (x, y) = lists.scroll_arrow(&work);
+            let held = (x, y - above);
+            assert!(work.button(held, true));
+            std::thread::sleep(Duration::from_millis(900));
+            assert!(work.button(held, false));
+            let first = lists.first_shown();
+            assert!(first > click + 1, "the first line shown is {first}");
+            // It stays there, also now that the pointer is back above the list.
+            std::thread::sleep(PAUSE);
+            assert_eq!(lists.first_shown(), first);
+            let line = lists.line(&work, first as usize + 1);
+            work.click(line);
+            let chosen = lists.form.ask(lists.field, CB_GETCURSEL, 0, 0);
+            assert_eq!(chosen, first + 1);
+        }
+    });
+}
+
+#[test]
+fn only_a_button_held_on_an_open_list_takes_the_pointer_along() {
+    with_each_kind(|_, lists| {
+        let rests = pointer();
+        for on_the_desktop in [false, true] {
+            let mut work = if on_the_desktop {
+                Work::on_the_desktop(&lists.form)
+            } else {
+                Work::new(&lists.form)
+            };
+            let (left, top) = work.window.client_origin();
+            let goes_to = |(x, y): (u32, u32)| {
+                if on_the_desktop {
+                    (x as i32 + left, y as i32 + top)
+                } else {
+                    // This picture doesn't show the list, so nobody can mean it.
+                    rests
+                }
+            };
+            // Not in a drag on the form, where Windows' own moves would end it.
+            let (x, y) = work.middle(lists.form.first);
+            assert!(work.button((x, y), true));
+            assert!(work.send(Event::Move { x: x + 5, y }));
+            assert_eq!(pointer(), rests, "full desktop {on_the_desktop}");
+            assert!(work.button((x + 5, y), false));
+            let arrow = lists.arrow(&work);
+            work.click(arrow);
+            lists.is_open_with_the_mouse();
+            let [first, next] = [1, 2].map(|line| lists.line(&work, line));
+            let (x, y) = first;
+            assert!(work.send(Event::Move { x, y }));
+            assert_eq!(pointer(), rests, "full desktop {on_the_desktop}");
+            assert!(work.button(first, true));
+            assert_eq!(pointer(), goes_to(first));
+            let (x, y) = next;
+            assert!(work.send(Event::Move { x, y }));
+            assert_eq!(pointer(), goes_to(next));
+            assert!(work.button(next, false));
+            assert!(!lists.is_open());
+            assert_eq!(pointer(), rests, "full desktop {on_the_desktop}");
+        }
+        // The input may also end while the button is down.
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let line = lists.line(&work, 1);
+        assert!(work.button(line, true));
+        assert_ne!(pointer(), rests);
+        work.input.release().unwrap();
+        assert_eq!(pointer(), rests);
+        lists.hide();
+    });
+}
+
+/// It would mark the line under the pointer if that still were where the last choice was.
+#[test]
+fn on_the_full_desktop_a_list_opens_again_with_its_own_line_marked() {
+    with_each_kind(|_, lists| {
+        let mut work = Work::on_the_desktop(&lists.form);
+        let arrow = lists.arrow(&work);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        let last = lists.line(&work, 2);
+        work.click(last);
+        assert!(!lists.is_open());
+        assert_eq!(lists.choice(), "Gamma");
+        lists.form.ask(lists.field, CB_SETCURSEL, 0, 0);
+        work.click(arrow);
+        lists.is_open_with_the_mouse();
+        std::thread::sleep(PAUSE);
+        assert_eq!(lists.marked(), 0);
+        work.chord(&[DOWN]);
+        assert_eq!(lists.choice(), "Beta");
+        lists.hide();
     });
 }
 

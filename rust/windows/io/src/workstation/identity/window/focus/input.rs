@@ -3,6 +3,7 @@
 
 use super::dropdown::DropDown;
 use super::keys::{Control, Message, Modifiers, SharedKeys, key};
+use super::pointer::Pointer;
 use super::*;
 use butterpollo_session::workstation::{
     presentation::feed::input::{
@@ -62,8 +63,10 @@ impl Held {
 #[derive(Clone, Copy)]
 enum Mouse {
     Moves,
-    /// A button goes down or the wheel turns.
-    Acts,
+    /// A button goes down.
+    Presses,
+    /// The wheel turns.
+    Turns,
     ComesUp(u16),
 }
 /// State tracked for one isolated child-session `PT_PEN` synthetic pointer.
@@ -391,6 +394,7 @@ pub struct WindowInput {
     pen_device: Option<usize>,
     pen_state: PenState,
     pen_target: Option<PenTarget>,
+    pointer: Pointer,
     retired: bool,
     thread: std::thread::ThreadId,
     /// Why the last event didn't arrive or the last look failed.
@@ -477,6 +481,7 @@ impl BoundWindow {
             pen_device: None,
             pen_state: PenState::default(),
             pen_target: None,
+            pointer: Pointer::default(),
             retired: false,
             thread: std::thread::current().id(),
             stop: None,
@@ -744,9 +749,15 @@ impl WindowInput {
         self.desktop_origin.is_some()
     }
 
+    /// The person points at an open list that they see.
+    fn is_on_list(&self, p: &PointerObservation) -> bool {
+        let open = p.focus.drop_down.filter(|_| self.shows_lists());
+        open.is_some_and(|open| open.is_list(p.hit.as_ref()))
+    }
+
     /// The open list that keeps the mouse from what the person means.
     fn list_in_the_way(&self, p: &PointerObservation) -> Option<DropDown> {
-        (p.focus.drop_down).filter(|open| !(self.shows_lists() && open.is_list(p.hit.as_ref())))
+        p.focus.drop_down.filter(|_| !self.is_on_list(p))
     }
 
     /// The control that gets the mouse at this point: as Windows does it, the one that captured
@@ -761,10 +772,14 @@ impl WindowInput {
         mouse: Mouse,
     ) -> Result<Option<(ObservedWindow, isize, isize)>> {
         let mut p = self.checked_mouse(x, y)?;
+        let holds = matches!(mouse, Mouse::Presses) || self.holds_button();
+        if holds && self.is_on_list(&p) {
+            self.pointer.bring(p.screen_x, p.screen_y);
+        }
         if let Some(open) = self.list_in_the_way(&p) {
             match mouse {
                 Mouse::Moves => return Ok(None),
-                Mouse::Acts => {
+                Mouse::Presses | Mouse::Turns => {
                     open.close()?;
                     if open.is_field(p.hit.as_ref()) {
                         return Ok(None);
@@ -925,7 +940,7 @@ impl WindowInput {
         self.refresh_desktop()?;
         self.check()?;
         ensure!(delta != 0);
-        let Some((target, _, point)) = self.point(x, y, Mouse::Acts)? else {
+        let Some((target, _, point)) = self.point(x, y, Mouse::Turns)? else {
             return Ok(());
         };
         self.post(
@@ -1033,7 +1048,7 @@ impl WindowInput {
                 }
                 let mouse = if down {
                     self.shared.wait_until_moved();
-                    Mouse::Acts
+                    Mouse::Presses
                 } else {
                     Mouse::ComesUp(code)
                 };
@@ -1051,6 +1066,11 @@ impl WindowInput {
                 )?;
                 if within {
                     self.shared.may_move();
+                }
+                if self.pointer.is_away() && !self.holds_button() {
+                    // Until the list has read that the button is up, it still looks for the pointer.
+                    self.shared.wait_until_moved();
+                    self.pointer.returns();
                 }
                 Ok(())
             }
@@ -1132,6 +1152,7 @@ impl WindowInput {
             self.window.worker.require_supervised_child()?;
             release_at_changed_window(target, up)
         });
+        self.pointer.returns();
         pen_result?;
         held_result?;
         if window_changed {
