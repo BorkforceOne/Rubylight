@@ -86,6 +86,7 @@ impl Reports {
     ) -> Self {
         let mut reporter = Reporter {
             follower: Follower::new(host, session, gpu_adapter.clone(), read_display.clone()),
+            input_window: Default::default(),
             source_rate: Default::default(),
             warned_virtual_display: false,
         };
@@ -276,6 +277,7 @@ impl Follower {
 
 struct Reporter {
     follower: Follower,
+    input_window: butterpollo_input_policy::input_latency::InputLatency,
     source_rate: butterpollo_media_policy::pipeline_rates::SourceRate,
     warned_virtual_display: bool,
 }
@@ -401,7 +403,7 @@ impl Reporter {
         let (cc_queue_p50, cc_queue_p95, cc_samples) = s.take_congestion_window();
         let cc_u64 = |key: &str| cc[key].as_u64();
         let ms = |key: &str| timing[key].as_f64().unwrap_or(0.);
-        let input = s.stats.input_latency.lock().unwrap().take();
+        let input = self.input_window.take_from(&s.stats.input_latency);
         let stalls = s.stats.control_stalls.take();
         let fps_of =
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {

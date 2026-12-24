@@ -3,6 +3,7 @@
 //! and what can hold that worker up unseen (a virtual device driver call, a long
 //! pass), for the 5 s `stream timings` line.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -49,9 +50,18 @@ impl InputLatency {
         }
     }
 
+    /// The reporter keeps an empty window to exchange for the control worker's.
+    /// Grow its buffer and sort the completed window outside the worker's lock.
+    pub fn take_from(&mut self, recording: &Mutex<Self>) -> Summary {
+        debug_assert_eq!(self.passes, 0);
+        self.samples.reserve(SAMPLES);
+        std::mem::swap(self, &mut *recording.lock().unwrap());
+        self.take()
+    }
+
     /// The window since the last call; the next starts empty.
     pub fn take(&mut self) -> Summary {
-        let mut samples = std::mem::take(&mut self.samples);
+        let samples = &mut self.samples;
         samples.sort_unstable();
         let at = |percent: usize| {
             samples
@@ -65,7 +75,6 @@ impl InputLatency {
             max_ms: f64::from(self.max_us) / 1000.,
         };
         samples.clear();
-        self.samples = samples;
         self.passes = 0;
         self.max_us = 0;
         summary
@@ -209,6 +218,36 @@ mod tests {
         assert_eq!(summary.max_ms, 1.0);
         assert_eq!(summary.to_string(), "0.50/0.99/1.00");
         assert_eq!(latency.take(), Summary::default());
+    }
+
+    #[test]
+    fn reporter_exchanges_whole_windows_and_reuses_both_buffers() {
+        let mut active = InputLatency::default();
+        let mut reporter = InputLatency::default();
+        for us in (1..=SAMPLES).rev() {
+            active.record(Duration::from_micros(us as u64));
+        }
+        active.record(Duration::from_millis(21));
+        let first = active.samples.as_ptr();
+        let recording = Mutex::new(active);
+        let window = reporter.take_from(&recording);
+        assert_eq!(window.passes, SAMPLES as u64 + 1);
+        assert_eq!(window.p50_ms, 4.096);
+        assert_eq!(window.max_ms, 21.0);
+        assert_eq!(reporter.samples.as_ptr(), first);
+        let second = {
+            let mut active = recording.lock().unwrap();
+            assert!(active.samples.capacity() >= SAMPLES);
+            active.record(Duration::from_micros(50));
+            active.samples.as_ptr()
+        };
+        let next = reporter.take_from(&recording);
+        assert_eq!(next.passes, 1);
+        assert_eq!(next.p99_ms, 0.05);
+        assert_eq!(next.max_ms, 0.05);
+        assert_eq!(recording.lock().unwrap().samples.as_ptr(), first);
+        assert_eq!(reporter.samples.as_ptr(), second);
+        assert_eq!(reporter.take_from(&recording), Summary::default());
     }
 
     #[test]
