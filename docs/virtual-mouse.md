@@ -29,13 +29,13 @@ Moves, clicks and scrolls keep their order with keys: each mouse event goes to t
 | Raw input (`WM_INPUT`) | Arrives with no device handle (`hDevice` 0) | Arrives from the device `VID_1209&PID_52B1`, like a physical mouse |
 | Low-level mouse hook | Flagged `LLMHF_INJECTED` | Not flagged |
 | Games and anti-cheat that drop injected input | Ignore it | Read it |
-| Path | Straight into Windows' input queue | Report thread, loopback USB/IP, the usbip-win2 bus, the HID mouse stack, Windows' input queue |
-| Needs | Nothing | usbip-win2 |
+| Path | Straight into Windows' input queue | The Rubylight input driver (or a report thread, loopback USB/IP and the usbip-win2 bus), the HID mouse stack, Windows' input queue |
+| Needs | Nothing | The Rubylight input driver, or usbip-win2 |
 | Multi-display absolute positions | Yes | No (injection is used) |
 
-The first three rows follow from how Windows marks input and are what the probe below checks on a given PC. The longer path costs a few hundredths of a millisecond per move ([measurement](../rust/PERFORMANCE.md#november-13-virtual-mouse-against-injection)). Automatic stays the default: that costs less than input a game ignores or flags.
+The first three rows follow from how Windows marks input and are what the probe below checks on a given PC. The path over usbip-win2 costs a few hundredths of a millisecond per move ([measurement](../rust/PERFORMANCE.md#november-13-virtual-mouse-against-injection)). Automatic stays the default: that costs less than input a game ignores or flags.
 
-**Can injection be removed?** No. The virtual mouse needs usbip-win2, which stays optional; it cannot place absolute positions on a multi-display desktop; and when it cannot be plugged in or goes away mid-stream, input must keep working. Injection stays as the fallback, with a log line, and with a stream message when the setting asked for the virtual mouse.
+**Can injection be removed?** No. The virtual mouse needs the Rubylight input driver or usbip-win2, and both can be missing; it cannot place absolute positions on a multi-display desktop; and when it cannot be plugged in or goes away mid-stream, input must keep working. Injection stays as the fallback, with a log line, and with a stream message when the setting asked for the virtual mouse.
 
 ## Measuring it
 

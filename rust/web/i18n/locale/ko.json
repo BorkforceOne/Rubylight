@@ -3574,7 +3574,7 @@
 "Requires View workstation.": "‘워크스테이션 보기’가 필요합니다.",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "DualSense 파형 햅틱을 지원하는 클라이언트가 필요합니다. 게임이 자체 진동을 보내면 자동으로 멈추고 1분 후에 다시 시작합니다.",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "최신 가상 게임패드 드라이버가 필요합니다. 사용할 수 없으면 Rubylight 설치 프로그램을 다시 실행하세요.",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "usbip-win2 드라이버가 필요합니다. 설치되어 있지 않으면 마우스 에뮬레이션으로 대신합니다.",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight 입력 드라이버를 사용하고, 이 드라이버가 터치패드를 제공하지 못하면 usbip-win2를 사용합니다. 둘 다 없으면 기기의 터치패드는 마우스로 작동합니다.",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "호스트에 usbip-win2가 필요합니다. 컨트롤러를 연결한 후 게임을 시작하세요.",
 "Reset": "초기화",
 "Reset a device’s network history": "기기의 네트워크 기록 초기화",

@@ -3584,7 +3584,7 @@
 "Requires View workstation.": "需要「檢視工作站」。",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "需要支援 DualSense 波形觸覺回饋的用戶端。遊戲傳送原生震動時會自動暫停，一分鐘後再繼續。",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "需要最新的虛擬控制器驅動程式；若無法使用，請重新執行 Rubylight 安裝程式。",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "需要 usbip-win2 驅動程式；若未安裝，則改為模擬滑鼠。",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "使用 Rubylight 輸入驅動程式；若它無法提供觸控板，則使用 usbip-win2。兩者都沒有時，裝置的觸控板會當作滑鼠使用。",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "主機需要 usbip-win2。請在連接控制器後再啟動遊戲。",
 "Reset": "重設",
 "Reset a device’s network history": "重設裝置的網路歷程記錄",

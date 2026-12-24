@@ -3645,7 +3645,7 @@
 "Requires View workstation.": "Потрібен «Перегляд робочої станції».",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "Потрібен клієнт із підтримкою хвильової віддачі DualSense. Автоматично призупиняється, коли гра надсилає власну вібрацію, і відновлюється через хвилину після неї.",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "Потрібен найновіший драйвер віртуального контролера; якщо варіант недоступний, запустіть встановлення Rubylight ще раз.",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "Потрібен драйвер usbip-win2; якщо його не встановлено, емулюється миша.",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Використовує драйвер введення Rubylight або usbip-win2, якщо цей драйвер не може надати тачпад. Без обох тачпад пристрою працює як миша.",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "Потрібен usbip-win2 на хості. Запускайте гру після підключення контролера.",
 "Reset": "Скинути",
 "Reset a device’s network history": "Скинути історію мережі пристрою",

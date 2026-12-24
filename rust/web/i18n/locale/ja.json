@@ -3580,7 +3580,7 @@
 "Requires View workstation.": "「ワークステーションの視聴」が必要です。",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "DualSense の波形ハプティクスに対応したクライアントが必要です。ゲームが本来の振動を送ると自動で一時停止し、その 1 分後に再開します。",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "最新の仮想ゲームパッドドライバーが必要です。利用できない場合は、Rubylight のセットアップをもう一度実行してください。",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "usbip-win2 ドライバーが必要です。ドライバーがインストールされていない場合は、マウスのエミュレーションを使います。",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight の入力ドライバーを使い、そのドライバーがタッチパッドを提供できない場合は usbip-win2 を使います。どちらもない場合、デバイスのタッチパッドはマウスとして動作します。",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "ホストに usbip-win2 が必要です。コントローラーを接続してからゲームを起動してください。",
 "Reset": "リセット",
 "Reset a device’s network history": "デバイスのネットワーク履歴をリセット",

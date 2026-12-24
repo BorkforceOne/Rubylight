@@ -3644,7 +3644,7 @@
 "Requires View workstation.": "“İş istasyonunu görüntüleme” iznini gerektirir.",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "DualSense dalga biçimli dokunsal geri bildirimini destekleyen bir istemci gerektirir. Oyun kendi titreşimini gönderince otomatik olarak duraklar ve bir dakika sonra sürer.",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "En yeni sanal kumanda sürücüsünü gerektirir; kullanılamıyorsa Rubylight kurulumunu yeniden çalıştırın.",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "usbip-win2 sürücüsünü gerektirir; sürücü yüklü değilse fare öykünmesi kullanılır.",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight giriş sürücüsünü, bu sürücü dokunmatik yüzey sağlayamıyorsa usbip-win2’yi kullanır. İkisi de yoksa cihazın dokunmatik yüzeyi fare gibi çalışır.",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "Ana bilgisayarda usbip-win2 gerektirir. Oyunu kumandayı bağladıktan sonra başlatın.",
 "Reset": "Sıfırla",
 "Reset a device’s network history": "Cihazın ağ geçmişini sıfırlama",

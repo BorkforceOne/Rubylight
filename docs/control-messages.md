@@ -525,7 +525,7 @@ The client sends the identity only when serverinfo has `ControllerIdentityVersio
 
 ### Touchpad contacts (input packets `0x55000009` and `0x5500000A`)
 
-A device's physical touchpad (a tablet's keyboard cover, a laptop's precision touchpad) sends its fingers in Foundation Sunshine's touchpad packets, which Moonlight V+ also sends; no new control message is used. The host offers them in the `DESCRIBE` answer's `a=x-ss-general.featureFlags`: `0x10` single contacts and `0x20` frames, set while **Mouse input** and **Native touchpad gestures** (`native_touchpad`) are on and usbip-win2 is installed. A client without the flags keeps its touchpad as a mouse. Fields are little-endian; positions are on the touchpad's own surface.
+A device's physical touchpad (a tablet's keyboard cover, a laptop's precision touchpad) sends its fingers in Foundation Sunshine's touchpad packets, which Moonlight V+ also sends; no new control message is used. The host offers them in the `DESCRIBE` answer's `a=x-ss-general.featureFlags`: `0x10` single contacts and `0x20` frames, set while **Mouse input** and **Native touchpad gestures** (`native_touchpad`) are on, and the Rubylight input driver offers a virtual touchpad or usbip-win2 is installed. A client without the flags keeps its touchpad as a mouse. Fields are little-endian; positions are on the touchpad's own surface.
 
 | Packet | Bytes | Layout |
 | --- | --- | --- |

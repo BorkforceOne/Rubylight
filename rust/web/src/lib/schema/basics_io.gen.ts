@@ -342,7 +342,7 @@ export const settings: Setting[] = [
     key: 'native_touchpad',
     label: 'Native touchpad gestures',
     description: 'Forward client touchpad input as a Windows precision touchpad so multi-finger scrolling and gestures work. Off emulates a regular mouse.',
-    details: 'Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.',
+    details: "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.",
     category: 'input',
     group: 'Mouse, pen and touch',
     control: { kind: 'toggle' },

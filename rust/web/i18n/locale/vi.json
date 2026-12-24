@@ -3574,7 +3574,7 @@
 "Requires View workstation.": "Cần quyền “Xem máy trạm”.",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "Cần thiết bị hỗ trợ rung dạng sóng DualSense. Tự tạm dừng khi trò chơi gửi rung riêng và tiếp tục sau đó một phút.",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "Cần trình điều khiển tay cầm ảo mới nhất; nếu chưa có, hãy chạy lại trình cài đặt Rubylight.",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "Cần trình điều khiển usbip-win2; nếu chưa cài thì mô phỏng chuột.",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Dùng trình điều khiển đầu vào của Rubylight, hoặc usbip-win2 nếu trình điều khiển đó không cung cấp được bàn di chuột. Không có cả hai thì bàn di chuột của thiết bị hoạt động như chuột.",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "Cần usbip-win2 trên PC. Hãy bắt đầu trò chơi sau khi kết nối tay cầm.",
 "Reset": "Đặt lại",
 "Reset a device’s network history": "Đặt lại lịch sử mạng của thiết bị",

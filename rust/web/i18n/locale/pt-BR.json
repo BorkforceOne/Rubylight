@@ -3569,7 +3569,7 @@
 "Requires View workstation.": "Requer “Ver estação de trabalho”.",
 "Requires a client supporting DualSense waveform haptics. Automatically pauses whenever the game sends native rumble and resumes one minute after.": "Requer um cliente compatível com a háptica de forma de onda do DualSense. Pausa automaticamente sempre que o jogo envia vibração própria e volta um minuto depois.",
 "Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.": "Requer o driver de controle virtual mais recente; execute de novo o instalador do Rubylight se não estiver disponível.",
-"Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed.": "Requer o driver usbip-win2; usa a emulação de mouse se o driver não estiver instalado.",
+"Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Usa o driver de entrada do Rubylight, ou o usbip-win2 se esse driver não puder fornecer um touchpad. Sem nenhum dos dois, o touchpad do dispositivo funciona como um mouse.",
 "Requires usbip-win2 on the host. Start the game after connecting the controller.": "Requer usbip-win2 no host. Inicie o jogo depois de conectar o controle.",
 "Reset": "Redefinir",
 "Reset a device’s network history": "Redefinir o histórico de rede de um dispositivo",

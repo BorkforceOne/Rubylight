@@ -1942,7 +1942,7 @@ validate = { kind = "select" }
 control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "virtual_mouse", label = "Virtual mouse (USB)" }, { value = "injection", label = "Windows injection" }] }
 aliases = { spellings = { vmouse = "virtual_mouse", sendinput = "injection" } }
 visible_when = { ref = "mouseOn" }
-doc_summary = "How mouse movement is sent to Windows: auto (Virtual mouse when usbip-win2 is installed), virtual_mouse, or injection."
+doc_summary = "How mouse movement is sent to Windows: auto (Virtual mouse when the Rubylight input driver or usbip-win2 is installed), virtual_mouse, or injection."
 
 [[setting]]
 key = "native_touchpad"
@@ -1954,7 +1954,7 @@ category = "input"
 group = "Mouse, pen and touch"
 label = "Native touchpad gestures"
 description = "Forward client touchpad input as a Windows precision touchpad so multi-finger scrolling and gestures work. Off emulates a regular mouse."
-details = "Requires the usbip-win2 driver; falls back to mouse emulation if the driver is not installed."
+details = "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse."
 inactive_hint = "Enable Mouse input to use this setting. Paired devices also need Mouse permission."
 control = { kind = "toggle" }
 visible_when = { ref = "mouseOn" }
