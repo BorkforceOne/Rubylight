@@ -11,17 +11,21 @@ fn policy(settings: &str, rate: u32, virtual_display: bool, generation: &str) ->
 }
 
 #[test]
-fn a_fraction_never_becomes_less_than_the_stream() {
+fn a_fraction_becomes_the_nearest_whole_rate() {
     for (rate, fps) in [
         (60_000, Some(60)),
         (59_940, Some(60)),
         (119_880, Some(120)),
         (143_856, Some(144)),
-        (60_001, Some(61)),
-        (1, Some(1)),
+        (120_040, Some(120)),
+        (60_001, Some(60)),
+        (72_500, Some(73)),
+        (500, Some(1)),
+        (499, None),
         (1_000_000, Some(1000)),
         (1_023_000, Some(1023)),
-        (1_023_001, None),
+        (1_023_499, Some(1023)),
+        (1_023_500, None),
         (0, None),
     ] {
         assert_eq!(whole_fps(Rate(rate)), fps, "{rate}");

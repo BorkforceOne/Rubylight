@@ -18,12 +18,13 @@ use serde::Serialize;
 /// The highest limit NVIDIA's driver stores (`FRL_FPS` in `NvApiDriverSettings.h`: 0 is off).
 pub const NVIDIA_MAX: u32 = 1023;
 
-/// The driver's limit for games that should run at `rate`, or `None` where it has none. A
-/// fraction goes up: 59.94 becomes 60, 119.88 becomes 120. Rounded down, the stream would miss
-/// a picture every second and show the one before twice. Rounded up, the game draws one more
-/// than the stream takes every 17 seconds, which nobody sees.
+/// The driver's limit for games that should run at `rate`, or `None` where it has none: the
+/// nearest whole number. 59.94 becomes 60, and the game draws a picture more than the stream takes
+/// every 17 seconds. Nightjar also announces rates such as 120.04 (a screen's exact one), which
+/// becomes 120: the stream misses a picture every 25 seconds. Nobody sees either. Always rounding
+/// one way would be a picture a second.
 pub fn whole_fps(rate: Rate) -> Option<u32> {
-    let fps = rate.0.div_ceil(1000);
+    let fps = rate.0.saturating_add(500) / 1000;
     (1..=NVIDIA_MAX).contains(&fps).then_some(fps)
 }
 
