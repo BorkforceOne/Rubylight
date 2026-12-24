@@ -37,7 +37,8 @@ pub use butterpollo_config::config::retired_encoder as retired;
 ///
 /// `software`, a value of Linux hosts, needs no GPU. Automatic never selects it.
 pub fn backend(setting: &str, vendor: u32, adapter: &str) -> Result<&'static str> {
-    if canonical_name(setting) == "software" {
+    let setting = canonical_name(setting);
+    if setting == "software" {
         return Ok("software");
     }
     let own = if crate::encoder_gpu::is_nvidia(vendor) {
@@ -51,7 +52,7 @@ pub fn backend(setting: &str, vendor: u32, adapter: &str) -> Result<&'static str
             "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those"
         )
     };
-    match canonical_name(setting) {
+    match setting {
         named @ ("amf" | "nvenc" | "qsv") if named != own => bail!(
             "the encoder setting asks for {}, but {adapter} encodes with {}. Set the encoder to Automatic, or pick the GPU for {} in the adapter setting",
             display_name(named),
@@ -61,6 +62,36 @@ pub fn backend(setting: &str, vendor: u32, adapter: &str) -> Result<&'static str
         _ => Ok(own),
     }
 }
+
+/// Resolve a stream on its actual adapter. Unsupported cards get a useful
+/// alternative if one exists. PyroWave always requires a hardware adapter,
+/// even on a host configured to encode other codecs in software.
+pub fn for_stream(
+    setting: &str,
+    vendor: u32,
+    adapter: &str,
+    stream: &Negotiated,
+    alternatives: impl FnOnce() -> Vec<crate::encoder_gpu::Adapter>,
+) -> Result<&'static str> {
+    use crate::encoder_gpu::{Adapter, check_adapter, encodes};
+    let wave = stream.codec == 3;
+    if !encodes(vendor) && (wave || canonical_name(setting) != "software") {
+        check_adapter(
+            &Adapter {
+                name: adapter.into(),
+                vendor,
+            },
+            &alternatives(),
+        )?;
+    }
+    if wave {
+        return Ok("pyrowave");
+    }
+    let backend = backend(setting, vendor, adapter)?;
+    check_hdr(backend, stream)?;
+    Ok(backend)
+}
+
 /// The GPU can change between the codec probe and the first captured frame.
 /// Check the actual encoder again before accepting a dynamic HDR stream.
 pub fn writes_dolby_vision(backend: &str) -> bool {

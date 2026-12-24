@@ -213,6 +213,8 @@ pub mod stream_preset;
 pub mod stutter_report;
 pub mod timing_record;
 pub mod topology;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod user_helper;
 pub mod virtual_output;
 pub mod wifi_keepawake;
 pub mod workstation;

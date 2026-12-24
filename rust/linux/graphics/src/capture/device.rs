@@ -97,7 +97,7 @@ impl Device {
     }
     /// Linux chooses encoders by render node. Startup probes run without contacting the
     /// compositor or publishing a fake display, even before a desktop is available.
-    pub(crate) fn for_probe(_name: &str, adapter_name: &str, pnp_id: &str) -> Result<Self> {
+    pub fn for_probe(_name: &str, adapter_name: &str, pnp_id: &str) -> Result<Self> {
         let gpu = adapters::stream_choice(adapter_name, pnp_id)?;
         Ok(Self {
             display: Arc::new(Display {
@@ -112,7 +112,7 @@ impl Device {
         })
     }
     /// A software encoder that needs neither a GPU nor a public display.
-    pub(crate) fn none() -> Self {
+    pub fn none() -> Self {
         Self {
             display: Arc::default(),
             vendor: 0,

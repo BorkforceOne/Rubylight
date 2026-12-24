@@ -1,4 +1,5 @@
 use super::*;
+use crate::user_helper::MESSAGE_LIMIT;
 #[test]
 fn the_packed_probe_gets_the_encoder_settings_of_every_backend() {
     let config = Config::parse(

@@ -9,77 +9,38 @@
 //! from the SDK shift their raw sequence counter by `seq_offset` before
 //! framing so the decoder observes a strictly monotonic `(seq + 1) & 7` stream.
 
-#[cfg(target_os = "linux")]
-use crate::capture::Picture as CaptureTexture;
-use crate::capture::{GpuImage, Pixel};
-use crate::overlay::Overlay;
-use anyhow::{Context, Result, bail};
+use super::{Payload, visit_records, word};
+use crate::{
+    capture_policy::picture::{Pixel, PointerShape, quantize_sdr_white_nits},
+    overlay::Overlay,
+};
+use anyhow::Result;
 use std::sync::Arc;
-#[cfg(windows)]
-use windows::{Win32::Graphics::Direct3D11::ID3D11Texture2D as CaptureTexture, core::Interface};
-
-const HEADER_BIT: u32 = 0x8000_0000;
-const PADDING: u32 = u32::MAX;
 
 #[inline]
-fn word(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
-#[inline]
-pub(super) fn patch_byte(byte3: u8, seq: u8) -> u8 {
+fn patch_byte(byte3: u8, seq: u8) -> u8 {
     (byte3 & 0x8f) | ((seq & 7) << 4)
 }
 
-/// Validates a PyroWave record bitstream and returns `(sequence, byte_offsets)`
-/// where `byte_offsets` names byte 3 of the 8-byte sequence header and byte 3
-/// of every non-padding block record (skipping `0xFFFF_FFFF` padding records).
-pub(super) fn scan_sequence_offsets(bytes: &[u8]) -> Result<(u8, Vec<usize>)> {
-    let len = bytes.len();
-    if len < 8
-        || !len.is_multiple_of(4)
-        || word(bytes, 0) & HEADER_BIT == 0
-        || word(bytes, 0) == PADDING
-        || (word(bytes, 4) >> 24) & 3 != 0
-    {
-        bail!("invalid PyroWave sequence header");
+/// The same complete record validation as packet framing. Remember byte 3 of
+/// the header and each non-padding record, before changing any of them.
+fn sequence_offsets(bytes: &[u8], offsets: &mut Vec<usize>) -> Result<u8> {
+    offsets.clear();
+    if bytes.len() >= 8 {
+        let records = (word(bytes, 4) & 0x00ff_ffff) as usize;
+        offsets.reserve((records + 1).min(65_536).min(bytes.len() / 8));
     }
-    let seq = ((word(bytes, 0) >> 28) & 7) as u8;
-    let expected_records = (word(bytes, 4) & 0x00ff_ffff) as usize;
-    let mut offsets = Vec::with_capacity(expected_records.saturating_add(1).min(65_536));
     offsets.push(3);
-    let mut offset = 8;
-    let mut records = 0usize;
-    while offset < len {
-        if len - offset < 8 {
-            bail!("short PyroWave record");
-        }
-        let header = word(bytes, offset);
-        if header == PADDING {
-            let size = 8usize
-                .checked_add((word(bytes, offset + 4) as usize).saturating_mul(4))
-                .context("PyroWave padding overflow")?;
-            if size < 8 || size > len - offset {
-                bail!("invalid PyroWave padding record");
-            }
-            offset += size;
-            continue;
-        }
-        let size = (((header >> 16) & 0xfff) as usize) * 4;
-        if size < 8
-            || size > len - offset
-            || header & HEADER_BIT != 0
-            || ((header >> 28) & 7) as u8 != seq
-        {
-            bail!("invalid PyroWave block record");
-        }
-        offsets.push(offset + 3);
-        records += 1;
-        offset += size;
-    }
-    if records != expected_records {
-        bail!("PyroWave record count mismatch");
-    }
+    visit_records(&mut Payload::Bytes(bytes).reader(), |record| {
+        offsets.push(record.offset + 3);
+    })?;
+    Ok((bytes[3] >> 4) & 7)
+}
+
+#[cfg(test)]
+fn scan_sequence_offsets(bytes: &[u8]) -> Result<(u8, Vec<usize>)> {
+    let mut offsets = Vec::new();
+    let seq = sequence_offsets(bytes, &mut offsets)?;
     Ok((seq, offsets))
 }
 
@@ -88,7 +49,7 @@ pub(super) fn scan_sequence_offsets(bytes: &[u8]) -> Result<(u8, Vec<usize>)> {
 /// Validates the bitstream in a single pass while recording byte-3 offsets into
 /// `scratch` so errors leave `bytes` untouched and valid frames avoid a second
 /// full-buffer record walk.
-pub(super) fn shift_sequence_with_scratch(
+fn shift_sequence_with_scratch(
     bytes: &mut [u8],
     delta: u8,
     scratch: &mut Vec<usize>,
@@ -97,56 +58,8 @@ pub(super) fn shift_sequence_with_scratch(
     if delta == 0 {
         return Ok(());
     }
-    let len = bytes.len();
-    if len < 8
-        || !len.is_multiple_of(4)
-        || word(bytes, 0) & HEADER_BIT == 0
-        || word(bytes, 0) == PADDING
-        || (word(bytes, 4) >> 24) & 3 != 0
-    {
-        bail!("invalid PyroWave sequence header");
-    }
-    let old_seq = ((word(bytes, 0) >> 28) & 7) as u8;
-    let expected_records = (word(bytes, 4) & 0x00ff_ffff) as usize;
-    scratch.clear();
-    let reserve = expected_records.min(65_536);
-    if scratch.capacity() < reserve {
-        scratch.reserve(reserve - scratch.len());
-    }
-    let mut offset = 8;
-    let mut records = 0usize;
-    while offset < len {
-        if len - offset < 8 {
-            bail!("short PyroWave record");
-        }
-        let header = word(bytes, offset);
-        if header == PADDING {
-            let size = 8usize
-                .checked_add((word(bytes, offset + 4) as usize).saturating_mul(4))
-                .context("PyroWave padding overflow")?;
-            if size < 8 || size > len - offset {
-                bail!("invalid PyroWave padding record");
-            }
-            offset += size;
-            continue;
-        }
-        let size = (((header >> 16) & 0xfff) as usize) * 4;
-        if size < 8
-            || size > len - offset
-            || header & HEADER_BIT != 0
-            || ((header >> 28) & 7) as u8 != old_seq
-        {
-            bail!("invalid PyroWave block record");
-        }
-        scratch.push(offset + 3);
-        records += 1;
-        offset += size;
-    }
-    if records != expected_records {
-        bail!("PyroWave record count mismatch");
-    }
+    let old_seq = sequence_offsets(bytes, scratch)?;
     let new_seq = (old_seq + delta) & 7;
-    bytes[3] = patch_byte(bytes[3], new_seq);
     for &byte_offset in scratch.iter() {
         bytes[byte_offset] = patch_byte(bytes[byte_offset], new_seq);
     }
@@ -158,7 +71,7 @@ pub(super) fn shift_sequence_with_scratch(
 /// Validates the bitstream before mutating any byte so errors leave `bytes`
 /// untouched.
 #[cfg(test)]
-pub(super) fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
+fn shift_sequence(bytes: &mut [u8], delta: u8) -> Result<()> {
     let mut scratch = Vec::new();
     shift_sequence_with_scratch(bytes, delta, &mut scratch)
 }
@@ -168,7 +81,6 @@ struct CursorKey {
     position: [i32; 2],
     width: u32,
     height: u32,
-    #[cfg(windows)]
     logic: bool,
     sdr_white_nits: u16,
     pixels_ptr: usize,
@@ -184,11 +96,10 @@ struct OverlayKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct MetaKey {
+struct MetaKey {
     source: (u32, u32, Pixel),
     display_in_hdr: Option<bool>,
     origin: u64,
-    #[cfg(windows)]
     ready: Option<(usize, u64)>,
     luminance: [u32; 2],
     cursor: Option<CursorKey>,
@@ -196,31 +107,44 @@ pub(super) struct MetaKey {
     kbps: u32,
 }
 
-impl MetaKey {
-    fn from_inputs(
-        image: &GpuImage,
+/// A borrowed capture. The platform supplies its own texture and, where
+/// applicable, the identity and value of its ready fence.
+pub struct Frame<'a, T> {
+    pub texture: &'a Arc<T>,
+    pub source: (u32, u32, Pixel),
+    pub display_in_hdr: Option<bool>,
+    pub origin: u64,
+    pub ready: Option<(usize, u64)>,
+    pub cursor: Option<PointerShape<'a>>,
+}
+
+/// Compare any number of in-flight frames without retaining their textures.
+pub struct Candidate<'a, T> {
+    texture: &'a Arc<T>,
+    cursor_pixels: Option<&'a Arc<[u8]>>,
+    meta: MetaKey,
+}
+
+impl<'a, T> Frame<'a, T> {
+    pub fn candidate(
+        self,
         luminance: [f32; 2],
         overlay: Option<&Overlay>,
         kbps: u32,
-    ) -> Self {
-        Self {
-            source: (image.width, image.height, image.pixel),
-            display_in_hdr: image.in_hdr(),
-            origin: image.origin,
-            #[cfg(windows)]
-            ready: image
-                .ready
-                .as_ref()
-                .map(|ready| (ready.fence.as_raw() as usize, ready.value)),
-            luminance: [luminance[0].to_bits(), luminance[1].to_bits()],
-            cursor: image.cursor.as_ref().map(|cursor| CursorKey {
+    ) -> Candidate<'a, T> {
+        let meta = MetaKey {
+            source: self.source,
+            display_in_hdr: self.display_in_hdr,
+            origin: self.origin,
+            ready: self.ready,
+            luminance: luminance.map(f32::to_bits),
+            cursor: self.cursor.as_ref().map(|cursor| CursorKey {
                 position: cursor.position,
                 width: cursor.width,
                 height: cursor.height,
-                #[cfg(windows)]
                 logic: cursor.logic,
-                sdr_white_nits: crate::cursor::quantize_sdr_white_nits(cursor.sdr_white_nits),
-                pixels_ptr: Arc::as_ptr(&cursor.pixels).cast::<u8>() as usize,
+                sdr_white_nits: quantize_sdr_white_nits(cursor.sdr_white_nits),
+                pixels_ptr: Arc::as_ptr(cursor.pixels).cast::<u8>() as usize,
             }),
             overlay: overlay.map(|overlay| OverlayKey {
                 revision: overlay.revision,
@@ -230,22 +154,26 @@ impl MetaKey {
                 rgba_ptr: Arc::as_ptr(&overlay.rgba).cast::<u8>() as usize,
             }),
             kbps,
+        };
+        Candidate {
+            texture: self.texture,
+            cursor_pixels: self.cursor.map(|c| c.pixels),
+            meta,
         }
     }
 }
 
-/// Content key identifying an encoded repeat frame. Holds strong references to
-/// the capture texture and cursor/overlay buffers while cached so neither the
-/// capture pool nor allocator reuse can alias stale pixels.
+/// Keep the texture and cursor/overlay images alive while encoding or caching
+/// so their allocations cannot be recycled and mistaken for the same picture.
 #[derive(Clone)]
-pub(super) struct RepeatKey {
-    source_texture: Arc<CaptureTexture>,
+pub struct RepeatKey<T> {
+    source_texture: Arc<T>,
     _cursor_pixels: Option<Arc<[u8]>>,
     _overlay_rgba: Option<Arc<[u8]>>,
     meta: MetaKey,
 }
 
-impl std::fmt::Debug for RepeatKey {
+impl<T> std::fmt::Debug for RepeatKey<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RepeatKey")
             .field("texture", &(Arc::as_ptr(&self.source_texture) as usize))
@@ -254,56 +182,51 @@ impl std::fmt::Debug for RepeatKey {
     }
 }
 
-impl PartialEq for RepeatKey {
+impl<T> PartialEq for RepeatKey<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.source_texture, &other.source_texture) && self.meta == other.meta
     }
 }
-impl Eq for RepeatKey {}
+impl<T> Eq for RepeatKey<T> {}
 
-impl RepeatKey {
-    pub(super) fn meta_for(
-        image: &GpuImage,
-        luminance: [f32; 2],
-        overlay: Option<&Overlay>,
-        kbps: u32,
-    ) -> MetaKey {
-        MetaKey::from_inputs(image, luminance, overlay, kbps)
-    }
-
-    pub(super) fn with_meta(image: &GpuImage, overlay: Option<&Overlay>, meta: MetaKey) -> Self {
-        Self {
-            source_texture: image.texture.clone(),
-            _cursor_pixels: image.cursor.as_ref().map(|c| c.pixels.clone()),
+impl<T> Candidate<'_, T> {
+    /// Only a miss needs to retain the pictures for the SDK submission.
+    pub fn retain(&self, overlay: Option<&Overlay>) -> RepeatKey<T> {
+        RepeatKey {
+            source_texture: self.texture.clone(),
+            _cursor_pixels: self.cursor_pixels.cloned(),
             _overlay_rgba: overlay.map(|o| o.rgba.clone()),
-            meta,
+            meta: self.meta,
         }
-    }
-
-    pub(super) fn matches_meta(&self, image: &GpuImage, meta: &MetaKey) -> bool {
-        Arc::ptr_eq(&self.source_texture, &image.texture) && &self.meta == meta
     }
 }
 
-struct CachedFrame<K = RepeatKey> {
-    key: K,
+impl<T> RepeatKey<T> {
+    pub fn matches(&self, candidate: &Candidate<'_, T>) -> bool {
+        Arc::ptr_eq(&self.source_texture, candidate.texture) && self.meta == candidate.meta
+    }
+}
+
+struct CachedFrame<T> {
+    key: RepeatKey<T>,
     bytes: Vec<u8>,
     sdk_seq: u8,
     seq_offsets: Vec<usize>,
 }
 
 /// Per-encoder repeat-frame cache and persistent 3-bit sequence offset.
-pub(super) struct RepeatCacheCore<K = RepeatKey> {
-    cached: Option<CachedFrame<K>>,
+pub struct RepeatCache<T> {
+    cached: Option<CachedFrame<T>>,
     /// Reusable payload buffer preserved across `clear()` and `store()` so
     /// repeat-frame caching avoids allocating a fresh `Vec<u8>` every frame.
     spare_bytes: Vec<u8>,
-    /// Reusable record-offset scratch buffer for [`shift_sequence_with_scratch`].
+    /// Both shifting and caching collect the same offsets. Move this buffer
+    /// into a cached frame, then reclaim it on replacement or eviction.
     shift_scratch: Vec<usize>,
     seq_offset: u8,
 }
 
-impl<K> Default for RepeatCacheCore<K> {
+impl<T> Default for RepeatCache<T> {
     fn default() -> Self {
         Self {
             cached: None,
@@ -314,40 +237,42 @@ impl<K> Default for RepeatCacheCore<K> {
     }
 }
 
-pub(super) type RepeatCache = RepeatCacheCore<RepeatKey>;
-
-impl<K> RepeatCacheCore<K> {
+impl<T> RepeatCache<T> {
     /// Drop the cached frame while preserving `seq_offset` (and retaining the
     /// payload buffer's capacity for reuse) so subsequent SDK frames continue
     /// monotonically from the last emitted sequence number.
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         if let Some(old) = self.cached.take() {
             self.spare_bytes = old.bytes;
             self.spare_bytes.clear();
+            if old.seq_offsets.capacity() > self.shift_scratch.capacity() {
+                self.shift_scratch = old.seq_offsets;
+            }
         }
     }
 
-    pub(super) fn seq_offset(&self) -> u8 {
+    pub fn seq_offset(&self) -> u8 {
         self.seq_offset
     }
 
-    pub(super) fn shift_sequence(&mut self, bytes: &mut [u8], delta: u8) -> Result<()> {
+    pub fn shift_sequence(&mut self, bytes: &mut [u8], delta: u8) -> Result<()> {
         shift_sequence_with_scratch(bytes, delta, &mut self.shift_scratch)
     }
 
     /// Store the flat wire bytes emitted for a repeat frame whose raw SDK
     /// bitstream was shifted by `flight_seq_offset`, reusing any previously
     /// allocated byte storage.
-    pub(super) fn store(
+    pub fn store(
         &mut self,
-        key: K,
-        payload: butterpollo_media_policy::pyrowave::Payload<'_>,
+        key: RepeatKey<T>,
+        payload: Payload<'_>,
         flight_seq_offset: u8,
     ) -> Result<()> {
         let len = payload.len();
         self.spare_bytes.resize(len, 0);
         payload.copy_to(0, &mut self.spare_bytes);
-        let (wire_seq, seq_offsets) = scan_sequence_offsets(&self.spare_bytes)?;
+        let wire_seq = sequence_offsets(&self.spare_bytes, &mut self.shift_scratch)?;
+        let seq_offsets = std::mem::take(&mut self.shift_scratch);
         let sdk_seq = (wire_seq + 8 - (flight_seq_offset & 7)) & 7;
         let bytes = std::mem::take(&mut self.spare_bytes);
         if let Some(old) = self.cached.replace(CachedFrame {
@@ -358,24 +283,21 @@ impl<K> RepeatCacheCore<K> {
         }) {
             self.spare_bytes = old.bytes;
             self.spare_bytes.clear();
+            self.shift_scratch = old.seq_offsets;
         }
         Ok(())
     }
 
-    #[cfg(any(windows, test))]
-    fn matches_with(&self, limit: usize, predicate: impl FnOnce(&K) -> bool) -> bool {
+    pub fn matches(&self, candidate: &Candidate<'_, T>, limit: usize) -> bool {
         self.cached
             .as_ref()
-            .is_some_and(|cached| cached.bytes.len() <= limit && predicate(&cached.key))
+            .is_some_and(|cached| cached.bytes.len() <= limit && cached.key.matches(candidate))
     }
 
-    fn try_hit_with(
-        &mut self,
-        limit: usize,
-        predicate: impl FnOnce(&K) -> bool,
-    ) -> Option<Vec<u8>> {
+    /// Emit a sequence-patched copy if both the key and the wire size fit.
+    pub fn try_hit(&mut self, candidate: &Candidate<'_, T>, limit: usize) -> Option<Vec<u8>> {
         let cached = self.cached.as_ref()?;
-        if cached.bytes.len() > limit || !predicate(&cached.key) {
+        if cached.bytes.len() > limit || !cached.key.matches(candidate) {
             return None;
         }
         self.seq_offset = (self.seq_offset + 1) & 7;
@@ -389,40 +311,10 @@ impl<K> RepeatCacheCore<K> {
 }
 
 #[cfg(test)]
-impl<K: PartialEq> RepeatCacheCore<K> {
-    pub(super) fn matches_key(&self, key: &K, limit: usize) -> bool {
-        self.matches_with(limit, |cached| cached == key)
-    }
-
-    /// Emit a sequence-patched copy of the cached frame if `key` matches and
-    /// the cached wire length fits `limit`.
-    pub(super) fn try_hit_key(&mut self, key: &K, limit: usize) -> Option<Vec<u8>> {
-        self.try_hit_with(limit, |cached| cached == key)
-    }
-}
-
-impl RepeatCache {
-    #[cfg(windows)]
-    pub(super) fn matches_meta(&self, image: &GpuImage, meta: &MetaKey, limit: usize) -> bool {
-        self.matches_with(limit, |key| key.matches_meta(image, meta))
-    }
-
-    /// Emit a sequence-patched copy of the cached frame if the precomputed key metadata matches
-    /// and the cached wire length fits `limit`.
-    pub(super) fn try_hit_meta(
-        &mut self,
-        image: &GpuImage,
-        meta: &MetaKey,
-        limit: usize,
-    ) -> Option<Vec<u8>> {
-        self.try_hit_with(limit, |key| key.matches_meta(image, meta))
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use butterpollo_media_policy::pyrowave::Framing;
+    use crate::pyrowave::{Framing, PADDING};
+    const HEADER_BIT: u32 = 0x8000_0000;
 
     /// Build a minimal valid PyroWave record bitstream with `seq`, `records`
     /// block records, and optional `padding_words` padding inserted after the
@@ -508,7 +400,20 @@ mod tests {
 
     #[test]
     fn repeat_cache_hits_and_fresh_resume_preserve_monotonic_sequence() -> Result<()> {
-        let mut cache: RepeatCacheCore<u32> = RepeatCacheCore::default();
+        let mut cache = RepeatCache::default();
+        let texture = Arc::new(());
+        let candidate = |origin| {
+            Frame {
+                texture: &texture,
+                source: (320, 180, Pixel::Bgra8),
+                display_in_hdr: None,
+                origin,
+                ready: None,
+                cursor: None,
+            }
+            .candidate([80.0, 1000.0], None, 10_000)
+        };
+        let key = candidate(42);
         let mut sdk_seq = 0u8;
         let mut emitted = Vec::new();
         let limit = 1_000_000;
@@ -519,33 +424,38 @@ mod tests {
         shift_sequence(&mut f0, cache.seq_offset())?;
         emitted.push(scan_sequence_offsets(&f0)?.0);
 
-        // Frame 1: repeat #1 (SDK encode at flight_seq_offset + store into RepeatCacheCore)
+        // Frame 1: repeat #1 (SDK encode at flight_seq_offset + store into RepeatCache)
         let flight_offset = cache.seq_offset();
         let mut f1 = make_frame(sdk_seq, 320, 180, 2, Some(1));
         sdk_seq = (sdk_seq + 1) & 7;
         shift_sequence(&mut f1, flight_offset)?;
         emitted.push(scan_sequence_offsets(&f1)?.0);
-        cache.store(42, f1.as_slice().into(), flight_offset)?;
-        assert!(cache.matches_key(&42, limit));
+        cache.store(key.retain(None), f1.as_slice().into(), flight_offset)?;
+        assert!(cache.matches(&key, limit));
+        assert!(!cache.matches(&key, f1.len() - 1));
         let first_ptr = cache.cached.as_ref().unwrap().bytes.as_ptr();
         let first_cap = cache.cached.as_ref().unwrap().bytes.capacity();
+        let offsets = cache.cached.as_ref().unwrap().seq_offsets.as_ptr();
         // Clearing then storing another payload of equal or smaller size reuses the buffer allocation.
         cache.clear();
-        cache.store(42, f1.as_slice().into(), flight_offset)?;
+        cache.store(key.retain(None), f1.as_slice().into(), flight_offset)?;
         assert_eq!(cache.cached.as_ref().unwrap().bytes.as_ptr(), first_ptr);
         assert_eq!(cache.cached.as_ref().unwrap().bytes.capacity(), first_cap);
+        assert_eq!(cache.cached.as_ref().unwrap().seq_offsets.as_ptr(), offsets);
 
-        // Frames 2..=10: 9 consecutive cached repeat hits through RepeatCacheCore::try_hit_key
+        // Frames 2..=10: 9 consecutive cached repeat hits through RepeatCache::try_hit
         for _ in 0..9 {
             let hit = cache
-                .try_hit_key(&42, limit)
+                .try_hit(&key, limit)
                 .expect("cached key must hit cleanly within limit");
             emitted.push(scan_sequence_offsets(&hit)?.0);
         }
 
         // Different key misses; clearing cache preserves seq_offset for subsequent fresh frames.
-        assert!(cache.try_hit_key(&99, limit).is_none());
+        assert!(cache.try_hit(&candidate(99), limit).is_none());
+        assert_eq!(Arc::strong_count(&texture), 2);
         cache.clear();
+        assert_eq!(Arc::strong_count(&texture), 1);
 
         // Frames 11..=13: fresh SDK encodes resume monotonically using preserved cache.seq_offset()
         for _ in 0..3 {
@@ -596,15 +506,14 @@ mod tests {
             position: [10, 20],
             width: 32,
             height: 32,
-            #[cfg(windows)]
             logic: false,
-            sdr_white_nits: crate::cursor::quantize_sdr_white_nits(Some(200.0)),
+            sdr_white_nits: quantize_sdr_white_nits(Some(200.0)),
             pixels_ptr: 0x2000,
         };
         let mut other = base;
-        other.sdr_white_nits = crate::cursor::quantize_sdr_white_nits(Some(300.0));
+        other.sdr_white_nits = quantize_sdr_white_nits(Some(300.0));
         assert_ne!(base, other);
-        other.sdr_white_nits = crate::cursor::quantize_sdr_white_nits(None);
+        other.sdr_white_nits = quantize_sdr_white_nits(None);
         assert_ne!(base, other);
     }
 }

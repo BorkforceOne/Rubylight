@@ -9,17 +9,16 @@
 //! finished, usually a frame later.
 use super::*;
 use crate::capture::GpuImage;
-#[cfg(test)]
-use crate::capture::Pixel;
 
 #[path = "compute_frame_warp_spec.rs"]
 mod spec;
-use spec::{
-    CLEAR, CONSTANTS, Layout, RESET, SCORE, THUMBNAIL_BYTES, constants, layout, root_signature,
+use butterpollo_media_policy::frame_warp::compute::{
+    CLEAR, CONSTANTS, Layout, RESET, SCORE, THUMBNAIL_BYTES, constants, layout,
 };
-pub use spec::{
+pub use butterpollo_media_policy::frame_warp::compute::{
     HUD_SCORE, Hud, MAX_GRID_EDGE, MaskReadout, Pass, THUMBNAIL_EDGE, ThumbnailReadout, hud_grid,
 };
+use spec::root_signature;
 
 struct Slot {
     allocator: ID3D12CommandAllocator,

@@ -265,6 +265,21 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn software_avoids_gpu_enumeration_but_never_substitutes_for_pyrowave() {
+    let mut stream = Negotiated::default();
+    let software = for_stream("software", 0, "CPU", &stream, || panic!("enumerated GPUs"));
+    assert_eq!(software.unwrap(), "software");
+    assert!(for_stream("auto", 0, "CPU", &stream, Vec::new).is_err());
+    stream.codec = 3;
+    assert!(for_stream("software", 0, "CPU", &stream, Vec::new).is_err());
+    assert_eq!(
+        for_stream("software", 0x1002, "GPU", &stream, Vec::new).unwrap(),
+        "pyrowave"
+    );
+}
+
 #[test]
 fn amf_preanalysis_and_quality_rc_require_eight_bit_sdr() {
     for codec in 0..=2 {

@@ -3,11 +3,14 @@ use super::{
     Encoded, Unit, focus,
     framing::{self, Framer, Notice, Plan},
     picture::Writer,
-    repeat::{RepeatCache, RepeatKey},
 };
-use crate::capture::route::{self, Import};
+use crate::capture::{
+    Picture,
+    route::{self, Import},
+};
 use crate::{capture::GpuImage, frame_pool, overlay::Overlay, timing::Signal};
 use anyhow::{Error, Result, anyhow};
+use butterpollo_media_policy::pyrowave::repeat::{self, RepeatCache};
 use butterpollo_media_policy::{WarningSink, pyrowave, rate_change::Settled, rtsp::Negotiated};
 use rubylight_linux_encode as native;
 use std::{
@@ -290,7 +293,7 @@ struct Wave {
     warnings: Arc<dyn WarningSink>,
     row_order: Notice,
     size: Notice,
-    repeats: RepeatCache,
+    repeats: RepeatCache<Picture>,
 }
 struct Encoding {
     size: (u32, u32),
@@ -360,15 +363,23 @@ impl Encoding {
         let cache = if job.repeat && wave.stream.pyrowave_records {
             let overlay = job.overlay.as_ref();
             let peak = self.writer.tone_map_peak(job);
-            let meta =
-                RepeatKey::meta_for(&job.image, [job.white_nits, peak.into()], overlay, job.kbps);
+            let image = &job.image;
+            let candidate = repeat::Frame {
+                texture: &image.texture,
+                source: (image.width, image.height, image.pixel),
+                display_in_hdr: image.in_hdr(),
+                origin: image.origin,
+                ready: None,
+                cursor: image.pointer(),
+            }
+            .candidate([job.white_nits, peak.into()], overlay, job.kbps);
             let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
                 wave.stream.packet_size,
                 wave.fec > 0,
                 pyrowave::frame_header_bytes(wave.stream.capture_timing),
                 wave.stream.fec_scheme(),
             );
-            if let Some(bytes) = wave.repeats.try_hit_meta(&job.image, &meta, limit) {
+            if let Some(bytes) = wave.repeats.try_hit(&candidate, limit) {
                 *finished = true;
                 shared.deliver(
                     framing::picture(bytes, None, job.submitted, job.image.captured),
@@ -376,7 +387,7 @@ impl Encoding {
                 );
                 return Ok(());
             }
-            Some(RepeatKey::with_meta(&job.image, overlay, meta))
+            Some(candidate.retain(overlay))
         } else {
             None
         };

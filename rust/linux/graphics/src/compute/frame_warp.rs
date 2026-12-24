@@ -16,10 +16,7 @@ use std::{
     thread::JoinHandle,
 };
 
-#[path = "../../../../windows/graphics/src/compute_frame_warp_spec.rs"]
-mod spec;
-#[cfg(test)]
-use spec::Layout;
+use butterpollo_media_policy::frame_warp::compute as spec;
 use spec::{CLEAR, RESET, SCORE, constants, layout};
 pub use spec::{
     HUD_SCORE, Hud, MAX_GRID_EDGE, MaskReadout, Pass, THUMBNAIL_EDGE, ThumbnailReadout, hud_grid,
@@ -95,6 +92,10 @@ impl FrameWarpGpu {
     }
     pub fn can_read(&self, image: &GpuImage) -> bool {
         readable(image)
+    }
+    /// Whether a submitted capture is still being processed.
+    pub fn pending(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
     }
     /// Run `pass` over `image`; its thumbnail comes back from [`Self::poll`] with `at`. `Ok(None)`
     /// when the last capture is still being read. Otherwise whether a mask is being made.
@@ -551,7 +552,3 @@ fn score(scores: &mut [u8], counts: &[Counts], source: (usize, usize), grid: (us
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../windows/graphics/src/compute_frame_warp_tests.rs"]
-mod tests;

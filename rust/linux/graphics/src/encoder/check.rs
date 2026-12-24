@@ -5,9 +5,30 @@ use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
 use std::time::{Duration, Instant};
 
-pub(super) fn probe_device(display: &str, tuning: &Config) -> Result<Device> {
-    Device::for_probe(display, tuning.get("adapter_name", ""), tuning.get("adapter_pnp_id", ""))
-        .context("the encoder could not open the configured GPU. Check the Graphics card setting and access to the render node")
+/// Pin the selected render node across the codecs of one startup check.
+#[derive(Default)]
+pub struct SharedDevice(Option<Device>);
+
+impl SharedDevice {
+    pub fn next_gpu(
+        &mut self,
+        display: &str,
+        tuning: &Config,
+    ) -> Result<butterpollo_media_policy::encoder_start::Gpu> {
+        Ok(crate::host_diag::capture_gpu(self.open(display, tuning)?))
+    }
+
+    pub(super) fn open(&mut self, display: &str, tuning: &Config) -> Result<&Device> {
+        if self
+            .0
+            .as_ref()
+            .is_none_or(|gpu| crate::device_loss::DeviceLost::capture(gpu).is_some())
+        {
+            self.0 = Some(Device::for_probe(display, tuning.get("adapter_name", ""), tuning.get("adapter_pnp_id", ""))
+                .context("the encoder could not open the configured GPU. Check the Graphics card setting and access to the render node")?);
+        }
+        self.0.as_ref().context("missing probe device")
+    }
 }
 
 /// What a stream reports when VA-API does not start on an AMD GPU.

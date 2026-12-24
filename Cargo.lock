@@ -3549,10 +3549,8 @@ version = "8.1.2"
 dependencies = [
  "anyhow",
  "butterpollo-config",
- "butterpollo-crypto",
  "butterpollo-media-policy",
  "cc",
- "half",
  "image",
  "libc",
  "libloading",
@@ -3567,13 +3565,11 @@ dependencies = [
  "rubylight-linux-vdisplay",
  "rubylight-linux-wlcapture",
  "rubylight-protocol",
- "rubylight-vdisplay-proto",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "tracing",
- "tracing-subscriber",
  "zbus",
 ]
 

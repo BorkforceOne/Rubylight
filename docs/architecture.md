@@ -42,6 +42,11 @@ loss recovery, FEC, overlay geometry and the lifetime of devices prepared before
 Each encoder returns an [encoded frame or slice](../rust/core/media-policy/src/encoded.rs).
 Its packetizer view includes any PyroWave framing. Dropping the last owner returns large
 buffers to the same pool on both platforms. The last stream drains the pool after teardown.
+[Capture types](../rust/core/media-policy/src/capture_policy/picture.rs),
+[Frame Warp layout](../rust/core/media-policy/src/frame_warp/compute.rs) and
+[PyroWave repeats](../rust/core/media-policy/src/pyrowave/repeat.rs) are shared.
+The [helper interface](../rust/core/media-policy/src/user_helper.rs) separates
+codec and driver checks from native process launches and IPC.
 The [HDR reference](../rust/core/media-policy/src/hdr/color.rs) defines the display peak,
 HLG and SDR tone mapping used to check the platform shaders.
 

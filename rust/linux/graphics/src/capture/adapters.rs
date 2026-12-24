@@ -434,12 +434,6 @@ pub fn stream_gpu_vendor(config: &Config) -> Option<u32> {
     .ok()?
     .map(|gpu| gpu.vendor)
 }
-pub fn panel_driver(config: &Config) -> crate::radeon::Driver {
-    let vendors: Vec<u32> = gpus()
-        .map(|gpus| gpus.iter().map(|gpu| gpu.vendor).collect())
-        .unwrap_or_default();
-    crate::radeon::Driver::for_stream(stream_gpu_vendor(config), &vendors)
-}
 pub fn missing_gpu_text(adapter_name: &str, pnp_id: &str) -> String {
     let named = if adapter_name.is_empty() {
         pnp_id

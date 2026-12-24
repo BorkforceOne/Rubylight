@@ -500,13 +500,6 @@ pub fn stream_gpu_vendor(config: &butterpollo_config::config::Config) -> Option<
         .map(|gpu| gpu.vendor)
 }
 
-/// Whose driver settings the panel controls, for the configured stream GPU.
-pub fn panel_driver(config: &butterpollo_config::config::Config) -> crate::radeon::Driver {
-    let vendors: Vec<u32> = gpus()
-        .map(|gpus| gpus.iter().map(|gpu| gpu.vendor).collect())
-        .unwrap_or_default();
-    crate::radeon::Driver::for_stream(stream_gpu_vendor(config), &vendors)
-}
 /// The GPU a stream encodes on while no display is connected, as on a
 /// headless host or one whose monitor is off: the GPU
 /// [`encoder_gpu::pinned`] chooses, else the only AMD, NVIDIA or Intel GPU.

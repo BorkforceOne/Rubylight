@@ -32,7 +32,7 @@ use std::{
 pub(crate) use adapters::display_rect;
 pub use adapters::{
     Display, Gpu, automatic_switch, display_present, displays, gpu_adapters, gpus,
-    missing_gpu_text, panel_driver, primary_display, published_refresh_hz, render_gpu, select_gpu,
+    missing_gpu_text, primary_display, published_refresh_hz, render_gpu, select_gpu,
     stream_adapter, stream_gpu, stream_gpu_vendor,
 };
 pub use device::{Device, cursor_at};
@@ -72,7 +72,7 @@ pub fn enable_dpi_awareness() {}
 /// What the host lends to a capture. The helper launcher is for Windows' service only.
 #[derive(Clone, Default)]
 pub struct CaptureEnv {
-    pub user_launcher: Option<Arc<dyn crate::user_helper::UserLauncher>>,
+    pub user_launcher: Option<Arc<dyn butterpollo_media_policy::user_helper::UserLauncher>>,
 }
 
 /// A surface AMD Direct Capture cannot take; that capture is Windows-only.
@@ -130,7 +130,7 @@ pub fn wgc_desktop_available() -> bool {
 pub fn run_wgc_worker_with(
     _pipe: &str,
     _parent: u32,
-    _launcher: &dyn crate::user_helper::UserLauncher,
+    _launcher: &dyn butterpollo_media_policy::user_helper::UserLauncher,
 ) -> Result<()> {
     bail!("the capture helper process is only used on Windows")
 }

@@ -5,7 +5,7 @@
 use crate::{
     capture,
     encoder::Encoder,
-    user_helper::{HelperPipe, MESSAGE_LIMIT, UserChild, UserLauncher},
+    user_helper::{HelperPipeExt, UserChild, UserLauncher},
 };
 use anyhow::{Result, bail, ensure};
 use butterpollo_config::config::Config;
@@ -13,30 +13,13 @@ use butterpollo_media_policy::{
     graphics_check::{Case, Measured, Outcome, shortened},
     rtsp::Negotiated,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-
-fn send_json<T: Serialize>(pipe: &dyn HelperPipe, message: &T) -> Result<()> {
-    let bytes = serde_json::to_vec(message)?;
-    ensure!(
-        bytes.len() <= MESSAGE_LIMIT,
-        "helper message exceeds its bound"
-    );
-    pipe.send_bytes(&bytes)
-}
-
-fn receive_json<T: DeserializeOwned>(pipe: &dyn HelperPipe) -> Result<Option<T>> {
-    let Some(bytes) = pipe.receive_bytes()? else {
-        return Ok(None);
-    };
-    ensure!(bytes.len() <= MESSAGE_LIMIT, "oversized helper message");
-    Ok(Some(serde_json::from_slice(&bytes)?))
-}
 
 const PIPE_PREFIX: &str = r"\\.\pipe\Butterpollo.CodecProbe.";
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -379,10 +362,11 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     while !pipe.connected(pid)? {
         check(None)?;
     }
-    send_json(&*pipe, request).map_err(|error| ended(&*worker, error))?;
+    pipe.send_json(request)
+        .map_err(|error| ended(&*worker, error))?;
     let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
-        match receive_json::<Reply>(&*pipe) {
+        match pipe.receive_json::<Reply>() {
             Ok(Some(reply)) => break reply,
             Ok(None) => check(requested)?,
             Err(error) => return Err(ended(&*worker, error)),
@@ -394,7 +378,7 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     if matches!(reply, Reply::Lost { fatal: true, .. }) {
         crate::device_loss::DeviceLost::latch();
     }
-    send_json(&*pipe, &())?;
+    pipe.send_json(&())?;
     ensure!(
         worker.wait(Duration::from_secs(1))? == 0,
         "optional codec probe failed during shutdown"
@@ -601,7 +585,7 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
     let pipe = launcher.pipe_client(name, parent, PIPE_PREFIX)?;
     let deadline = Instant::now() + TIMEOUT;
     let request = loop {
-        if let Some(request) = receive_json::<Request>(&*pipe)? {
+        if let Some(request) = pipe.receive_json::<Request>()? {
             break request;
         }
         ensure!(
@@ -622,9 +606,9 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
         },
         None => reply,
     };
-    send_json(&*pipe, &reply)?;
+    pipe.send_json(&reply)?;
     let deadline = Instant::now() + Duration::from_secs(2);
-    while receive_json::<()>(&*pipe)?.is_none() {
+    while pipe.receive_json::<()>()?.is_none() {
         ensure!(
             Instant::now() < deadline,
             "optional codec reply was not acknowledged"
@@ -651,15 +635,11 @@ fn end_without_teardown(open: Vec<Encoder>) -> ! {
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
-    // SAFETY: the same: ends the process without its exit handlers.
-    #[cfg(unix)]
-    unsafe {
-        libc::_exit(0)
-    }
+    #[cfg(target_os = "linux")]
+    crate::process_info::exit_worker();
     #[cfg(windows)]
     std::process::exit(0)
 }
 
 #[cfg(test)]
-#[cfg_attr(target_os = "linux", path = "codec_probe/tests.rs")]
 mod tests;

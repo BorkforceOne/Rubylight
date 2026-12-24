@@ -247,24 +247,35 @@ impl Encoder {
             }
             None
         } else if self.config.pyrowave_records {
-            let meta = RepeatKey::meta_for(image, self.luminance, self.overlay.as_ref(), kbps);
+            let candidate = repeat::Frame {
+                texture: &image.texture,
+                source: (image.width, image.height, image.pixel),
+                display_in_hdr: image.in_hdr(),
+                origin: image.origin,
+                ready: image
+                    .ready
+                    .as_ref()
+                    .map(|ready| (ready.fence.as_raw() as usize, ready.value)),
+                cursor: image.pointer(),
+            }
+            .candidate(self.luminance, self.overlay.as_ref(), kbps);
             let pending_match = self.flights.queue.iter().any(|flight| {
                 flight
                     .cache_repeat
                     .as_ref()
-                    .is_some_and(|key| key.matches_meta(image, &meta))
+                    .is_some_and(|key| key.matches(&candidate))
             });
             if !self.flights.is_empty()
-                && (pending_match || self.repeat_cache.matches_meta(image, &meta, limit))
+                && (pending_match || self.repeat_cache.matches(&candidate, limit))
             {
                 frames.extend(self.collect(true)?);
             }
-            if let Some(bytes) = self.repeat_cache.try_hit_meta(image, &meta, limit) {
+            if let Some(bytes) = self.repeat_cache.try_hit(&candidate, limit) {
                 self.submitted = Some(Instant::now());
                 frames.push(framing::picture(bytes, None, begin, image.captured));
                 return Ok(frames);
             }
-            Some(RepeatKey::with_meta(image, self.overlay.as_ref(), meta))
+            Some(candidate.retain(self.overlay.as_ref()))
         } else {
             None
         };

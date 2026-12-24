@@ -2,6 +2,8 @@
 //! bounded [`GpuPool`] texture allocation/copying, and staging readback.
 
 use super::{Crop, Device, bridge};
+pub use butterpollo_media_policy::capture_policy::picture::{Image, Pixel, PointerShape};
+
 #[cfg(test)]
 use anyhow::ensure;
 use anyhow::{Context, Result, bail};
@@ -10,24 +12,18 @@ use std::time::Duration;
 use std::time::Instant;
 use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pixel {
-    Bgra8,
-    RgbaF16,
-    Rgba10Pq,
-    /// FP16 as [`Self::RgbaF16`], but the game drew HDR10 (PQ, BT.2020) without telling Windows,
-    /// which took the codes for sRGB: linear 1.0 at Windows' SDR brightness is code 1.0. Never a
-    /// capture's own format: the stream labels a picture so when the player chose it
-    /// ([`GpuImage::read_as_hdr10`]).
-    RgbaF16Pq,
-}
-
 #[cfg(test)]
 type CopiedD3d11Frame = (std::sync::Arc<ID3D11Texture2D>, u32, u32, Pixel);
 
-impl Pixel {
+/// Conversions at the Windows capture boundary.
+pub trait DxgiPixel: Sized {
+    fn try_from_dxgi(format: DXGI_FORMAT) -> Option<Self>;
+    fn try_from_dxgi_raw(format: i32) -> Option<Self>;
+    fn dxgi(self) -> DXGI_FORMAT;
+}
+impl DxgiPixel for Pixel {
     /// Convert a DXGI texture format into a host [`Pixel`] when supported.
-    pub fn try_from_dxgi(format: DXGI_FORMAT) -> Option<Self> {
+    fn try_from_dxgi(format: DXGI_FORMAT) -> Option<Self> {
         match format {
             DXGI_FORMAT_B8G8R8A8_UNORM => Some(Self::Bgra8),
             DXGI_FORMAT_R16G16B16A16_FLOAT => Some(Self::RgbaF16),
@@ -37,7 +33,7 @@ impl Pixel {
     }
 
     /// The DXGI format its textures have.
-    pub(crate) fn dxgi(self) -> DXGI_FORMAT {
+    fn dxgi(self) -> DXGI_FORMAT {
         match self {
             Self::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
             Self::RgbaF16 | Self::RgbaF16Pq => DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -45,23 +41,10 @@ impl Pixel {
         }
     }
 
-    /// Four half floats a pixel.
-    pub fn is_fp16(self) -> bool {
-        matches!(self, Self::RgbaF16 | Self::RgbaF16Pq)
-    }
-
     /// [`Self::try_from_dxgi`] from a raw DXGI / WinRT `DirectXPixelFormat` integer.
-    pub fn try_from_dxgi_raw(format: i32) -> Option<Self> {
+    fn try_from_dxgi_raw(format: i32) -> Option<Self> {
         Self::try_from_dxgi(DXGI_FORMAT(format))
     }
-}
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub stride: usize,
-    pub bytes: Vec<u8>,
-    pub captured: Instant,
-    pub pixel: Pixel,
 }
 
 /// An immutable, owned GPU snapshot. The capture pool never overwrites a
@@ -115,22 +98,6 @@ pub struct GpuImage {
     /// Whether this picture reflects an updated desktop surface (always `true`
     /// except for Desktop Duplication pointer-only updates with `LastPresentTime == 0`).
     pub desktop_updated: bool,
-}
-/// A shown pointer supplied beside a picture (Desktop Duplication or `idd-push` hardware cursor).
-pub struct PointerShape<'a> {
-    pub width: u32,
-    pub height: u32,
-    /// Top-left position of the pointer on the captured desktop, in pixels.
-    pub position: [i32; 2],
-    /// The point that clicks, from the shape's top left.
-    pub hotspot: [i32; 2],
-    /// Logic alpha (0 transparent, 128 inverts the screen by the pixel's color, 255
-    /// opaque) for monochrome and masked shapes; straight alpha otherwise.
-    pub logic: bool,
-    /// HDR cursor white level in nits when supplied by the virtual display driver (`QueryHardwareCursor3`).
-    pub sdr_white_nits: Option<f32>,
-    /// `width * height` RGBA pixels, rows top to bottom; a shape seen again shares them.
-    pub pixels: &'a std::sync::Arc<[u8]>,
 }
 impl GpuImage {
     /// Whether this picture came from a capture that actively separated the OS pointer from

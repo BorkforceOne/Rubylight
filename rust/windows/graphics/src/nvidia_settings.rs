@@ -512,5 +512,4 @@ impl RadeonBackend for NvidiaBackend {
 }
 
 #[cfg(test)]
-#[cfg_attr(target_os = "linux", path = "nvidia_settings/tests.rs")]
 mod tests;

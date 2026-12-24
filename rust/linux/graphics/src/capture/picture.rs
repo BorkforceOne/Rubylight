@@ -7,30 +7,7 @@ use rubylight_linux_encode as encode;
 use rubylight_linux_vdisplay as vdisplay;
 use std::{os::fd::AsRawFd, sync::Arc, time::Instant};
 
-/// What the numbers of a picture mean.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pixel {
-    /// sRGB, in whatever layout the picture has.
-    Bgra8,
-    RgbaF16,
-    RgbaF16Pq,
-    /// BT.2020 with the PQ curve.
-    Rgba10Pq,
-}
-impl Pixel {
-    pub fn is_fp16(self) -> bool {
-        matches!(self, Self::RgbaF16 | Self::RgbaF16Pq)
-    }
-}
-/// A picture on the CPU: BGRA, or RGBA with 10 bits a colour for PQ.
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub stride: usize,
-    pub bytes: Vec<u8>,
-    pub captured: Instant,
-    pub pixel: Pixel,
-}
+pub use butterpollo_media_policy::capture_policy::picture::{Image, Pixel, PointerShape};
 
 enum Memory {
     Compositor(Frame),
@@ -213,17 +190,6 @@ pub struct GpuImage {
     pub origin: u64,
     /// False when only the pointer changed.
     pub desktop_updated: bool,
-}
-/// A shown pointer beside a picture.
-pub struct PointerShape<'a> {
-    pub width: u32,
-    pub height: u32,
-    pub position: [i32; 2],
-    pub hotspot: [i32; 2],
-    /// Alpha as Windows' masked shapes have it; never here.
-    pub logic: bool,
-    pub sdr_white_nits: Option<f32>,
-    pub pixels: &'a Arc<[u8]>,
 }
 impl GpuImage {
     pub(super) fn new(gpu: Device, picture: Picture, pixel: Pixel) -> Self {

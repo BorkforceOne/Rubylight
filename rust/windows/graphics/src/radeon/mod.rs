@@ -6,26 +6,19 @@
 //!
 //! `model` is the pure mapping layer (unit-tested on fakes), `adlx` the FFI that fills it.
 //! `cargo run --example radeon_probe` prints the result as JSON.
-#[cfg_attr(
-    target_os = "linux",
-    path = "../../../../linux/graphics/src/radeon/adlx.rs"
-)]
+#[cfg_attr(target_os = "linux", path = "unavailable/adlx.rs")]
 pub mod adlx;
 pub mod control;
 #[cfg(windows)]
 #[cfg(test)]
 mod hardware;
-#[cfg_attr(
-    target_os = "linux",
-    path = "../../../../linux/graphics/src/radeon/helper.rs"
-)]
+#[cfg_attr(target_os = "linux", path = "unavailable/helper.rs")]
 pub mod helper;
 pub mod model;
-#[cfg_attr(
-    target_os = "linux",
-    path = "../../../../linux/graphics/src/radeon/owner.rs"
-)]
+#[cfg(windows)]
 pub mod owner;
+#[cfg(target_os = "linux")]
+pub use rubylight_linux_graphics::radeon::owner;
 pub mod worker;
 
 pub use adlx::{AdlxBackend, AdlxInfo, DriverInfo, GpuReport, Probe, probe};
@@ -36,6 +29,15 @@ pub use control::{
 pub use model::{Kind, Setting, State, Writable};
 
 use serde::Serialize;
+
+/// Whose driver settings the panel controls, for the configured stream GPU.
+pub fn panel_driver(config: &butterpollo_config::config::Config) -> Driver {
+    use crate::capture::{gpus, stream_gpu_vendor};
+    let vendors: Vec<u32> = gpus()
+        .map(|gpus| gpus.iter().map(|gpu| gpu.vendor).collect())
+        .unwrap_or_default();
+    Driver::for_stream(stream_gpu_vendor(config), &vendors)
+}
 
 /// Whose driver settings the panel controls: the maker of the GPU the host streams from. The
 /// controller, journal and worker are the same for both; only the backend differs.

@@ -13,14 +13,14 @@ impl DeviceLost {
     pub fn fatal_latched() -> bool {
         rubylight_linux_encode::hardware_stopped()
     }
-    pub(crate) fn latched() -> Option<Self> {
+    pub fn latched() -> Option<Self> {
         Self::fatal_latched().then_some(Self(libc::EIO))
     }
-    pub(crate) fn latch() -> Self {
+    pub fn latch() -> Self {
         rubylight_linux_encode::stop_hardware();
         Self(libc::EIO)
     }
-    pub(crate) fn check() -> anyhow::Result<()> {
+    pub fn check() -> anyhow::Result<()> {
         if let Some(loss) = Self::latched() {
             return Err(loss.into());
         }

@@ -9,14 +9,7 @@ use windows::Win32::Graphics::{
     Dxgi::{Common::*, *},
 };
 
-/// Quantizes an optional per-cursor HDR white level in nits to the packed integer
-/// representation used by `color.hlsl` (`80..=1000`, or `0` when absent, non-positive,
-/// or non-finite so the shader falls back to whole-frame `sdrWhiteScale`).
-pub(crate) fn quantize_sdr_white_nits(sdr_white_nits: Option<f32>) -> u16 {
-    sdr_white_nits
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .map_or(0u16, |n| n.round().clamp(80.0, 1000.0) as u16)
-}
+pub(crate) use butterpollo_media_policy::capture_policy::picture::quantize_sdr_white_nits;
 
 /// Raw pixel encoding of a hardware pointer shape from DXGI or `rubylight-vdisplay`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

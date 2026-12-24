@@ -13,11 +13,6 @@ use std::{
 
 pub use butterpollo_config::config::HARDWARE_METRICS as METRICS;
 
-/// The drivers' Windows libraries that some of upstream's modules ask for.
-pub(crate) fn system_library(name: &str) -> Result<libloading::Library> {
-    bail!("{name} is part of the Windows driver")
-}
-
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Sample {
     pub cpu: BTreeMap<String, f64>,

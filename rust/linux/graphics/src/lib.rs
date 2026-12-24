@@ -1,7 +1,6 @@
 //! Linux graphics services behind the API of `butterpollo-win-graphics`.
 //!
-//! Modules without a Windows call are upstream's own files. What belongs to a Windows driver
-//! (ADLX, NVAPI profiles, RTX Video, D3D12 passes) keeps its API and says that it is not there.
+//! Hardware-independent probing and driver settings live in the host-facing facade.
 #![cfg(target_os = "linux")]
 #![warn(clippy::undocumented_unsafe_blocks)]
 #![warn(clippy::print_stdout, clippy::print_stderr)]
@@ -20,35 +19,15 @@ pub mod image;
 pub mod kwin;
 pub mod nvidia_enhance;
 pub mod present_timing;
-mod process_info;
+pub mod process_info;
 pub mod rtx_video;
 pub mod telemetry;
 pub mod timing;
 pub mod truehdr;
 pub mod vulkan;
 
-#[path = "../../../windows/graphics/src/codec_probe.rs"]
-pub mod codec_probe;
-pub use butterpollo_media_policy::frame_pool;
-#[path = "../../../windows/graphics/src/graphics_check.rs"]
-mod graphics_check;
-#[path = "../../../windows/graphics/src/nvidia_profile.rs"]
-pub mod nvidia_profile;
-#[path = "../../../windows/graphics/src/nvidia_settings.rs"]
-pub mod nvidia_settings;
-pub use butterpollo_media_policy::overlay;
-#[path = "../../../windows/graphics/src/rtx_profiles.rs"]
-pub mod rtx_profiles;
-#[path = "../../../windows/graphics/src/user_helper.rs"]
-// The capture helper's messages; there is no such process here.
-#[allow(dead_code)]
-pub mod user_helper;
-
-/// The driver panel's logic is upstream's; the drivers' settings behind it are not on Linux.
-#[path = "../../../windows/graphics/src/radeon/mod.rs"]
-pub mod radeon;
-
-/// Stands in for loading a driver's Windows DLL.
-mod nvenc {
-    pub(crate) use crate::telemetry::system_library;
+pub use butterpollo_media_policy::{frame_pool, overlay};
+/// Process lifetime and file locking for the driver-settings journal.
+pub mod radeon {
+    pub mod owner;
 }

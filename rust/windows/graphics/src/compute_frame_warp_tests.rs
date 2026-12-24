@@ -1,91 +1,11 @@
-//! Frame Warp's passes: their sizes and constants, and on a GPU the
-//! thumbnail against the same samples taken on the CPU and the HUD mask of
-//! frames whose left part stays, exactly or within a faint noise, while the
-//! rest changes.
+//! Compare the two Frame Warp implementations against the same CPU samples and HUD expectations.
+#[cfg(windows)]
 use super::*;
-use crate::capture::{ComGuard, Device, Image};
-
-#[test]
-fn the_grid_keeps_the_picture_shape_and_no_more_cells_than_pixels() {
-    assert_eq!(hud_grid(0, (1920, 1080)), None);
-    assert_eq!(hud_grid(64, (0, 1080)), None);
-    assert_eq!(hud_grid(480, (1920, 1080)), Some((480, 270)));
-    assert_eq!(hud_grid(960, (1920, 1080)), Some((960, 540)));
-    // A 21:9 picture rounds to the nearest row.
-    assert_eq!(hud_grid(512, (3440, 1440)), Some((512, 214)));
-    // A capture smaller than the mask: a cell per pixel at most.
-    assert_eq!(hud_grid(1024, (640, 360)), Some((640, 360)));
-    assert_eq!(hud_grid(4096, (7680, 4320)), Some((2048, 1152)));
-    // A very wide picture keeps at least one row.
-    assert_eq!(hud_grid(8, (4000, 10)), Some((8, 1)));
-}
-
-#[test]
-fn the_hud_words_follow_one_another() {
-    let layout = layout((100, 50), (40, 20)).unwrap();
-    assert_eq!(
-        layout,
-        Layout {
-            codes: 0,
-            counts: 5000,
-            scores: 7400,
-            bits: 8200,
-            stride: 2,
-            words: 8240,
-        }
-    );
-    assert!(super::layout((65536, 65536), (2048, 2048)).is_err());
-}
-
-#[test]
-fn constants_match_the_shader_cbuffer() {
-    let pass = Pass {
-        thumbnail: (256, 144),
-        hud: Some(Hud {
-            grid: (40, 20),
-            read: true,
-            every_us: 0,
-        }),
-    };
-    let layout = layout((100, 50), (40, 20)).unwrap();
-    assert_eq!(
-        constants((100, 50), Pixel::Rgba10Pq, &pass, SCORE, Some(&layout)),
-        [
-            100, 50, 256, 144, 40, 20, 2, 1, 0, 0, 5000, 7400, 8200, 2, HUD_SCORE, 0
-        ]
-    );
-    let thumbnail_only = Pass {
-        thumbnail: (256, 144),
-        hud: None,
-    };
-    assert_eq!(
-        constants((1920, 1080), Pixel::RgbaF16, &thumbnail_only, CLEAR, None),
-        [
-            1920, 1080, 256, 144, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, HUD_SCORE, 0
-        ]
-    );
-}
-
-#[test]
-fn passes_outside_the_buffers_are_refused() {
-    let pass = |thumbnail, hud| Pass { thumbnail, hud };
-    assert!(pass((256, 144), None).check().is_ok());
-    assert!(pass((256, 256), None).check().is_ok());
-    assert!(pass((258, 144), None).check().is_err());
-    assert!(pass((254, 144), None).check().is_err());
-    assert!(pass((256, 257), None).check().is_err());
-    assert!(pass((256, 0), None).check().is_err());
-    let hud = |grid| {
-        Some(Hud {
-            grid,
-            read: false,
-            every_us: 0,
-        })
-    };
-    assert!(pass((256, 144), hud((2048, 1152))).check().is_ok());
-    assert!(pass((256, 144), hud((2049, 1152))).check().is_err());
-    assert!(pass((256, 144), hud((64, 0))).check().is_err());
-}
+use crate::capture::{ComGuard, Device, GpuImage, Image, Pixel};
+#[cfg(target_os = "linux")]
+use crate::compute::frame_warp::*;
+#[cfg(target_os = "linux")]
+use anyhow::{Context, Result};
 
 /// A grey BGRA picture, `value(x, y)` in every colour channel.
 fn grey(width: u32, height: u32, value: impl Fn(u32, u32) -> u8) -> Image {
@@ -197,7 +117,7 @@ impl Rig {
     }
     #[cfg(not(windows))]
     fn finish(&self) -> Result<()> {
-        while self.passes.busy.load(Ordering::Acquire) {
+        while self.passes.pending() {
             std::thread::yield_now();
         }
         Ok(())

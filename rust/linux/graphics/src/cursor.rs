@@ -3,12 +3,6 @@ use crate::capture::PointerShape;
 use rubylight_linux_convert as convert;
 use std::sync::Arc;
 
-/// The integer HDR white level used by the shared PyroWave cache key.
-pub(crate) fn quantize_sdr_white_nits(nits: Option<f32>) -> u16 {
-    nits.filter(|n| n.is_finite() && *n > 0.0)
-        .map_or(0, |n| n.round().clamp(80.0, 1000.0) as u16)
-}
-
 #[derive(Clone, Debug)]
 pub struct Cursor {
     pub width: u32,

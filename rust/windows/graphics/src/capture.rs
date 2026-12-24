@@ -52,10 +52,11 @@ mod ten_bit;
 mod wgc;
 mod window;
 
+pub use crate::radeon::panel_driver;
 pub use adapters::{
     ComGuard, Display, Gpu, Priority, automatic_switch, check_window, display_present, displays,
-    enable_dpi_awareness, gpu_adapters, gpus, panel_driver, primary_display, select_gpu,
-    stream_adapter, stream_gpu, stream_gpu_vendor,
+    enable_dpi_awareness, gpu_adapters, gpus, primary_display, select_gpu, stream_adapter,
+    stream_gpu, stream_gpu_vendor,
 };
 pub(crate) use adapters::{adapter_pnp_id, display_rect, window_client, window_cursor};
 use adapters::{
@@ -83,9 +84,9 @@ pub use luid_resolve::{asked_render_gpu, missing_gpu_text, render_gpu};
 pub(crate) use output::current_refresh_hz;
 pub use output::published_refresh_hz;
 pub(crate) use pool::GpuPool;
+pub use pool::{DxgiPixel, GpuImage, Image, Pixel, PointerShape, read_texture};
 #[cfg(test)]
 use pool::{GPU_SNAPSHOT_CAPACITY, snapshot_capacity};
-pub use pool::{GpuImage, Image, Pixel, PointerShape, read_texture};
 use pool::{acquire_snapshot_frame, snapshot_publication_deadline};
 pub use rows::Rows;
 pub use ten_bit::{TEN_BIT_WARNING, TenBitCheck};

@@ -13,11 +13,7 @@ mod focus;
 use butterpollo_media_policy::pyrowave::encode as framing;
 mod packed;
 mod picture;
-#[path = "../../../windows/graphics/src/pyrowave/repeat.rs"]
-mod repeat;
 mod tone;
-#[path = "../../../windows/graphics/src/encoder/types.rs"]
-mod types;
 mod worker;
 
 use crate::{
@@ -29,17 +25,21 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
+pub use butterpollo_media_policy::capture_policy::picture::scale_cursor_hotspot;
+pub use butterpollo_media_policy::encoded::{Encoded, NotOnThisGpu, SizeTooLarge, Unit};
 use butterpollo_media_policy::{
     WarningSink, encoder_focus, encoder_policy, hdr, nvenc, rate_change::Settled,
     recorded_warnings, rtsp::Negotiated,
 };
-pub use check::Rehearsed;
+pub use check::{Rehearsed, SharedDevice};
 use rubylight_linux_encode as native;
 use std::{sync::Arc, time::Instant};
-pub use types::{
-    Encoded, NotOnThisGpu, SharedDevice, SizeTooLarge, Unit, focus_cursor, scale_cursor_hotspot,
-};
 use worker::{Job, Worker};
+
+/// The visible pointer hotspot in encoded picture coordinates.
+pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> {
+    Some(image.pointer()?.focus((image.width, image.height), target))
+}
 
 /// Whether the settings ask for the encoder on the CPU, whose pictures it must be able to read.
 pub(crate) fn software(config: &Config) -> bool {
@@ -184,13 +184,14 @@ fn open(
     let in_software = !wave && software(tuning);
     if !in_software {
         crate::device_loss::DeviceLost::check()?;
-        types::require_encoding_gpu(device)?;
     }
-    let backend = if wave {
-        "pyrowave"
-    } else {
-        types::backend(device, tuning, stream)?
-    };
+    let backend = encoder_policy::for_stream(
+        tuning.get("encoder", "auto"),
+        device.vendor,
+        &device.display.adapter,
+        stream,
+        || crate::capture::gpu_adapters(&crate::capture::gpus().unwrap_or_default()),
+    )?;
     if stream.chroma_packing != 0 {
         stream.validate()?;
     }
@@ -723,8 +724,8 @@ impl Encoder {
         if config.codec == 3 || !software(tuning) {
             crate::device_loss::DeviceLost::check()?;
         }
-        let device = shared.open(|| check::probe_device(display, tuning))?;
-        open(config, &device, None, tuning, &recorded_warnings())
+        let device = shared.open(display, tuning)?;
+        open(config, device, None, tuning, &recorded_warnings())
     }
     pub fn encode(&mut self, image: &Image, idr: bool, bitrate: u32) -> Result<Vec<Encoded>> {
         ensure!(
