@@ -94,8 +94,7 @@ final class DualScreen {
     /**
      * The first screen that is not {@code mainId} and can show a window, or -1. Which screens
      * count is {@link #usableSecondDisplay}'s call: a dual-screen device's second panel is an
-     * internal display that Android does not list as a presentation display, and external
-     * (presentation) displays never count.
+     * internal display, and external (presentation) displays never count.
      */
     static int pickSecondDisplayId(int[] ids, boolean[] usable, int mainId) {
         for (int i = 0; i < ids.length; i++) {
@@ -107,17 +106,16 @@ final class DualScreen {
     }
 
     /**
-     * Whether a display may take the second stream: valid, not private, and not a presentation
-     * display (an attached TV/monitor must never be hijacked as a side effect of a setting).
+     * Whether a display may take the second stream: valid, not private, and a screen of the device's own or
+     * at least no presentation display (an attached TV/monitor must never be hijacked as a side effect of a
+     * setting). Some handhelds list their own second screen as a presentation display too, so one that is
+     * known to be {@code builtIn} ({@link BuiltInScreens}) counts whatever its flags say.
      * When the platform reports its built-in displays (Android 16 QPR2's
-     * DISPLAY_CATEGORY_BUILT_IN_DISPLAYS, the GameVideoOutput pattern), only those qualify;
-     * without that data the presentation exclusion is the whole rule.
-     * ({@code Display.getType()}/{@code TYPE_INTERNAL} do not exist in the public SDK stubs,
-     * so there is no positive internal-panel signal to add on top of the category.)
+     * DISPLAY_CATEGORY_BUILT_IN_DISPLAYS, {@code builtInKnown}), only those qualify.
      */
     static boolean usableSecondDisplay(int flags, boolean valid, boolean builtInKnown, boolean builtIn) {
-        return valid && (flags & Display.FLAG_PRIVATE) == 0 && (flags & Display.FLAG_PRESENTATION) == 0
-                && (!builtInKnown || builtIn);
+        return valid && (flags & Display.FLAG_PRIVATE) == 0
+                && (builtIn || !builtInKnown && (flags & Display.FLAG_PRESENTATION) == 0);
     }
 
     static Display secondDisplay(Context context, int mainId) {
@@ -125,23 +123,20 @@ final class DualScreen {
         if (manager == null) {
             return null;
         }
-        // Built-in panels, where Android 16 QPR2+ reports them; empty before that, and then
-        // usableSecondDisplay falls back to the flag rules alone.
-        java.util.Set<Integer> builtInIds = new java.util.HashSet<>();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
-                Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
-            for (Display display : manager.getDisplays(DisplayManager.DISPLAY_CATEGORY_BUILT_IN_DISPLAYS)) {
-                builtInIds.add(display.getDisplayId());
-            }
-        }
+        // Built-in panels, where Android 16 QPR2+ reports them; empty before that, and then a display's own
+        // type and the flag rules decide.
+        java.util.Set<Integer> builtInIds = BuiltInScreens.named(manager);
         boolean builtInKnown = !builtInIds.isEmpty();
-        Display[] displays = manager.getDisplays();
+        Display main = manager.getDisplay(mainId);
+        BuiltInScreens.Screen first = main == null ? null : BuiltInScreens.Screen.of(main);
+        Display[] displays = BuiltInScreens.all(manager).values().toArray(new Display[0]);
         int[] ids = new int[displays.length];
         boolean[] usable = new boolean[displays.length];
         for (int i = 0; i < displays.length; i++) {
             ids[i] = displays[i].getDisplayId();
             usable[i] = usableSecondDisplay(displays[i].getFlags(), displays[i].isValid(),
-                    builtInKnown, builtInIds.contains(ids[i]));
+                    builtInKnown, builtInKnown ? builtInIds.contains(ids[i])
+                            : first != null && BuiltInScreens.isSecond(first, BuiltInScreens.Screen.of(displays[i])));
         }
         int id = pickSecondDisplayId(ids, usable, mainId);
         if (id < 0) {
