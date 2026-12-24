@@ -25,7 +25,8 @@ pub struct Crashed {
 
 /// Writes the lines that the dumps in the profile `directory` have not had yet, on a thread of
 /// its own: no start waits for a slow disk or a damaged dump. `tell` then gets the newest of
-/// them that ended the host, and nothing about a helper: the host went on without it.
+/// them that ended the host, and nothing about a helper: the host went on without it. Nor about
+/// one from before an update that may have been a helper's.
 pub fn log_earlier(directory: &Path, tell: impl FnOnce(Crashed) + Send + 'static) {
     let crashes = directory.join("crashes");
     let started = std::thread::Builder::new()
@@ -65,7 +66,8 @@ fn log_new(crashes: &Path) -> Option<Crashed> {
     for dump in &dumps {
         let crash = dump.read();
         log(dump, crash.as_ref());
-        if !dump.helper {
+        let version = crash.as_ref().and_then(|crash| crash.version.as_deref());
+        if dump.by_helper(version) == Some(false) {
             newest = Some(Crashed {
                 stamp: dump.stamp,
                 place: crash.as_ref().map(Crash::place),
@@ -142,7 +144,7 @@ fn utc(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fault::tests::{base, dump_with};
+    use super::super::fault::tests::{base, dump_of, dump_with};
     use super::*;
 
     /// 17 December 2026, 20:15:03.123 UTC.
@@ -201,7 +203,7 @@ mod tests {
         assert_eq!(
             crash.place,
             Some(CrashPlace {
-                rubylight: Some("v8.1.0.0".into()),
+                rubylight: Some("v8.2.0.0".into()),
                 code: Some("0xC0000005".into()),
                 module: Some("nvwgf2umx.dll".into()),
                 module_version: Some("v32.0.15.9174".into()),
@@ -214,6 +216,28 @@ mod tests {
         let (lines, crash) = start(folder.path());
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(crash.is_none());
+    }
+
+    #[test]
+    fn a_crash_before_the_update_is_told_only_if_it_was_surely_the_host() {
+        let folder = tempfile::tempdir().unwrap();
+        for (stamp, version, told) in [
+            (1, [8, 0, 3], false),
+            (2, [8, 1, 1], false),
+            (3, [8, 1, 2], true),
+            (4, [8, 2, 0], true),
+            (5, [9, 0, 0], true),
+        ] {
+            std::fs::write(
+                folder.path().join(format!("butterpollo.7.{stamp}.dmp")),
+                dump_of(version, &paths(), base(2), &[]),
+            )
+            .unwrap();
+            // The log has its line either way.
+            let (lines, crash) = start(folder.path());
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            assert_eq!(crash.map(|crash| crash.stamp), told.then_some(stamp));
+        }
     }
 
     #[test]
@@ -239,7 +263,7 @@ mod tests {
         dump(4321, EVENING, &driver);
         let line = concat!(
             "ERROR an earlier Rubylight process crashed ",
-            r#"crashed_at="2026-12-17T20:15:03.123Z" pid=4321 rubylight="v8.1.0.0" "#,
+            r#"crashed_at="2026-12-17T20:15:03.123Z" pid=4321 rubylight="v8.2.0.0" "#,
             r#"code="0xC0000005" module="nvwgf2umx.dll" module_version="v32.0.15.9174" "#,
             r#"offset="0xd17" callers="overlay.dll+0x20, butterpollo.exe+0x8f0""#,
         );
@@ -258,11 +282,11 @@ mod tests {
             [
                 concat!(
                     "ERROR an earlier Rubylight process crashed with a panic; the log of that ",
-                    r#"time says where crashed_at="2026-12-17T20:15:03.12Z" pid=5 rubylight="v8.1.0.0""#,
+                    r#"time says where crashed_at="2026-12-17T20:15:03.12Z" pid=5 rubylight="v8.2.0.0""#,
                 ),
                 concat!(
                     "ERROR an earlier Rubylight process crashed at an address in no module ",
-                    r#"crashed_at="2026-12-17T20:15:03.121Z" pid=99 rubylight="v8.1.0.0" "#,
+                    r#"crashed_at="2026-12-17T20:15:03.121Z" pid=99 rubylight="v8.2.0.0" "#,
                     r#"code="0xC0000005" address="0x10" callers="butterpollo.exe+0x1""#,
                 ),
                 concat!(

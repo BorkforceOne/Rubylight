@@ -71,6 +71,18 @@ impl Dump {
         let helper = if self.helper { HELPER } else { "" };
         format!("butterpollo.{helper}{}.{}.dmp", self.pid, self.stamp)
     }
+    /// Whether a helper left it. `None`: nobody can tell, because up to 8.1.1 its dump was named as
+    /// the host's. `version` is the one the dump names.
+    pub(super) fn by_helper(&self, version: Option<&str>) -> Option<bool> {
+        let one_name = version.is_some_and(|version| {
+            let parts = version.trim_start_matches('v').split('.').take(3);
+            parts
+                .map_while(|part| part.parse().ok())
+                .collect::<Vec<u32>>()
+                <= vec![8, 1, 1]
+        });
+        (self.helper || !one_name).then_some(self.helper)
+    }
     /// `None`: cut short, damaged or not to be opened. However large the file is, or claims to
     /// be, a few megabytes of it are read at most.
     pub(super) fn read(&self) -> Option<Crash> {
@@ -360,9 +372,18 @@ pub(super) mod tests {
     fn dump(address: u64, stack: &[u64]) -> Vec<u8> {
         dump_with(&paths(), address, stack)
     }
-    /// [`dump`] with the modules `paths`: the program's version is 8.1.0.0, the others' is
+    /// [`dump`] with the modules `paths`: the program's version is 8.2.0.0, the others' is
     /// 32.0.15.9174.
     pub(in crate::crash) fn dump_with(paths: &[String], address: u64, stack: &[u64]) -> Vec<u8> {
+        dump_of([8, 2, 0], paths, address, stack)
+    }
+    /// [`dump_with`] of a program with this version.
+    pub(in crate::crash) fn dump_of(
+        [major, minor, patch]: [u32; 3],
+        paths: &[String],
+        address: u64,
+        stack: &[u64],
+    ) -> Vec<u8> {
         const STACK_AT: u64 = 0x9000;
         let exception = 32 + 3 * 12;
         let context = exception + 8 + 152 + 8;
@@ -414,7 +435,7 @@ pub(super) mod tests {
             put(&[0; 8]);
             put(&name.to_le_bytes());
             let version = if index == 0 {
-                [(8 << 16) | 1, 0]
+                [(major << 16) | minor, patch << 16]
             } else {
                 [32 << 16, (15 << 16) | 9174]
             };
@@ -480,7 +501,7 @@ pub(super) mod tests {
             &[7, base(2) + 0x20, base(0) + 0x8f0],
         ))
         .unwrap();
-        assert_eq!(crash.version.as_deref(), Some("v8.1.0.0"));
+        assert_eq!(crash.version.as_deref(), Some("v8.2.0.0"));
         let exception = crash.exception.unwrap();
         assert_eq!(exception.code, 0xc000_0005);
         let place = exception.place.unwrap();
