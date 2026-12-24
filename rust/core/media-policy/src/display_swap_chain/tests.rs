@@ -8,7 +8,14 @@ fn card(name: &str, vendor: u32, luid: u32) -> Card {
     Card {
         name: name.into(),
         vendor,
+        integrated: false,
         luid: (luid, 0),
+    }
+}
+fn radeon_780m() -> Card {
+    Card {
+        integrated: true,
+        ..card("AMD Radeon 780M Graphics", AMD_VENDOR, 9)
     }
 }
 fn rx7900() -> Card {
@@ -66,7 +73,7 @@ fn automatic_is_on_for_every_nvidia_and_radeon_card_and_for_no_other() {
                 "AMD Radeon RX 9070 XT",
                 "AMD Radeon RX 7900 XT",
                 "AMD Radeon RX 6600 XT",
-                "AMD Radeon 780M Graphics",
+                "AMD Radeon PRO W7500",
             ],
         ),
         (
@@ -93,6 +100,34 @@ fn automatic_is_on_for_every_nvidia_and_radeon_card_and_for_no_other() {
             assert_eq!(decision.why, Why::NotForCard(name.into()));
         }
     }
+}
+
+#[test]
+fn automatic_keeps_a_radeon_built_into_the_processor_on_d3d11() {
+    let (small, big) = (radeon_780m(), rx7900());
+    let built_in = decide(Choice::Automatic, capable(Some(&small)), None);
+    assert_eq!(
+        (built_in.d3d12, &built_in.why),
+        (false, &Why::BuiltIn(small.name.clone()))
+    );
+    let says = built_in.sentence();
+    assert!(
+        says.contains("built into the processor") && says.contains(&small.name),
+        "{says}"
+    );
+    // On is for every card.
+    assert!(decide(Choice::On, capable(Some(&small)), None).d3d12);
+    // Chosen for the card beside it, and Windows draws on the built-in one all the same.
+    let chosen = decide(Choice::Automatic, capable(Some(&big)), None);
+    assert_eq!(chosen.why, Why::ForCard(big.name.clone()));
+    let sight = Sight {
+        renders: small.luid,
+        pictures: 1,
+        ..drawn()
+    };
+    let seen =
+        FirstPicture::new(&chosen).see(&chosen.why, sight, || vec![small, big], Instant::now());
+    assert_eq!(seen, Some(Trouble::OtherCard));
 }
 
 #[test]

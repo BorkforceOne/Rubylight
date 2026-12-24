@@ -5,9 +5,13 @@
 //! which that needs. Where the host encodes, Automatic goes by the card's maker
 //! ([`Card::copy_queue`]):
 //!
-//! - NVIDIA and AMD: the copy queue, on every card. It does not wait behind a game that fills the
-//!   card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT and a Radeon
-//!   780M; for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every card.
+//! - NVIDIA and AMD: the copy queue, on every graphics card. It does not wait behind a game that
+//!   fills the card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT;
+//!   for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every card.
+//! - Radeon graphics built into the processor: D3D11. Measured on a Radeon 780M, HEVC: beside a full
+//!   GPU the copy queue took the slowest pictures at 1080p60 and 1440p120 38 to 43 % sooner through
+//!   the host (two runs a side), but in 4K HDR every picture took nearly twice as long (one run a
+//!   side: median 72 instead of 40 ms).
 //! - Intel and all others: D3D11. No log shows the copy queue there.
 //!
 //! One slowdown is known: in those logs an RX 9070 XT needed 18 instead of 5 ms for a 4K HDR
@@ -50,12 +54,14 @@ const SAME_LOSS: Duration = Duration::from_secs(2);
 pub struct Card {
     pub name: String,
     pub vendor: u32,
+    /// A Radeon built into the processor, also where Windows does not say. Not asked for others.
+    pub integrated: bool,
     pub luid: (u32, i32),
 }
 impl Card {
     /// Whether Automatic uses the copy queue on this card, by its PCI vendor and never by its name.
     pub fn copy_queue(&self) -> bool {
-        is_amd_or_nvidia(self.vendor)
+        is_amd_or_nvidia(self.vendor) && !self.integrated
     }
 }
 
@@ -188,6 +194,8 @@ pub enum Why {
     ForCard(String),
     /// Automatic keeps this card on D3D11.
     NotForCard(String),
+    /// Automatic keeps Radeon graphics built into the processor on D3D11.
+    BuiltIn(String),
     UnknownCard,
     OldWindows,
     Driver,
@@ -222,6 +230,7 @@ impl Decision {
             Why::DriverEncodes => "The virtual display uses D3D11, because the display driver encodes its picture itself.".into(),
             Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
             Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
+            Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: the D3D12 copy queue needs Windows 11 24H2 or later.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer the D3D12 copy queue on this PC.".into(),
@@ -260,6 +269,7 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) => match pc.card {
             Some(card) if card.copy_queue() => Why::ForCard(card.name.clone()),
+            Some(card) if card.integrated => Why::BuiltIn(card.name.clone()),
             Some(card) => Why::NotForCard(card.name.clone()),
             None => Why::UnknownCard,
         },

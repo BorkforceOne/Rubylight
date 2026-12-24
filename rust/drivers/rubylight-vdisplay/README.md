@@ -131,7 +131,8 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   part off. Other makes always copy at normal priority.
 - **Opt-in D3D12 Copy Engine (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the
   host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for NVIDIA
-  and AMD cards unless this driver encodes the pictures:
+  and AMD cards, not for AMD graphics built into the processor, unless this driver encodes the
+  pictures:
   `rust/core/media-policy/src/display_swap_chain.rs`), or globally via
   `RLVD_FORCE_D3D12=1`, unless `RLVD_FORCE_D3D11=1` is set. A monitor keeps its path for as long as
   it exists: to change it, the host removes the monitor and adds it again. Acquires D3D12

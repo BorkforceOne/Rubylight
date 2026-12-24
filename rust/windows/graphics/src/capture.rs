@@ -43,6 +43,7 @@ mod duplication;
 mod env;
 mod focus;
 pub mod idd_push;
+mod integrated;
 mod luid_resolve;
 mod output;
 mod pool;
@@ -77,6 +78,7 @@ pub use bridge::run_worker_with as run_wgc_worker_with;
 pub use device::Device;
 use device::{GpuMismatch, duplication_device};
 pub use duplication::Duplication;
+pub use integrated::integrated;
 #[cfg(test)]
 use duplication::duplication_upright;
 pub use env::CaptureEnv;
