@@ -355,10 +355,8 @@ moonlight-android issue 1406, which Punktfunk's mtk-tv profile sends too
 (https://github.com/punktfunk/punktfunk, clients/android/native/src/codec_format.rs,
 MIT OR Apache-2.0). No code was copied. Added on 2026-12-24.
 Leaving the HDR10+ SEI out of the frames a MediaTek Dolby Vision decoder gets
-(HdrBitstream.java) and a new decoder in place of a flush in the decoder benchmark
-(DecoderBenchmark.java) follow findings documented in Kodi pull request 24584,
-androidx/media issue 1895 and pull request 3085, and Media3's MediaCodecVideoRenderer.
-No code was copied. Added on 2026-12-24.
+(HdrBitstream.java) follows findings documented in Kodi pull request 24584 and
+androidx/media issue 1895 and pull request 3085. No code was copied. Added on 2026-12-24.
 
 Nightjar's opt-in Fast V-Sync cooperative pacing helper (client/app/src/main/java/
 com/limelight/binding/video/NanoPacer.java), opt-in Immediate frame release
