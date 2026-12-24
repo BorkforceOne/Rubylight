@@ -69,7 +69,7 @@ pub fn look(h: &Shared) {
         return;
     }
     if butterpollo_win_io::input::gamepad_driver() == GamepadDriver::Works {
-        works(&h.warnings);
+        works(&h.directory, &h.warnings);
         return;
     }
     let Some(watching) = Running::start(h, |driver| &driver.watching) else {
@@ -81,6 +81,7 @@ pub fn look(h: &Shared) {
         .spawn(move || {
             let _watching = watching;
             follow(
+                &h.directory,
                 &h.warnings,
                 butterpollo_win_io::input::gamepad_driver,
                 || why(&h),
@@ -136,6 +137,7 @@ fn why(h: &Shared) -> Option<String> {
 /// Tells of a driver that still doesn't work at the second look, and follows it until it does.
 /// `again` waits for the next look, false once the host stops.
 fn follow(
+    directory: &Path,
     warnings: &Warnings,
     mut read: impl FnMut() -> GamepadDriver,
     why: impl Fn() -> Option<String>,
@@ -146,7 +148,7 @@ fn follow(
         let now = read();
         match now {
             GamepadDriver::Works => {
-                works(warnings);
+                works(directory, warnings);
                 return;
             }
             // Nothing to follow, or no news.
@@ -172,9 +174,13 @@ fn clear(warnings: &Warnings) -> bool {
     warnings.clear(WAITS);
     told
 }
-fn works(warnings: &Warnings) {
+/// Whoever dismissed the notice hears of it again when the driver breaks another time.
+fn works(directory: &Path, warnings: &Warnings) {
     if clear(warnings) {
         tracing::info!("the virtual gamepad driver works again");
+    }
+    for code in [BROKEN, WAITS] {
+        crate::host_warnings::withdraw(directory, warnings, code);
     }
 }
 /// Says it on Home, which also writes it into the log, once until it changes.
@@ -281,7 +287,7 @@ fn repair_with(
         *h.gamepad_driver.last.lock().unwrap() = Some(done);
         // Somebody is waiting for it: no second look first.
         if state == GamepadDriver::Works {
-            works(&h.warnings);
+            works(&h.directory, &h.warnings);
         } else {
             tell(&h.warnings, state, why.as_deref());
         }

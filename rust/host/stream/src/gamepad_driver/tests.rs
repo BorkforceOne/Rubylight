@@ -10,25 +10,27 @@ fn told(warnings: &Warnings) -> Vec<(String, String)> {
 }
 /// Follows `states` one look after the other; what Home said after each of them.
 fn followed(states: &[GamepadDriver]) -> Vec<Option<String>> {
-    let warnings = Warnings::default();
+    let f = Fixture::new();
+    let warnings = &f.host.warnings;
     let mut said = Vec::new();
     let mut left = states.iter().copied();
     let mut looks = 0;
     let code = |warnings: &Warnings| told(warnings).pop().map(|(code, _)| code);
     follow(
-        &warnings,
+        &f.host.directory,
+        warnings,
         || {
             looks += 1;
             left.next().unwrap()
         },
         || None,
         || {
-            said.push(code(&warnings));
+            said.push(code(warnings));
             said.len() < states.len()
         },
     );
     if looks > said.len() {
-        said.push(code(&warnings));
+        said.push(code(warnings));
     }
     said
 }
@@ -71,6 +73,35 @@ fn a_driver_that_is_gone_is_told_at_the_second_look_and_until_it_works() {
         followed(&[Missing, Missing, Unknown, Works]),
         [None, broken.clone(), broken, None]
     );
+}
+
+#[test]
+fn a_dismissed_notice_comes_back_when_the_driver_breaks_another_time() {
+    use GamepadDriver::{Missing, Works};
+    let f = Fixture::new();
+    let h = &f.host;
+    let shown_after = |states: &[GamepadDriver]| {
+        let mut left = states.iter().copied();
+        let mut looks = 1;
+        follow(
+            &h.directory,
+            &h.warnings,
+            || left.next().unwrap(),
+            || None,
+            || {
+                looks += 1;
+                looks <= states.len()
+            },
+        );
+        crate::host_warnings::visible(&h.directory, &h.warnings).len()
+    };
+    assert_eq!(shown_after(&[Missing, Missing]), 1);
+    crate::host_warnings::dismiss(&h.directory, &h.warnings, BROKEN).unwrap();
+    // Still the same trouble, also after a restart of the host.
+    h.warnings.clear(BROKEN);
+    assert_eq!(shown_after(&[Missing, Missing]), 0);
+    assert_eq!(shown_after(&[Works]), 0);
+    assert_eq!(shown_after(&[Missing, Missing]), 1);
 }
 
 #[test]
