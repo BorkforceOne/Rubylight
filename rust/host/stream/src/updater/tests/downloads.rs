@@ -223,6 +223,15 @@ fn a_rollback_that_left_newer_drivers_says_so() -> Result<()> {
     }
     std::fs::remove_file(f.directory.join("update-result.json"))?;
     assert_eq!(last_install(&f.directory), Value::Null);
+    // On Linux the package manager may bring the release later, and nobody rewrites the record.
+    #[cfg(target_os = "linux")]
+    for (version, kept) in [("v99.0.0", true), (env!("CARGO_PKG_VERSION"), false)] {
+        butterpollo_session::state::write_json(
+            &f.directory.join("update-result.json"),
+            &json!({"version":version,"phase":"failed","error":"no space left"}),
+        )?;
+        assert_eq!(last_install(&f.directory).is_object(), kept, "{version}");
+    }
     Ok(())
 }
 #[test]
@@ -524,9 +533,9 @@ fn a_paused_download_resumes_only_the_same_installer_and_only_from_a_matching_ra
     Ok(())
 }
 /// A temporary folder, removed with what is in it.
-pub(in crate::updater) struct Temporary(pub PathBuf);
+struct Temporary(PathBuf);
 impl Temporary {
-    pub(in crate::updater) fn new() -> Self {
+    fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "butterpollo-download-test-{}",
             uuid::Uuid::new_v4()

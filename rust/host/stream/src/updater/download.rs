@@ -286,6 +286,15 @@ pub(super) fn last_install(profile: &std::path::Path) -> Value {
     {
         record["error"] = json!(format!("{error} {DRIVERS_MAY_BE_NEWER}"));
     }
+    // Nobody rewrites the record when the package manager or install.sh brings that release after all.
+    #[cfg(target_os = "linux")]
+    if record["phase"] == "failed"
+        && record["version"].as_str().is_some_and(|version| {
+            !butterpollo_session::version::newer(version, env!("CARGO_PKG_VERSION"))
+        })
+    {
+        return Value::Null;
+    }
     record
 }
 pub(super) const DRIVERS_MAY_BE_NEWER: &str = "The virtual display and gamepad drivers may already be the newer ones; the next update sets them up again.";

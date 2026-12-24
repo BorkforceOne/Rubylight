@@ -1,6 +1,6 @@
 //! Unit tests for updater scheduling, queue transitions, and polling.
 
-pub(super) mod downloads;
+mod downloads;
 
 use super::*;
 struct Fixture {

@@ -5,16 +5,17 @@
 //! That program therefore trusts nothing it is given: it asks GitHub itself which package belongs to
 //! the release, and installs only that one and only a newer version.
 use super::{
-    Installer, client, failed, hash_installer, installer, release_list, remove_download,
-    report_failed_install, verify,
+    Installer, client, failed, installer, release_list, remove_download, report_failed_install,
+    verify,
 };
 use crate::state::Shared;
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_session::version::newer;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -187,6 +188,8 @@ pub fn install_as_root(version: &str) -> Result<()> {
         .enable_all()
         .build()?
         .block_on(published(version))?;
+    // All of it before the lock, so that a caller who never sends it holds up nobody.
+    let package = receive(std::io::stdin().lock(), &candidate)?;
     // One at a time, from the look at the installed version to the end of the package manager, which
     // gets the lock as its input: whoever ends this program doesn't let another one in too early.
     let lock = File::options()
@@ -196,7 +199,9 @@ pub fn install_as_root(version: &str) -> Result<()> {
         .write(true)
         .mode(0o600)
         .open("/run/rubylight-update.lock")?;
-    lock.lock()?;
+    lock.try_lock()
+        .ok()
+        .context("Another update is already running")?;
     let (format, installed) =
         Format::with_version().context("this copy is not from a release package")?;
     if !newer(version, &installed) {
@@ -206,28 +211,18 @@ pub fn install_as_root(version: &str) -> Result<()> {
     let folder = Path::new("/var/cache/rubylight");
     // What an interrupted run left.
     let _ = std::fs::remove_dir_all(folder);
-    // With a mode of its own: the caller's umask would come along, and nobody may swap the package.
+    // With modes of their own: the caller's umask would come along, and nobody may swap the package.
     std::fs::DirBuilder::new().mode(0o755).create(folder)?;
     let path = folder.join(format.asset(version.trim_start_matches('v')));
-    let result = within(Duration::from_secs(120), || {
-        receive(std::io::stdin().lock(), &path, &candidate)
-    })
-    .and_then(|()| run_package_manager(format, &path, lock));
+    let result = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&package))
+        .map_err(Into::into)
+        .and_then(|()| run_package_manager(format, &path, lock.try_clone()?));
     let _ = std::fs::remove_dir_all(folder);
-    result
-}
-
-/// Ends the program when `work` takes longer, as with a caller that never sends the package.
-fn within<T>(limit: Duration, work: impl FnOnce() -> T) -> T {
-    let (done, waiting) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        if waiting.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-            eprintln!("the package did not arrive in time");
-            std::process::exit(1);
-        }
-    });
-    let result = work();
-    drop(done);
     result
 }
 
@@ -241,17 +236,16 @@ async fn published(version: &str) -> Result<Installer> {
     installer(release)
 }
 
-/// Copies the package to `path`, where only root can change it, and checks the copy.
-fn receive(package: impl Read, path: &Path, candidate: &Installer) -> Result<()> {
-    let mut file = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(path)?;
-    std::io::copy(&mut package.take(candidate.size + 1), &mut file)?;
-    file.sync_all()?;
-    let (size, digest) = hash_installer(path)?;
-    verify(size, &digest, candidate)
+/// Reads the package and checks it. From then on only this program can change it.
+fn receive(package: impl Read, candidate: &Installer) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    package.take(candidate.size + 1).read_to_end(&mut bytes)?;
+    verify(
+        bytes.len() as u64,
+        &hex::encode(Sha256::digest(&bytes)),
+        candidate,
+    )?;
+    Ok(bytes)
 }
 
 /// In a unit of its own, so that nothing that happens to the host interrupts it half-way.
@@ -282,8 +276,7 @@ fn run_package_manager(format: Format, package: &Path, lock: File) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::updater::{release::named_installer, tests::downloads::Temporary};
-    use sha2::{Digest, Sha256};
+    use crate::updater::release::named_installer;
 
     #[test]
     fn a_release_offers_each_distribution_its_own_package() {
@@ -306,21 +299,16 @@ mod tests {
 
     #[test]
     fn root_installs_only_the_package_github_lists() {
-        let folder = Temporary::new();
         let candidate = Installer {
             version: "v9.1.0".into(),
             url: String::new(),
             digest: hex::encode(Sha256::digest(b"package")),
             size: 7,
         };
-        let copy = |name: &str, bytes: &[u8]| receive(bytes, &folder.0.join(name), &candidate);
-        assert!(copy("same", b"package").is_ok());
-        assert!(copy("changed", b"Package").is_err());
-        assert!(copy("longer", b"package and more").is_err());
-        assert!(
-            copy("same", b"package").is_err(),
-            "a file that is already there"
-        );
+        assert_eq!(receive(&b"package"[..], &candidate).unwrap(), b"package");
+        for other in [&b"Package"[..], b"package and more", b"pack"] {
+            assert!(receive(other, &candidate).is_err());
+        }
     }
 
     #[test]
