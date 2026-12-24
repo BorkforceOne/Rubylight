@@ -432,8 +432,11 @@ The reply is a ticket or a structured refusal, never a bare error:
             "resume_binding": "fee1471200c4413891d90e8c64980b17",
             "scope": "e3f9c2a1b6d548e0", "work_alpn": "rubylight-work/1", "work_port": 47991}}
 {"result": "refused", "request_id": 1, "reason": "confirm_required",
- "message": "Confirm that you want to end the workstation. Unsaved work may be lost."}
+ "message": "Confirm that you want to end the workstation. Unsaved work may be lost.",
+ "code": "confirm_end"}
 ```
+
+`code` names the sentence in `message`, so a client can say it in its user's language (the list: `workstation_refusals.rs`). Show `message` when the field is absent (older hosts) or the code is unknown.
 
 Live controller tickets may include `resume_binding`, a random, nonzero value of 32 lowercase hexadecimal characters. It identifies uninterrupted ownership for local resume decisions. Keep it in memory only. Never log it, send it back or use it to authorize an operation. Viewer tickets and release acknowledgements omit it.
 

@@ -810,6 +810,61 @@ mod tests {
         }))
     }
 
+    /// Nightjar says a refusal in its user's language only if its sentence has a code.
+    #[test]
+    fn every_session_refusal_has_a_code() {
+        use rubylight_native_api::workstation_refusals::code_for;
+        let actions = [
+            json!({"action": "start"}),
+            json!({"action": "resume"}),
+            json!({"action": "watch"}),
+            json!({"action": "handoff"}),
+            json!({"action": "disconnect"}),
+            json!({"action": "restart", "confirm_restart": true}),
+            json!({"action": "restart", "confirm_restart": false}),
+            json!({"action": "end", "confirm_end": true}),
+            json!({"action": "end", "confirm_end": false}),
+            json!({"action": "switch_presentation", "target": "desktop"}),
+        ];
+        let watcher = CallerGrant {
+            control: false,
+            ..control_caller()
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for action in actions {
+            for (caller, phase, flags) in [&control_caller(), &watcher]
+                .into_iter()
+                .flat_map(|c| {
+                    [Phase::Active, Phase::Detached, Phase::Blocked, Phase::Ended].map(|p| (c, p))
+                })
+                .flat_map(|(c, p)| (0..8).map(move |f| (c, p, f)))
+            {
+                let facts = Facts {
+                    phase,
+                    attached: flags & 1 != 0,
+                    caller_is_controller: flags & 2 != 0,
+                    has_controller: flags & 4 != 0,
+                    ..active()
+                };
+                for revision in [7, 6] {
+                    let request = session(json!({
+                        "generation": 2, "request_id": 1, "attachment": "x",
+                        "expected_generation": 2, "expected_revision": revision,
+                        "action": action
+                    }));
+                    if request.validate().is_err() {
+                        continue;
+                    }
+                    if let SessionVerdict::Refused(e) = decide_session(&request, caller, &facts) {
+                        assert!(code_for(&e.message).is_some(), "no code: {}", e.message);
+                        seen.insert(e.message);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() >= 14, "only {} sentences tried", seen.len());
+    }
+
     #[test]
     fn caller_grants_projection_tracks_control_terminal_and_peripherals() {
         let grant = access::Grant {
@@ -1334,6 +1389,7 @@ mod tests {
             request_id: 1,
             reason: refusal.reason,
             message: refusal.message,
+            code: None,
         };
         assert!(!format!("{reply:?}").contains("opaque-private-attachment"));
         // The projection's own types carry no tokens either.

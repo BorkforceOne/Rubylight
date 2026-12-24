@@ -1138,7 +1138,8 @@ fn refused(id: u64, reason: wire::RefusalReason, message: &str) -> Value {
     json!(wire::SessionReply::Refused {
         request_id: id,
         reason,
-        message: message.into()
+        message: message.into(),
+        code: rubylight_native_api::workstation_refusals::code_for(message).map(Into::into),
     })
 }
 impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
@@ -2540,6 +2541,10 @@ mod readiness_tests {
             CoordinatorError::Busy,
         ] {
             assert_eq!(without_picture(&other, false), None);
+        }
+        for starting in [true, false] {
+            let why = without_picture(&missing, starting).unwrap();
+            assert!(rubylight_native_api::workstation_refusals::code_for(why).is_some());
         }
     }
 
