@@ -619,6 +619,7 @@ pub(super) fn after_wake(
 /// stopped before it finished ([`left_watch`]). The journal entry stays until the end: a
 /// host that dies during the watch has its next start put the layout back, and a stream
 /// that starts takes it as its baseline, as what is on by then can be what Windows lit.
+/// It stays after a layout that failed too, but not after one a display refused part of.
 pub(super) fn run_wake_watch(
     end: WakeEnd,
     stop: &WatchStop,
@@ -663,7 +664,7 @@ pub(super) fn run_wake_watch(
             }
         },
     );
-    let cleared = layout.and_then(|result| match result {
+    let cleared = layout.and_then(|result| match crate::display::over_if_refused(result) {
         Ok(()) => watch_step(stop, forget),
         Err(error) => Some(Err(error)),
     });

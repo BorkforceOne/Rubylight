@@ -36,7 +36,10 @@ impl Left {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Passes {
     failed: u32,
-    /// The last failure was a display's refusal: all the rest of the layout is back.
+    /// Those of them that were a display's refusal.
+    #[serde(default)]
+    refusals: u32,
+    /// The last failure was a refusal: all the rest of the layout is back.
     #[serde(default)]
     refused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,9 +89,11 @@ impl Passes {
         }
         self.failed = self.failed.saturating_add(1);
         self.refused = restore_was_refused(&error);
-        if self.refused && self.failed >= REFUSED_PASSES {
+        self.refusals = self.refusals.saturating_add(self.refused.into());
+        if self.refused && self.refusals >= REFUSED_PASSES {
             tracing::warn!(
                 passes = self.failed,
+                refusals = self.refusals,
                 error = %format!("{error:#}"),
                 "a display keeps refusing part of its saved layout; the rest is back, so this is not tried again"
             );
@@ -205,6 +210,12 @@ mod tests {
             assert!(pass(&mut passes, &shown(2), false, failed).0.is_err());
             passes.note_left(Some(shown(2)));
         }
+        // Only refusals count as such, however often it failed before.
+        for _ in 1..REFUSED_PASSES {
+            assert!(pass(&mut passes, &shown(2), false, refused()).0.is_err());
+            passes.note_left(Some(shown(2)));
+        }
+        assert!(pass(&mut passes, &shown(2), false, refused()).0.is_ok());
     }
 
     #[test]

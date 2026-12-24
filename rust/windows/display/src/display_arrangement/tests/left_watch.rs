@@ -96,6 +96,48 @@ fn a_layout_that_did_not_go_back_keeps_its_journal_entry_however_the_hold_ended(
     assert!(!left);
     assert!(writes.lock().unwrap().is_empty());
 }
+/// Kept, the entry would be the next stream's baseline, and that of every one after it.
+#[test]
+fn a_layout_a_display_refused_part_of_leaves_no_journal_entry() {
+    let _shared = SHARED_STATE.lock().unwrap();
+    let refused = || -> Result<()> {
+        anyhow::bail!(
+            "display layout restored except side mode 1404x2496@180.000: Windows refused the requested display mode (-2)"
+        )
+    };
+    // With the stream's display gone, and with a watch that keeps it.
+    let writes = Writes::default();
+    let left = noted_left_watch(
+        &WatchStop::default(),
+        &writes,
+        || Ok(listed(true)),
+        || {
+            writes.lock().unwrap().push("layout");
+            refused()
+        },
+    );
+    assert!(!left);
+    let noted = std::mem::take(&mut *writes.lock().unwrap());
+    let (last, tries) = noted.split_last().unwrap();
+    assert_eq!(*last, "journal");
+    // It had its tries first, as a monitor that is waking can take its mode a moment later.
+    assert!(tries.len() > 1 && tries.iter().all(|w| *w == "layout"));
+
+    let journal = std::cell::Cell::new(false);
+    let left = run_wake_watch(
+        wake_end(Ok(()), refused()),
+        &WatchStop::default(),
+        || Ok(listed(true)),
+        || Ok(()),
+        || Ok(()),
+        refused,
+        || {
+            journal.set(true);
+            Ok(())
+        },
+    );
+    assert!(!left && journal.get());
+}
 #[test]
 fn a_left_watch_stopped_by_the_next_launch_writes_nothing_and_is_left_again() {
     let _shared = SHARED_STATE.lock().unwrap();

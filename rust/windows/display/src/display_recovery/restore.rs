@@ -133,6 +133,13 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     let stale_only = matches!(scope, RecoverScope::StaleOnlyIfOwned) && journal.pid == current_pid;
     let forget = matches!(scope, RecoverScope::All);
     let directory = path.parent().context("journal directory missing")?;
+    // Before the first step, as what a step moves must not look like a person's change.
+    let found = if journal.entries.values().any(|e| !e.passes.none()) {
+        shown()
+    } else {
+        None
+    };
+    let found = || found.clone();
     let mut failures = Vec::new();
     let mut step = |what: &str, result: Result<()>| {
         if let Err(error) = result {
@@ -194,7 +201,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     {
         if let Some((before, applied)) = &entry.arrangement {
             let mut passes = entry.passes.clone();
-            let result = passes.run(before, forget, shown, || {
+            let result = passes.run(before, forget, found, || {
                 crate::display_arrangement::restore_arrangement(before, applied)
             });
             if result.is_err() {
@@ -468,7 +475,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 "display activation",
                 restored(
                     &mut pending.activation,
-                    pending.passes.run(before, forget, shown, || {
+                    pending.passes.run(before, forget, found, || {
                         if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
                             before.restore()?;
                         }
@@ -482,7 +489,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 "saved display layout",
                 restored(
                     &mut pending.baseline,
-                    pending.passes.run(snapshot, forget, shown, || {
+                    pending.passes.run(snapshot, forget, found, || {
                         snapshot.restore_excluding(excluded)
                     }),
                 ),

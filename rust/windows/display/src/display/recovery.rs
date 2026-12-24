@@ -11,9 +11,9 @@ mod snapshot;
 pub use guard::{DisplayDiagnostics, DisplayStatus, Guard};
 pub use retained::Retained;
 pub use snapshot::Snapshot;
-pub(crate) use snapshot::restore_was_refused;
 #[cfg(test)]
 use snapshot::scale_moved;
+pub(crate) use snapshot::{over_if_refused, restore_was_refused};
 
 type PositionChanges = std::collections::BTreeMap<
     String,

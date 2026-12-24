@@ -39,7 +39,7 @@ pub use recovery::{
     DisplayDiagnostics, DisplayStatus, Guard, Retained, Snapshot, apply_layout, baseline_nodes,
     leased_displays, restore_positions, stream_display_rotation,
 };
-pub(crate) use recovery::{restore_was_refused, rotation, set_rotation};
+pub(crate) use recovery::{over_if_refused, restore_was_refused, rotation, set_rotation};
 pub(crate) use topology::basic_monitors;
 pub use topology::{
     Monitor, Topology, active_device_ids, active_displays, active_displays_on_now, edid_refresh,

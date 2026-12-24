@@ -138,6 +138,10 @@ impl Drop for Activation {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        if restored.is_err() {
+            restored = crate::display::over_if_refused(restored)
+                .and_then(|()| crate::display_recovery::activation(None));
+        }
         if let Err(error) = restored {
             tracing::warn!(%error, "display activation restoration remains pending");
         }
