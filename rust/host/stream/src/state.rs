@@ -179,8 +179,8 @@ pub struct Host {
     /// Packed 4:4:4 modes whose codec the startup probe did not find, warned
     /// about once each.
     packed_codec_missing: std::sync::atomic::AtomicU8,
-    /// A device asked for the host's information since the last PyroWave probe.
-    pyrowave_gate: Mutex<pyrowave_gate::Gate>,
+    /// When a PyroWave probe that failed runs again.
+    pyrowave_gate: pyrowave_gate::Gate,
     /// A thread is probing PyroWave again (`codec_probe`).
     pyrowave_retrying: std::sync::atomic::AtomicBool,
     /// PyroWave probes whose worker crashed since the host started.

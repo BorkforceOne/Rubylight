@@ -248,18 +248,18 @@ impl Host {
     /// A paired device asks: a PyroWave check that failed may run again ([`pyrowave_gate`]).
     /// Never for a request that has not proved who it is.
     pub fn ask_pyrowave(&self) {
-        self.pyrowave_gate.lock().unwrap().ask();
+        self.pyrowave_gate.ask();
     }
 
     /// A device has asked since the last PyroWave check.
     #[cfg(test)]
     pub(crate) fn pyrowave_asked(&self) -> bool {
-        self.pyrowave_gate.lock().unwrap().was_asked()
+        self.pyrowave_gate.was_asked()
     }
 
     /// A stream asks for PyroWave while it is not offered.
     pub fn stream_asks_pyrowave(&self) {
-        self.pyrowave_gate.lock().unwrap().stream_asks();
+        self.pyrowave_gate.stream_asks();
     }
 
     /// Wait up to `limit` for the startup probe's standard codecs. A client
@@ -862,10 +862,7 @@ impl Host {
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
         let lasting = error.is::<NoUsableMode>();
-        self.pyrowave_gate
-            .lock()
-            .unwrap()
-            .failed(Instant::now(), lasting);
+        self.pyrowave_gate.failed(Instant::now(), lasting);
         // With no video encoder at all, that warning says more.
         if standard {
             let reason: String = format!("{error:#}").chars().take(300).collect();
@@ -1086,7 +1083,7 @@ impl Host {
                 idle_since = None;
             } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE
                 && self.probe_session_ready()
-                && self.pyrowave_gate.lock().unwrap().due(Instant::now())
+                && self.pyrowave_gate.due(Instant::now())
             {
                 return true;
             }

@@ -91,7 +91,9 @@ fn a_pc_that_cannot_do_it_is_checked_again_only_after_a_driver_change() {
     }
     let f = Fixture::new();
     f.host.codecs.store(STANDARD, Ordering::Release);
-    f.host.pyrowave_gate.lock().unwrap().drivers = || DRIVERS.load(Ordering::Acquire).to_string();
+    f.host
+        .pyrowave_gate
+        .set_drivers(|| DRIVERS.load(Ordering::Acquire).to_string());
     let host = f.host.clone();
     let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
     until("the console says why", || warning(&f).is_some());
