@@ -269,7 +269,7 @@ fn ordered_output_waits_for_the_single_pending_slot_without_replacing_frames() {
             let state = sender.slot.state.lock().unwrap();
             let (state, timeout) = sender
                 .slot
-                .changed
+                .pending_changed
                 .wait_timeout_while(state, WAIT, |s| s.pending.is_none())
                 .unwrap();
             assert!(!timeout.timed_out());
@@ -461,7 +461,7 @@ fn sender_failure_wakes_submit_and_recreation_and_stays_in_the_error_slot() {
         let state = sender.slot.state.lock().unwrap();
         let (state, timeout) = sender
             .slot
-            .changed
+            .pending_changed
             .wait_timeout_while(state, WAIT, |s| s.pending.is_none())
             .unwrap();
         assert!(!timeout.timed_out());
@@ -634,7 +634,7 @@ fn worker_panic_wakes_blocked_submit_and_next_wire_frame() {
         let state = sender.slot.state.lock().unwrap();
         let (state, timeout) = sender
             .slot
-            .changed
+            .pending_changed
             .wait_timeout_while(state, WAIT, |s| s.pending.is_none())
             .unwrap();
         assert!(!timeout.timed_out());
