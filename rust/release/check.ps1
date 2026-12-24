@@ -1,7 +1,8 @@
 ﻿#Requires -Version 7
 <#
 .SYNOPSIS
-Stream-test and install a published Rubylight release on the Radeon host.
+Stream-test and install a published Rubylight release on the Radeon host, or
+with -Package a build that isn't published.
 
 .DESCRIPTION
 Pushing a tag builds, tests, packages and publishes a release on GitHub
@@ -28,10 +29,16 @@ pwsh rust/release/check.ps1                  # the newest release
 pwsh rust/release/check.ps1 v2.2.2 -Fast -NoInstall -NoUpload
 .EXAMPLE
 pwsh rust/release/check.ps1 v2.2.2 -NoInstall -NoUpload
+.EXAMPLE
+pwsh rust/release/check.ps1 v8.2.0 -Package C:\src\round -NoInstall
 #>
 param(
     # Defaults to the newest published release.
     [string] $Version,
+    # A folder with a round's own butterpollo-setup-<version>.exe and
+    # butterpollo-rust-release.zip, checked instead of a published release.
+    # Needs -Version. Nothing is downloaded from a release or uploaded to one.
+    [string] $Package,
     # Not under %LOCALAPPDATA%: a packaged (MSIX) app such as the Claude
     # desktop app sees its own copy of that folder, so the SYSTEM self-test
     # could not find a package unpacked there.
@@ -73,6 +80,12 @@ if (Test-Path $Settings) { . $Settings }
 $python = if ($env:BUTTERPOLLO_TEST_PYTHON) { $env:BUTTERPOLLO_TEST_PYTHON } else { 'python' }
 $tools = $PSScriptRoot
 $checkout = (Resolve-Path "$PSScriptRoot\..\..").Path
+# Kept apart: PowerShell's names ignore case, and $package below is the unpacked folder.
+$unpublished = ''
+if ($Package) {
+    if ($Version -notmatch '^v?\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$') { throw '-Package needs -Version, the version the package was built as.' }
+    $unpublished = (Resolve-Path -LiteralPath $Package).Path
+}
 if (-not $Version) { $Version = gh release list -R $repo --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName' }
 if (-not $Version) { throw 'no published full release found' }
 $tag = $Version
@@ -86,6 +99,16 @@ $fixtures = Join-Path $Work 'fixtures'
 $package = "$out\butterpollo-rust-release"
 $installer = "$out\rubylight-setup-$Version.exe"
 $zip = "$out\rubylight-$Version-windows-x64.zip"
+if ($unpublished) {
+    $built = "$unpublished\butterpollo-setup-$Version.exe", "$unpublished\butterpollo-rust-release.zip"
+    foreach ($path in $built) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "-Package has no $(Split-Path -Leaf $path)" }
+    }
+    # The folder below is emptied before the copy.
+    if ("$unpublished\".StartsWith("$([IO.Path]::GetFullPath($out))\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "-Package must not be inside $out"
+    }
+}
 
 . "$PSScriptRoot\check_streams.ps1"
 Initialize-CheckLocks $LockDirectory -GpuLockHeld:$GpuLockHeld
@@ -100,18 +123,28 @@ try {
     throw 'The installed host is streaming or runs an app started from Moonlight. Disconnect and close it, then run the check again.'
 }
 
-Step "download $Version"
+Step $(if ($unpublished) { "copy $Version from $unpublished" } else { "download $Version" })
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out, $qa | Out-Null
-# Releases before rc.30 carry only the Butterpollo names.
-# A release candidate (.github/scripts/rc.mjs) carries rubylight-rc-* names.
-gh release download $tag -R $repo -D $out -p 'rubylight-setup-*.exe' -p 'rubylight-*-windows-x64.zip' -p 'rubylight-rc-*' -p 'butterpollo-setup-*.exe' -p 'butterpollo-rust-*-windows-x64.zip' -p SHA256SUMS
-if (-not (Test-Path $installer) -and (Test-Path "$out\rubylight-rc-setup-$Version.exe")) {
-    $installer = "$out\rubylight-rc-setup-$Version.exe"
-    $zip = "$out\rubylight-rc-$Version-x64.zip"
-} elseif (-not (Test-Path $installer)) {
+if ($unpublished) {
     $installer = "$out\butterpollo-setup-$Version.exe"
-    $zip = "$out\butterpollo-rust-$Version-windows-x64.zip"
+    $zip = "$out\butterpollo-rust-release.zip"
+    Copy-Item -LiteralPath $built -Destination $out
+    # No release, so no published sums: these only cover the copy.
+    Set-Content "$out\SHA256SUMS" @(foreach ($path in $installer, $zip) {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $path)
+    })
+} else {
+    # Releases before rc.30 carry only the Butterpollo names.
+    # A release candidate (.github/scripts/rc.mjs) carries rubylight-rc-* names.
+    gh release download $tag -R $repo -D $out -p 'rubylight-setup-*.exe' -p 'rubylight-*-windows-x64.zip' -p 'rubylight-rc-*' -p 'butterpollo-setup-*.exe' -p 'butterpollo-rust-*-windows-x64.zip' -p SHA256SUMS
+    if (-not (Test-Path $installer) -and (Test-Path "$out\rubylight-rc-setup-$Version.exe")) {
+        $installer = "$out\rubylight-rc-setup-$Version.exe"
+        $zip = "$out\rubylight-rc-$Version-x64.zip"
+    } elseif (-not (Test-Path $installer)) {
+        $installer = "$out\butterpollo-setup-$Version.exe"
+        $zip = "$out\butterpollo-rust-$Version-windows-x64.zip"
+    }
 }
 function Assert-ReleaseHashes([string] $Manifest, [string[]] $Artifacts) {
     $entries = @{}
@@ -171,7 +204,7 @@ if ($Fast -and $VirtualHdr) {
     Write-Warning '-VirtualHdr has no effect with -Fast (pyrowave-hdr-444 is skipped).'
 }
 
-$reportName = if ($Fast) { 'VALIDATION-FAST.json' } else { 'VALIDATION.json' }
+$reportName = if ($unpublished) { 'VALIDATION-LOCAL.json' } elseif ($Fast) { 'VALIDATION-FAST.json' } else { 'VALIDATION.json' }
 $reportPath = Join-Path $run $reportName
 $streamEvidence = @()
 foreach ($case in $fullMatrix) {
@@ -297,6 +330,10 @@ if (-not $NoInstall) { $record += '--installed' }
 $record += $streamEvidence
 foreach ($skip in $effectiveSkipStreams) { $record += @('--skipped', $skip) }
 & $python "$tools\validation.py" @record
+if ($unpublished) {
+    Step "done, a build that isn't published is never uploaded: $reportPath"
+    return
+}
 if ($Fast) {
     Step "done (fast profile, never uploaded as canonical VALIDATION.json): $reportPath"
     return

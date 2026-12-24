@@ -2762,5 +2762,16 @@ class CheckStreamsGpuHang(unittest.TestCase):
         self.assertIn('$script:CheckLockLost.Count -and -not $script:StoppedAtGpuHang', finally_block)
 
 
+class CheckUnpublishedPackage(unittest.TestCase):
+    def test_a_package_check_never_uploads(self):
+        text = (ROOT / 'rust/release/check.ps1').read_text(encoding='utf-8-sig')
+        stop = ('if ($unpublished) {\n    Step "done, a build that isn\'t published is never uploaded: $reportPath"\n'
+                '    return\n}\n')
+        self.assertIn(stop, text)
+        writes = [m.start() for m in re.finditer(r'\bgh (release (upload|edit|create|delete)|api)\b', text)]
+        self.assertTrue(writes)
+        self.assertGreater(min(writes), text.index(stop))
+
+
 if __name__ == '__main__':
     unittest.main()
