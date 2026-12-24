@@ -62,7 +62,7 @@ These keys are read from the configuration file (`sunshine.conf` in the profile 
 | `wgc_compute_copy` | `true` | Windows Graphics Capture frames are copied on a compute queue (see [Capture and video](#capture-and-video)). `false` copies on the graphics queue instead; the console's compute-conversion switch still governs conversion. |
 | `wgc_high_rate_capture` | `false` | Capture Windows Graphics Capture frames at a 1 ms diagnostic cadence instead of the stream's cadence. Leave it off. |
 | `wgc_drain_to_newest` | `false` | When capture falls behind, drop to the newest frame at once. Leave it off. |
-| `wgc_cursor_capture` | `true` | Capture the mouse pointer into the picture. `false` streams without it. |
+| `wgc_cursor_capture` | `true` | Capture the mouse pointer into the picture. `false` streams without it while the device draws the pointer itself; otherwise it stays in the picture. |
 | `wgc_helper_streaming_scope` | `false` | Capture helper scheduling scope for its streaming work. Leave it off unless isolating a capture problem. |
 | `wgc_helper_zero_copy` | `true` | The conversion reads the capture helper's shared texture in place on AMD with compute copies, instead of copying it first. |
 | `wgc_user_helper` | `false` | Runs the capture helper in the signed-in user's session even when the host runs as the system service. Leave it off unless the service's helper cannot start. |
