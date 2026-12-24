@@ -605,7 +605,7 @@ pub(super) fn encode_frame(
     }
     checks.record(frame_checks);
     active.set_repeat(repeat_picture);
-    active.set_packets_lost(s.packets_lost_within(now, Duration::from_secs(1)));
+    active.set_packets_lost(|| s.packets_lost_within(now, Duration::from_secs(1)));
     let mut modified_image = None;
     let stamped_now = !fresh || still.beat().is_some();
     let presented_image = if stamped_now || leave_pointer_out {

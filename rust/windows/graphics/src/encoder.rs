@@ -170,10 +170,10 @@ impl Encoder {
         }
     }
     /// Whether packets were lost lately. Quick Sync's H.264 then puts off what makes its keyframes
-    /// larger. The others have nothing like that.
-    pub fn set_packets_lost(&mut self, lost: bool) {
+    /// larger. The others have nothing like that, so nobody asks for them.
+    pub fn set_packets_lost(&mut self, lost: impl FnOnce() -> bool) {
         if let Self::Qsv(encoder) = self {
-            encoder.set_packets_lost(lost);
+            encoder.set_packets_lost(lost());
         }
     }
     pub fn new_gpu(config: &Negotiated, image: &GpuImage) -> Result<Self> {
