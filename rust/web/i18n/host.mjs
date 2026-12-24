@@ -75,6 +75,8 @@ const FOR_CLIENTS = new RegExp(`^(${[
   /This will close the active stream but leave .*|This device already has a Remote Input or Remote Monitor session\. .*|Remote Input is off on this PC\. .*/,
   /Remote Input or Remote Monitor is running\. .*|An app is already running\. .*|The previous stream is still closing\. .*/,
 ].map((part) => part.source).join('|')})$`);
+/** Only Windows shows it, in its list of what keeps the PC awake. */
+const FOR_WINDOWS = /^Somebody uses Work on this PC from a device$/;
 /** Macros, and `.expect(…)`. A plain `error(…)` is an answer: `error(StatusCode::NOT_FOUND, "There is no such clip.")`. */
 const LOGGED = /(?:\b(?:trace|debug|info|warn|error|trace_span|debug_span|info_span|println|eprintln|assert|assert_eq|assert_ne|debug_assert|debug_assert_eq|panic|unreachable|todo)!|\bexpect)\s*\($/;
 
@@ -196,7 +198,7 @@ const camel = (name) => name.replace(/_+(\w)/g, (_, next) => next.toUpperCase())
 /** Something to read: starts like a sentence and has at least three words, or two and no code signs. */
 export function isSentence(text) {
   const value = text.trim();
-  if (!/\s/.test(value) || NOT_SHOWN.test(value) || FOR_CLIENTS.test(value)) return false;
+  if (!/\s/.test(value) || NOT_SHOWN.test(value) || FOR_CLIENTS.test(value) || FOR_WINDOWS.test(value)) return false;
   if (!/^[“"{]?[\p{Lu}{]/u.test(value) || /\\0$|^[A-Z]:\\|\.pdf$|[<>]\w|::|=>|\b\w+=\S|;\s*$|^[A-Z0-9_ ]+$|\\\\|^SELECT |^HK|\{$/.test(value) || /\n\s*\n/.test(value)) return false;
   const plain = value.replace(/\{[^}]*\}/g, ' ');
   // "{adapter}: wake on magic packet": a change the host names for a device.
