@@ -73,7 +73,7 @@ pub(crate) struct Card {
     picture: AtomicU64,
     /// How long the card has been silent, as the stall watch counts it.
     silent_ms: AtomicU64,
-    /// When a new device was last asked for an answer that is still open (`now()`), or 0.
+    /// When a start last asked a new device whose answer is still open (`now()`), or 0.
     asked_anew: AtomicU64,
     /// The stream ended or asks on another device: no further query.
     over: AtomicBool,
@@ -131,8 +131,9 @@ impl Card {
         if before != 0 && u128::from(at.saturating_sub(before)) < ANEW_EVERY.as_nanos() {
             return;
         }
+        self.asked_anew.store(at, Ordering::Release);
         let (answered, answer) = mpsc::channel();
-        self.question(at, query, move |card, _| {
+        self.question(query, move |card, _| {
             card.answered_anew(now());
             let _ = answered.send(());
         });
@@ -146,23 +147,20 @@ impl Card {
         self: &Arc<Self>,
         query: impl FnOnce(Gpu) -> Result<Q> + Send + 'static,
     ) {
-        self.question(now(), query, |card, answer| match answer {
+        self.question(query, |card, answer| match answer {
             Ok(()) => card.answered_anew(now()),
             Err(error) => {
-                tracing::info!(error = %format!("{error:#}"), stream_id = %card.stream, "the graphics card gives no new device either");
-                card.asked_anew.store(0, Ordering::Release);
+                tracing::info!(error = %format!("{error:#}"), stream_id = %card.stream, "the graphics card has no answer on a new device either");
             }
         });
     }
-    /// Asks on a device and a thread of their own at `at`, and hands `then` what came of it, also
+    /// Asks on a device and a thread of their own, and hands `then` what came of it, also
     /// once the silence is over otherwise.
     fn question<Q: Query>(
         self: &Arc<Self>,
-        at: u64,
         query: impl FnOnce(Gpu) -> Result<Q> + Send + 'static,
         then: impl FnOnce(&Card, Result<()>) + Send + 'static,
     ) {
-        self.asked_anew.store(at, Ordering::Release);
         let card = self.clone();
         let started = thread::Builder::new().name("gpu probe".into()).spawn(move || {
             let answer = query(card.gpu).and_then(|query| {

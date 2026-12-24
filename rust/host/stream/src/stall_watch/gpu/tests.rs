@@ -123,6 +123,7 @@ fn a_stream_whose_probe_never_returns_goes_on_with_and_without_new_pictures() {
 fn before_a_stream_ends_nobody_waits_and_only_an_answer_counts() {
     let cards = Cards::default();
     let hung = cards.silent_card(CARD_ASKED_ANEW);
+    hung._card.asked_anew.store(0, Ordering::Release);
     let until = |done: &dyn Fn() -> bool| {
         let end = std::time::Instant::now() + Duration::from_secs(5);
         while !done() {
@@ -132,12 +133,14 @@ fn before_a_stream_ends_nobody_waits_and_only_an_answer_counts() {
     };
     hung._card
         .ask_before_end(|_| -> Result<Anew> { anyhow::bail!("DXGI_ERROR_DEVICE_HUNG") });
-    until(&|| hung._card.asked_anew.load(Ordering::Acquire) == 0);
+    until(&|| Arc::strong_count(&hung._card) == 1);
     assert!(cards.hung(), "no device is no answer");
     let began = std::time::Instant::now();
     hung._card.ask_before_end(|_| Ok(Anew(false)));
     assert!(began.elapsed() < ANEW_WAIT);
     assert!(cards.hung());
+    let asked = hung._card.asked_anew.load(Ordering::Acquire);
+    assert_eq!(asked, 0, "the next start may still ask for itself");
     // Also while another question is still open: that one may be kept in the driver as well.
     hung._card.ask_before_end(|_| Ok(Anew(true)));
     until(&|| !cards.hung());

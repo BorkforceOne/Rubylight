@@ -206,10 +206,10 @@ fn watch(watched: &Watched) {
             lists = watched.wake.wait(lists).unwrap();
         }
         for (card, silence) in &mut lists.cards {
-            if let Some(card) = card.upgrade() {
-                if card.look(silence, now()) {
-                    card.ask_before_end(butterpollo_win_graphics::gpu_probe::Probe::new);
-                }
+            if let Some(card) = card.upgrade()
+                && card.look(silence, now())
+            {
+                card.ask_before_end(butterpollo_win_graphics::gpu_probe::Probe::new);
             }
         }
         for (progress, watch) in &mut lists.streams {
