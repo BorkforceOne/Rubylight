@@ -2,6 +2,7 @@
 //! capture turned into an FP16 HDR picture before encoding. Creation,
 //! conversion and teardown stay on one thread.
 use crate::capture::{Device, GpuImage, GpuPool, Pixel};
+use crate::gpu_time::GpuTime;
 use crate::nvidia_enhance::describe;
 use anyhow::{Context, Result, bail};
 use std::{ffi::c_void, ptr};
@@ -18,6 +19,7 @@ pub struct Filter {
     lock: ID3D11Multithread,
     parameters: [u32; 4],
     pool: GpuPool,
+    time: GpuTime,
     _dll: libloading::Library,
 }
 impl Filter {
@@ -59,9 +61,14 @@ impl Filter {
                 lock,
                 parameters,
                 pool: GpuPool::shared(),
+                time: GpuTime::default(),
                 _dll: dll,
             })
         }
+    }
+    /// How long the card took for the last picture it timed (a few a second), once for each.
+    pub fn take_time(&mut self) -> Option<std::time::Duration> {
+        self.time.take()
     }
     /// The HDR picture for an SDR capture. NGX's output is copied into a
     /// bounded shared pool before another conversion can overwrite it.
@@ -72,6 +79,7 @@ impl Filter {
         // Order D3D11 work after any external producer fence on the GPU without
         // stalling the stream thread on the CPU.
         image.order_d3d11()?;
+        self.time.begin(&self.device);
         // SAFETY: `state` is the live NGX state, created on this device. The adapter takes its own
         // lock and then the device's multithread lock (ABI 3), so this thread holds neither while
         // it converts; the returned texture is only borrowed while it is copied into the pool,
@@ -91,6 +99,7 @@ impl Filter {
             let texture = ID3D11Texture2D::from_raw_borrowed(&output)
                 .with_context(|| format!("RTX HDR conversion failed: {}", describe(error)))?;
             self.lock.Enter();
+            self.time.end(&self.device);
             let result = (|| {
                 let mut copy = self.pool.copy(&self.device, texture, None);
                 if copy.is_err()

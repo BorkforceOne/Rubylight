@@ -42,6 +42,9 @@ pub struct Stats {
     /// The last window's wait for the graphics card to draw the pictures, inside the encoding
     /// time; `None` where nothing times it (`drawing_wait`).
     pub drawing: std::sync::Mutex<Option<butterpollo_media_policy::drawing_wait::Drawing>>,
+    /// What RTX HDR or RTX Video cost the last window's pictures, inside the encoding time; `None`
+    /// while neither runs (`enhancement_cost`).
+    pub enhancement: std::sync::Mutex<Option<butterpollo_media_policy::enhancement_cost::Cost>>,
     /// Socket read to injected for ENet input passes, for the `stream timings` line.
     pub input_latency: std::sync::Mutex<butterpollo_input_policy::input_latency::InputLatency>,
     /// The control worker's longest pass and the longest input driver calls, for the same line.
@@ -469,6 +472,8 @@ impl<P, A> Session<P, A> {
         // Beside the macro: one more key passes `json!`'s recursion limit.
         session["drawing_wait"] =
             serde_json::to_value(*self.stats.drawing.lock().unwrap()).unwrap();
+        session["enhancement"] =
+            serde_json::to_value(*self.stats.enhancement.lock().unwrap()).unwrap();
         session["chroma"] = self.config.chroma().into();
         session["bit_depth"] = self.config.bit_depth().into();
         session["notes"] = serde_json::to_value(self.launch.warnings.notes()).unwrap();

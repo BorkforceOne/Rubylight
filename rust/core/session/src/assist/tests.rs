@@ -460,6 +460,20 @@ fn a_game_that_fills_the_card_is_not_blamed_on_the_encoder() {
 }
 
 #[test]
+fn a_slow_rtx_video_is_not_blamed_on_the_encoder() {
+    for slow in [true, false] {
+        let mut host = Fake::new();
+        Arc::get_mut(&mut host).unwrap().live[0]["enhancement"] = json!({
+            "enhancement": "rtx_video", "pictures": 20, "p50_us": 13_400, "p95_us": 15_000,
+            "max_us": 16_000, "slow": slow});
+        let answer = ask(&allowed(&host), 1, AssistCall::Doctor { stream: None }).unwrap();
+        let findings = answer["diagnosis"]["findings"].to_string();
+        assert_eq!(findings.contains("It took 13.4 ms"), slow, "{answer:#}");
+        assert_eq!(findings.contains("encoder_too_slow"), !slow, "{answer:#}");
+    }
+}
+
+#[test]
 fn a_host_wide_proposal_applies_and_undoes_to_unset() {
     let host = Fake::new();
     let service = allowed(&host);

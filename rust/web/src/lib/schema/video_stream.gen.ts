@@ -114,7 +114,7 @@ export const settings: Setting[] = [
   {
     key: 'rtx_video',
     label: 'RTX Video enhancement',
-    description: 'Sharpen and clean up the stream picture before encoding using NVIDIA RTX Video. Adds extra GPU load on every frame.',
+    description: 'Sharpens and cleans up the stream picture with NVIDIA RTX Video before encoding. Adds delay to every picture, more at higher resolutions, and loads the graphics card.',
     details: 'Supports SDR and 16-bit HDR captures (not 10-bit capture) at native stream resolution. RTX HDR takes priority when both are active on an SDR game.',
     category: 'video',
     group: 'RTX Video enhancement',
@@ -142,7 +142,7 @@ export const settings: Setting[] = [
   {
     key: 'rtx_video_scale',
     label: 'Processing scale',
-    description: 'Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce GPU load while preserving native sharpness.',
+    description: 'Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness.',
     details: 'Values below 100% run the model on a downsampled proxy and apply only the enhancement residual back onto the native SDR or FP16 HDR picture. Snaps to 5% steps.',
     category: 'video',
     group: 'RTX Video enhancement',

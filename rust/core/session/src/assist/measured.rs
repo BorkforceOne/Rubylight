@@ -66,6 +66,10 @@ pub struct Measured {
     /// So many pictures waited long for it that the graphics card must be full.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graphics_card_full: Option<bool>,
+    /// The part of the encoding time that RTX Video enhancement takes, in half of the pictures;
+    /// only while it keeps taking too much of a picture's time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtx_video_slow_ms: Option<f64>,
     /// From the picture on the PC's screen to its last packet, 95% within.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_pc_p95_ms: Option<f64>,
@@ -227,6 +231,10 @@ impl Measured {
             drawing_wait_p95_ms: number(&info["drawing_wait"]["p95_us"])
                 .map(|us| tenth(us / 1000.)),
             graphics_card_full: info["drawing_wait"]["card_full"].as_bool(),
+            rtx_video_slow_ms: (info["enhancement"]["slow"] == true)
+                .then(|| number(&info["enhancement"]["p50_us"]))
+                .flatten()
+                .map(|us| tenth(us / 1000.)),
             on_pc_p95_ms: measured(&performance["present_to_send_p95_ms"]),
             pictures,
             late_pictures: pictures.and(recent["late_pictures"].as_u64()),

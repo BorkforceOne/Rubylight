@@ -4,7 +4,11 @@
 mod report;
 
 use super::super::*;
+use butterpollo_media_policy::enhancement_cost::{EnhancementCost, slow_message};
 use report::{Reports, Tick, Window};
+
+/// The session warning while RTX Video takes too much of a picture's time.
+const RTX_VIDEO_SLOW: &str = "rtx_video_slow";
 
 /// State for the 5-second timing/stutter window and source frame-rate warnings.
 pub(super) struct TimingsWindow {
@@ -16,6 +20,8 @@ pub(super) struct TimingsWindow {
     cursor_only_claims: usize,
     wgc_stamp_ages: Vec<f64>,
     drawing: butterpollo_media_policy::drawing_wait::DrawingWait,
+    /// What RTX HDR or RTX Video costs the pictures, inside the encoding time.
+    pub(super) enhancement: EnhancementCost,
     timings_logged: bool,
     reports: Reports,
 }
@@ -37,6 +43,7 @@ impl TimingsWindow {
             cursor_only_claims: 0,
             wgc_stamp_ages: Vec::new(),
             drawing: Default::default(),
+            enhancement: Default::default(),
             // The 5 s timing summary is an information log, kept on by
             // default: a user's ordinary log must show where a stream
             // lost time. With logging below information, skip collecting
@@ -66,6 +73,28 @@ impl TimingsWindow {
                 "the graphics card draws the pictures of the desktop in time again"
             ),
             None => {}
+        }
+    }
+
+    /// Ends a window of an NVIDIA enhancement's time, and warns while RTX Video takes too much. The
+    /// warning keeps the time it was raised with; the stream's details have the current one.
+    fn end_enhancement_window(&mut self) {
+        let s = &self.session;
+        let (cost, slow) = self.enhancement.window(self.stream_period);
+        *s.stats.enhancement.lock().unwrap() = cost;
+        match (slow, &cost) {
+            (Some(true), Some(cost)) => s
+                .launch
+                .warnings
+                .set(RTX_VIDEO_SLOW, slow_message(cost, self.stream_period)),
+            (Some(false), _) => {
+                s.launch.warnings.clear(RTX_VIDEO_SLOW);
+                tracing::info!(
+                    client = %s.launch.client.name,
+                    "RTX Video enhancement no longer takes too much of a picture's time"
+                );
+            }
+            _ => {}
         }
     }
 
@@ -145,9 +174,11 @@ impl TimingsWindow {
         self.timing_due = now + Duration::from_secs(5);
         self.flush_stutter();
         self.end_drawing_window(now);
+        self.end_enhancement_window();
         let mut window = Window {
             at: now,
             counts: self.session.pipeline_counts(),
+            enhancement: *self.session.stats.enhancement.lock().unwrap(),
             logged: self.timings_logged,
             claim_ages: std::mem::replace(&mut self.claim_ages, Vec::with_capacity(512)),
             cursor_only_claims: std::mem::take(&mut self.cursor_only_claims),
@@ -516,6 +547,47 @@ mod tests {
             0.0,
             "no other figure"
         );
+    }
+
+    #[test]
+    fn a_slow_rtx_video_is_warned_about_and_leaves_what_clients_get_alone() {
+        use butterpollo_media_policy::nvidia_enhance::Enhancement;
+        use butterpollo_media_policy::pipeline_rates;
+        let f = Fixture::new();
+        let s = f.session(f.client(u32::MAX), Role::Stream);
+        let period = Duration::from_micros(16_667);
+        let mut timings = TimingsWindow::new(&f.host, &s, period, String::new());
+        let clients = || {
+            let info = s.info();
+            (
+                pipeline_rates::report(&Default::default(), &s.pipeline_counts(), period, period),
+                info["performance"]["encode_p95_ms"].clone(),
+                info["encode_latency_ms"].clone(),
+            )
+        };
+        let before = clients();
+        let mut window = |ms: u64| {
+            for _ in 0..20 {
+                timings
+                    .enhancement
+                    .picture(Enhancement::RtxVideo, Some(Duration::from_millis(ms)));
+            }
+            let logged = timings.end_window(Instant::now(), |_| {}).enhancement;
+            assert_eq!(logged.map(|cost| cost.p50_us as u64), Some(ms * 1000));
+            let info = s.info();
+            assert_eq!(info["enhancement"]["p50_us"], ms * 1000);
+            assert_eq!(info["enhancement"]["enhancement"], "rtx_video");
+            info["warnings"].to_string()
+        };
+        assert!(!window(13).contains(RTX_VIDEO_SLOW));
+        let warned = window(13);
+        assert!(warned.contains(RTX_VIDEO_SLOW), "{warned}");
+        assert!(warned.contains("about 13 ms"), "{warned}");
+        assert_eq!(window(20), warned, "not repeated");
+        assert_eq!(clients(), before);
+        window(3);
+        assert!(!window(3).contains(RTX_VIDEO_SLOW));
+        assert_eq!(clients(), before);
     }
 
     #[test]

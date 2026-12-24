@@ -362,7 +362,25 @@ fn host_stages(case: &mut Case) {
     // The encoding time holds the wait for a full card: not a slow encoder. A game usually
     // fills it, but a small one can be full without any, at a high resolution.
     let waits = encoding && stream.graphics_card_full == Some(true);
-    if encoding && !waits {
+    // Nor is RTX Video's time the encoder's, though it is counted there.
+    let rtx_video = stream.rtx_video_slow_ms.filter(|_| encoding);
+    if let Some(ms) = rtx_video {
+        case.add(
+            Cause::GraphicsCardBusy,
+            (Certainty::Measured, weight),
+            "RTX Video enhancement takes too much of the time each picture has.",
+            evidence(Some(format!(
+                "It took {ms} ms for half of the pictures; at {} fps there are {:.1} ms for a picture. That is part of the encoding time, but the encoder isn't what is slow.",
+                stream.fps, frame
+            ))),
+            &[
+                "Lower RTX Video enhancement's Processing scale, or turn it off.",
+                "Lower the frame rate or resolution on the device.",
+            ],
+            None,
+        );
+    }
+    if encoding && !waits && rtx_video.is_none() {
         let faster = match stream.encoder.as_deref() {
             Some("nvenc") => case.suggest("nvenc_preset", "1", "Slightly less detail."),
             Some("amf") => case.suggest("amd_quality", "speed", "Slightly less detail."),

@@ -29,6 +29,7 @@ pub(super) struct Tick {
 pub(super) struct Window {
     pub(super) at: Instant,
     pub(super) counts: butterpollo_media_policy::pipeline_rates::Counts,
+    pub(super) enhancement: Option<butterpollo_media_policy::enhancement_cost::Cost>,
     /// Whether the claims below were collected, so that the line is wanted.
     pub(super) logged: bool,
     pub(super) claim_ages: Vec<(u64, u64)>,
@@ -498,6 +499,12 @@ impl Reporter {
             drawing_wait_p95_ms = drawing_ms(|all| all.p95_us),
             drawing_wait_max_ms = drawing_ms(|all| all.max_us),
             drawing_wait_pictures = drawing.map(|all| all.pictures),
+            // Also inside `encode_*` and `stage_encode_hw_ms`: what RTX HDR or RTX Video took on
+            // the card, four pictures a second.
+            enhancement = window.enhancement.map(|cost| cost.enhancement),
+            enhancement_p50_ms = window.enhancement.map(|cost| f64::from(cost.p50_us) / 1000.),
+            enhancement_p95_ms = window.enhancement.map(|cost| f64::from(cost.p95_us) / 1000.),
+            enhancement_max_ms = window.enhancement.map(|cost| f64::from(cost.max_us) / 1000.),
             detect_mean_ms,
             detect_p95_ms,
             claim_wait_mean_ms,

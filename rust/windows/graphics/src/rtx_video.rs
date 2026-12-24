@@ -7,6 +7,7 @@
 //! Sunshine's `hdr_filter.cpp`, GPL-3.0). Creation, enhancement and teardown
 //! stay on one thread.
 use crate::capture::{Device, GpuImage, GpuPool, Pixel};
+use crate::gpu_time::GpuTime;
 use crate::nvidia_enhance::describe;
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::nvidia_enhance::{
@@ -42,6 +43,7 @@ pub struct Filter {
     scale_percent: u32,
     pool: GpuPool,
     proxy: Option<ProxyPasses>,
+    time: GpuTime,
     _dll: libloading::Library,
 }
 impl Filter {
@@ -87,6 +89,7 @@ impl Filter {
                 scale_percent: normalize_rtx_video_scale(i64::from(scale_percent)),
                 pool,
                 proxy: None,
+                time: GpuTime::default(),
                 _dll: dll,
             })
         }
@@ -105,6 +108,11 @@ impl Filter {
     pub fn scale_percent(&self) -> u32 {
         self.scale_percent
     }
+    /// How long the card took for the last picture it timed (a few a second), once for each: the
+    /// model and the passes around it, with any turn another program had on the card meanwhile.
+    pub fn take_time(&mut self) -> Option<std::time::Duration> {
+        self.time.take()
+    }
     /// The enhanced picture, in the capture's format. SDR output is copied into
     /// a bounded shared pool; HDR output resolves directly into a pooled shared
     /// render-target texture when D3D11->D3D12 fence signalling is available.
@@ -118,6 +126,7 @@ impl Filter {
         // Order D3D11 work after any external producer fence on the GPU without
         // stalling the stream thread on the CPU.
         image.order_d3d11()?;
+        self.time.begin(&self.device);
         // SAFETY: `state` is the live NGX state on this device and `image` a live picture on it.
         // The adapter takes its own lock and then the device's multithread lock (ABI 3), so VSR
         // runs with neither held here; this filter's own passes, pool work and fence signal hold
@@ -177,6 +186,7 @@ impl Filter {
                 // Direct 1:1 SDR path: release proxy textures/views immediately instead of
                 // pinning scaled/HDR proxy resources in VRAM.
                 self.proxy = None;
+                self.time.end(&self.device);
                 let result = self.copy_pooled(&texture);
                 self.lock.Leave();
                 let mut enhanced = result?;
@@ -269,6 +279,7 @@ impl Filter {
                             model_size,
                             is_hdr,
                         )?;
+                        self.time.end(&self.device);
                         if let Some(ready) = self.pool.signal_shared_d3d11(&self.device) {
                             return Ok(GpuImage::from_texture(
                                 self.device.clone(),
@@ -312,6 +323,7 @@ impl Filter {
                 model_size,
                 is_hdr,
             )?;
+            self.time.end(&self.device);
             self.copy_pooled(&output)
         }
     }

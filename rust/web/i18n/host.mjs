@@ -17,7 +17,7 @@ const PLACES = [
   'host/stream/src/updater.rs', 'host/stream/src/updater', 'host/stream/src/telemetry.rs', 'host/stream/src/stream/dvr.rs',
   'host/stream/src/stream/game_audio.rs', 'host/stream/src/stream/game_audio', 'host/stream/src/display_session/mode_report.rs', 'host/stream/src/display_session/virtual_dd.rs',
   'core/session/src/multiclient.rs', 'core/session/src/session/link.rs', 'core/session/src/session/pacing.rs',
-  'core/session/src/native/doctor.rs', 'core/media-policy/src/nvidia_enhance.rs',
+  'core/session/src/native/doctor.rs', 'core/media-policy/src/nvidia_enhance.rs', 'core/media-policy/src/enhancement_cost.rs',
   'host/stream/src/host_warnings.rs', 'host/stream/src/internet_play.rs', 'host/stream/src/internet_play', 'host/stream/src/steamgriddb/choices.rs',
   'host/stream/src/invites.rs', 'host/stream/src/session_actions.rs', 'host/stream/src/nvidia_component.rs', 'host/stream/src/gamepad_driver.rs',
   'host/stream/src/gamepad_driver/linux.rs', 'host/stream/src/gamescope.rs',

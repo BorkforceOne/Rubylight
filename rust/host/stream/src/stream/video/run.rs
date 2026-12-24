@@ -744,6 +744,8 @@ impl SessionThread<'_> {
             }
             let (mut image, enhancement) =
                 enhancer.apply(&s, &runtime_config, runtime_revision, raw_image.clone());
+            let (enhancing, took) = enhancer.take_time();
+            timings.enhancement.picture(enhancing, took);
             if enhancement.refreshed {
                 // Static-desktop repeats must encode the freshly toggled or
                 // retuned texture instead of reusing the previous frame.

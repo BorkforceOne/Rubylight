@@ -431,6 +431,12 @@ impl Enhancer {
         }
     }
 
+    /// The enhancement that runs, and how long the card took for a picture when it timed one since
+    /// the last call.
+    pub(crate) fn take_time(&mut self) -> (Enhancement, Option<std::time::Duration>) {
+        (self.inner.selected, self.inner.take_time())
+    }
+
     /// The encoder's SDR white and linear scale while RTX HDR converts the
     /// picture, as parsed with the choice; `None` leaves the encoder's own
     /// values.
@@ -776,6 +782,14 @@ mod active {
                         },
                     )
                 }
+            }
+        }
+
+        pub(super) fn take_time(&mut self) -> Option<Duration> {
+            match self.selected {
+                Enhancement::None => None,
+                Enhancement::RtxHdr => self.rtx_hdr.as_mut()?.take_time(),
+                Enhancement::RtxVideo => self.rtx_video.as_mut()?.take_time(),
             }
         }
 

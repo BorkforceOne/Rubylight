@@ -26,6 +26,9 @@ impl Filter {
     pub fn scale_percent(&self) -> u32 {
         match self.0 {}
     }
+    pub fn take_time(&mut self) -> Option<std::time::Duration> {
+        match self.0 {}
+    }
     pub fn apply_gpu(&mut self, _image: &GpuImage) -> Result<GpuImage> {
         match self.0 {}
     }
