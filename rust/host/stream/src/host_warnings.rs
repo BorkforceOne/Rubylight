@@ -401,14 +401,14 @@ pub fn watch_firewall(
                 }
                 None => {
                     if blocked {
-                        tracing::info!("Windows Firewall no longer blocks the host");
+                        tracing::info!("The firewall no longer blocks the host");
                     }
                     warnings.clear(FIREWALL);
                     return;
                 }
             },
             Err(error) => {
-                tracing::debug!(error = %format!("{error:#}"), "Windows Firewall rules could not be read");
+                tracing::debug!(error = %format!("{error:#}"), "The firewall's rules could not be read");
                 if !blocked {
                     return;
                 }
@@ -420,7 +420,7 @@ pub fn watch_firewall(
     }
 }
 
-/// The warning for the Windows Firewall problems the host found, if any.
+/// The warning for the firewall problems the host found, if any. On Linux each one names its own remedy.
 pub fn firewall(problems: &[String]) -> Option<String> {
     // Rules that share a name read the same: say each once.
     let mut unique: Vec<&str> = Vec::new();
@@ -432,10 +432,14 @@ pub fn firewall(problems: &[String]) -> Option<String> {
     let found = unique.join("; ");
     let mut chars = found.chars();
     let first = chars.next()?;
+    let (first, rest) = (first.to_uppercase(), chars.as_str());
+    if cfg!(target_os = "linux") {
+        return Some(format!(
+            "{first}{rest}. Devices on the network may not find or reach this PC."
+        ));
+    }
     Some(format!(
-        "{}{}. Devices on the network may not find or reach this PC. In Windows Defender Firewall, open Advanced settings, Inbound Rules, and allow butterpollo.exe or delete the rule that blocks it.",
-        first.to_uppercase(),
-        chars.as_str()
+        "{first}{rest}. Devices on the network may not find or reach this PC. In Windows Defender Firewall, open Advanced settings, Inbound Rules, and allow butterpollo.exe or delete the rule that blocks it."
     ))
 }
 
@@ -774,7 +778,10 @@ mod tests {
         assert!(warning.starts_with(
             "Windows Firewall rule \"butterpollo.exe\" blocks incoming connections to the host."
         ));
-        assert!(warning.contains("Inbound Rules"));
+        assert_eq!(
+            warning.contains("Inbound Rules"),
+            !cfg!(target_os = "linux")
+        );
         let none = firewall(&[
             "no Windows Firewall rule allows incoming connections to the host on this network"
                 .into(),
