@@ -94,6 +94,10 @@ pub(super) const PROBE_POLL: Duration =
 /// than a missing codec.
 pub(super) const CRASH_ATTEMPTS: u32 = 3;
 
+/// PyroWave probes in a row that are tried at once while the helper cannot start, as while
+/// Windows still signs the user in. From then on it is a failed check like any other.
+const NOT_READY_TRIES: u32 = 6;
+
 /// How long a PyroWave probe that failed waits before the next one, unless a
 /// device asks for the host's information.
 pub(super) const PYROWAVE_AGAIN: Duration = if cfg!(any(test, feature = "test-support")) {
@@ -827,7 +831,7 @@ impl Host {
         } else {
             probe(config, &streaming)
         };
-        pyrowave_pass(self.note_pyrowave(result, standard), pyrowave)
+        pyrowave_pass(self.note_pyrowave(result, standard, false), pyrowave)
     }
 
     fn pyrowave_crashed_out(&self) -> bool {
@@ -838,7 +842,13 @@ impl Host {
 
     /// Counts a PyroWave probe's crash and tells the console why PyroWave is not
     /// offered, or that it is again. A probe that found no usable mode failed.
-    fn note_pyrowave(&self, result: Result<u32>, standard: bool) -> Result<u32> {
+    /// `tried_enough`: the quick retries are used up.
+    fn note_pyrowave(
+        &self,
+        result: Result<u32>,
+        standard: bool,
+        tried_enough: bool,
+    ) -> Result<u32> {
         use butterpollo_win_graphics::codec_probe::{
             Crashed, Interrupted, NoUsableMode, SessionNotReady,
         };
@@ -851,8 +861,12 @@ impl Host {
                 self.warnings.clear(PYROWAVE_WARNING);
                 return result;
             }
-            // Nothing was tried: a stream started, or nobody is signed in.
-            Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => {
+            // Nothing was tried: a stream started, or the helper cannot start yet. One that
+            // still cannot after the quick retries, as when something blocks it, failed.
+            Err(error)
+                if error.is::<Interrupted>()
+                    || (error.is::<SessionNotReady>() && !tried_enough) =>
+            {
                 return result;
             }
             Err(error) => error,
@@ -1045,7 +1059,8 @@ impl Host {
                 return attempts;
             }
             let standard = self.codecs.load(Ordering::Acquire) & STANDARD_CODECS != 0;
-            let error = match self.note_pyrowave(result, standard) {
+            let tried_enough = attempts >= NOT_READY_TRIES;
+            let error = match self.note_pyrowave(result, standard, tried_enough) {
                 Ok(optional) => {
                     let flags = self.codecs.fetch_or(optional, Ordering::AcqRel) | optional;
                     self.metadata.lock().unwrap().take();
@@ -1059,7 +1074,7 @@ impl Host {
                 Err(error) => error,
             };
             tracing::debug!(error = %format!("{error:#}"), attempts, "optional PyroWave probe failed again");
-            let again = (error.is::<codec_probe::SessionNotReady>() && attempts < 6)
+            let again = (error.is::<codec_probe::SessionNotReady>() && !tried_enough)
                 || (error.is::<codec_probe::Crashed>() && attempts < CRASH_ATTEMPTS - 1);
             soon = again.then(|| {
                 soon.map_or(Duration::from_secs(5), |delay| {

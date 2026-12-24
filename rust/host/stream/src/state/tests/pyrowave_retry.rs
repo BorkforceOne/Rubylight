@@ -187,6 +187,49 @@ fn a_session_not_ready_is_probed_until_it_is() {
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
+/// Something blocks the helper for good: after the quick retries it is a
+/// failed check, so it starts as rarely as the gate allows, however often
+/// devices ask, and the console says why.
+#[test]
+fn a_helper_that_never_starts_is_tried_less_and_less_often() {
+    static STARTS: std::sync::Mutex<Vec<Instant>> = std::sync::Mutex::new(Vec::new());
+    fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
+        STARTS.lock().unwrap().push(Instant::now());
+        Err(SessionNotReady::new("start optional codec probe: access denied").into())
+    }
+    let f = Fixture::new();
+    f.host.codecs.store(STANDARD, Ordering::Release);
+    let path = f.host.directory.join("pyrowave.log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .without_time()
+        .with_ansi(false)
+        .with_target(false)
+        .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
+        .finish();
+    let host = f.host.clone();
+    let retry = std::thread::spawn(move || {
+        crate::test_log::capture_during(subscriber, || {
+            host.retry_pyrowave_probe(Duration::ZERO, probe);
+        });
+    });
+    until("the quick retries", || STARTS.lock().unwrap().len() >= 6);
+    // The times of the gate are a 300th of the real ones here: 12 s are its hour.
+    let failed = Instant::now();
+    while failed.elapsed() < PYROWAVE_AGAIN * 6 {
+        f.host.ask_pyrowave();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    f.host.stop.store(true, Ordering::Release);
+    retry.join().unwrap();
+    let later = STARTS.lock().unwrap().len() - 6;
+    assert!((4..=10).contains(&later), "{later} starts in an hour");
+    let said = warning(&f).expect("the console says why");
+    assert!(said.contains("access denied"), "{said}");
+    let log = std::fs::read_to_string(path).unwrap();
+    assert_eq!(log.matches("WARN").count(), 1, "{log}");
+}
+
 #[test]
 fn a_stream_that_starts_stops_the_probe_until_it_ends() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
