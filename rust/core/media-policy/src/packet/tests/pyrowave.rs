@@ -435,3 +435,60 @@ fn jumbo_pyrowave_records_packetize_and_recover_fec() {
         assert_eq!(recovered, block[missing][offset], "offset {offset}");
     }
 }
+
+#[test]
+fn tunnel_layout_preserves_record_starts_and_critical_parity() {
+    use crate::pyrowave;
+    // Two 640-byte records fit in the originally announced 1360-byte packet.
+    // Reusing its layout at a tunnel boundary used to lose all critical parity.
+    let raw = record_bitstream(&(0..16).map(|i| (i, 640)).collect::<Vec<_>>());
+    for packet_size in [1264, 1280, 1296, 1312] {
+        for capture_start_us in [None, Some(123)] {
+            let header = pyrowave::frame_header_bytes(capture_start_us.is_some());
+            let payload = pyrowave::aligned_payload_for_header(packet_size, header);
+            let framing = pyrowave::Framing::records_with_header(
+                &raw,
+                payload,
+                pyrowave::max_frame_bytes_for_header(packet_size, true, header),
+                false,
+                header,
+            )
+            .unwrap();
+            let frame = framing.view(&raw).unwrap();
+            let mut wire = VideoPacketizer {
+                sequence: 0,
+                iv_counter: 0,
+                frame: 1,
+                packet_size,
+                fec_percent: 0,
+                min_fec: 2,
+                key: None,
+            };
+            let fec = PyrowaveFec {
+                records: true,
+                critical_percentage: 20,
+                detail_percentage: 0,
+                wire_budget: 0,
+                ipv6: true,
+            };
+            let (_, limited, mut blocks) = wire
+                .pyrowave_blocks_slab_pooled_with_options(
+                    frame,
+                    9000,
+                    0,
+                    fec,
+                    None,
+                    FrameOptions::default().with_capture_start(capture_start_us),
+                )
+                .unwrap();
+            let block = blocks.next().unwrap().unwrap();
+            let info = u32::from_le_bytes(block.as_bytes()[28..32].try_into().unwrap());
+            let layout = pyrowave::layout_with_header(frame, payload, header).unwrap();
+            assert_eq!(framing.layout_for_header(payload, header), Some(&layout));
+            assert!(layout.critical_shards > 0);
+            assert!(layout.starts.iter().skip(1).any(|&starts| starts));
+            assert!(!limited);
+            assert_eq!((info >> 4) & 255, 20);
+        }
+    }
+}

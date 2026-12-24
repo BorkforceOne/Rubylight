@@ -5,6 +5,28 @@ use butterpollo_session::session::Warnings;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[test]
+fn pyrowave_encoder_uses_the_senders_packet_limit_on_tunnels() {
+    let tunnel = "127.77.1.2".parse().unwrap();
+    let lan = "192.0.2.1".parse().unwrap();
+    for (peer, codec, size, encrypted, expected) in [
+        (tunnel, 3, 1360, true, 1280),
+        (tunnel, 3, 1392, false, 1312),
+        (tunnel, 3, 1024, true, 1024),
+        (lan, 3, 8192, true, 8192),
+        (tunnel, 1, 1360, true, 1360),
+    ] {
+        let mut config = Negotiated {
+            codec,
+            packet_size: size,
+            encryption: if encrypted { 2 } else { 0 },
+            ..Default::default()
+        };
+        cap_pyrowave_packets(&mut config, peer);
+        assert_eq!(config.packet_size, expected);
+    }
+}
+
+#[test]
 fn a_codec_refusal_clears_when_a_retry_asks_for_an_available_codec() {
     let warnings = Warnings::default();
     note_codec_refusal(&warnings, Some("AV1 encoding is not available.".into()));

@@ -750,7 +750,7 @@ async fn connection(
                 "PLAY" if req.target.contains("streamid=mic") => {}
                 "PLAY" => {
                     let config = configs.lock().unwrap().remove(&launch.id);
-                    let Some(config) = config else {
+                    let Some(mut config) = config else {
                         // Pre-GFE-3.22 stock Moonlight clients send separate PLAY requests for
                         // `streamid=video` then `streamid=audio`; answer the follow-up audio
                         // PLAY idempotently once active, while still rejecting duplicate `PLAY /`.
@@ -787,6 +787,7 @@ async fn connection(
                         return Err(error);
                     }
                     mics.lock().unwrap().remove(&launch.id);
+                    cap_pyrowave_packets(&mut config, launch.peer);
                     let session = h.sessions.lock().unwrap().start(launch.clone(), config)?;
                     media.start(h.clone(), session);
                 }
@@ -877,6 +878,18 @@ fn handshake_deadline(h: &Shared) -> Duration {
     }
     let _ = h;
     HANDSHAKE_DEADLINE
+}
+/// The encoder packs PyroWave records on shard boundaries. Give it the same
+/// tunnel limit as the sender, or those boundaries and their parity are lost.
+/// Resolve the route at PLAY, before locking the session table.
+fn cap_pyrowave_packets(config: &mut Negotiated, peer: std::net::IpAddr) {
+    if config.codec == 3 {
+        config.packet_size = crate::video_send::tunnel_capped_packet_size(
+            config.packet_size,
+            config.encryption & 2 != 0,
+            peer,
+        );
+    }
 }
 /// The folder FFmpeg's libraries load from, or the reconnect matrix's failure to find it.
 fn ffmpeg_directory(h: &Shared) -> Result<std::path::PathBuf> {
