@@ -13,6 +13,7 @@ A release is a pushed tag. It publishes files that were signed and tested before
 5. **Test the signed files.** `gh workflow run driver-update.yml -f signed_run=<number of the Signing check>`. **If it fails, or a fix makes another build necessary, delete the signed files at once**, anybody can download them: `gh api -X DELETE repos/RamazanKara/Rubylight/actions/artifacts/<number>`. The Signing check's page and `gh api repos/RamazanKara/Rubylight/actions/runs/<Signing check>/artifacts` name them.
 6. **Look before the tag.** `python rust/release/signed_files.py take --commit <sha> --version <version> --out <folder>`, on any PC with `gh`, checks build, files and their test as the tag's run will, and must end with 0.
 7. **Tag.** `git push origin <sha>:refs/tags/v<version>`. The release is out a few minutes later.
+8. **Website.** Bring it online as soon as the release is out: in `www/`, `npm run releases`, commit, and deploy the new image together with `www/deploy/nginx.conf`. `https://rubylight.de/install.sh` leads to the Linux installer, which takes its packages from the latest release: earlier it finds none, and until then the release's own text points to an address that doesn't answer.
 
 SignPath and signing at home go another way, see **Signing** below.
 
