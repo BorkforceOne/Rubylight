@@ -508,6 +508,7 @@ impl Sender {
             recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
             slabs: SlabPool::default(),
             changed: Condvar::new(),
+            pending_changed: Condvar::new(),
             ready_changed: Condvar::new(),
             ready_signal: Signal::new()?,
             stop: AtomicBool::new(false),
@@ -613,7 +614,7 @@ impl Sender {
                 tracing::trace!(target: "pacing", pending=usize::from(state.pending.is_some()),
                     sending=usize::from(state.sending), inventory=state.backlog()?,
                     stream_id=%self.slot.stream_id, "send queue");
-                self.slot.changed.notify_all();
+                self.slot.pending_changed.notify_one();
             }
             Ok(())
         })();

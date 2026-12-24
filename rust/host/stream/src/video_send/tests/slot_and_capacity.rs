@@ -695,6 +695,7 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
         recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
+        pending_changed: Condvar::new(),
         ready_changed: Condvar::new(),
         ready_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
         stop: AtomicBool::new(false),

@@ -220,8 +220,10 @@ pub(super) struct Slot {
     /// A separate lock keeps trimming and freeing slabs outside the
     /// sender `state` mutex.
     pub(super) slabs: SlabPool,
-    /// The pending slot and the backlog: the packetizer waits here for a
-    /// frame, the stream thread for room. The paced sender never does.
+    /// Only the packetizer waits for new work. Completing a send or
+    /// advancing a recovery frame must not wake it with an empty slot.
+    pub(super) pending_changed: Condvar,
+    /// The stream thread waits for room or for the backlog to drain.
     pub(super) changed: Condvar,
     /// The prepared slot: the paced sender waits here for a frame, the
     /// packetizer for room.
@@ -312,6 +314,7 @@ impl Slot {
             state.transmitting_keyframe = false;
             state.transmitting_remaining = None;
             state.dvr_discontinuity = false;
+            self.pending_changed.notify_one();
             self.changed.notify_all();
             self.ready_changed.notify_all();
             (pending, ready)
@@ -350,7 +353,7 @@ impl Slot {
             let frame = {
                 let mut state = self.state.lock().unwrap();
                 while state.pending.is_none() && !self.stop.load(Ordering::Acquire) {
-                    state = self.changed.wait(state).unwrap();
+                    state = self.pending_changed.wait(state).unwrap();
                 }
                 if self.stop.load(Ordering::Acquire) {
                     return Ok(());
@@ -408,6 +411,7 @@ impl Slot {
         self.stop.store(true, Ordering::Release);
         let _ = self.stop_signal.set();
         self.signal_timed_wait(&state);
+        self.pending_changed.notify_one();
         self.changed.notify_all();
         self.ready_changed.notify_all();
     }

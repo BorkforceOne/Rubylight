@@ -1017,6 +1017,7 @@ fn only_timed_waits_arm_the_ready_event_and_wake_without_a_frame() {
         recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
+        pending_changed: Condvar::new(),
         ready_changed: Condvar::new(),
         ready_signal: Signal::new().unwrap(),
         stop: AtomicBool::new(false),
