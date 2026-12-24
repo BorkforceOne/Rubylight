@@ -325,20 +325,15 @@ fn forget_exited(owned: &mut ManagedProcess) {
 /// them from there.
 fn restore_profile(change: &RtssChange) -> Result<BTreeMap<String, Option<u32>>> {
     let current = rtss::properties(&rtss::read(&change.root)?)?;
-    let users = |keep: &dyn Fn(&str) -> bool| -> BTreeMap<String, Option<u32>> {
-        rtss::KEYS
-            .into_iter()
-            .filter(|key| keep(key))
-            .map(|key| (key.into(), change.before.get(key).copied().flatten()))
-            .collect()
-    };
-    let on_disk = users(&|key| change.ours(key, &current));
-    if !on_disk.is_empty() {
-        rtss::write_profile(&change.root, &on_disk)?;
+    let restore: BTreeMap<_, _> = rtss::KEYS
+        .into_iter()
+        .filter(|key| change.ours(key, &current) || values_match(key, &current, &change.before))
+        .map(|key| (key.into(), change.before.get(key).copied().flatten()))
+        .collect();
+    if !restore.is_empty() {
+        rtss::write_profile(&change.root, &restore)?;
     }
-    Ok(users(&|key| {
-        change.ours(key, &current) || values_match(key, &current, &change.before)
-    }))
+    Ok(restore)
 }
 /// `owned`: the RTSS this host started for the stream. When healthy, restore
 /// its live profile via the SDK and retain ownership across transient stream
