@@ -199,8 +199,14 @@ pub struct GameWindow<S: WindowSource, P = (), A = ()> {
 }
 
 impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
-    pub fn next_due(&self) -> Result<Instant, CoordinatorError> {
-        self.feed.next_tick()
+    /// When to call [`Self::poll`] next. To be asked again and again until then, as a new
+    /// picture in the window makes it sooner. One that can't be asked anymore is due at once,
+    /// and that call ends the stream.
+    pub fn next_due(&mut self) -> Result<Instant, CoordinatorError> {
+        match self.feed.next_tick_or_news() {
+            Err(CoordinatorError::Provider(_)) => Ok(Instant::now()),
+            due => due,
+        }
     }
 
     pub fn poll<H: WorkstationProvider>(

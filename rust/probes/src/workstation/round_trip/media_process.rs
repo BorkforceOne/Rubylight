@@ -364,7 +364,7 @@ fn video_worker_process() {
 }
 
 fn run_child() {
-    let Some((socket, setup)) = transport::inherit() else {
+    let Some((mut socket, setup)) = transport::inherit() else {
         return;
     };
     let (selection, id, marker): (Selection, String, u8) = serde_json::from_slice(&setup).unwrap();
@@ -373,6 +373,10 @@ fn run_child() {
         .try_into()
         .unwrap();
     let binding = Binding::new(1, selection, pipe).unwrap();
+    let announces = marker == game::ANNOUNCES;
+    if announces {
+        socket.look_every(Duration::from_millis(1));
+    }
     let mut worker = Worker::new(
         socket,
         binding,
@@ -385,10 +389,12 @@ fn run_child() {
             lose_after_check: false,
             topology_reads: 0,
             sound: None,
+            start: Instant::now(),
+            taken: 0,
         },
     )
     .unwrap();
-    while worker.pump().is_ok_and(|served| served) {}
+    while worker.pump().is_ok_and(|served| served || announces) {}
 }
 
 struct LargeWindow {
@@ -400,10 +406,22 @@ struct LargeWindow {
     lose_after_check: bool,
     topology_reads: usize,
     sound: Option<host::game::sound::Sound>,
+    start: Instant,
+    /// The newest picture that the host has taken, if the game draws at its own rate.
+    taken: u128,
+}
+impl LargeWindow {
+    /// How many pictures a game has drawn at the rate Windows gives its session.
+    fn drawn(&self) -> u128 {
+        self.start.elapsed().as_millis() / game::DRAWN.as_millis()
+    }
 }
 impl WindowSource for LargeWindow {
     type Image = u8;
     type Encoded = Vec<u8>;
+    fn arrived(&mut self) -> Result<Option<bool>, ProviderError> {
+        Ok((self.video.marker == game::ANNOUNCES).then(|| self.drawn() > self.taken))
+    }
     fn game_audio(
         &mut self,
         format: host::game::audio::Format,
@@ -550,6 +568,13 @@ impl WindowSource for LargeWindow {
         // A release between submission and completion must not rewrite
         // a picture that has already been captured.
         self.acquired += 1;
+        if self.video.marker == game::ANNOUNCES {
+            let drawn = self.drawn();
+            if drawn == self.taken {
+                return Ok(None);
+            }
+            self.taken = drawn;
+        }
         if self.video.marker == 126 && (3..=4).contains(&self.acquired) {
             return Ok(None);
         }
@@ -572,6 +597,12 @@ impl WindowSource for LargeWindow {
             assert_eq!(image, self.video.marker);
             return Ok(Output::Whole {
                 data: video::color_picture(image, key),
+                independent: key,
+            });
+        }
+        if self.video.marker == game::ANNOUNCES {
+            return Ok(Output::Whole {
+                data: vec![0x71; FRAME_LEN],
                 independent: key,
             });
         }

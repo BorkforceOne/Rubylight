@@ -297,6 +297,19 @@ impl<S: WindowSource> Feed<S> {
             .due(self.pending.is_some())
     }
 
+    /// [`Self::next_tick`] for a loop that calls [`Self::tick`] only when that time has come.
+    /// Hears the window first, whose word that it has a new picture ends the rest.
+    pub fn next_tick_or_news(&mut self) -> Result<Instant, CoordinatorError> {
+        if self.pending.is_none()
+            && let (Some(source), Some(pacing)) = (&mut self.source, &mut self.pacing)
+            && pacing.quiet
+        {
+            let arrived = source.arrived().map_err(CoordinatorError::Provider)?;
+            pacing.hear(arrived, self.request_key);
+        }
+        self.next_tick()
+    }
+
     /// The caller supplies its local monotonic event-loop time. Never use a
     /// media timestamp or a peer's clock for scheduling. Only an authorized
     /// source can produce a frame. No worker or scheduler thread sleeps here.

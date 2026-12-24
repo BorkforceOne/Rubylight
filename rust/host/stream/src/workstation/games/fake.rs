@@ -168,7 +168,7 @@ struct Film {
 }
 
 impl Reel for Film {
-    fn due(&self) -> Option<Instant> {
+    fn due(&mut self) -> Option<Instant> {
         Some(self.picture)
     }
     fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal> {

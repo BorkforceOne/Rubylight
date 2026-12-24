@@ -19,9 +19,14 @@ pub(super) const SLOW_ANSWERS: u8 = 74;
 /// The graphics card starts no encoder.
 pub(super) const NO_ENCODER: u8 = 73;
 
+/// A game that draws at [`DRAWN`] and whose worker says when there is a new picture.
+pub(super) const ANNOUNCES: u8 = 75;
+/// As often as Windows draws a session that was opened for it.
+pub(super) const DRAWN: Duration = Duration::from_millis(17);
+
 /// Whether the fake worker shows a game. Every marker above is one with its own trouble.
 pub(super) fn is_game(marker: u8) -> bool {
-    marker == 66 || (LOSS_DURING_AUDIO..=SLOW_ANSWERS).contains(&marker)
+    marker == 66 || (LOSS_DURING_AUDIO..=ANNOUNCES).contains(&marker)
 }
 
 // First stereo packet from libopus in restricted low-delay mode, 48 kHz,
@@ -232,6 +237,19 @@ fn background_game_worker_takes_whatever_a_device_makes_of_the_offer() {
     assert_eq!(picks(false), sdp::VIDEO_FORMAT_H265_MAIN10);
 }
 
+/// One look at the time the window names itself.
+#[track_caller]
+fn poll_due(
+    window: &mut host::game::GameWindow<
+        impl WindowSource<Encoded = host::presentation::bridge::AccessUnit>,
+    >,
+    host: &mut super::super::TestHost,
+    send: impl FnOnce(&[Vec<u8>]) -> bool,
+) -> Result<bool, host::provider::CoordinatorError> {
+    let due = window.next_due().unwrap();
+    window.poll(host, due, send)
+}
+
 // A pre-join capture, or a worker still encoding, must emit no packets.
 fn expect_wait(
     window: &mut host::game::GameWindow<
@@ -239,13 +257,7 @@ fn expect_wait(
     >,
     host: &mut super::super::TestHost,
 ) {
-    assert!(
-        !window
-            .poll(host, window.next_due().unwrap(), |_| panic!(
-                "unexpected batch"
-            ))
-            .unwrap()
-    );
+    assert!(!poll_due(window, host, |_| panic!("unexpected batch")).unwrap());
 }
 
 #[test]
@@ -290,27 +302,55 @@ fn background_game_uses_only_the_approved_window_and_stops_on_withdrawal() {
     for number in 1..=2 {
         expect_wait(&mut window, &mut host);
         assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |packets| {
-                    assert_eq!(receive(&mut wire, packets, number, true)[512], 66);
-                    true
-                })
-                .unwrap()
+            poll_due(&mut window, &mut host, |packets| {
+                assert_eq!(receive(&mut wire, packets, number, true)[512], 66);
+                true
+            })
+            .unwrap()
         );
         stream.idr.store(true, SeqCst);
     }
     expect_wait(&mut window, &mut host);
     // Withdraw after submission but before receiving the encoded picture.
     active.store(false, SeqCst);
-    assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| panic!())
-            .is_err()
-    );
+    assert!(poll_due(&mut window, &mut host, |_| panic!()).is_err());
     active.store(true, SeqCst);
     assert!(window.next_due().is_err());
     assert_eq!(calls.media.starts.load(SeqCst), 1);
     assert!(!calls.signed_out.load(SeqCst));
+}
+
+/// Windows draws a little less often than the stream may send, so nearly every picture comes just
+/// after its turn. The loop has to hear of it: resting until the next look would leave a few a
+/// second. It asks for sound in between, whose answers cross the worker's word.
+#[test]
+fn a_game_drawn_a_little_slower_than_its_stream_loses_no_picture() {
+    let (calls, mut host, device, live) = connected();
+    *calls.media.game_marker.lock().unwrap() = Some(ANNOUNCES);
+    let owner = &live.attachment;
+    let game = Game::select(Mode::Workstation, &device.device, 45).unwrap();
+    game.launch(&mut host, owner, || true).unwrap();
+    let session = Session::new(launch(), audio::negotiated());
+    let mut window = game
+        .open(&mut host, owner, &session, 1392, || true)
+        .unwrap();
+    // As the host's loop: it sends sound, then a picture if one is due, or rests a moment.
+    let start = Instant::now();
+    let (mut pictures, mut sounds) = (0, 0);
+    while start.elapsed() < Duration::from_secs(1) {
+        let now = Instant::now();
+        if window.sound_due() <= now && window.poll_audio(&mut host, |_| true).unwrap() {
+            sounds += 1;
+        }
+        if window.next_due().unwrap() <= now {
+            pictures += u32::from(window.poll(&mut host, now, |_| true).unwrap());
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    // 58 were drawn. A busy test machine may miss some, but never most.
+    assert!(pictures > 40, "{pictures} pictures, {sounds} times sound");
+    assert!(sounds > 10, "{sounds} times sound, {pictures} pictures");
 }
 
 #[test]
@@ -403,10 +443,7 @@ fn background_game_disconnect_and_resume_preserve_only_the_running_game() {
         })
         .unwrap()
         .attachment;
-    assert!(
-        old.poll(&mut host, old.next_due().unwrap(), |_| panic!())
-            .is_err()
-    );
+    assert!(poll_due(&mut old, &mut host, |_| panic!()).is_err());
     assert!(old.next_due().is_err());
     assert!(game.open(&mut host, &next, &stream, 1392, || true).is_err());
     let mut request = launch();
@@ -421,21 +458,16 @@ fn background_game_disconnect_and_resume_preserve_only_the_running_game() {
     wire.receiver = video_receiver(resumed.launch.key);
     expect_wait(&mut fresh, &mut host);
     assert!(
-        fresh
-            .poll(&mut host, fresh.next_due().unwrap(), |packets| {
-                assert_eq!(receive(&mut wire, packets, 1, true)[512], 66);
-                true
-            })
-            .unwrap()
+        poll_due(&mut fresh, &mut host, |packets| {
+            assert_eq!(receive(&mut wire, packets, 1, true)[512], 66);
+            true
+        })
+        .unwrap()
     );
     resumed.idr.store(true, SeqCst);
     expect_wait(&mut fresh, &mut host);
     resumed.stop();
-    assert!(
-        fresh
-            .poll(&mut host, fresh.next_due().unwrap(), |_| panic!())
-            .is_err()
-    );
+    assert!(poll_due(&mut fresh, &mut host, |_| panic!()).is_err());
     assert_eq!(calls.media.starts.load(SeqCst), 1);
     assert!(!calls.signed_out.load(SeqCst));
 }
@@ -468,34 +500,31 @@ fn background_game_lost_batch_requests_idr_and_interrupted_delivery_stays_closed
         expect_wait(&mut window, &mut host);
         let mut lost = false;
         assert!(
-            !window
-                .poll(&mut host, window.next_due().unwrap(), |packets| {
-                    assert!(!packets.is_empty());
-                    lost = true;
-                    false
-                })
-                .unwrap()
+            !poll_due(&mut window, &mut host, |packets| {
+                assert!(!packets.is_empty());
+                lost = true;
+                false
+            })
+            .unwrap()
         );
         assert!(lost && !stream.idr.load(SeqCst));
         // No IDR request from the client. A dropped batch alone triggers one.
         expect_wait(&mut window, &mut host);
         let mut wire = Loopback::new();
         assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |packets| {
-                    assert_eq!(receive(&mut wire, packets, 2, true)[512], 66);
-                    true
-                })
-                .unwrap()
+            poll_due(&mut window, &mut host, |packets| {
+                assert_eq!(receive(&mut wire, packets, 2, true)[512], 66);
+                true
+            })
+            .unwrap()
         );
         stream.idr.store(true, SeqCst);
         expect_wait(&mut window, &mut host);
         assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |_| panic!(
-                    "sent to a retired session"
-                ))
-                .is_err()
+            poll_due(&mut window, &mut host, |_| panic!(
+                "sent to a retired session"
+            ))
+            .is_err()
         );
         assert_eq!(calls.media.pictures.load(SeqCst), 9);
         assert_eq!(stream.roams(), u32::from(roam));
@@ -521,13 +550,12 @@ fn software_decoded_pixels_background_game_reaches_the_normal_game_receiver() {
     let mut data = vec![];
     for frame in 1..=2 {
         assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |packets| {
-                    data.extend(receive(&mut wire, packets, frame, frame == 1));
-                    video::check_pixels(&data, frame, [255, 0, 0]);
-                    true
-                })
-                .unwrap()
+            poll_due(&mut window, &mut host, |packets| {
+                data.extend(receive(&mut wire, packets, frame, frame == 1));
+                video::check_pixels(&data, frame, [255, 0, 0]);
+                true
+            })
+            .unwrap()
         );
     }
 }

@@ -66,11 +66,7 @@ fn background_game_pictures_go_on_whatever_happens_to_the_sound() {
         assert!(start.elapsed() < Duration::from_secs(20), "heard {heard}");
         session.idr.store(true, SeqCst);
         expect_wait(&mut window, &mut host);
-        assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |_| true)
-                .unwrap()
-        );
+        assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
         if window.poll_audio(&mut host, |_| true).unwrap() {
             heard += 1;
         } else {
@@ -96,11 +92,7 @@ fn a_worker_that_answers_slowly_still_brings_the_sound() {
         .unwrap();
     expect_wait(&mut window, &mut host);
     expect_wait(&mut window, &mut host);
-    assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| true)
-            .unwrap()
-    );
+    assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
     let (mut answers, mut packets) = (0, 0);
     for _ in 0..30 {
         let sent = window.poll_audio(&mut host, |batch| {
@@ -112,7 +104,7 @@ fn a_worker_that_answers_slowly_still_brings_the_sound() {
     assert!(answers >= 20 && packets >= 40, "{answers} {packets}");
 }
 
-fn negotiated() -> Negotiated {
+pub(super) fn negotiated() -> Negotiated {
     Negotiated {
         encryption: 6,
         audio_aead: true,
@@ -163,11 +155,7 @@ fn round_trip(ms: u8, drop_pair: bool) {
     );
     expect_wait(&mut window, &mut host);
     expect_wait(&mut window, &mut host);
-    assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| true)
-            .unwrap()
-    );
+    assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
     let wire = Loopback::new();
     let mut receiver = AudioReceiver::new(AudioConfig {
         packet_duration_ms: ms.into(),
@@ -252,11 +240,7 @@ fn late_background_game_audio_is_left_out_and_ends_nothing() {
         .unwrap();
     expect_wait(&mut window, &mut host);
     expect_wait(&mut window, &mut host);
-    assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| true)
-            .unwrap()
-    );
+    assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
     assert_eq!(window.late_sound(), None);
     for late in ["the answer", "the sound itself"] {
         assert!(
@@ -277,9 +261,7 @@ fn late_background_game_audio_is_left_out_and_ends_nothing() {
     session.idr.store(true, SeqCst);
     expect_wait(&mut window, &mut host);
     assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| true)
-            .unwrap(),
+        poll_due(&mut window, &mut host, |_| true).unwrap(),
         "the picture goes on"
     );
     assert!(!session.stopping());
@@ -299,11 +281,7 @@ fn sound_the_capture_dropped_is_reported_with_the_next_packet() {
         .unwrap();
     expect_wait(&mut window, &mut host);
     expect_wait(&mut window, &mut host);
-    assert!(
-        window
-            .poll(&mut host, window.next_due().unwrap(), |_| true)
-            .unwrap()
-    );
+    assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
     sound(&mut window, &mut host, |_| true).unwrap();
     assert!(window.late_sound().unwrap() >= Duration::from_millis(80));
 }
@@ -322,11 +300,7 @@ fn background_game_device_loss_before_delivery_stops_audio_and_video() {
             .unwrap();
         expect_wait(&mut window, &mut host);
         expect_wait(&mut window, &mut host);
-        assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |_| true)
-                .unwrap()
-        );
+        assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
         assert_eq!(calls.media.reaped.load(SeqCst), 0);
 
         if marker != LOSS_DURING_VIDEO {
@@ -335,13 +309,7 @@ fn background_game_device_loss_before_delivery_stops_audio_and_video() {
             sound(&mut window, &mut host, |_| true).unwrap();
             session.idr.store(true, SeqCst);
             expect_wait(&mut window, &mut host);
-            assert!(
-                window
-                    .poll(&mut host, window.next_due().unwrap(), |_| panic!(
-                        "late picture"
-                    ))
-                    .is_err()
-            );
+            assert!(poll_due(&mut window, &mut host, |_| panic!("late picture")).is_err());
         }
 
         assert!(session.stopping());
@@ -397,11 +365,7 @@ fn background_game_audio_has_no_plaintext_mixed_or_replacement_route() {
             .unwrap();
         expect_wait(&mut window, &mut host);
         expect_wait(&mut window, &mut host);
-        assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |_| true)
-                .unwrap()
-        );
+        assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
         assert!(
             window
                 .poll_audio(&mut host, |_| panic!("wrong route"))
@@ -441,11 +405,7 @@ fn background_game_audio_stops_on_loss_during_capture_or_delivery() {
             .unwrap();
         expect_wait(&mut window, &mut host);
         expect_wait(&mut window, &mut host);
-        assert!(
-            window
-                .poll(&mut host, window.next_due().unwrap(), |_| true)
-                .unwrap()
-        );
+        assert!(poll_due(&mut window, &mut host, |_| true).unwrap());
         sound(&mut window, &mut host, |_| true).unwrap();
         // Three video fragments and one per Opus packet, however many came late.
         calls.media.pictures.store(4, SeqCst);

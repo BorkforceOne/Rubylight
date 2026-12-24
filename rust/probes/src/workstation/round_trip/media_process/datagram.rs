@@ -40,6 +40,11 @@ pub(super) fn inherit() -> Option<(Socket, Vec<u8>)> {
 }
 
 impl Socket {
+    /// For a worker that has something to say between two requests.
+    pub(super) fn look_every(&mut self, wait: Duration) {
+        self.0.set_read_timeout(Some(wait)).unwrap();
+    }
+
     pub(super) fn close(&self) {
         let _ = self.0.send(&[]);
     }

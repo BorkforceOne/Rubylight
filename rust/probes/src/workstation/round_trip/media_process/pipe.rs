@@ -6,7 +6,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::windows::io::AsHandle,
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
     thread,
 };
 
@@ -64,6 +64,7 @@ pub(super) struct Socket {
     rx: Receiver<Vec<u8>>,
     tx: SyncSender<Vec<u8>>,
     worker: bool,
+    wait: Duration,
 }
 
 impl Socket {
@@ -95,7 +96,18 @@ impl Socket {
                 }
             }
         });
-        Self { rx, tx, worker }
+        Self {
+            rx,
+            tx,
+            worker,
+            // Match the inherited Linux test socket's bounded idle wait.
+            wait: Duration::from_secs(4),
+        }
+    }
+
+    /// For a worker that has something to say between two requests.
+    pub(super) fn look_every(&mut self, wait: Duration) {
+        self.wait = wait;
     }
 
     pub(super) fn close(&self) {
@@ -118,12 +130,11 @@ impl Port for Socket {
 
     fn try_receive(&mut self) -> Result<Option<Vec<u8>>, ProviderError> {
         if self.worker {
-            // Match the inherited Linux test socket's bounded idle wait.
-            return self
-                .rx
-                .recv_timeout(Duration::from_secs(4))
-                .map(Some)
-                .map_err(|_| ProviderError::Unavailable);
+            return match self.rx.recv_timeout(self.wait) {
+                Ok(message) => Ok(Some(message)),
+                Err(RecvTimeoutError::Timeout) => Ok(None),
+                Err(RecvTimeoutError::Disconnected) => Err(ProviderError::Unavailable),
+            };
         }
         match self.rx.try_recv() {
             Ok(message) => Ok(Some(message)),

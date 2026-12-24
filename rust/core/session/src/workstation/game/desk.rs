@@ -77,7 +77,8 @@ pub trait Stand: 'static {
 /// One stream's encrypted packets, each checked by the worker again. An
 /// error ends the stream; the state machine finds out why.
 pub trait Reel {
-    fn due(&self) -> Option<Instant>;
+    /// To be asked before every rest, as a new picture makes it sooner.
+    fn due(&mut self) -> Option<Instant>;
     fn picture(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal>;
     fn sound(&mut self, out: &mut Vec<Vec<u8>>) -> Result<(), Refusal>;
 }
@@ -562,7 +563,7 @@ struct Film<S: Stand, W: WindowSource, P, A> {
 }
 
 impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, P, A> {
-    fn due(&self) -> Option<Instant> {
+    fn due(&mut self) -> Option<Instant> {
         self.window.next_due().ok()
     }
 
