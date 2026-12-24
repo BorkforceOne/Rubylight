@@ -188,9 +188,11 @@ impl SessionThread<'_> {
         }
         // Where this thread is, should it stop making progress.
         let ended = Arc::downgrade(s);
+        let shown = Arc::new(ShownDisplay::default());
+        let hung = shown.clone();
         let probe = crate::stall_watch::GpuProbe::new(&h.cards, &s.launch.id, move || {
             if let Some(s) = ended.upgrade() {
-                end_on_hung_card(&s);
+                end_on_hung_card(&s, &hung);
             }
         });
         let progress = crate::stall_watch::register("session", &s.launch.id, Some(probe));
@@ -199,6 +201,7 @@ impl SessionThread<'_> {
         // Since when encoding has failed without a frame getting through.
         let mut recovery = EncoderRecovery {
             progress: Some(progress.clone()),
+            shown,
             queries: trace_send.then(Vec::new),
             ..Default::default()
         };
@@ -584,6 +587,7 @@ impl SessionThread<'_> {
                 );
                 continue;
             };
+            recovery.shown.follow(raw_image.copied_from);
             if raw_image.desktop_updated {
                 progress.picture(raw_image.captured);
             }

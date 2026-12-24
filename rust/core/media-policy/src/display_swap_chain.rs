@@ -357,7 +357,8 @@ pub struct Ledger {
 
 #[derive(Debug, Default)]
 struct Record {
-    /// The display as it was created last; an event about an earlier one says nothing about it.
+    /// The display as it was created last, 0 once it is removed; an event about an earlier one says
+    /// nothing about it.
     registration: u64,
     d3d12: bool,
     /// Since when the driver copies it at [`CopyPriority::Highest`].
@@ -390,13 +391,27 @@ impl Ledger {
     pub fn lowered(&self) -> Option<Lowered> {
         self.lowered
     }
-    /// A stream's encoder returned no pictures any more, or its card answers nothing. A display
-    /// that is copied first keeps that until it is created again.
-    pub fn encoder_stopped(&mut self, now: Instant) {
+    /// The encoder of a stream that shows the display created as `registration` stopped for good, or
+    /// its card answers nothing. A display that is copied first keeps that until it is created again.
+    pub fn encoder_stopped(&mut self, registration: u64, now: Instant) {
         let soon = |since| now.saturating_duration_since(since) < SOON;
-        if self.displays.values().any(|it| it.raised.is_some_and(soon)) {
+        let mut shown = self
+            .displays
+            .values()
+            .filter(|it| it.registration == registration);
+        if shown.any(|it| it.raised.is_some_and(soon)) {
             self.lowered.get_or_insert(Lowered::EncoderStopped);
         }
+    }
+    /// The display created as `registration` is gone. Only what went wrong with it stays known, for
+    /// the next one with its id.
+    pub fn removed(&mut self, registration: u64) {
+        self.displays.retain(|_, it| {
+            if it.registration == registration {
+                (it.registration, it.d3d12, it.raised) = (0, false, None);
+            }
+            it.registration != 0 || it.trouble.is_some() || it.lost.is_some()
+        });
     }
     /// Whether the display created as `registration` is on the copy queue.
     pub fn on_copy_queue(&self, registration: u64) -> bool {

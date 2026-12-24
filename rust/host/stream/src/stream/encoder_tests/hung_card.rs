@@ -22,9 +22,10 @@ impl Hang {
     fn new(hangs: impl IntoIterator<Item = Range<u64>>, reset: Option<u64>) -> Result<Self> {
         let mut stream = Stream::new()?;
         let session = Arc::downgrade(&stream.session);
+        let hung = stream.recovery.shown.clone();
         let rig = Rig::new(hangs, reset, move || {
             if let Some(session) = session.upgrade() {
-                end_on_hung_card(&session);
+                end_on_hung_card(&session, &hung);
             }
         });
         stream.recovery.progress = Some(stall_watch::register(

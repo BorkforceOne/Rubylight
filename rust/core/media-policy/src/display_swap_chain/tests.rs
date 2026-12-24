@@ -562,7 +562,7 @@ fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
     };
     ledger.created(2, 21, &next, now);
     ledger.report(21, Event::DeviceLost, now);
-    ledger.encoder_stopped(now);
+    ledger.encoder_stopped(21, now);
     assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
 
     // On the copy queue the first reset lowers the priority, the second leaves the queue.
@@ -576,12 +576,56 @@ fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
 }
 
 #[test]
+fn an_encoder_counts_only_against_the_display_it_shows_while_that_exists() {
+    let now = Instant::now();
+    let mut ledger = Ledger::new();
+    ledger.created(1, 10, &raised(false), now);
+    ledger.created(2, 20, &on(false), now);
+    // Another display at normal priority, a display that is gone, and none of ours.
+    for other in [20, 9, 0] {
+        ledger.encoder_stopped(other, now);
+    }
+    ledger.removed(10);
+    ledger.encoder_stopped(10, now);
+    ledger.encoder_stopped(0, now);
+    ledger.report(10, Event::DeviceLost, now);
+    assert_eq!(ledger.lowered(), None);
+    // Created again under its id: the removal of the earlier one, which can come later, is not its.
+    ledger.created(1, 11, &raised(false), now);
+    ledger.removed(10);
+    ledger.encoder_stopped(11, now);
+    assert_eq!(ledger.lowered(), Some(Lowered::EncoderStopped));
+}
+
+#[test]
+fn a_removed_display_is_forgotten_but_not_what_went_wrong_with_it() {
+    let start = Instant::now();
+    let mut ledger = Ledger::new();
+    ledger.created(1, 10, &on(true), start);
+    ledger.created(2, 20, &on(true), start);
+    ledger.created(3, 30, &on(true), start);
+    ledger.failed(1, Trouble::NoPicture);
+    ledger.report(20, Event::DeviceLost, start);
+    for registration in [10, 20, 30] {
+        ledger.removed(registration);
+        assert!(!ledger.on_copy_queue(registration));
+    }
+    assert_eq!(ledger.displays.keys().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(ledger.trouble(1), Some(Trouble::NoPicture));
+    assert_eq!(ledger.leaves(1), None, "nothing is left to create again");
+    // The second reset counts together with the one before the removal.
+    ledger.created(2, 21, &on(true), start);
+    ledger.report(21, Event::DeviceLost, start + Duration::from_secs(60));
+    assert_eq!(ledger.trouble(2), Some(Trouble::DeviceLost));
+}
+
+#[test]
 fn an_encoder_that_stops_soon_after_the_raise_ends_it() {
     let start = Instant::now();
     let stops = |decision: &Decision, after| {
         let mut ledger = Ledger::new();
         ledger.created(1, 10, decision, start);
-        ledger.encoder_stopped(start + after);
+        ledger.encoder_stopped(10, start + after);
         ledger.lowered()
     };
     let stopped = Some(Lowered::EncoderStopped);

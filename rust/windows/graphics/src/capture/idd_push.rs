@@ -485,6 +485,7 @@ impl Session {
             let mut image = lend_fenced_slot(&self.gpu, slot, index, lent, ready);
             image.detected = detected;
             image.drawn = drawn;
+            image.copied_from = Some(self.monitor.registration);
             return Ok(Some((self.finish(&meta, taken), image)));
         }
         let copied = fences
@@ -507,6 +508,7 @@ impl Session {
         };
         image.detected = detected;
         image.drawn = drawn;
+        image.copied_from = Some(self.monitor.registration);
         Ok(Some((self.finish(&meta, taken), image)))
     }
 }
@@ -552,6 +554,7 @@ fn in_place_cached(
         ready: Some(ready),
         lease: Some(Arc::new(lease)),
         drawn: None,
+        copied_from: None,
         focus: None,
         origin: 0,
         desktop_updated: true,

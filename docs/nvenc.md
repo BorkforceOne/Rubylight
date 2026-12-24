@@ -144,12 +144,12 @@ Realtime was granted to this host without administrator rights, so Windows does 
 
 On a virtual display Rubylight's driver copies each picture Windows has composed into a texture for the host. From 8.1.3 it does that at the highest GPU priority on NVIDIA too, as on AMD: GPU thread priority 7 and the realtime priority of the swap chain with D3D11, a global realtime queue with a fallback to high with the D3D12 copy queue. Intel and other makes stay at normal priority. On Windows 11 24H2 or later, Automatic takes them over the copy queue on every NVIDIA card ([D3D12 copy queue for virtual displays](configuration.md#graphics-card-and-capture-method)). **High GPU priority for capture** (`capture_gpu_priority`) turns it off from the next time the display is created.
 
-- **Why it was off.** 7.7.1 to 8.1.2 left NVIDIA out because of two reports. #249 turned out to be Memory Integrity inside a virtual machine. #263 ended with the fix for repeated changes of the display layout, which the reporter confirmed on 7.8.8.
+- **Why it was off.** 7.7.1 to 8.1.2 left NVIDIA out because of two reports. #249 turned out to be Memory Integrity inside a virtual machine. #263 ended with the fix for repeated changes of the display layout, which the reporter confirmed on 7.8.8. That version copied at normal priority on NVIDIA, so the report does not clear GPU thread priority 7 with D3D11: when an NVIDIA card is reset, look here first and compare with **High GPU priority for capture** off.
 - **What it can cost.** A game that fills the card can lose some frames, as with the realtime class of the host above. How many is not measured.
 - **After a reset.** If the card is reset or lost while it is on, the driver copies at normal priority from then on, the next virtual display is created like that, and the stream card says so. Both last until the driver's process and Rubylight are started again.
-- **After an encoder that stops.** The same follows when the encoder returns no more pictures, or the whole card answers nothing, within ten minutes of the display's creation. A display that is in use keeps its priority until it is created again.
+- **After an encoder that stops.** The same follows when the encoder of a stream that shows the display stops twice without a picture in between, or the whole card answers nothing, within ten minutes of the display's creation. One stop alone doesn't count: a game that fills the card causes it too. A display that is in use keeps its priority until it is created again.
 - **In the log.** `realtime GPU priority -> 0x0 (vendor=0x10de, GPU thread Some(7), …)` is what Windows granted with D3D11, any other number after the arrow is a refusal. `copy queue: global realtime priority` or `… refused …; high priority instead` is the same for the copy queue.
-- An older driver does not know the request and keeps copying at normal priority, and so does this driver for an older host.
+- An older driver does not know the request, and one with `RLVD_NO_RT_GPU` set does not offer it. Both copy at normal priority, and so does this driver for an older host.
 
 ## Reports from other cards
 

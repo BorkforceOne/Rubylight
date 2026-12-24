@@ -2,9 +2,11 @@
 //! encoder recovery and the inline video send.
 mod run;
 mod setup;
+mod shown_display;
 mod teardown;
 use super::*;
 use butterpollo_session::session::EncoderFailure;
+pub(super) use shown_display::ShownDisplay;
 
 /// How soon the stream looks again when another thread held the running app.
 const QUIT_SCAN_RETRY: Duration = Duration::from_millis(50);
@@ -158,11 +160,11 @@ pub(super) const CARD_HUNG_END: &str = "The PC's graphics driver stopped respond
 /// Ends a stream whose graphics card has answered nothing for too long, from the stall watch's
 /// thread: the stream's own may be kept in the driver. The control stream tells the device at
 /// once, whatever the teardown still waits for.
-pub(super) fn end_on_hung_card(s: &Session) {
+pub(super) fn end_on_hung_card(s: &Session, shown: &ShownDisplay) {
     if s.stopping() {
         return;
     }
-    crate::win_bridge::report_encoder_stopped();
+    shown.encoder_stopped();
     s.launch
         .warnings
         .set("stream_failure", format!("Stream ended: {CARD_HUNG_END}"));
@@ -392,6 +394,8 @@ pub(super) struct EncoderRecovery {
     /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
     pub(super) compute_fell_back: bool,
     pub(super) progress: Option<Arc<crate::stall_watch::Progress>>,
+    /// The virtual display that an encoder which stopped is reported for.
+    pub(super) shown: Arc<ShownDisplay>,
     /// Since when the encoder is left alone: it stopped or has to be replaced, and the graphics
     /// card answers nothing. Closing it now would keep this thread in the driver, 50 s on an
     /// RX 7900 XT, where the card may answer again after 10.
@@ -491,7 +495,7 @@ impl EncoderRecovery {
     fn hold(&mut self, now: Instant) {
         if self.held.is_none() {
             self.held = Some(now);
-            crate::win_bridge::report_encoder_stopped();
+            self.shown.encoder_stopped();
             tracing::warn!(
                 "the graphics card answers nothing; the stream's encoder is left alone until it does"
             );
@@ -663,7 +667,11 @@ impl EncoderRecovery {
                 recovery_ms = now().duration_since(since).as_millis(),
                 "encoder stall recovery"
             );
-            crate::win_bridge::report_encoder_stopped();
+            // A game that fills the card alone makes an encoder miss the first limit. A new one that
+            // returns nothing either says more.
+            if self.recreations > 0 {
+                self.shown.encoder_stopped();
+            }
             active.log_stall();
             self.recreations += 1;
             *encoder = None;

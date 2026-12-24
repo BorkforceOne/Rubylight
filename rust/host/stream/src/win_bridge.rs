@@ -242,11 +242,14 @@ pub(crate) fn hardware_stopped() -> bool {
     false
 }
 
-/// A stream's encoder returned no pictures any more, or its graphics card answers nothing. The
-/// next virtual display is then copied at normal priority, if it was at the highest on NVIDIA.
-pub(crate) fn report_encoder_stopped() {
+/// The encoder of a stream that shows the virtual display `registration` stopped for good, or its
+/// graphics card answers nothing. The next virtual display is then copied at normal priority, if
+/// this one was at the highest on NVIDIA.
+pub(crate) fn report_encoder_stopped(registration: u64) {
     #[cfg(windows)]
-    display::report_encoder_stopped();
+    display::report_encoder_stopped(registration);
+    #[cfg(not(windows))]
+    let _ = registration;
 }
 
 pub(crate) fn encoder_stopped(config: &Config) -> bool {

@@ -277,6 +277,8 @@ pub struct GpuImage {
     pub acquired: Instant,
     /// Only needed when drawing completes asynchronously after publication.
     pub drawn: Option<butterpollo_media_policy::drawing_wait::Drawn>,
+    /// Always `None`: only Windows has a display driver that copies the pictures.
+    pub copied_from: Option<u64>,
     /// When the capture gave it to the stream.
     pub published: Instant,
     pub gpu: Device,
@@ -301,6 +303,7 @@ impl GpuImage {
             wgc_stamp: None,
             acquired: now,
             drawn: None,
+            copied_from: None,
             published: now,
             gpu,
             texture: Arc::new(picture),

@@ -87,6 +87,9 @@ pub struct GpuImage {
     /// When the card had drawn this picture, for the few that are timed
     /// (`butterpollo_media_policy::drawing_wait`).
     pub drawn: Option<butterpollo_media_policy::drawing_wait::Drawn>,
+    /// The registration of the virtual display whose driver copied this picture for the host; `None`
+    /// for every other capture.
+    pub copied_from: Option<u64>,
     /// Whether the picture has a new frame of the foreground window, from the
     /// rectangles WGC or Desktop Duplication reports (`FocusFrames`): `None` when
     /// the capture cannot tell (`Freshness::observe_focus`).
@@ -147,6 +150,7 @@ impl GpuImage {
             ready,
             lease: None,
             drawn: None,
+            copied_from: None,
             focus: None,
             origin: 0,
             desktop_updated: true,
@@ -163,6 +167,7 @@ impl GpuImage {
         self.cursor = source.cursor.clone();
         self.separated_cursor = source.separated_cursor;
         self.drawn = source.drawn.clone();
+        self.copied_from = source.copied_from;
         self.focus = source.focus;
         self.origin = source.origin;
         self.desktop_updated = source.desktop_updated;
@@ -222,6 +227,7 @@ impl GpuImage {
             ready: self.ready.clone(),
             lease: self.lease.clone(),
             drawn: self.drawn.clone(),
+            copied_from: self.copied_from,
             focus: self.focus,
             origin: self.origin,
             desktop_updated: self.desktop_updated,

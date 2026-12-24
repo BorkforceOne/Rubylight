@@ -18,9 +18,14 @@ static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 pub fn report_swap_chain(registration: u64, event: Event) {
     crate::lock_unpoisoned(&LEDGER).report(registration, event, Instant::now());
 }
-/// A stream's encoder, or its whole graphics card, stopped answering.
-pub fn report_encoder_stopped() {
-    crate::lock_unpoisoned(&LEDGER).encoder_stopped(Instant::now());
+/// The encoder of a stream that shows the display created as `registration`, or its whole graphics
+/// card, stopped answering.
+pub fn report_encoder_stopped(registration: u64) {
+    crate::lock_unpoisoned(&LEDGER).encoder_stopped(registration, Instant::now());
+}
+/// The display created as `registration` is gone.
+pub(super) fn removed(registration: u64) {
+    crate::lock_unpoisoned(&LEDGER).removed(registration);
 }
 /// Whether the display created as `registration` is on the D3D12 copy queue.
 pub fn on_copy_queue(registration: u64) -> bool {
