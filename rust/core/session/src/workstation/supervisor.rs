@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 
+pub mod beside;
 pub mod confirmation;
 mod endpoint;
 pub mod handshake;

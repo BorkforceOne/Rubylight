@@ -1,6 +1,7 @@
 //! Limited helper entry points. Both stay inert until the private SYSTEM
 //! pipe and the first role-specific request have been authenticated.
 
+mod beside;
 mod playback;
 mod services;
 use super::service::{self, Answer, HelperStep, LastWords, Operation, Process, Setup};
@@ -29,14 +30,15 @@ use butterpollo_session::workstation::{
     supervisor::{
         Application, Command, Endpoint, HelperArgs, HelperPlatform, LaunchBackend, LaunchQueue,
         LaunchReply, LaunchRequest, Provision, Refusal, RefusalReason, RefusalStep, Request,
-        WorkerHandler,
+        WorkerHandler, beside::Beside,
     },
 };
 pub use playback::PlaybackSource;
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::VecDeque,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -118,6 +120,26 @@ pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
     }
 }
 
+/// Which sound the session of a worker may have.
+#[derive(Clone)]
+struct Sound {
+    playback: bool,
+    microphone: bool,
+    invalidate: PlaybackInvalidator,
+}
+
+impl Sound {
+    /// Everything as agreed right now, for the thread that asks.
+    fn pin(&self, identity: &WorkerIdentity) -> Result<ChildPlaybackPin> {
+        let invalidate = self.invalidate.clone();
+        match (self.playback, self.microphone) {
+            (true, mic) => ChildPlaybackPin::acquire_watched(identity, mic, invalidate),
+            (false, true) => ChildPlaybackPin::acquire_capture_watched(identity, invalidate),
+            (false, false) => ChildPlaybackPin::require_audio_off_watched(identity, invalidate),
+        }
+    }
+}
+
 /// Only an independently verified playback route or an audio-off worker is
 /// admitted. Clipboard redirection remains disabled in either case.
 struct PrivateWorker {
@@ -125,11 +147,13 @@ struct PrivateWorker {
     clipboard: ClipboardPrivacyWatch,
     audio: ChildPlaybackPin,
     first_sound: Option<Opening>,
-    playback: bool,
+    sound: Sound,
     readback: Readback,
     audio_checked: Cell<Option<Instant>>,
     /// When the last [`Self::check_live`] that found everything in place began.
     live: Cell<Option<Instant>>,
+    /// A background game's worker has a second thread for the slow questions.
+    beside: OnceCell<Arc<Beside>>,
 }
 
 impl PrivateWorker {
@@ -178,8 +202,22 @@ impl PrivateWorker {
     /// Also asked around every picture and sound packet of a background game. They are the
     /// speakers this worker watches anyway, and a full look takes most of a picture's time.
     fn check_speakers(&self) -> Result<()> {
+        if self.asked_beside(self.readback.last())? {
+            return self.check_unchanged();
+        }
         self.readback
             .check(|| self.check_unchanged(), || self.read_speakers())
+    }
+
+    /// Whether the second thread has just asked what this one would ask now. `own` is when this
+    /// one last did.
+    fn asked_beside(&self, own: Option<Instant>) -> Result<bool> {
+        let Some(beside) = self.beside.get() else {
+            return Ok(false);
+        };
+        beside
+            .stands(own, Instant::now())
+            .map_err(|_| anyhow::anyhow!("worker route changed"))
     }
 
     /// Bounded-period playback verification. Runs on the helper control
@@ -241,7 +279,7 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
         private(worker.recheck())?;
         if let Some((game, entered)) = &mut self.game {
             // One game, once. Its sound needs the isolated output.
-            if *entered || id != u64::from(*game) || !worker.playback {
+            if *entered || id != u64::from(*game) || !worker.sound.playback {
                 return Err(ProviderError::Unavailable);
             }
             *entered = true;
@@ -600,23 +638,20 @@ impl HelperPlatform for Windows {
                     }
                     .into_error()
                 })?;
-        let audio = match (self.playback, self.microphone) {
-            (true, mic) => {
-                ChildPlaybackPin::acquire_watched(&identity, mic, self.playback_invalidator.clone())
-            }
-            (false, true) => ChildPlaybackPin::acquire_capture_watched(
-                &identity,
-                self.playback_invalidator.clone(),
-            ),
-            (false, false) => ChildPlaybackPin::require_audio_off_watched(
-                &identity,
-                self.playback_invalidator.clone(),
-            ),
-        }
-        .map_err(|error| match error.downcast_ref::<PinRefusal>() {
-            Some(PinRefusal::CaptureCandidate) => RefusalReason::ChildMicrophone.into_error(),
-            _ => RefusalReason::ChildAudio.into_error(),
-        })?;
+        let sound = Sound {
+            playback: self.playback,
+            microphone: self.microphone,
+            invalidate: self.playback_invalidator.clone(),
+        };
+        let audio =
+            sound
+                .pin(&identity)
+                .map_err(|error| match error.downcast_ref::<PinRefusal>() {
+                    Some(PinRefusal::CaptureCandidate) => {
+                        RefusalReason::ChildMicrophone.into_error()
+                    }
+                    _ => RefusalReason::ChildAudio.into_error(),
+                })?;
         // As early as the speakers are sure: it is of no use once a program plays something.
         let first_sound = self.playback.then(Opening::begin);
         let worker = Rc::new(PrivateWorker {
@@ -624,10 +659,11 @@ impl HelperPlatform for Windows {
             clipboard,
             audio,
             first_sound,
-            playback: self.playback,
+            sound,
             readback: Readback::default(),
             audio_checked: Cell::new(None),
             live: Cell::new(None),
+            beside: OnceCell::new(),
         });
         worker
             .recheck()

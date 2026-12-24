@@ -178,6 +178,11 @@ impl Routes {
     }
 
     fn watch(&mut self, w: &PrivateWorker) -> Result<()> {
+        if w.asked_beside(self.device_readback)? {
+            self.clipboard.revision()?;
+            ensure!(self.devices.unchanged());
+            return Ok(());
+        }
         if readback_due(self.device_readback, Instant::now()) {
             self.read_devices()?;
         }
@@ -244,7 +249,7 @@ impl PlaybackService {
             return Ok(());
         }
         self.start(generation)?;
-        if !worker.playback || !routes_ready {
+        if !worker.sound.playback || !routes_ready {
             self.gate.invalidate();
             return Ok(());
         }
@@ -456,6 +461,9 @@ impl Server {
             ensure!(matches!(request.body, Operation::Observe));
             let devices = video.devices()?;
             self.routes = Some(Routes::acquire(worker, &mut video.factory, devices)?);
+            if self.game {
+                beside::start(worker)?;
+            }
         }
         let observing = matches!(request.body, Operation::Observe);
         let game = self.game;
