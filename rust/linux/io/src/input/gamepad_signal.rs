@@ -7,7 +7,7 @@ use std::{
 };
 
 pub(super) type WaitSource = libc::pollfd;
-pub(super) struct Signal(OwnedFd);
+pub struct Signal(OwnedFd);
 
 impl Signal {
     pub(super) fn new() -> io::Result<Self> {

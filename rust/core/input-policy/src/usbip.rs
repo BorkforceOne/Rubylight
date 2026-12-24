@@ -7,6 +7,7 @@
 //! big-endian `OP_REQ_IMPORT` to attach, then 48-byte `CMD_SUBMIT` and
 //! `CMD_UNLINK` headers, answered by `RET_SUBMIT` and `RET_UNLINK`.
 
+pub mod attached;
 mod server;
 
 #[cfg(test)]

@@ -69,7 +69,7 @@ fn the_input_of_a_dualsense_over_usbip_never_asks_again() {
         "it could not be attached"
     );
     assert_eq!(asked(), 1);
-    let pad = dualsense_pad::DualSensePad::unlinked(Slot::reserve().unwrap());
+    let pad = UsbDualSense::unlinked(Slot::reserve().unwrap());
     pads.dualsenses.insert(0, pad);
     pads.apply(&state(0, 1)).unwrap();
     assert!(pads.active.is_empty());
@@ -160,7 +160,7 @@ fn a_keyboard_stays_while_another_controller_stays_plugged_in() {
     assert!(!ended());
     drop(other);
     // This device's own DualSense over USB/IP.
-    let pad = dualsense_pad::DualSensePad::unlinked(Slot::reserve().unwrap());
+    let pad = UsbDualSense::unlinked(Slot::reserve().unwrap());
     pads.dualsenses.insert(1, pad);
     look(&mut pads);
     assert!(!ended());

@@ -14,6 +14,15 @@ mod sign_in;
 #[cfg_attr(target_os = "linux", path = "tests/steam_profiles.rs")]
 mod steam_profiles;
 
+#[test]
+fn two_clients_controller_zero_pads_have_distinct_usb_serials() {
+    use attached::Slot as _;
+    let (a, b) = (Slot::reserve().unwrap(), Slot::reserve().unwrap());
+    assert_ne!(a.serial(), b.serial());
+    assert_eq!(a.serial(), format!("BUTTERPOLLO{}", a.id()));
+    assert!(a.serial().len() <= 16); // Switch 2 flash limit.
+}
+
 fn touch(id: u8, touchpad: u8, event: u8, pointer: u32) -> Event {
     Event::ControllerTouch {
         id,
@@ -144,7 +153,7 @@ fn refused_error() -> anyhow::Error {
 /// the gamepad thread to close; the pad is not created again in place.
 #[test]
 fn a_refused_handle_marks_the_pads_lost_without_creating_the_pad_again() {
-    use super::super::gamepad_thread::Pads;
+    use butterpollo_session::gamepad_thread::Pads;
     let mut pads = scripted_pads();
     pads.active.insert(0, 2);
     pads.profiles.insert(0, 4);
@@ -814,7 +823,7 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
     assert!(pads.active.contains_key(&0));
 
     let slot = Slot::reserve().unwrap();
-    let deck = steam_deck_pad::DeckPad::stub(slot);
+    let deck = UsbDeck::stub(slot);
     pads.attaching.insert((attach::AttachKind::Deck, 0), 1);
     pads.attaches
         .lock()
@@ -868,10 +877,10 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
         sticks: [1, 2, 3, 4],
     };
     pads.states.insert(0, (held.clone(), Default::default()));
-    let unlinked = || steam_deck_pad::DeckPad::unlinked(Slot::reserve().unwrap());
+    let unlinked = || UsbDeck::unlinked(Slot::reserve().unwrap());
     pads.decks.insert(0, unlinked());
     pads.decks
-        .insert(1, steam_deck_pad::DeckPad::stub(Slot::reserve().unwrap()));
+        .insert(1, UsbDeck::stub(Slot::reserve().unwrap()));
 
     let start = Instant::now();
     let check = |n: u32| start + attach::USB_CHECK * n;
@@ -908,7 +917,7 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
         assert!(!pads.decks.contains_key(&0) && pads.active.contains_key(&0));
     };
     // Attached again, and lost again much later: that is no reason to give it up.
-    let span = super::super::gamepad_thread::LOST_SPAN.as_secs() as u32;
+    let span = butterpollo_session::gamepad_thread::LOST_SPAN.as_secs() as u32;
     lose_again(&mut pads, 1 + span);
     assert!(pads.deck_failed.is_empty());
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -940,7 +949,7 @@ fn a_lost_usb_pad_is_replaced_without_waiting_for_its_detach() {
     pads.arrivals.insert(0, (deck, 0x608));
     let detached = std::sync::Arc::new(AtomicBool::new(false));
     let (release, released) = std::sync::mpsc::channel::<()>();
-    let lost = steam_deck_pad::DeckPad::unlinked(Slot::reserve().unwrap()).on_detach({
+    let lost = UsbDeck::unlinked(Slot::reserve().unwrap()).on_detach({
         let detached = std::sync::Arc::clone(&detached);
         move || {
             let _ = released.recv_timeout(Duration::from_secs(10));
@@ -1014,7 +1023,7 @@ fn a_pad_made_later_shows_the_battery_the_client_reported() {
     assert!(levels(&mut reopened).is_empty());
 
     // A DualSense finishes attaching over USB/IP.
-    let pad = dualsense_pad::DualSensePad::unlinked(Slot::reserve().unwrap());
+    let pad = UsbDualSense::unlinked(Slot::reserve().unwrap());
     assert_eq!(pad.battery(), 0x2a, "a new one is full");
     pads.attaching.insert((attach::AttachKind::DualSense, 0), 1);
     pads.attaches
@@ -1064,7 +1073,7 @@ fn usbip_disconnect_clears_guide_override() {
     let mut pads = scripted_pads();
     pads.profile = 0;
     let slot = Slot::reserve().unwrap();
-    let deck = steam_deck_pad::DeckPad::stub(slot);
+    let deck = UsbDeck::stub(slot);
     pads.decks.insert(0, deck);
     pads.guide_override = Some(0);
 
@@ -1076,7 +1085,7 @@ fn usbip_disconnect_clears_guide_override() {
 
     // Disconnecting USB/IP pad 0 while pad 1 remains active also clears `guide_override`.
     let slot = Slot::reserve().unwrap();
-    pads.decks.insert(0, steam_deck_pad::DeckPad::stub(slot));
+    pads.decks.insert(0, UsbDeck::stub(slot));
     pads.active.insert(1, 3);
     pads.profiles
         .insert(1, butterpollo_input_policy::input_policy::VHF_XBOX_SERIES);

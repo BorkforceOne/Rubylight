@@ -1,6 +1,6 @@
 //! Lifecycle slot for shared virtual USB/IP HID devices (mouse and Precision Touchpad).
 
-use super::super::usbip_pad::{UsbPad, usbip_exe};
+use super::super::usbip_pad::{UsbPad, UsbipDriver, usbip_exe};
 use butterpollo_input_policy::{
     usbip::Device,
     virtual_hid::{HidMouse, POLL, PrecisionTouchpad},
@@ -173,7 +173,7 @@ impl<D: Device> Slot<D> {
         let settled_now = matches!(
             &inner.state,
             State::Plugged { pad, .. }
-                if pad.export.as_ref().and_then(|export| export.polled_for()).is_some_and(settled)
+                if pad.export().and_then(|export| export.polled_for()).is_some_and(settled)
         );
         if settled_now {
             self.ready_flag.store(true, Ordering::Release);
@@ -215,7 +215,7 @@ impl<D: Device> Slot<D> {
                 attached_at,
                 seen_imported,
             } => {
-                let imported = pad.export.as_ref().is_some_and(|export| export.imported());
+                let imported = pad.export().is_some_and(|export| export.imported());
                 if imported {
                     *seen_imported = true;
                     return Availability::Ready;
@@ -254,14 +254,13 @@ impl<D: Device> Slot<D> {
             }
             let _unplug = self.unplug_lock.lock().unwrap();
             let started = Instant::now();
-            let result = UsbPad::plug(&exe, make(), POLL);
+            let result = UsbPad::plug(UsbipDriver::at(exe), make(), POLL);
             let mut inner = self.inner.lock().unwrap();
             let prev = match result {
                 Ok(pad) if inner.users > 0 => {
-                    let imported = pad.export.as_ref().is_some_and(|export| export.imported());
+                    let imported = pad.export().is_some_and(|export| export.imported());
                     let is_settled = pad
-                        .export
-                        .as_ref()
+                        .export()
                         .and_then(|export| export.polled_for())
                         .is_some_and(settled);
                     tracing::info!(
@@ -346,7 +345,7 @@ impl<D: Device> Slot<D> {
             self.plugged.store(false, Ordering::Release);
             return None;
         };
-        if let Some(export) = pad.export.as_ref()
+        if let Some(export) = pad.export()
             && export.imported()
         {
             *seen_imported = true;

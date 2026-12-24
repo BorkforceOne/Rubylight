@@ -1,15 +1,14 @@
-//! Drive the virtual gamepads off the input thread. Blocking VHF driver
+//! Drive the virtual gamepads off the input thread. Blocking driver
 //! calls must not delay keyboard, mouse, touch or the control stream's
 //! acknowledgements.
-use super::gamepad_signal::{self, Signal, WaitSource};
-use super::gamepads::PadMemory;
-use super::{Event, Gamepads};
+use crate::session::{EVENT_PERIOD, Warnings};
 use anyhow::Result;
 use butterpollo_input_policy::input::Batch;
 use butterpollo_input_policy::steam_feedback::{SteamHaptic, SteamPads};
 use butterpollo_input_policy::{controller_audio, haptics};
+use butterpollo_input_policy::{input::Input as Event, input_policy::Policy};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering},
@@ -19,12 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Linux builds this file from another crate by path, where nested modules need theirs.
-#[cfg_attr(target_os = "linux", path = "gamepad_thread/losses.rs")]
 mod losses;
-#[cfg_attr(target_os = "linux", path = "gamepad_thread/state.rs")]
 mod state;
-#[cfg_attr(target_os = "linux", path = "gamepad_thread/worker.rs")]
 mod worker;
 
 #[cfg(test)]
@@ -54,7 +49,7 @@ const BACKOFF: [Duration; 4] = [
 const REOPEN: Duration = Duration::from_secs(1);
 const LOST_LIMIT: usize = 3;
 const STOP_LIMIT: usize = 4;
-pub(super) const LOST_SPAN: Duration = Duration::from_secs(60);
+pub const LOST_SPAN: Duration = Duration::from_secs(60);
 /// The warning for a driver that keeps refusing the pads' handle.
 const DRIVER_LOST: &str = "input_gamepad_driver";
 /// Events waiting for a stalled driver beyond this many are dropped.
@@ -84,13 +79,53 @@ pub enum PadReport {
     },
 }
 
-/// The pads the thread drives: VHF, or a stand-in in tests.
-pub(super) trait Pads {
-    fn warnings(&mut self, _warnings: Arc<butterpollo_session::session::Warnings>) {}
-    fn set_policy(
-        &mut self,
-        _policy: butterpollo_input_policy::input_policy::Policy,
-    ) -> Result<()> {
+/// Default client motion sensor request rate (Hz) for DualSense, DS4, and Switch Pro profiles.
+pub const DEFAULT_MOTION_RATE_HZ: u16 = 200;
+
+/// What pads closed after the driver refused their handle hand to the pads
+/// opened next (#138).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PadMemory {
+    /// Whether Steam was running at each controller's arrival.
+    pub steam_at_arrival: BTreeMap<u16, bool>,
+    /// Controllers left without a Steam Controller, whose warning is up.
+    pub steam_fallbacks: BTreeSet<u16>,
+    /// Controllers playing as a DualShock 4 because XInput was full, whose notice is up.
+    pub past_xinput: BTreeSet<u16>,
+    /// Each controller's last reported battery.
+    pub batteries: BTreeMap<u16, (u8, u8)>,
+}
+
+/// Native worker setup. The event object stays with the queue. Its wait set
+/// and all driver handles are constructed and used only on the worker thread.
+pub trait Driver: Pads<Self::Source> + Sized + 'static {
+    type Signal: Send + Sync;
+    type Source;
+    fn signal() -> std::io::Result<Self::Signal>;
+    fn notify(signal: &Self::Signal) -> std::io::Result<()>;
+    fn sources(signal: &Self::Signal) -> Vec<Self::Source>;
+    fn wait(
+        signal: &Self::Signal,
+        sources: &mut [Self::Source],
+        timeout: Option<Duration>,
+    ) -> std::io::Result<()>;
+    fn with_priority(run: impl FnOnce()) {
+        run()
+    }
+    fn open(profile: u16, policy: Policy, warnings: Arc<Warnings>) -> Result<Self>;
+    fn unavailable(error: &anyhow::Error) -> String;
+    /// The worker owns retry timing. The native driver supplies actionable guidance.
+    fn refusal(gone: &str, next: &str) -> String {
+        format!("The virtual gamepad driver keeps refusing the host's connection{gone}. {next}.")
+    }
+    const REFUSAL_CODES: &'static str = "";
+    fn drop_dead_handles() {}
+}
+
+/// The controller driver surface confined to the worker thread.
+pub trait Pads<Source = ()> {
+    fn warnings(&mut self, _warnings: Arc<Warnings>) {}
+    fn set_policy(&mut self, _policy: Policy) -> Result<()> {
         Ok(())
     }
     fn apply(&mut self, event: &Event) -> Result<()>;
@@ -109,7 +144,7 @@ pub(super) trait Pads {
     /// Events a driver signals when feedback is waiting (ViGEmBus's
     /// notification requests): the thread waits on them beside its queue
     /// and polls at once instead of at the next tick.
-    fn wait_handles(&self, _handles: &mut Vec<WaitSource>) {}
+    fn wait_handles(&self, _handles: &mut Vec<Source>) {}
     /// Whether one of [`Pads::wait_handles`]' requests has completed and
     /// waits for the next feedback poll.
     fn feedback_ready(&self) -> bool {
@@ -161,7 +196,7 @@ pub(super) trait Pads {
     /// Target motion sensor reporting rate (Hz) for controller `id` (`250 Hz` for `vhf_steam`
     /// and virtual Steam Deck, `200 Hz` otherwise).
     fn motion_rate_hz(&self, _id: u16) -> u16 {
-        super::gamepads::DEFAULT_MOTION_RATE_HZ
+        DEFAULT_MOTION_RATE_HZ
     }
     /// Whether any pad is plugged in, and so feedback needs polling.
     fn plugged(&self) -> bool;
@@ -212,129 +247,8 @@ pub(super) trait Pads {
     /// something else was in front): replaces it, plugging the pads in again.
     fn refresh_due_keyboard(&mut self) {}
 }
-impl Pads for Gamepads {
-    fn warnings(&mut self, warnings: Arc<butterpollo_session::session::Warnings>) {
-        self.set_warnings(warnings);
-    }
-    fn set_policy(&mut self, policy: butterpollo_input_policy::input_policy::Policy) -> Result<()> {
-        Gamepads::set_policy(self, policy)
-    }
-    fn apply(&mut self, event: &Event) -> Result<()> {
-        let applied = Gamepads::apply(self, event);
-        self.note(applied)
-    }
-    fn refresh(&mut self) -> Result<()> {
-        let refreshed = Gamepads::refresh(self);
-        self.note(refreshed)
-    }
-    fn motion_requests(&mut self) -> Vec<(u8, u16)> {
-        Gamepads::motion_requests(self)
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        Gamepads::feedback(self)
-    }
-    fn feedback_drained(&mut self) -> usize {
-        self.take_feedback_drained()
-    }
-    fn wait_handles(&self, handles: &mut Vec<WaitSource>) {
-        Gamepads::wait_handles(self, handles);
-    }
-    fn feedback_ready(&self) -> bool {
-        Gamepads::feedback_ready(self)
-    }
-    fn haptics(&mut self) -> Vec<haptics::Frame> {
-        Gamepads::haptics(self)
-    }
-    fn speaker(&mut self) -> Vec<haptics::Frame> {
-        Gamepads::speaker(self)
-    }
-    fn audio_out_ready(&self) -> bool {
-        Gamepads::audio_out_ready(self)
-    }
-    fn steam_haptics(&mut self) -> Vec<SteamHaptic> {
-        self.take_steam_haptics()
-    }
-    fn audio(&mut self, id: u16, kind: u16, payload: &[u8]) {
-        Gamepads::audio(self, id, kind, payload);
-    }
-    fn audio_ready(&self) -> u16 {
-        Gamepads::audio_ready(self)
-    }
-    fn steam_pads(&self) -> u16 {
-        Gamepads::steam_pads(self)
-    }
-    fn vhf_xbox_pads(&self) -> u16 {
-        Gamepads::vhf_xbox_pads(self)
-    }
-    fn unstarted(&self) -> u16 {
-        Gamepads::unstarted(self)
-    }
-    fn start_failure(&self) -> Option<(Instant, String)> {
-        Gamepads::start_failure(self)
-    }
-    fn motion_supported(&self, id: u16) -> bool {
-        Gamepads::motion_supported(self, id)
-    }
-    fn motion_capabilities(&self, id: u16, arrival_capabilities: u16) -> u16 {
-        Gamepads::motion_capabilities(self, id, arrival_capabilities)
-    }
-    fn motion_rate_hz(&self, id: u16) -> u16 {
-        Gamepads::motion_rate_hz(self, id)
-    }
-    fn plugged(&self) -> bool {
-        !self.active.is_empty()
-            || !self.decks.is_empty()
-            || !self.dualsenses.is_empty()
-            || !self.switch2s.is_empty()
-    }
-    fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
-        Gamepads::set_wake(self, wake);
-    }
-    fn attach_ready(&self) -> bool {
-        Gamepads::attach_ready(self)
-    }
-    fn release_all(&mut self) -> Result<()> {
-        let released = Gamepads::release_all(self);
-        self.note(released)
-    }
-    fn set_guide_override(&mut self, pressed: bool) -> Result<()> {
-        let res = Gamepads::set_guide_override(self, pressed);
-        self.note(res)
-    }
-    fn lost(&self) -> bool {
-        Gamepads::lost(self)
-    }
-    fn driver_present(&self) -> bool {
-        Gamepads::driver_present(self)
-    }
-    fn recover_driver() -> bool {
-        super::gamepad_backend::recover_driver()
-    }
-    fn recovering_driver() -> bool {
-        super::gamepad_backend::recovery_in_progress()
-    }
-    #[cfg(windows)]
-    fn refused_for_good(error: &anyhow::Error) -> bool {
-        super::gamepad_backend::refused_for_good(error)
-    }
-    fn memory(&self) -> PadMemory {
-        Gamepads::memory(self)
-    }
-    fn remember(&mut self, memory: PadMemory) {
-        Gamepads::remember(self, memory);
-    }
-    #[cfg(windows)]
-    fn refresh_sign_in_keyboard(&mut self) {
-        Gamepads::refresh_sign_in_keyboard(self);
-    }
-    #[cfg(windows)]
-    fn refresh_due_keyboard(&mut self) {
-        Gamepads::refresh_due_keyboard(self);
-    }
-}
-
-struct Shared {
-    warnings: Mutex<Arc<butterpollo_session::session::Warnings>>,
+struct Shared<D: Driver> {
+    warnings: Mutex<Arc<Warnings>>,
     /// Monotonic counter incremented under `warnings` on `set_warnings` so the
     /// worker only locks and clones `warnings` when it actually changed.
     warnings_version: AtomicU64,
@@ -345,7 +259,7 @@ struct Shared {
     /// Signalled with `wake` for the gamepad thread, which waits on it and
     /// the drivers' feedback events together; `wake` stays for
     /// [`GamepadThread::wait_ready`].
-    wake_event: Signal,
+    wake_event: D::Signal,
     feedback_waker: Mutex<Option<Arc<std::net::UdpSocket>>>,
     /// Set whenever the worker pushes feedback, motion, haptics or speaker frames
     /// for [`GamepadThread::reports`], so idle 1 kHz passes cost one atomic load
@@ -375,11 +289,11 @@ struct Shared {
     /// waits for the pads.
     refused: AtomicBool,
 }
-impl Shared {
+impl<D: Driver> Shared<D> {
     /// Wake the gamepad thread and anyone waiting for its pads.
     fn wake(&self) {
         self.wake.notify_all();
-        if let Err(error) = self.wake_event.set() {
+        if let Err(error) = D::notify(&self.wake_event) {
             tracing::error!(%error, "could not wake the virtual controllers' thread");
         }
     }
@@ -390,8 +304,8 @@ impl Shared {
 /// the thread, which unplugs the pads and frees their slots first, so a
 /// later session never sees a stale pad; one [`GamepadThread::stop_within`]
 /// gave up on is left running instead.
-pub struct GamepadThread {
-    shared: Arc<Shared>,
+pub struct GamepadThread<D: Driver> {
+    shared: Arc<Shared<D>>,
     reports: Mutex<mpsc::Receiver<PadReport>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// [`GamepadThread::stop_within`] timed out: the thread is stuck in the
@@ -400,46 +314,35 @@ pub struct GamepadThread {
     /// The back grips no setting maps; pressing one the controller's pad lacks shows a hint.
     unmapped_grips: AtomicU32,
     /// Latest policy for opening or reopening the driver when no pads are open yet.
-    open_policy: Option<Arc<Mutex<butterpollo_input_policy::input_policy::Policy>>>,
+    open_policy: Option<Arc<Mutex<Policy>>>,
     /// The `gamepad` profile and the controllers' identities, for the grips each pad has
     /// ([`butterpollo_input_policy::input_policy::pad_back_grips`]).
     profile: u16,
-    identities: Mutex<std::collections::BTreeMap<u16, (u16, u16)>>,
+    identities: Mutex<BTreeMap<u16, (u16, u16)>>,
     /// Monotonic baseline for lock-free back-grip warning cooldown checks.
     created_at: Instant,
     /// Milliseconds since `created_at` (plus 1; `0` = never warned) of the last
     /// `input_back_grips` warning posted to the current `Warnings` sink.
     back_grip_warned_ms: AtomicU64,
 }
-impl GamepadThread {
+impl<D: Driver> GamepadThread<D> {
     /// The driver is opened with the first controller event, on the thread.
-    pub fn new(
-        profile: u16,
-        policy: butterpollo_input_policy::input_policy::Policy,
-        warnings: Arc<butterpollo_session::session::Warnings>,
-    ) -> std::io::Result<Self> {
+    pub fn new(profile: u16, policy: Policy, warnings: Arc<Warnings>) -> std::io::Result<Self> {
         let pad_warnings = warnings.clone();
         Self::spawn_with_open_policy(
             profile,
             policy,
-            move |policy| Gamepads::open_options(profile, policy, pad_warnings.clone()),
+            move |policy| D::open(profile, policy, pad_warnings.clone()),
             warnings,
         )
     }
-    fn spawn_with_open_policy<P: Pads + 'static>(
+    fn spawn_with_open_policy<P: Pads<D::Source> + 'static>(
         profile: u16,
-        policy: butterpollo_input_policy::input_policy::Policy,
-        mut open: impl FnMut(butterpollo_input_policy::input_policy::Policy) -> Result<P>
-        + Send
-        + 'static,
-        warnings: Arc<butterpollo_session::session::Warnings>,
+        policy: Policy,
+        mut open: impl FnMut(Policy) -> Result<P> + Send + 'static,
+        warnings: Arc<Warnings>,
     ) -> std::io::Result<Self> {
         let unmapped_grips = policy.unmapped_back_grips();
-        let polling = Polling {
-            every: POLL,
-            backoff: BACKOFF,
-            reopen: REOPEN,
-        };
         let open_policy = Arc::new(Mutex::new(policy));
         let worker_policy = Arc::clone(&open_policy);
         let mut thread = Self::spawn_polled(
@@ -449,7 +352,7 @@ impl GamepadThread {
                 open(policy)
             },
             warnings,
-            polling,
+            Polling::default(),
         )?;
         thread
             .unmapped_grips
@@ -459,28 +362,20 @@ impl GamepadThread {
         Ok(thread)
     }
     /// Test pads, polled as the VHF pads are by default.
-    #[cfg(test)]
-    pub(super) fn spawn_reported<P: Pads + 'static>(
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn spawn_reported<P: Pads<D::Source> + 'static>(
         open: impl FnMut() -> Result<P> + Send + 'static,
-        warnings: Arc<butterpollo_session::session::Warnings>,
+        warnings: Arc<Warnings>,
     ) -> std::io::Result<Self> {
-        Self::spawn_polled(
-            open,
-            warnings,
-            Polling {
-                every: POLL,
-                backoff: BACKOFF,
-                reopen: REOPEN,
-            },
-        )
+        Self::spawn_polled(open, warnings, Polling::default())
     }
     /// The thread with feedback polled as `poll` says; tests stretch it.
-    fn spawn_polled<P: Pads + 'static>(
+    fn spawn_polled<P: Pads<D::Source> + 'static>(
         open: impl FnMut() -> Result<P> + Send + 'static,
-        warnings: Arc<butterpollo_session::session::Warnings>,
+        warnings: Arc<Warnings>,
         poll: Polling,
     ) -> std::io::Result<Self> {
-        let wake_event = Signal::new()?;
+        let wake_event = D::signal()?;
         let shared = Arc::new(Shared {
             warnings: Mutex::new(warnings),
             warnings_version: AtomicU64::new(1),
@@ -507,7 +402,7 @@ impl GamepadThread {
         let (sender, reports) = mpsc::channel();
         let thread = std::thread::Builder::new().name("gamepads".into()).spawn({
             let shared = shared.clone();
-            move || run(&shared, open, &sender, poll)
+            move || D::with_priority(|| run(&shared, open, &sender, poll))
         })?;
         Ok(Self {
             shared,
@@ -537,14 +432,14 @@ impl GamepadThread {
         )
     }
     /// Queue an event for the pads; never waits for the driver.
-    pub fn set_warnings(&self, warnings: Arc<butterpollo_session::session::Warnings>) {
+    pub fn set_warnings(&self, warnings: Arc<Warnings>) {
         let mut guard = self.shared.warnings.lock().unwrap();
         *guard = warnings;
         self.back_grip_warned_ms.store(0, Ordering::Release);
         self.shared.warnings_version.fetch_add(1, Ordering::Release);
     }
     /// Updates a retained thread's policy without tearing down its virtual pads.
-    pub fn set_policy(&self, policy: butterpollo_input_policy::input_policy::Policy) {
+    pub fn set_policy(&self, policy: Policy) {
         self.unmapped_grips
             .store(policy.unmapped_back_grips(), Ordering::Release);
         if let Some(open_policy) = &self.open_policy {
@@ -567,7 +462,7 @@ impl GamepadThread {
             return true;
         }
         let now_ms = (self.created_at.elapsed().as_millis() as u64).saturating_add(1);
-        let period_ms = butterpollo_session::session::EVENT_PERIOD.as_millis() as u64;
+        let period_ms = EVENT_PERIOD.as_millis() as u64;
         now_ms.saturating_sub(last) >= period_ms
     }
 
@@ -597,22 +492,14 @@ impl GamepadThread {
             self.shared.warnings.lock().unwrap().event(
                 "input_back_grips",
                 butterpollo_input_policy::input_policy::BACK_GRIP_HINT,
-                butterpollo_session::session::EVENT_PERIOD,
+                EVENT_PERIOD,
             );
         }
     }
     pub fn send(&self, event: Event) {
         let unmapped_grips = self.unmapped_grips.load(Ordering::Acquire);
         self.record_event_metadata(&event, unmapped_grips);
-        let mut queue = self.shared.queue.lock().unwrap();
-        if queue.oldest.is_none() {
-            queue.oldest = Some(Instant::now());
-        }
-        if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
-            self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
-        }
-        drop(queue);
-        self.shared.wake();
+        self.queue_events(std::iter::once(event));
     }
     /// Enqueues a pass's gamepad/motion/arrival events under a single queue lock
     /// and wakes the gamepad worker once, draining `events` in place so callers
@@ -625,17 +512,27 @@ impl GamepadThread {
         for event in events.iter() {
             self.record_event_metadata(event, unmapped_grips);
         }
+        self.queue_events(events.drain(..));
+    }
+
+    fn queue_events(&self, events: impl Iterator<Item = Event>) {
         let mut queue = self.shared.queue.lock().unwrap();
-        if queue.oldest.is_none() {
+        // The worker always checks this queue under the same lock before it
+        // sleeps. Only the first event needs a native wake, even if a driver
+        // stalls and the stream queues hundreds more updates.
+        let first = queue.events.is_empty();
+        if first {
             queue.oldest = Some(Instant::now());
         }
-        for event in events.drain(..) {
+        for event in events {
             if !enqueue(&mut queue.events, event) && !std::mem::replace(&mut queue.full, true) {
-                self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", butterpollo_session::session::EVENT_PERIOD);
+                self.shared.warnings.lock().unwrap().event("input_gamepad_queue", "Virtual gamepad driver is not keeping up; controller input was dropped. Check the virtual gamepad driver or choose another supported profile.", EVENT_PERIOD);
             }
         }
         drop(queue);
-        self.shared.wake();
+        if first {
+            self.shared.wake();
+        }
     }
     /// Feedback and motion requests the thread has produced since the last call.
     pub fn reports(&self) -> impl Iterator<Item = PadReport> + '_ {
@@ -655,10 +552,10 @@ impl GamepadThread {
             .chain(pcm.into_iter().map(PadReport::Haptics))
             .chain(speaker.into_iter().map(PadReport::Speaker))
     }
-    pub(super) fn set_feedback_waker(&self, waker: Arc<std::net::UdpSocket>) {
+    pub fn set_feedback_waker(&self, waker: Arc<std::net::UdpSocket>) {
         *self.shared.feedback_waker.lock().unwrap() = Some(waker);
     }
-    pub(super) fn set_guide_override(&self, pressed: bool) {
+    pub fn set_guide_override(&self, pressed: bool) {
         const MAX_GUIDE_QUEUE: usize = 32;
         let mut queue = self.shared.queue.lock().unwrap();
         if queue.guide_overrides.len() >= MAX_GUIDE_QUEUE {
@@ -668,7 +565,7 @@ impl GamepadThread {
         drop(queue);
         self.shared.wake();
     }
-    pub(super) fn release_all(&self) {
+    pub fn release_all(&self) {
         let mut queue = self.shared.queue.lock().unwrap();
         queue.events.clear();
         queue.oldest = None;
@@ -683,7 +580,7 @@ impl GamepadThread {
     }
     /// Follow the client's Haptics setting: turning it off stops Steam
     /// Controller rumble and drops its pending pulses at the next poll.
-    pub(super) fn set_haptics(&self, enabled: bool) {
+    pub fn set_haptics(&self, enabled: bool) {
         self.shared.haptics_on.store(enabled, Ordering::Release);
         drop(self.shared.queue.lock());
         self.shared.wake();
@@ -818,7 +715,7 @@ impl GamepadThread {
         }
     }
 }
-impl Drop for GamepadThread {
+impl<D: Driver> Drop for GamepadThread<D> {
     fn drop(&mut self) {
         if let Some(thread) = self.stop() {
             if self.abandoned.load(Ordering::Acquire) && !thread.is_finished() {
@@ -832,9 +729,7 @@ impl Drop for GamepadThread {
     }
 }
 
+#[cfg(any(test, feature = "test-internals"))]
+pub mod testing;
 #[cfg(test)]
-#[cfg_attr(target_os = "linux", path = "gamepad_thread/recovery_tests.rs")]
-mod recovery_tests;
-#[cfg(test)]
-#[cfg_attr(target_os = "linux", path = "gamepad_thread/tests.rs")]
-pub(crate) mod tests;
+mod tests;

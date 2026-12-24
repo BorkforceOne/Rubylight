@@ -1,8 +1,16 @@
 //! Unit tests for gamepad thread PnP recovery scheduling and dead-handle teardown (#138).
 
-use super::tests::{arrival, idle};
 use super::*;
+use crate::input::GamepadThread;
+use butterpollo_session::{
+    gamepad_thread::testing::{self, Polling, arrival},
+    idle_gamepad as idle,
+};
 use std::sync::atomic::AtomicUsize;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 struct RecoveringPads {
     plugged: bool,
@@ -13,7 +21,7 @@ static RECOVER_CALLS: AtomicUsize = AtomicUsize::new(0);
 static DROP_BEFORE_RECOVER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 static RECOVERY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-impl Pads for RecoveringPads {
+impl Pads<WaitSource> for RecoveringPads {
     fn apply(&mut self, event: &Event) -> Result<()> {
         if let Event::Arrival { id, .. } = event {
             self.plugged = true;
@@ -39,7 +47,7 @@ impl Drop for LosingPads {
         DROP_BEFORE_RECOVER.lock().unwrap().push("drop");
     }
 }
-impl Pads for LosingPads {
+impl Pads<WaitSource> for LosingPads {
     fn apply(&mut self, _event: &Event) -> Result<()> {
         self.lost = true;
         anyhow::bail!("handle refused")
@@ -66,7 +74,7 @@ impl Pads for LosingPads {
 
 /// The thread over what `open` returns at its first, second, ... call, the count of those calls,
 /// and its warnings.
-fn thread_over<P: Pads + 'static>(
+fn thread_over<P: Pads<WaitSource> + 'static>(
     backoff: [Duration; 4],
     reopen: Duration,
     mut open: impl FnMut(usize) -> Result<P> + Send + 'static,
@@ -78,7 +86,7 @@ fn thread_over<P: Pads + 'static>(
     let opens = Arc::new(AtomicUsize::new(0));
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
     let counted = opens.clone();
-    let thread = GamepadThread::spawn_polled(
+    let thread = testing::spawn_polled::<Gamepads, _>(
         move || open(counted.fetch_add(1, Ordering::SeqCst) + 1),
         warnings.clone(),
         Polling {
@@ -104,8 +112,10 @@ fn fresh_session_retries_automatically_while_pnp_recovery_is_in_progress() {
     RECOVERING_FLAG.store(true, Ordering::SeqCst);
     let log = Arc::new(Mutex::new(Vec::new()));
     let pads_log = log.clone();
-    let (thread, attempts, warnings) =
-        thread_over(BACKOFF, Duration::from_millis(15), move |attempt| {
+    let (thread, attempts, warnings) = thread_over(
+        Polling::default().backoff,
+        Duration::from_millis(15),
+        move |attempt| {
             if attempt < 3 {
                 anyhow::bail!("virtual gamepad unavailable during recovery (0x80070103)");
             }
@@ -114,7 +124,8 @@ fn fresh_session_retries_automatically_while_pnp_recovery_is_in_progress() {
                 plugged: false,
                 log: pads_log.clone(),
             })
-        });
+        },
+    );
 
     // Only one Arrival is sent; with recovery active the thread must retry at
     // `poll.reopen` instead of sleeping forever or waiting `poll.backoff`.
@@ -139,7 +150,7 @@ fn fresh_session_stops_fast_polling_once_recovery_is_no_longer_active() {
     let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
     RECOVERING_FLAG.store(false, Ordering::SeqCst);
     let (thread, attempts, _warnings) = thread_over(
-        BACKOFF,
+        Polling::default().backoff,
         Duration::from_millis(10),
         |_| -> Result<RecoveringPads> { anyhow::bail!("driver missing or exhausted") },
     );
@@ -160,15 +171,16 @@ fn forget_lost_drops_refused_handle_before_requesting_pnp_recovery() {
     let _guard = RECOVERY_TEST_LOCK.lock().unwrap();
     DROP_BEFORE_RECOVER.lock().unwrap().clear();
     RECOVER_CALLS.store(0, Ordering::SeqCst);
-    let (thread, _opens, _warnings) = thread_over(BACKOFF, Duration::from_secs(1), |open| {
-        if open > 1 {
-            anyhow::bail!("still restarting")
-        }
-        Ok(LosingPads {
-            lost: false,
-            present: false,
-        })
-    });
+    let (thread, _opens, _warnings) =
+        thread_over(Polling::default().backoff, Duration::from_secs(1), |open| {
+            if open > 1 {
+                anyhow::bail!("still restarting")
+            }
+            Ok(LosingPads {
+                lost: false,
+                present: false,
+            })
+        });
 
     thread.send(arrival(0, 2, 0));
     wait_for_count(&RECOVER_CALLS, Duration::from_secs(2));
@@ -187,9 +199,9 @@ struct LostOnce<const CRASHED: bool> {
     lost: bool,
     log: Arc<Mutex<Vec<String>>>,
 }
-impl<const CRASHED: bool> Pads for LostOnce<CRASHED> {
+impl<const CRASHED: bool> Pads<WaitSource> for LostOnce<CRASHED> {
     fn apply(&mut self, event: &Event) -> Result<()> {
-        use super::super::gamepad_backend::{driver_lost, fake, plug_error};
+        use crate::input::gamepad_backend::{driver_lost, fake, plug_error};
         if let Event::Arrival { id, .. } = event {
             if self.opened == 1 {
                 let err = if CRASHED {
@@ -277,7 +289,7 @@ struct Answering {
     plugged: bool,
 }
 const FOR_GOOD: &str = "started without the rights";
-impl Pads for Answering {
+impl Pads<WaitSource> for Answering {
     fn apply(&mut self, _event: &Event) -> Result<()> {
         self.plugged = true;
         Ok(())
@@ -300,14 +312,18 @@ impl Pads for Answering {
 fn a_launch_does_not_wait_for_a_driver_that_refuses_for_good() {
     let refuse = Arc::new(AtomicBool::new(true));
     let refusing = refuse.clone();
-    let (thread, _opens, _warnings) = thread_over(BACKOFF, Duration::from_secs(60), move |_| {
-        // The launch waits already when the answer comes.
-        std::thread::sleep(Duration::from_millis(100));
-        if refusing.load(Ordering::SeqCst) {
-            anyhow::bail!(FOR_GOOD);
-        }
-        Ok(Answering { plugged: false })
-    });
+    let (thread, _opens, _warnings) = thread_over(
+        Polling::default().backoff,
+        Duration::from_secs(60),
+        move |_| {
+            // The launch waits already when the answer comes.
+            std::thread::sleep(Duration::from_millis(100));
+            if refusing.load(Ordering::SeqCst) {
+                anyhow::bail!(FOR_GOOD);
+            }
+            Ok(Answering { plugged: false })
+        },
+    );
     let wait = Duration::from_secs(12);
     for launch in 1..=2 {
         let began = Instant::now();
@@ -328,11 +344,14 @@ fn a_launch_does_not_wait_for_a_driver_that_refuses_for_good() {
 /// Whatever may pass within the launch's time keeps it.
 #[test]
 fn a_launch_waits_for_a_driver_that_refuses_once() {
-    let (thread, opens, _warnings) =
-        thread_over(BACKOFF, Duration::from_millis(100), |open| match open {
+    let (thread, opens, _warnings) = thread_over(
+        Polling::default().backoff,
+        Duration::from_millis(100),
+        |open| match open {
             1 => anyhow::bail!("still starting"),
             _ => Ok(Answering { plugged: false }),
-        });
+        },
+    );
     thread.activate();
     thread.send(arrival(0, 2, 0));
     assert!(thread.wait_ready(1, Duration::from_secs(12)));

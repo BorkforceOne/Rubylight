@@ -1,38 +1,53 @@
 //! Unit tests and gated fake pads harness for [`GamepadThread`].
 
+use super::testing::{Fake, Gate, arrival, state};
 use super::*;
+use crate::idle_gamepad as idle;
 
-/// The driver calls a stand-in has nothing to do for.
-macro_rules! idle {
-    (@refresh) => {
-        fn refresh(&mut self) -> Result<()> {
-            Ok(())
-        }
-    };
-    (@feedback) => {
-        fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-            Vec::new()
-        }
-    };
-    (@motion_supported) => {
-        fn motion_supported(&self, _id: u16) -> bool {
-            false
-        }
-    };
-    (@release_all) => {
-        fn release_all(&mut self) -> Result<()> {
-            Ok(())
-        }
-    };
-    ($($call:ident)+) => { $(idle!(@$call);)+ };
+type GamepadThread = super::GamepadThread<Fake>;
+
+fn fake() -> (GamepadThread, Arc<Gate>, Arc<Mutex<Vec<String>>>) {
+    testing::fake::<Fake>()
 }
-pub(super) use idle;
 
-#[cfg_attr(target_os = "linux", path = "tests/async_attach_tests.rs")]
+// A one-bit wake with no device, native priority or feedback descriptors.
+impl Driver for Fake {
+    type Signal = (Mutex<bool>, Condvar);
+    type Source = ();
+    fn signal() -> std::io::Result<Self::Signal> {
+        Ok(Default::default())
+    }
+    fn notify((pending, wake): &Self::Signal) -> std::io::Result<()> {
+        *pending.lock().unwrap() = true;
+        wake.notify_one();
+        Ok(())
+    }
+    fn sources(_: &Self::Signal) -> Vec<Self::Source> {
+        Vec::new()
+    }
+    fn wait(
+        (pending, wake): &Self::Signal,
+        _: &mut [()],
+        timeout: Option<Duration>,
+    ) -> std::io::Result<()> {
+        let pending = pending.lock().unwrap();
+        let mut pending = match timeout {
+            Some(limit) => wake.wait_timeout_while(pending, limit, |p| !*p).unwrap().0,
+            None => wake.wait_while(pending, |p| !*p).unwrap(),
+        };
+        *pending = false;
+        Ok(())
+    }
+    fn open(_: u16, _: Policy, _: Arc<Warnings>) -> Result<Self> {
+        anyhow::bail!("tests supply their own driver")
+    }
+    fn unavailable(error: &anyhow::Error) -> String {
+        error.to_string()
+    }
+}
+
 mod async_attach_tests;
-#[cfg_attr(target_os = "linux", path = "tests/audio_lifecycle.rs")]
 mod audio_lifecycle;
-#[cfg_attr(target_os = "linux", path = "tests/refusal_tests.rs")]
 mod refusal_tests;
 
 #[test]
@@ -69,25 +84,6 @@ fn drained_batches_reuse_both_buffers_and_discard_interrupted_input() {
     }
 }
 
-/// A controller connecting with no buttons named.
-pub(super) const fn arrival(id: u8, kind: u8, capabilities: u16) -> Event {
-    Event::Arrival {
-        id,
-        kind,
-        capabilities,
-        buttons: 0,
-    }
-}
-fn state(id: u16, active: u16, buttons: u32, stick: i16) -> Event {
-    Event::Controller {
-        id,
-        active,
-        buttons,
-        left_trigger: 0,
-        right_trigger: 0,
-        sticks: [stick, 0, 0, 0],
-    }
-}
 fn motion(id: u8, kind: u8, x: f32) -> Event {
     Event::Motion {
         id,
@@ -96,109 +92,6 @@ fn motion(id: u8, kind: u8, x: f32) -> Event {
     }
 }
 
-/// Holds every driver call until the test opens it.
-#[derive(Default)]
-pub(crate) struct Gate {
-    open: Mutex<bool>,
-    opened: Condvar,
-    blocked: AtomicBool,
-    /// Calls that reached the driver.
-    entered: std::sync::atomic::AtomicUsize,
-}
-impl Gate {
-    fn pass(&self) {
-        self.entered.fetch_add(1, Ordering::SeqCst);
-        let mut open = self.open.lock().unwrap();
-        while !*open {
-            self.blocked.store(true, Ordering::SeqCst);
-            open = self.opened.wait(open).unwrap();
-        }
-        self.blocked.store(false, Ordering::SeqCst);
-    }
-    pub(crate) fn open(&self) {
-        *self.open.lock().unwrap() = true;
-        self.opened.notify_all();
-    }
-    fn close(&self) {
-        *self.open.lock().unwrap() = false;
-    }
-    pub(crate) fn wait_until(&self, mut done: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !done() {
-            assert!(Instant::now() < deadline, "the gamepad thread stopped");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-    pub(crate) fn wait_entered(&self, calls: usize) {
-        self.wait_until(|| self.entered.load(Ordering::SeqCst) >= calls);
-    }
-}
-
-/// A driver whose calls wait at a gate, recording what reached it.
-struct Fake {
-    gate: Arc<Gate>,
-    log: Arc<Mutex<Vec<String>>>,
-    plugged: bool,
-    feedback: Vec<(u16, u16, Vec<u8>)>,
-}
-impl Pads for Fake {
-    fn apply(&mut self, event: &Event) -> Result<()> {
-        self.gate.pass();
-        self.plugged = true;
-        self.log.lock().unwrap().push(format!("{event:?}"));
-        Ok(())
-    }
-    fn refresh(&mut self) -> Result<()> {
-        Ok(())
-    }
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        self.gate.pass();
-        std::mem::take(&mut self.feedback)
-    }
-    fn audio(&mut self, id: u16, kind: u16, payload: &[u8]) {
-        self.log
-            .lock()
-            .unwrap()
-            .push(format!("audio {id} {kind:#06x} {payload:?}"));
-    }
-    fn motion_supported(&self, _: u16) -> bool {
-        true
-    }
-    fn plugged(&self) -> bool {
-        self.plugged
-    }
-    fn release_all(&mut self) -> Result<()> {
-        self.gate.pass();
-        self.log.lock().unwrap().push("released".into());
-        Ok(())
-    }
-}
-impl Drop for Fake {
-    fn drop(&mut self) {
-        self.log.lock().unwrap().push("unplugged".into());
-    }
-}
-/// Pads whose driver calls wait at the gate, which starts closed.
-pub(crate) fn fake() -> (GamepadThread, Arc<Gate>, Arc<Mutex<Vec<String>>>) {
-    let gate = Arc::new(Gate::default());
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let pads = GamepadThread::spawn_reported(
-        {
-            let (gate, log) = (gate.clone(), log.clone());
-            move || {
-                Ok(Fake {
-                    gate: gate.clone(),
-                    log: log.clone(),
-                    plugged: false,
-                    feedback: vec![(0, 1, vec![1, 2, 3, 4, 0, 0, 0, 0])],
-                })
-            }
-        },
-        Default::default(),
-    )
-    .unwrap();
-    (pads, gate, log)
-}
 fn logged(events: &[Event]) -> Vec<String> {
     events.iter().map(|event| format!("{event:?}")).collect()
 }
@@ -209,146 +102,6 @@ fn audio_count(log: &Mutex<Vec<String>>) -> usize {
         .iter()
         .filter(|entry| entry.starts_with("audio "))
         .count()
-}
-
-/// A virtual Steam Controller: the reports the test queues are what Steam
-/// wrote to it since the last poll.
-struct SteamFake {
-    reports: Arc<Mutex<Vec<SteamHaptic>>>,
-    plugged: bool,
-}
-impl Pads for SteamFake {
-    fn apply(&mut self, _: &Event) -> Result<()> {
-        self.plugged = true;
-        Ok(())
-    }
-    idle!(refresh feedback motion_supported release_all);
-    fn steam_haptics(&mut self) -> Vec<SteamHaptic> {
-        std::mem::take(&mut self.reports.lock().unwrap())
-    }
-    /// Controller 0's pad, once plugged, is the Steam Controller.
-    fn steam_pads(&self) -> u16 {
-        u16::from(self.plugged)
-    }
-    fn plugged(&self) -> bool {
-        self.plugged
-    }
-}
-fn steam_fake() -> (GamepadThread, Arc<Mutex<Vec<SteamHaptic>>>) {
-    let reports = Arc::new(Mutex::new(Vec::new()));
-    let pads = GamepadThread::spawn_reported(
-        {
-            let reports = reports.clone();
-            move || {
-                Ok(SteamFake {
-                    reports: reports.clone(),
-                    plugged: false,
-                })
-            }
-        },
-        Default::default(),
-    )
-    .unwrap();
-    (pads, reports)
-}
-/// Steam's 0x82 tone on both pads at full gain, held 10 s unless stopped.
-fn steam_tone(reports: &Mutex<Vec<SteamHaptic>>) {
-    let tone = SteamHaptic::new(0, &[0x82, 2, 3, 0]).unwrap();
-    reports.lock().unwrap().push(tone);
-}
-const ON: [u8; 4] = [0xff; 4];
-const OFF: [u8; 4] = [0; 4];
-/// Controller 0's rumble reports, collected until `last` comes or a
-/// second passes.
-fn rumbles_until(pads: &GamepadThread, last: Option<[u8; 4]>) -> Vec<Vec<u8>> {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let mut rumbles = Vec::new();
-    while Instant::now() < deadline {
-        for report in pads.reports() {
-            if let PadReport::Feedback {
-                id: 0,
-                kind: RUMBLE_DATA,
-                data,
-            } = report
-            {
-                rumbles.push(data);
-            }
-        }
-        if last.is_some_and(|last| rumbles.last().is_some_and(|data| *data == last)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    rumbles
-}
-/// No rumble for 100 ms, a dozen feedback polls.
-fn quiet(pads: &GamepadThread) -> bool {
-    let deadline = Instant::now() + Duration::from_millis(100);
-    while Instant::now() < deadline {
-        if pads.reports().any(|report| {
-            matches!(
-                report,
-                PadReport::Feedback {
-                    kind: RUMBLE_DATA,
-                    ..
-                }
-            )
-        }) {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-#[test]
-fn steam_rumble_stops_when_its_controller_leaves() {
-    let (pads, reports) = steam_fake();
-    pads.send(state(0, 1, 0, 0));
-    steam_tone(&reports);
-    assert_eq!(rumbles_until(&pads, Some(ON)), [ON]);
-    pads.send(state(0, 0, 0, 0));
-    assert_eq!(rumbles_until(&pads, Some(OFF)), [OFF]);
-    // Its held tone does not come back.
-    assert!(quiet(&pads));
-}
-
-#[test]
-fn steam_rumble_follows_the_clients_haptics_setting() {
-    let (pads, reports) = steam_fake();
-    let mut injector = super::super::Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    let pads = Arc::new(pads);
-    injector.gamepads = Some(pads.clone());
-    pads.send(state(0, 1, 0, 0));
-    steam_tone(&reports);
-    assert_eq!(rumbles_until(&pads, Some(ON)), [ON]);
-    injector.apply(&Event::Haptics(false)).unwrap();
-    assert_eq!(rumbles_until(&pads, Some(OFF)), [OFF]);
-    // Reports while haptics are off are dropped, not held for later.
-    steam_tone(&reports);
-    assert!(quiet(&pads));
-    injector.apply(&Event::Haptics(true)).unwrap();
-    assert!(quiet(&pads));
-    steam_tone(&reports);
-    assert_eq!(rumbles_until(&pads, Some(ON)), [ON]);
-}
-
-#[test]
-fn steam_rumble_does_not_outlive_a_parked_session() {
-    let (pads, reports) = steam_fake();
-    pads.send(state(0, 1, 0, 0));
-    steam_tone(&reports);
-    assert_eq!(rumbles_until(&pads, Some(ON)), [ON]);
-    // The session ends with the motors running. Its reconnect starts
-    // from stopped motors, so the same tone reaches the new client.
-    pads.park();
-    // The thread takes the release before it polls again.
-    Gate::default().wait_until(|| !pads.shared.queue.lock().unwrap().release);
-    pads.activate();
-    pads.send(state(0, 1, 0, 0));
-    steam_tone(&reports);
-    let rumbles = rumbles_until(&pads, Some(ON));
-    assert_eq!(rumbles.last(), Some(&ON.to_vec()), "{rumbles:?}");
 }
 
 #[test]
@@ -443,92 +196,6 @@ fn a_batchs_wait_counts_from_its_oldest_event() {
     assert!(pads.shared.queue.lock().unwrap().oldest.is_none());
 }
 
-/// A pad whose driver signals an event when its feedback request
-/// completes, as ViGEmBus's notification does.
-struct Signalled {
-    event: Arc<Signal>,
-    ready: Arc<AtomicBool>,
-    plugged: bool,
-}
-impl Pads for Signalled {
-    fn apply(&mut self, _: &Event) -> Result<()> {
-        self.plugged = true;
-        Ok(())
-    }
-    idle!(refresh motion_supported release_all);
-    fn feedback(&mut self) -> Vec<(u16, u16, Vec<u8>)> {
-        // Taking the report re-arms the request.
-        if self.ready.swap(false, Ordering::SeqCst) {
-            vec![(0, 4, vec![0xff; 8])]
-        } else {
-            vec![]
-        }
-    }
-    fn wait_handles(&self, handles: &mut Vec<WaitSource>) {
-        handles.push(self.event.source());
-    }
-    fn feedback_ready(&self) -> bool {
-        self.ready.load(Ordering::SeqCst)
-    }
-    fn plugged(&self) -> bool {
-        self.plugged
-    }
-}
-
-#[test]
-fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
-    #[cfg(windows)]
-    let event = Arc::new(Signal::manual().unwrap());
-    #[cfg(target_os = "linux")]
-    let event = Arc::new(Signal::new().unwrap());
-    let ready = Arc::new(AtomicBool::new(false));
-    // No poll comes within the test: only the event can bring the report.
-    let pads = GamepadThread::spawn_polled(
-        {
-            let (event, ready) = (event.clone(), ready.clone());
-            move || {
-                Ok(Signalled {
-                    event: event.clone(),
-                    ready: ready.clone(),
-                    plugged: false,
-                })
-            }
-        },
-        Default::default(),
-        Polling {
-            every: Duration::from_secs(3600),
-            backoff: BACKOFF,
-            reopen: REOPEN,
-        },
-    )
-    .unwrap();
-    pads.send(state(0, 1, 0, 0));
-    // The first tick runs with the first state; wait until it has.
-    Gate::default().wait_until(|| pads.shared.queue.lock().unwrap().events.is_empty());
-    std::thread::sleep(Duration::from_millis(20));
-    for _ in 0..3 {
-        ready.store(true, Ordering::SeqCst);
-        event.set().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let report = loop {
-            if let Some(report) = pads.reports().next() {
-                break report;
-            }
-            assert!(Instant::now() < deadline, "feedback waited for the poll");
-            std::thread::sleep(Duration::from_millis(1));
-        };
-        assert_eq!(
-            report,
-            PadReport::Feedback {
-                id: 0,
-                kind: 4,
-                data: vec![0xff; 8]
-            }
-        );
-        event.reset().unwrap();
-    }
-}
-
 #[test]
 fn set_policy_does_not_block_while_driver_open_stalls() {
     use butterpollo_input_policy::input_policy::Policy;
@@ -620,7 +287,7 @@ fn guide_override_opens_driver_on_demand_and_releases_cleanly() {
 
 #[test]
 fn unmapped_back_grip_warning_skips_redundant_warning_locks_within_cooldown() {
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let warnings = Arc::new(Warnings::default());
     let (pads, gate, _log) = fake();
     pads.set_warnings(warnings.clone());
     // Force an unmapped grip mask without requiring policy resolution.
@@ -640,7 +307,7 @@ fn unmapped_back_grip_warning_skips_redundant_warning_locks_within_cooldown() {
     assert!(warnings.snapshot().is_empty());
 
     // Switching the sink via `set_warnings` resets the cooldown for the new stream.
-    let next_warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let next_warnings = Arc::new(Warnings::default());
     pads.set_warnings(next_warnings.clone());
     assert!(pads.back_grip_warning_due());
     pads.send(state(0, 1, paddle_bit, 0));
@@ -719,7 +386,7 @@ fn warnings_updates_propagate_to_open_pads_when_version_advances() {
         plugged: bool,
     }
     impl Pads for WarningSpy {
-        fn warnings(&mut self, warnings: Arc<butterpollo_session::session::Warnings>) {
+        fn warnings(&mut self, warnings: Arc<Warnings>) {
             self.synced
                 .lock()
                 .unwrap()
@@ -735,8 +402,8 @@ fn warnings_updates_propagate_to_open_pads_when_version_advances() {
         }
     }
 
-    let initial = Arc::new(butterpollo_session::session::Warnings::default());
-    let updated = Arc::new(butterpollo_session::session::Warnings::default());
+    let initial = Arc::new(Warnings::default());
+    let updated = Arc::new(Warnings::default());
     let synced = Arc::new(Mutex::new(Vec::new()));
     let pads = GamepadThread::spawn_reported(
         {

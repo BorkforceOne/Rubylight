@@ -19,22 +19,14 @@ mod device;
 #[path = "../../../windows/io/src/input/dispatch.rs"]
 mod dispatch;
 mod display_rect;
-#[path = "../../../windows/io/src/input/dualsense_pad.rs"]
-mod dualsense_pad;
 mod ei;
 #[path = "../../../windows/io/src/input/gamepad_backend.rs"]
 mod gamepad_backend;
 mod gamepad_signal;
-#[path = "../../../windows/io/src/input/gamepad_thread.rs"]
-mod gamepad_thread;
 #[path = "../../../windows/io/src/input/gamepads.rs"]
 mod gamepads;
 #[path = "../../../windows/io/src/input/keyboard_mouse.rs"]
 mod keyboard_mouse;
-#[path = "../../../windows/io/src/input/steam_deck_pad.rs"]
-mod steam_deck_pad;
-#[path = "../../../windows/io/src/input/switch2_pad.rs"]
-mod switch2_pad;
 #[path = "../../../windows/io/src/input/tap.rs"]
 mod tap;
 mod touch_pen;
@@ -44,13 +36,14 @@ mod vgamepad;
 mod wayland;
 mod win;
 
+pub use butterpollo_session::gamepad_thread::PadReport;
 pub use desktop::{
     PrivatePads, desktop_refused, ensure_live_dwm, follow_input_desktop, input_desktop_name,
     keep_on_input_desktop, on_input_desktop, raise_sign_in_before_plug, secure_desktop_shown,
 };
 pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, set_rect_hooks};
 use display_rect::{Lookup, WindowLookup};
-pub use gamepad_thread::{GamepadThread, PadReport};
+pub use gamepads::GamepadThread;
 pub use gamepads::Gamepads;
 use keyboard_mouse::{
     EXPLICIT_EXTENDED_KEY, is_modifier, keyboard_identity, mapped_keyboard_identity,
@@ -173,11 +166,6 @@ mod virtual_route {
         })
     }
 }
-/// The Windows host closes its driver handles here after the driver refused one.
-mod vhf_input {
-    pub(super) fn drop_dead_handles() {}
-}
-
 pub struct Injector {
     keys: BTreeSet<u32>,
     key_sources: BTreeMap<u32, u32>,

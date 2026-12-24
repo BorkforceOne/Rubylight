@@ -17,6 +17,10 @@ serde_json.workspace = true
 tracing.workspace = true
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std", "opentype-layout"] }
 
+[features]
+# Native controller fixtures only.
+test-internals = []
+
 [dev-dependencies]
 hex = "0.4"
 

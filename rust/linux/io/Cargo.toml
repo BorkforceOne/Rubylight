@@ -54,6 +54,8 @@ cc = "1"
 pkg-config = "0.3"
 
 [dev-dependencies]
+butterpollo-input-policy = { path = "../../core/input-policy", features = ["test-internals"] }
+butterpollo-session = { path = "../../core/session", features = ["test-internals"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [lints]

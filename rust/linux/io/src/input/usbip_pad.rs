@@ -2,7 +2,7 @@
 //! Each attachment keeps its own socket. Closing that connection removes only
 //! that device, even if a hub port was reused since a disconnection.
 use anyhow::{Context, Result, bail, ensure};
-use butterpollo_input_policy::usbip::{BUS_ID, Device, Export};
+use butterpollo_input_policy::usbip::BUS_ID;
 use rubylight_protocol::usbip as wire;
 use socket2::{Domain, Socket, Type};
 use std::{
@@ -21,89 +21,6 @@ type AddressPair = (SocketAddr, SocketAddr);
 static PENDING: Mutex<BTreeSet<AddressPair>> = Mutex::new(BTreeSet::new());
 type Connections = BTreeMap<(u16, String), (u32, TcpStream)>;
 static ATTACHED: Mutex<Connections> = Mutex::new(BTreeMap::new());
-
-/// The shared controller code passes the path of the platform's USB/IP interface.
-pub(crate) fn usbip_exe() -> Option<PathBuf> {
-    UsbipDriver::find().map(|driver| driver.control)
-}
-
-/// An attached device; dropping it detaches its own port.
-pub(super) struct UsbPad<D: Device> {
-    pub(super) export: Option<Export<D>>,
-    driver: Option<UsbipDriver>,
-    port: u32,
-    /// What a test pad does where a real one is detached.
-    #[cfg(test)]
-    pub(super) on_detach: Option<Box<dyn FnOnce() + Send>>,
-}
-/// The gamepad thread's priority for a USB/IP server thread, for as long as it runs.
-fn input_priority() -> Box<dyn std::any::Any> {
-    // Test servers must not raise their priority.
-    #[cfg(not(test))]
-    let priority: Box<dyn std::any::Any> = Box::new(crate::os_helpers::InputPriority::enter());
-    #[cfg(test)]
-    let priority: Box<dyn std::any::Any> = Box::new(());
-    priority
-}
-impl<D: Device> UsbPad<D> {
-    /// Serves a device on loopback and attaches it.
-    pub(super) fn plug(control: &Path, device: D, period: Duration) -> Result<Self> {
-        let export = Export::listen_started(device, period, input_priority, |peer, server| {
-            UsbipDriver::connected(peer, server).unwrap_or(false)
-        })
-        .context("starting the USB/IP server")?;
-        let driver = UsbipDriver {
-            control: control.to_owned(),
-        };
-        let port = driver.attach(export.port(), BUS_ID)?;
-        Ok(Self {
-            export: Some(export),
-            driver: Some(driver),
-            port,
-            #[cfg(test)]
-            on_detach: None,
-        })
-    }
-    pub(super) fn port(&self) -> u32 {
-        self.port
-    }
-    /// Whether the kernel still has the device.
-    pub(super) fn linked(&self) -> bool {
-        self.export.as_ref().is_none_or(|export| export.imported())
-    }
-    #[cfg(test)]
-    pub(super) fn stub() -> Self {
-        Self {
-            export: None,
-            driver: None,
-            port: 0,
-            on_detach: None,
-        }
-    }
-    /// A served device the kernel never attached.
-    #[cfg(test)]
-    pub(super) fn unlinked(device: D, period: Duration) -> Self {
-        Self {
-            export: Some(Export::listen(device, period).unwrap()),
-            driver: None,
-            port: 0,
-            on_detach: None,
-        }
-    }
-}
-impl<D: Device> Drop for UsbPad<D> {
-    fn drop(&mut self) {
-        #[cfg(test)]
-        if let Some(run) = self.on_detach.take() {
-            run();
-        }
-        if let (Some(driver), Some(export)) = (&self.driver, &self.export)
-            && let Err(error) = driver.detach(self.port, export.port(), BUS_ID)
-        {
-            tracing::warn!(error = format!("{error:#}"), "USB controller detach failed");
-        }
-    }
-}
 
 pub struct UsbipDriver {
     control: PathBuf,
@@ -162,6 +79,23 @@ fn free_ports(status: &str, speed: u32) -> impl Iterator<Item = u32> + '_ {
 }
 
 impl UsbipDriver {
+    pub(super) fn unplug_controller(
+        &self,
+        hub: Option<u32>,
+        tcp: u16,
+        _linked: bool,
+        close: impl FnOnce(),
+    ) {
+        // Only this import's socket can release its port. A seat revocation
+        // may already have removed it, or assigned the number to a new pad.
+        if let Some(port) = hub
+            && let Err(error) = self.detach(port, tcp, BUS_ID)
+        {
+            tracing::warn!(error = format!("{error:#}"), "USB controller detach failed");
+        }
+        close();
+    }
+
     pub fn find() -> Option<Self> {
         crate::process::require_kernel_input().ok()?;
         let control = Path::new(ROOT).join("attach");

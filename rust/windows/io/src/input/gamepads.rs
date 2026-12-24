@@ -12,6 +12,7 @@ use butterpollo_input_policy::{
         XINPUT_X360,
     },
     steam_pad,
+    usbip::{BUS_ID, attached},
     xinput_players::{self, XinputPlayer},
 };
 use rubylight_vgamepad_proto::lifecycle::DriverStatus;
@@ -27,14 +28,19 @@ mod submit;
 #[cfg_attr(target_os = "linux", path = "gamepads/touch.rs")]
 mod touch;
 
+#[cfg_attr(target_os = "linux", path = "gamepads/worker.rs")]
+mod worker;
+
+pub type GamepadThread = butterpollo_session::gamepad_thread::GamepadThread<Gamepads>;
 use attach::profile_name;
 #[cfg(test)]
 use attach::{steam_controller_fallback, steam_controls_fallback, switch_fallback};
+use butterpollo_session::gamepad_thread::{DEFAULT_MOTION_RATE_HZ, PadMemory};
 #[cfg(test)]
 use feedback::{FEEDBACK_DRAIN, poll_feedback};
 use feedback::{FeedbackFailure, SlotFeedbackCounters};
-/// Default client motion sensor request rate (Hz) for DualSense, DS4, and Switch Pro profiles.
-pub(in crate::input) const DEFAULT_MOTION_RATE_HZ: u16 = 200;
+#[cfg(all(test, windows))]
+pub(crate) use worker::tests::fake;
 /// Motion sensor request rate (Hz) for `vhf_steam` (matches the Steam Controller 2026's 4 ms HID cadence).
 pub(in crate::input) const VHF_STEAM_MOTION_RATE_HZ: u16 = 250;
 #[cfg(windows)]
@@ -49,6 +55,34 @@ pub(super) use slots::{Slot, request};
 use submit::profile_button_word;
 pub(super) use touch::GamepadTouchRequest;
 use touch::{CCAP_DUAL_TOUCHPAD, gamepad_touch_request};
+
+type UsbDeck = attached::DeckPad<UsbipDriver, Slot>;
+type UsbSwitch2 = attached::Switch2Pad<UsbipDriver, Slot>;
+type UsbDualSense = attached::DualSensePad<UsbipDriver, Slot>;
+
+impl attached::Slot for Slot {
+    fn id(&self) -> u16 {
+        self.id()
+    }
+}
+
+impl attached::Importer for UsbipDriver {
+    fn start_thread() -> Box<dyn std::any::Any> {
+        #[cfg(not(test))]
+        return Box::new(crate::os_helpers::InputPriority::enter());
+        #[cfg(test)]
+        Box::new(())
+    }
+    fn connected(peer: std::net::SocketAddr, server: std::net::SocketAddr) -> Result<bool> {
+        Self::connected(peer, server)
+    }
+    fn attach(&self, tcp: u16) -> Result<u32> {
+        self.attach(tcp, BUS_ID)
+    }
+    fn detach(&self, hub: Option<u32>, tcp: u16, linked: bool, close: impl FnOnce()) {
+        self.unplug_controller(hub, tcp, linked, close);
+    }
+}
 
 /// The XInput players taken by the pads of every stream.
 #[cfg(all(windows, not(test)))]
@@ -89,7 +123,7 @@ pub struct Gamepads {
     /// reappears after sleep.
     dropped: BTreeSet<u16>,
     /// Steam Deck clients' controllers attached as real Steam Decks.
-    pub(super) decks: BTreeMap<u16, steam_deck_pad::DeckPad>,
+    pub(super) decks: BTreeMap<u16, UsbDeck>,
     /// Controllers a Steam Deck could not be attached for; they keep their
     /// VHF pad until they arrive again.
     deck_failed: BTreeSet<u16>,
@@ -116,10 +150,10 @@ pub struct Gamepads {
     /// driver refused their handle: each controller's replayed arrival keeps
     /// its answer instead of asking again (#138).
     carried_steam: BTreeMap<u16, bool>,
-    pub(super) dualsenses: BTreeMap<u16, dualsense_pad::DualSensePad>,
+    pub(super) dualsenses: BTreeMap<u16, UsbDualSense>,
     dualsense_failed: BTreeSet<u16>,
     /// Controllers attached as Switch 2 Pro Controllers over usbip-win2.
-    pub(super) switch2s: BTreeMap<u16, switch2_pad::Switch2Pad>,
+    pub(super) switch2s: BTreeMap<u16, UsbSwitch2>,
     /// Controllers a Switch 2 Pro Controller could not be attached for; they
     /// keep their VHF pad until they arrive again.
     switch2_failed: BTreeSet<u16>,
@@ -191,20 +225,6 @@ pub struct Gamepads {
 #[cfg(test)]
 pub(super) type TestAttachHook =
     std::sync::Arc<dyn Fn(attach::AttachKind, u16) -> Result<()> + Send + Sync>;
-
-/// What pads closed after the driver refused their handle hand to the pads
-/// opened next (#138).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct PadMemory {
-    /// Whether Steam was running at each controller's arrival.
-    pub(super) steam_at_arrival: BTreeMap<u16, bool>,
-    /// Controllers left without a Steam Controller, whose warning is up.
-    pub(super) steam_fallbacks: BTreeSet<u16>,
-    /// Controllers playing as a DualShock 4 because XInput was full, whose notice is up.
-    pub(super) past_xinput: BTreeSet<u16>,
-    /// Each controller's last reported battery.
-    pub(super) batteries: BTreeMap<u16, (u8, u8)>,
-}
 
 /// How often each pad the driver's device lost is created again while the
 /// driver keeps refusing, so a sleep that leaves the driver gone is not asked
@@ -371,7 +391,7 @@ impl Gamepads {
             decks: BTreeMap::new(),
             deck_failed: BTreeSet::new(),
             steam_at_arrival: BTreeMap::new(),
-            steam_running: steam_deck_pad::steam_running,
+            steam_running: crate::steam::is_running,
             steam_fallbacks: BTreeSet::new(),
             #[cfg(all(windows, not(test)))]
             xinput: &XINPUT_PLAYERS,
@@ -1280,9 +1300,7 @@ impl Gamepads {
         self.dualsenses.values().flat_map(|p| p.speaker()).collect()
     }
     pub(super) fn audio_out_ready(&self) -> bool {
-        self.dualsenses
-            .values()
-            .any(dualsense_pad::DualSensePad::audio_out_ready)
+        self.dualsenses.values().any(UsbDualSense::audio_out_ready)
     }
     pub(super) fn audio(&mut self, id: u16, kind: u16, payload: &[u8]) {
         if let Some(pad) = self.dualsenses.get(&id) {

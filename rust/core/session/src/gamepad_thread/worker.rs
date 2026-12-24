@@ -4,14 +4,14 @@ use super::*;
 
 /// Wait without the queue's lock until an event is queued, a driver signals
 /// feedback in `handles` (after the wake event at 0), or `timeout` passes.
-fn wait<'a>(
-    shared: &'a Shared,
+fn wait<'a, D: Driver>(
+    shared: &'a Shared<D>,
     queue: MutexGuard<'a, Queue>,
-    handles: &mut [WaitSource],
+    handles: &mut [D::Source],
     timeout: Option<Duration>,
 ) -> MutexGuard<'a, Queue> {
     drop(queue);
-    if let Err(error) = gamepad_signal::wait(handles, timeout) {
+    if let Err(error) = D::wait(&shared.wake_event, handles, timeout) {
         tracing::error!(%error, "the virtual controllers' thread could not wait for events");
         std::thread::sleep(timeout.unwrap_or(POLL).min(POLL));
     }
@@ -97,8 +97,8 @@ pub(super) fn prune_recovery_memory(losses: &mut Losses, event: &Event) {
     }
 }
 
-pub(super) fn run<P: Pads>(
-    shared: &Arc<Shared>,
+pub(super) fn run<D: Driver, P: Pads<D::Source>>(
+    shared: &Arc<Shared<D>>,
     mut open: impl FnMut() -> Result<P>,
     reports: &mpsc::Sender<PadReport>,
     poll: Polling,
@@ -107,9 +107,6 @@ pub(super) fn run<P: Pads>(
         let shared = Arc::clone(shared);
         Arc::new(move || shared.wake())
     };
-    // Mock workers must not boost their priority or register a Windows task.
-    #[cfg(not(test))]
-    let _priority = crate::os_helpers::InputPriority::enter();
     let report = |report| {
         if !shared.parked.load(Ordering::Acquire) && reports.send(report).is_ok() {
             shared.feedback_pending.store(true, Ordering::SeqCst);
@@ -142,7 +139,8 @@ pub(super) fn run<P: Pads>(
     let mut last_audio_retained = u16::MAX;
     let mut events = VecDeque::new();
     let mut guides = VecDeque::new();
-    let mut handles = Vec::new();
+    let mut handles = D::sources(&shared.wake_event);
+    let reserved = handles.len();
     let mut stats = Stats::default();
     let mut queued = None;
     // What pads opened anew need to plug each controller as the type it was,
@@ -204,8 +202,7 @@ pub(super) fn run<P: Pads>(
                 }) {
                     break (false, None);
                 }
-                handles.clear();
-                handles.push(shared.wake_event.source());
+                handles.truncate(reserved);
                 if let Some(pads) = &pads {
                     pads.wait_handles(&mut handles);
                 }
@@ -236,7 +233,7 @@ pub(super) fn run<P: Pads>(
             if let Err(error) = pads_now.set_policy(policy)
                 && !pads_now.lost()
             {
-                shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller policy update failed ({error:#}); some controls may not work. Check the selected gamepad profile and virtual driver."), butterpollo_session::session::EVENT_PERIOD);
+                shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller policy update failed ({error:#}); some controls may not work. Check the selected gamepad profile and virtual driver."), EVENT_PERIOD);
             }
             shared
                 .steam_pads
@@ -257,7 +254,7 @@ pub(super) fn run<P: Pads>(
             if let Err(error) = released
                 && !pads.lost()
             {
-                shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller release failed ({error:#}); held controls may remain active. Check the virtual gamepad driver."), butterpollo_session::session::EVENT_PERIOD);
+                shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("Controller release failed ({error:#}); held controls may remain active. Check the virtual gamepad driver."), EVENT_PERIOD);
             }
         }
         if release {
@@ -476,7 +473,7 @@ pub(super) fn run<P: Pads>(
                         tell_start_failure(shared, &why);
                         continue;
                     }
-                    shared.warnings.lock().unwrap().event("input_gamepad_injection", "Controller input failed; some controls may not work. Check the selected gamepad profile and virtual driver.", butterpollo_session::session::EVENT_PERIOD);
+                    shared.warnings.lock().unwrap().event("input_gamepad_injection", "Controller input failed; some controls may not work. Check the selected gamepad profile and virtual driver.", EVENT_PERIOD);
                 }
                 Ok(()) => {
                     if losses.warned && losses.recovered(Instant::now()) {
@@ -664,13 +661,17 @@ pub(super) fn run<P: Pads>(
 }
 
 /// Says why a controller's pad did not start. A launch that waits for it passes this on.
-fn tell_start_failure(shared: &Shared, why: &str) {
-    shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("The virtual controller did not start: {why}. Check Rubylight's gamepad driver or choose another controller type."), butterpollo_session::session::EVENT_PERIOD);
+fn tell_start_failure<D: Driver>(shared: &Shared<D>, why: &str) {
+    shared.warnings.lock().unwrap().event("input_gamepad_injection", format!("The virtual controller did not start: {why}. Check Rubylight's gamepad driver or choose another controller type."), EVENT_PERIOD);
 }
 
 /// Drains buffered DualSense speaker and haptics frames from `pads` into `shared`
 /// and signals `feedback_waker` when anything was queued.
-fn drain_waveform_out<P: Pads>(shared: &Shared, pads: &mut P, now: Instant) {
+fn drain_waveform_out<D: Driver, P: Pads<D::Source>>(
+    shared: &Shared<D>,
+    pads: &mut P,
+    now: Instant,
+) {
     let mut wake_feedback = false;
     let speaker = pads.speaker();
     if !speaker.is_empty() && !shared.parked.load(Ordering::Acquire) {

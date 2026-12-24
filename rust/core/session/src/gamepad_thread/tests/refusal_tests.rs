@@ -20,7 +20,7 @@ impl Pads for Refusing {
             .push(format!("{} {event:?}", self.opened));
         if matches!(event, Event::Controller { .. }) && self.refuse.load(Ordering::SeqCst) {
             self.lost = true;
-            return Err(crate::input::gamepad_backend::fake::refused());
+            return Err(anyhow::anyhow!("the driver refused the handle"));
         }
         Ok(())
     }
@@ -68,7 +68,7 @@ type RefusingThread = (
     GamepadThread,
     Arc<Mutex<Vec<String>>>,
     Arc<AtomicBool>,
-    Arc<butterpollo_session::session::Warnings>,
+    Arc<Warnings>,
 );
 fn refusing(refuse: bool) -> RefusingThread {
     refusing_with(
@@ -88,7 +88,7 @@ fn refusing(refuse: bool) -> RefusingThread {
 fn refusing_with(refuse: bool, poll: Polling) -> RefusingThread {
     let log = Arc::new(Mutex::new(Vec::new()));
     let refuse = Arc::new(AtomicBool::new(refuse));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let warnings = Arc::new(Warnings::default());
     let mut opened = 0;
     let pads = GamepadThread::spawn_polled(
         {
@@ -210,7 +210,7 @@ fn a_driver_that_keeps_refusing_the_handle_backs_off_and_is_named() {
     assert_eq!(entries.len(), 1, "only the driver warning");
     assert_eq!(entries[0].code, DRIVER_LOST);
     assert!(
-        entries[0].message.contains("Rubylight Virtual Gamepad"),
+        entries[0].message.contains("virtual gamepad driver"),
         "{}",
         entries[0].message
     );
@@ -412,7 +412,7 @@ fn a_driver_that_will_not_open_after_a_refusal_is_tried_every_retry_without_stop
     let log = Arc::new(Mutex::new(Vec::new()));
     let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let device_back = Arc::new(AtomicBool::new(false));
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let warnings = Arc::new(Warnings::default());
     let pads = GamepadThread::spawn_polled(
         {
             let (log, attempts, device_back) = (log.clone(), attempts.clone(), device_back.clone());
@@ -531,14 +531,15 @@ fn refusals_back_off_then_stop_unless_pads_work_a_minute_in_between() {
     assert!(!losses.stopped());
     // The warning names the driver, says whether its device is there and
     // how many reopens are left.
-    let backing_off = lost_warning(true, 1, Duration::from_secs(15), Duration::from_secs(60));
-    assert!(backing_off.contains("Rubylight Virtual Gamepad"));
+    let backing_off =
+        lost_warning::<Fake>(true, 1, Duration::from_secs(15), Duration::from_secs(60));
+    assert!(backing_off.contains("virtual gamepad driver"));
     assert!(!backing_off.contains("device is gone"));
     assert!(backing_off.contains("up to 1 more time, at least 15 seconds apart"));
     assert!(
         backing_off.contains("then only when a controller is used, at most once every 60 seconds")
     );
-    let stopped = lost_warning(false, 0, Duration::from_secs(60), Duration::from_secs(60));
+    let stopped = lost_warning::<Fake>(false, 0, Duration::from_secs(60), Duration::from_secs(60));
     assert!(stopped.contains("device is gone"));
     assert!(stopped.contains(
         "only when a controller is used, at most once every 60 seconds, until a controller reconnects or the next stream or game launch starts"
@@ -623,7 +624,7 @@ fn setup_replay_clears_departed_identities_and_obsolete_recovery_memory() {
     // 3. During #138 recovery while pads are closed, departing or freshly reconnecting
     //    clears obsolete carried Steam answers while keeping steam_fallbacks for reopened pads.
     let mut losses = Losses {
-        memory: Some(crate::input::gamepads::PadMemory {
+        memory: Some(PadMemory {
             steam_at_arrival: [(0, false), (1, false)].into(),
             steam_fallbacks: [0].into(),
             past_xinput: Default::default(),

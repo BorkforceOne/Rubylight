@@ -698,6 +698,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
  "zip",

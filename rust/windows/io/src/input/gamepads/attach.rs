@@ -1,7 +1,7 @@
 //! Virtual gamepad profile selection, USB/IP attachment, and fallback warnings for [`Gamepads`].
 
-use super::super::gamepad_thread::LOST_SPAN;
 use super::*;
+use butterpollo_session::gamepad_thread::LOST_SPAN;
 
 const USB_DRIVER: &str = if cfg!(windows) {
     "usbip-win2"
@@ -76,9 +76,9 @@ pub(in crate::input) enum AttachKind {
 
 pub(super) enum AttachOutcome {
     SteamNotRunning,
-    Deck(Result<steam_deck_pad::DeckPad>),
-    Switch2(Result<switch2_pad::Switch2Pad>),
-    DualSense(Result<dualsense_pad::DualSensePad>),
+    Deck(Result<UsbDeck>),
+    Switch2(Result<UsbSwitch2>),
+    DualSense(Result<UsbDualSense>),
 }
 
 pub(in crate::input) struct CompletedAttach {
@@ -564,7 +564,7 @@ impl Gamepads {
             }
             return Ok(false);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
+        let Some(driver) = UsbipDriver::find() else {
             if mode == DeckPad::SteamDeck {
                 #[cfg(windows)]
                 self.warnings.set("input_steam_deck", "Steam Deck controller unavailable: usbip-win2 is not installed, so the Deck's controls arrive as a virtual pad. Install usbip-win2 on the host to pass the Deck through as a Steam Deck, then reconnect.");
@@ -583,7 +583,7 @@ impl Gamepads {
                     "Steam Deck USB attachment cancelled"
                 )));
             }
-            if mode == DeckPad::Auto && !steam_deck_pad::steam_running() {
+            if mode == DeckPad::Auto && !crate::steam::is_running() {
                 return AttachOutcome::SteamNotRunning;
             }
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -591,9 +591,7 @@ impl Gamepads {
                     "Steam Deck USB attachment cancelled"
                 )));
             }
-            AttachOutcome::Deck(
-                Slot::reserve().and_then(|slot| steam_deck_pad::DeckPad::plug(&exe, slot)),
-            )
+            AttachOutcome::Deck(Slot::reserve().and_then(|slot| UsbDeck::plug(driver, slot)))
         }) {
             self.warnings.set("input_steam_deck", deck_issue(&error));
             self.deck_failed.insert(id);
@@ -650,7 +648,7 @@ impl Gamepads {
             }
             return Ok(forced);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
+        let Some(driver) = UsbipDriver::find() else {
             let error = anyhow::anyhow!(USB_MISSING);
             self.switch2_failed.insert(id);
             tracing::warn!(
@@ -671,9 +669,7 @@ impl Gamepads {
                     "Switch 2 Pro Controller USB attachment cancelled"
                 )));
             }
-            AttachOutcome::Switch2(
-                Slot::reserve().and_then(|slot| switch2_pad::Switch2Pad::plug(&exe, slot)),
-            )
+            AttachOutcome::Switch2(Slot::reserve().and_then(|slot| UsbSwitch2::plug(driver, slot)))
         }) {
             self.switch2_failed.insert(id);
             if forced {
@@ -1073,7 +1069,7 @@ impl Gamepads {
             }
             return Ok(forced);
         }
-        let Some(exe) = steam_deck_pad::usbip_exe() else {
+        let Some(driver) = UsbipDriver::find() else {
             let error = anyhow::anyhow!(USB_MISSING);
             self.dualsense_failed.insert(id);
             self.warnings
@@ -1084,16 +1080,18 @@ impl Gamepads {
             return Ok(false);
         };
         let audio_wake = self.wake.clone();
-        if let Err(error) = self.spawn_attach(AttachKind::DualSense, id, move |cancel| {
-            if cancel.load(std::sync::atomic::Ordering::Acquire) {
-                return AttachOutcome::DualSense(Err(anyhow::anyhow!(
-                    "DualSense USB attachment cancelled"
-                )));
-            }
-            AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
-                dualsense_pad::DualSensePad::plug(&exe, slot, id, caps, audio_wake, &cancel)
-            }))
-        }) {
+        if let Err(error) =
+            self.spawn_attach(AttachKind::DualSense, id, move |cancel| {
+                if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                    return AttachOutcome::DualSense(Err(anyhow::anyhow!(
+                        "DualSense USB attachment cancelled"
+                    )));
+                }
+                AttachOutcome::DualSense(Slot::reserve().and_then(|slot| {
+                    UsbDualSense::plug(driver, slot, id, caps, audio_wake, &cancel)
+                }))
+            })
+        {
             self.dualsense_failed.insert(id);
             if forced {
                 return Err(error);

@@ -10,7 +10,7 @@ use windows::Win32::{
 };
 
 pub(super) type WaitSource = HANDLE;
-pub(super) struct Signal(OwnedHandle);
+pub struct Signal(OwnedHandle);
 
 impl Signal {
     pub(super) fn new() -> io::Result<Self> {
@@ -29,9 +29,9 @@ impl Signal {
         HANDLE(self.0.as_raw_handle())
     }
 
-    pub(super) fn set(&self) -> windows::core::Result<()> {
+    pub(super) fn set(&self) -> io::Result<()> {
         // SAFETY: self owns the event through this call.
-        unsafe { SetEvent(self.source()) }
+        unsafe { SetEvent(self.source()) }.map_err(io::Error::other)
     }
 
     #[cfg(test)]
@@ -46,10 +46,7 @@ impl Signal {
     }
 }
 
-pub(super) fn wait(
-    sources: &mut [WaitSource],
-    timeout: Option<Duration>,
-) -> windows::core::Result<()> {
+pub(super) fn wait(sources: &mut [WaitSource], timeout: Option<Duration>) -> io::Result<()> {
     // Round up so an early return cannot turn a deadline into a busy loop.
     let ms = timeout.map_or(INFINITE, |timeout| {
         u32::try_from(timeout.as_micros().div_ceil(1000))
@@ -58,7 +55,7 @@ pub(super) fn wait(
     // SAFETY: the shared wake event and the driver's events remain owned by the
     // worker while it waits. No other thread can close the driver's handles.
     if unsafe { WaitForMultipleObjects(sources, false, ms) } == WAIT_FAILED {
-        return Err(windows::core::Error::from_thread());
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }

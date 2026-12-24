@@ -78,7 +78,12 @@ impl Losses {
 
 /// The console warning for a driver that keeps refusing the pads' handle,
 /// with how many more times it is opened again.
-pub(super) fn lost_warning(present: bool, left: usize, retry: Duration, slow: Duration) -> String {
+pub(super) fn lost_warning<D: Driver>(
+    present: bool,
+    left: usize,
+    retry: Duration,
+    slow: Duration,
+) -> String {
     let gone = if present {
         ""
     } else {
@@ -95,15 +100,13 @@ pub(super) fn lost_warning(present: bool, left: usize, retry: Duration, slow: Du
             retry.as_secs()
         ),
     };
-    format!(
-        "The virtual gamepad driver (Rubylight Virtual Gamepad) keeps refusing the host's connection (0x80070006){gone}. {next}. If controllers stay unavailable, disable and re-enable Rubylight Virtual Gamepad under System devices in Device Manager, or run Rubylight setup again."
-    )
+    D::refusal(gone, &next)
 }
 
 /// Counts a refusal and sets when the driver is opened again; the console
 /// warns from the LOST_LIMIT'th.
-pub(super) fn count_refusal(
-    shared: &Shared,
+pub(super) fn count_refusal<D: Driver>(
+    shared: &Shared<D>,
     losses: &mut Losses,
     retry: &mut Option<Instant>,
     present: bool,
@@ -115,7 +118,7 @@ pub(super) fn count_refusal(
     if losses.warned {
         shared.warnings.lock().unwrap().set(
             DRIVER_LOST,
-            lost_warning(
+            lost_warning::<D>(
                 present,
                 STOP_LIMIT.saturating_sub(losses.count),
                 wait,
@@ -127,8 +130,8 @@ pub(super) fn count_refusal(
 }
 
 /// Closes pads whose driver refused their handle and schedules reopen (#138).
-pub(super) fn forget_lost<P: Pads>(
-    shared: &Shared,
+pub(super) fn forget_lost<D: Driver, P: Pads<D::Source>>(
+    shared: &Shared<D>,
     pads: &mut Option<P>,
     losses: &mut Losses,
     retry: &mut Option<Instant>,
@@ -143,7 +146,7 @@ pub(super) fn forget_lost<P: Pads>(
     // keyboard/mouse/touchpad endpoints) before PnP recovery so no stale handle
     // wedges the devnode teardown/restart (#138, #310).
     *pads = None;
-    super::super::vhf_input::drop_dead_handles();
+    D::drop_dead_handles();
     shared.prepared_vhf_xbox.store(0, Ordering::Release);
     shared.audio_ready.store(0, Ordering::Release);
     if !present {
@@ -160,7 +163,8 @@ pub(super) fn forget_lost<P: Pads>(
         device = if present { "present" } else { "gone" },
         refusals = losses.count,
         reopen_in = ?reopen_in,
-        "the virtual gamepad driver refused the host's handle (0x80070006/0x80070103/0x8007050B): its controllers are closed and the driver will be opened again{}",
+        "the virtual gamepad driver refused the host's handle{}: its controllers are closed and the driver will be opened again{}",
+        D::REFUSAL_CODES,
         if losses.stopped() {
             " at input only, until a controller reconnects or the next stream or game launch starts"
         } else {
@@ -171,8 +175,8 @@ pub(super) fn forget_lost<P: Pads>(
 }
 
 /// Opens the driver, retrying faster while bounded PnP recovery is active.
-pub(super) fn open_driver<P: Pads>(
-    shared: &Shared,
+pub(super) fn open_driver<D: Driver, P: Pads<D::Source>>(
+    shared: &Shared<D>,
     open: &mut impl FnMut() -> Result<P>,
     losses: &mut Losses,
     retry: &mut Option<Instant>,
@@ -193,10 +197,11 @@ pub(super) fn open_driver<P: Pads>(
         }
         Err(error) => {
             losses.recovering = P::recovering_driver();
-            shared.warnings.lock().unwrap().set(
-                "input_gamepad",
-                super::super::gamepad_backend::unavailable(&error),
-            );
+            shared
+                .warnings
+                .lock()
+                .unwrap()
+                .set("input_gamepad", D::unavailable(&error));
             if P::refused_for_good(&error) {
                 shared.refused.store(true, Ordering::Release);
                 // A launch about to wait holds the queue: it sees this, or is woken.

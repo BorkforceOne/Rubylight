@@ -109,6 +109,8 @@ test-devices = ["rubylight-linux-io/test-devices"]
 test-session-lock = ["rubylight-linux-io/test-session-lock"]
 
 [dev-dependencies]
+butterpollo-input-policy = { path = "../../core/input-policy", features = ["test-internals"] }
+butterpollo-session = { path = "../../core/session", features = ["test-internals"] }
 # Already in the workspace (butterpollo-session); writes the tray badge dump.
 png = "0.18"
 tempfile = "3.23"

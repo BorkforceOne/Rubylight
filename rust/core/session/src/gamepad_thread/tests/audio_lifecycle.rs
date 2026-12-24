@@ -274,31 +274,8 @@ fn parking_releases_controls_without_unplugging_and_arrival_becomes_ready() {
 }
 
 #[test]
-fn missing_driver_is_visible_without_blocking_other_input() {
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let pads = GamepadThread::spawn_reported::<Fake>(
-        || anyhow::bail!("test driver missing"),
-        warnings.clone(),
-    )
-    .unwrap();
-    pads.send(state(0, 1, 0, 0));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while warnings.snapshot().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let entries = warnings.snapshot();
-    assert_eq!(entries[0].code, "input_gamepad");
-    assert!(entries[0].message.contains("test driver missing"));
-    assert!(
-        entries[0]
-            .message
-            .contains("keyboard and mouse remain available")
-    );
-}
-
-#[test]
 fn an_unmapped_back_grip_press_shows_a_hint_and_still_reaches_the_pads() {
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let warnings = Arc::new(Warnings::default());
     let gate = Arc::new(Gate::default());
     gate.open();
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -338,37 +315,6 @@ fn an_unmapped_back_grip_press_shows_a_hint_and_still_reaches_the_pads() {
     assert!(matches!(reached.len(), 2 | 3));
 }
 
-/// A Steam Controller that Automatic chose (on-screen Steam Controller controls while Steam
-/// runs) has every back grip: an unmapped press says nothing, unlike on another controller's pad.
-#[test]
-fn an_automatic_steam_controller_keeps_its_back_grips_without_a_hint() {
-    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
-    let mut pads = GamepadThread::spawn_reported(
-        || {
-            Ok(SteamFake {
-                reports: Arc::default(),
-                plugged: false,
-            })
-        },
-        warnings.clone(),
-    )
-    .unwrap();
-    pads.unmapped_grips = 0x0f_0000.into();
-    pads.send(Event::Arrival {
-        id: 0,
-        kind: 1,
-        capabilities: 0x600,
-        buttons: 0x0f_0000,
-    });
-    assert!(pads.wait_ready(1, Duration::from_secs(10)));
-    pads.send(state(0, 1, 0x01_0000, 0));
-    assert!(warnings.snapshot().is_empty());
-    pads.send(state(1, 0b11, 0x01_0000, 0));
-    let entries = warnings.snapshot();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].code, "input_back_grips");
-}
-
 #[test]
 fn queueing_never_waits_for_a_stalled_driver() {
     let (pads, gate, log) = fake();
@@ -387,75 +333,6 @@ fn queueing_never_waits_for_a_stalled_driver() {
     let mut expected = logged(&[state(0, 1, 0, 0)]);
     expected.push("unplugged".into());
     assert_eq!(*log.lock().unwrap(), expected);
-}
-
-#[test]
-fn keyboard_and_mouse_do_not_wait_for_a_stalled_driver() {
-    static INJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let (pads, gate, _) = fake();
-    let mut injector = super::super::super::Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    injector.gamepads = Some(Arc::new(pads));
-    injector.inject = |inputs| {
-        INJECTED.fetch_add(inputs.len(), Ordering::Relaxed);
-        inputs.len()
-    };
-    let controller = |buttons| Event::Controller {
-        id: 0,
-        active: 1,
-        buttons,
-        left_trigger: 0,
-        right_trigger: 0,
-        sticks: [0; 4],
-    };
-    injector.apply(&controller(0)).unwrap();
-    gate.wait_entered(1);
-    // Nothing reaches the desktop, but keyboard and mouse take the
-    // production batching path while the driver call cannot return.
-    for buttons in 1..20 {
-        assert!(
-            injector
-                .apply_all(&[
-                    controller(buttons),
-                    Event::Keyboard {
-                        key: 0x46,
-                        down: true,
-                        flags: 0,
-                        modifiers: 0,
-                    },
-                    Event::Keyboard {
-                        key: 0x46,
-                        down: false,
-                        flags: 0,
-                        modifiers: 0,
-                    },
-                    Event::Relative { x: 0, y: 0 },
-                ])
-                .is_empty()
-        );
-    }
-    let entered = gate.entered.load(Ordering::SeqCst);
-    gate.open();
-    assert_eq!(entered, 1);
-    assert_eq!(INJECTED.load(Ordering::Relaxed), 19 * 3);
-}
-
-#[test]
-fn disconnect_does_not_wait_for_the_gamepad_driver() {
-    let (pads, gate, log) = fake();
-    let mut injector = super::super::super::Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    injector.gamepads = Some(Arc::new(pads));
-    injector.gamepads.as_ref().unwrap().send(state(0, 1, 1, 42));
-    gate.wait_entered(1);
-    injector.detach_gamepads();
-    drop(injector);
-    assert!(log.lock().unwrap().is_empty());
-    gate.open();
-    gate.wait_until(|| {
-        log.lock()
-            .unwrap()
-            .last()
-            .is_some_and(|entry| entry == "unplugged")
-    });
 }
 
 #[test]

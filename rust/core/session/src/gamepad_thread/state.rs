@@ -164,12 +164,21 @@ pub(super) fn enqueue(events: &mut VecDeque<Event>, event: Event) -> bool {
 /// How often the thread polls feedback while pads are plugged, and how soon
 /// it opens a driver again; tests shorten both.
 #[derive(Clone, Copy)]
-pub(super) struct Polling {
-    pub(super) every: Duration,
+pub struct Polling {
+    pub every: Duration,
     /// Graduated retry backoff steps (`2s -> 5s -> 15s -> 60s` in production).
-    pub(super) backoff: [Duration; 4],
+    pub backoff: [Duration; 4],
     /// Fast poll interval while bounded PnP recovery is actively restarting the driver.
-    pub(super) reopen: Duration,
+    pub reopen: Duration,
+}
+impl Default for Polling {
+    fn default() -> Self {
+        Self {
+            every: POLL,
+            backoff: BACKOFF,
+            reopen: REOPEN,
+        }
+    }
 }
 impl Polling {
     pub(super) fn next(&self, now: Instant) -> Instant {

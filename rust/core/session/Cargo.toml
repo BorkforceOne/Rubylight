@@ -31,7 +31,12 @@ uuid = { version = "1.18", features = ["v4", "v5", "serde"] }
 zeroize = "1"
 zip = { version = "4.6", default-features = false }
 
+[features]
+# Native controller fixtures only.
+test-internals = []
+
 [dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 butterpollo-media-policy = { path = "../media-policy", features = ["test-internals"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3.23"

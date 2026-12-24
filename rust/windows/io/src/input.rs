@@ -29,17 +29,13 @@ mod desktop;
 mod device_removal;
 mod dispatch;
 mod display_rect;
-mod dualsense_pad;
 mod gamepad_backend;
 mod gamepad_signal;
-mod gamepad_thread;
 mod gamepads;
 mod keyboard_mouse;
 mod keyboard_scale;
 mod lock_curtain;
 mod private_pad;
-mod steam_deck_pad;
-mod switch2_pad;
 mod tap;
 mod touch_pen;
 mod usbip_pad;
@@ -51,6 +47,7 @@ mod xinput_pad;
 mod xinputhid_target;
 
 pub use administrator::{administrator_needed, limit_gamepad};
+pub use butterpollo_session::gamepad_thread::PadReport;
 pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
     on_input_desktop, secure_desktop_shown,
@@ -61,10 +58,10 @@ pub use display_rect::{OsCursorReading, RectHooks, set_rect_hooks};
 #[cfg(test)]
 use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, cursor_in_stream, display_rect};
 pub use gamepad_backend::{GamepadDriver, gamepad_driver, gamepad_driver_problem};
+pub use gamepads::GamepadThread;
 /// Gated fake pads for other modules' tests.
 #[cfg(test)]
-pub(crate) use gamepad_thread::tests::fake as fake_pads;
-pub use gamepad_thread::{GamepadThread, PadReport};
+pub(crate) use gamepads::fake as fake_pads;
 pub use gamepads::{Gamepads, open_interface};
 use keyboard_mouse::{
     EXPLICIT_EXTENDED_KEY, inject, is_modifier, keyboard_identity, mapped_keyboard_identity,
