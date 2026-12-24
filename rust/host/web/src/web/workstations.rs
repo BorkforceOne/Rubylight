@@ -876,6 +876,7 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
             },
             _ => return error(StatusCode::METHOD_NOT_ALLOWED, "Use GET or POST."),
         };
+        let ending = runtime.clone();
         let status = matches!(op, Management::Status);
         let result = tokio::task::spawn_blocking(move || {
             let mut value = runtime.management(&h, op)?;
@@ -904,6 +905,10 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         use rubylight_native_api::error::ErrorCode;
         return match result {
             Ok(Ok(value)) => response(StatusCode::OK, value),
+            Ok(Err(ErrorCode::SessionBusy)) if ending.ending_why().is_some() => error(
+                StatusCode::CONFLICT,
+                ending.ending_why().unwrap_or_default(),
+            ),
             Ok(Err(ErrorCode::RevisionConflict | ErrorCode::NotSessionOwner)) => {
                 refused(AccessError::Conflict)
             }

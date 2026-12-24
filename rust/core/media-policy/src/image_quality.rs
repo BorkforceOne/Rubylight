@@ -223,7 +223,13 @@ fn placement(source: (usize, usize), target: (usize, usize)) -> [f64; 4] {
     if (w - tw).abs() < 1. && (h - th).abs() < 1. {
         [0., 0., tw, th]
     } else {
-        [(tw - w) / 2., (th - h) / 2., w, h]
+        let (x, y) = ((tw - w) / 2., (th - h) / 2.);
+        // Pixel for pixel the bars are whole pixels, as in the shader.
+        if scale == 1. {
+            [x.floor(), y.floor(), w, h]
+        } else {
+            [x, y, w, h]
+        }
     }
 }
 

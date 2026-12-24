@@ -528,6 +528,8 @@ trait Plane: Send + Sync {
     fn tick(&self, h: &Shared);
     /// Signs out the End that is under way.
     fn sign_out(&self, h: &Shared);
+    /// What to say of a request refused because Work is ending.
+    fn ending_why(&self) -> Option<&'static str>;
     fn pc_lock(&self, h: &Shared, lock: Lock);
 }
 pub fn access_path(peer: SocketAddr) -> AccessPath {
@@ -852,6 +854,9 @@ impl WorkstationRuntime {
     }
     pub(crate) fn retry_cleanup(&self) -> AnyResult<()> {
         self.engine.retry_cleanup()
+    }
+    pub fn ending_why(&self) -> Option<&'static str> {
+        self.engine.ending_why()
     }
     pub fn capabilities(&self) -> wire::WorkstationCapabilities {
         self.resources.services.capabilities()
@@ -1227,6 +1232,10 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             return self.request_while_ending(h, c, path, &r, &ending);
         }
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
+        // An End may have been admitted while this waited for the lock.
+        if let Some(ending) = self.ending() {
+            return self.request_while_ending(h, c, path, &r, &ending);
+        }
         live.expire_start();
         let mut grant = grant(h, c, path).ok_or(Denied)?;
         if matches!(
@@ -1451,6 +1460,14 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                         };
                         live = self.live.lock().map_err(|_| Unavailable)?;
                         book = self.book.lock().map_err(|_| Unavailable)?;
+                        if self.ending().is_some() {
+                            let _ = live.cancel_start(attempt);
+                            return Ok(refused(
+                                id,
+                                wire::RefusalReason::RevisionConflict,
+                                ending::WHY,
+                            ));
+                        }
                         let current = || {
                             !cancel.load(Ordering::Acquire)
                                 && !h.stop.load(Ordering::Acquire)
@@ -1582,21 +1599,9 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 // v1 only has Ticket/Refused replies. Echo the retired
                                 // visit as the acknowledgement. It can never bind again.
                                 let released = ticket(h, &live, &m, id, "released");
-                                self.end_beside(
-                                    h,
-                                    ending::Ending {
-                                        generation: m.generation,
-                                        revision: book.revision,
-                                        preferences: book.preferences.clone(),
-                                        answered: Some((
-                                            c.uuid.clone(),
-                                            path,
-                                            id,
-                                            fp,
-                                            released.clone(),
-                                        )),
-                                    },
-                                )?;
+                                let answered = (c.uuid.clone(), path, id, fp, released.clone());
+                                let ending = self.ending_of(&live, &book, Some(answered));
+                                self.end_beside(h, ending)?;
                                 released
                             }
                             Restart { .. } => {
@@ -1855,10 +1860,16 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
     fn sign_out(&self, h: &Shared) {
         self.finish_end(h)
     }
+    fn ending_why(&self) -> Option<&'static str> {
+        self.ending().map(|_| ending::WHY)
+    }
     fn tick(&self, h: &Shared) {
         let Ok(mut live) = self.live.try_lock() else {
             return;
         };
+        if self.ending().is_some() {
+            return;
+        }
         self.resources.services.expire_files();
         live.expire_start();
         if matches!(
@@ -1887,13 +1898,8 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
         let phase_before = live.phase();
         book.stay_awake(&*h.wake.power());
         book.sign_out_again(&mut live);
-        if let Some(generation) = book.idle(&mut live) {
-            let ending = ending::Ending {
-                generation,
-                revision: book.revision,
-                preferences: book.preferences.clone(),
-                answered: None,
-            };
+        if book.idle(&mut live) {
+            let ending = self.ending_of(&live, &book, None);
             let _ = self.end_beside(h, ending);
         }
         if live.phase() != phase_before {
@@ -2570,6 +2576,48 @@ mod readiness_tests {
         store
             .control_evidence(clients, target, AccessPath::Lan)
             .expect("control evidence")
+    }
+
+    /// A detach that gets the lock between End's answer and the sign-out moves the
+    /// public generation; the End still ends that Work, and no newer one.
+    #[test]
+    fn an_end_outlives_a_detach_and_never_ends_a_newer_work() {
+        let dir = TempDir::new();
+        let mut live = Coordinator::new(StubProvider::new());
+        let store = butterpollo_session::workstation::access::AccessStore::new(dir.path());
+        let client = paired_client("dev-a", "Laptop");
+        let clients = vec![client.clone()];
+        let access = grant_control(&store, &clients, &client, false);
+        let start = |live: &mut Coordinator<StubProvider>| {
+            let attempt = live
+                .begin_paired_start(
+                    DeviceSession::new("dev-a", true, true),
+                    access.clone(),
+                    PresentationId::new(),
+                    LockPolicy::DisconnectOnLock,
+                )
+                .unwrap();
+            live.complete_paired_start(attempt, None, || {
+                Some((DeviceSession::new("dev-a", true, true), access.clone()))
+            })
+            .unwrap();
+        };
+        start(&mut live);
+        let asked = ending::Ending {
+            generation: live.workstation().unwrap().generation(),
+            session: live.owned_session().map(|s| s.generation),
+            presentation: "apps".into(),
+            revision: 1,
+            preferences: Default::default(),
+            answered: None,
+        };
+        let _ = live.detach().unwrap();
+        assert_ne!(live.workstation().unwrap().generation(), asked.generation);
+        ending::sign_out(&mut live, &asked).unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Ended);
+        start(&mut live);
+        ending::sign_out(&mut live, &asked).unwrap();
+        assert_eq!(live.phase(), CoordinatorPhase::Active);
     }
 
     #[test]

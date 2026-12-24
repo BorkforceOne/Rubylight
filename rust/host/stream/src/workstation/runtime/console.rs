@@ -253,12 +253,12 @@ impl Book {
             }
         });
     }
-    /// Detaches an idle visit. An idle generation that is due to end is returned:
-    /// the caller ends it beside, as after an End by hand.
-    pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) -> Option<u64> {
+    /// Detaches an idle visit. True if an idle Work is due to end: the caller ends
+    /// it beside, as after an End by hand.
+    pub(super) fn idle<D: ChildDesktop>(&mut self, live: &mut Live<D>) -> bool {
         let Some(ws) = live.workstation() else {
             self.idle_timer = IdleTimer::default();
-            return None;
+            return false;
         };
         let last = self
             .visits
@@ -278,10 +278,10 @@ impl Book {
             Some(IdleAction::Detach) => {
                 let _ = live.detach();
             }
-            Some(IdleAction::End(generation)) => return Some(generation),
+            Some(IdleAction::End(_)) => return true,
             None => {}
         }
-        None
+        false
     }
 }
 impl<D: ChildDesktop> Engine<D> {
@@ -309,8 +309,21 @@ fn profile_capabilities() -> Value {
     })
 }
 
+/// The console's request while Work ends: nothing here waits for the sign-out.
+fn console_while_ending(ending: &ending::Ending, op: &Management, s: &Snapshot) -> Reply {
+    match op {
+        Management::Status => Ok(ending_status(ending, s)),
+        _ => Err(ErrorCode::SessionBusy),
+    }
+}
+
 /// The console's status while Work ends, without what the sign-out holds.
 fn ending_status(ending: &ending::Ending, s: &Snapshot) -> Value {
+    let presentation = if ending.presentation.starts_with("app-") {
+        "single_app"
+    } else {
+        &ending.presentation
+    };
     json!({
         "enabled": true,
         "access": ending.preferences.access(s),
@@ -318,7 +331,7 @@ fn ending_status(ending: &ending::Ending, s: &Snapshot) -> Value {
         "session": {
             "generation": ending.generation, "phase": "ending",
             "controller": null, "viewers": [], "telemetry": null,
-            "presentation": "apps", "affected_apps": []
+            "presentation": presentation, "affected_apps": []
         },
         "processes": [], "displays": [], "peripherals": [], "repair": null
     })
@@ -329,14 +342,15 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
         let registered = runtime(h);
         let _management = registered.management.lock().map_err(|_| Unavailable)?;
         let s = snapshot(h)?;
-        // Disconnecting everybody waits for no lock, so it goes on below.
+        // Taking permissions away never waits for the sign-out, so it goes on below.
+        let withdraws = matches!(
+            op,
+            EmergencyDisconnect { .. } | Grant { .. } | RevokeAll { .. }
+        );
         if let Some(ending) = self.ending()
-            && !matches!(op, EmergencyDisconnect { .. })
+            && !withdraws
         {
-            return match op {
-                Status => Ok(ending_status(&ending, &s)),
-                _ => Err(ErrorCode::SessionBusy),
-            };
+            return console_while_ending(&ending, &op, &s);
         }
         let (expected, generation) = match &op {
             Status => (s.revision, None),
@@ -434,7 +448,10 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
                 AccessChange::Device(device) => Some(device.as_str()),
                 _ => None,
             };
-            if !h.workspaces.get().is_some_and(|e| e.invalidate(target)) {
+            // The catalog asks the coordinator, which the sign-out holds; it
+            // takes every attachment away itself.
+            if self.ending().is_none() && !h.workspaces.get().is_some_and(|e| e.invalidate(target))
+            {
                 return Err(Unavailable);
             }
             return Ok(self
@@ -446,6 +463,10 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
         }
         let mut live = self.live.lock().map_err(|_| Unavailable)?;
         let mut book = self.book.lock().map_err(|_| Unavailable)?;
+        // An End may have been admitted while this waited for the lock.
+        if let Some(ending) = self.ending() {
+            return console_while_ending(&ending, &op, &s);
+        }
         book.prune(h, &mut live);
         let epoch = live.workstation().map_or(0, |s| s.generation());
         if generation.is_some_and(|n| n == 0 || n != epoch) {
@@ -719,15 +740,8 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
                     if !live.has_pending_cleanup() && live.owned_session().is_none() {
                         return Err(Unavailable);
                     }
-                    self.end_beside(
-                        h,
-                        ending::Ending {
-                            generation: epoch,
-                            revision: book.revision,
-                            preferences: book.preferences.clone(),
-                            answered: None,
-                        },
-                    )?;
+                    let ending = self.ending_of(&live, &book, None);
+                    self.end_beside(h, ending)?;
                     // The book stays as it is: the sign-out updates it when done.
                     return Ok(book.preferences.access(&next));
                 }

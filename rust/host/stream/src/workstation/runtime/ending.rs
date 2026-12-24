@@ -3,6 +3,7 @@
 //! Work request wait for, so all of them ask here before they wait.
 
 use super::*;
+use butterpollo_session::workstation::provider::WorkstationProvider;
 
 /// What a device is told that asks for something while Work ends.
 pub(super) const WHY: &str = "Work is ending on the PC. Try again in a moment.";
@@ -10,11 +11,36 @@ pub(super) const WHY: &str = "Work is ending on the PC. Try again in a moment.";
 /// The End that is under way, and what can be said without the locks it holds.
 #[derive(Clone)]
 pub(super) struct Ending {
+    /// The public generation when End was asked, for what a status says.
     pub generation: u64,
+    /// The provider session to sign out. Its number stays across a disconnect or
+    /// a detach, which move the public generation; a newer Work has another one.
+    pub session: Option<u64>,
+    pub presentation: String,
     pub revision: u64,
     pub preferences: console::Preferences,
     /// The device's End, so that its retry gets the same answer.
     pub answered: Option<(String, AccessPath, u64, [u8; 32], Value)>,
+}
+
+/// Ends the Work that was asked to end, by whatever public generation it has by
+/// now: others may have had the lock since End answered.
+pub(super) fn sign_out<P: WorkstationProvider>(
+    live: &mut Coordinator<P>,
+    ending: &Ending,
+) -> Result<(), CoordinatorError> {
+    // The PC owner may have asked while a worker was exiting. Retry its exact
+    // outstanding cleanup before ending the desktop.
+    if live.has_pending_cleanup() {
+        live.retry_cleanup()?;
+    }
+    let same =
+        ending.session.is_some() && live.owned_session().map(|s| s.generation) == ending.session;
+    if same && live.phase() != CoordinatorPhase::Ended {
+        let now = live.workstation().map_or(0, |w| w.generation());
+        live.end_locally(now)?;
+    }
+    Ok(())
 }
 
 impl<D: ChildDesktop> Engine<D> {
@@ -23,6 +49,22 @@ impl<D: ChildDesktop> Engine<D> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+    /// An End of what runs now.
+    pub(super) fn ending_of(
+        &self,
+        live: &Live<D>,
+        book: &Book,
+        answered: Option<(String, AccessPath, u64, [u8; 32], Value)>,
+    ) -> Ending {
+        Ending {
+            generation: live.workstation().map_or(0, |w| w.generation()),
+            session: live.owned_session().map(|s| s.generation),
+            presentation: self.resources.services.presentation(),
+            revision: book.revision,
+            preferences: book.preferences.clone(),
+            answered,
+        }
     }
     fn set_ending(&self, ending: Option<Ending>) {
         *self.ending.lock().unwrap_or_else(|e| e.into_inner()) = ending;
@@ -57,18 +99,7 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
             self.set_ending(None);
             return;
         };
-        // The PC owner may have asked while a worker was exiting. Retry its exact
-        // outstanding cleanup before ending the desktop.
-        let pending = live.has_pending_cleanup();
-        let mut ended = if pending {
-            live.retry_cleanup()
-        } else {
-            Ok(())
-        };
-        if ended.is_ok() && (!pending || live.phase() != CoordinatorPhase::Ended) {
-            ended = live.end_locally(ending.generation).map(drop);
-        }
-        if let Err(error) = ended {
+        if let Err(error) = sign_out(&mut live, &ending) {
             tracing::warn!("Work didn't end: {error:?}");
         }
         // Before anybody is told to look again, and while nobody else has the locks.

@@ -271,6 +271,9 @@ float3 load_resize(int2 p) { return load_pixel(p, true); }
 bool content(float2 target, out float2 p, out float2 footprint) {
     float2 ratio = float2(targetSize) / float2(sourceSize);
     float scale = min(ratio.x, ratio.y);
+    // Pixel for pixel, asked of the sizes: a graphics chip's x / x needn't be 1.
+    bool exact = all(sourceSize <= targetSize) && any(sourceSize == targetSize);
+    if (exact) scale = 1;
     float2 size = float2(sourceSize) * scale;
     if (all(abs(size - float2(targetSize)) < 1)) {
         p = (target + 0.5) / ratio - 0.5;
@@ -280,7 +283,7 @@ bool content(float2 target, out float2 p, out float2 footprint) {
     float2 corner = (float2(targetSize) - size) * 0.5;
     // Pixel for pixel the bars are whole pixels: half a one would mix every row
     // or column with its neighbour, and lines one pixel wide would be lost.
-    if (scale == 1) corner = floor(corner);
+    if (exact) corner = floor(corner);
     float2 at = target + 0.5 - corner;
     p = at / scale - 0.5;
     footprint = 1 / scale;
