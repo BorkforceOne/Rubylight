@@ -91,6 +91,7 @@ impl FrameLimit {
         self.0.told.notify_all();
     }
     /// What the limiter wants may have changed. Only wakes the thread.
+    #[cfg(any(windows, test))]
     pub fn look(&self) {
         self.tell(|asked| asked.looks += 1);
     }
@@ -105,12 +106,12 @@ impl FrameLimit {
     pub(super) fn stop(&self, wait: Duration) {
         self.tell(|asked| asked.stop = true);
         let asked = locked(&self.0.asked);
-        let (_, waited) = self
+        let (asked, _) = self
             .0
             .told
             .wait_timeout_while(asked, wait, |asked| !asked.stopped)
             .unwrap_or_else(PoisonError::into_inner);
-        if waited.timed_out() {
+        if !asked.stopped {
             tracing::error!(
                 wait_seconds = wait.as_secs(),
                 "the NVIDIA driver's frame limit was still being put back at shutdown; it stays journaled and the crash watcher or the next host start puts it back"
