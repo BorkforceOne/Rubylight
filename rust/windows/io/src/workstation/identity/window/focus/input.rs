@@ -1053,8 +1053,9 @@ pub fn stop_of(error: &anyhow::Error) -> Option<InputStop> {
     error.downcast_ref::<InputStop>().copied()
 }
 
-/// How long Windows may take to show that nothing is held any more.
-const KEY_STATE_LIMIT: Duration = Duration::from_millis(100);
+/// How long Windows may take to show that nothing is held any more. A busy PC needs a while, and
+/// Work ends without that proof. Shorter than the 2 seconds the host waits for the answer.
+const KEY_STATE_LIMIT: Duration = Duration::from_secs(1);
 
 fn wait_until_up(
     keys: &[u16],
@@ -1392,6 +1393,13 @@ mod tests {
         .unwrap();
         assert!(asked >= 6);
         assert!(wait_until_up(&[1, 2], Duration::from_millis(10), |key| key == 2).is_err());
+
+        // A busy PC shows it late. That ends nothing.
+        let start = Instant::now();
+        wait_until_up(&[1], KEY_STATE_LIMIT, |_| {
+            start.elapsed() < Duration::from_millis(300)
+        })
+        .unwrap();
     }
 
     #[test]
