@@ -57,10 +57,10 @@ use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
 pub use display_rect::{OsCursorReading, RectHooks, set_rect_hooks};
 #[cfg(test)]
 use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, cursor_in_stream, display_rect};
+pub use gamepad_backend::{GamepadDriver, gamepad_driver, gamepad_driver_problem};
 /// Gated fake pads for other modules' tests.
 #[cfg(test)]
 pub(crate) use gamepad_thread::tests::fake as fake_pads;
-pub use gamepad_backend::{GamepadDriver, gamepad_driver, gamepad_driver_problem};
 pub use gamepad_thread::{GamepadThread, PadReport};
 pub use gamepads::{Gamepads, open_interface};
 use keyboard_mouse::{
