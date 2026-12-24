@@ -17,6 +17,7 @@ use butterpollo_media_policy::{
     display_swap_chain::path,
     drawing_wait::Drawn,
 };
+use rubylight_vdisplay_proto::ring;
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     time::{Duration, Instant},
@@ -28,6 +29,7 @@ use windows::Win32::{
 
 /// One picture: when the driver got it from Windows, and the fence value that ends its copy.
 struct Picture {
+    shape: Shape,
     written: ID3D12Fence,
     seq: u64,
     acquired: u64,
@@ -56,6 +58,29 @@ impl Picture {
     }
 }
 
+/// What a copy moves: a slow card can be slow with large pictures only (issue #256).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Shape {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    /// The `DXGI_FORMAT`.
+    pub(super) format: u32,
+}
+impl std::fmt::Display for Shape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            width,
+            height,
+            format,
+        } = self;
+        match ring::Format::from_wire(*format) {
+            Some(ring::Format::Bgra8) => write!(f, "{width}x{height} BGRA8"),
+            Some(ring::Format::Rgba16F) => write!(f, "{width}x{height} RGBA16F"),
+            None => write!(f, "{width}x{height} format {format}"),
+        }
+    }
+}
+
 /// Ends with the capture: its thread writes the last line and stops when this is dropped.
 pub(super) struct Sampler {
     due: Instant,
@@ -63,11 +88,11 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub(super) fn new(output: &str, copy_queue: bool) -> Self {
+    pub(super) fn new(output: &str, gpu: &str, copy_queue: bool) -> Self {
         let (pictures, waiting) = channel();
-        let output = output.to_owned();
+        let (output, gpu) = (output.to_owned(), gpu.to_owned());
         let thread = std::thread::Builder::new().name("copy-times".into());
-        if let Err(error) = thread.spawn(move || run(&output, copy_queue, &waiting)) {
+        if let Err(error) = thread.spawn(move || run(&output, &gpu, copy_queue, &waiting)) {
             tracing::debug!(%error, "the display driver's copies are not timed");
         }
         Self {
@@ -76,11 +101,12 @@ impl Sampler {
         }
     }
 
-    /// The host took the picture `seq` at `taken`. Returns where the time it was drawn at will
+    /// The host took the picture `seq` of `shape` at `taken`. Returns where the time it was drawn at will
     /// stand, for the few pictures that are timed.
     pub(super) fn picture(
         &mut self,
         fences: &Fences,
+        shape: Shape,
         seq: u64,
         acquired: u64,
         taken: u64,
@@ -97,6 +123,7 @@ impl Sampler {
             let _ = drawn.set(now);
         }
         let _ = self.pictures.send(Picture {
+            shape,
             written: fences.written.clone(),
             seq,
             acquired,
@@ -107,15 +134,18 @@ impl Sampler {
     }
 }
 
-fn run(output: &str, copy_queue: bool, pictures: &Receiver<Picture>) {
+fn run(output: &str, gpu: &str, copy_queue: bool, pictures: &Receiver<Picture>) {
     // A game that fills the processor must not make a copy look slow.
     // SAFETY: changes only this thread's own priority.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     let mut times = CopyTimes::default();
+    // A capture keeps the shape of its first picture: another one opens the capture again.
+    let mut shape = None;
     let mut report = Instant::now() + REPORT;
     loop {
         let next = pictures.recv_timeout(report.saturating_duration_since(Instant::now()));
         if let Ok(picture) = &next {
+            shape = Some(picture.shape);
             times.add(picture.took(LONGEST));
         }
         let ended = matches!(next, Err(RecvTimeoutError::Disconnected));
@@ -126,7 +156,9 @@ fn run(output: &str, copy_queue: bool, pictures: &Receiver<Picture>) {
         if let Some(all) = times.take() {
             tracing::info!(
                 output,
+                gpu,
                 swap_chain = path(copy_queue),
+                picture = %shape.map(|shape| shape.to_string()).unwrap_or_default(),
                 pictures = all.pictures,
                 copy_p50_ms = all.p50_ms,
                 copy_p95_ms = all.p95_ms,
@@ -150,6 +182,21 @@ mod tests {
     };
 
     #[test]
+    fn the_log_names_a_pictures_size_and_format() {
+        let name = |format| {
+            Shape {
+                width: 3840,
+                height: 2160,
+                format,
+            }
+            .to_string()
+        };
+        assert_eq!(name(ring::FORMAT_RGBA16F), "3840x2160 RGBA16F");
+        assert_eq!(name(ring::FORMAT_BGRA8), "3840x2160 BGRA8");
+        assert_eq!(name(24), "3840x2160 format 24");
+    }
+
+    #[test]
     fn a_copy_is_timed_until_the_card_says_that_it_is_done() -> anyhow::Result<()> {
         let mut device: Option<ID3D12Device> = None;
         // SAFETY: the default adapter, software where there is no other, and a live local.
@@ -157,6 +204,11 @@ mod tests {
         // SAFETY: the device is live, and the fence owns itself.
         let fence: ID3D12Fence = unsafe { device.unwrap().CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
         let picture = || Picture {
+            shape: Shape {
+                width: 64,
+                height: 64,
+                format: ring::FORMAT_BGRA8,
+            },
             written: fence.clone(),
             seq: 1,
             acquired: qpc_now() as u64,

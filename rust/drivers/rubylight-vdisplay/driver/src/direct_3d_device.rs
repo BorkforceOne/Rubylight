@@ -411,8 +411,8 @@ impl Direct3DDevice {
 
 type DevicePoolEntry = ((i64, bool, bool), Arc<Direct3DDevice>);
 
-/// One device per render LUID, D3D12 or not, and priority asked for, bounded so a hybrid PC's two adapters do not
-/// evict each other.
+/// One device per render LUID, D3D12 or not, and priority asked for, bounded so a hybrid PC's two
+/// adapters do not evict each other.
 static DEVICE_POOL: Mutex<Vec<DevicePoolEntry>> = Mutex::new(Vec::new());
 const DEVICE_POOL_CAP: usize = 4;
 static DEVICE_EPOCH: AtomicU32 = AtomicU32::new(0);

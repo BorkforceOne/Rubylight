@@ -194,7 +194,7 @@ impl Session {
             Some(remote.clone()),
         )?;
         let now = Instant::now();
-        let copy_times = copy_times::Sampler::new(name, monitor.copy_queue);
+        let copy_times = copy_times::Sampler::new(name, &gpu.display.adapter, monitor.copy_queue);
         let mut session = Self {
             gpu,
             control,
@@ -461,9 +461,14 @@ impl Session {
         let detected = Instant::now();
         let taken = qpc_now().max(0) as u64;
         let meta = header.slot(index);
+        let shape = copy_times::Shape {
+            width: self.ring.layout.width,
+            height: self.ring.layout.height,
+            format: self.ring.layout.format,
+        };
         let drawn = self
             .copy_times
-            .picture(fences, u64::from(seq), meta.acquire_qpc, taken);
+            .picture(fences, shape, u64::from(seq), meta.acquire_qpc, taken);
         let slot = &self.ring.slots[index];
         if self.zero_copy {
             let compute_read = Arc::new(AtomicBool::new(false));
