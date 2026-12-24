@@ -207,6 +207,15 @@ pub fn install_as_root(version: &str) -> Result<()> {
     lock.try_lock()
         .ok()
         .context("Another update is already running")?;
+    // The other package managers wait for each other by themselves. Before the look at the installed
+    // version, which the one that holds this lock may be changing.
+    let wait = Instant::now() + Duration::from_secs(300);
+    while Format::installed() == Some(Format::Arch)
+        && Path::new("/var/lib/pacman/db.lck").exists()
+        && Instant::now() < wait
+    {
+        std::thread::sleep(Duration::from_secs(1));
+    }
     let (format, installed) =
         Format::with_version().context("this copy is not from a release package")?;
     if !newer(version, &installed) {
@@ -255,14 +264,6 @@ fn receive(package: impl Read, candidate: &Installer) -> Result<Vec<u8>> {
 
 /// In a unit of its own, so that nothing that happens to the host interrupts it half-way.
 fn run_package_manager(format: Format, package: &Path, lock: File) -> Result<()> {
-    // The other package managers wait for each other by themselves.
-    let wait = Instant::now() + Duration::from_secs(300);
-    while format == Format::Arch
-        && Path::new("/var/lib/pacman/db.lck").exists()
-        && Instant::now() < wait
-    {
-        std::thread::sleep(Duration::from_secs(1));
-    }
     // openSUSE has dnf in its repositories too, but looks after its system with zypper.
     let zypper = std::fs::read_to_string("/etc/os-release")
         .unwrap_or_default()
@@ -273,6 +274,7 @@ fn run_package_manager(format: Format, package: &Path, lock: File) -> Result<()>
         .args([
             "--property=RuntimeMaxSec=1800",
             "--setenv=DEBIAN_FRONTEND=noninteractive",
+            "--setenv=ZYPP_LOCK_TIMEOUT=300",
         ])
         .args(format.command(zypper))
         .arg(package)

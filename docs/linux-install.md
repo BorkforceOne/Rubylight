@@ -29,6 +29,7 @@ To install by hand, download the package from the release page and run one of th
 ```sh
 sudo apt install ./rubylight-*-linux-x86_64.deb
 sudo dnf install ./rubylight-*-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./rubylight-*-linux-x86_64.rpm
 sudo pacman -U rubylight-*-linux-x86_64.pkg.tar.zst
 ```
 
@@ -106,9 +107,10 @@ Then download the older package from [its release](https://github.com/RamazanKar
 of these and restart the host with `systemctl --user restart rubylight.service`:
 
 ```sh
-sudo apt install --allow-downgrades ./rubylight-*-linux-x86_64.deb
-sudo dnf downgrade ./rubylight-*-linux-x86_64.rpm
-sudo pacman -U rubylight-*-linux-x86_64.pkg.tar.zst
+sudo apt install --allow-downgrades ./rubylight-<version>-linux-x86_64.deb
+sudo dnf downgrade ./rubylight-<version>-linux-x86_64.rpm
+sudo zypper install --oldpackage --allow-unsigned-rpm ./rubylight-<version>-linux-x86_64.rpm
+sudo pacman -U rubylight-<version>-linux-x86_64.pkg.tar.zst
 ```
 
 ## Remove
