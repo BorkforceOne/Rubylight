@@ -454,9 +454,6 @@ fn approve<S: WindowSource>(
         feed.set_choices(choices)
             .map_err(|error| format!("applying the picture settings: {error:?}"))?;
     }
-    let calm = services.clone();
-    feed.hold_back_while(move || calm.calm())
-        .map_err(|error| format!("applying the picture settings: {error:?}"))?;
     Ok(feed)
 }
 

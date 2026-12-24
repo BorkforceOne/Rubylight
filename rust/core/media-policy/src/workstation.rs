@@ -8,7 +8,6 @@
 
 pub mod app_video;
 pub mod cadence;
-pub mod drawn;
 pub mod playback;
 pub mod window;
 

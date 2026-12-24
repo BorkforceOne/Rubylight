@@ -29,15 +29,6 @@ use windows::{
     core::{HRESULT, w},
 };
 
-/// Whether the PC runs on its battery, or saves power for it. A PC without one never does.
-pub fn on_battery() -> bool {
-    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-    let mut status = SYSTEM_POWER_STATUS::default();
-    // SAFETY: Windows fills the live structure.
-    unsafe { GetSystemPowerStatus(&mut status) }.is_ok()
-        && (status.ACLineStatus == 0 || status.SystemStatusFlag == 1)
-}
-
 /// `SYSTEM_POWER_CAPABILITIES.HiberFileType` for a full hibernation file
 /// (`HIBERFILE_TYPE_FULL` in `winnt.h`). `HIBERFILE_TYPE_REDUCED` (`1`) is Fast
 /// Startup only and does not support full hibernation.

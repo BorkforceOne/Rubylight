@@ -179,9 +179,6 @@ impl Services for EpochServices {
     fn can_stream(&self, member: &Attachment, id: u64) -> bool {
         self.inner.can_stream(member, id)
     }
-    fn calm(&self) -> bool {
-        self.inner.calm()
-    }
     fn presentation(&self) -> String {
         self.inner.presentation()
     }

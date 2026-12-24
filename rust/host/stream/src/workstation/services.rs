@@ -866,13 +866,6 @@ impl Services for WindowsServices {
     fn approved(&self) -> Option<Approved> {
         self.active().then(|| self.apps.clone())
     }
-    /// On battery, and while a game streams: the encoder's time is the game's.
-    fn calm(&self) -> bool {
-        self.host
-            .upgrade()
-            .is_some_and(|h| crate::runtime::streaming(&h))
-            || butterpollo_win_io::power::on_battery()
-    }
     fn can_stream(&self, m: &Attachment, id: u64) -> bool {
         if !self.valid(m) {
             return false;

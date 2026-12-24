@@ -121,10 +121,6 @@ pub trait Services: Recovery + Send + Sync {
     fn can_stream(&self, _member: &Attachment, id: u64) -> bool {
         self.approved().is_some_and(|a| a.contains_key(&id))
     }
-    /// Whether 30 pictures a second are enough at the moment. Asked once a second and window.
-    fn calm(&self) -> bool {
-        false
-    }
     fn presentation(&self) -> String {
         "apps".into()
     }
