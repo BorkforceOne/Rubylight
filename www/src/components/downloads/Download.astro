@@ -13,7 +13,7 @@ import { type FileKey, type Found, checksums, forApple, pick, productOf, release
 import { type Lang, to } from '@/i18n/routes.ts'
 import Page from '@/layouts/Page.astro'
 import Code from './Code.astro'
-import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, lgList } from './download-text.ts'
+import { deckyUrl, downloadText, downloader, fingerprint, flatpak, homebrew, lgList, linuxHost } from './download-text.ts'
 import Entry from './Entry.astro'
 import Facts from './Facts.astro'
 import Files from './Files.astro'
@@ -72,6 +72,13 @@ const lists = [list('setup'), list('android'), list('mac')]
               { ...t.rubylight.nvidia, files: [{ key: 'nvidia', label: 'ZIP' }] },
             ]} />
           </Fold>
+        </Entry>
+        <Entry id="pc-linux" name="Linux" needs={t.rubylight.linux.needs} kind="pc">
+          <p slot="who"><a href="/docs/linux-install/">{t.rubylight.linux.guide}</a></p>
+          <dl>
+            <div><dt>{t.labels.install}</dt><dd><p>{t.rubylight.linux.install}</p><Command text={linuxHost} lang={lang} /></dd></div>
+            <div><dt>{t.labels.updates}</dt><dd><p set:html={t.rubylight.linux.updates} /></dd></div>
+          </dl>
         </Entry>
       </section>
 

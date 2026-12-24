@@ -9,6 +9,8 @@ import type { Lang } from '../../i18n/routes.ts'
 export const downloader = '3815143'
 /** SHA-256 of the certificate that signs nightjar.apk (client/docs/building.md). */
 export const fingerprint = '312ed322c7c29d1aec4fae4a3979ebcb557af44d821d7f4746c0968548eb630b'
+/** The Linux host's installer, which nginx.conf passes on to packaging/linux/install.sh. */
+export const linuxHost = 'curl -fsSL https://rubylight.de/install.sh | sh'
 export const flatpak = 'flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref'
 export const homebrew = 'brew install --cask ramazankara/tap/nightjar'
 export const deckyUrl = `${links.clientReleases}/latest/download/nightjar-decky.zip`
@@ -229,6 +231,12 @@ const en = {
     nvidia: {
       title: 'NVIDIA components',
       text: 'For RTX HDR and RTX Video. Rubylight also fetches them for you, under <b>Settings → Picture → Integrations → NVIDIA components → Download</b>.',
+    },
+    linux: {
+      needs: 'Ubuntu, Debian, Fedora, Arch and their relatives, with Radeon, GeForce or Intel graphics',
+      guide: 'Step by step',
+      install: 'Copy this line into a terminal. It finds the package for your Linux and opens Rubylight in your browser.',
+      updates: 'As on Windows: in <b>Settings → This PC → Updates</b>, or with the same line again.',
     },
   },
 
@@ -543,6 +551,12 @@ const de: DownloadText = {
     nvidia: {
       title: 'NVIDIA-Komponenten',
       text: 'Für RTX HDR und RTX Video. Rubylight holt sie auch selbst, unter <b>Einstellungen → Bild → Integrationen → NVIDIA-Komponenten → Herunterladen</b>.',
+    },
+    linux: {
+      needs: 'Ubuntu, Debian, Fedora, Arch und ihre Verwandten, mit Radeon-, GeForce- oder Intel-Grafik',
+      guide: 'Schritt für Schritt',
+      install: 'Kopier diese Zeile in ein Terminal. Sie findet das Paket für dein Linux und öffnet Rubylight im Browser.',
+      updates: 'Wie unter Windows: in <b>Einstellungen → Dieser PC → Updates</b> oder noch mal mit derselben Zeile.',
     },
   },
 
