@@ -524,7 +524,10 @@ fn native_opus_round_trip_preserves_every_surround_channel_and_quality_layout() 
                 assert!(energy[channel] > 100.0);
                 if channels > 2 && channel == 3 {
                     let gain = 2.0 * energy[channel].sqrt() / signal.len() as f64 / 0.2;
-                    assert!((0.9..1.1).contains(&gain), "subwoofer at {gain}, {channels} channels");
+                    assert!(
+                        (0.9..1.1).contains(&gain),
+                        "subwoofer at {gain}, {channels} channels"
+                    );
                 }
             }
             reports.push(serde_json::json!({"channels":channels,"quality":quality,"custom":custom,"packet_ms":packet_ms,"encoded_kbps":bytes as f64 * 8.0 / (80.0 * packet_ms as f64),"channel_errors":0}));
