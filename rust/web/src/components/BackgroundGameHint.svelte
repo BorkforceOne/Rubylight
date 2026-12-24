@@ -57,8 +57,9 @@
   <p class="note">
     Workstation runs these games, each in a Windows session of its own. The device alone gets the game’s picture, its
     stereo sound and one controller; keyboard, mouse and touch don’t reach the game. One device can play at a time, with
-    Nightjar, and not while Workstation Mode is in use or a controller is connected to this PC. The library entry has to
-    start the game’s own .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
+    Nightjar, and not while Workstation Mode is in use. A controller that is connected to this PC or used in another
+    stream keeps the game from starting, and connecting one later ends it. The library entry has to start the game’s own
+    .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
   </p>
 {:else}
   <p class="note">

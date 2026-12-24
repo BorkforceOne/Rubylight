@@ -179,7 +179,7 @@ test('what a background game in Workstation can’t do stays said', async () => 
   const { offer, mode } = OFFERS.find((one) => one.offer.open && one.mode === 'workstation');
   const text = (await body('BackgroundGameHint', { host: { background_mode: mode, background_start: offer }, on: true })).replace(/\s+/g, ' ');
   for (const limit of ['stereo sound and one controller', 'keyboard, mouse and touch don’t reach the game', 'One device can play at a time',
-    'not while Workstation Mode is in use or a controller is connected to this PC', 'games with anti-cheat stay closed', 'So does everything else']) {
+    'not while Workstation Mode is in use', 'connected to this PC or used in another stream', 'connecting one later ends it', 'games with anti-cheat stay closed', 'So does everything else']) {
     assert.ok(text.includes(limit), limit);
   }
 });

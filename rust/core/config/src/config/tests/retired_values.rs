@@ -132,7 +132,8 @@ fn earlier_background_modes_become_workstation_with_one_report() {
         assert_eq!(retired.len(), 1, "{old}");
         let warning = retired_warning(&retired).unwrap();
         assert!(warning.contains("is now workstation"), "{warning}");
-        assert!(warning.contains("isolated Windows session"), "{warning}");
+        assert!(warning.contains("stay closed until Games in the background is on"), "{warning}");
+        assert!(warning.contains("Choose Co-op helper"), "{warning}");
         // The saved text holds workstation, and reads without a report.
         assert!(config.text().contains("background_mode = workstation"));
         let (_, again) = Config::parse_retiring(&config.text()).unwrap();
