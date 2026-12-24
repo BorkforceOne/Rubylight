@@ -1,0 +1,1 @@
+- When a stream needs a fresh keyframe on a still desktop, the host now sends it as soon as the encoder finishes. An earlier wake could leave it waiting for the next screen update.
