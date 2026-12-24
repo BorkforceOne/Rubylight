@@ -1627,6 +1627,9 @@ def end_user_idle(root, env, mark):
         pass
 
 
+NO_STD_CRATE = 'rubylight-protocol-ffi'
+
+
 def client_commands(root, crates, use_nextest=False, jobs=None, target=None, local=False, check_only=()):
     """cargo nextest/test and clippy for the changed client crates."""
     j = str(jobs if jobs is not None else build_lock.cargo_jobs())
@@ -1642,8 +1645,12 @@ def client_commands(root, crates, use_nextest=False, jobs=None, target=None, loc
                 commands.append(['cargo', 'test', '--doc', '-j', j, '--locked', *td, *doc_args])
     else:
         commands = [['cargo', 'test', '-j', j, '--locked', *td, *args]]
-    commands.append(['cargo', 'clippy', '-j', j, '--all-targets', '--locked', *td,
-                     '--message-format=json', *args, '--', '-D', 'warnings'])
+    # As CI lints them: the C interface has no std, so it cannot unwind as the tests' profile does.
+    for linted, panic in (([c for c in crates if c != NO_STD_CRATE], []),
+                          ([c for c in crates if c == NO_STD_CRATE], ['--config', 'profile.dev.panic="abort"'])):
+        if linted:
+            commands.append(['cargo', 'clippy', *panic, '-j', j, '--all-targets', '--locked', *td, '--message-format=json',
+                             *(a for crate in linted for a in ('-p', crate)), '--', '-D', 'warnings'])
     if check_only:
         dep_args = [a for crate in check_only for a in ('-p', crate)]
         commands.append(['cargo', 'check', '-j', j, '--tests', '--locked', *td,

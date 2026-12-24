@@ -160,6 +160,15 @@ class Plan(unittest.TestCase):
         commands = dev.client_commands(ROOT, ['rubylight-protocol'])
         self.assertEqual([c[1] for c in commands], ['test', 'clippy'])
 
+    def test_the_c_interface_is_linted_apart_without_unwinding(self):
+        # It has no std: linted with the tests' unwinding panics it does not even compile.
+        test, clippy, c_interface = dev.client_commands(ROOT, ['nightjar-core', 'rubylight-protocol-ffi'])
+        self.assertIn('rubylight-protocol-ffi', test)
+        self.assertNotIn('rubylight-protocol-ffi', clippy)
+        self.assertNotIn('--config', clippy)
+        self.assertEqual(c_interface[2:4], ['--config', 'profile.dev.panic="abort"'])
+        self.assertEqual([c_interface[i + 1] for i, a in enumerate(c_interface) if a == '-p'], ['rubylight-protocol-ffi'])
+
     def test_app_sources_map_to_their_unit_tests(self):
         test = 'client/app/src/test/java/com/limelight/AppViewLifecycleTest.java'
         planned, _ = checks(test)
