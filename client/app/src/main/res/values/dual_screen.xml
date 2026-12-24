@@ -25,4 +25,8 @@
         <item>2560x1440</item>
         <item>3840x2160</item>
     </string-array>
+    <string name="title_second_screen_panel">Control Center on the second screen</string>
+    <string name="summary_second_screen_panel">Keeps the Control Center and stream stats open on this device’s second screen while you play. Dual screen mode takes that screen when it is on.</string>
+    <string name="second_screen_black">Black screen</string>
+    <string name="tag_unused_no_second_screen">No second built-in screen</string>
 </resources>

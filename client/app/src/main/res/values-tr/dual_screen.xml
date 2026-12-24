@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">İkinci ekrana gönderilen video çözünürlüğü.</string>
     <string name="resolution_screen2_native">İkinci ekranın kendi boyutu</string>
     <string name="dual_screen_unavailable">İkinci ekran açılamadı.</string>
+    <string name="title_second_screen_panel">İkinci ekranda Kontrol Merkezi</string>
+    <string name="summary_second_screen_panel">Oynarken Kontrol Merkezini ve yayın bilgilerini bu cihazın ikinci ekranında açık tutar. Çift ekran modu açıksa bu ekranı o kullanır.</string>
+    <string name="second_screen_black">Siyah ekran</string>
+    <string name="tag_unused_no_second_screen">Yerleşik ikinci ekran yok</string>
 </resources>

@@ -5,7 +5,6 @@ import com.limelight.nvstream.AdaptiveQualityController;
 import com.limelight.nvstream.RateChangeResult;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
-import com.limelight.ui.NavigationDialogBuilder;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
@@ -235,7 +234,7 @@ final class GameAdaptiveQuality {
         SharedPreferences saved = game.getSharedPreferences("AdaptiveQuality", Context.MODE_PRIVATE);
         String key = game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
         int selected = (qualityChosenHere ? qualityChoice != null : saved.contains(key)) ? qualityMode().ordinal() + 1 : 0;
-        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.title_adaptive_quality)
+        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.title_adaptive_quality)
                 .setSingleChoiceItems(choices, selected, (dialog, which) -> {
                     if (!game.foreground || !game.connected || game.hostActionInProgress) return;
                     String choice = which == 0 ? null : AdaptiveQualityController.Mode.values()[which - 1].preference();
@@ -251,7 +250,7 @@ final class GameAdaptiveQuality {
                     applyQualityChoice();
                 })
                 .setNeutralButton(R.string.quality_about, (dialog, which) ->
-                        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game).setTitle(R.string.title_adaptive_quality)
+                        game.menuActions.showStreamDialog(game.menuActions.dialogBuilder().setTitle(R.string.title_adaptive_quality)
                                 .setMessage(game.getString(R.string.quality_stream_help) + "\n\n" +
                                         game.getString(showsAdaptiveQuality() ? R.string.summary_adaptive_quality : R.string.quality_unavailable))
                                 .setPositiveButton(android.R.string.ok, null).create()))

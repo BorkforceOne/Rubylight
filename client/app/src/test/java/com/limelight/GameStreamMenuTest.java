@@ -25,7 +25,7 @@ import static org.junit.Assert.*;
         shadows = PcViewLifecycleTest.NoNativeMoonBridge.class,
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class GameStreamMenuTest {
-    private static Game streamingGame(String fixture) {
+    static Game streamingGame(String fixture) {
         return streamingGame(Game.class, fixture);
     }
 

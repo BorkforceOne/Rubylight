@@ -6,4 +6,8 @@
     <string name="summary_resolution_screen2">傳送到第二螢幕的視訊解析度。</string>
     <string name="resolution_screen2_native">第二螢幕的原生尺寸</string>
     <string name="dual_screen_unavailable">無法開啟第二個螢幕。</string>
+    <string name="title_second_screen_panel">在第二螢幕顯示控制中心</string>
+    <string name="summary_second_screen_panel">遊戲時在此裝置的第二螢幕上持續顯示控制中心和串流數據。開啟雙螢幕模式時，該螢幕由雙螢幕模式使用。</string>
+    <string name="second_screen_black">黑畫面</string>
+    <string name="tag_unused_no_second_screen">沒有第二個內建螢幕</string>
 </resources>
