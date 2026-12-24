@@ -479,8 +479,19 @@ fn an_idle_sender_gets_each_block_as_it_is_built() {
                 packets,
             )
         };
+        // An ordinary parked sender wakes through the condvar alone.
+        let timer = butterpollo_win_graphics::timing::Timer::new().unwrap();
+        let signaled = || {
+            timer
+                .until_or_signal(
+                    Instant::now() + Duration::from_millis(2),
+                    &sender.slot.ready_signal,
+                )
+                .unwrap()
+        };
         submit();
         let (streamed, first, later, packets) = settled(1);
+        assert!(!signaled());
         if early {
             assert_eq!((streamed, first), (true, 1));
             assert!(later > 0, "a 400 KB frame takes more than one block");
@@ -488,16 +499,37 @@ fn an_idle_sender_gets_each_block_as_it_is_built() {
             assert_eq!((streamed, later), (false, 0));
             assert!(first > 1);
         }
-        // The sender is busy: the next frame comes whole, in place of the
-        // one it never took, and that one's later blocks go with it.
+        // A busy sender gets the next frame whole, replacing the one it never took.
         sender.slot.ready.lock().unwrap().sending = true;
         submit();
         let (streamed, first, later, next) = settled(2);
+        assert!(!signaled());
         assert_eq!(
             (streamed, first > 1, later, next),
             (false, true, 0, packets)
         );
         assert_eq!(session.stats.frames_replaced.load(Ordering::Relaxed), 1);
+
+        // Publish between arming and entering the OS wait. The event must
+        // remain set until the waiter consumes the wake.
+        {
+            let mut ready = sender.slot.ready.lock().unwrap();
+            ready.frame = None;
+            ready.sending = false;
+            assert!(ready.idle());
+            sender.slot.ready_signal.reset().unwrap();
+            ready.timed_wait = true;
+        }
+        submit();
+        assert_eq!(settled(3).0, early);
+        assert!(signaled());
+        sender.slot.ready_signal.reset().unwrap();
+        sender.slot.wake_transport();
+        assert!(signaled());
+        sender.slot.ready.lock().unwrap().timed_wait = false;
+        sender.slot.ready_signal.reset().unwrap();
+        sender.slot.wake_transport();
+        assert!(!signaled());
     }
 }
 

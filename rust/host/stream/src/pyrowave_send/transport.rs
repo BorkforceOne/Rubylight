@@ -47,6 +47,7 @@ pub(super) fn run(
                 if let Some(due) = keepawake.next_due(current.wifi_keepawake_ms(), target) {
                     if Instant::now() < due {
                         let _ = shared.ready_signal.reset();
+                        ready.timed_wait = true;
                         drop(ready);
                         let _ = timer.until_or_signals(
                             due.min(Instant::now() + shared.idle_wait),
@@ -54,6 +55,7 @@ pub(super) fn run(
                             Some(&shared.stop_signal),
                         );
                         ready = shared.ready.lock().unwrap();
+                        ready.timed_wait = false;
                         ready.wake_idle = false;
                     }
                 } else {

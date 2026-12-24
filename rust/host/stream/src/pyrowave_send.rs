@@ -101,6 +101,8 @@ struct Ready {
     abandoned: bool,
     /// Set by `wake_transport` when keep-awake toggles mid-stream.
     wake_idle: bool,
+    /// Only a timed keep-awake wait listens on the Windows event.
+    timed_wait: bool,
 }
 impl Ready {
     /// Nothing is queued or sending: a frame's first block would leave at once.
@@ -233,16 +235,14 @@ impl Slot {
                     None => ready.blocks.push_back(block),
                 },
             }
-            drop(ready);
-            let _ = self.ready_signal.set();
-            self.ready_changed.notify_one();
+            self.notify_ready(&ready);
             if !complete {
                 return false;
             }
         }
-        self.ready.lock().unwrap().open = false;
-        let _ = self.ready_signal.set();
-        self.ready_changed.notify_one();
+        let mut ready = self.ready.lock().unwrap();
+        ready.open = false;
+        self.notify_ready(&ready);
         true
     }
 
@@ -252,7 +252,21 @@ impl Slot {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         ready.wake_idle = true;
-        let _ = self.ready_signal.set();
+        self.notify_ready(&ready);
+    }
+
+    fn replace(&self, frame: Prepared) -> bool {
+        let mut ready = self.ready.lock().unwrap();
+        let replaced = ready.replace(frame, &self.pool);
+        self.notify_ready(&ready);
+        replaced
+    }
+
+    // Check under the same lock as the reset and arm in the transport.
+    fn notify_ready(&self, ready: &Ready) {
+        if ready.timed_wait {
+            let _ = self.ready_signal.set();
+        }
         self.ready_changed.notify_one();
     }
 }
@@ -491,11 +505,9 @@ impl Sender {
                         };
                         ready.push(block);
                     }
-                    if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
+                    if shared.replace(details(ready, false)) {
                         current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                     }
-                    let _ = shared.ready_signal.set();
-                    shared.ready_changed.notify_one();
                     continue;
                 }
                 // The framed picture is copied from the codec's output straight into contiguous slabs.
@@ -533,11 +545,9 @@ impl Sender {
                     };
                     ready.push(block);
                 }
-                if shared.ready.lock().unwrap().replace(details(ready, false), &shared.pool) {
+                if shared.replace(details(ready, false)) {
                     current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                 }
-                let _ = shared.ready_signal.set();
-                shared.ready_changed.notify_one();
             }
             shared.stop.store(true, Ordering::Release);
             let _ = shared.stop_signal.set();
