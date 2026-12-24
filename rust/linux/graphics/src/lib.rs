@@ -29,11 +29,6 @@ pub mod vulkan;
 
 #[path = "../../../windows/graphics/src/codec_probe.rs"]
 pub mod codec_probe;
-/// The software tone mapper is checked against the reference shader math.
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../../windows/graphics/src/color.rs"]
-mod color;
 pub use butterpollo_media_policy::frame_pool;
 #[path = "../../../windows/graphics/src/graphics_check.rs"]
 mod graphics_check;

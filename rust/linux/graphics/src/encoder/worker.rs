@@ -359,7 +359,9 @@ impl Encoding {
         // here without waiting for any earlier SDK submissions to complete.
         let cache = if job.repeat && wave.stream.pyrowave_records {
             let overlay = job.overlay.as_ref();
-            let meta = RepeatKey::meta_for(&job.image, [job.white_nits, 1.], overlay, job.kbps);
+            let peak = self.writer.tone_map_peak(job);
+            let meta =
+                RepeatKey::meta_for(&job.image, [job.white_nits, peak.into()], overlay, job.kbps);
             let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
                 wave.stream.packet_size,
                 wave.fec > 0,

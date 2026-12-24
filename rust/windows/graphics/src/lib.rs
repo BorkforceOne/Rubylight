@@ -16,7 +16,8 @@ pub mod amf;
 pub mod capture;
 #[cfg(windows)]
 pub mod codec_probe;
-#[cfg(windows)]
+// The CPU reference tests also run against host-memory images on Linux.
+#[cfg(any(windows, all(test, target_os = "linux")))]
 pub mod color;
 #[cfg(windows)]
 pub mod compute;

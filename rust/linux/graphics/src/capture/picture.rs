@@ -314,6 +314,7 @@ impl GpuImage {
             .context(
                 "the picture is in GPU memory; capture with the software encoder to read it",
             )?;
+        let ten_bit = self.pixel == Pixel::Rgba10Pq;
         if let Some(cursor) = &self.cursor {
             cursor.draw(
                 &mut bytes,
@@ -321,9 +322,9 @@ impl GpuImage {
                 (self.width, self.height),
                 [0, 0],
                 fourcc,
+                ten_bit.then(|| self.gpu.sdr_white_nits()),
             );
         }
-        let ten_bit = self.pixel == Pixel::Rgba10Pq;
         for pixel in bytes.as_chunks_mut::<4>().0 {
             let value = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
             pixel.copy_from_slice(&repack(value, fourcc, ten_bit).to_le_bytes());

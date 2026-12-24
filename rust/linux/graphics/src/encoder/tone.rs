@@ -1,9 +1,10 @@
 //! Between the curves of SDR and HDR, for pictures that are not what the stream carries: an SDR
 //! desktop in an HDR stream and the other way round. Shared-memory capture and software encoders.
 //! The HLG reference is color.hlsl, following Foundation Sunshine (AlkaidLab/foundation-sunshine
-//! 880f1ef, Foundation Sunshine authors, GPL-3.0).
+//! 880f1ef, Foundation Sunshine authors, GPL-3.0). HDR10 to SDR uses the shared
+//! BT.2446-1 Method B implementation (Foundation Sunshine 9d761ba, PR #1387).
 use crate::capture::Pixel;
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{hdr::color::MethodB, rtsp::Negotiated};
 use rayon::prelude::*;
 use rubylight_linux_convert as convert;
 
@@ -44,17 +45,6 @@ fn srgb_value(light: f32) -> f32 {
         1.055 * light.powf(1. / 2.4) - 0.055
     }
 }
-/// Keeps light up to three quarters of white and folds what is brighter into the rest.
-fn fold(light: f32) -> f32 {
-    const KNEE: f32 = 0.75;
-    if light <= KNEE {
-        light
-    } else {
-        let over = (light - KNEE) / (1. - KNEE);
-        KNEE + (1. - KNEE) * (1. - (-over).exp())
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Transfer {
     Sdr,
@@ -70,12 +60,12 @@ struct Tables {
     value: Vec<u16>,
     /// Inverse HLG display gain by luminance. Empty on all other curves.
     gain: Vec<f32>,
-    scale: f32,
 }
 pub(super) struct Tone {
     to: Transfer,
     bits: u32,
-    compress: bool,
+    matrix: u8,
+    method_b: Option<MethodB>,
     tables: Option<Tables>,
 }
 impl Tone {
@@ -91,7 +81,8 @@ impl Tone {
                 Transfer::Sdr
             },
             bits: if stream.ten_bit() { 10 } else { 8 },
-            compress: stream.sdr_tone_map,
+            matrix: stream.color_matrix(),
+            method_b: None,
             tables: None,
         }
     }
@@ -103,6 +94,28 @@ impl Tone {
                 Transfer::Sdr
             }
     }
+    /// The panel and the pointer are both sRGB. For HDR and wide SDR the shader blends
+    /// in linear light before the common gamut and transfer conversion.
+    pub fn blend_menu(&self, below: &mut [u8; 4], cursor: [u8; 4]) {
+        match cursor[3] {
+            0 => {}
+            255 => *below = cursor,
+            alpha => {
+                let a = f32::from(alpha) / 255.;
+                for (to, from) in below[..3].iter_mut().zip(cursor) {
+                    let (lo, hi) = (f32::from(*to), f32::from(from));
+                    *to = if self.to == Transfer::Sdr {
+                        lo + a * (hi - lo)
+                    } else {
+                        let lo = srgb_light(lo / 255.);
+                        srgb_value(lo + a * (srgb_light(hi / 255.) - lo)) * 255.
+                    }
+                    .round() as u8;
+                }
+            }
+        }
+    }
+
     /// Converts straight from the supplied picture, or in place after composition.
     /// Fusing the copy with conversion avoids a serial pass over shared-memory 4K frames.
     pub fn run(
@@ -112,15 +125,15 @@ impl Tone {
         fourcc: u32,
         from: Pixel,
         white: f32,
-        source: Option<(&[u8], usize)>,
+        source: Option<&convert::Raster<'_>>,
     ) -> u32 {
         let kept = self
             .tables
             .take()
             .filter(|tables| tables.from == from && tables.white == white);
-        let tables = self.tables.insert(
-            kept.unwrap_or_else(|| Tables::new(from, white, self.to, self.bits, self.compress)),
-        );
+        let tables = self
+            .tables
+            .insert(kept.unwrap_or_else(|| Tables::new(from, white, self.to, self.bits)));
         let matrix = if from != Pixel::Rgba10Pq {
             Some(&TO_2020)
         } else if self.to == Transfer::Sdr {
@@ -128,58 +141,89 @@ impl Tone {
         } else {
             None
         };
-        let ten = matches!(
-            fourcc,
-            convert::XRGB2101010
-                | convert::ARGB2101010
-                | convert::XBGR2101010
-                | convert::ABGR2101010
-        );
-        let (bits, mask) = if ten { (10, 0x3ff) } else { (8, 0xff) };
-        let red_low = matches!(
-            fourcc,
-            convert::XBGR8888 | convert::ABGR8888 | convert::XBGR2101010 | convert::ABGR2101010
-        );
-        // The table has ten bits a value.
-        let widen = |value: u32| if ten { value } else { value << 2 | value >> 6 };
-        let out_bits = self.bits;
-        bytes
-            .par_chunks_mut(stride)
-            .enumerate()
-            .for_each(|(y, row)| {
-                // Desktops repeat the same colour a lot.
-                let mut last = (0u32, tables.pixel([0; 3], matrix, out_bits));
-                let mut change = |pixel| {
-                    let value = u32::from_le_bytes(pixel) & ((1 << (3 * bits)) - 1);
-                    if value != last.0 {
-                        let (low, high) = (value & mask, value >> (2 * bits) & mask);
-                        let (red, blue) = if red_low { (low, high) } else { (high, low) };
-                        let colour = [red, value >> bits & mask, blue].map(widen);
-                        last = (value, tables.pixel(colour, matrix, out_bits));
-                    }
-                    last.1.to_le_bytes()
-                };
-                let pixels = row.as_chunks_mut::<4>().0;
-                if let Some((input, pitch)) = source {
-                    let from = input[y * pitch..].as_chunks::<4>().0;
-                    for (to, &old) in pixels.iter_mut().zip(from) {
-                        *to = change(old);
-                    }
-                } else {
-                    for pixel in pixels {
-                        *pixel = change(*pixel);
-                    }
-                }
-            });
-        if out_bits == 10 {
-            convert::XRGB2101010
-        } else {
-            convert::XRGB8888
+        let bits = self.bits;
+        transform(bytes, stride, fourcc, bits, source, |colour| {
+            tables.pixel(colour, matrix, bits)
+        })
+    }
+
+    /// The display peak can change on an existing stream.
+    pub fn map(
+        &mut self,
+        bytes: &mut [u8],
+        stride: usize,
+        fourcc: u32,
+        peak: u16,
+        source: &convert::Raster<'_>,
+    ) -> u32 {
+        if self.method_b.as_ref().is_none_or(|m| m.peak() != peak) {
+            self.method_b = Some(MethodB::new(peak, self.matrix, self.bits));
         }
+        let mapper = self.method_b.as_ref().unwrap();
+        let bits = self.bits;
+        transform(bytes, stride, fourcc, bits, Some(source), |colour| {
+            let [r, g, b] = mapper.map(colour).map(u32::from);
+            r << (2 * bits) | g << bits | b
+        })
+    }
+}
+
+/// Apply a transfer to the capture, or in place to the menu.
+fn transform(
+    bytes: &mut [u8],
+    stride: usize,
+    fourcc: u32,
+    out_bits: u32,
+    source: Option<&convert::Raster<'_>>,
+    map: impl Fn([u32; 3]) -> u32 + Sync,
+) -> u32 {
+    let ten = matches!(
+        fourcc,
+        convert::XRGB2101010 | convert::ARGB2101010 | convert::XBGR2101010 | convert::ABGR2101010
+    );
+    let (bits, mask) = if ten { (10, 0x3ff) } else { (8, 0xff) };
+    let red_low = matches!(
+        fourcc,
+        convert::XBGR8888 | convert::ABGR8888 | convert::XBGR2101010 | convert::ABGR2101010
+    );
+    // The table has ten bits a value.
+    let widen = |value: u32| if ten { value } else { value << 2 | value >> 6 };
+    bytes
+        .par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(y, row)| {
+            // Desktops repeat the same colour a lot.
+            let mut last = (0u32, map([0; 3]));
+            let mut change = |pixel| {
+                let value = u32::from_le_bytes(pixel) & ((1 << (3 * bits)) - 1);
+                if value != last.0 {
+                    let (low, high) = (value & mask, value >> (2 * bits) & mask);
+                    let (red, blue) = if red_low { (low, high) } else { (high, low) };
+                    let colour = [red, value >> bits & mask, blue].map(widen);
+                    last = (value, map(colour));
+                }
+                last.1.to_le_bytes()
+            };
+            let pixels = row.as_chunks_mut::<4>().0;
+            if let Some(input) = source {
+                let from = input.row(y).as_chunks::<4>().0;
+                for (to, &old) in pixels.iter_mut().zip(from) {
+                    *to = change(old);
+                }
+            } else {
+                for pixel in pixels {
+                    *pixel = change(*pixel);
+                }
+            }
+        });
+    if out_bits == 10 {
+        convert::XRGB2101010
+    } else {
+        convert::XRGB8888
     }
 }
 impl Tables {
-    fn new(from: Pixel, white: f32, to: Transfer, bits: u32, compress: bool) -> Self {
+    fn new(from: Pixel, white: f32, to: Transfer, bits: u32) -> Self {
         let peak = match to {
             Transfer::Sdr | Transfer::WideSdr => white,
             Transfer::Pq => 10_000.,
@@ -187,9 +231,6 @@ impl Tables {
         };
         let level = |index: usize| index as f32 / 1023.;
         let root = |index: usize| (index as f32 / (STEPS - 1) as f32).powi(2);
-        let compress =
-            compress && from == Pixel::Rgba10Pq && matches!(to, Transfer::Sdr | Transfer::WideSdr);
-        let range = if compress { 10_000. / peak } else { 1. };
         let max_code = ((1u32 << bits) - 1) as f32;
         Self {
             from,
@@ -203,11 +244,9 @@ impl Tables {
                     }
                 })
                 .collect(),
-            scale: (STEPS - 1) as f32 / range.sqrt(),
             value: (0..STEPS)
                 .map(|index| {
-                    let light = root(index) * range;
-                    let light = if compress { fold(light) } else { light };
+                    let light = root(index);
                     let encoded = match to {
                         Transfer::Sdr => srgb_value(light),
                         Transfer::Pq => pq_value(light),
@@ -243,7 +282,7 @@ impl Tables {
             light = light.map(|v| v * gain);
         }
         let value = light.map(|v| {
-            let index = v.max(0.).sqrt() * self.scale;
+            let index = v.max(0.).sqrt() * (STEPS - 1) as f32;
             u32::from(self.value[((index + 0.5) as usize).min(STEPS - 1)])
         });
         value[0] << (2 * bits) | value[1] << bits | value[2]
@@ -290,15 +329,58 @@ mod tests {
                 fourcc,
                 pixel,
                 203.,
-                Some((&colour.to_le_bytes(), 4)),
+                Some(&convert::Raster::new(&colour.to_le_bytes(), 4, 1, 1).unwrap()),
             );
             // BT.2408: 203 nits are 75 percent of HLG.
-            let reference = crate::color::hlg([203.0 / 80.0; 3]);
+            let reference = butterpollo_media_policy::hdr::color::hlg([203.0 / 80.0; 3]);
             let white = u32::from_le_bytes(bytes) & 1023;
             assert!(white.abs_diff(767) < 3);
             assert!(white.abs_diff((reference[0] * 1023.0).round() as u32) < 3);
         }
     }
+    #[test]
+    fn method_b_tracks_peak_and_output_primaries() {
+        use butterpollo_media_policy::hdr::color::{method_b_peak, pq_scrgb};
+        let samples = [
+            [0u16; 3],
+            [520; 3],
+            [748; 3],
+            [500, 300, 180],
+            [150, 540, 750],
+        ];
+        let bytes = samples.map(|[r, g, b]| {
+            (u32::from(r) | u32::from(g) << 10 | u32::from(b) << 20).to_le_bytes()
+        });
+        let source = convert::Raster::new(bytes.as_flattened(), 20, 5, 1).unwrap();
+        for matrix in 0..=2 {
+            let mut tone = Tone::new(&Negotiated {
+                csc_mode: matrix * 2,
+                sdr_10bit: true,
+                ..Default::default()
+            });
+            for peak in [400, 1000, 2000] {
+                let mut out = [[0; 4]; 5];
+                tone.map(
+                    out.as_flattened_mut(),
+                    20,
+                    convert::XBGR2101010,
+                    peak,
+                    &source,
+                );
+                for (codes, pixel) in samples.into_iter().zip(out) {
+                    let expected = method_b_peak(pq_scrgb(codes), matrix, peak.into());
+                    let got = u32::from_le_bytes(pixel);
+                    for (shift, channel) in [20, 10, 0].into_iter().zip(expected) {
+                        assert!(
+                            (got >> shift & 1023u32).abs_diff((channel * 1023.).round() as u32)
+                                <= 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn hdr_comes_back_as_sdr() {
         let hdr = through(true, Pixel::Bgra8, convert::XRGB8888, 0x0080_4020, 203.);

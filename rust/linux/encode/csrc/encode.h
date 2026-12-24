@@ -35,7 +35,7 @@ struct rl_layer {
 struct rl_view {
 	uint32_t active[4]; /* x, y, width, height in stream pixels */
 	float white_nits;
-	uint32_t source_pq, tone_map, scale;
+	uint32_t source_pq, tone_map_peak, scale;
 	struct rl_layer cursor, menu;
 	uint64_t revision;
 	uint32_t packing, visible[2];

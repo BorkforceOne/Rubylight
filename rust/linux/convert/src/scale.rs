@@ -141,13 +141,11 @@ fn any_columns(axis: &Axis, from: &[u16], out: &mut [u16]) {
 }
 
 /// Makes target row `at` in `out`, from column `left` on.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn row(
     scaler: &Scaler,
     cache: &mut Cache,
-    bytes: &[u8],
-    stride: usize,
+    source: &crate::Raster<'_>,
     at: usize,
     out: &mut Rgb,
     left: usize,
@@ -161,10 +159,7 @@ pub(crate) fn row(
             continue;
         }
         slot.0 = y;
-        unpack(
-            &bytes[stride * y..][..scaler.from_width * 4],
-            &mut cache.unpacked,
-        );
+        unpack(source.row(y), &mut cache.unpacked);
         for colour in 0..3 {
             let from = &cache.unpacked.planes[colour][..scaler.from_width];
             let out = &mut slot.1.planes[colour][..];

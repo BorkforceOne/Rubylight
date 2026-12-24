@@ -1,6 +1,8 @@
 //! Moonlight's HDR mastering metadata, matching encoder values, and HDR fallback policy.
 use std::time::{Duration, Instant};
 
+pub mod color;
+
 /// How long a running HDR stream must continuously observe an SDR display and
 /// BGRA8 capture surface before dropping to ten-bit SDR. Absorbs transient SDR
 /// frames during exclusive-fullscreen and display mode transitions without

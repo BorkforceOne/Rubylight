@@ -28,6 +28,64 @@ pub struct Source {
     pub height: usize,
 }
 
+// Only the last row may be unpadded. Even a nonsensical pitch must not wrap the
+// size check before the workers start writing disjoint rows through raw pointers.
+fn fits(bytes: usize, stride: usize, row: usize, height: usize) -> bool {
+    stride >= row && bytes >= row && stride.saturating_mul(height - 1) <= bytes - row
+}
+
+/// A packed capture with an optional band of replacement rows, for overlays
+/// that need to go through the same scaling filter as the rest of the picture.
+pub struct Raster<'a> {
+    bytes: &'a [u8],
+    stride: usize,
+    row: usize,
+    height: usize,
+    patch: &'a [u8],
+    band: std::ops::Range<usize>,
+}
+impl<'a> Raster<'a> {
+    pub fn new(bytes: &'a [u8], stride: usize, width: usize, height: usize) -> Result<Self, Error> {
+        if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+            return Err(Error::Size);
+        }
+        let row = width * 4;
+        if !fits(bytes.len(), stride, row, height) {
+            return Err(Error::SourceTooSmall);
+        }
+        Ok(Self {
+            bytes,
+            stride,
+            row,
+            height,
+            patch: &[],
+            band: 0..0,
+        })
+    }
+
+    /// The patch contains complete rows, without padding.
+    pub fn replace_rows(&mut self, first: usize, patch: &'a [u8]) -> Result<(), Error> {
+        if !patch.len().is_multiple_of(self.row)
+            || first > self.height
+            || patch.len() / self.row > self.height - first
+        {
+            return Err(Error::Size);
+        }
+        self.band = first..first + patch.len() / self.row;
+        self.patch = patch;
+        Ok(())
+    }
+
+    #[inline]
+    pub fn row(&self, y: usize) -> &[u8] {
+        if self.band.contains(&y) {
+            &self.patch[(y - self.band.start) * self.row..][..self.row]
+        } else {
+            &self.bytes[y * self.stride..][..self.row]
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// 8 bits: Y, then interleaved U and V at half size.
@@ -158,7 +216,7 @@ pub fn reads(code: u32) -> bool {
 }
 
 /// Bytes shared between bands. Every band writes rows of its own.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Shared {
     start: *mut u8,
     stride: usize,
@@ -209,6 +267,10 @@ impl Converter {
     pub fn target(&self) -> Target {
         self.target
     }
+    /// The scaled picture in target pixels, excluding bars: x, y, width, height.
+    pub fn active(&self) -> [usize; 4] {
+        self.inner
+    }
 
     /// Converts one picture. `planes` are in the order [`Format`] documents.
     pub fn run(
@@ -218,26 +280,33 @@ impl Converter {
         planes: &mut [Plane<'_>],
     ) -> Result<(), Error> {
         let Source { width, height, .. } = self.source;
-        if stride < width * 4 || bytes.len() < stride * (height - 1) + width * 4 {
-            return Err(Error::SourceTooSmall);
+        self.run_raster(&Raster::new(bytes, stride, width, height)?, planes)
+    }
+
+    /// Convert a validated source, including any rows composited by the caller.
+    pub fn run_raster(
+        &mut self,
+        source: &Raster<'_>,
+        planes: &mut [Plane<'_>],
+    ) -> Result<(), Error> {
+        if source.row != self.source.width * 4 || source.height != self.source.height {
+            return Err(Error::Size);
         }
         let format = self.target.format;
         if planes.len() != format.planes() {
             return Err(Error::PlaneCount);
         }
-        for (at, plane) in planes.iter().enumerate() {
+        let mut shared = [Shared::default(); 3];
+        for (at, plane) in planes.iter_mut().enumerate() {
             let (row, rows) = format.plane_size(at, self.target.width, self.target.height);
-            if plane.stride < row || plane.data.len() < plane.stride * (rows - 1) + row {
+            if !fits(plane.data.len(), plane.stride, row, rows) {
                 return Err(Error::PlaneTooSmall(at));
             }
-        }
-        let shared: Vec<Shared> = planes
-            .iter_mut()
-            .map(|plane| Shared {
+            shared[at] = Shared {
                 start: plane.data.as_mut_ptr(),
                 stride: plane.stride,
-            })
-            .collect();
+            };
+        }
 
         // Bands hold an even number of rows, so that no two share a row of chroma. More bands
         // than threads: a thread that lost its CPU for a moment then holds up less.
@@ -246,15 +315,14 @@ impl Converter {
         let rows = self.target.height.div_ceil(2).div_ceil(bands).max(8) * 2;
         let bands = self.target.height.div_ceil(rows);
         let this = &*self;
-        let shared = &shared[..];
+        let shared = &shared[..planes.len()];
         this.pool.run(bands, &|band| {
             let first = band * rows;
             // SAFETY: the bands are disjoint row ranges of planes checked above to be large
             // enough, and `run` returns only after every band is done.
             unsafe {
                 this.band(
-                    bytes,
-                    stride,
+                    source,
                     shared,
                     first,
                     (first + rows).min(this.target.height),
@@ -267,14 +335,7 @@ impl Converter {
     /// # Safety
     /// The planes are as large as the target needs, and no one else uses the rows `first..end`
     /// of the picture meanwhile.
-    unsafe fn band(
-        &self,
-        bytes: &[u8],
-        stride: usize,
-        planes: &[Shared],
-        first: usize,
-        end: usize,
-    ) {
+    unsafe fn band(&self, source: &Raster<'_>, planes: &[Shared], first: usize, end: usize) {
         let Target {
             format,
             width,
@@ -308,22 +369,10 @@ impl Converter {
                 rgb.clear(left + inner_width, width);
                 let from = y - top;
                 match (&self.scaler, &mut cache) {
-                    (Some(scaler), Some(cache)) => (self.kernel.scale)(
-                        scaler,
-                        cache,
-                        bytes,
-                        stride,
-                        self.layout,
-                        from,
-                        rgb,
-                        left,
-                    ),
-                    _ => (self.kernel.unpack)(
-                        &bytes[stride * from..][..inner_width * 4],
-                        self.layout,
-                        rgb,
-                        left,
-                    ),
+                    (Some(scaler), Some(cache)) => {
+                        (self.kernel.scale)(scaler, cache, source, self.layout, from, rgb, left)
+                    }
+                    _ => (self.kernel.unpack)(source.row(from), self.layout, rgb, left),
                 }
             }
             for line in 0..2usize.min(end - y) {

@@ -96,18 +96,22 @@ statistics and scene-cut thresholds, and the HEVC SEI and AV1 metadata OBU splic
 The GPU luminance statistics those writers take, the hdr_stats_cs compute shader
 (rust/windows/abi/src/shaders/color.hlsl) and its dispatch and readback
 (rust/windows/graphics/src/compute_hdr_stats.rs), follow Foundation Sunshine's
-hdr_luminance_analysis_cs.hlsl from the same commit. The HLG encoding curve, hlg in
-rust/windows/abi/src/shaders/color.hlsl, rust/linux/encode/csrc/rgb.glsl (used by
-rust/linux/encode/csrc/convert_buffer.comp) and rust/linux/graphics/src/encoder/tone.rs,
-follows scRGBTo2100HLG, DisplayLinearToHLGScene
-and LinearToHLG in that commit's src_assets/windows/assets/shaders/directx/include/common.hlsl.
+hdr_luminance_analysis_cs.hlsl from the same commit. The HLG encoding curve follows
+scRGBTo2100HLG, DisplayLinearToHLGScene and LinearToHLG in that commit's
+src_assets/windows/assets/shaders/directx/include/common.hlsl. The implementations are in
+rust/windows/abi/src/shaders/color.hlsl, rust/core/media-policy/src/hdr/color.rs,
+rust/linux/encode/csrc/rgb.glsl (used by rust/linux/encode/csrc/convert_buffer.comp)
+and rust/linux/graphics/src/encoder/tone.rs.
 
-HDR desktops streamed as SDR are converted with ITU-R BT.2446-1 Method B: method_b and
-limit_sdr_gamut in rust/windows/abi/src/shaders/color.hlsl, their CPU reference in
-rust/windows/graphics/src/color.rs and its test points are ported from MethodBScRgbToSdr
-and LimitSdrGamut (src_assets/windows/assets/shaders/directx/include/convert_linear_base.hlsl)
-and tests/unit/platform/windows/test_hdr_encoding.cpp in Foundation Sunshine commit 9d761ba
-(pull request 1387).
+HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B. The conversion and gamut
+mapping in rust/windows/abi/src/shaders/color.hlsl, their shared CPU reference in
+rust/core/media-policy/src/hdr/color.rs and the test points in rust/windows/graphics/src/color.rs
+are ported from MethodBScRgbToSdr and LimitSdrGamut in
+src_assets/windows/assets/shaders/directx/include/convert_linear_base.hlsl and
+tests/unit/platform/windows/test_hdr_encoding.cpp in Foundation Sunshine commit 9d761ba
+(pull request 1387). On 2026-12-24 Rubylight adapted the same conversion for Linux in
+rust/linux/graphics/src/encoder/tone.rs and rust/linux/encode/csrc/rgb.glsl. The cursor
+compositor in rust/linux/graphics/src/cursor.rs uses the shared linear-light conversion.
 
 The NVIDIA encoder's frame budget guard and its per-preset encode-time calibration
 (src/nvenc/frame_budget.cpp), its VBR rate control and bounds, the fixed split-encode

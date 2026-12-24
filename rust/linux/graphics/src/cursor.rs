@@ -84,6 +84,7 @@ impl Cursor {
         (width, height): (u32, u32),
         origin: [u32; 2],
         fourcc: u32,
+        pq_white: Option<f32>,
     ) {
         let Some(shifts) = shifts(fourcc) else {
             return;
@@ -98,8 +99,8 @@ impl Cursor {
                 if !(0..i64::from(width)).contains(&column) {
                     continue;
                 }
-                let from = (y as usize * self.width as usize + x as usize) * 4;
-                let source = &self.pixels[from..from + 4];
+                let from = y as usize * self.width as usize + x as usize;
+                let source = self.pixels.as_chunks::<4>().0[from];
                 if source[3] == 0 {
                     continue;
                 }
@@ -107,7 +108,7 @@ impl Cursor {
                 let Some(target) = bytes.get_mut(to..to + 4) else {
                     continue;
                 };
-                shifts.blend(target, source);
+                shifts.blend(target, source, pq_white);
             }
         }
     }
@@ -129,15 +130,23 @@ fn shifts(fourcc: u32) -> Option<Shifts> {
     Some(Shifts { rgb, bits })
 }
 impl Shifts {
-    fn blend(&self, target: &mut [u8], source: &[u8]) {
+    fn blend(&self, target: &mut [u8], source: [u8; 4], pq_white: Option<f32>) {
         let mut pixel = u32::from_le_bytes([target[0], target[1], target[2], target[3]]);
         let alpha = u32::from(source[3]);
         let full = (1 << self.bits) - 1;
-        for (shift, value) in self.rgb.iter().zip(source) {
-            let value = u32::from(*value) * full / 255;
-            let below = pixel >> shift & full;
-            let mixed = (value * alpha + below * (255 - alpha) + 127) / 255;
-            pixel = pixel & !(full << shift) | mixed << shift;
+        let below = self.rgb.map(|shift| (pixel >> shift) & full);
+        let mixed = if let Some(white) = pq_white {
+            let under = below.map(|v| v * 1023 / full);
+            butterpollo_media_policy::hdr::color::blend_pq10(under, source, white)
+                .map(|v| (v * full + 511) / 1023)
+        } else {
+            std::array::from_fn(|i| {
+                let value = u32::from(source[i]) * full / 255;
+                (value * alpha + below[i] * (255 - alpha) + 127) / 255
+            })
+        };
+        for (shift, value) in self.rgb.into_iter().zip(mixed) {
+            pixel = pixel & !(full << shift) | value << shift;
         }
         target.copy_from_slice(&pixel.to_le_bytes());
     }
@@ -156,9 +165,30 @@ mod tests {
         assert_eq!(&cursor([0, 0]).pixels[..], &[255, 0, 0, 128, 0, 0, 0, 0]);
     }
     #[test]
+    fn pq_cursor_blends_at_the_desktops_white_level() {
+        let mut cursor = cursor([0, 0]);
+        cursor.pixels = [255, 255, 255, 255, 255, 255, 255, 128].into();
+        let mut picture = [[0; 4]; 2];
+        cursor.draw(
+            picture.as_flattened_mut(),
+            8,
+            (2, 1),
+            [0, 0],
+            convert::XBGR2101010,
+            Some(203.),
+        );
+        // Opaque white at 203 nits and half-transparent over black at 102 nits.
+        for (pixel, expected) in picture.into_iter().zip([594u32, 522]) {
+            for shift in [0, 10, 20] {
+                assert!(((u32::from_le_bytes(pixel) >> shift) & 1023u32).abs_diff(expected) <= 1);
+            }
+        }
+    }
+
+    #[test]
     fn draws_inside_the_part_only() {
         let mut picture = vec![0u8; 4 * 4 * 2];
-        cursor([3, 1]).draw(&mut picture, 16, (4, 2), [0, 0], convert::XRGB8888);
+        cursor([3, 1]).draw(&mut picture, 16, (4, 2), [0, 0], convert::XRGB8888, None);
         assert_eq!(&picture[28..32], &[0, 0, 128, 0]);
         assert!(picture[..28].iter().all(|b| *b == 0));
         assert_eq!(cursor([-1, 0]).covers((4, 2)), Some([0, 0, 1, 1]));

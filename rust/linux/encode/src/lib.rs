@@ -200,7 +200,8 @@ pub struct View<'a> {
     pub visible: [u32; 2],
     pub white_nits: f32,
     pub source_pq: bool,
-    pub tone_map: bool,
+    /// Display peak in nits for Method B, or zero to keep tone mapping off.
+    pub tone_map_peak: u16,
     pub cursor: Option<Layer<'a>>,
     pub menu: Option<Layer<'a>>,
     pub menu_scale: u32,
@@ -231,7 +232,7 @@ impl View<'_> {
             active: self.active,
             white_nits: self.white_nits,
             source_pq: self.source_pq.into(),
-            tone_map: self.tone_map.into(),
+            tone_map_peak: self.tone_map_peak.into(),
             scale: self.menu_scale.max(1),
             cursor: layer(&self.cursor)?,
             menu: layer(&self.menu)?,

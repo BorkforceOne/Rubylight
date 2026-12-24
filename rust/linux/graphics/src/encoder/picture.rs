@@ -1,10 +1,10 @@
 //! Draws captured pictures into the encoder's own input, with the pointer and the couch menu
 //! where they belong.
 use super::{tone::Tone, worker::Job};
-use crate::capture::Pixel;
+use crate::{capture::Pixel, cursor::Cursor, overlay::Overlay};
 use anyhow::{Context, Result, anyhow};
 use butterpollo_media_policy::rtsp::Negotiated;
-use rubylight_linux_convert::{self as convert, Converter, Format, Matrix, Source, Target};
+use rubylight_linux_convert::{self as convert, Converter, Format, Matrix, Raster, Source, Target};
 use rubylight_linux_encode as native;
 
 pub(super) struct Writer {
@@ -18,6 +18,7 @@ pub(super) struct Writer {
     tone: Tone,
     /// The part of the picture under the pointer, or a changed copy of all of it.
     scratch: Vec<u8>,
+    cursor_rows: Vec<u8>,
     tone_map: bool,
 }
 type Planes<'a> = [native::Plane<'a>];
@@ -58,9 +59,21 @@ impl Writer {
             patch: None,
             tone: Tone::new(stream),
             scratch: Vec::new(),
-            tone_map: stream.sdr_tone_map,
+            cursor_rows: Vec::new(),
+            tone_map: stream.sdr_tone_map && !stream.hdr,
         }
     }
+    /// The same display metadata snapshot drives conversion and repeat-frame identity.
+    pub fn tone_map_peak(&self, job: &Job) -> u16 {
+        if self.tone_map && job.image.pixel == Pixel::Rgba10Pq {
+            butterpollo_media_policy::hdr::color::tone_map_peak(
+                (job.metadata.max_luminance / 10_000) as u16,
+            )
+        } else {
+            0
+        }
+    }
+
     /// One compute dispatch handles scaling, colour, the pointer and the panel.
     pub fn view<'a>(&self, job: &'a Job) -> Result<native::View<'a>> {
         let target = (self.target.width as u32, self.target.height as u32);
@@ -75,7 +88,7 @@ impl Writer {
             packing: self.packing,
             visible: [target.0, target.1],
             source_pq: job.image.pixel == Pixel::Rgba10Pq,
-            tone_map: self.tone_map,
+            tone_map_peak: self.tone_map_peak(job),
             white_nits: job.white_nits,
             cursor: job.image.cursor.as_ref().map(|cursor| native::Layer {
                 at: cursor.position,
@@ -111,55 +124,71 @@ impl Writer {
         let same_size = (self.target.width, self.target.height)
             == (image.width as usize, image.height as usize);
         let toned = self.tone.needed(image.pixel);
-        // A pointer on a picture that is changed or resized goes into a copy first. Otherwise
-        // only the blocks under it are done twice.
-        let copied = toned || (image.cursor.is_some() && !same_size);
+        let pq_white = (image.pixel == Pixel::Rgba10Pq).then_some(job.white_nits);
         let done = picture.with_bytes(|bytes, stride| {
-            if !copied {
-                self.convert(fourcc, size, bytes, stride, planes)?;
+            let (width, height) = (size.0 as usize, size.1 as usize);
+            let mut source = Raster::new(bytes, stride, width, height)?;
+            if !toned && same_size {
+                self.convert(fourcc, size, &source, planes)?;
                 return match &image.cursor {
-                    Some(cursor) => self.pointer(cursor, bytes, stride, fourcc, size, planes),
+                    Some(cursor) => self.pointer(cursor, &source, fourcc, size, pq_white, planes),
                     None => Ok(()),
                 };
             }
-            let row = size.0 as usize * 4;
-            anyhow::ensure!(
-                row > 0
-                    && stride >= row
-                    && bytes.len() >= row
-                    && (bytes.len() - row) / stride >= (size.1 as usize).saturating_sub(1),
-                "incomplete capture buffer"
-            );
-            let mut scratch = std::mem::take(&mut self.scratch);
-            scratch.resize(row * size.1 as usize, 0);
-            let source = if let Some(cursor) = &image.cursor {
-                for (to, from) in scratch.chunks_exact_mut(row).zip(bytes.chunks(stride)) {
-                    to.copy_from_slice(&from[..row]);
+            // Composite before filtering, but keep the unchanged rows in the capture.
+            let row = width * 4;
+            let mut patch = std::mem::take(&mut self.cursor_rows);
+            if let Some(cursor) = &image.cursor
+                && let Some([_, top, _, bottom]) = cursor.covers(size)
+            {
+                patch.clear();
+                patch.reserve(row * (bottom - top) as usize);
+                for y in top..bottom {
+                    patch.extend_from_slice(source.row(y as usize));
                 }
-                cursor.draw(&mut scratch, row, size, [0, 0], fourcc);
-                None
-            } else {
-                Some((bytes, stride))
-            };
-            let fourcc = if toned {
-                self.tone.run(
-                    &mut scratch,
+                cursor.draw(
+                    &mut patch,
                     row,
+                    (size.0, bottom - top),
+                    [0, top],
                     fourcc,
-                    image.pixel,
-                    job.white_nits,
-                    source,
-                )
+                    pq_white,
+                );
+                source.replace_rows(top as usize, &patch)?;
+            }
+            let result = if toned {
+                let mut scratch = std::mem::take(&mut self.scratch);
+                scratch.resize(row * height, 0);
+                let peak = self.tone_map_peak(job);
+                let fourcc = if peak != 0 {
+                    self.tone.map(&mut scratch, row, fourcc, peak, &source)
+                } else {
+                    self.tone.run(
+                        &mut scratch,
+                        row,
+                        fourcc,
+                        image.pixel,
+                        job.white_nits,
+                        Some(&source),
+                    )
+                };
+                let result = self.convert(
+                    fourcc,
+                    size,
+                    &Raster::new(&scratch, row, width, height)?,
+                    planes,
+                );
+                self.scratch = scratch;
+                result
             } else {
-                fourcc
+                self.convert(fourcc, size, &source, planes)
             };
-            let result = self.convert(fourcc, size, &scratch, row, planes);
-            self.scratch = scratch;
+            self.cursor_rows = patch;
             result
         })?;
         done.context("the capture gives GPU buffers, which this encoder cannot read")??;
         if let Some(overlay) = &job.overlay {
-            self.menu(overlay, job.white_nits, planes)?;
+            self.menu(overlay, job, planes)?;
         }
         Ok(())
     }
@@ -167,8 +196,7 @@ impl Writer {
         &mut self,
         fourcc: u32,
         size: (u32, u32),
-        bytes: &[u8],
-        stride: usize,
+        raster: &Raster<'_>,
         planes: &mut Planes<'_>,
     ) -> Result<()> {
         let source = Source {
@@ -185,7 +213,7 @@ impl Writer {
             })
             .collect();
         converter
-            .run(bytes, stride, &mut planes)
+            .run_raster(raster, &mut planes)
             .map_err(|error| anyhow!("the picture could not be converted: {error}"))
     }
     /// Converts a packed picture into the part of the planes that starts at `at`, which is even.
@@ -229,11 +257,11 @@ impl Writer {
     }
     fn pointer(
         &mut self,
-        cursor: &crate::cursor::Cursor,
-        bytes: &[u8],
-        stride: usize,
+        cursor: &Cursor,
+        source: &Raster<'_>,
         fourcc: u32,
         size: (u32, u32),
+        pq_white: Option<f32>,
         planes: &mut Planes<'_>,
     ) -> Result<()> {
         let Some([left, top, right, bottom]) = cursor.covers(size) else {
@@ -250,21 +278,23 @@ impl Writer {
         let mut scratch = std::mem::take(&mut self.scratch);
         scratch.clear();
         for y in top..bottom {
-            let from = y as usize * stride + left as usize * 4;
-            scratch.extend_from_slice(&bytes[from..from + row]);
+            let from = left as usize * 4;
+            scratch.extend_from_slice(&source.row(y as usize)[from..from + row]);
         }
-        cursor.draw(&mut scratch, row, (part[0], part[1]), [left, top], fourcc);
+        cursor.draw(
+            &mut scratch,
+            row,
+            (part[0], part[1]),
+            [left, top],
+            fourcc,
+            pq_white,
+        );
         let result = self.draw(fourcc, [left, top], part, &scratch, planes);
         self.scratch = scratch;
         result
     }
     /// The couch menu's panel, in the stream's own pixels.
-    fn menu(
-        &mut self,
-        overlay: &crate::overlay::Overlay,
-        white_nits: f32,
-        planes: &mut Planes<'_>,
-    ) -> Result<()> {
+    fn menu(&mut self, overlay: &Overlay, job: &Job, planes: &mut Planes<'_>) -> Result<()> {
         overlay.validate([self.target.width as u32, self.target.height as u32])?;
         let (scale, [width, height]) = (overlay.scale as usize, overlay.size);
         let across = width as usize / scale * 4;
@@ -283,18 +313,68 @@ impl Writer {
             }
         }
         scratch.resize(width as usize * height as usize * 4, 0);
+        // The opaque panel replaced the cursor in this region. Put the visible part
+        // back on this layer only, before converting the panel to the stream's colour.
+        if let Some(cursor) = &job.image.cursor
+            && let Some(main) = &self.main
+        {
+            menu_pointer(&mut scratch, overlay, cursor, main, &self.tone);
+        }
         let mut fourcc = convert::XBGR8888;
         if self.tone.needed(Pixel::Bgra8) {
             let row = width as usize * 4;
-            fourcc = self
-                .tone
-                .run(&mut scratch, row, fourcc, Pixel::Bgra8, white_nits, None);
+            fourcc = self.tone.run(
+                &mut scratch,
+                row,
+                fourcc,
+                Pixel::Bgra8,
+                job.white_nits,
+                None,
+            );
         }
         let result = self.draw(fourcc, overlay.origin, overlay.size, &scratch, planes);
         self.scratch = scratch;
         result
     }
 }
+
+fn menu_pointer(bytes: &mut [u8], menu: &Overlay, cursor: &Cursor, main: &Converter, tone: &Tone) {
+    let source = main.source();
+    let Some([left, top, right, bottom]) =
+        cursor.covers((source.width as u32, source.height as u32))
+    else {
+        return;
+    };
+    let active = main.active();
+    // Invert rgb.glsl's nearest sampling at target pixel centres, then visit only
+    // the intersection with the expanded panel. The cursor never covers a bar.
+    let axis = |i: usize, first: u32, end: u32| {
+        let (origin, span) = (active[i], active[i + 2]);
+        let length = [source.width, source.height][i];
+        let base = menu.origin[i] as usize;
+        let edge = |v: u32| {
+            let at = origin + (v as usize * span + (length - 1) / 2) / length;
+            at.clamp(base, base + menu.size[i] as usize)
+        };
+        (edge(first)..edge(end)).map(move |at| {
+            let pixel = ((at - origin) * 2 + 1) * length / (span * 2);
+            (
+                at - base,
+                (pixel as i64 - i64::from(cursor.position[i])) as usize,
+            )
+        })
+    };
+    let columns = axis(0, left, right);
+    let menu_pixels = bytes.as_chunks_mut::<4>().0;
+    let pointer = cursor.pixels.as_chunks::<4>().0;
+    for (row, y) in axis(1, top, bottom) {
+        for (column, x) in columns.clone() {
+            let to = row * menu.size[0] as usize + column;
+            tone.blend_menu(&mut menu_pixels[to], pointer[y * cursor.width as usize + x]);
+        }
+    }
+}
+
 fn cached(
     kept: &mut Option<Converter>,
     source: Source,
@@ -311,4 +391,38 @@ fn cached(
         *kept = Some(made);
     }
     kept.as_mut().context("no converter")
+}
+
+#[test]
+fn scaled_cursor_over_panel_stays_out_of_letterbox() {
+    let source = Source {
+        width: 4,
+        height: 2,
+        fourcc: convert::XRGB8888,
+    };
+    let target = Target {
+        width: 32,
+        height: 32,
+        format: Format::Nv12,
+        matrix: Matrix::Bt709,
+        full_range: false,
+    };
+    let main = Converter::new(source, target, 1).unwrap();
+    // Only the pointer's bottom-right pixel lands on the panel, below the top bar.
+    let menu = Overlay::new(1, [16, 0], [16, 16], 2, vec![0; 8 * 8 * 4].into());
+    let mut pixels = [0; 16];
+    pixels[14..].fill(128); // Half-transparent red in premultiplied BGRA.
+    let cursor = Cursor::from_premultiplied((2, 2, 8), &pixels, [1, -1], [0, 0]);
+    for (hdr, red) in [(false, 128), (true, 188)] {
+        let tone = Tone::new(&Negotiated {
+            hdr,
+            ..Default::default()
+        });
+        let mut panel = [[0u8; 4]; 16 * 16];
+        menu_pointer(panel.as_flattened_mut(), &menu, &cursor, &main, &tone);
+        for (i, pixel) in panel.iter().enumerate() {
+            let covered = i % 16 < 8 && i / 16 >= 8;
+            assert_eq!(pixel[0], if covered { red } else { 0 });
+        }
+    }
 }

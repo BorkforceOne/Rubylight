@@ -45,7 +45,9 @@ The statistical video FEC (`rust/core/media-policy/src/statistical_fec.rs`) is p
 
 The `dscp_tagging` switch (`rust/core/media-policy/src/stream_policy.rs`, default on) follows [LizardByte/Sunshine#6067](https://github.com/LizardByte/Sunshine/pull/6067) (GPL-3.0, LizardByte and the Sunshine contributors).
 
-HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B: `method_b` and `limit_sdr_gamut` in `rust/windows/abi/src/shaders/color.hlsl`, with the CPU reference and test points in `rust/windows/graphics/src/color.rs`, are ported from `MethodBScRgbToSdr`, `LimitSdrGamut` and `test_hdr_encoding.cpp` of [AlkaidLab/foundation-sunshine PR #1387](https://github.com/AlkaidLab/foundation-sunshine/pull/1387), commit 9d761ba. GPL-3.0, Copyright (c) Foundation Sunshine authors.
+HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B. The Windows shader in `rust/windows/abi/src/shaders/color.hlsl`, shared CPU reference in `rust/core/media-policy/src/hdr/color.rs` and tests in `rust/windows/graphics/src/color.rs` are ported from `MethodBScRgbToSdr`, `LimitSdrGamut` and `test_hdr_encoding.cpp` of [AlkaidLab/foundation-sunshine PR #1387](https://github.com/AlkaidLab/foundation-sunshine/pull/1387), commit 9d761ba. GPL-3.0, Copyright (c) Foundation Sunshine authors.
+
+On 2026-12-24 Rubylight adapted that conversion and the Foundation Sunshine HLG curve (commit 880f1ef) for `rust/linux/graphics/src/encoder/tone.rs` and `rust/linux/encode/csrc/rgb.glsl`. The shared reference also supplies the linear-light blend in `rust/linux/graphics/src/cursor.rs`. See [NOTICE](../NOTICE) for the upstream files.
 
 AMD Direct Capture (`capture = amd`, `rust/windows/graphics/src/capture/amd_direct.rs`) follows Foundation Sunshine's `src/platform/windows/display_amd.cpp` with the AFMF capture fixes of commits 02d41dc (#151) and 804ad30 (#175). GPL-3.0, Copyright (c) Foundation Sunshine authors. The vendored AMF header `DisplayCapture.h` is AMD's (MIT), from the same AMF release as the others in `rust/windows/abi/include/AMF`.
 

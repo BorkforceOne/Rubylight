@@ -43,7 +43,7 @@ pub struct View {
     pub active: [u32; 4],
     pub white_nits: f32,
     pub source_pq: u32,
-    pub tone_map: u32,
+    pub tone_map_peak: u32,
     pub scale: u32,
     pub cursor: Layer,
     pub menu: Layer,

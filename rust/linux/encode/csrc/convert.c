@@ -84,7 +84,7 @@ struct rl_convert {
 	struct slot slots[SLOTS];
 	unsigned next;
 	int planes, full_chroma, width, height;
-	uint32_t transfer, packing;
+	uint32_t transfer, packing, tone_flags;
 	enum rl_target target;
 	struct parameters parameters;
 #define X(name) PFN_vk##name name;
@@ -142,6 +142,7 @@ static void set_parameters(struct rl_convert *c, const struct rl_settings *s)
 		for (int j = 0; j < 4; j++) c->parameters.rows[i][j] = rows[i][j];
 	c->transfer = s->transfer == AVCOL_TRC_SMPTE2084 ? 2 : s->transfer == AVCOL_TRC_ARIB_STD_B67 ? 4 :
 		      s->transfer == AVCOL_TRC_BT2020_10 ? 8 : 0;
+	c->tone_flags = 16u | (s->matrix == AVCOL_SPC_SMPTE170M ? 256u : 0u);
 	c->parameters.texel[0] = 1.f / s->width;
 	c->parameters.texel[1] = 1.f / s->height;
 	/* P010 and its like keep the ten bits at the top of sixteen. */
@@ -646,8 +647,10 @@ static VkResult compose(struct rl_convert *c, struct layers *l, const struct rl_
 		p->visible = v->visible[0] | (v->visible[1] << 16);
 	}
 	p->white = v->white_nits >= 80.f && v->white_nits <= 1000.f ? v->white_nits : 203.f;
-	p->flags = c->transfer | v->source_pq | (v->source_pq && v->tone_map ? 16 : 0) |
-		   (cursor ? 32 : 0) | (menu ? 64 : 0) | (width != p->width || height != p->height ? 128 : 0);
+	p->flags = c->transfer | v->source_pq | (cursor ? 32 : 0) | (menu ? 64 : 0) |
+		   (width != p->width || height != p->height ? 128 : 0);
+	/* Keep the 128-byte push constant block. The top half of flags holds peak nits. */
+	if (v->source_pq && v->tone_map_peak) p->flags |= c->tone_flags | (v->tone_map_peak << 16);
 	return VK_SUCCESS;
 }
 

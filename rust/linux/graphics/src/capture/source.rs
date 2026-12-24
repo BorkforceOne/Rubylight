@@ -77,6 +77,7 @@ impl Source {
                 game: Some(game),
             });
         }
+        anyhow::ensure!(!gamescope::reserved(), "A private game is using capture");
         let name = options.output.as_deref().unwrap_or("");
         let target = WindowTarget::parse(name)?;
         if !desktop::is_wayland() && std::env::var_os("DISPLAY").is_some() {

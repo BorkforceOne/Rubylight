@@ -263,7 +263,8 @@ fn pair(rows: &Rows, c: &Coefficients, format: Format, out: &mut [u8]) {
     }
 }
 
-type Scale = fn(&scale::Scaler, &mut scale::Cache, &[u8], usize, Layout, usize, &mut Rgb, usize);
+type Scale =
+    fn(&scale::Scaler, &mut scale::Cache, &crate::Raster<'_>, Layout, usize, &mut Rgb, usize);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Kernel {
@@ -294,14 +295,13 @@ macro_rules! variant {
                     fn inner(a: &[u8], b: Layout, c: &mut Rgb, d: usize) { unpack(a, b, c, d) }
                     unsafe { inner(a, b, c, d) }
                 },
-                scale: |a, b, c, d, e, f, g, h| {
+                scale: |a, b, c, d, e, f, g| {
                     $(#[$attribute])*
-                    #[allow(clippy::too_many_arguments)]
-                    fn inner(a: &scale::Scaler, b: &mut scale::Cache, c: &[u8], d: usize, e: Layout,
-                             f: usize, g: &mut Rgb, h: usize) {
-                        scale::row(a, b, c, d, f, g, h, |from, to| unpack(from, e, to, 0))
+                    fn inner(a: &scale::Scaler, b: &mut scale::Cache, c: &crate::Raster<'_>,
+                             d: Layout, e: usize, f: &mut Rgb, g: usize) {
+                        scale::row(a, b, c, e, f, g, |from, to| unpack(from, d, to, 0))
                     }
-                    unsafe { inner(a, b, c, d, e, f, g, h) }
+                    unsafe { inner(a, b, c, d, e, f, g) }
                 },
                 halve: |a, b, c| {
                     $(#[$attribute])*

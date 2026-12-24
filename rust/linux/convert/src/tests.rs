@@ -324,6 +324,32 @@ fn scaling_keeps_flat_pictures_shape_and_position() {
 }
 
 #[test]
+fn the_scaler_sees_composited_rows_without_copying_the_rest() {
+    let source = Source {
+        fourcc: XRGB8888,
+        width: 8,
+        height: 6,
+    };
+    let mut converter = Converter::new(source, target(Format::Nv12, 4, 4), 2).unwrap();
+    let mut bytes = [0; 36 * 5 + 32]; // No padding after the last row.
+    bytes[36..68].fill(255);
+    let expected = convert(&mut converter, &bytes, 36);
+    bytes.fill(0);
+    let mut rows = Raster::new(&bytes, 36, 8, 6).unwrap();
+    assert!(rows.replace_rows(6, &[255; 32]).is_err());
+    rows.replace_rows(1, &[255; 32]).unwrap();
+    let mut out = picture(&converter.target());
+    let mut planes: Vec<_> = out
+        .data
+        .iter_mut()
+        .zip(out.strides)
+        .map(|(data, stride)| Plane { data, stride })
+        .collect();
+    converter.run_raster(&rows, &mut planes).unwrap();
+    assert_eq!(out.data, expected.data);
+}
+
+#[test]
 fn bad_input_is_refused() {
     let good = Source {
         fourcc: XRGB8888,
@@ -361,6 +387,10 @@ fn bad_input_is_refused() {
     );
     assert_eq!(
         run(&mut converter, 64, 15, &mut y, &mut uv),
+        Err(Error::SourceTooSmall)
+    );
+    assert_eq!(
+        run(&mut converter, 64, usize::MAX, &mut y, &mut uv),
         Err(Error::SourceTooSmall)
     );
     assert_eq!(
