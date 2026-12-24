@@ -10,7 +10,8 @@ use std::{
 
 /// The base ports a side-by-side installation tries, in turn. They stay clear
 /// of the default 47984-48010 other hosts use and of the Windows ephemeral
-/// range above 49151, and of each other's ranges.
+/// range above 49151, and of each other's ranges. Nightjar asks the first two for an address
+/// typed without a port (`client/protocol/client/src/hosts/beside.rs`).
 pub(super) const SIDE_BY_SIDE_PORTS: [u16; 6] = [48589, 48689, 48789, 48889, 48989, 49089];
 /// `webrtc_port`'s offset from the base port; `webrtc_media_port` and the
 /// guests' four media ports follow it.
