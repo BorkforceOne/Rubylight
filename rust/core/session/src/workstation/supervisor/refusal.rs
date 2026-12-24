@@ -110,6 +110,10 @@ codes! {
         OpenTimeout = "open_timeout",
         /// The desktop thread ended without an answer.
         DesktopThread = "desktop_thread",
+        /// Windows refused to start a helper.
+        HelperStart = "helper_start",
+        /// Windows refused to put our own job around it.
+        HelperJob = "helper_job",
         /// The worker was left in a job that can end the user's programs. The number is that
         /// job's limits as Windows counts them.
         WorkerJob = "worker_job",

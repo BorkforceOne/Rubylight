@@ -5,12 +5,13 @@
 use super::super::{JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK};
 use super::*;
 use crate::workstation::refusal::status;
-use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use windows::Win32::{
     Foundation::WAIT_OBJECT_0,
-    System::Threading::{CreateProcessW, EXTENDED_STARTUPINFO_PRESENT},
+    System::Threading::{
+        CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, OpenProcessToken,
+    },
 };
 
 struct Suspended(OwnedHandle);
@@ -144,6 +145,37 @@ fn copy(args: &[OsString], flags: PROCESS_CREATION_FLAGS) -> Result<Started> {
         thread: owned(info.hThread),
         pid: info.dwProcessId,
     })
+}
+
+#[test]
+fn a_refused_start_and_a_refused_job_each_name_their_step() -> Result<()> {
+    let step = |error: &anyhow::Error| {
+        assert!(status(error).is_some(), "no Windows error in {error:?}");
+        error.downcast_ref::<RefusalStep>().copied()
+    };
+    let mut token = HANDLE::default();
+    // SAFETY: the pseudo handle needs no closing, and `token` is a writable local that is owned
+    // once below.
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token) }?;
+    let missing = std::env::temp_dir().join("no such program of Rubylight's tests.exe");
+    let env = environment_block(environment(None)?, &BTreeMap::new())?;
+    let start = start(&owned(token), &missing, &[], &env, helper_flags(false));
+    let start = start.err().context("a missing program was started")?;
+    assert_eq!(step(&start), Some(RefusalStep::HelperStart));
+
+    // Windows puts no job around a process that has ended.
+    let ended = Suspended(copy(&[], CREATE_NO_WINDOW | CREATE_SUSPENDED)?.process);
+    // SAFETY: this test started the copy, which never ran, and owns its handle.
+    unsafe {
+        TerminateProcess(raw(&ended.0), 0)?;
+        assert_eq!(WaitForSingleObject(raw(&ended.0), 5000), WAIT_OBJECT_0);
+    }
+    let job = job_object(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+    let job = enclose(&job, &ended.0)
+        .err()
+        .context("an ended process was taken")?;
+    assert_eq!(step(&job), Some(RefusalStep::HelperJob));
+    Ok(())
 }
 
 #[test]

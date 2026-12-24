@@ -10,6 +10,7 @@ use crate::workstation::{
     query_session_connection,
 };
 use anyhow::{Context, Result, bail, ensure};
+use butterpollo_session::workstation::supervisor::RefusalStep;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -170,8 +171,7 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
     let launched = (|| -> Result<()> {
         // Ask before our own job is around it.
         let left_in_a_job = is_worker && lifetime::in_a_job(raw(&process.handle))?;
-        // SAFETY: both handles are owned and live for the synchronous job assignment.
-        unsafe { AssignProcessToJobObject(raw(&process.job), raw(&process.handle)) }?;
+        enclose(&process.job, &process.handle)?;
         if left_in_a_job {
             // The service host normally has its own kill-on-close job, which the worker left.
             // Refuse to nest it inside a surviving outer job that could still discard user
@@ -201,6 +201,12 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
         return Err(error);
     }
     Ok(process)
+}
+
+/// Put our own job around a helper that has not run yet.
+fn enclose(job: &OwnedHandle, helper: &OwnedHandle) -> Result<()> {
+    // SAFETY: both handles are owned and live for the synchronous job assignment.
+    unsafe { AssignProcessToJobObject(raw(job), raw(helper)) }.context(RefusalStep::HelperJob)
 }
 
 /// Start this executable with `args` in the session of `token`, on the user's desktop.
@@ -240,7 +246,8 @@ fn start(
             &startup,
             &mut info,
         )
-    }?;
+    }
+    .context(RefusalStep::HelperStart)?;
     Ok(Started {
         process: owned(info.hProcess),
         thread: owned(info.hThread),
