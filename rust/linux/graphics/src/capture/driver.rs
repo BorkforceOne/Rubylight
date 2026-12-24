@@ -25,7 +25,6 @@ const PQ: u8 = 2;
 struct Wanted {
     hardware_cursor: AtomicBool,
     pointer: Mutex<Option<Cursor>>,
-    grid: Mutex<Option<Arc<Mutex<ClaimGrid>>>>,
 }
 pub struct Session {
     runner: Runner,
@@ -94,13 +93,8 @@ impl Session {
             self.runner.wake();
         }
     }
-    pub fn set_claim_grid(&self, grid: Arc<Mutex<ClaimGrid>>) {
-        *self
-            .wanted
-            .grid
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(grid);
-    }
+    /// Nothing here asks the grid when a picture is due: the desktop hands its pictures over.
+    pub fn set_claim_grid(&self, _grid: Arc<Mutex<ClaimGrid>>) {}
     pub fn pointer(&self) -> Option<Cursor> {
         self.wanted
             .pointer
