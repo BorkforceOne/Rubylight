@@ -62,6 +62,22 @@ threads-required = "num-test-threads"
 filter = 'test(=nvenc::tests::opt_tests::dedicated_nvenc_output_thread_drain_and_close_return_immediately_after_fatal_exit) | test(=nvenc::tests::opt_tests::dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly)'
 threads-required = "num-test-threads"
 
+# Background game sound older than 50 ms is left out, and these three count what arrives: on a full
+# PC the test and the worker wait their turn longer than that, and rightly less sound arrives.
+[[profile.default.overrides]]
+filter = '''
+    test(=round_trip::desktop::media_process::game::audio::a_worker_that_answers_slowly_still_brings_the_sound)
+    | test(=round_trip::desktop::media_process::game::audio::background_game_audio_follows_the_presented_game_over_udp)
+    | test(=round_trip::desktop::media_process::game::audio::late_background_game_audio_is_left_out_and_ends_nothing)
+'''
+threads-required = "num-test-threads"
+
+# Its pretend worker ends itself when nobody asks it for 4 s. Between two questions lie a whole
+# upload and download through tiny buffers, which take longer than that on a full PC.
+[[profile.default.overrides]]
+filter = 'test(=round_trip::desktop::media_process::video::channels::interleaved::full_buffers_skip_audio_callbacks_and_resume_on_the_original_routes)'
+threads-required = "num-test-threads"
+
 # Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
 # can exceed the default 60s when the gate stages run in parallel on a loaded machine.
 [[profile.default.overrides]]
