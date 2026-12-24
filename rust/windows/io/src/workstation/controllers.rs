@@ -5,6 +5,7 @@
 //! arrives there ([`only_pad`]).
 //! Raw handles and device paths stay private to the observing worker.
 
+mod kind;
 mod watch;
 pub use watch::{ControllerWatch, WorkerDevices};
 
@@ -180,8 +181,7 @@ fn sample() -> Option<Snapshot> {
         }
         // SAFETY: both the list entry and the returned type select HID.
         let hid = unsafe { info.Anonymous.hid };
-        // Generic Desktop joystick, game pad and multi-axis controller.
-        if hid.usUsagePage != 1 || !matches!(hid.usUsage, 4 | 5 | 8) {
+        if !kind::is_controller(hid.usUsagePage, hid.usUsage) {
             continue;
         }
         let path = path(device.hDevice)?;

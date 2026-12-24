@@ -1,8 +1,10 @@
 //! A private game worker keeps this registration across capture restarts.
-//! A HID arrival or removal invalidates the original inventory even if
-//! Windows restores the same device list before the worker polls again.
+//! A controller that comes or goes invalidates the original inventory even if
+//! Windows restores the same device list before the worker polls again. Mice,
+//! keyboards and other HID devices may come and go, as the inventory never
+//! listed them.
 
-use super::{Exposure, Snapshot, sample_with_pads, stable};
+use super::{Exposure, Snapshot, kind::may_be_controller, sample_with_pads, stable};
 use crate::{input::XUSB, workstation::refusal::Number};
 use anyhow::anyhow;
 #[cfg(any(test, feature = "test-devices"))]
@@ -12,7 +14,7 @@ use std::{
     ffi::c_void,
     mem::offset_of,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -63,9 +65,9 @@ impl ControllerWatch {
     }
 
     fn begin(read: Read) -> Result<Self, Exposure> {
-        let changed = Arc::default();
-        let listener = Listener::register(&changed, GUID_DEVINTERFACE_HID)?;
-        let pads = Listener::register(&changed, XUSB)?;
+        let told = Arc::default();
+        let listener = Listener::register(&told, GUID_DEVINTERFACE_HID)?;
+        let pads = Listener::register(&told, XUSB)?;
         let baseline = stable(&read, &read)?;
         let exposure = baseline.exposure();
         if exposure.blocks_launch() {
@@ -85,12 +87,12 @@ impl ControllerWatch {
 
     /// Cheap enough to check on either side of every packet and picture.
     pub fn unchanged(&self) -> bool {
-        self.listener.changed.load(Ordering::Acquire) == 0
+        self.listener.told.change() == 0
     }
 
     /// Re-enumerate only at launch, selection and capture boundaries.
     pub fn recheck(&self) -> Result<(), Exposure> {
-        verify(&self.listener.changed, &self.baseline, || {
+        verify(&self.listener.told, &self.baseline, || {
             stable(&self.read, &self.read)
         })
     }
@@ -146,11 +148,11 @@ impl WorkerDevices {
         let change = self
             .0
             .as_ref()
-            .map_or(0, |watch| watch.listener.changed.load(Ordering::Acquire));
+            .map_or(0, |watch| watch.listener.told.change());
         if change == 0 {
             return Ok(());
         }
-        let error = anyhow!("input devices changed");
+        let error = anyhow!("controllers changed");
         Err(match change & (CAME | GONE) {
             0 => error.context(RefusalStep::FeedControllers),
             action => error
@@ -170,19 +172,19 @@ impl WorkerDevices {
 }
 
 fn verify(
-    changed: &AtomicU64,
+    told: &Told,
     baseline: &Snapshot,
     read: impl FnOnce() -> Result<Snapshot, Exposure>,
 ) -> Result<(), Exposure> {
-    if changed.load(Ordering::Acquire) != 0 {
+    if told.change() != 0 {
         return Err(Exposure::Changed);
     }
     let refusal = match read() {
-        Ok(now) if &now == baseline && changed.load(Ordering::Acquire) == 0 => return Ok(()),
+        Ok(now) if &now == baseline && told.change() == 0 => return Ok(()),
         Ok(_) => Exposure::Changed,
         Err(reason) => reason,
     };
-    note(changed, INVENTORY);
+    told.note(INVENTORY);
     Err(refusal)
 }
 
@@ -193,9 +195,43 @@ const GONE: u64 = 1 << 33;
 /// No notification, but another inventory.
 const INVENTORY: u64 = 1 << 34;
 
-fn note(changed: &AtomicU64, change: u64) {
-    // Only the first one is the cause. It stays for good either way.
-    let _ = changed.compare_exchange(0, change, Ordering::AcqRel, Ordering::Acquire);
+/// What Windows told one watch.
+struct Told {
+    changed: AtomicU64,
+    /// HID devices that came or went since the last look. What they are can't
+    /// be asked in the callback.
+    named: Mutex<Vec<(u64, Vec<u16>)>>,
+    may_be_controller: fn(&[u16]) -> bool,
+}
+
+impl Default for Told {
+    fn default() -> Self {
+        Self {
+            changed: AtomicU64::default(),
+            named: Mutex::default(),
+            may_be_controller,
+        }
+    }
+}
+
+impl Told {
+    /// The first change of a controller, zero for none.
+    fn change(&self) -> u64 {
+        let named = std::mem::take(&mut *self.named.lock().unwrap_or_else(PoisonError::into_inner));
+        for (change, name) in named {
+            if (self.may_be_controller)(&name) {
+                self.note(change);
+            }
+        }
+        self.changed.load(Ordering::Acquire)
+    }
+
+    fn note(&self, change: u64) {
+        // Only the first one is the cause. It stays for good either way.
+        let _ = self
+            .changed
+            .compare_exchange(0, change, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 /// Vendor and product in a device interface's name, such as `VID_045E&PID_028E`
@@ -218,26 +254,26 @@ fn model(name: impl Iterator<Item = u16>) -> Option<u32> {
 
 struct Listener {
     handle: HCMNOTIFICATION,
-    changed: Arc<AtomicU64>,
+    told: Arc<Told>,
 }
 
 impl Listener {
-    /// Notes in `changed` that a device of `class` came or went.
-    fn register(changed: &Arc<AtomicU64>, class: GUID) -> Result<Self, Exposure> {
+    /// Notes in `told` that a device of `class` came or went.
+    fn register(told: &Arc<Told>, class: GUID) -> Result<Self, Exposure> {
         let mut filter = CM_NOTIFY_FILTER {
             cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
             FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
             ..Default::default()
         };
         filter.u.DeviceInterface = CM_NOTIFY_FILTER_0_0 { ClassGuid: class };
-        let changed = changed.clone();
+        let told = told.clone();
         let mut handle = HCMNOTIFICATION::default();
         // SAFETY: the sized filter and output handle are valid for the call.
-        // The atomic has a stable address until unregister drains callbacks.
+        // The context has a stable address until unregister drains callbacks.
         let result = unsafe {
             CM_Register_Notification(
                 &filter,
-                Some(Arc::as_ptr(&changed).cast()),
+                Some(Arc::as_ptr(&told).cast()),
                 Some(notify),
                 &mut handle,
             )
@@ -247,10 +283,10 @@ impl Listener {
         }
         if handle.is_invalid() {
             // Registration succeeded but we cannot prove teardown is safe.
-            std::mem::forget(changed);
+            std::mem::forget(told);
             return Err(Exposure::Unknown);
         }
-        Ok(Self { handle, changed })
+        Ok(Self { handle, told })
     }
 }
 
@@ -260,7 +296,7 @@ impl Drop for Listener {
         // waits for in-flight callbacks before successful return. On failure
         // preserve just the callback context for the rest of the worker.
         if unsafe { CM_Unregister_Notification(self.handle) } != CR_SUCCESS {
-            std::mem::forget(self.changed.clone());
+            std::mem::forget(self.told.clone());
         }
     }
 }
@@ -272,36 +308,43 @@ unsafe extern "system" fn notify(
     data: *const CM_NOTIFY_EVENT_DATA,
     size: u32,
 ) -> u32 {
-    // Do not query devices, block, or unregister in a PnP callback. Any
-    // notification counts, whatever its data says.
-    let mut device = 1;
-    let offset =
-        offset_of!(CM_NOTIFY_EVENT_DATA, u) + offset_of!(CM_NOTIFY_EVENT_DATA_0_0, SymbolicLink);
-    if !data.is_null() && size as usize > offset {
-        // SAFETY: Windows passes `size` readable bytes of a device interface's
-        // event, the only filter registered. Its name fills the rest of them.
-        let (class, name) = unsafe {
-            (
-                (&raw const (*data).u.DeviceInterface.ClassGuid).read_unaligned(),
-                std::slice::from_raw_parts(
-                    data.byte_add(offset).cast::<u16>(),
-                    (size as usize - offset) / size_of::<u16>(),
-                ),
-            )
-        };
-        let unnamed = if class == XUSB { 2 } else { 1 };
-        device = model(name.iter().copied()).unwrap_or(unnamed);
-    }
+    // Do not query devices, wait, or unregister in a PnP callback.
+    // SAFETY: Listener supplies a live context.
+    let told = unsafe { &*context.cast::<Told>() };
     let what = if action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
         GONE
     } else {
         CAME
     };
-    // SAFETY: Listener supplies a live atomic.
-    note(
-        unsafe { &*context.cast::<AtomicU64>() },
-        what | u64::from(device),
-    );
+    let offset =
+        offset_of!(CM_NOTIFY_EVENT_DATA, u) + offset_of!(CM_NOTIFY_EVENT_DATA_0_0, SymbolicLink);
+    if data.is_null() || size as usize <= offset {
+        told.note(what | 1);
+        return 0;
+    }
+    // SAFETY: Windows passes `size` readable bytes of a device interface's
+    // event, the only filter registered. Its name fills the rest of them.
+    let (class, name) = unsafe {
+        (
+            (&raw const (*data).u.DeviceInterface.ClassGuid).read_unaligned(),
+            std::slice::from_raw_parts(
+                data.byte_add(offset).cast::<u16>(),
+                (size as usize - offset) / size_of::<u16>(),
+            ),
+        )
+    };
+    let unnamed = if class == XUSB { 2 } else { 1 };
+    let change = what | u64::from(model(name.iter().copied()).unwrap_or(unnamed));
+    if class == XUSB {
+        told.note(change);
+        return 0;
+    }
+    let name = name.iter().copied().take_while(|unit| *unit != 0);
+    // The other side holds this only to take the list.
+    told.named
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((change, name.chain(Some(0)).collect()));
     0
 }
 
@@ -311,13 +354,13 @@ mod tests {
     use super::*;
     use windows::Win32::Devices::DeviceAndDriverInstallation::CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
 
-    fn signal(flag: &AtomicU64, action: CM_NOTIFY_ACTION) {
-        // SAFETY: the live flag outlasts this synchronous callback. The
+    fn signal(told: &Told, action: CM_NOTIFY_ACTION) {
+        // SAFETY: the live context outlasts this synchronous callback. The
         // callback accepts a missing event body and ignores the handle.
         let result = unsafe {
             notify(
                 HCMNOTIFICATION::default(),
-                std::ptr::from_ref(flag).cast(),
+                std::ptr::from_ref(told).cast(),
                 action,
                 std::ptr::null(),
                 0,
@@ -326,21 +369,82 @@ mod tests {
         assert_eq!(result, 0);
     }
 
+    /// The event Windows sends for the interface `name`.
+    fn event(told: &Told, action: CM_NOTIFY_ACTION, class: GUID, name: &str) {
+        let offset = offset_of!(CM_NOTIFY_EVENT_DATA, u)
+            + offset_of!(CM_NOTIFY_EVENT_DATA_0_0, SymbolicLink);
+        let name = crate::text::to_wide(name);
+        let size = offset + size_of_val(name.as_slice());
+        let mut body = vec![0u64; size.div_ceil(8)];
+        let data: *mut CM_NOTIFY_EVENT_DATA = body.as_mut_ptr().cast();
+        // SAFETY: the aligned body has room for the class and, after `offset`,
+        // for the whole name, and it outlasts the synchronous callback.
+        let result = unsafe {
+            (&raw mut (*data).u.DeviceInterface.ClassGuid).write_unaligned(class);
+            std::ptr::copy_nonoverlapping(name.as_ptr(), data.byte_add(offset).cast(), name.len());
+            notify(
+                HCMNOTIFICATION::default(),
+                std::ptr::from_ref(told).cast(),
+                action,
+                data,
+                size as u32,
+            )
+        };
+        assert_eq!(result, 0);
+    }
+
+    #[test]
+    fn only_a_controller_that_comes_or_goes_ends_the_watch() {
+        const COMES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
+        const GOES: CM_NOTIFY_ACTION = CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL;
+        const MOUSE: &str = r"\\?\HID#VID_046D&PID_C547&MI_00#7&1";
+        const PAD: &str = r"\\?\HID#VID_054C&PID_0CE6&MI_03#7&2";
+        let told = || Told {
+            may_be_controller: |name| crate::text::from_wide(name).contains("0CE6"),
+            ..Default::default()
+        };
+        let same = || Ok(sample_device());
+        for (action, what) in [(COMES, CAME), (GOES, GONE)] {
+            let told = told();
+            for _ in 0..3 {
+                event(&told, COMES, GUID_DEVINTERFACE_HID, MOUSE);
+                event(&told, GOES, GUID_DEVINTERFACE_HID, MOUSE);
+            }
+            assert_eq!(told.change(), 0);
+            assert_eq!(verify(&told, &sample_device(), same), Ok(()));
+            // One that comes while the inventory is read counts as well.
+            let read = || {
+                event(&told, action, GUID_DEVINTERFACE_HID, PAD);
+                same()
+            };
+            assert_eq!(
+                verify(&told, &sample_device(), read),
+                Err(Exposure::Changed)
+            );
+            event(&told, COMES, GUID_DEVINTERFACE_HID, MOUSE);
+            assert_eq!(told.change(), what | 0x054c_0ce6);
+        }
+        // An XInput device is a controller whatever its name says.
+        let told = told();
+        event(&told, COMES, XUSB, r"\\?\USB#VID_046D&PID_C547#1");
+        assert_eq!(told.change(), CAME | 0x046d_c547);
+    }
+
     #[test]
     fn a_transient_interface_change_during_or_between_samples_is_permanent() {
         for during in [false, true] {
-            let changed = AtomicU64::new(0);
+            let told = Told::default();
             let baseline = sample_device();
-            assert_eq!(verify(&changed, &baseline, || Ok(sample_device())), Ok(()));
+            assert_eq!(verify(&told, &baseline, || Ok(sample_device())), Ok(()));
             let interrupt = || {
-                signal(&changed, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
-                signal(&changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
+                signal(&told, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
+                signal(&told, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
             };
             if !during {
                 interrupt();
             }
             assert_eq!(
-                verify(&changed, &baseline, || {
+                verify(&told, &baseline, || {
                     assert!(during);
                     interrupt();
                     Ok(sample_device())
@@ -348,7 +452,7 @@ mod tests {
                 Err(Exposure::Changed)
             );
             assert_eq!(
-                verify(&changed, &baseline, || panic!()),
+                verify(&told, &baseline, || panic!()),
                 Err(Exposure::Changed)
             );
         }
@@ -364,11 +468,11 @@ mod tests {
             (Ok(replacement), Exposure::Changed),
             (Err(Exposure::Unknown), Exposure::Unknown),
         ] {
-            let changed = AtomicU64::new(0);
+            let told = Told::default();
             let baseline = sample_device();
-            assert_eq!(verify(&changed, &baseline, || result), Err(reason));
+            assert_eq!(verify(&told, &baseline, || result), Err(reason));
             assert_eq!(
-                verify(&changed, &baseline, || panic!()),
+                verify(&told, &baseline, || panic!()),
                 Err(Exposure::Changed)
             );
         }
@@ -395,12 +499,12 @@ mod tests {
         })
         .ok()
         .unwrap();
-        let changed = &game.0.as_ref().unwrap().listener.changed;
-        signal(changed, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
+        let told = &game.0.as_ref().unwrap().listener.told;
+        signal(told, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
         assert!(!game.unchanged());
         assert_eq!(game.recheck(), Err(Exposure::Changed));
         // A later removal does not hide what came first.
-        signal(changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
+        signal(told, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
         let error = game.check().unwrap_err();
         assert_eq!(
             error.downcast_ref::<RefusalStep>(),
@@ -432,11 +536,11 @@ mod tests {
     fn windows_registration_owns_and_releases_only_its_callback_context() {
         for class in [GUID_DEVINTERFACE_HID, XUSB] {
             let listener = Listener::register(&Arc::default(), class).unwrap();
-            let changed = Arc::downgrade(&listener.changed);
-            signal(&listener.changed, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
-            assert_ne!(listener.changed.load(Ordering::Acquire), 0);
+            let told = Arc::downgrade(&listener.told);
+            signal(&listener.told, CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL);
+            assert_ne!(listener.told.change(), 0);
             drop(listener);
-            assert!(changed.upgrade().is_none());
+            assert!(told.upgrade().is_none());
         }
     }
 }
