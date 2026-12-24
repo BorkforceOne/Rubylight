@@ -80,7 +80,7 @@ test('present to sent is not invented for a still picture or a stream without fr
 test('the frame limit names who holds it and why', () => {
   const row = (frame_limiter) => html({ frame_limiter });
   assert.match(row({ by: 'rtss', fps: 59.94 }), /Frame limit<\/dt>\s*<dd[^>]*>59\.94 fps<\/dd>\s*<dd[^>]*>RTSS holds games/);
-  assert.match(row({ by: 'nvidia', fps: 60, why: 'rtss_missing' }), />60 fps<\/dd>\s*<dd[^>]*>The NVIDIA driver holds games to this rate, because RTSS isn't installed/);
+  assert.match(row({ by: 'nvidia', fps: 60, why: 'rtss_missing' }), />60 fps<\/dd>\s*<dd[^>]*>Rubylight set the NVIDIA driver's frame limit to this rate, because RTSS isn't installed/);
   assert.match(row({ by: 'none', why: 'not_available' }), />–<\/dd>\s*<dd[^>]*>Games run without a limit\. Install RTSS/);
   // A monitor's stream wants none, an answer still under way and a later host's say nothing.
   for (const quiet of [undefined, { by: 'none' }, { by: 'none', why: 'later' }]) assert.doesNotMatch(row(quiet), /Frame limit</);

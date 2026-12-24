@@ -16,8 +16,10 @@
 //!   a stream only reconnects.
 //! - V-Sync, Low Latency Mode and Smooth Motion stay as the user set them. With G-SYNC a limit at
 //!   the stream's rate is far below the refresh of a virtual display, where it belongs.
-//! - Reflex and the frames DLSS generates: the limit counts the frames a game shows, as RTSS's
-//!   does, so it is the stream's full rate. The base rate of Lossless Scaling is never set here.
+//! - Reflex and the frames DLSS generates: the limit is the stream's full rate. Whether the driver
+//!   counts the frames a game shows, as RTSS does, or only those it draws itself, none is halved.
+//!   The base rate of Lossless Scaling is never set here.
+//! - The driver says whether it stored the limit, not whether a game keeps to it.
 use super::{Inner, WorkerRef, locked};
 use butterpollo_media_policy::framegen::driver_cap::Standing;
 use butterpollo_win_graphics::radeon::{Change, RestoreReport, model::Value};
@@ -57,12 +59,15 @@ impl Default for Timing {
     }
 }
 
+/// A limit that was asked for, and what became of it.
+pub type Report = Option<(u32, Standing)>;
+
 /// Where the thread asks and answers.
 pub struct Limiter {
     /// The limit the driver should hold now.
     pub wanted: Box<dyn Fn() -> Option<u32> + Send>,
     /// What became of the limit asked for. `None`: the driver has the user's own back.
-    pub report: Box<dyn Fn(Option<(u32, Standing)>) + Send>,
+    pub report: Box<dyn Fn(Report) + Send>,
     /// Tells the crash watcher that the driver's settings are the host's until it says otherwise.
     pub watch: Box<dyn Fn(bool) -> anyhow::Result<()> + Send>,
 }
@@ -288,7 +293,10 @@ impl Follower {
         self.worker
             .apply(SESSION, panel.gpu.id, vec![change])
             .map_err(|error| error.to_string())?;
-        tracing::info!(fps, "the NVIDIA driver holds games to the stream's rate");
+        tracing::info!(
+            fps,
+            "the NVIDIA driver's frame limit is set to the stream's rate"
+        );
         Ok(Standing::Holds { fps, own: false })
     }
 
@@ -320,7 +328,7 @@ pub fn follow(h: &crate::state::Shared) {
         return;
     }
     let host = Arc::downgrade(h);
-    let report = move |report: Option<(u32, Standing)>| {
+    let report = move |report: Report| {
         match report {
             Some((fps, standing)) => limiter::report_driver(fps, standing),
             None => limiter::driver_released(),

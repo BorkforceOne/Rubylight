@@ -5,6 +5,12 @@
 //! knows whole frames a second up to [`NVIDIA_MAX`]. RTSS stays the first choice, because it
 //! holds fractions of a frame, changes under a running game and follows the display and the
 //! graphics card's load ([`super::cap_suits_display`], [`super::queue_clamp_rate`]).
+//!
+//! AMD's Frame Rate Target Control is not used: it is a full-screen feature, as AMD says. Driver
+//! 26.10.1 on an RX 7900 XT held only a program that filled a monitor. In a window, and anywhere
+//! on the virtual display, where the automatic cap applies, the same program ran on at thousands
+//! of frames a second while the driver reported the limit as set. Chill with its lowest and
+//! highest rate the same held nothing (2026-12-24).
 use super::{Policy, Rate};
 use crate::encoder_gpu::is_amd;
 use serde::Serialize;

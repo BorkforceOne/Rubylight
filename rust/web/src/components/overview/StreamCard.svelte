@@ -54,8 +54,8 @@
   const limits: Record<string, string> = {
     rtss: 'RTSS holds games to this rate.',
     layer: 'Rubylight holds Vulkan games to this rate.',
-    'nvidia rtss_missing': "The NVIDIA driver holds games to this rate, because RTSS isn't installed. A game that was already running may need a restart.",
-    'nvidia rtss_failed': "The NVIDIA driver holds games to this rate, because RTSS didn't take the limit. A game that was already running may need a restart.",
+    'nvidia rtss_missing': "Rubylight set the NVIDIA driver's frame limit to this rate, because RTSS isn't installed. A game that was already running may need a restart.",
+    'nvidia rtss_failed': "Rubylight set the NVIDIA driver's frame limit to this rate, because RTSS didn't take the limit. A game that was already running may need a restart.",
     'nvidia own_limit': 'The limit chosen in the NVIDIA driver settings stays.',
     'none own_limit': 'Turned off in the NVIDIA driver settings.',
     'none sign_in': 'RTSS limits games once somebody signs in to Windows.',
