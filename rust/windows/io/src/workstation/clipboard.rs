@@ -238,6 +238,20 @@ impl ClipboardPrivacyWatch {
         self.monitor.verified(std::time::Instant::now())
     }
 
+    /// [`Self::recheck`] for a worker's complete look at itself. While a background game streams,
+    /// that look shares its thread with the pictures, and a new reading takes about as long as one
+    /// of them. The monitor reads on by itself then, so its last reading counts here for as long as
+    /// it does for every picture. All other looks and what a failure does stay the same.
+    pub(in crate::workstation) fn recheck_beside_feed(&self) -> Result<()> {
+        run_beside_feed(
+            self.monitor.reads_ahead(),
+            &self.state,
+            || self.worker.recheck(),
+            || self.maintain_feed(),
+            || self.recheck(),
+        )
+    }
+
     /// Whether the settings are read on by themselves, for a feed that must not wait for them.
     /// The limit on how old a reading may be stays the same.
     pub(in crate::workstation) fn read_ahead(&self, on: bool) -> Result<()> {
@@ -593,6 +607,28 @@ fn run_recheck(
     result
 }
 
+/// While the monitor reads ahead: the worker, the clipboard as a picture looks at it, and the
+/// worker again. A failure is final. Otherwise the `full` check with a new reading.
+fn run_beside_feed(
+    ahead: bool,
+    state: &RefCell<ClipboardWatchCore>,
+    mut recheck_worker: impl FnMut() -> Result<()>,
+    feed: impl FnOnce() -> Result<()>,
+    full: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !ahead {
+        return full();
+    }
+    let result = recheck_worker()
+        .map_err(worker_refusal)
+        .and_then(|()| feed())
+        .and_then(|()| recheck_worker().map_err(worker_refusal));
+    if result.is_err() {
+        state.borrow_mut().invalidate();
+    }
+    result
+}
+
 fn stable_snapshot(
     events: &AtomicU64,
     expected: u64,
@@ -856,6 +892,38 @@ mod tests {
             }
         };
         (refused, checks, reads)
+    }
+
+    #[test]
+    fn a_look_beside_a_games_pictures_reads_nothing_new_and_a_failure_is_final() {
+        // Which look fails, none with 9.
+        let look = |ahead: bool, fails: usize| {
+            let events = AtomicU64::new(0);
+            let core = run_acquire(&events, || Ok(()), || Ok(disabled_snapshot())).unwrap();
+            let (state, looks) = (RefCell::new(core), RefCell::new(Vec::new()));
+            let one = |name: &'static str| {
+                looks.borrow_mut().push(name);
+                ensure!(looks.borrow().len() != fails, "{name}");
+                Ok(())
+            };
+            let found = run_beside_feed(
+                ahead,
+                &state,
+                || one("worker"),
+                || one("feed"),
+                || one("full"),
+            );
+            let invalid = state.borrow().is_invalid();
+            (looks.take(), found.is_ok(), invalid)
+        };
+        let all = ["worker", "feed", "worker"];
+        assert_eq!(look(true, 9), (all.to_vec(), true, false));
+        for fails in 1..=all.len() {
+            assert_eq!(look(true, fails), (all[..fails].to_vec(), false, true));
+        }
+        // Work, and a game without a stream.
+        assert_eq!(look(false, 9), (vec!["full"], true, false));
+        assert!(!look(false, 1).1);
     }
 
     /// Acquiring a watch, and rechecking one on its own thread.

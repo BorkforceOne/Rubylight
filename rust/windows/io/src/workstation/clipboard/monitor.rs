@@ -196,11 +196,11 @@ impl Pump {
                     result
                 })
                 .inspect_err(|error| {
+                    self.failed.store(true, Ordering::Release);
                     tracing::warn!(
                         error = format!("{error:#}"),
                         "the clipboard settings could not be confirmed, so the pictures end"
                     );
-                    self.failed.store(true, Ordering::Release);
                 })?;
                 // The setting values were sampled across the read and only
                 // become a verified baseline when that read completed. A
@@ -311,6 +311,10 @@ impl SettingsMonitor {
     /// about 6 ms of processor time (24 December 2026), so only a game's stream switches this on.
     pub(super) fn read_ahead(&self, on: bool) -> Result<()> {
         self.pump.read_ahead(on)
+    }
+
+    pub(super) fn reads_ahead(&self) -> bool {
+        self.pump.ahead.load(Ordering::Acquire)
     }
 
     pub(super) fn recent(&self) -> Result<bool> {

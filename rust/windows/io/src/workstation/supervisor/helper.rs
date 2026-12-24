@@ -183,7 +183,7 @@ impl PrivateWorker {
             || self.check_unchanged(),
             || {
                 self.read_speakers()?;
-                self.clipboard.recheck()
+                self.clipboard.recheck_beside_feed()
             },
         )
     }
