@@ -1,5 +1,5 @@
 {
-  "checked": "2026-12-24T10:16:45Z",
+  "checked": "2026-12-24T11:02:44Z",
   "rubylight": [
     {
       "tag": "v8.1.2",
@@ -180,6 +180,10 @@
           "size": 31313562
         },
         {
+          "name": "nightjar-desktop-8.1.2-macos-universal.dmg",
+          "size": 56729598
+        },
+        {
           "name": "nightjar-desktop-8.1.2-windows-arm64-setup.exe",
           "size": 20399096
         },
@@ -204,8 +208,16 @@
           "size": 19947680
         },
         {
+          "name": "nightjar-ios-8.1.2-arm64.ipa",
+          "size": 23724838
+        },
+        {
           "name": "nightjar-source.json",
           "size": 1738
+        },
+        {
+          "name": "nightjar-tvos-8.1.2-arm64.ipa",
+          "size": 24282227
         },
         {
           "name": "nightjar.apk",
