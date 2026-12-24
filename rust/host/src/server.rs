@@ -778,7 +778,7 @@ async fn run_logged(
             }
             if !session_end.ended(session_end::WAIT) {
                 tracing::warn!(
-                    "the clients had not been told or displays restored when the session's end went on"
+                    "the host had not finished with its clients, displays and virtual input devices when the session's end went on"
                 );
             }
         })
@@ -853,7 +853,7 @@ async fn run_logged(
             "the host restarts for a Windows session switch; a device in use may come back to the next one"
         );
     }
-    match media.clients_told_of_shutdown(left(session_end::CLIENTS_WAIT)) {
+    match media.clients_told_of_shutdown(left(session_end.time_for(session_end::Step::Clients))) {
         Some((clients, elapsed_ms)) => {
             tracing::info!(clients, elapsed_ms, "shutdown: clients told")
         }
@@ -888,7 +888,7 @@ async fn run_logged(
     mcp_watcher.abort();
     if let Some(bridge) = mcp_bridge::remove_bridge(&h) {
         let _ = within(
-            left(Duration::from_secs(2)),
+            left(session_end.time_for(session_end::Step::McpBridge)),
             "mcp bridge shutdown",
             move || {
                 bridge.shutdown();
@@ -917,21 +917,12 @@ async fn run_logged(
     // retained stream and remote-monitor displays before letting WM_ENDSESSION proceed,
     // so shutting down Windows mid-stream restores physical monitors and unplugs virtual
     // displays before Explorer and DWM tear down.
-    let session_wait = if session_ended {
-        left(session_end::SESSION_WAIT)
-    } else {
-        left(Duration::from_secs(5))
-    };
-    let deadline = Instant::now() + session_wait;
+    let deadline = Instant::now() + left(session_end.time_for(session_end::Step::Streams));
     while !h.sessions.lock().unwrap().idle() && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     if h.has_displays_to_release() {
-        let display_wait = if session_ended {
-            left(session_end::DISPLAY_WAIT)
-        } else {
-            left(Duration::from_secs(5))
-        };
+        let display_wait = left(session_end.time_for(session_end::Step::Displays));
         let releasing = h.clone();
         if !within(display_wait, "display restore at shutdown", move || {
             releasing.release_displays_for_shutdown();
@@ -945,14 +936,14 @@ async fn run_logged(
     }
     // One after the other, and before Windows may end the host: with the process they would all
     // go at once (#362).
+    let devices_wait = left(session_end.time_for(session_end::Step::InputDevices));
     within(
-        left(Duration::from_secs(3)),
+        devices_wait,
         "virtual input devices at shutdown",
-        || butterpollo_win_io::input::remove_virtual_devices_at_host_end(Duration::from_secs(3)),
+        move || butterpollo_win_io::input::remove_virtual_devices_at_host_end(devices_wait),
     )
     .await;
-    // Clients have been told and active displays released (or their bounded wait ran out),
-    // so the session's end, if it waits, may go on.
+    // Every step has been taken, or its time ran out: the session's end, if it waits, may go on.
     session_end.ready();
     drop(webrtc);
     guest_listener.abort();
@@ -1254,6 +1245,22 @@ mod shutdown_tests {
             sessions_idle < display_release && display_release < unblock_windows,
             "WM_ENDSESSION must wait until sessions stop and displays release"
         );
+    }
+
+    #[test]
+    fn every_wait_before_windows_may_go_on_is_a_step_of_the_session_end() {
+        let server = include_str!("server.rs").replace([' ', '\r', '\n'], "");
+        let begin = server.find("matchmedia.clients_told_of_shutdown(").unwrap();
+        let shutdown = &server[begin..server.find("session_end.ready();").unwrap()];
+        let steps: Vec<_> = shutdown
+            .split("left(")
+            .skip(1)
+            .map(|wait| wait.split([')', ';']).next().unwrap())
+            .collect();
+        let known = session_end::Step::ORDER
+            .map(|step| format!("session_end.time_for(session_end::Step::{step:?}"));
+        assert_eq!(steps, known);
+        assert!(!shutdown.contains("Duration::from_secs("));
     }
 
     #[test]

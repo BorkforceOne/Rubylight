@@ -6,32 +6,79 @@
 //! and an active Exclusive virtual display left physical monitors un-restored until the next
 //! boot while Explorer saved shrunk icon positions. The session-end window
 //! (butterpollo_win_io::session_end) asks the host's normal shutdown to run and holds Windows'
-//! reply until that shutdown has told the clients, stopped active sessions, and released
-//! active displays, for at most [`WAIT`]. The service's stop takes the same path, and
-//! whichever comes first runs it, once.
+//! reply until that shutdown has taken every [`Step`], for at most [`WAIT`]. The service's stop
+//! takes the same path, and whichever comes first runs it, once.
 use std::{
-    sync::{
-        Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
+    sync::{Condvar, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 
-/// How long the session-end window waits for clients to be told and active displays to
-/// restore before letting Windows proceed. Windows lists a program as preventing shutdown
-/// after about five seconds; each bounded step below sums to at most `WAIT`.
-pub const WAIT: Duration = Duration::from_secs(4);
-/// Maximum time spent notifying connected clients during shutdown.
-pub const CLIENTS_WAIT: Duration = Duration::from_secs(1);
-/// Maximum time spent waiting for active session threads to exit during `WM_ENDSESSION`.
-pub const SESSION_WAIT: Duration = Duration::from_secs(1);
-/// Maximum time spent restoring retained stream and remote-monitor displays during `WM_ENDSESSION`.
-pub const DISPLAY_WAIT: Duration = Duration::from_secs(2);
+/// How long the session-end window holds Windows back. A program without a visible window, as the
+/// host is one, has five seconds to answer WM_ENDSESSION and is ended then (Microsoft's
+/// "Application Shutdown Changes in Windows Vista").
+pub const WAIT: Duration = Duration::from_millis(4500);
+
+/// What the shutdown waits for before Windows may end the host, in this order. A new wait there
+/// needs a step here: `server.rs` has a test for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The connected clients hear that the host stops.
+    Clients,
+    McpBridge,
+    /// The streams' threads give back capture, encoder and displays.
+    Streams,
+    /// The monitors come back, the virtual displays go.
+    Displays,
+    /// The virtual mouse, touchpad and keyboard go, one after the other: with the process they
+    /// would all go at once (#362). Last, once the displays are back.
+    InputDevices,
+}
+impl Step {
+    pub const ORDER: [Self; 5] = [
+        Self::Clients,
+        Self::McpBridge,
+        Self::Streams,
+        Self::Displays,
+        Self::InputDevices,
+    ];
+    /// The most it takes when only the host stops.
+    const fn usual(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Clients => 1,
+            Self::McpBridge => 2,
+            Self::Streams | Self::Displays => 5,
+            Self::InputDevices => 3,
+        })
+    }
+    /// What it has for certain when Windows ends the session, however long the ones before it
+    /// took. Together they are [`WAIT`].
+    const fn certain(self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Clients => 500,
+            Self::McpBridge => 250,
+            Self::Streams => 750,
+            Self::Displays => 1750,
+            Self::InputDevices => 1250,
+        })
+    }
+    /// The most it takes when Windows began to end the session `gone` ago: all that is left but
+    /// what the steps after it have for certain.
+    fn at_session_end(self, gone: Duration) -> Duration {
+        let after: Duration = Self::ORDER
+            .into_iter()
+            .skip_while(|step| *step != self)
+            .skip(1)
+            .map(Self::certain)
+            .sum();
+        WAIT.saturating_sub(after + gone)
+    }
+}
 
 #[derive(Default)]
 pub struct SessionEnd {
-    requested: AtomicBool,
+    /// When Windows began to end the session.
+    requested: OnceLock<Instant>,
     wake: Notify,
     told: Mutex<bool>,
     told_changed: Condvar,
@@ -45,7 +92,7 @@ impl SessionEnd {
     }
     /// True for the first request; later ones change nothing.
     fn request(&self) -> bool {
-        if self.requested.swap(true, Ordering::AcqRel) {
+        if self.requested.set(Instant::now()).is_err() {
             return false;
         }
         // A stored permit: a shutdown asked for before the host waits for it is not lost.
@@ -54,12 +101,18 @@ impl SessionEnd {
     }
     /// Returns once the end of the session asked for the shutdown.
     pub async fn requested(&self) {
-        while !self.requested.load(Ordering::Acquire) {
+        while self.requested.get().is_none() {
             self.wake.notified().await;
         }
     }
-    /// The shutdown has told the clients, stopped active sessions, and released active displays
-    /// (or reached their bounded session-end waits).
+    /// The most the shutdown waits for `step`, which begins now.
+    pub fn time_for(&self, step: Step) -> Duration {
+        match self.requested.get() {
+            Some(at) => step.at_session_end(at.elapsed()),
+            None => step.usual(),
+        }
+    }
+    /// The shutdown has taken every [`Step`], or its time for them ran out.
     pub fn ready(&self) {
         *self.told.lock().unwrap() = true;
         self.told_changed.notify_all();
@@ -84,7 +137,8 @@ pub fn exit_code(supervised: bool, session_ended: bool) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, time::Instant};
+    use butterpollo_input_policy::virtual_devices_end::{BETWEEN_AT_HOST_END, VirtualDevice};
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn the_end_of_the_session_asks_for_the_shutdown_once() {
@@ -149,8 +203,46 @@ mod tests {
         let started = Instant::now();
         assert!(!end.ended(Duration::from_millis(50)));
         assert!(started.elapsed() < Duration::from_secs(1));
-        assert!(WAIT < Duration::from_secs(5));
-        assert!(CLIENTS_WAIT + SESSION_WAIT + DISPLAY_WAIT <= WAIT);
+    }
+
+    #[test]
+    fn every_step_has_its_time_before_windows_ends_the_host() {
+        let windows_ends_it = Duration::from_secs(5);
+        // Each takes all it may: the next one still has what it is certain of.
+        let mut gone = Duration::ZERO;
+        for step in Step::ORDER {
+            let most = step.at_session_end(gone);
+            assert_eq!(most, step.certain(), "{step:?}");
+            gone += most;
+        }
+        assert_eq!(gone, WAIT);
+        assert!(gone + Duration::from_millis(400) < windows_ends_it);
+        // What the others leave is the displays' and then the devices', to the same end.
+        let quick = Duration::from_millis(60);
+        let displays = Step::Displays.at_session_end(quick);
+        assert!(displays > Duration::from_secs(3), "{displays:?}");
+        assert_eq!(quick + displays + Step::InputDevices.certain(), WAIT);
+        assert_eq!(Step::InputDevices.at_session_end(quick), WAIT - quick);
+        assert_eq!(Step::InputDevices.at_session_end(WAIT * 2), Duration::ZERO);
+        // All three devices one after the other, with time for the lines on the disk.
+        let pauses = BETWEEN_AT_HOST_END * (VirtualDevice::ORDER.len() as u32 - 1);
+        assert!(Step::InputDevices.certain() >= pauses + Duration::from_millis(200));
+    }
+
+    #[test]
+    fn a_session_that_ends_during_a_stop_shortens_the_steps_still_to_come() {
+        let end = SessionEnd::default();
+        for step in Step::ORDER {
+            assert_eq!(end.time_for(step), step.usual());
+        }
+        assert!(end.request());
+        for step in Step::ORDER {
+            assert!(end.time_for(step) <= step.at_session_end(Duration::ZERO));
+        }
+        let before = end.time_for(Step::InputDevices);
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(!end.request(), "a second end starts no new time");
+        assert!(end.time_for(Step::InputDevices) < before);
     }
 
     #[test]
