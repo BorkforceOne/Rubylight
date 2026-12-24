@@ -104,6 +104,13 @@ export function shortMs(value: number): string {
   return value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : String(Math.round(value));
 }
 
+/** What RTX HDR or RTX Video takes for a picture on the graphics card: part of the encoding time, but not the encoder's. */
+export function enhancementCost(stream: StreamSession): { name: string; halfMs: number; mostMs: number } | null {
+  const cost = stream.enhancement;
+  if (!cost) return null;
+  return { name: cost.enhancement === 'rtx_hdr' ? 'RTX HDR' : 'RTX Video', halfMs: cost.p50_us / 1000, mostMs: cost.p95_us / 1000 };
+}
+
 export interface Trace {
   id: 'network' | 'fps' | 'bitrate' | 'host';
   label: string;
@@ -329,6 +336,11 @@ export function diagnosticsText(stream: StreamSession, game: string | null): str
       lines.push(`Of that, waiting for the graphics card to draw the picture: 50% under ${half} ms, 95% under ${most} ms`);
     }
     if (drawing?.card_full) lines.push('The graphics card is full');
+    const enhancement = enhancementCost(stream);
+    if (enhancement) {
+      const [half, most] = [shortMs(enhancement.halfMs), shortMs(enhancement.mostMs)];
+      lines.push(`Of that, ${enhancement.name}: 50% under ${half} ms, 95% under ${most} ms`);
+    }
   } else {
     lines.push('Frame rate: no new pictures in the last seconds (a still picture)');
   }

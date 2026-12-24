@@ -173,6 +173,9 @@ export interface StreamSession {
   /** How long the graphics card still drew the desktop's pictures after the stream took them, over
    *  the last 5 seconds. It is inside the encoding time; null where the capture has no such times. */
   drawing_wait?: { pictures: number; p50_us: number; p95_us: number; max_us: number; card_full: boolean } | null;
+  /** What RTX HDR or RTX Video took for a picture on the graphics card, over the last 5 seconds. It
+   *  is inside the encoding time; null while neither runs. `slow`: RTX Video keeps taking too much. */
+  enhancement?: { enhancement: 'rtx_hdr' | 'rtx_video'; pictures: number; p50_us: number; p95_us: number; max_us: number; slow: boolean } | null;
   uptime_seconds: number;
   role: Role;
 }

@@ -5,7 +5,7 @@
   import { CODEC_NAMES, type StreamSession, type StutterStageId } from '../../lib/api';
   import { duration, ms } from '../../lib/format';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { ENCODERS, colorFormat, pipelinePhases, traces } from './studio-telemetry';
+  import { ENCODERS, colorFormat, enhancementCost, pipelinePhases, traces } from './studio-telemetry';
 
   let {
     stream,
@@ -43,6 +43,7 @@
   const peak = $derived(trend.length ? Math.max(...trend) : 0);
   let expanded = $state(false);
 
+  const enhancement = $derived(enhancementCost(stream));
   const timing = (value: number) => (measured ? ms(value) : '–');
   const pipeline = $derived(stream.pipeline_rates ?? null);
   const hz = (mhz: number | null) => (mhz == null ? '–' : (mhz / 1000).toFixed(mhz < 100_000 ? 1 : 0));
@@ -140,6 +141,13 @@
       <dd class="value num">{timing(perf.encode_p95_ms)}</dd>
       <dd class="sub">95% of frames are faster</dd>
     </div>
+    {#if enhancement}
+      <div>
+        <dt>{enhancement.name}</dt>
+        <dd class="value num">{ms(enhancement.halfMs)}</dd>
+        <dd class="sub">Part of the encoding time; 95% below <span class="num">{ms(enhancement.mostMs)}</span></dd>
+      </div>
+    {/if}
     <div>
       <dt>Host processing</dt>
       <dd class="value num">{timing(perf.host_processing_mean_ms)}</dd>

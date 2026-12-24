@@ -52,7 +52,7 @@
     <section aria-labelledby="{uid}-video">
       <h3 id="{uid}-video">RTX Video enhancement</h3>
       {#if offered.rtx_video}
-        <Field label="RTX Video enhancement" id="{uid}-video-on" hint="Sharpens and cleans up the stream picture before encoding (adds GPU load on every frame).">
+        <Field label="RTX Video enhancement" id="{uid}-video-on" hint="Sharpens and cleans up the stream picture before encoding. Adds delay to every picture, more at higher resolutions.">
           <select
             id="{uid}-video-on"
             class="select"
@@ -65,7 +65,7 @@
         </Field>
         <div class="numbers">
           <NumberField {draft} key="rtx-video-intensity" label="Strength" hint="How strongly it works, 0 to 100; 0 leaves the picture unchanged." placeholder="Host setting" />
-          <NumberField {draft} key="rtx-video-scale" label="Processing scale" unit="%" hint="Model scale, 50 to 100 in 5% steps; lower reduces GPU load." placeholder="Host setting" />
+          <NumberField {draft} key="rtx-video-scale" label="Processing scale" unit="%" hint="Model scale, 50 to 100 in 5% steps; lower reduces the delay and GPU load." placeholder="Host setting" />
         </div>
       {:else}
         <Banner tone="info" title="RTX Video enhancement is unavailable on this PC">

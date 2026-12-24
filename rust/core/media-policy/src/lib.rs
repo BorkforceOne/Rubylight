@@ -160,6 +160,7 @@ pub mod encoder_focus;
 pub mod encoder_gpu;
 pub mod encoder_policy;
 pub mod encoder_start;
+pub mod enhancement_cost;
 pub mod extensions;
 pub mod fec_gf16;
 pub mod frame_pool;

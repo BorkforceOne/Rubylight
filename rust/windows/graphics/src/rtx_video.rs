@@ -7,6 +7,7 @@
 //! Sunshine's `hdr_filter.cpp`, GPL-3.0). Creation, enhancement and teardown
 //! stay on one thread.
 use crate::capture::{Device, GpuImage, GpuPool, Pixel};
+use crate::gpu_time::GpuTime;
 use crate::nvidia_enhance::describe;
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::nvidia_enhance::{
@@ -42,6 +43,7 @@ pub struct Filter {
     scale_percent: u32,
     pool: GpuPool,
     proxy: Option<ProxyPasses>,
+    time: GpuTime,
     _dll: libloading::Library,
 }
 impl Filter {
@@ -87,6 +89,7 @@ impl Filter {
                 scale_percent: normalize_rtx_video_scale(i64::from(scale_percent)),
                 pool,
                 proxy: None,
+                time: GpuTime::default(),
                 _dll: dll,
             })
         }
@@ -105,6 +108,11 @@ impl Filter {
     pub fn scale_percent(&self) -> u32 {
         self.scale_percent
     }
+    /// How long the card took for the last picture it timed (a few a second), once for each: the
+    /// model and the passes around it, with any turn another program had on the card meanwhile.
+    pub fn take_time(&mut self) -> Option<std::time::Duration> {
+        self.time.take()
+    }
     /// The enhanced picture, in the capture's format. SDR output is copied into
     /// a bounded shared pool; HDR output resolves directly into a pooled shared
     /// render-target texture when D3D11->D3D12 fence signalling is available.
@@ -118,6 +126,7 @@ impl Filter {
         // Order D3D11 work after any external producer fence on the GPU without
         // stalling the stream thread on the CPU.
         image.order_d3d11()?;
+        self.time.begin(&self.device);
         // SAFETY: `state` is the live NGX state on this device and `image` a live picture on it.
         // The adapter takes its own lock and then the device's multithread lock (ABI 3), so VSR
         // runs with neither held here; this filter's own passes, pool work and fence signal hold
@@ -177,6 +186,7 @@ impl Filter {
                 // Direct 1:1 SDR path: release proxy textures/views immediately instead of
                 // pinning scaled/HDR proxy resources in VRAM.
                 self.proxy = None;
+                self.time.end(&self.device, &texture);
                 let result = self.copy_pooled(&texture);
                 self.lock.Leave();
                 let mut enhanced = result?;
@@ -269,6 +279,7 @@ impl Filter {
                             model_size,
                             is_hdr,
                         )?;
+                        self.time.end(&self.device, texture.as_ref());
                         if let Some(ready) = self.pool.signal_shared_d3d11(&self.device) {
                             return Ok(GpuImage::from_texture(
                                 self.device.clone(),
@@ -312,6 +323,7 @@ impl Filter {
                 model_size,
                 is_hdr,
             )?;
+            self.time.end(&self.device, &output);
             self.copy_pooled(&output)
         }
     }
@@ -857,8 +869,95 @@ fn bytecode(entry: &'static [u8], target: &'static [u8]) -> Result<&'static [u8]
         .context("missing precompiled RTX Video shader bytecode")
 }
 
+/// Stand-ins for NVIDIA's adapter: a model that returns its input.
+#[cfg(test)]
+pub(crate) mod test_adapter {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    pub(crate) unsafe extern "C" fn destroy(_: *mut c_void) {}
+    unsafe extern "C" fn convert(
+        _: *mut c_void,
+        input: *mut c_void,
+        _: u32,
+        _: *mut u32,
+    ) -> *mut c_void {
+        input
+    }
+
+    pub(super) fn filter(device: &Device, scale_percent: u32, pool: GpuPool) -> Result<Filter> {
+        Ok(Filter {
+            state: ptr::null_mut(),
+            convert,
+            destroy,
+            device: device.clone(),
+            lock: device.context.cast()?,
+            quality: 4,
+            scale_percent,
+            pool,
+            proxy: None,
+            time: GpuTime::default(),
+            _dll: libloading::os::windows::Library::this()?.into(),
+        })
+    }
+
+    /// Enhances pictures of `pixel` until one has reported its time. The first is timed, and `sent`
+    /// says whether its timer ran to the end of the pass.
+    pub(crate) fn reports(
+        device: &Device,
+        pixel: Pixel,
+        mut enhance: impl FnMut(&GpuImage) -> Result<(bool, Option<Duration>)>,
+    ) -> Result<()> {
+        let bytes = if pixel.is_fp16() { 8 } else { 4 };
+        let (width, height) = (64u32, 64u32);
+        let now = Instant::now();
+        let picture = crate::capture::Image {
+            width,
+            height,
+            stride: width as usize * bytes,
+            pixel,
+            bytes: vec![0x3c; (width * height) as usize * bytes],
+            captured: now,
+        };
+        let image = GpuImage::upload(device, &picture)?;
+        let (sent, _) = enhance(&image)?;
+        assert!(sent, "the first pass is not timed to its end");
+        loop {
+            if enhance(&image)?.1.is_some() {
+                return Ok(());
+            }
+            assert!(now.elapsed() < Duration::from_secs(20), "no time reported");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn every_path_through_the_filter_reports_its_time() -> Result<()> {
+        let device = Device::warp_for_test()?;
+        for (pixel, scale) in [
+            (Pixel::Bgra8, 100),
+            (Pixel::Bgra8, 50),
+            (Pixel::RgbaF16, 100),
+        ] {
+            // With the shared pool where this Windows has one, and with the plain one.
+            for signal in [d3d11_signal(&device), None] {
+                let pool = signal
+                    .map_or_else(GpuPool::default, |signal| GpuPool::shared_rtv(Some(signal)));
+                let mut filter = test_adapter::filter(&device, scale, pool)?;
+                test_adapter::reports(&device, pixel, |image| {
+                    filter.apply_gpu(image)?;
+                    Ok((filter.time.sent(), filter.take_time()))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Every RTX Video proxy/resolve pass ships precompiled DXBC bytecode, without a GPU.
     #[test]
     fn hdr_passes_compile() {

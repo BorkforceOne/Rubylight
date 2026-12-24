@@ -2559,14 +2559,14 @@ override_allowed = true
 category = "video"
 group = "RTX Video enhancement"
 label = "RTX Video enhancement"
-description = "Sharpen and clean up the stream picture before encoding using NVIDIA RTX Video. Adds extra GPU load on every frame."
+description = "Sharpens and cleans up the stream picture with NVIDIA RTX Video before encoding. Adds delay to every picture, more at higher resolutions, and loads the graphics card."
 details = "Supports SDR and 16-bit HDR captures (not 10-bit capture) at native stream resolution. RTX HDR takes priority when both are active on an SDR game."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
 control = { kind = "toggle" }
 visible_when = { ref = "rtxVideo" }
 host_gated = "nvidia"
 host_reason = "rtx_video"
-doc_summary = "Sharpen and enhance stream video before encoding using NVIDIA RTX Video."
+doc_summary = "Sharpen and enhance stream video before encoding using NVIDIA RTX Video. Adds delay to every picture, more at higher resolutions."
 
 [[setting]]
 key = "rtx_video_intensity"
@@ -2595,7 +2595,7 @@ override_allowed = true
 category = "video"
 group = "RTX Video enhancement"
 label = "Processing scale"
-description = "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce GPU load while preserving native sharpness."
+description = "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness."
 details = "Values below 100% run the model on a downsampled proxy and apply only the enhancement residual back onto the native SDR or FP16 HDR picture. Snaps to 5% steps."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
 validate = { kind = "int_range", min = 50, max = 100, error = "rtx_video_scale must be between 50 and 100" }

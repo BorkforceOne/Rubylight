@@ -59,6 +59,8 @@ mod gpu_color;
 pub mod gpu_priority;
 #[cfg(windows)]
 pub mod gpu_probe;
+#[cfg(windows)]
+mod gpu_time;
 #[cfg(any(windows, target_os = "linux"))]
 mod graphics_check;
 #[cfg(windows)]

@@ -150,6 +150,12 @@ test('stream health is one word and one sentence, from the host’s own findings
   const request = telemetry.diagnosticsText(stream({ drawing_wait: waiting }), null);
   assert.match(request, /Encoding: .*\nOf that, waiting for the graphics card to draw the picture: 50% under 7\.4 ms, 95% under 13(\.1)? ms\nThe graphics card is full\n/);
   assert.doesNotMatch(telemetry.diagnosticsText(stream({ drawing_wait: null }), null), /graphics card/);
+  // What RTX Video takes stands beside the encoding time that holds it, which stays as the host counts it.
+  const costs = { enhancement: 'rtx_video', pictures: 20, p50_us: 13_400, p95_us: 15_200, max_us: 17_000, slow: true };
+  assert.deepEqual(telemetry.enhancementCost(stream({ enhancement: costs })), { name: 'RTX Video', halfMs: 13.4, mostMs: 15.2 });
+  assert.equal(telemetry.enhancementCost(stream({ enhancement: { ...costs, enhancement: 'rtx_hdr', p50_us: 1_250 } })).name, 'RTX HDR');
+  assert.equal(telemetry.enhancementCost(stream()), null);
+  assert.match(telemetry.diagnosticsText(stream({ enhancement: costs }), null), /Encoding: .*\nOf that, RTX Video: 50% under 13 ms, 95% under 15 ms\n/);
   // A stall older than the window no longer counts, however long the stream's whole report is.
   assert.equal(state({ stutter: late, stutter_recent: { ...recent, late_pictures: 20 } }).level, 'healthy');
   assert.equal(state({ performance: { ...stream().performance, sample_frames: 0 } }).cause, 'The picture is still: nothing new to send.');

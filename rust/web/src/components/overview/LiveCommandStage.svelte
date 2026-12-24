@@ -8,7 +8,7 @@
   import StreamCard from './StreamCard.svelte';
   import SuspendButton from '../session/SuspendButton.svelte';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { diagnosticsText, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageFacts, stageTitle, traces, worstHealth } from './studio-telemetry';
+  import { diagnosticsText, enhancementCost, leadStream, networkSummary, pipelinePhases, shortMs, specPills, stageFacts, stageTitle, traces, worstHealth } from './studio-telemetry';
   import { api, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionStatus, type StreamSession, type StutterStageId } from '../../lib/api';
   import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
@@ -55,6 +55,7 @@
   const stutter = $derived(single && detailsOpen ? (lead.stutter_recent ?? lead.stutter ?? null) : null);
   const lostStage = $derived(stutter?.stages.find((stage) => stage.id === stutter?.dominant) ?? null);
   const pipeline = $derived(single && detailsOpen ? (lead.pipeline_rates ?? null) : null);
+  const enhancement = $derived(single ? enhancementCost(single) : null);
   const timing = (value: number) => (measured ? ms(value) : '–');
   const hz = (mhz: number | null) => (mhz == null ? '–' : (mhz / 1000).toFixed(mhz < 100_000 ? 1 : 0));
   const stageWords: Record<StutterStageId, string> = {
@@ -213,6 +214,13 @@
           <dd class="value num">{timing(single.performance.encode_p95_ms)}</dd>
           <dd class="sub">Average <span class="num">{timing(single.performance.encode_mean_ms)}</span></dd>
         </div>
+        {#if enhancement}
+          <div>
+            <dt>{enhancement.name}</dt>
+            <dd class="value num">{ms(enhancement.halfMs)}</dd>
+            <dd class="sub">Part of the encoding time; 95% below <span class="num">{ms(enhancement.mostMs)}</span></dd>
+          </div>
+        {/if}
         <div>
           <dt>Host processing</dt>
           <dd class="value num">{timing(single.performance.host_processing_mean_ms)}</dd>
