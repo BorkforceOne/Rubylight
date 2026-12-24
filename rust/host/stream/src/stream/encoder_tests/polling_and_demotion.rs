@@ -62,8 +62,8 @@ fn lowered_after(shown: Option<u64>, stops: u32, picture_between: bool) -> Resul
             .created(id, id * 10, &decision, start);
     }
     let told = ledger.clone();
-    let display = ShownDisplay::new(move |registration| {
-        told.lock().unwrap().encoder_stopped(registration, start);
+    let display = ShownDisplay::new(move |registration, event| {
+        told.lock().unwrap().report(registration, event, start);
     });
     display.follow(shown);
     let mut recovery = EncoderRecovery {

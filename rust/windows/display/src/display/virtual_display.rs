@@ -33,8 +33,7 @@ use presence::{
 pub use resize::{ScaleRule, SizeChange};
 use swap_chain::SwapChain;
 pub use swap_chain::{
-    CardList, SwapChainOptions, automatic_swap_chain, on_copy_queue, report_encoder_stopped,
-    report_swap_chain,
+    CardList, SwapChainOptions, automatic_swap_chain, on_copy_queue, report_swap_chain,
 };
 
 mod driver;

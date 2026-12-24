@@ -48,8 +48,8 @@ pub use topology::{
 pub use virtual_display::{
     CardList, RenderAdapter, RenderResolver, ScaleRule, SizeChange, SwapChainOptions,
     VirtualDisplay, VirtualOptions, automatic_swap_chain, configured_render_adapter_with,
-    ensure_virtual_display_available, joinable_mode, on_copy_queue, report_encoder_stopped,
-    report_swap_chain, virtual_display_available, virtual_display_installed, virtual_display_os,
+    ensure_virtual_display_available, joinable_mode, on_copy_queue, report_swap_chain,
+    virtual_display_available, virtual_display_installed, virtual_display_os,
     virtual_display_status, windows_build,
 };
 

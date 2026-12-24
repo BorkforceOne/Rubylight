@@ -242,14 +242,16 @@ pub(crate) fn hardware_stopped() -> bool {
     false
 }
 
-/// The encoder of a stream that shows the virtual display `registration` stopped for good, or its
-/// graphics card answers nothing. The next virtual display is then copied at normal priority, if
-/// this one was at the highest on NVIDIA.
-pub(crate) fn report_encoder_stopped(registration: u64) {
+/// What a stream that shows the virtual display `registration` saw of it beside its capture. The
+/// next display is then copied at normal priority, if this one was at the highest on NVIDIA.
+pub(crate) fn report_display(
+    registration: u64,
+    event: butterpollo_media_policy::display_swap_chain::Event,
+) {
     #[cfg(windows)]
-    display::report_encoder_stopped(registration);
+    display::report_swap_chain(registration, event);
     #[cfg(not(windows))]
-    let _ = registration;
+    let _ = (registration, event);
 }
 
 pub(crate) fn encoder_stopped(config: &Config) -> bool {

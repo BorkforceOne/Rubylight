@@ -4,9 +4,10 @@
 use super::*;
 use crate::{
     stall_watch::{self, gpu::fake::Rig},
-    stream::video::{CARD_HUNG_END, end_on_hung_card},
+    stream::video::{CARD_HUNG_END, ShownDisplay, end_on_hung_card},
 };
-use std::ops::Range;
+use butterpollo_media_policy::display_swap_chain::Event;
+use std::{ops::Range, sync::Mutex};
 
 /// A stream and its card on one clock, in milliseconds. The card hangs in `hangs` and is reset at
 /// `reset`.
@@ -14,14 +15,24 @@ struct Hang {
     stream: Stream,
     rig: Rig,
     start: Instant,
+    /// What the stream reported of the virtual display it shows.
+    reports: Arc<Mutex<Vec<(u64, Event)>>>,
 }
 impl Hang {
     /// Its first encoder takes this many pictures, which tells it from one made later.
     const FIRST: Option<usize> = Some(3);
+    const DISPLAY: u64 = 10;
 
     fn new(hangs: impl IntoIterator<Item = Range<u64>>, reset: Option<u64>) -> Result<Self> {
         let mut stream = Stream::new()?;
         let session = Arc::downgrade(&stream.session);
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let told = reports.clone();
+        let shown = ShownDisplay::new(move |display, event| {
+            told.lock().unwrap().push((display, event));
+        });
+        shown.follow(Some(Self::DISPLAY));
+        stream.recovery.shown = Arc::new(shown);
         let hung = stream.recovery.shown.clone();
         let rig = Rig::new(hangs, reset, move || {
             if let Some(session) = session.upgrade() {
@@ -38,6 +49,7 @@ impl Hang {
             stream,
             rig,
             start: Instant::now(),
+            reports,
         })
     }
     fn at(&self, ms: u64) -> Instant {
@@ -68,6 +80,12 @@ impl Hang {
             .idr_requests
             .load(Ordering::Relaxed) as u32
     }
+    /// Each report counts against the display that is shown, and no other.
+    fn reported(&self) -> Vec<Event> {
+        let reports = self.reports.lock().unwrap();
+        assert!(reports.iter().all(|(display, _)| *display == Self::DISPLAY));
+        reports.iter().map(|(_, event)| *event).collect()
+    }
     fn warned(&self) -> bool {
         !self.stream.session.launch.warnings.snapshot().is_empty()
     }
@@ -87,6 +105,7 @@ fn a_card_that_never_answers_ends_the_stream_and_its_encoder_is_never_touched() 
         "no encoder stall was repaired"
     );
     assert!(!hang.stream.session.stopping());
+    assert_eq!(hang.reported(), [Event::EncoderStopped], "while it waits");
     hang.run_to(16_300)?;
     assert!(hang.stream.session.failed());
     assert_eq!(
@@ -111,7 +130,9 @@ fn a_stream_kept_in_the_driver_is_ended_as_well() -> Result<()> {
     hang.rig.keep_probe();
     hang.rig.run_to(15_800);
     assert!(!hang.stream.session.stopping());
+    assert_eq!(hang.reported(), [], "the stream's thread got to nothing");
     hang.rig.run_to(16_300);
+    assert_eq!(hang.reported(), [Event::EncoderStopped]);
     assert_eq!(
         hang.stream.session.failure().as_deref(),
         Some(CARD_HUNG_END)
@@ -212,6 +233,7 @@ fn an_encoder_that_stops_alone_is_replaced_after_250_ms_as_before() -> Result<()
     assert_eq!(hang.stream.waits, [Duration::from_millis(250)]);
     assert_eq!(hang.keyframes_asked(), 1);
     assert!(hang.stream.recovery.held.is_none());
+    assert_eq!(hang.reported(), [], "one stop says nothing");
     Ok(())
 }
 
@@ -235,6 +257,7 @@ fn a_device_lost_at_once_or_during_the_wait_is_recovered_without_waiting_longer(
         }
         let (at, found) = lost.expect("the session learns of the reset");
         assert_eq!(found, loss);
+        assert_eq!(hang.reported().last(), Some(&Event::DeviceLost));
         // The probe finds it first, or the stream does: at the latest when its stall is up.
         assert!(at <= reset + 300, "{at}");
         assert!(hang.first_encoder(), "capture is told before it is closed");
@@ -315,4 +338,13 @@ fn every_way_to_a_new_encoder_asks_for_the_card_before_it_closes_the_old_one() {
             "a capture that opens again waits as well"
         );
     }
+}
+
+#[test]
+fn the_stream_follows_the_display_of_every_picture_it_takes() {
+    let run = include_str!("../video/run.rs").replace("\r\n", "\n");
+    let at = |part: &str| run.find(part).expect(part);
+    let taken = at("pair_waited_capture(latest, image)?");
+    let follows = at("recovery.shown.follow(raw_image.copied_from);");
+    assert!(taken < follows && follows < at("rebuild_encoder = true;"));
 }

@@ -43,8 +43,9 @@ pub const FIRST_PICTURE: Duration = Duration::from_secs(3);
 /// An encoder that stops answering this soon after a display was created with the highest copy
 /// priority ends that priority. Later, a game or the graphics driver is the likelier cause.
 const SOON: Duration = Duration::from_secs(10 * 60);
-/// The host's own device and the driver's report the same loss moments apart.
-const SAME_LOSS: Duration = Duration::from_secs(2);
+/// The capture and every stream's encoder report the same loss, usually moments apart. A thread that
+/// was kept in the graphics driver does it seconds later.
+const SAME_LOSS: Duration = Duration::from_secs(10);
 
 /// A graphics card as Windows lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +76,8 @@ pub fn rendering(cards: &[Card], accepted: Option<(u32, i32)>) -> Option<&Card> 
 /// beside a game that may fill it. AMD and Intel cards don't depend on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CopyPriority {
-    /// The setting is off, no NVIDIA card can draw the display, or the driver is older.
+    /// The setting is off, no NVIDIA card can draw the display, or the driver doesn't offer more: it
+    /// is older or was told not to, or it lost the card with it before this host started.
     #[default]
     Normal,
     Highest,
@@ -108,10 +110,13 @@ impl CopyPriority {
             || cards.iter().any(|card| is_nvidia(card.vendor)),
             |card| is_nvidia(card.vendor),
         );
-        if !(wanted && driver && nvidia) {
-            return Self::Normal;
+        // After a lost card the driver offers it no longer, and the stream has to say why.
+        match lowered {
+            _ if !(wanted && nvidia) => Self::Normal,
+            Some(lowered) => Self::Lowered(lowered),
+            None if driver => Self::Highest,
+            None => Self::Normal,
         }
-        lowered.map_or(Self::Highest, Self::Lowered)
     }
     /// The warning on the stream's card.
     pub fn warning(self) -> Option<&'static str> {
@@ -340,11 +345,13 @@ impl FirstPicture {
     }
 }
 
-/// What a stream's capture saw of a display.
+/// What a stream that shows a display saw of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     CopyTimeout,
     DeviceLost,
+    /// The stream's encoder stopped for good, or its card answers nothing.
+    EncoderStopped,
 }
 
 /// The displays that failed on the copy queue since the host started, by their stable id, and
@@ -391,18 +398,6 @@ impl Ledger {
     pub fn lowered(&self) -> Option<Lowered> {
         self.lowered
     }
-    /// The encoder of a stream that shows the display created as `registration` stopped for good, or
-    /// its card answers nothing. A display that is copied first keeps that until it is created again.
-    pub fn encoder_stopped(&mut self, registration: u64, now: Instant) {
-        let soon = |since| now.saturating_duration_since(since) < SOON;
-        let mut shown = self
-            .displays
-            .values()
-            .filter(|it| it.registration == registration);
-        if shown.any(|it| it.raised.is_some_and(soon)) {
-            self.lowered.get_or_insert(Lowered::EncoderStopped);
-        }
-    }
     /// The display created as `registration` is gone. Only what went wrong with it stays known, for
     /// the next one with its id.
     pub fn removed(&mut self, registration: u64) {
@@ -436,8 +431,9 @@ impl Ledger {
             record.trouble.get_or_insert(trouble);
         }
     }
-    /// A capture's event about the display created as `registration`. One lost device is a reset
-    /// that can have any cause; for the copy queue the second one counts.
+    /// A stream's event about the display created as `registration`. One lost device is a reset that
+    /// can have any cause; for the copy queue the second one counts. A display that is copied first
+    /// keeps that until it is created again.
     pub fn report(&mut self, registration: u64, event: Event, now: Instant) {
         let Some(record) = self
             .displays
@@ -446,13 +442,20 @@ impl Ledger {
         else {
             return;
         };
-        if record.raised.is_some() && event == Event::DeviceLost {
-            self.lowered.get_or_insert(Lowered::CardReset);
+        if let Some(since) = record.raised {
+            let soon = now.saturating_duration_since(since) < SOON;
+            let ends = match event {
+                Event::DeviceLost => Some(Lowered::CardReset),
+                Event::EncoderStopped if soon => Some(Lowered::EncoderStopped),
+                _ => None,
+            };
+            self.lowered = self.lowered.or(ends);
         }
         if !record.d3d12 {
             return;
         }
         let trouble = match event {
+            Event::EncoderStopped => return,
             Event::CopyTimeout => Trouble::CopyTimeout,
             Event::DeviceLost => match record.lost.replace(now) {
                 Some(before) if now.duration_since(before) >= SAME_LOSS => Trouble::DeviceLost,

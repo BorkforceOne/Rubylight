@@ -411,8 +411,11 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
     let mut ledger = Ledger::new();
     ledger.created(1, 10, &on(true), Instant::now());
     ledger.report(10, Event::DeviceLost, start);
-    // The driver and the host report the same loss.
-    ledger.report(10, Event::DeviceLost, after(1));
+    // The capture and the encoders report the same loss, one of them late.
+    for late in [0, 1, 9] {
+        ledger.report(10, Event::DeviceLost, after(late));
+    }
+    ledger.report(10, Event::EncoderStopped, after(9));
     assert_eq!(ledger.trouble(1), None);
     ledger.report(10, Event::DeviceLost, after(60));
     assert_eq!(ledger.leaves(1), Some(Trouble::DeviceLost));
@@ -503,10 +506,17 @@ fn only_a_card_that_can_be_nvidia_is_copied_first_for_the_setting() {
     // Windows picks among several, one of them NVIDIA: the driver decides by the card it gets.
     assert_eq!(choose(true, true, None, &both, None), highest);
     // The setting is off, or the driver would refuse the display for the flag it doesn't know.
-    let lowered = Some(Lowered::CardReset);
     for (wanted, driver) in [(false, true), (true, false)] {
-        let priority = choose(wanted, driver, Some(&nvidia), &both, lowered);
+        let priority = choose(wanted, driver, Some(&nvidia), &both, None);
         assert_eq!(priority, CopyPriority::Normal);
+    }
+    // After a reset the driver offers it no longer: the stream still says what happened.
+    let lowered = Some(Lowered::CardReset);
+    for driver in [true, false] {
+        let priority = choose(true, driver, Some(&nvidia), &both, lowered);
+        assert_eq!(priority, CopyPriority::Lowered(Lowered::CardReset));
+        let off = choose(false, driver, Some(&nvidia), &both, lowered);
+        assert_eq!(off, CopyPriority::Normal);
     }
     // AMD is copied first by the driver itself, Intel never: neither is asked for or warned about.
     for other in [rx7900(), intel] {
@@ -562,7 +572,7 @@ fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
     };
     ledger.created(2, 21, &next, now);
     ledger.report(21, Event::DeviceLost, now);
-    ledger.encoder_stopped(21, now);
+    ledger.report(21, Event::EncoderStopped, now);
     assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
 
     // On the copy queue the first reset lowers the priority, the second leaves the queue.
@@ -583,17 +593,17 @@ fn an_encoder_counts_only_against_the_display_it_shows_while_that_exists() {
     ledger.created(2, 20, &on(false), now);
     // Another display at normal priority, a display that is gone, and none of ours.
     for other in [20, 9, 0] {
-        ledger.encoder_stopped(other, now);
+        ledger.report(other, Event::EncoderStopped, now);
     }
     ledger.removed(10);
-    ledger.encoder_stopped(10, now);
-    ledger.encoder_stopped(0, now);
+    ledger.report(10, Event::EncoderStopped, now);
+    ledger.report(0, Event::EncoderStopped, now);
     ledger.report(10, Event::DeviceLost, now);
     assert_eq!(ledger.lowered(), None);
     // Created again under its id: the removal of the earlier one, which can come later, is not its.
     ledger.created(1, 11, &raised(false), now);
     ledger.removed(10);
-    ledger.encoder_stopped(11, now);
+    ledger.report(11, Event::EncoderStopped, now);
     assert_eq!(ledger.lowered(), Some(Lowered::EncoderStopped));
 }
 
@@ -625,7 +635,7 @@ fn an_encoder_that_stops_soon_after_the_raise_ends_it() {
     let stops = |decision: &Decision, after| {
         let mut ledger = Ledger::new();
         ledger.created(1, 10, decision, start);
-        ledger.encoder_stopped(10, start + after);
+        ledger.report(10, Event::EncoderStopped, start + after);
         ledger.lowered()
     };
     let stopped = Some(Lowered::EncoderStopped);

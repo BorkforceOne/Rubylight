@@ -13,15 +13,10 @@ use std::sync::{Arc, Mutex};
 
 static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 
-/// A capture's trouble with the display created as `registration`; the display's next heartbeat
+/// A stream's trouble with the display created as `registration`; the display's next heartbeat
 /// acts on it.
 pub fn report_swap_chain(registration: u64, event: Event) {
     crate::lock_unpoisoned(&LEDGER).report(registration, event, Instant::now());
-}
-/// The encoder of a stream that shows the display created as `registration`, or its whole graphics
-/// card, stopped answering.
-pub fn report_encoder_stopped(registration: u64) {
-    crate::lock_unpoisoned(&LEDGER).encoder_stopped(registration, Instant::now());
 }
 /// The display created as `registration` is gone.
 pub(super) fn removed(registration: u64) {
