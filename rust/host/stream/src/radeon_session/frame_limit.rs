@@ -217,7 +217,7 @@ impl Follower {
                 continue;
             };
             leave = None;
-            let changed = done != Some(fps) || std::mem::take(&mut again);
+            let changed = std::mem::take(&mut again) || done != Some(fps);
             if changed {
                 refused = 0;
             } else if refused == 0 {
