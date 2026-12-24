@@ -3,13 +3,13 @@
 use super::{
     Monitor, Timing, Topology, VirtualOptions,
     modes::{self, set_timing},
-    node_of, timing_matches,
+    node_of, timing_matches, timing_matches_exact,
     virtual_display::{self, DisplayLease},
 };
 use crate::lock_unpoisoned;
 use anyhow::{Context, Result};
 use butterpollo_media_policy::{
-    display_policy::{physical_mode, rotation_code, rotation_degrees},
+    display_policy::{NOMINAL_RATE_TOLERANCE_MHZ, rotation_code, rotation_degrees},
     framegen::Rate,
     topology::Node,
 };
@@ -65,6 +65,54 @@ pub(super) fn choose(monitors: &[Monitor], output: &str) -> Option<Monitor> {
         return primary.or(monitors.first()).cloned();
     }
     monitors.iter().find(|m| m.matches(output)).cloned()
+}
+/// The modes a display lists, at the size it shows them: turned upright, the other way round.
+fn listed(head: &Head) -> impl Iterator<Item = ((u32, u32), u32)> {
+    let turned = head.transform & 1 == 1;
+    head.modes.iter().map(move |mode| {
+        let size = (mode.width, mode.height);
+        (
+            if turned { (size.1, size.0) } else { size },
+            mode.refresh_mhz,
+        )
+    })
+}
+/// The size a stream gets: the one it asks for, where the display lists it.
+fn stream_size(head: &Head, size: Option<(u32, u32)>, current: Timing) -> (u32, u32) {
+    size.filter(|size| listed(head).any(|mode| mode.0 == *size))
+        .unwrap_or((current.0, current.1))
+}
+/// The highest rate at that size.
+pub(super) fn highest(head: &Head, size: Option<(u32, u32)>, current: Timing) -> u32 {
+    let size = stream_size(head, size, current);
+    let rates = listed(head).filter(|mode| mode.0 == size);
+    rates.map(|mode| mode.1).max().unwrap_or(current.2)
+}
+/// The mode a stream gets, always one the display lists: the size and the refresh rate it asks
+/// for, each where the display has it. Otherwise the display keeps its own, or takes the highest
+/// rate the size has. (`physical_mode` compares with the whole hertz that Windows lists.)
+fn stream_mode(
+    head: &Head,
+    size: Option<(u32, u32)>,
+    refresh: Option<u32>,
+    current: Timing,
+) -> Timing {
+    let size = stream_size(head, size, current);
+    let near = |wanted: u32| {
+        listed(head)
+            .filter(|mode| mode.0 == size)
+            .map(|mode| mode.1)
+            .filter(|rate| rate.abs_diff(wanted) <= NOMINAL_RATE_TOLERANCE_MHZ)
+            .min_by_key(|rate| rate.abs_diff(wanted))
+    };
+    let rate = refresh.and_then(near).unwrap_or_else(|| {
+        if size == (current.0, current.1) {
+            current.2
+        } else {
+            near(current.2).unwrap_or_else(|| highest(head, Some(size), current))
+        }
+    });
+    (size.0, size.1, rate)
 }
 impl Guard {
     #[allow(clippy::too_many_arguments)] // Native display lease parameters.
@@ -139,7 +187,6 @@ impl Guard {
             current.dmPelsHeight,
             current.refresh_mhz,
         );
-        let turned = monitor.head.transform & 1 == 1;
         let guard = Self {
             output: monitor.display_name.clone(),
             virtual_display: None,
@@ -165,22 +212,16 @@ impl Guard {
         // A display another stream is on keeps the settings that one gave it.
         if first {
             if resolution.is_some() || refresh.is_some() {
-                let shown: Vec<_> = monitor
-                    .head
-                    .modes
-                    .iter()
-                    .map(|mode| {
-                        let (width, height) = if turned {
-                            (mode.height, mode.width)
-                        } else {
-                            (mode.width, mode.height)
-                        };
-                        (width, height, mode.refresh_mhz)
-                    })
-                    .collect();
-                let wanted = physical_mode(&shown, (resolution, refresh.map(|r| r.0)), current);
-                if !timing_matches(wanted, current) {
-                    guard.change(|change, monitor| {
+                let refresh = refresh.map(|rate| rate.0);
+                let wanted = stream_mode(&monitor.head, resolution, refresh, current);
+                let listed = resolution.is_none_or(|size| size == (wanted.0, wanted.1))
+                    && refresh
+                        .is_none_or(|rate| rate.abs_diff(wanted.2) <= NOMINAL_RATE_TOLERANCE_MHZ);
+                if !listed {
+                    tracing::info!(output = %guard.output, ?resolution, ?refresh, mode = ?wanted, "the display doesn't list the mode the stream asks for; it shows this one");
+                }
+                if !timing_matches_exact(wanted, current) {
+                    let changed = guard.change(|change, monitor| {
                         let (width, height) = if monitor.head.transform & 1 == 1 {
                             (wanted.1, wanted.0)
                         } else {
@@ -191,7 +232,10 @@ impl Guard {
                             height,
                             refresh_mhz: wanted.2,
                         });
-                    })?;
+                    });
+                    if let Err(error) = changed {
+                        tracing::warn!(output = %guard.output, mode = ?wanted, error = %format!("{error:#}"), "the display keeps its mode");
+                    }
                 }
             }
             if let Some(hdr) = hdr.filter(|hdr| *hdr != monitor.hdr_enabled) {
@@ -565,4 +609,57 @@ pub fn stream_display_rotation(output: &str) -> Result<(u16, (u32, u32))> {
         rotation_degrees((chosen.head.transform & 3) + 1).context("unknown display rotation")?,
         (mode.dmPelsWidth, mode.dmPelsHeight),
     ))
+}
+
+#[test]
+fn a_stream_gets_a_mode_the_display_lists() {
+    let head = |transform, modes: &[Timing]| Head {
+        transform,
+        modes: (modes.iter())
+            .map(|&(width, height, refresh_mhz)| desktop::Mode {
+                width,
+                height,
+                refresh_mhz,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let current = (2560, 1440, 143_998);
+    let list = [
+        (2560, 1440, 59_951),
+        (2560, 1440, 119_998),
+        current,
+        (1920, 1080, 60_000),
+        (1920, 1080, 59_940),
+        (1920, 1080, 120_000),
+        (1920, 1080, 119_880),
+    ];
+    let mode = |size, refresh| stream_mode(&head(0, &list), size, Some(refresh), current);
+    assert_eq!(mode(None, 60_000), (2560, 1440, 59_951));
+    assert_eq!(mode(None, 144_000), current);
+    let full_hd = Some((1920, 1080));
+    for rate in [59_940, 60_000, 119_880, 120_000] {
+        assert_eq!(mode(full_hd, rate), (1920, 1080, rate));
+    }
+    // It has no 90 Hz and no such size, and its own rate doesn't exist at the smaller one.
+    assert_eq!(mode(None, 90_000), current);
+    assert_eq!(mode(Some((2560, 1600)), 90_000), current);
+    assert_eq!(mode(full_hd, 90_000), (1920, 1080, 120_000));
+    let best = |size| highest(&head(0, &list), size, current);
+    assert_eq!(best(full_hd), 120_000);
+    // A phone's size, which the display doesn't have, leaves it its own size.
+    assert_eq!(best(Some((2400, 1080))), 143_998);
+    // Turned, it shows its sizes the other way round.
+    let upright = (1440, 2560, 143_998);
+    let mode = |size, refresh| stream_mode(&head(1, &list), size, Some(refresh), upright);
+    assert_eq!(mode(Some((1080, 1920)), 60_000), (1080, 1920, 60_000));
+    assert_eq!(mode(full_hd, 60_000), (1440, 2560, 59_951));
+    // A display without a list stays as it is, and so does one in a mode of its own.
+    let own = (2560, 1440, 60_000);
+    let mode = stream_mode(&head(0, &list), None, Some(90_000), own);
+    assert_eq!(mode, own);
+    assert_eq!(
+        stream_mode(&head(0, &[]), full_hd, Some(60_000), current),
+        current
+    );
 }

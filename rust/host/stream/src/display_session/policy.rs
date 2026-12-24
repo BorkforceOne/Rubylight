@@ -666,6 +666,10 @@ pub(crate) fn frame_policy(
         generation,
         generation_enabled,
     )?;
+    if !virtual_mode {
+        // A monitor lists the stream's rate, not what the device's own display was measured at.
+        framegen.display_rate = Rate(stream.fps_millihz());
+    }
     if let Some((_, _, rate)) = device_mode {
         framegen.display_rate = butterpollo_media_policy::framegen::display_rate(
             rate,
