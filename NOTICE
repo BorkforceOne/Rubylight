@@ -2,6 +2,14 @@
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.
 
+Modifications to ported code on 2026-12-24
+
+RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
+updated Nightjar’s Moonlight audio receive and video counters. The audio
+changes are in client/protocol/client/src/audio/mod.rs, audio/queue.rs and
+session/audio.rs, and the video changes are in session/video.rs and its
+shared counters. The moonlight-common-c attribution below applies.
+
 Modifications to ported code on 2026-12-21
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)

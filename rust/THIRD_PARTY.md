@@ -175,7 +175,9 @@ Nightjar's Linux and macOS builds carry SDL's driver for the GameSir G7 Pro 8K's
 
 Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.
 
-## Nightjar's connectivity test and stage names from moonlight-common-c
+## Nightjar's streaming engine, connectivity test and stage names from moonlight-common-c
+
+Nightjar’s audio and video receive paths are ports of [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) by Cameron Gutman and contributors (GPL-3.0). On 2026-12-24, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) updated audio startup and video packet counters. See the [modification notice](../NOTICE).
 
 Nightjar's client connectivity test (`client/protocol/client/src/connectivity.rs`) and its connection stage names and port flags (`client/app/src/main/java/com/limelight/nvstream/jni/PortFlags.java`) are ported from [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) (`LiTestClientConnectivity`, `LiGetStageName`, `LiGetPortFlagsFromStage`, `LiGetPortFlagsFromTerminationErrorCode`, `LiStringifyPortFlags`) and shown as in [Moonlight Android](https://github.com/moonlight-stream/moonlight-android), both GPL-3.0 by Cameron Gutman and contributors. The Android app no longer carries the C library; the licence is GPL-3.0, as Rubylight's own (`LICENSE`).
 
