@@ -717,6 +717,9 @@ pub struct Pacer {
     pub(super) credit: f64,
     pub(super) credit_at: Instant,
     pub(super) last_claim: Option<Instant>,
+    /// How many pictures the stream is behind its rate. `credit` can't tell:
+    /// its bank is full after one and a half.
+    owed: f64,
     prediction: bool,
     /// The shortest source interval a prediction waits for.
     prediction_floor: Duration,
@@ -807,6 +810,7 @@ impl Pacer {
             credit: Self::CREDIT_CAP,
             credit_at: now,
             last_claim: None,
+            owed: 0.,
             prediction: true,
             prediction_floor: Duration::ZERO,
             source_phase: None,
@@ -1138,6 +1142,25 @@ impl Pacer {
     /// in periods. Under half of one: a 60 fps game on a 120 Hz display that
     /// misses a refresh has its next frame come at the one after it.
     const ARRIVAL_SPACING: f64 = 0.45;
+    /// How far from the latest claim a picture is on time (`on_time`), in
+    /// periods: one that comes a little early still is.
+    const ON_TIME: f64 = 0.85;
+    /// And how far the picture after it has to be. A nearer one leaves the
+    /// slots their choice: a 240 fps source has two in time for each frame of a
+    /// 60 fps stream, and the first of them was the less even one.
+    const TOO_LATE: f64 = 1.3;
+    /// How many pictures the stream may be behind its rate (`owed`) before the
+    /// next one goes out however close it is (`too_soon`), and how much of that
+    /// each claim keeps, so that a hitch is forgotten within half a second.
+    const MOST_OWED: f64 = 0.8;
+    const OWED_KEPT: f64 = 0.985;
+    /// When a picture passed over for the next one goes out after all, in
+    /// periods after the latest claim, if the next is handed over late.
+    const PASSED_OVER: f64 = 1.4;
+    /// The intervals of a source that has more pictures than slots, but not two
+    /// for each, in periods (`slots_only`). A 240 Hz desktop under load that
+    /// skips every fourth refresh is at 0.67 and needs `too_soon`.
+    const SOME_TO_SPARE: std::ops::Range<f64> = 0.7..0.85;
     /// The earliest instant the source's next picture may be claimed.
     pub fn allowed_at(&self, now: Instant) -> Instant {
         self.funded_at(now, Self::CLAIM_CREDIT)
@@ -1160,6 +1183,8 @@ impl Pacer {
         if let Some(clock) = &self.clock {
             let slot = if self.fixed_refresh {
                 clock.due
+            } else if self.on_time(now) {
+                now
             } else {
                 clock.due - self.half_interval()
             };
@@ -1167,6 +1192,46 @@ impl Pacer {
         }
         let short = (credit - self.credit(now)).max(0.);
         spaced.max(now + self.period.mul_f64(short))
+    }
+    /// Whether nothing but the slots chooses the pictures: on a fixed refresh,
+    /// and where a few of them have to go. By the distance to the latest
+    /// claim, the pairs 3 ms apart that frame generation makes of 72 fps went
+    /// out 2 ms older and no more even.
+    fn slots_only(&self) -> bool {
+        let interval = (self.half_interval() * 2).div_duration_f64(self.period);
+        self.fixed_refresh || Self::SOME_TO_SPARE.contains(&interval)
+    }
+    /// Whether a picture that comes at `now` is as far from the latest claim as
+    /// the stream's pictures are, the next would be too far, and credit is
+    /// there for it. On a display that follows the stream it goes out then,
+    /// however far its slot is. With the slots midway between the pictures of a
+    /// source that has none to spare, half of those on time were passed over,
+    /// each for one two periods after the latest claim.
+    fn on_time(&self, now: Instant) -> bool {
+        !self.slots_only()
+            && self.credit(now) >= Self::CLAIM_CREDIT
+            && self.last_claim.is_some_and(|last| {
+                now >= last + self.period.mul_f64(Self::ON_TIME)
+                    && now + self.half_interval() * 2 > last + self.period.mul_f64(Self::TOO_LATE)
+            })
+    }
+    /// Whether a picture that `arrived` is closer to the latest claim than
+    /// `spacing` and the next one still comes in time. On a display that
+    /// follows the stream it takes no slot then, however close that is. Under
+    /// load Windows hands over three pictures within 7 ms and none for the 9 ms
+    /// after: with the slot at the second, 3.75 ms behind the claim, the third
+    /// was too close to it, and each second gap was 13 ms, for seconds. Where
+    /// the stream falls behind its rate, the next one does not come in time:
+    /// the close one of each pair that frame generation makes of 95 fps was
+    /// given up, and 95 pictures a second went out instead of 120.
+    fn too_soon(&self, arrived: Instant) -> bool {
+        !self.slots_only()
+            && self.owed < Self::MOST_OWED
+            && self.last_claim.is_some_and(|last| {
+                let next = arrived + self.half_interval() * 2;
+                arrived < last + self.period.mul_f64(self.spacing)
+                    && next < last + self.period.mul_f64(Self::TOO_LATE)
+            })
     }
     /// The first capture of the picture `presented` belongs to, and when the
     /// next picture is due at the latest, by the late interval at most a
@@ -1495,11 +1560,28 @@ impl Pacer {
         if let Some(clock) = self.clock.as_ref().filter(|_| !self.fixed_refresh) {
             let half = self.half_interval();
             let arrived = self.arrivals.back().copied().unwrap_or(now);
-            let due = if claimed.is_none() && arrived + half >= clock.due {
+            let near = arrived + half >= clock.due && !self.too_soon(arrived);
+            let due = if claimed.is_none() && (near || self.on_time(arrived)) {
                 allowed
             } else {
                 let since = claimed.unwrap_or(presented);
-                allowed.max(clock.due).max(since + half * 4)
+                let due = allowed.max(clock.due).max(since + half * 4);
+                // Windows can hand every third picture over 6 ms late. Waiting two
+                // of the source's intervals for it left 14.7 ms between two
+                // pictures of a 120 fps stream, up to 300 times in 20 s. Where
+                // pictures are handed over in time, one that does not come was
+                // not drawn: the one passed over would be an old one right
+                // before the next. A steady delay counts as late too, so the
+                // wait starts when the picture came, not when it was shown.
+                let late = !self.slots_only()
+                    && self.notices.iter().any(|&notice| notice > self.period / 4);
+                match self.last_claim.filter(|_| late && claimed.is_none()) {
+                    Some(last) => {
+                        let latest = last + self.period.mul_f64(Self::PASSED_OVER);
+                        due.min(allowed.max(latest).max(arrived + half.mul_f64(2.5)))
+                    }
+                    None => due,
+                }
             };
             return if now >= due {
                 Pace::Claim
@@ -1822,9 +1904,11 @@ impl Pacer {
     ) {
         // A keyframe the client asked for goes out at once. Well before the
         // clock's slot it leaves it in place: moved on, the slot left the next
-        // frame nearly two periods behind the keyframe.
+        // frame nearly two periods behind the keyframe. A picture on time takes
+        // the slot ahead of it.
+        let on_time = self.on_time(now);
         if let Some(clock) = &mut self.clock
-            && clock.due.saturating_duration_since(now) <= self.period / 2
+            && (on_time || clock.due.saturating_duration_since(now) <= self.period / 2)
         {
             // The loop may have been busy when the picture came.
             let mut arrived = ready;
@@ -1856,6 +1940,15 @@ impl Pacer {
         }
         self.claimed_presented =
             Some(self.effective_presented(presented, half_cycle, desktop_updated));
+        if let Some(last) = self.last_claim {
+            let gap = now
+                .saturating_duration_since(last)
+                .div_duration_f64(self.period);
+            // A pause of the source adds nothing.
+            if gap < 3. {
+                self.owed = (self.owed * Self::OWED_KEPT + gap - 1.).clamp(0., 2.);
+            }
+        }
         self.credit = (self.credit(now) - 1.).max(-1.);
         self.credit_at = now;
         // A claim that waited past the phase bound into the notice spaces the

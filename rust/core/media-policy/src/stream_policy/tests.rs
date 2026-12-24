@@ -273,6 +273,7 @@ mod cadence_and_bitrate;
 mod color;
 mod fixed_grid;
 mod focus;
+mod late_pictures;
 mod pacer_arrival;
 mod polled_phase;
 mod send_faults;
