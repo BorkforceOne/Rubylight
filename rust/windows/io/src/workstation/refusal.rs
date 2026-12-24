@@ -8,7 +8,7 @@ use butterpollo_session::workstation::supervisor::{Refusal, RefusalReason, Refus
 /// A number worth reporting that is not a Windows error, such as the RDP
 /// control's disconnect reason.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Number(pub i32);
+pub(crate) struct Number(pub i32);
 
 impl std::fmt::Display for Number {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -16,7 +16,7 @@ impl std::fmt::Display for Number {
     }
 }
 
-pub(super) fn at(step: RefusalStep, detail: &'static str) -> anyhow::Error {
+pub(crate) fn at(step: RefusalStep, detail: &'static str) -> anyhow::Error {
     anyhow::anyhow!(detail).context(step)
 }
 

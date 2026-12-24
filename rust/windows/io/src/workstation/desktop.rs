@@ -105,7 +105,12 @@ const PROMPT_CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const WTS_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHILD_TRANSITION_TIMEOUT: Duration = Duration::from_secs(8);
-const CHILD_ENUMERATION_TIMEOUT: Duration = Duration::from_secs(2);
+/// From the control's "connected" to a session that Windows names with its sign-in. Two seconds
+/// were 0.7 too short on a desktop PC with a fast processor (#364). It ends as soon as the
+/// session is there, or the connection or the console is lost.
+const CHILD_ENUMERATION_TIMEOUT: Duration = Duration::from_secs(10);
+/// What the checks and the control take around the sign-in.
+const OPEN_MARGIN: Duration = Duration::from_secs(6);
 const CHILD_LOGOFF_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const TIMER_ID: usize = 1;
@@ -1319,6 +1324,11 @@ impl SignIn {
             Self::LocalWindowsPrompt => PROMPT_CONNECT_TIMEOUT,
         }
     }
+
+    /// Everything until the desktop is open. Every wait in it fits, one after the other.
+    pub(super) fn open_limit(self) -> Duration {
+        self.timeout() + CHILD_ENUMERATION_TIMEOUT + OPEN_MARGIN
+    }
 }
 
 /// A generation-scoped owner for the active physical user's interactive
@@ -1435,7 +1445,7 @@ fn retained(
                 closing: None,
             })
         },
-        sign_in.timeout() + Duration::from_secs(8),
+        sign_in.open_limit(),
         DISCONNECT_TIMEOUT + CHILD_LOGOFF_TIMEOUT + Duration::from_secs(15),
     )
 }

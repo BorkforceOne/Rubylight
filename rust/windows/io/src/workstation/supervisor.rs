@@ -478,8 +478,7 @@ impl Helper {
             Command::Open { prompt, .. } => {
                 self.target.recheck()?;
                 self.opened = Some(process::now());
-                // Includes the retained STA's own deadline and IPC overhead.
-                Duration::from_secs(if prompt { 140 } else { 45 })
+                open_answer_limit(prompt)
             }
             Command::ApplicationLaunch {
                 request: LaunchRequest::Start { .. },
@@ -545,15 +544,22 @@ fn private<T>(result: Result<T>) -> ProviderResult<T> {
 
 fn private_stage<T>(stage: &'static str, started: Instant, result: Result<T>) -> ProviderResult<T> {
     result.map_err(|error| {
-        // Only the number. The text can hold paths or identities.
+        // Only the fixed step and the number. The text can hold paths or identities.
         tracing::warn!(
             stage,
+            step = error.downcast_ref::<RefusalStep>().map(|step| step.code()),
             status = super::refusal::status(&error),
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Workstation supervisor step failed"
         );
         ProviderError::Unavailable
     })
+}
+
+/// How long the host waits for an opened desktop. The helper gives up before that, see
+/// [`super::desktop::SignIn::open_limit`], so that the reason still arrives.
+fn open_answer_limit(prompt: bool) -> Duration {
+    Duration::from_secs(if prompt { 140 } else { 45 })
 }
 
 fn command_stage(command: &Command) -> &'static str {
@@ -849,7 +855,19 @@ fn wait_for_closed(mut verify: impl FnMut() -> Result<()>, mut pause: impl FnMut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workstation::{SessionInfo, SessionProtocol};
+    use crate::workstation::{SessionInfo, SessionProtocol, desktop::SignIn};
+
+    #[test]
+    fn a_desktop_that_opens_too_slowly_says_so_before_the_host_stops_listening() {
+        for (prompt, sign_in) in [
+            (false, SignIn::Automatic),
+            (true, SignIn::LocalWindowsPrompt),
+        ] {
+            // Time for the answer itself on a busy PC.
+            let answered = sign_in.open_limit() + Duration::from_secs(3);
+            assert!(answered <= open_answer_limit(prompt), "prompt {prompt}");
+        }
+    }
 
     #[test]
     fn a_recent_logon_readback_still_requires_the_exact_session_sid_and_luid() {

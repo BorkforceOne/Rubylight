@@ -37,7 +37,6 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::HANDLE,
         Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
@@ -323,6 +322,7 @@ impl WorkerIdentity {
         self.recheck()?;
         image.verify()?;
         require_child_job(
+            &prepared.rollback,
             prepared
                 .process
                 .as_ref()
@@ -355,6 +355,7 @@ impl WorkerIdentity {
         self.recheck()?;
         image.verify()?;
         require_child_job(
+            &prepared.rollback,
             prepared
                 .process
                 .as_ref()
@@ -420,7 +421,7 @@ impl PreparedApplication {
             .as_ref()
             .context("workstation application process is unavailable")?;
         verify_launched_process(&bound, &self.image, process)?;
-        require_child_job(process)?;
+        require_child_job(&self.rollback, process)?;
         ensure_no_thread_impersonation("launcher")?;
         self.worker.recheck()?;
         self.image.verify()?;
@@ -560,21 +561,18 @@ fn validate_job_membership(worker_in_job: bool, child_in_job: bool) -> Result<()
     Ok(())
 }
 
-fn require_child_job(process: &OwnedHandle) -> Result<()> {
-    validate_job_membership(current_process_in_job()?, process_in_job(raw(process))?)
+/// Windows only makes a process in `launch` that is in the worker's own job too: it nests
+/// `launch` in there. That the process is in some job proves nothing, because with Modern
+/// Standby every process is.
+fn require_child_job(launch: &ApplicationJob, process: &OwnedHandle) -> Result<()> {
+    validate_job_membership(current_process_in_job()?, launch.holds(process)?)
 }
 
 fn current_process_in_job() -> Result<bool> {
-    // SAFETY: GetCurrentProcess returns a pseudo handle for this process and
-    // has no preconditions.
-    process_in_job(unsafe { GetCurrentProcess() })
-}
-
-fn process_in_job(process: HANDLE) -> Result<bool> {
     let mut in_job = BOOL(0);
-    // SAFETY: `process` is a live process or current-process pseudo handle for
-    // this call and `in_job` is a writable local BOOL.
-    unsafe { IsProcessInJob(process, None, &mut in_job) }
+    // SAFETY: GetCurrentProcess returns a pseudo handle for this process and
+    // has no preconditions; `in_job` is a writable local BOOL.
+    unsafe { IsProcessInJob(GetCurrentProcess(), None, &mut in_job) }
         .context("cannot verify workstation job membership")?;
     Ok(in_job.as_bool())
 }

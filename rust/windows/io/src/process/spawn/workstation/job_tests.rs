@@ -1,7 +1,13 @@
 //! Native job lifetime proof using suspended copies of the test executable.
-//! No child thread runs and no desktop or service settings are changed.
+//! Only the copies that read or judge a job run, and nothing else of them.
+//! No desktop or service settings are changed.
 
+use super::super::{JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK};
 use super::*;
+use crate::workstation::refusal::status;
+use butterpollo_session::workstation::supervisor::RefusalStep;
+use std::io::{Read, Write};
+use std::os::windows::io::AsRawHandle;
 use windows::Win32::{
     Foundation::WAIT_OBJECT_0,
     System::Threading::{CreateProcessW, EXTENDED_STARTUPINFO_PRESENT},
@@ -46,10 +52,7 @@ fn pending_copy(job: &ApplicationJob) -> Result<Suspended> {
     })?;
     let child = Suspended(owned(info.hProcess));
     drop(owned(info.hThread));
-    let mut assigned = BOOL::default();
-    // SAFETY: both owned handles and the output are live.
-    unsafe { IsProcessInJob(raw(&child.0), Some(raw(&job.0)), &mut assigned)? };
-    ensure!(assigned.as_bool(), "missing pending application job");
+    ensure!(job.holds(&child.0)?, "missing pending application job");
     Ok(child)
 }
 
@@ -61,6 +64,9 @@ fn dropping_a_pending_job_discards_only_its_own_suspended_copy() -> Result<()> {
     committed.preserve()?;
     drop(committed);
     let pending = ApplicationJob::new()?;
+    // It is in a job, but not in this one.
+    assert!(lifetime::in_a_job(raw(&first.0))?);
+    assert!(!pending.holds(&first.0)?);
     let second = pending_copy(&pending)?;
     drop(pending);
     // SAFETY: the test owns both process handles and performs bounded waits.
@@ -91,5 +97,132 @@ fn ending_a_hung_helper_keeps_the_programs_in_its_job() -> Result<()> {
     drop(helper);
     // SAFETY: the test owns this handle and performs one bounded wait.
     unsafe { assert_eq!(WaitForSingleObject(raw(&program.0), 0), WAIT_TIMEOUT) };
+    Ok(())
+}
+
+/// Tells a copy of this test program that the jobs it needs are around it.
+const INSIDE: &str = "RUBYLIGHT_TEST_IN_PARENT_JOB";
+/// The limits of the job that the service keeps the host in.
+const SERVICE: JOB_OBJECT_LIMIT =
+    JOB_OBJECT_LIMIT(JOB_OBJECT_LIMIT_BREAKAWAY_OK.0 | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.0);
+
+fn only(test: &str) -> Vec<OsString> {
+    let name = format!("process::spawn::workstation::job_tests::{test}");
+    ["--exact", "--ignored", "--nocapture", &name]
+        .map(OsString::from)
+        .into()
+}
+
+/// What `spawn_helper` does with a worker, with this process's own token.
+fn copy(args: &[OsString], flags: PROCESS_CREATION_FLAGS) -> Result<Started> {
+    let program = std::env::current_exe()?;
+    let line = command_line(&program, args)?;
+    let mut line = wide(OsStr::new(&line))?;
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    // SAFETY: the command line and the startup information are live locals across the call,
+    // `info` is writable, and no handle is inherited.
+    unsafe {
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            flags,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut info,
+        )
+    }?;
+    Ok(Started {
+        process: owned(info.hProcess),
+        thread: owned(info.hThread),
+        pid: info.dwProcessId,
+    })
+}
+
+#[test]
+#[ignore = "the reader that judge_workers_inside_the_jobs starts"]
+fn read_the_job_around_this_copy() {
+    if std::env::var_os(INSIDE).is_some() {
+        std::process::exit(lifetime::read_job() as i32);
+    }
+}
+
+#[test]
+#[ignore = "the host that a_worker_is_refused_only_in_a_job_that_can_end_it starts"]
+fn judge_workers_inside_the_jobs() -> Result<()> {
+    if std::env::var_os(INSIDE).is_none() {
+        return Ok(());
+    }
+    // The parent puts its jobs around this process before it says go.
+    std::io::stdin().read_line(&mut String::new())?;
+    let left = helper_flags(true);
+    let stayed = PROCESS_CREATION_FLAGS(left.0 & !CREATE_BREAKAWAY_FROM_JOB.0);
+    for (name, flags) in [("left", left), ("stayed", stayed)] {
+        // It never runs, so its arguments don't matter.
+        let worker = Suspended(copy(&[], flags)?.process);
+        assert!(lifetime::in_a_job(raw(&worker.0))?);
+        let running = PROCESS_CREATION_FLAGS(flags.0 & !CREATE_SUSPENDED.0);
+        let judged = lifetime::check(|| copy(&only("read_the_job_around_this_copy"), running));
+        match judged {
+            Ok(()) => println!("@{name} accepted@"),
+            Err(error) => println!(
+                "@{name} {:?} {:?}@",
+                error.downcast_ref::<RefusalStep>(),
+                status(&error)
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// The host as the service starts it, inside an outer job with the limits `outer`.
+fn judged_inside(outer: JOB_OBJECT_LIMIT) -> Result<String> {
+    let jobs = [job_object(outer)?, job_object(SERVICE)?];
+    let mut host = std::process::Command::new(std::env::current_exe()?)
+        .args(only("judge_workers_inside_the_jobs"))
+        .env(INSIDE, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    for job in &jobs {
+        // SAFETY: both handles are open for the call.
+        let held = unsafe { AssignProcessToJobObject(raw(job), HANDLE(host.as_raw_handle())) };
+        if let Err(error) = held {
+            let _ = host.kill();
+            let _ = host.wait();
+            bail!("cannot put the test host in its jobs: {error}");
+        }
+    }
+    writeln!(host.stdin.take().context("no input")?, "go")?;
+    let mut said = String::new();
+    host.stdout
+        .take()
+        .context("no output")?
+        .read_to_string(&mut said)?;
+    ensure!(host.wait()?.success(), "the test host failed: {said}");
+    let answers: Vec<_> = said.split('@').skip(1).step_by(2).collect();
+    Ok(answers.join(", "))
+}
+
+#[test]
+fn a_worker_is_refused_only_in_a_job_that_can_end_it() -> Result<()> {
+    let service = "stayed Some(WorkerJob) Some(10240)";
+    // As with Modern Standby: a job without limits that nobody can leave (#364).
+    assert_eq!(
+        judged_inside(JOB_OBJECT_LIMIT(0))?,
+        format!("left accepted, {service}")
+    );
+    // Out of the service's job, but still in somebody's who can end it.
+    assert_eq!(
+        judged_inside(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?,
+        format!("left Some(WorkerJob) Some(8192), {service}")
+    );
     Ok(())
 }

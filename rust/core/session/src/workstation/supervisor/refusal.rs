@@ -110,6 +110,11 @@ codes! {
         OpenTimeout = "open_timeout",
         /// The desktop thread ended without an answer.
         DesktopThread = "desktop_thread",
+        /// The worker was left in a job that can end the user's programs. The number is that
+        /// job's limits as Windows counts them.
+        WorkerJob = "worker_job",
+        /// Nobody could read them. The number is Windows' error or the reader's exit code.
+        WorkerJobUnread = "worker_job_unread",
         // What ended the picture of one window.
         FeedApproval = "feed_approval",
         FeedSpeakers = "feed_speakers",

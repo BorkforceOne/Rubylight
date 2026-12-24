@@ -9,6 +9,7 @@ use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::{
     ChildPlaybackPin, FirstSound, Opening, PinRefusal, PlaybackCandidate,
 };
+use crate::process::lifetime;
 use crate::workstation::{
     Readback,
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
@@ -109,6 +110,9 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
 /// Return None only for normal host invocations. Never fall through to
 /// launching the gaming host on a malformed invocation or a broken pipe.
 pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
+    if reads_job(std::env::args_os().skip(1)) {
+        std::process::exit(lifetime::read_job() as i32);
+    }
     match HelperArgs::parse(std::env::args_os().skip(1)) {
         Ok(None) => None,
         Ok(Some(args)) => Some(
@@ -118,6 +122,11 @@ pub fn run_helper(factory: impl WindowFactory) -> Option<Result<()>> {
             "invalid workstation helper invocation"
         ))),
     }
+}
+
+/// The copy that the host starts to learn which job a worker is left in. It needs no pipe.
+fn reads_job(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.next().is_some_and(|arg| arg == lifetime::READ_JOB) && args.next().is_none()
 }
 
 /// Which sound the session of a worker may have.
@@ -746,6 +755,27 @@ impl HelperPlatform for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_its_one_argument_makes_a_copy_that_reads_the_job() {
+        let reads = |args: &[&str]| reads_job(args.iter().map(Into::into));
+        assert!(reads(&[lifetime::READ_JOB]));
+        for args in [
+            &[][..],
+            &["--workstation-worker"],
+            &[lifetime::READ_JOB, "4242"],
+            &["--config", lifetime::READ_JOB],
+        ] {
+            assert!(!reads(args), "{args:?}");
+        }
+        // Anything else that looks like it still never starts the host.
+        for args in [
+            &[lifetime::READ_JOB, "4242"][..],
+            &["-v", lifetime::READ_JOB],
+        ] {
+            assert!(HelperArgs::parse(args.iter().map(Into::into)).is_err());
+        }
+    }
 
     #[test]
     fn setup_propagates_microphone_flag_to_worker_without_owner_pipe() {

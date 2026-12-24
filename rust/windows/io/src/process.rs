@@ -37,7 +37,7 @@ pub use inspect::{
 };
 pub use security::*;
 pub use session::*;
-pub(crate) use spawn::ApplicationJob;
+pub(crate) use spawn::{ApplicationJob, lifetime};
 pub use spawn::{PipedChild, user_environment};
 
 /// Whether `path` is an existing directory from the signed-in user's namespace when the host

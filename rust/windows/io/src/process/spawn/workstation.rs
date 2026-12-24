@@ -15,6 +15,7 @@ use std::{
     ffi::{OsStr, OsString},
     mem::size_of,
     os::windows::io::OwnedHandle,
+    path::Path,
 };
 use windows::{
     Win32::{
@@ -43,6 +44,14 @@ const PROTOCOL_CONSOLE: u16 = 0;
 
 #[cfg(test)]
 mod job_tests;
+pub(crate) mod lifetime;
+
+/// A process just created, before anything vouches for it.
+struct Started {
+    process: OwnedHandle,
+    thread: OwnedHandle,
+    pid: u32,
+}
 
 impl Process {
     /// Duplicate into the pinned process object, never a PID reopened by name.
@@ -92,6 +101,16 @@ impl ApplicationJob {
         create((&raw const startup).cast::<STARTUPINFOW>())
     }
 
+    /// Whether `process` is in this very job. That it is in some job proves nothing: Windows
+    /// can have one of its own around every process.
+    pub(crate) fn holds(&self, process: &OwnedHandle) -> Result<bool> {
+        let mut held = BOOL::default();
+        // SAFETY: both owned handles and the output live through the query.
+        unsafe { IsProcessInJob(raw(process), Some(raw(&self.0)), &mut held) }
+            .context("cannot verify workstation job membership")?;
+        Ok(held.as_bool())
+    }
+
     pub(crate) fn process_ids(&self) -> Result<Vec<u32>> {
         crate::process::control::job_process_ids(&self.0)
     }
@@ -137,63 +156,33 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
         std::env::current_exe().context("cannot locate the workstation helper executable")?;
     let is_worker = target.is_worker();
     let args = helper_arguments(is_worker, std::process::id(), pipe_id);
-    let line = command_line(&program, &args)?;
-    let program = wide(program.as_os_str())?;
-    let mut line = wide(OsStr::new(&line))?;
+    let flags = helper_flags(is_worker);
     let env = environment_block(environment(Some(&token))?, &BTreeMap::new())?;
     let job = job_object(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
-
-    let mut desktop: Vec<u16> = "winsta0\\default\0".encode_utf16().collect();
-    let startup = STARTUPINFOW {
-        cb: size_of::<STARTUPINFOW>() as u32,
-        lpDesktop: PWSTR(desktop.as_mut_ptr()),
-        dwFlags: STARTF_USESHOWWINDOW,
-        wShowWindow: 0,
-        ..Default::default()
-    };
-    let mut info = PROCESS_INFORMATION::default();
-    // SAFETY: `token` is the validated primary user token; `program`, `line`, `env`,
-    // `desktop`, and `startup` are NUL-terminated or sized live locals that outlive the
-    // call; `info` is a writable local; no handles are inherited and no stdio is set.
-    let created = unsafe {
-        CreateProcessAsUserW(
-            Some(raw(&token)),
-            PCWSTR(program.as_ptr()),
-            Some(PWSTR(line.as_mut_ptr())),
-            None,
-            None,
-            false,
-            helper_flags(is_worker),
-            Some(env.as_ptr().cast()),
-            PCWSTR::null(),
-            &startup,
-            &mut info,
-        )
-    };
-    drop(token);
-    created.context("cannot start the workstation helper")?;
-
+    let started = start(&token, &program, &args, &env, flags)
+        .context("cannot start the workstation helper")?;
     let process = Process {
-        handle: owned(info.hProcess),
+        handle: started.process,
         job,
-        pid: info.dwProcessId,
+        pid: started.pid,
     };
-    let thread = owned(info.hThread);
+    let thread = started.thread;
     let launched = (|| -> Result<()> {
-        if is_worker {
-            // The service host normally has its own kill-on-close job.
-            // Refuse to nest the worker inside a surviving outer job, which
-            // could otherwise discard user documents during host teardown.
-            let mut in_job = BOOL::default();
-            // SAFETY: this suspended helper handle and output live through the query.
-            unsafe { IsProcessInJob(raw(&process.handle), None, &mut in_job)? };
-            ensure!(
-                !in_job.as_bool(),
-                "workstation worker lifetime is unavailable"
-            );
-        }
+        // Ask before our own job is around it.
+        let left_in_a_job = is_worker && lifetime::in_a_job(raw(&process.handle))?;
         // SAFETY: both handles are owned and live for the synchronous job assignment.
         unsafe { AssignProcessToJobObject(raw(&process.job), raw(&process.handle)) }?;
+        if left_in_a_job {
+            // The service host normally has its own kill-on-close job, which the worker left.
+            // Refuse to nest it inside a surviving outer job that could still discard user
+            // documents, during host teardown or whenever its owner likes.
+            lifetime::check(|| {
+                let args = [OsString::from(lifetime::READ_JOB)];
+                let running = PROCESS_CREATION_FLAGS(flags.0 & !CREATE_SUSPENDED.0);
+                start(&token, &program, &args, &env, running)
+                    .context("cannot start the reader of the workstation worker's job")
+            })?;
+        }
         verify_launched_process(&process, session, account_sid, logon_luid)?;
         target.recheck()?;
         validate_host()?;
@@ -212,6 +201,51 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
         return Err(error);
     }
     Ok(process)
+}
+
+/// Start this executable with `args` in the session of `token`, on the user's desktop.
+fn start(
+    token: &OwnedHandle,
+    program: &Path,
+    args: &[OsString],
+    env: &[u16],
+    flags: PROCESS_CREATION_FLAGS,
+) -> Result<Started> {
+    let line = command_line(program, args)?;
+    let program = wide(program.as_os_str())?;
+    let mut line = wide(OsStr::new(&line))?;
+    let mut desktop: Vec<u16> = "winsta0\\default\0".encode_utf16().collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: 0,
+        ..Default::default()
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    // SAFETY: `token` is the validated primary user token; `program`, `line`, `env`,
+    // `desktop`, and `startup` are NUL-terminated or sized live locals that outlive the
+    // call; `info` is a writable local; no handles are inherited and no stdio is set.
+    unsafe {
+        CreateProcessAsUserW(
+            Some(raw(token)),
+            PCWSTR(program.as_ptr()),
+            Some(PWSTR(line.as_mut_ptr())),
+            None,
+            None,
+            false,
+            flags,
+            Some(env.as_ptr().cast()),
+            PCWSTR::null(),
+            &startup,
+            &mut info,
+        )
+    }?;
+    Ok(Started {
+        process: owned(info.hProcess),
+        thread: owned(info.hThread),
+        pid: info.dwProcessId,
+    })
 }
 
 fn helper_flags(is_worker: bool) -> PROCESS_CREATION_FLAGS {
