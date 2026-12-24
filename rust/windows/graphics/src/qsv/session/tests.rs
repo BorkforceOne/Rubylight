@@ -69,6 +69,12 @@ pub(in crate::qsv) enum Mode {
     NoLists,
     /// Opens with one reference only.
     OneReference,
+    /// Skips every picture after a keyframe with less than 150 KB of buffer, and pads them.
+    StandsStill,
+    /// Whatever the buffer.
+    NeverMoves,
+    /// As `StandsStill`, and does not open with more.
+    RefusesBuffer,
 }
 
 struct Driver {
@@ -282,6 +288,7 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
     let rate = asked_rate(&driver.params);
     if driver.mode == Mode::RefusesRate && rate == 5_000
         || driver.mode == Mode::RateFails && driver.inits > 1 && on_card(&driver.params)
+        || driver.mode == Mode::RefusesBuffer && buffer_kb(&driver.params) >= 150
     {
         driver.refused = true;
         return mfxStatus_MFX_ERR_DEVICE_FAILED;
@@ -384,6 +391,22 @@ unsafe extern "C" fn encode(
             driver
                 .stream
                 .plain(driver.force_idr, references(&driver.params));
+            let small = buffer_kb(&driver.params) < 150;
+            let still = match driver.mode {
+                Mode::StandsStill | Mode::RefusesBuffer => Some(small),
+                Mode::NeverMoves => Some(true),
+                _ => None,
+            };
+            driver.written = still.map(|still| {
+                let real = if still && !driver.force_idr {
+                    20
+                } else {
+                    2_000
+                };
+                let mut picture = vec![7; real];
+                picture.resize(4_000, 0);
+                picture
+            });
         }
     }
     OK
@@ -466,6 +489,14 @@ fn references(param: &mfxVideoParam) -> u16 {
     unsafe {
         let mfx = param.__bindgen_anon_1.mfx;
         mfx.__bindgen_anon_1.__bindgen_anon_1.NumRefFrame
+    }
+}
+fn buffer_kb(param: &mfxVideoParam) -> u32 {
+    // SAFETY: the parameters of an encoder with bitrates.
+    unsafe {
+        let mfx = param.__bindgen_anon_1.mfx;
+        let encoder = mfx.__bindgen_anon_1.__bindgen_anon_1;
+        u32::from(encoder.BufferSizeInKB) * u32::from(mfx.BRCParamMultiplier.max(1))
     }
 }
 fn on_card(param: &mfxVideoParam) -> bool {

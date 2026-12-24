@@ -16,6 +16,7 @@ mod frames;
 mod repairs;
 mod runtime;
 mod session;
+mod stall;
 mod surface;
 mod usage;
 
@@ -680,7 +681,10 @@ impl Encoder {
         let started = Instant::now();
         self.session.ready()?;
         let force_idr = consume_idr_request(idr, &mut self.pending_hdr_idr);
-        let rated = self.apply_bitrate(bitrate);
+        self.session.set_repeat(self.repeat);
+        let rated = self
+            .apply_bitrate(bitrate)
+            .and_then(|()| self.session.end_stall());
         let asked = rated.is_ok() && self.repairs.on();
         let mut tried = rated.and_then(|()| self.submit(image, force_idr, started));
         let mut blamed = None;

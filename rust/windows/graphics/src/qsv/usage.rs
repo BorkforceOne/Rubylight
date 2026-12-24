@@ -70,7 +70,7 @@ impl Usage {
 }
 
 /// How long the picture is without the zero bytes after it. None ends in one itself.
-fn without_padding(bytes: &[u8]) -> usize {
+pub(super) fn without_padding(bytes: &[u8]) -> usize {
     let zeros = bytes
         .rchunks_exact(16)
         .take_while(|chunk| **chunk == [0; 16])

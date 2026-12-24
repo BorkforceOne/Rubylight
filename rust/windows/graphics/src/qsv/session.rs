@@ -8,8 +8,9 @@ use super::{
     },
     frames::Frames,
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
+    stall::Stall,
     surface::{AlignedBuffer, Shape, SurfaceSlot},
-    usage::Usage,
+    usage::{Usage, without_padding},
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
@@ -74,10 +75,19 @@ pub(super) struct Session {
     bitstream_limit: usize,
     base_param: mfxVideoParam,
     applied_bitrate_kbps: u32,
+    /// What the encoder was opened for.
+    asked_bitrate_kbps: u32,
     /// That is the lowest rate the driver has, and more than it was asked for.
     raised: bool,
     bitrate_changed_at: Instant,
     usage: Usage,
+    stall: Stall,
+    /// The next picture is the one before again.
+    repeat: bool,
+    /// The encoder gets twice its usual buffer.
+    roomy: bool,
+    /// That was tried. It happens once.
+    stepped: bool,
     frame_index: u64,
     /// `frame_index` of the first picture since the encoder opened or began a new sequence, where
     /// it starts to count again.
@@ -217,9 +227,14 @@ impl Session {
                 zeroed()
             },
             applied_bitrate_kbps: 0,
+            asked_bitrate_kbps: 0,
             raised: false,
             bitrate_changed_at: Instant::now(),
             usage: Usage::default(),
+            stall: Stall::default(),
+            repeat: false,
+            roomy: false,
+            stepped: false,
             frame_index: 0,
             first_order: 0,
             wishes: None,
@@ -430,7 +445,12 @@ impl Session {
         let mut ext = Box::new(ExtBuffers::new(coded));
         let mut requested = Box::new(ExtBuffers::new(coded));
         let asked = |session: &Self| {
-            config::video_param(coded, bitrate_kbps, session.stream_preset, session.memory())
+            let (preset, memory) = (session.stream_preset, session.memory());
+            let mut param = config::video_param(coded, bitrate_kbps, preset, memory)?;
+            if session.roomy {
+                config::double_buffer(&mut param);
+            }
+            anyhow::Ok(param)
         };
         let mut param = asked(self)?;
         let mut coding1 = self.coding1_enabled;
@@ -585,6 +605,7 @@ impl Session {
         }
         self.base_param = applied;
         self.applied_bitrate_kbps = target;
+        self.asked_bitrate_kbps = bitrate_kbps;
         let before = std::mem::replace(&mut self.raised, target > bitrate_kbps);
         // Once, and not for each rate below it.
         if self.raised && !before {
@@ -603,6 +624,7 @@ impl Session {
         }
         self.bitrate_changed_at = Instant::now();
         self.usage.begin();
+        self.stall = Stall::default();
         self.force_idr = true;
         self.first_order = self.frame_index;
         Ok(())
@@ -831,6 +853,8 @@ impl Session {
                 "Intel Quick Sync is far from its bitrate"
             );
         }
+        let real = without_padding(&bytes);
+        self.stall.picture(real, idr, self.repeat, &self.coded);
         self.in_flight = false;
         self.force_idr = false;
         if idr {
@@ -888,10 +912,43 @@ impl Session {
         Ok(())
     }
 
+    /// Opens the encoder with twice the buffer when its pictures stand still, which a keyframe would
+    /// not end. The stream keeps that one, so it waits for this once and not after every keyframe.
+    pub(super) fn end_stall(&mut self) -> Result<()> {
+        if self.stepped || !self.stall.lasts(&self.coded) {
+            return Ok(());
+        }
+        self.ready()?;
+        let asked = self.asked_bitrate_kbps;
+        (self.roomy, self.stepped) = (true, true);
+        let Err(error) = self.open_again_at(asked) else {
+            tracing::warn!(
+                bitrate_kbps = self.applied_bitrate_kbps,
+                "Intel Quick Sync skipped every picture for half a second; the encoder opened again with twice the bitrate buffer"
+            );
+            return Ok(());
+        };
+        self.roomy = false;
+        if self.lost.is_some() || self.open_again_at(asked).is_err() {
+            return Err(error);
+        }
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            bitrate_kbps = self.applied_bitrate_kbps,
+            "Intel Quick Sync skips every picture and does not take a larger bitrate buffer; the stream may stand still until the bitrate is higher"
+        );
+        Ok(())
+    }
+
+    /// Whether the next picture is the one before again.
+    pub(super) fn set_repeat(&mut self, repeat: bool) {
+        self.repeat = repeat;
+    }
+
     fn open_again_at(&mut self, bitrate_kbps: u32) -> Result<()> {
         // Never submit with an unverified setup if this fails.
         self.applied_bitrate_kbps = 0;
-        // SAFETY: change_bitrate verified the encoder has no in-flight work. The caller retains all
+        // SAFETY: the caller verified the encoder has no in-flight work. The caller retains all
         // input slots through Close.
         let status = unsafe { (self.api.encode_close)(self.raw) };
         // Init may just have been refused. Close clears that away as well.

@@ -519,6 +519,17 @@ pub(super) fn video_param(
     Ok(param)
 }
 
+/// For a stream whose pictures need more than [`buffered_pictures`] gives them.
+pub(super) fn double_buffer(param: &mut mfxVideoParam) {
+    // SAFETY: video_param wrote the encoding variant and its constant bitrate.
+    unsafe {
+        let encoder = &mut param.__bindgen_anon_1.mfx.__bindgen_anon_1.__bindgen_anon_1;
+        encoder.BufferSizeInKB = encoder.BufferSizeInKB.saturating_mul(2);
+        let delay = &mut encoder.__bindgen_anon_1.InitialDelayInKB;
+        *delay = delay.saturating_mul(2).min(encoder.BufferSizeInKB);
+    }
+}
+
 /// Check both the corrected Query result and the encoder's working parameters
 /// after Init. Return the actual CBR target in Kbps, including scaling.
 pub(super) fn validate_param(

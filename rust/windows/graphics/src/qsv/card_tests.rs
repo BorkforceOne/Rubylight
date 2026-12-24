@@ -290,6 +290,72 @@ fn no_bitrate_is_raised_for_a_slow_game_because_each_new_one_is_a_keyframe() -> 
     Ok(())
 }
 
+/// How much of a stand-in's picture is no padding.
+fn picture_bytes(picture: &Encoded) -> usize {
+    picture.bytes.iter().filter(|byte| **byte == 7).count()
+}
+
+/// A keyframe would only start it over. The larger buffer stays, so it happens once, also
+/// where it does not help.
+#[test]
+fn a_stream_that_stands_still_goes_on_with_a_larger_buffer() -> Result<()> {
+    let warp = Device::warp_for_test()?;
+    for (mode, codec, bitrate, repeat, keyframes, lines) in [
+        (Mode::StandsStill, 0, 10_000, false, &[0, 31][..], 1),
+        // Below the lowest bitrate there is, which stays the one that was asked for.
+        (Mode::StandsStill, 0, 50, false, &[0, 31], 1),
+        (Mode::StandsStill, 0, 20_000, false, &[0], 0),
+        (Mode::StandsStill, 0, 10_000, true, &[0], 0),
+        (Mode::StandsStill, 1, 10_000, false, &[0], 0),
+        (Mode::NeverMoves, 0, 10_000, false, &[0, 31], 1),
+        (Mode::RefusesBuffer, 0, 10_000, false, &[0, 31], 1),
+    ] {
+        let case = format!("{mode:?} {codec} {bitrate} {repeat}");
+        let gpu = intel(&warp, &format!("still {case}"));
+        behave(mode, Api::Vpl);
+        let mut stream = stream(codec, false);
+        stream.bitrate_kbps = bitrate;
+        let pictures = [picture(&gpu, 0)?, picture(&gpu, 1)?];
+        let (mut made, mut last) = (Vec::new(), 0);
+        let log = logged(|| {
+            let mut encoder = encoder(&gpu, &stream)?;
+            for n in 0..120 {
+                encoder.set_repeat(repeat && n > 0);
+                let image = &pictures[if repeat { 0 } else { n % 2 }];
+                let encoded = encode_at(&mut encoder, image, bitrate)?;
+                last = picture_bytes(&encoded);
+                if encoded.idr {
+                    made.push(n);
+                }
+            }
+            Ok(())
+        })?;
+        assert_eq!(made, keyframes, "{case}");
+        let moves = mode == Mode::StandsStill && (lines == 1 || bitrate == 20_000);
+        assert_eq!(last > 1_000, moves, "{case}: {last} bytes");
+        assert_eq!(opened(), [Memory::Card], "{case}: in the same session");
+        let told = log.iter().filter(|line| line.contains("every picture"));
+        assert_eq!(told.count(), lines, "{case}: {log:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_larger_buffer_stays_with_a_new_bitrate() -> Result<()> {
+    let warp = Device::warp_for_test()?;
+    let gpu = intel(&warp, "still and a new bitrate");
+    behave(Mode::StandsStill, Api::Vpl);
+    let pictures = [picture(&gpu, 0)?, picture(&gpu, 1)?];
+    let mut encoder = encoder(&gpu, &stream(0, false))?;
+    for n in 0..40 {
+        encode_at(&mut encoder, &pictures[n % 2], 10_000)?;
+    }
+    assert!(encode_at(&mut encoder, &pictures[0], 8_000)?.idr);
+    let next = encode_at(&mut encoder, &pictures[1], 8_000)?;
+    assert!(!next.idr && picture_bytes(&next) > 1_000);
+    Ok(())
+}
+
 /// What `run` writes to the log about Quick Sync, a line for each event.
 pub(super) fn logged(run: impl FnOnce() -> Result<()>) -> Result<Vec<String>> {
     let directory = tempfile::tempdir()?;
