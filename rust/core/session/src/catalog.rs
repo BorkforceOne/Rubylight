@@ -480,23 +480,32 @@ mod tests {
         assert!(apps[0].aliases.contains(&old));
         assert_eq!(doc["root"]["other"], 123);
     }
-    /// A library of 3,000 games, each with these pictures, saved an hour ago.
-    fn big_library(folder: &Path, pictures: &[&str]) -> Vec<App> {
+    /// A library of 3,000 games, each with these pictures, saved an hour ago. With `alike`, a
+    /// picture's name is one more name of a file already there (NTFS allows 1,023 to a file), but
+    /// for the first game's, which a test may rewrite: an antivirus reads every file, and 6,000 of
+    /// them took most of a test's time.
+    fn big_library(folder: &Path, pictures: &[&str], alike: bool) -> Vec<App> {
         let old = SystemTime::now() - Duration::from_secs(3600);
-        let art = |name: String| {
-            let path = folder.join(name);
-            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-            bytes.extend_from_slice(path.to_string_lossy().as_bytes());
-            std::fs::write(&path, bytes).unwrap();
-            let file = std::fs::File::options().write(true).open(&path).unwrap();
-            file.set_modified(old).unwrap();
+        let art = |picture: &str, at: usize| {
+            let named = |at: usize| folder.join(format!("{picture}-{at}.png"));
+            let path = named(at);
+            let first = if at == 0 { 0 } else { at - (at - 1) % 1000 };
+            if alike && first != at {
+                std::fs::hard_link(named(first), &path).unwrap();
+            } else {
+                let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+                bytes.extend_from_slice(path.to_string_lossy().as_bytes());
+                std::fs::write(&path, bytes).unwrap();
+                let file = std::fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(old).unwrap();
+            }
             path.display().to_string()
         };
         (0..GAMES)
             .map(|at| {
                 let mut app = json!({"name": format!("Game {at}"), "uuid": format!("game-{at}")});
                 for picture in pictures {
-                    app[*picture] = json!(art(format!("{picture}-{at}.png")));
+                    app[*picture] = json!(art(picture, at));
                 }
                 serde_json::from_value(app).unwrap()
             })
@@ -506,7 +515,7 @@ mod tests {
     #[test]
     fn covers_of_a_big_library_are_read_once_and_not_again_after_a_restart() {
         let d = tempfile::tempdir().unwrap();
-        let mut apps = big_library(d.path(), &["image-path"]);
+        let mut apps = big_library(d.path(), &["image-path"], false);
         let mut state = json!({});
         let mut reads = |apps: &mut Vec<App>| {
             HASHED.set(0);
@@ -529,7 +538,7 @@ mod tests {
     #[test]
     fn a_library_request_opens_a_settled_picture_once() {
         let d = tempfile::tempdir().unwrap();
-        let apps = big_library(d.path(), &["image-path", "hero-path"]);
+        let apps = big_library(d.path(), &["image-path", "hero-path"], true);
         let look = || {
             OPENED.set(0);
             for app in &apps {
