@@ -646,8 +646,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             checks.append(check)
         if workstation:
             checks.append(Check('workstation', 'host', [host['rust/probes'][0]], binary='workstation_probe'))
-        if windows:
-            skipped = sorted(host[d][0] for d in windows)
+        # Linux compiles the host's crates without their Windows half.
+        half = {d for d in affected if platform.startswith('linux') and under(d, ('rust/host', 'rust/host/'))}
+        if windows or half:
+            skipped = sorted([host[d][0] for d in windows] + [host[d][0] + ' (Windows half)' for d in half])
             checks.append(Check('host-windows', 'host', skipped, skip='windows-only: ' + ', '.join(skipped)
                                 + ('' if is_windows else '; compile and lint them with `dev.py wincheck`')))
     if wdk_drivers:

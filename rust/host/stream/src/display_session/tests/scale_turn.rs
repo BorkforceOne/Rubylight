@@ -605,6 +605,8 @@ fn a_closed_configured_window_refuses_the_stream_with_the_reason() {
         error.contains(r"output_name names the window window:2147483632/9@\\.\DISPLAY1"),
         "{error}"
     );
+    // On Linux the reason is the desktop's: a compositor may not list its windows at all.
+    #[cfg(windows)]
     assert!(error.contains("closed"), "{error}");
 }
 

@@ -1876,6 +1876,7 @@ class LinuxTier0(unittest.TestCase):
     def test_windows_only_crates_and_service_are_explicitly_skipped_on_linux(self):
         host, _ = checks('rust/host/src/main.rs', platform='linux')
         self.assertEqual(host['host'].items, ['butterpollo'])
+        self.assertIn('butterpollo (Windows half)', host['host-windows'].items)
         display, _ = checks('rust/windows/display/src/lib.rs', platform='linux')
         self.assertIn('butterpollo-win-display', display['host-windows'].items)
         self.assertIn('butterpollo-stream', display['host'].items)

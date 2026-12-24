@@ -61,7 +61,7 @@ const PARTS = new RegExp(`^(${[
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
-  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening WASAPI .*|, or choose \{got\}| of \{value\}/,
+  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening audio capture .*|Switch 2 Pro Controller unavailable .*|, or choose \{got\}| of \{value\}/,
 ].map((part) => part.source).join('|')})$`);
 const SKIP = /nucleus\/fake\.rs$|workstation\/session_rate\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */

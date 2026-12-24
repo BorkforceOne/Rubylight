@@ -12,7 +12,6 @@ pub(super) fn local_only(host: &Shared) -> bool {
         bridge
             .dispatcher()
             .console_idle(butterpollo_session::mcp_bridge::unix_time_ms())
-            && !bridge.assist().has_access()
     })
 }
 
