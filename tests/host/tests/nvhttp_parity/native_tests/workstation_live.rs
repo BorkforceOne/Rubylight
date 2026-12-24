@@ -805,13 +805,19 @@ async fn console_setup_has_a_stable_contract_before_and_after_registration() {
         };
         // Work is off and nothing is approved, so only what Windows itself has to change can be
         // repaired from here. What passed or waits for a start never offers anything.
+        // Away from the console session, Windows may not say whether a child session is free.
+        let at_console = checks
+            .iter()
+            .any(|row| row["id"] == "console" && row["state"] == "pass");
         for row in checks {
             let id = row["id"].as_str().unwrap();
             let offered = row.get("repair");
             if let Some(repair) = offered {
                 complete(repair);
-                assert_eq!(row["state"], "blocked", "{row}");
                 let kind = repair["id"].as_str().unwrap();
+                let unanswered =
+                    !at_console && kind == "verify_rdp_listener" && row["state"] == "unknown";
+                assert!(row["state"] == "blocked" || unanswered, "{row}");
                 assert!(
                     matches!(
                         (id, kind),
