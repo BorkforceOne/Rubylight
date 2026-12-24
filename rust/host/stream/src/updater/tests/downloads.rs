@@ -223,6 +223,19 @@ fn a_rollback_that_left_newer_drivers_says_so() -> Result<()> {
     }
     std::fs::remove_file(f.directory.join("update-result.json"))?;
     assert_eq!(last_install(&f.directory), Value::Null);
+    // On Linux the package manager may bring the release later, and nobody rewrites the record.
+    #[cfg(target_os = "linux")]
+    for (version, kept) in [("v99.0.0", true), (env!("CARGO_PKG_VERSION"), false)] {
+        butterpollo_session::state::write_json(
+            &f.directory.join("update-result.json"),
+            &json!({"version":version,"phase":"failed","error":"no space left"}),
+        )?;
+        assert_eq!(
+            status(&f.host)["last_install"].is_object(),
+            kept,
+            "{version}"
+        );
+    }
     Ok(())
 }
 #[test]

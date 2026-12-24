@@ -250,11 +250,11 @@ impl Loopback {
             self.current(),
             "the selected audio process or display changed"
         );
-        if !self.input.read_into(frames, out)? {
+        if !self.input.read_into(frames, out, false)? {
             return Ok(false);
         }
         for other in &mut self.others {
-            if other.read_into(frames, &mut self.mix)? {
+            if other.read_into(frames, &mut self.mix, true)? {
                 for (sample, extra) in out.iter_mut().zip(&self.mix) {
                     *sample += extra;
                 }
@@ -343,7 +343,8 @@ impl Input {
         }
     }
 
-    fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> Result<bool> {
+    /// `paced` for a node read at another one's pace, as [`CaptureSamples::read_into`] explains.
+    fn read_into(&mut self, frames: usize, out: &mut Vec<f32>, paced: bool) -> Result<bool> {
         if let Some(stream) = &self.stream {
             stream.check()?;
         }
@@ -351,7 +352,7 @@ impl Input {
             self.pull_pending(),
             "the application's playback stream ended"
         );
-        Ok(self.samples.read_into(frames, out))
+        Ok(self.samples.read_into(frames, out, paced))
     }
     fn pull_pending(&mut self) -> bool {
         let (lost, ended) = {

@@ -109,7 +109,8 @@ This table has the areas whose files are named differently, and what their heade
 | Seat change, input and pacing | `rust/linux/io/src/process/seat.rs`, `rust/linux/io/src/input.rs`, `rust/linux/io/src/limiter.rs` and `rust/transport/src/linux.rs`. |
 | Encoder selection and loss | `rust/core/media-policy/src/encoder_policy.rs`, `rust/core/media-policy/src/user_helper.rs`, `rust/linux/graphics/src/encoder.rs`, `rust/linux/graphics/src/device_loss.rs`, `rust/linux/encode/src/lib.rs`. |
 | Private Work desktop | `rust/linux/io/src/workstation/supervisor/`, `rust/linux/desktop/src/x11/private.rs` and [Linux Work checks](linux.md#verification). |
-| Package and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
+| Packages, installer and updates | `packaging/linux/package.sh`, `packaging/linux/install.sh`, `rust/host/stream/src/updater/package.rs`, `rust/host/src/bin/rubylight-update.rs`; `packaging/linux/check-package.sh` tries a package in a container. |
+| Build and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
 
 ### Workstation, Work and background games
 

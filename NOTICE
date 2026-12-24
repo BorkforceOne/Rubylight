@@ -85,6 +85,12 @@ build-info.txt (source checksum, configure line, compiler) are installed under
 licenses/ffmpeg next to the application. Source:
 https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz.
 
+The Linux packages contain FFmpeg 9.1 (LGPL-2.1-or-later) and x264 (GPL-2.0-or-later,
+https://code.videolan.org/videolan/x264), built by rust/tools/build_codecs_linux.sh and
+linked into the host. Their license texts and build-info.txt are installed under
+/usr/share/licenses/rubylight/codecs. Source:
+https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.
+
 Foundation Sunshine
 
 The AMD encoder's opt-in treatment of the low-latency mode, the input queue size

@@ -6,7 +6,6 @@ import { read, type Values } from './rules.gen';
 export const linuxWindowHint = 'Blank while waiting for the window or when minimized. You can show the desktop on focus loss or close.';
 
 const windowsOnly = new Set([
-  'updates', 'update_check_interval', 'update_check_time', 'notify_pre_releases',
   'install_steam_audio_drivers', 'virtual_display_d3d12',
   'virtual_display_hdr_calibration', 'vulkan_hdr_layer', 'nvidia_virtual_display_vsync', 'capture_window_frame',
   'rtss_install_path', 'rtss_frame_limit_type', 'capture_gpu_priority',
@@ -41,6 +40,11 @@ function adapt(setting: Setting): Setting {
     return { ...setting, visibleWhen: (values) => !software(values) && visible(values) };
   }
   switch (setting.key) {
+    case 'updates':
+      return {
+        ...setting,
+        details: 'Off disables automatic checks; Check now still works anytime. Automatic installation needs a release package and runs after one minute with no active streams or launched apps.',
+      };
     case 'encoder_focus':
       return {
         ...setting, visibleWhen: software, details: 'Requires the software encoder and 8-bit H.264.',

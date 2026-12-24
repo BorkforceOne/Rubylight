@@ -1,4 +1,5 @@
-//! Builds the Vulkan compute shaders and the C side against the system's x264 and FFmpeg.
+//! Builds the Vulkan compute shaders and the C side against the system's x264 and FFmpeg, or against
+//! the ones in `RUBYLIGHT_CODECS` (rust/tools/build_codecs_linux.sh), which then become part of the host.
 use std::{path::Path, process::Command};
 
 fn shaders(out: &Path) {
@@ -72,7 +73,18 @@ fn main() {
     }
     build.compile("rubylight_encode");
     // After the static library, so that the linker still looks for what it uses.
-    for library in ["x264", "avcodec", "avfilter", "avutil", "pthread"] {
+    println!("cargo:rerun-if-env-changed=RUBYLIGHT_CODECS");
+    let (kind, system): (_, &[_]) = match std::env::var("RUBYLIGHT_CODECS") {
+        Ok(prefix) => {
+            println!("cargo:rustc-link-search=native={prefix}/lib");
+            ("static", &["va", "va-drm", "drm", "m", "pthread"])
+        }
+        Err(_) => ("dylib", &["pthread"]),
+    };
+    for library in ["x264", "avfilter", "avcodec", "avutil"] {
+        println!("cargo:rustc-link-lib={kind}={library}");
+    }
+    for library in system {
         println!("cargo:rustc-link-lib=dylib={library}");
     }
 }

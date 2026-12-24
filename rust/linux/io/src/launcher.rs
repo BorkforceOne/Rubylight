@@ -20,6 +20,24 @@ fn answers(port: u16) -> bool {
     .is_ok()
 }
 
+/// Starts the installed service. The `first` time it also turns on its start with the desktop,
+/// as the Windows setup does; whoever turns that off keeps it off.
+fn start_service(first: bool) -> bool {
+    let systemctl = |arguments: &[&str]| {
+        std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(arguments)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    // The package may be newer than this desktop session, which then doesn't know the unit yet.
+    systemctl(&["daemon-reload"]);
+    if first {
+        systemctl(&["enable", "rubylight.service"]);
+    }
+    systemctl(&["start", "rubylight.service"])
+}
+
 pub fn run() -> Result<()> {
     let config = butterpollo_session::paths::portable_profile()?;
     let port = butterpollo_config::config::Config::load(&config.join("sunshine.conf"))
@@ -29,12 +47,7 @@ pub fn run() -> Result<()> {
     if !answers(console) {
         let program = std::env::current_exe()?.with_file_name("butterpollo");
         // A portable copy with its own profile must never start the installed service.
-        let installed = crate::service::is_installed_host(&config);
-        let unit = installed
-            && std::process::Command::new("systemctl")
-                .args(["--user", "start", "rubylight.service"])
-                .status()
-                .is_ok_and(|s| s.success());
+        let unit = crate::service::is_installed_host(&config) && start_service(!config.exists());
         if !unit {
             crate::process::Process::spawn_detached(
                 &program,

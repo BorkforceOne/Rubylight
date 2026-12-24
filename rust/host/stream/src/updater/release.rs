@@ -11,6 +11,19 @@ pub(crate) const REPOSITORIES: [&str; 2] = ["RamazanKara/Rubylight", "RamazanKar
 /// Installer names, current first. Releases also carry the old name so that
 /// hosts from before the rename find them.
 const INSTALLERS: &[&str] = &["rubylight-setup", "butterpollo-setup"];
+
+/// What this copy installs from a release. A Linux copy without a release package never installs
+/// anything, so there the names only matter to tests.
+fn names(version: &str) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(format) = super::package::Format::installed() {
+        return vec![format.asset(version)];
+    }
+    INSTALLERS
+        .iter()
+        .map(|prefix| format!("{prefix}-{version}.exe"))
+        .collect()
+}
 pub(super) const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
@@ -21,8 +34,21 @@ pub struct Installer {
     pub size: u64,
 }
 
+/// The newest releases, as GitHub lists them.
+pub async fn release_list(client: &reqwest::Client) -> Result<Vec<Value>> {
+    let mut response = releases(client).await?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            bail!("release response exceeds the limit");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 /// The release list from the first repository name GitHub knows.
-pub async fn releases(client: &reqwest::Client) -> Result<reqwest::Response> {
+async fn releases(client: &reqwest::Client) -> Result<reqwest::Response> {
     let mut repositories = REPOSITORIES.iter().peekable();
     while let Some(repository) = repositories.next() {
         let response = client
@@ -40,6 +66,13 @@ pub async fn releases(client: &reqwest::Client) -> Result<reqwest::Response> {
 }
 
 pub fn installer(release: &Value) -> Result<Installer> {
+    named_installer(release, names)
+}
+
+pub(super) fn named_installer(
+    release: &Value,
+    names: impl Fn(&str) -> Vec<String>,
+) -> Result<Installer> {
     let tag = release["tag_name"]
         .as_str()
         .context("release has no version")?;
@@ -54,14 +87,13 @@ pub fn installer(release: &Value) -> Result<Installer> {
     let assets = release["assets"]
         .as_array()
         .context("release has no assets")?;
-    let (name, asset) = INSTALLERS
-        .iter()
-        .find_map(|prefix| {
-            let name = format!("{prefix}-{version}.exe");
+    let (name, asset) = names(version)
+        .into_iter()
+        .find_map(|name| {
             let asset = assets.iter().find(|asset| asset["name"] == name)?;
             Some((name, asset))
         })
-        .context("release has no Windows installer")?;
+        .context("release has no installer for this PC")?;
     let url = REPOSITORIES
         .iter()
         .map(|repository| format!("https://github.com/{repository}/releases/download/{tag}/{name}"))

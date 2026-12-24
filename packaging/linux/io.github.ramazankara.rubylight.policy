@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!-- Who is signed in at the PC updates without a password, also behind somebody else's desktop: the
+     program installs nothing but a newer Rubylight whose checksum it got from GitHub itself. That can
+     be any newer release published there, pre-releases included. -->
+<policyconfig>
+  <vendor>Rubylight</vendor>
+  <vendor_url>https://github.com/RamazanKara/Rubylight</vendor_url>
+  <action id="io.github.ramazankara.rubylight.update">
+    <description>Update Rubylight</description>
+    <message>Authentication is required to update Rubylight</message>
+    <icon_name>rubylight</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>yes</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rubylight/rubylight-update</annotate>
+  </action>
+</policyconfig>

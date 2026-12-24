@@ -193,6 +193,7 @@ fn failed_install_warning(version: &str, reason: &str) -> String {
 
 /// Why setup exited without replacing this host: what it recorded when it
 /// refused before changing anything, else only how it exited.
+#[cfg(any(windows, test))]
 pub(super) fn setup_failure(
     profile: &std::path::Path,
     exit: std::io::Result<std::process::ExitStatus>,

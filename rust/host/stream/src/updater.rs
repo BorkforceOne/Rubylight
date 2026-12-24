@@ -1,37 +1,47 @@
 //! Only release metadata from our fixed GitHub repository can select an installer.
-//! Installation is limited to the installed service and serialized with launches.
+//! Installation is limited to the installed service (Windows) or a release package (Linux) and
+//! serialized with launches.
 use crate::state::Shared;
 use anyhow::{Context, Result, bail};
 use butterpollo_session::version::newer;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod download;
+#[cfg(target_os = "linux")]
+mod package;
 mod release;
 mod schedule;
+#[cfg(windows)]
+mod setup;
 mod warnings;
+
+#[cfg(target_os = "linux")]
+use package as platform;
+#[cfg(target_os = "linux")]
+pub use package::install_as_root;
+#[cfg(windows)]
+use setup as platform;
 
 #[cfg(test)]
 use release::MAX_INSTALLER;
 pub(crate) use release::REPOSITORIES;
 use release::client_with;
-pub use release::{Installer, client, installer, releases};
+pub use release::{Installer, client, installer, release_list};
 
+#[cfg(any(windows, test))]
+use warnings::setup_failure;
 #[cfg(test)]
 use warnings::{AUTOMATIC_ATTEMPT, FAILED_VERSION, LAST_CHECK};
 pub use warnings::{DISPLAY_DRIVER, GAMEPAD_DRIVER, UPDATE_FAILED, remember_check};
 use warnings::{
     NEXT_REPORT, driver_warnings, raise_failed_install, remember_attempt, remembered_check,
-    report_failed_install, setup_failure, withdraw_installed_warning,
+    report_failed_install, withdraw_installed_warning,
 };
 
 #[cfg(all(test, windows))]
@@ -55,47 +65,18 @@ pub fn now() -> u64 {
         .as_secs()
 }
 
-/// The host installs its own updates: an installed Windows service.
+/// The host installs its own updates: an installed Windows service or a Linux release package.
 pub fn install_supported(h: &Shared) -> bool {
-    supported(h)
-}
-
-fn supported(h: &Shared) -> bool {
-    static IS_SYSTEM: OnceLock<bool> = OnceLock::new();
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-    if !*IS_SYSTEM.get_or_init(butterpollo_win_io::process::is_system) {
-        return false;
-    }
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(&supported) = cache
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&h.directory)
-    {
-        return supported;
-    }
-    let profile = butterpollo_session::paths::installed_profile();
-    let supported = std::fs::canonicalize(&h.directory)
-        .ok()
-        .zip(std::fs::canonicalize(profile).ok())
-        .is_some_and(|(a, b)| a == b);
-    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if guard.len() >= 64 {
-        guard.clear();
-    }
-    guard.insert(h.directory.clone(), supported);
-    supported
+    platform::supported(h)
 }
 
 pub fn status(h: &Shared) -> Value {
     let mut state = h.updates.lock().unwrap().clone();
-    state["install_supported"] = json!(supported(h));
-    // The console names the command; the host's own updates work beside winget's and Chocolatey's,
-    // which go by the version Windows lists.
+    state["install_supported"] = json!(platform::supported(h));
+    // The console names the command.
     state["installed_by"] = json!(
-        butterpollo_win_io::service::package_manager(supported(h)).map(|manager| {
-            json!({ "name": manager.name(), "command": manager.update_command() })
-        })
+        platform::installed_by(h)
+            .map(|(name, command)| json!({ "name": name, "command": command }))
     );
     state["updates"] = json!(match h.config.read().unwrap().updates() {
         butterpollo_config::config::UpdatesMode::Off => "off",
@@ -127,6 +108,15 @@ pub fn status(h: &Shared) -> Value {
     // A device's Install now held back by another device's stream.
     state["waiting_for"] = json!(held_for_others(h).map(|busy| busy.message()));
     state["last_install"] = last_install(&h.directory);
+    // Nobody rewrites a failure when the package manager or install.sh brings that release after all.
+    #[cfg(target_os = "linux")]
+    if state["last_install"]["phase"] == "failed"
+        && state["last_install"]["version"]
+            .as_str()
+            .is_some_and(|version| !newer(version, env!("CARGO_PKG_VERSION")))
+    {
+        state["last_install"] = Value::Null;
+    }
     state
 }
 
@@ -271,8 +261,8 @@ pub fn busy(h: &Shared) -> bool {
 /// ([`held_for_others`]). Whether this queued the update or made it install
 /// now; false when it already did.
 pub fn queue(h: &Shared, automatic: bool, immediately: bool, by: Option<&str>) -> Result<bool> {
-    if !supported(h) {
-        bail!("Install Rubylight as a Windows service to use in-app updates");
+    if !platform::supported(h) {
+        bail!(platform::UNSUPPORTED);
     }
     let config = h.config.read().unwrap();
     let prereleases = config.boolean("notify_pre_releases", false);
@@ -590,8 +580,8 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             remember_attempt(h, Some(version));
         }
         let result = (|| -> Result<()> {
-            if !supported(h) {
-                bail!("Updates require the installed Windows service");
+            if !platform::supported(h) {
+                bail!(platform::UNSUPPORTED);
             }
             let path = PathBuf::from(
                 state["installer_path"]
@@ -601,53 +591,7 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
             let candidate = installer(release.as_ref().context("release missing")?)?;
             let (size, digest) = hashed.context("installer missing")??;
             verify(size, &digest, &candidate)?;
-            let install = std::env::current_exe()?
-                .parent()
-                .context("installation folder missing")?
-                .to_path_buf();
-            // A persistent attempt record also prevents automatic retry loops.
-            let before = check_recovery(&h.directory)?;
-            let update_lock = open_update_lock(&h.directory)?;
-            let download = path.parent().map(Path::to_path_buf);
-            let mut command = std::process::Command::new(path);
-            use butterpollo_win_io::os::process::CommandExt;
-            // The installer must survive the service stopping its host job.
-            command
-                .creation_flags(0x01000000 | 0x08000000)
-                .args(["--quiet", "--update"])
-                .args(install_now.then_some("--end-streams"))
-                .arg("--install-dir")
-                .arg(&install)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            let mut child = command.spawn().context("starting the update installer")?;
-            let setup_pid = child.id();
-            let setup_started = butterpollo_win_io::process::creation_time(setup_pid);
-            let setup = (setup_started != 0).then_some((setup_pid, setup_started));
-            if let Err(error) = butterpollo_session::state::write_json(
-                &h.directory.join("update-result.json"),
-                &installing_record(&candidate.version, &install, setup, &before),
-            ) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error);
-            }
-            drop(update_lock);
-            let h = h.clone();
-            std::thread::spawn(move || {
-                let result = child.wait();
-                // If the old host is still here, setup failed before the restart.
-                // It has exited, so its folder can go.
-                if let Some(download) = &download {
-                    remove_download(download);
-                }
-                let error = setup_failure(&h.directory, result);
-                let reason = format!("{error:#}");
-                failed(&mut h.updates.lock().unwrap(), error);
-                report_failed_install(&h, Some(reason));
-            });
-            Ok(())
+            platform::start(h, &path, &candidate.version, install_now)
         })();
         match result {
             Ok(()) => state["phase"] = json!("installing"),
@@ -661,26 +605,12 @@ fn poll_with(h: &Shared, hashed: Option<Hashed>, hash: &dyn Fn(&std::path::Path)
     }
 }
 
-/// Hold `update.lock` across spawning setup and recording its identity in
-/// `update-result.json` so setup cannot race ahead of the write and service
-/// recovery cannot mark the update failed while setup is still starting. Setup's
-/// `open_lock` retries `ERROR_SHARING_VIOLATION` briefly until this handle drops.
-fn open_update_lock(profile: &Path) -> Result<std::fs::File> {
-    use butterpollo_win_io::os::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .share_mode(0)
-        .open(profile.join("update.lock"))
-        .context("Another update is already running")
-}
-
 /// The update record a host writes when it starts setup. It names the
 /// installation and the spawned setup process (`setup_pid`, `setup_started`),
 /// so the service leaves a starting setup alone and ends the update as failed
 /// only when setup stopped without taking over (`update_recovery`). The drivers that the record
 /// `before` it names as not set up still are not.
+#[cfg(any(windows, test))]
 fn installing_record(
     version: &str,
     install: &Path,

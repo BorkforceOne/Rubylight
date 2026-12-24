@@ -7,7 +7,7 @@ Rules-Requires-Root: no
 Build-Depends: build-essential, ca-certificates, cmake, dpkg-dev, git,
  glslang-tools, jq, libarchive-tools, libavcodec-dev, libavfilter-dev,
  libavutil-dev, libdrm-dev, libpipewire-0.3-dev, libsqlite3-dev, libvulkan-dev,
- libx264-dev, ninja-build, pkg-config, python3
+ libva-dev, libx264-dev, nasm, ninja-build, pkg-config, python3
 
 Package: rubylight
 Architecture: amd64
