@@ -145,14 +145,17 @@ fn a_recovered_display_mode_is_reported_on_the_card_of_the_launch_using_it() {
 }
 #[test]
 fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
-    use butterpollo_media_policy::display_swap_chain::{Decision, Trouble, Why};
+    use butterpollo_media_policy::display_swap_chain::{
+        CopyPriority, Decision, Lowered, Trouble, Why,
+    };
     let first = Arc::new(Warnings::default());
     let report = ModeReport::new(first.clone(), (None, None, None), 60_000);
     report.swap_chain(None);
     assert!(first.notes().is_empty(), "a physical display has none");
     let automatic = Decision {
         d3d12: true,
-        why: Why::Rdna3("AMD Radeon RX 7900 XT".into()),
+        why: Why::ForCard("AMD Radeon RX 7900 XT".into()),
+        priority: CopyPriority::Normal,
     };
     report.swap_chain(Some(automatic.clone()));
     assert_eq!(first.notes()[0].message, automatic.sentence());
@@ -164,10 +167,21 @@ fn the_swap_chain_is_a_note_and_going_back_to_d3d11_a_warning() {
     report.swap_chain(Some(Decision {
         d3d12: false,
         why: Why::Trouble(Trouble::NoPicture),
+        priority: CopyPriority::Normal,
     }));
     assert_eq!(codes(&next), ["display_swap_chain"]);
     assert_eq!(next.snapshot()[0].message, Trouble::NoPicture.warning());
     assert!(next.notes().is_empty(), "said once");
+    // After a reset the picture is copied at normal priority; the note about D3D11 stays.
+    report.swap_chain(Some(Decision {
+        d3d12: false,
+        why: Why::SetOff,
+        priority: CopyPriority::Lowered(Lowered::CardReset),
+    }));
+    assert_eq!(codes(&next), ["display_copy_priority"]);
+    assert_eq!(next.notes().len(), 1);
+    report.swap_chain(None);
+    assert!(codes(&next).is_empty());
 }
 #[test]
 fn a_refused_primary_restore_stays_on_the_card_until_the_display_has_it_again() {

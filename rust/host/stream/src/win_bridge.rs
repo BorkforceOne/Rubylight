@@ -1,9 +1,9 @@
 //! Cross-crate platform wiring bridging graphics, display, and I/O leaf crates in `rust/host`.
 use anyhow::Result;
 use butterpollo_config::config::Config;
-#[cfg(windows)]
-use butterpollo_media_policy::display_swap_chain;
 use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
+#[cfg(windows)]
+use butterpollo_media_policy::{display_swap_chain, encoder_gpu::AMD_VENDOR};
 use butterpollo_session::{session::Warnings, state::recovery};
 use butterpollo_win_display::{
     display::{self, RenderAdapter},
@@ -167,12 +167,22 @@ pub(crate) fn configured_render_adapter(config: &Config) -> Option<RenderAdapter
     display::configured_render_adapter_with(config, render_adapter)
 }
 
+/// Whether a GPU is built into the processor; also when Windows does not say, for then the swap chain
+/// stays the one every card can do.
+#[cfg(windows)]
+fn built_in(gpus: &[capture::Gpu], gpu: &capture::Gpu) -> bool {
+    capture::integrated(gpus, gpu).unwrap_or_else(|error| {
+        tracing::warn!(gpu = %gpu.name, error = %format!("{error:#}"), "Windows does not say whether this GPU is built into the processor; taking it for one that is");
+        true
+    })
+}
+
 #[cfg(windows)]
 fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
     let card = |gpu: &capture::Gpu| display_swap_chain::Card {
         name: gpu.name.clone(),
         vendor: gpu.vendor,
-        device: gpu.device,
+        integrated: gpu.vendor == AMD_VENDOR && built_in(gpus, gpu),
         luid: gpu.luid,
     };
     gpus.iter().map(card).collect()
@@ -183,6 +193,7 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
 pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
     display::SwapChainOptions {
         choice: display_swap_chain::Choice::of(config),
+        raise_copies: display_swap_chain::CopyPriority::wanted(config),
         cards: display::CardList::new(|| match capture::gpus() {
             Ok(gpus) => cards(&gpus),
             Err(error) => {
@@ -243,6 +254,18 @@ pub(crate) fn hardware_stopped() -> bool {
     return butterpollo_win_graphics::device_loss::DeviceLost::fatal_latched();
     #[cfg(windows)]
     false
+}
+
+/// What a stream that shows the virtual display `registration` saw of it beside its capture. The
+/// next display is then copied at normal priority, if this one was at the highest on NVIDIA.
+pub(crate) fn report_display(
+    registration: u64,
+    event: butterpollo_media_policy::display_swap_chain::Event,
+) {
+    #[cfg(windows)]
+    display::report_swap_chain(registration, event);
+    #[cfg(not(windows))]
+    let _ = (registration, event);
 }
 
 pub(crate) fn encoder_stopped(config: &Config) -> bool {

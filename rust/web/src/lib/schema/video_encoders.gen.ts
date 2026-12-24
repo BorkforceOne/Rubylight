@@ -42,7 +42,7 @@ export const settings: Setting[] = [
     key: 'capture_gpu_priority',
     label: 'High GPU priority for capture',
     description: 'Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed.',
-    details: "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate.",
+    details: "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this.",
     category: 'encoders',
     group: 'Encoder',
     control: { kind: 'toggle' },

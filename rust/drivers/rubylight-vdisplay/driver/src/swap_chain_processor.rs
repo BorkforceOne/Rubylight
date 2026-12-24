@@ -59,18 +59,10 @@ fn hr_success(hr: NTSTATUS) -> bool {
     hr >= 0
 }
 
-/// Whether the swap-chain worker should request realtime GPU priority.
-/// Realtime GPU priority (`IddCxSetRealtimeGPUPriority` / D3D12 `GLOBAL_REALTIME` copy queue)
-/// is kept on AMD adapters and avoided on NVIDIA/other adapters where realtime preemption under
-/// Windows HAGS can starve 3D game rendering (#249).
-fn use_rt_gpu(rt_enabled: bool, is_amd: bool) -> bool {
-    rt_enabled && is_amd
-}
-
 /// Raise the swap chain's processing queue/device to realtime GPU priority (default on), so a
 /// GPU-saturating game does not starve the copy every frame depends on. `RLVD_NO_RT_GPU`
-/// (any value, then a device restart) turns it off.
-fn rt_gpu_enabled() -> bool {
+/// (any value, then a device restart) turns it and the D3D11 GPU thread priority off.
+pub fn rt_gpu_enabled() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::log::knob("RLVD_NO_RT_GPU").is_none())
@@ -224,7 +216,7 @@ impl SwapChainProcessor {
         target_id: u32,
     ) {
         let (wake, available_buffer_event) = events;
-        let mut copier = match Copier::new(d3d12, use_rt_gpu(rt_gpu_enabled(), device.is_amd())) {
+        let mut copier = match Copier::new(d3d12, device.raised()) {
             Ok(c) => c,
             Err(e) => {
                 dbglog!(
@@ -448,18 +440,22 @@ impl SwapChainProcessor {
             );
             return;
         }
-        if use_rt_gpu(rt_gpu_enabled(), device.is_amd()) {
+        // `GPU thread` is what the card's driver granted this device; a refusal of either leaves
+        // the copies at the priority they have.
+        let thread = device.thread_priority();
+        if device.raised() {
             let rt = IDARG_IN_SETREALTIMEGPUPRIORITY {
                 pDevice: dxgi_device.as_raw().cast(),
             };
             // SAFETY: the bound swap chain and its device, alive across the synchronous call.
             let hr = unsafe { wdk_iddcx::IddCxSetRealtimeGPUPriority(swap_chain, &rt) };
             dbglog!(
-                "[rlvd] swap-chain (D3D11): realtime GPU priority -> {hr:#x} (target={target_id}; RLVD_NO_RT_GPU disables)"
+                "[rlvd] swap-chain (D3D11): realtime GPU priority -> {hr:#x} (vendor={:#x}, GPU thread {thread:?}, target={target_id}; RLVD_NO_RT_GPU disables)",
+                device.vendor_id()
             );
-        } else if rt_gpu_enabled() {
+        } else {
             dbglog!(
-                "[rlvd] swap-chain (D3D11): skipping realtime GPU priority on non-AMD adapter {:#x} (target={target_id})",
+                "[rlvd] swap-chain (D3D11): normal GPU priority (vendor={:#x}, GPU thread {thread:?}, target={target_id})",
                 device.vendor_id()
             );
         }
@@ -1436,7 +1432,7 @@ impl RingState11 {
 
 #[cfg(test)]
 mod tests {
-    use super::{burst_pace_from_knobs, use_rt_gpu};
+    use super::burst_pace_from_knobs;
 
     #[test]
     fn burst_pace_is_quarantined_off_by_default_and_requires_explicit_opt_in() {
@@ -1448,14 +1444,6 @@ mod tests {
         assert!(burst_pace_from_knobs(Some("1"), None));
         assert!(burst_pace_from_knobs(Some("true"), None));
         assert!(!burst_pace_from_knobs(Some("1"), Some("1")));
-    }
-
-    #[test]
-    fn realtime_gpu_priority_is_amd_only() {
-        assert!(use_rt_gpu(true, true));
-        assert!(!use_rt_gpu(false, true));
-        assert!(!use_rt_gpu(true, false));
-        assert!(!use_rt_gpu(false, false));
     }
 
     #[test]

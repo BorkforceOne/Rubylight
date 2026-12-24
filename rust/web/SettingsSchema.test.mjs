@@ -1196,7 +1196,7 @@ test('D3D12 copy queue for virtual displays is Automatic, keeps a saved switch a
     const value = values.normalise(setting, saved ?? setting.default);
     assert.equal(value, shown, String(saved));
     const caution = setting.cautionWhen({ virtual_display_d3d12: value });
-    if (shown === 'enabled') assert.match(caution, /RX 9070 XT/);
+    if (shown === 'enabled') assert.match(caution, /4K HDR.*try Off/);
     else assert.equal(caution, undefined, String(saved));
   }
 });

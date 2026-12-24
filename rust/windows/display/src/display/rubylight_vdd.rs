@@ -6,8 +6,9 @@
 
 use super::*;
 use rubylight_vdisplay_proto::control::{
-    self as proto, ADD_FLAG_D3D12, ADD_FLAG_EXACT_ID, AddPairRequest, AddReply, AddRequest,
-    ClearFrameRingRequest, InfoReply, RenderAdapterRequest, SessionRequest, UpdateModesRequest,
+    self as proto, ADD_FLAG_COPY_PRIORITY, ADD_FLAG_D3D12, ADD_FLAG_EXACT_ID, AddPairRequest,
+    AddReply, AddRequest, ClearFrameRingRequest, InfoReply, RenderAdapterRequest, SessionRequest,
+    UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
     CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
@@ -364,6 +365,10 @@ impl Control {
     pub fn supports_d3d12_swap_chain(&self) -> bool {
         self.info.caps & proto::CAP_D3D12_SWAP_CHAIN != 0
     }
+    /// Whether the installed driver takes `ADD_FLAG_COPY_PRIORITY`. An older one refuses it.
+    pub fn knows_copy_priority(&self) -> bool {
+        self.info.caps & proto::CAP_COPY_PRIORITY != 0
+    }
 
     /// Opt a monitor into hardware cursor separation (`CAP_HARDWARE_CURSOR`). On error the
     /// driver owns none of the request's handles.
@@ -541,16 +546,17 @@ pub(super) fn add_request_with_volume(
     peak_nits: u32,
     hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
 ) -> AddRequest {
-    add_request_with_options(id, mode, peak_nits, hdr_volume, false)
+    add_request_with_options(id, mode, peak_nits, hdr_volume, (false, false))
 }
 
-/// [`add_request_with_volume`] with optional IddCx 1.11 D3D12 Copy Engine swap-chain opt-in.
+/// [`add_request_with_volume`] with optional IddCx 1.11 D3D12 Copy Engine swap-chain opt-in, and
+/// whether to copy at the highest GPU priority on NVIDIA too.
 pub(super) fn add_request_with_options(
     id: u64,
     mode: (u32, u32, u32),
     peak_nits: u32,
     hdr_volume: Option<butterpollo_media_policy::hdr_calibration::HdrCalibrationVolume>,
-    d3d12_swap_chain: bool,
+    (d3d12_swap_chain, copy_priority): (bool, bool),
 ) -> AddRequest {
     let (max_luminance_nits, max_frame_avg_nits, min_luminance_millinits) =
         if let Some(volume) = hdr_volume {
@@ -570,6 +576,9 @@ pub(super) fn add_request_with_options(
     let mut flags = ADD_FLAG_EXACT_ID;
     if d3d12_swap_chain {
         flags |= ADD_FLAG_D3D12;
+    }
+    if copy_priority {
+        flags |= ADD_FLAG_COPY_PRIORITY;
     }
     AddRequest {
         session_id: id,
@@ -820,9 +829,12 @@ mod tests {
         assert_eq!(AddRequest::decode(&request.encode()), Ok(request));
         assert_eq!(proto::function_of(proto::IOCTL_ADD), 0xB01);
         // D3D12 copy-queue opt-in adds only ADD_FLAG_D3D12 alongside ADD_FLAG_EXACT_ID.
-        let d3d12 = add_request_with_options(11, (3840, 2160, 120_000), 1000, None, true);
+        let with = |ask| add_request_with_options(11, (3840, 2160, 120_000), 1000, None, ask);
+        let d3d12 = with((true, false));
         assert_eq!(d3d12.flags, ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12);
         assert_eq!(AddRequest::decode(&d3d12.encode()), Ok(d3d12));
+        let raised = with((false, true));
+        assert_eq!(raised.flags, ADD_FLAG_EXACT_ID | ADD_FLAG_COPY_PRIORITY);
     }
 
     #[test]

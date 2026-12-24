@@ -2,7 +2,12 @@
 
 use super::super::*;
 use super::{MockEncoder, frame};
-use crate::stream::video::{CountedFailures, count_rebuild_failure};
+use crate::stream::video::{CountedFailures, ShownDisplay, count_rebuild_failure};
+use butterpollo_media_policy::{
+    display_swap_chain::{CopyPriority, Decision, Ledger, Lowered, Why},
+    stream_policy::encoder_stall_limit,
+};
+use std::sync::Mutex;
 
 #[test]
 fn a_traced_poll_records_its_span_and_a_claim_names_the_one_it_held() -> Result<()> {
@@ -37,6 +42,74 @@ fn a_traced_poll_records_its_span_and_a_claim_names_the_one_it_held() -> Result<
     assert!(!free.published_in_query);
     assert_eq!(free.held_us, 0);
     assert!(QueryTrace::new(&[], ms(0)) == QueryTrace::default());
+    Ok(())
+}
+
+/// What a stream whose encoder stops `stops` times in a row says about display 10, which is copied
+/// at the highest priority. The stream's pictures are `shown`'s.
+fn lowered_after(shown: Option<u64>, stops: u32, picture_between: bool) -> Result<Option<Lowered>> {
+    let start = Instant::now();
+    let ledger = Arc::new(Mutex::new(Ledger::new()));
+    for (id, priority) in [(1, CopyPriority::Highest), (2, CopyPriority::Normal)] {
+        let decision = Decision {
+            d3d12: true,
+            why: Why::SetOn,
+            priority,
+        };
+        ledger
+            .lock()
+            .unwrap()
+            .created(id, id * 10, &decision, start);
+    }
+    let told = ledger.clone();
+    let display = ShownDisplay::new(move |registration, event| {
+        told.lock().unwrap().report(registration, event, start);
+    });
+    display.follow(shown);
+    let mut recovery = EncoderRecovery {
+        shown: Arc::new(display),
+        ..Default::default()
+    };
+    let warnings = butterpollo_session::session::Warnings::default();
+    let mut now = start;
+    for stop in 0..stops {
+        let mut encoder = Some(MockEncoder::default());
+        if picture_between && stop > 0 {
+            encoder.as_mut().unwrap().queued.push_back(frame(false));
+            let output = recovery.poll_full(&mut encoder, &warnings, || now)?;
+            assert_eq!(output.unwrap().len(), 1);
+        }
+        assert!(
+            recovery
+                .poll_full(&mut encoder, &warnings, || now)?
+                .is_some()
+        );
+        now += encoder_stall_limit(recovery.recreations);
+        assert!(
+            recovery
+                .poll_full(&mut encoder, &warnings, || now)?
+                .is_none()
+        );
+        assert!(encoder.is_none(), "stop {stop}");
+    }
+    let lowered = ledger.lock().unwrap().lowered();
+    Ok(lowered)
+}
+
+#[test]
+fn only_an_encoder_that_stops_again_without_a_picture_ends_its_displays_copy_priority() -> Result<()>
+{
+    // One stop is what a game that fills the card causes by itself, as often as it likes.
+    assert_eq!(lowered_after(Some(10), 1, false)?, None);
+    assert_eq!(lowered_after(Some(10), 5, true)?, None);
+    assert_eq!(
+        lowered_after(Some(10), 2, false)?,
+        Some(Lowered::EncoderStopped)
+    );
+    // A display at normal priority, and a monitor.
+    for other in [Some(20), None] {
+        assert_eq!(lowered_after(other, 3, false)?, None, "{other:?}");
+    }
     Ok(())
 }
 

@@ -239,7 +239,7 @@ const WARNING_TITLES: Record<string, string> = {
   codec_support: 'Codecs missing',
   games_uncapped: 'Games run faster than the stream',
   pyrowave_check: 'Codecs missing',
-  firewall_blocked: 'Windows Firewall blocks Rubylight',
+  firewall_blocked: linuxHost ? 'A firewall blocks Rubylight' : 'Windows Firewall blocks Rubylight',
   webrtc_server: 'Browser streaming can’t start',
   update_failed: 'The automatic update failed',
   display_driver_not_updated: 'The virtual display driver is not set up for this version',

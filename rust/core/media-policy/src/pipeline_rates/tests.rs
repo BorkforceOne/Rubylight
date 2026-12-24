@@ -86,6 +86,7 @@ fn rates_are_differences_over_the_window() {
         pictures: 20,
         p50_us: 7_400,
         p95_us: 13_100,
+        mean_us: 8_000,
         max_us: 14_000,
         card_full: true,
     };

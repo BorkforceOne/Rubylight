@@ -7,7 +7,7 @@
 #
 # FFmpeg gets only what rust/linux/encode uses, and never --enable-gpl or --enable-nonfree. The
 # NVIDIA and Vulkan headers are the ones Nightjar pins. A finished prefix is kept.
-# Needs git, curl, gcc, make, nasm, pkg-config and the headers of libdrm and VA-API.
+# Needs git, curl, gcc, make, nasm, patch, pkg-config and the headers of libdrm and VA-API.
 set -euo pipefail
 
 prefix=${1:?usage: build_codecs_linux.sh <prefix>}
@@ -27,6 +27,29 @@ configure=(
 	--enable-decoder=h264,ac3,eac3
 	--enable-filter=hwmap,pad_vaapi,scale_vaapi
 )
+# Our one change to FFmpeg. build-info.txt carries it into the packages.
+patch=$(cat <<'EOF'
+--- a/libavcodec/vaapi_encode_h265.c
++++ b/libavcodec/vaapi_encode_h265.c
+@@ -952,5 +952,16 @@
+            priv->min_cb_size, priv->min_cb_size);
+
++    // Changed for Rubylight on 2026-12-24: AMD's encoder codes whole blocks of 64x16. Mesa says so
++    // only when both sides are built with VA-API 1.21, and the header has to crop the rest: without
++    // it a picture of 1080 lines arrives with 1088.
++    {
++        const char *driver = vaQueryVendorString(priv->common.hwctx->display);
++        if (driver && strstr(driver, "radeonsi")) {
++            priv->common.surface_alignment_width  = FFMAX(priv->common.surface_alignment_width, 64);
++            priv->common.surface_alignment_height = FFMAX(priv->common.surface_alignment_height, 16);
++        }
++    }
++
+     base_ctx->surface_width  = FFALIGN(avctx->width,
+         FFMAX(priv->min_cb_size, priv->common.surface_alignment_width));
+     base_ctx->surface_height = FFALIGN(avctx->height,
+EOF
+)
 info="ffmpeg=$ffmpeg
 source=https://ffmpeg.org/releases/ffmpeg-$ffmpeg.tar.xz
 source_sha256=$ffmpeg_sha256
@@ -34,7 +57,8 @@ configure=${configure[*]}
 x264=https://code.videolan.org/videolan/x264/-/tree/$x264
 nv-codec-headers=$nvcodec
 vulkan-headers=$vulkan
-compiler=$(cc --version | head -n 1)"
+compiler=$(cc --version | head -n 1)
+$patch"
 
 mkdir -p "$prefix"
 prefix=$(cd "$prefix" && pwd)
@@ -52,6 +76,7 @@ fetch() {
 	tar -xf "$1"
 }
 fetch ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$ffmpeg.tar.xz" "$ffmpeg_sha256"
+patch -d "ffmpeg-$ffmpeg" -p1 --fuzz=0 <<<"$patch"
 fetch nv-codec-headers.tar.gz "https://github.com/FFmpeg/nv-codec-headers/releases/download/n$nvcodec/nv-codec-headers-$nvcodec.tar.gz" "$(pin nvcodec_sha256)"
 fetch vulkan-headers.tar.gz "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-$vulkan.0.tar.gz" "$(pin vulkan_sha256)"
 git init -q x264

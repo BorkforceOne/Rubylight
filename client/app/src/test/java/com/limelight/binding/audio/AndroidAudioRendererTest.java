@@ -79,6 +79,10 @@ public class AndroidAudioRendererTest {
         assertFalse(AudioOutputSupport.hasTwoSpeakers(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, true));
         assertFalse(AudioOutputSupport.hasTwoSpeakers(AudioDeviceInfo.TYPE_HDMI, false));
         assertFalse(AudioOutputSupport.hasTwoSpeakers(AudioDeviceInfo.TYPE_HDMI_ARC, true));
+        for (int calls : new int[] {AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_TELEPHONY}) {
+            assertTrue(AudioOutputSupport.isForCalls(calls));
+        }
+        assertFalse(AudioOutputSupport.isForCalls(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
     }
 
     @Test public void headsetMixKeepsBothRearChannelsOfAFourChannelStream() {

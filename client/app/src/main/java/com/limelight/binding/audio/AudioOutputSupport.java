@@ -18,6 +18,7 @@ import android.os.Build;
 
 import com.limelight.LimeLog;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -532,20 +533,29 @@ final class AudioOutputSupport {
             if (manager == null) return false;
             AudioAttributes sound = pcmAttributes(false, false, asMedia);
             AudioDeviceInfo chosen = findPreferredOutputDevice(context, preference);
-            List<AudioDeviceInfo> outputs = chosen != null ? Collections.singletonList(chosen)
-                    : Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? manager.getAudioDevicesForAttributes(sound)
+            boolean knowsRoute = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
+            List<AudioDeviceInfo> route = knowsRoute ? manager.getAudioDevicesForAttributes(sound)
                     : Arrays.asList(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
+            // directPcm is about Android's own route, which a chosen output needn't be.
+            boolean direct = directPcm && (chosen == null
+                    || knowsRoute && route.stream().allMatch(output -> output.getId() == chosen.getId()));
+            List<AudioDeviceInfo> outputs = new ArrayList<>(chosen != null ? Collections.singletonList(chosen) : route);
+            outputs.removeIf(output -> isForCalls(output.getType()));
             PackageManager pm = context.getPackageManager();
             boolean tv = pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
                     || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
-            if (directPcm && !outputs.stream().allMatch(output -> hasTwoSpeakers(output.getType(), tv))) return false;
-            return stereoOnly(outputs.stream().filter(output -> output.getType() != AudioDeviceInfo.TYPE_TELEPHONY)
-                    .mapToInt(AudioOutputSupport::pcmChannels).toArray())
+            if (direct && !outputs.stream().allMatch(output -> hasTwoSpeakers(output.getType(), tv))) return false;
+            return stereoOnly(outputs.stream().mapToInt(AudioOutputSupport::pcmChannels).toArray())
                     && (SpatialSound.read(context, preference, sound) & SpatialSound.RENDERS) == 0;
         } catch (RuntimeException e) {
             LimeLog.warning("Could not read the audio output's channels: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Before Android 13 a phone lists these among its outputs, though a stream never plays there. */
+    static boolean isForCalls(int type) {
+        return type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE || type == AudioDeviceInfo.TYPE_TELEPHONY;
     }
 
     /**

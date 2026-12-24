@@ -437,7 +437,8 @@ pub unsafe extern "C" fn assign_swap_chain(
         return STATUS_SUCCESS;
     };
     drop(entry.take_swap());
-    if let Some(device) = crate::direct_3d_device::pooled_device(luid, use_d3d12) {
+    let asked = entry.wants_copy_priority();
+    if let Some(device) = crate::direct_3d_device::pooled_device(luid, use_d3d12, asked) {
         entry.set_render_luid(luid);
         let mut processor = crate::swap_chain_processor::SwapChainProcessor::new();
         processor.run(

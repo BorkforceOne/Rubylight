@@ -1,0 +1,2 @@
+# NVIDIA
+- **The picture of a virtual display goes first on NVIDIA cards too.** Rubylight's display driver now copies it at the highest GPU priority, as it always has on AMD, so that a game that fills the card does not hold it up. Such a game can lose some frames. **High GPU priority for capture** turns it off. If the graphics card is ever reset with it, or the encoder stops answering, Rubylight goes back to normal priority by itself and says so on the stream card.

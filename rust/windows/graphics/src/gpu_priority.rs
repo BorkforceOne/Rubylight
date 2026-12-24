@@ -84,8 +84,9 @@ fn priority(vendor: u32, hags: Option<bool>, realtime_hags: bool, amd_realtime: 
 /// to AMD, but only [`raise_new_device`] did (#315). Whether the priority causes the idle load
 /// and flicker reported there is not known, so the default stays and the setting turns it off.
 ///
-/// Any other device (`None`) has the highest priority on AMD only, as in the virtual display
-/// driver (`rubylight-vdisplay/driver/src/direct_3d_device.rs`, #263).
+/// Any other device (`None`) has the highest priority on AMD only. The virtual display driver
+/// decides for its own copies: always first on AMD, on NVIDIA when the same setting is on
+/// (`rubylight-vdisplay/driver/src/direct_3d_device.rs`).
 fn thread_priority(vendor: u32, capture: Option<bool>) -> i32 {
     if capture.unwrap_or_else(|| butterpollo_media_policy::encoder_gpu::is_amd(vendor)) {
         HIGHEST_THREAD

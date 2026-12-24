@@ -329,12 +329,14 @@ fn forget_exited(owned: &mut ManagedProcess) {
     }
 }
 /// Puts the user's values back into RTSS's profile on disk where they are still the stream's: a
-/// user edit made after our application takes precedence. Returns the values it put back.
+/// user edit made after our application takes precedence. Returns the values a running RTSS has to
+/// be given: also those the disk already has from an earlier try, since RTSS 7.3.7 doesn't read
+/// them from there.
 fn restore_profile(change: &RtssChange) -> Result<BTreeMap<String, Option<u32>>> {
     let current = rtss::properties(&rtss::read(&change.root)?)?;
     let restore: BTreeMap<_, _> = rtss::KEYS
         .into_iter()
-        .filter(|key| change.ours(key, &current))
+        .filter(|key| change.ours(key, &current) || values_match(key, &current, &change.before))
         .map(|key| (key.into(), change.before.get(key).copied().flatten()))
         .collect();
     if !restore.is_empty() {

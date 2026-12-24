@@ -9,7 +9,8 @@
 //! This module measures that wait apart, for four pictures a second (the ones
 //! `display_copy_times` times), and says when so many of them wait long that the card must be
 //! full. Usually a game does that; a small card can be full without one, at a high resolution.
-//! No other figure changes. A monitor's capture has no such times.
+//! The log also has the encoding time without the mean wait ([`Drawing::encoding_ms`]), so that a
+//! slow copy never reads as a slow encoder. No other figure changes. A monitor's capture has no such times.
 
 use serde::Serialize;
 use std::{
@@ -44,8 +45,20 @@ pub struct Drawing {
     pub p50_us: u32,
     pub p95_us: u32,
     pub max_us: u32,
+    /// Only for the log.
+    #[serde(skip)]
+    pub mean_us: u32,
     /// The graphics card has no time to spare.
     pub card_full: bool,
+}
+
+impl Drawing {
+    /// The mean time a picture's encoding took without the wait: from when the stream took it until
+    /// it was encoded (`mean_ms` of `frames`), less the mean wait of the timed ones. `None` when no
+    /// picture was encoded.
+    pub fn encoding_ms(&self, mean_ms: f64, frames: u64) -> Option<f64> {
+        (frames > 0).then(|| (mean_ms - f64::from(self.mean_us) / 1000.).max(0.))
+    }
 }
 
 /// One stream's waits.
@@ -106,10 +119,16 @@ impl DrawingWait {
             p50_us: at(50),
             p95_us: at(95),
             max_us: at(100),
+            mean_us: mean(waits),
             card_full: full,
         });
         (drawing, changed)
     }
+}
+
+fn mean(waits: &[u32]) -> u32 {
+    let sum: u64 = waits.iter().map(|wait| u64::from(*wait)).sum();
+    u32::try_from(sum / waits.len().max(1) as u64).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
@@ -152,6 +171,7 @@ mod tests {
                 p50_us: 0,
                 p95_us: 5_000,
                 max_us: 5_000,
+                mean_us: 2_500,
                 card_full: false,
             })
         );
@@ -164,6 +184,15 @@ mod tests {
             Some((1, 107_000))
         );
         assert_eq!(waits.window(at + ms(15_000)), (None, None));
+    }
+
+    #[test]
+    fn the_wait_is_not_booked_as_encoding() {
+        let mut waits = DrawingWait::default();
+        let drawing = window(&mut waits, |_| 12_000).0.unwrap();
+        assert_eq!(drawing.encoding_ms(17., 300), Some(5.));
+        assert_eq!(drawing.encoding_ms(11., 300), Some(0.), "of other pictures");
+        assert_eq!(drawing.encoding_ms(0., 0), None, "drawn and never encoded");
     }
 
     #[test]

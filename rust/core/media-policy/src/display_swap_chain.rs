@@ -1,14 +1,32 @@
 //! Which swap chain the display driver takes a virtual display's pictures from Windows with:
 //! D3D11, or the D3D12 copy queue of Windows 11 24H2 (`virtual_display_d3d12`).
 //!
-//! The copy queue does not wait behind a game that fills the graphics card, which makes a stream
-//! beside such a game smoother on RDNA 3. On an RX 9070 XT it slowed 4K HDR down (issue #256), and
-//! nothing is known about the other cards. So Automatic turns it on for RDNA 3 only, and stays on
-//! D3D11 wherever something is not certain. The choice is made when a display is created. A display
-//! that fails with the copy queue is created again on D3D11 and stays there until the host restarts
-//! ([`Ledger`]).
+//! Automatic goes by the card's maker ([`Card::copy_queue`]):
+//!
+//! - NVIDIA and AMD: the copy queue, on every graphics card. It does not wait behind a game that
+//!   fills the card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT;
+//!   for other cards there are users' logs of 7.7.0 to 7.8.2, which had it on every card.
+//! - Radeon graphics built into the processor: D3D11. Measured on a Radeon 780M, HEVC: beside a full
+//!   GPU the copy queue took the slowest pictures at 1080p60 and 1440p120 38 to 43 % sooner through
+//!   the host (two runs a side), but in 4K HDR every picture took nearly twice as long (one run a
+//!   side: median 72 instead of 40 ms).
+//! - Intel and all others: D3D11. No log shows the copy queue there.
+//!
+//! One slowdown is known: in those logs an RX 9070 XT needed 18 instead of 5 ms for a 4K HDR
+//! picture (issue #256), and was normal at 1080p. The cause is not known. Such a card gets the copy
+//! queue too, and Off is the way out. Nothing here notices a copy queue that is only slow: the
+//! times a stream has are as long beside a full card, or with an encoder that needs longer than a
+//! picture lasts. The log's copy times (`display_copy_times`) name the card, the swap chain and the
+//! picture for that.
+//!
+//! Automatic also stays on D3D11 wherever something is not certain. On uses the copy queue on any
+//! card. The choice is made when a display is created. A display that fails with the copy queue is
+//! created again on D3D11 and stays there until the host restarts ([`Ledger`]).
+//!
+//! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
+//! AMD, and on NVIDIA when the host asks for it.
 
-use crate::encoder_gpu::AMD_VENDOR;
+use crate::encoder_gpu::{is_amd_or_nvidia, is_nvidia};
 use butterpollo_config::config::Config;
 use std::{
     collections::BTreeMap,
@@ -22,43 +40,26 @@ pub const FIRST_BUILD: u32 = 26100;
 /// How long a display may stay without its first picture after Windows gave it a swap chain.
 /// Windows often assigns the first one twice, which took well under a second.
 pub const FIRST_PICTURE: Duration = Duration::from_secs(3);
-/// The host's own device and the driver's report the same loss moments apart.
-const SAME_LOSS: Duration = Duration::from_secs(2);
-
-/// PCI device IDs of the RDNA 3 graphics cards (Navi 31, 32 and 33), from the PCI ID database
-/// (pci.ids, hwdata 0.414), which names the chip, and libdrm's `amdgpu.ids` (2.4.134), which names
-/// the products. The integrated RDNA 3 graphics (Phoenix, Hawk Point), RDNA 3.5 and RDNA 4 are left
-/// out on purpose, and so are Navi 32 and 33 parts that are no PC graphics card or have no product
-/// name: 0x7460 and 0x7461 (PRO V710, a server card), 0x7481 (Steam Machine), 0x7487 and 0x748b.
-///
-/// Only the RX 7900 XT (Navi 31) and the Radeon 780M (Phoenix) were measured; Navi 32 and 33 were
-/// not. They are in the list because the largest chip of the generation and its integrated graphics
-/// behave alike: beside a full card the slowest pictures come 38 to 68 % sooner, and on an idle one a
-/// 4K picture takes 0.40 and 0.47 ms longer. All of RDNA 3 has the same generation of copy engine:
-/// SDMA 6.0.0 (Navi 31), 6.0.3 (Navi 32), 6.0.2 (Navi 33) and 6.0.1 (Phoenix). The RX 9070 XT,
-/// which loses (issue #256), has SDMA 7.0.1. The versions are in the kernel's
-/// `Documentation/gpu/amdgpu/dgpu-asic-info-table.csv` and `apu-asic-info-table.csv`.
-///
-/// In this order: six of Navi 31 (RX 7900 XTX, XT, GRE and M, PRO W7900 and W7800), two of Navi 32
-/// (RX 7800 XT, 7700 XT and 7800M, PRO W7700), six of Navi 33 (RX 7600, 7600 XT, 7700S and 7600M, PRO
-/// W7600 and W7500).
-const RDNA3: [u32; 14] = [
-    0x7448, 0x7449, 0x744a, 0x744b, 0x744c, 0x745e, 0x7470, 0x747e, 0x73f0, 0x7480, 0x7483, 0x7489,
-    0x7499, 0x749f,
-];
+/// An encoder that stops answering this soon after a display was created with the highest copy
+/// priority ends that priority. Later, a game or the graphics driver is the likelier cause.
+const SOON: Duration = Duration::from_secs(10 * 60);
+/// The capture and every stream's encoder report the same loss, usually moments apart. A thread that
+/// was kept in the graphics driver does it seconds later.
+const SAME_LOSS: Duration = Duration::from_secs(10);
 
 /// A graphics card as Windows lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub name: String,
     pub vendor: u32,
-    pub device: u32,
+    /// A Radeon built into the processor, also where Windows does not say. Not asked for others.
+    pub integrated: bool,
     pub luid: (u32, i32),
 }
 impl Card {
-    /// Whether this is a known RDNA 3 card, by its PCI IDs and never by its name.
-    pub fn rdna3(&self) -> bool {
-        self.vendor == AMD_VENDOR && RDNA3.contains(&self.device)
+    /// Whether Automatic uses the copy queue on this card, by its PCI vendor and never by its name.
+    pub fn copy_queue(&self) -> bool {
+        is_amd_or_nvidia(self.vendor) && !self.integrated
     }
 }
 
@@ -68,6 +69,66 @@ pub fn rendering(cards: &[Card], accepted: Option<(u32, i32)>) -> Option<&Card> 
     match cards {
         [only] => Some(only),
         several => several.iter().find(|card| Some(card.luid) == accepted),
+    }
+}
+
+/// The GPU priority the display driver is asked to copy a display's pictures at on an NVIDIA card,
+/// beside a game that may fill it. AMD and Intel cards don't depend on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyPriority {
+    /// The setting is off, no NVIDIA card can draw the display, or the driver doesn't offer more: it
+    /// is older or was told not to, or it lost the card with it before this host started.
+    #[default]
+    Normal,
+    Highest,
+    /// Normal, because of what happened while a display was copied at the highest.
+    Lowered(Lowered),
+}
+/// What ended the highest copy priority until the host restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lowered {
+    /// The card was reset or lost.
+    CardReset,
+    /// The encoder stopped returning pictures, or the whole card stopped answering.
+    EncoderStopped,
+}
+impl CopyPriority {
+    /// Whether the setting allows the highest: High GPU priority for capture.
+    pub fn wanted(config: &Config) -> bool {
+        config.boolean("capture_gpu_priority", true)
+    }
+    /// For a display that `card` will draw, or one of `cards` where that is not certain. `wanted`:
+    /// [`Self::wanted`]; `driver`: the display driver can; `lowered`: [`Ledger::lowered`].
+    pub fn choose(
+        wanted: bool,
+        driver: bool,
+        card: Option<&Card>,
+        cards: &[Card],
+        lowered: Option<Lowered>,
+    ) -> Self {
+        let nvidia = card.map_or_else(
+            || cards.iter().any(|card| is_nvidia(card.vendor)),
+            |card| is_nvidia(card.vendor),
+        );
+        // After a lost card the driver offers it no longer, and the stream has to say why.
+        match lowered {
+            _ if !(wanted && nvidia) => Self::Normal,
+            Some(lowered) => Self::Lowered(lowered),
+            None if driver => Self::Highest,
+            None => Self::Normal,
+        }
+    }
+    /// The warning on the stream's card.
+    pub fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::Normal | Self::Highest => None,
+            Self::Lowered(Lowered::CardReset) => Some(
+                "The graphics card was reset while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+            ),
+            Self::Lowered(Lowered::EncoderStopped) => Some(
+                "The encoder stopped answering while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+            ),
+        }
     }
 }
 
@@ -127,8 +188,12 @@ impl Trouble {
 pub enum Why {
     SetOn,
     SetOff,
-    Rdna3(String),
-    NotRdna3(String),
+    /// Automatic uses the copy queue on this card.
+    ForCard(String),
+    /// Automatic keeps this card on D3D11.
+    NotForCard(String),
+    /// Automatic keeps Radeon graphics built into the processor on D3D11.
+    BuiltIn(String),
     UnknownCard,
     OldWindows,
     Driver,
@@ -140,6 +205,7 @@ pub enum Why {
 pub struct Decision {
     pub d3d12: bool,
     pub why: Why,
+    pub priority: CopyPriority,
 }
 impl Decision {
     /// The log's name of the swap chain.
@@ -158,8 +224,9 @@ impl Decision {
         match &self.why {
             Why::SetOn => "The virtual display uses the D3D12 copy queue because it is set to On.".into(),
             Why::SetOff => "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.".into(),
-            Why::Rdna3(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu}, RDNA 3)."),
-            Why::NotRdna3(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for RDNA 3 cards only (Radeon RX 7000), and this PC draws it on {gpu}."),
+            Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
+            Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
+            Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
             Why::UnknownCard => "The virtual display uses D3D11: it is not certain which graphics card draws it. Choose one under Graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: the D3D12 copy queue needs Windows 11 24H2 or later.".into(),
             Why::Driver => "The virtual display uses D3D11: the installed display driver does not offer the D3D12 copy queue on this PC.".into(),
@@ -180,7 +247,7 @@ pub struct Pc<'a> {
 }
 
 /// The swap chain for a display about to be created. A person's choice wins wherever the PC can
-/// honour it; Automatic turns the copy queue on only when everything about the PC is known.
+/// honour it. Automatic turns the copy queue on only when everything about the PC is known.
 pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision {
     let old = |unknown| pc.build.map_or(unknown, |build| build < FIRST_BUILD);
     let why = match (choice, trouble) {
@@ -191,14 +258,16 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) => match pc.card {
-            Some(card) if card.rdna3() => Why::Rdna3(card.name.clone()),
-            Some(card) => Why::NotRdna3(card.name.clone()),
+            Some(card) if card.copy_queue() => Why::ForCard(card.name.clone()),
+            Some(card) if card.integrated => Why::BuiltIn(card.name.clone()),
+            Some(card) => Why::NotForCard(card.name.clone()),
             None => Why::UnknownCard,
         },
     };
     Decision {
-        d3d12: matches!(why, Why::SetOn | Why::Rdna3(_)),
+        d3d12: matches!(why, Why::SetOn | Why::ForCard(_)),
         why,
+        priority: CopyPriority::Normal,
     }
 }
 
@@ -250,9 +319,10 @@ impl FirstPicture {
         if self.done || sight.renders == (0, 0) {
             return None;
         }
-        if !std::mem::replace(&mut self.card_seen, true) && matches!(why, Why::Rdna3(_)) {
+        let by_card = matches!(why, Why::ForCard(_));
+        if !std::mem::replace(&mut self.card_seen, true) && by_card {
             let cards = cards();
-            let known = |card: &Card| card.luid == sight.renders && card.rdna3();
+            let known = |card: &Card| card.luid == sight.renders && card.copy_queue();
             if !cards.is_empty() && !cards.iter().any(known) {
                 self.done = true;
                 return Some(Trouble::OtherCard);
@@ -275,22 +345,32 @@ impl FirstPicture {
     }
 }
 
-/// What a stream's capture saw of a display.
+/// What a stream that shows a display saw of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     CopyTimeout,
     DeviceLost,
+    /// The stream's encoder stopped for good, or its card answers nothing.
+    EncoderStopped,
 }
 
-/// The displays that failed on the copy queue since the host started, by their stable id.
+/// The displays that failed on the copy queue since the host started, by their stable id, and
+/// what ended the highest copy priority.
 #[derive(Debug, Default)]
-pub struct Ledger(BTreeMap<u64, Record>);
+pub struct Ledger {
+    displays: BTreeMap<u64, Record>,
+    lowered: Option<Lowered>,
+}
 
 #[derive(Debug, Default)]
 struct Record {
-    /// The display as it was created last; an event about an earlier one says nothing about it.
+    /// The display as it was created last, 0 once it is removed; an event about an earlier one says
+    /// nothing about it.
     registration: u64,
     d3d12: bool,
+    /// Since when the driver copies it at [`CopyPriority::Highest`].
+    raised: Option<Instant>,
+    /// The first report of a lost device.
     lost: Option<Instant>,
     trouble: Option<Trouble>,
 }
@@ -302,53 +382,90 @@ pub fn path(d3d12: bool) -> &'static str {
 
 impl Ledger {
     pub const fn new() -> Self {
-        Self(BTreeMap::new())
+        Self {
+            displays: BTreeMap::new(),
+            lowered: None,
+        }
     }
-    /// The display `id` was created, on the copy queue or not.
-    pub fn created(&mut self, id: u64, registration: u64, d3d12: bool) {
-        let record = self.0.entry(id).or_default();
+    /// The display `id` was created as `decision` says.
+    pub fn created(&mut self, id: u64, registration: u64, decision: &Decision, now: Instant) {
+        let record = self.displays.entry(id).or_default();
         record.registration = registration;
-        record.d3d12 = d3d12;
+        record.d3d12 = decision.d3d12;
+        record.raised = (decision.priority == CopyPriority::Highest).then_some(now);
+    }
+    /// What ended the highest copy priority. Once is enough: no display is asked to be copied like
+    /// that again until the host restarts.
+    pub fn lowered(&self) -> Option<Lowered> {
+        self.lowered
+    }
+    /// The display created as `registration` is gone. Only what went wrong with it stays known, for
+    /// the next one with its id.
+    pub fn removed(&mut self, registration: u64) {
+        self.displays.retain(|_, it| {
+            if it.registration == registration {
+                (it.registration, it.d3d12, it.raised) = (0, false, None);
+            }
+            it.registration != 0 || it.trouble.is_some() || it.lost.is_some()
+        });
     }
     /// Whether the display created as `registration` is on the copy queue.
     pub fn on_copy_queue(&self, registration: u64) -> bool {
-        self.0
+        self.displays
             .values()
             .any(|record| record.registration == registration && record.d3d12)
     }
     /// Why the display `id` stays on D3D11.
     pub fn trouble(&self, id: u64) -> Option<Trouble> {
-        self.0.get(&id).and_then(|record| record.trouble)
+        self.displays.get(&id).and_then(|record| record.trouble)
     }
     /// Why the display `id`, still on the copy queue, has to be created again.
     pub fn leaves(&self, id: u64) -> Option<Trouble> {
-        self.0
+        self.displays
             .get(&id)
             .filter(|record| record.d3d12)
             .and_then(|record| record.trouble)
     }
     /// The display `id` failed on the copy queue.
     pub fn failed(&mut self, id: u64, trouble: Trouble) {
-        if let Some(record) = self.0.get_mut(&id).filter(|record| record.d3d12) {
+        if let Some(record) = self.displays.get_mut(&id).filter(|record| record.d3d12) {
             record.trouble.get_or_insert(trouble);
         }
     }
-    /// A capture's event about the display created as `registration`. One lost device is a reset
-    /// that can have any cause; the second one counts.
+    /// A stream's event about the display created as `registration`. One lost device is a reset that
+    /// can have any cause; for the copy queue the second one counts. A display that is copied first
+    /// keeps that until it is created again.
     pub fn report(&mut self, registration: u64, event: Event, now: Instant) {
         let Some(record) = self
-            .0
+            .displays
             .values_mut()
-            .find(|record| record.registration == registration && record.d3d12)
+            .find(|record| record.registration == registration)
         else {
             return;
         };
+        if let Some(since) = record.raised {
+            let soon = now.saturating_duration_since(since) < SOON;
+            let ends = match event {
+                Event::DeviceLost => Some(Lowered::CardReset),
+                Event::EncoderStopped if soon => Some(Lowered::EncoderStopped),
+                _ => None,
+            };
+            self.lowered = self.lowered.or(ends);
+        }
+        if !record.d3d12 {
+            return;
+        }
         let trouble = match event {
+            Event::EncoderStopped => return,
             Event::CopyTimeout => Trouble::CopyTimeout,
-            Event::DeviceLost => match record.lost.replace(now) {
-                Some(before) if now.duration_since(before) >= SAME_LOSS => Trouble::DeviceLost,
-                _ => return,
-            },
+            Event::DeviceLost => {
+                // The first report stays: a card reset every few seconds must count as well.
+                let first = *record.lost.get_or_insert(now);
+                if now.saturating_duration_since(first) < SAME_LOSS {
+                    return;
+                }
+                Trouble::DeviceLost
+            }
         };
         record.trouble.get_or_insert(trouble);
     }

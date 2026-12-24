@@ -145,7 +145,7 @@ impl VirtualDisplay {
                         (width, height, listed),
                         options.peak_nits,
                         options.hdr_volume,
-                        swap_chain.decision.d3d12,
+                        swap_chain.asks(),
                     ),
                     options.other_screen((width, height)),
                 )?;
@@ -741,7 +741,7 @@ impl VirtualDisplay {
                         recreated,
                         self.options.peak_nits,
                         self.options.hdr_volume,
-                        swap_chain.decision.d3d12,
+                        swap_chain.asks(),
                     ),
                     self.options.other_screen((recreated.0, recreated.1)),
                 )
@@ -791,6 +791,7 @@ impl Drop for VirtualDisplay {
     fn drop(&mut self) {
         DisplayProvider::remove(&self.driver, self.id);
         rubylight_vdd::unregister_registration(self.registration);
+        swap_chain::removed(self.registration);
     }
 }
 

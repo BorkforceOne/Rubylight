@@ -8,11 +8,11 @@
 //! is scoped to the calling process, and every IOCTL counts as that process's heartbeat.
 
 use rubylight_vdisplay_proto::control::{
-    self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING,
-    CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR, CAP_SCOPED_CLEAR, CAP_UPDATE_MODES,
-    ClearFrameRingRequest, ClearHardwareCursorRequest, INFO_MAGIC, InfoReply, RenderAdapterRequest,
-    SessionRequest, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
-    UpdateModesRequest,
+    self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_COPY_PRIORITY,
+    CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR,
+    CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
+    INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetFenceRingRequest,
+    SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
 };
 use rubylight_vdisplay_proto::{PROTOCOL_VERSION, modes, ring};
 use wdk_sys::{NTSTATUS, WDFREQUEST};
@@ -50,6 +50,9 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 | CAP_FENCE_RING
                 | CAP_HARDWARE_CURSOR
                 | CAP_ADD_PAIR;
+            if crate::direct_3d_device::offers_nvidia_priority() {
+                caps |= CAP_COPY_PRIORITY;
+            }
             // Advertise keyed-mutex D3D11 rings unless every monitor is forced onto D3D12,
             // and advertise opt-in IddCx 1.11 D3D12 swap chains when the OS supports them.
             if !crate::entry::force_d3d12() {

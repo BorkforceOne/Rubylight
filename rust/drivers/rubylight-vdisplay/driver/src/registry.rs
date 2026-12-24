@@ -45,6 +45,7 @@ impl Registry {
         requested_mhz: u32,
         mut modes: Vec<Mode>,
         d3d12: bool,
+        copy_priority: bool,
     ) -> Result<Arc<Monitor>, IdError> {
         let live: Vec<(u32, bool)> = self
             .monitors
@@ -56,7 +57,14 @@ impl Registry {
         if let Some((_, prev)) = self.mode_history.iter().find(|(i, _)| *i == id) {
             modes::union_history(&mut modes, prev, requested_mhz);
         }
-        let monitor = Arc::new(Monitor::pending(owner, id, session_id, modes, d3d12));
+        let monitor = Arc::new(Monitor::pending(
+            owner,
+            id,
+            session_id,
+            modes,
+            d3d12,
+            copy_priority,
+        ));
         self.monitors.push(monitor.clone());
         Ok(monitor)
     }
@@ -151,6 +159,7 @@ pub fn insert(
     requested_mhz: u32,
     modes: Vec<Mode>,
     d3d12: bool,
+    copy_priority: bool,
 ) -> Result<Arc<Monitor>, IdError> {
     registry().insert(
         owner,
@@ -160,6 +169,7 @@ pub fn insert(
         requested_mhz,
         modes,
         d3d12,
+        copy_priority,
     )
 }
 
@@ -171,7 +181,7 @@ mod tests {
     fn remove_entry_matches_arc_ptr_eq_and_preserves_concurrent_same_id_monitor() {
         let mut reg = Registry::new();
         let first = reg
-            .insert(10, 1, 1, true, 60_000, Vec::new(), false)
+            .insert(10, 1, 1, true, 60_000, Vec::new(), false, true)
             .unwrap();
         assert_eq!(first.id, 1);
 
@@ -181,11 +191,13 @@ mod tests {
 
         // A concurrent ADD reuses connector id 1 with a distinct Monitor Arc.
         let second = reg
-            .insert(20, 2, 1, true, 60_000, Vec::new(), true)
+            .insert(20, 2, 1, true, 60_000, Vec::new(), true, false)
             .unwrap();
         assert_eq!(second.id, 1);
         assert!(second.wants_d3d12());
         assert!(!first.wants_d3d12());
+        assert!(first.wants_copy_priority());
+        assert!(!second.wants_copy_priority());
         assert!(!Arc::ptr_eq(&first, &second));
 
         // The first ADD's error path must NOT unlink `second`.

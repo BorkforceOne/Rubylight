@@ -256,12 +256,19 @@ pub fn vpn_addresses() -> Result<Vec<IpAddr>> {
 /// The addresses worth advertising over mDNS: physical Ethernet/Wi-Fi, or a bridge or bond over
 /// one. Overlay, tunnel and container addresses stay out.
 pub fn advertise_addresses() -> Result<Vec<IpAddr>> {
-    Ok(addresses()?
-        .into_iter()
-        .filter(|a| ethernet(&a.name) && !physical_under(&a.name, 0).is_empty())
-        .map(|a| a.ip)
-        .filter(|ip| !link_local(ip))
-        .collect())
+    Ok(advertised()?.map(|a| a.ip).collect())
+}
+/// The interfaces that carry those addresses.
+pub(crate) fn advertised_interfaces() -> Result<Vec<String>> {
+    let mut names: Vec<String> = advertised()?.map(|a| a.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    Ok(names)
+}
+fn advertised() -> Result<impl Iterator<Item = Address>> {
+    Ok(addresses()?.into_iter().filter(|a| {
+        ethernet(&a.name) && !physical_under(&a.name, 0).is_empty() && !link_local(&a.ip)
+    }))
 }
 
 struct DefaultRoute {

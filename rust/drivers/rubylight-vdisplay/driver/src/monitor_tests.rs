@@ -7,7 +7,7 @@ use std::thread;
 #[test]
 fn dekker_ddi_guard_and_teardown_never_overlap() {
     for _ in 0..200 {
-        let monitor = Arc::new(Monitor::pending(1, 1, 100, Vec::new(), false));
+        let monitor = Arc::new(Monitor::pending(1, 1, 100, Vec::new(), false, false));
         let in_ddi = Arc::new(AtomicU32::new(0));
         let departed = Arc::new(AtomicBool::new(false));
         let start = Arc::new(Barrier::new(3));
@@ -49,7 +49,7 @@ fn dekker_ddi_guard_and_teardown_never_overlap() {
 
 #[test]
 fn swap_chain_processor_reports_not_running_before_run() {
-    let monitor = Monitor::pending(1, 1, 101, Vec::new(), false);
+    let monitor = Monitor::pending(1, 1, 101, Vec::new(), false, false);
     let proc = SwapChainProcessor::new();
     assert!(!proc.is_running());
     *lock(&monitor.swap) = Some(proc);
@@ -79,7 +79,7 @@ fn clear_frame_ring_returns_not_found_for_missing_session() {
 
 #[test]
 fn clear_hardware_cursor_disarms_stale_ddi_after_suspend_and_checks_generation() {
-    let monitor = Monitor::pending(1, 1, 102, Vec::new(), false);
+    let monitor = Monitor::pending(1, 1, 102, Vec::new(), false, false);
     monitor.note_cursor_ddi_armed(7);
     assert!(monitor.is_cursor_ddi_armed());
 
@@ -99,7 +99,7 @@ fn clear_hardware_cursor_disarms_stale_ddi_after_suspend_and_checks_generation()
 
 #[test]
 fn on_path_committed_resets_cursor_ddi_armed_state() {
-    let monitor = Monitor::pending(1, 1, 103, Vec::new(), false);
+    let monitor = Monitor::pending(1, 1, 103, Vec::new(), false, false);
     monitor.note_cursor_ddi_armed(3);
     assert!(monitor.is_cursor_ddi_armed());
     monitor.on_path_committed(false);
@@ -109,7 +109,7 @@ fn on_path_committed_resets_cursor_ddi_armed_state() {
 
 #[test]
 fn failed_disarm_ddi_keeps_cursor_ddi_armed_and_clears_active() {
-    let monitor = Monitor::pending(1, 1, 104, Vec::new(), false);
+    let monitor = Monitor::pending(1, 1, 104, Vec::new(), false, false);
     monitor.note_cursor_ddi_armed(9);
     monitor
         .stats
@@ -129,7 +129,7 @@ fn failed_disarm_ddi_keeps_cursor_ddi_armed_and_clears_active() {
 
 #[test]
 fn clear_hardware_cursor_propagates_disarm_ddi_result_on_removed_cursor() {
-    let monitor = Monitor::pending(1, 1, 105, Vec::new(), false);
+    let monitor = Monitor::pending(1, 1, 105, Vec::new(), false, false);
     assert!(monitor.cursor_event_get_or_create().is_some());
     monitor.note_cursor_ddi_armed(11);
     monitor

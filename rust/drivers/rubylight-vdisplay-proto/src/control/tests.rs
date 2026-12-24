@@ -1,6 +1,9 @@
 use super::*;
 use alloc::vec::Vec;
 
+/// An `ADD_FLAG_*` no version has.
+const UNKNOWN_FLAG: u32 = 1 << 31;
+
 #[test]
 fn ioctl_codes_are_buffered_any_access_and_distinct() {
     assert_eq!(IOCTL_GET_INFO, 0x0022_2C00);
@@ -100,7 +103,13 @@ fn add_request_refuses_bad_sizes_and_fields() {
             },
             "monitor id",
         ),
-        (AddRequest { flags: 4, ..good }, "flags"),
+        (
+            AddRequest {
+                flags: UNKNOWN_FLAG,
+                ..good
+            },
+            "flags",
+        ),
     ] {
         assert_eq!(
             AddRequest::decode(&bad.encode()),
@@ -132,6 +141,30 @@ fn add_request_refuses_bad_sizes_and_fields() {
                 | CAP_FENCE_RING
                 | CAP_HARDWARE_CURSOR),
         0
+    );
+}
+
+#[test]
+fn only_a_driver_that_knows_the_copy_priority_is_asked_for_it() {
+    let raised = AddRequest {
+        flags: ADD_FLAG_EXACT_ID | ADD_FLAG_COPY_PRIORITY,
+        ..fold_pair().add
+    };
+    assert_eq!(AddRequest::decode(&raised.encode()), Ok(raised));
+    // Drivers up to 8.1.2 know the bits below and refuse a request with any other, so a host
+    // looks for the capability first.
+    let known_before = ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12;
+    assert_eq!(
+        (
+            ADD_FLAG_COPY_PRIORITY,
+            ADD_FLAG_COPY_PRIORITY & known_before
+        ),
+        (1 << 2, 0)
+    );
+    let caps_before = CAP_ADD_PAIR | (CAP_ADD_PAIR - 1);
+    assert_eq!(
+        (CAP_COPY_PRIORITY, CAP_COPY_PRIORITY & caps_before),
+        (1 << 8, 0)
     );
 }
 
@@ -176,7 +209,13 @@ fn a_pair_request_refuses_what_the_plain_one_does_and_a_bad_other_size() {
     };
     let plain = |add| AddPairRequest { add, ..good };
     let add = good.add;
-    assert_eq!(refused(plain(AddRequest { flags: 4, ..add })), "flags");
+    assert_eq!(
+        refused(plain(AddRequest {
+            flags: UNKNOWN_FLAG,
+            ..add
+        })),
+        "flags"
+    );
     assert_eq!(refused(plain(AddRequest { width: 0, ..add })), "mode");
     for (width, height) in [(0, 1848), (2448, 0), (16_385, 1848), (1972, 1248)] {
         let pair = AddPairRequest {
