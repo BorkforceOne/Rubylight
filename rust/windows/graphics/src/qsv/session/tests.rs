@@ -77,6 +77,8 @@ pub(in crate::qsv) enum Mode {
     Blurred,
     /// As `Blurred`, and fails when it is asked for a picture's quantizer.
     TellsNothing,
+    /// As `Blurred`, and takes the picture with a warning when it is asked. A second time it fails.
+    WarnsOnce,
     /// Leaves it unused because the picture, a page with a caret, needs no more.
     NeedsLittle,
     /// As `StandsStill`, and does not open with more.
@@ -404,8 +406,8 @@ unsafe extern "C" fn encode(
                 _ => None,
             };
             let (quantizer, bytes) = match driver.mode {
-                Mode::Blurred | Mode::TellsNothing if small => (48, 4_000),
-                Mode::Blurred | Mode::TellsNothing => (32, 20_000),
+                Mode::Blurred | Mode::TellsNothing | Mode::WarnsOnce if small => (48, 4_000),
+                Mode::Blurred | Mode::TellsNothing | Mode::WarnsOnce => (32, 20_000),
                 _ => (39, 1_000),
             };
             let extra = (*output).__bindgen_anon_1.__bindgen_anon_1;
@@ -416,6 +418,9 @@ unsafe extern "C" fn encode(
                 if driver.mode == Mode::TellsNothing {
                     return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
                 }
+                if driver.mode == Mode::WarnsOnce && driver.submissions > 1 {
+                    return mfxStatus_MFX_ERR_DEVICE_FAILED;
+                }
                 let told = *extra.ExtParam;
                 let id = MFX_EXTBUFF_ENCODED_FRAME_INFO.to_le_bytes();
                 assert_eq!((*told).BufferId.to_le_bytes(), id);
@@ -423,16 +428,23 @@ unsafe extern "C" fn encode(
                     (*told).BufferSz as usize,
                     size_of::<mfxExtAVCEncodedFrameInfo>()
                 );
-                (*told.cast::<mfxExtAVCEncodedFrameInfo>()).QP = quantizer;
+                if driver.mode != Mode::WarnsOnce {
+                    (*told.cast::<mfxExtAVCEncodedFrameInfo>()).QP = quantizer;
+                }
             }
             if matches!(
                 driver.mode,
-                Mode::Blurred | Mode::TellsNothing | Mode::NeedsLittle
+                Mode::Blurred | Mode::TellsNothing | Mode::WarnsOnce | Mode::NeedsLittle
             ) {
                 let mut picture = vec![7; bytes];
                 picture.resize(20_800, 0);
                 driver.written = Some(picture);
-                return OK;
+                let warns = driver.mode == Mode::WarnsOnce && extra.NumExtParam != 0;
+                return if warns {
+                    mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM
+                } else {
+                    OK
+                };
             }
             driver.written = still.map(|still| {
                 let real = if still && !driver.force_idr {

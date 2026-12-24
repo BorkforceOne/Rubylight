@@ -827,6 +827,11 @@ impl Session {
                 status != ERR_MORE_DATA,
                 "Intel Quick Sync buffered a frame despite low-delay settings. This driver cannot stream this mode synchronously"
             );
+            // The picture is on its way, only without the report.
+            if asks && status == config::WRN_INCOMPATIBLE_VIDEO_PARAM && !syncp.is_null() {
+                self.untold = true;
+                break (syncp, false);
+            }
             if asks && config::refuses_buffer(status) {
                 self.untold = true;
                 continue;

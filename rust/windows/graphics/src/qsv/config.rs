@@ -24,6 +24,8 @@ pub(super) const ERR_DEVICE_LOST: mfxStatus = mfxStatus_MFX_ERR_DEVICE_LOST;
 pub(super) const ERR_GPU_HANG: mfxStatus = mfxStatus_MFX_ERR_GPU_HANG;
 pub(super) const WRN_IN_EXECUTION: mfxStatus = mfxStatus_MFX_WRN_IN_EXECUTION;
 pub(super) const WRN_DEVICE_BUSY: mfxStatus = mfxStatus_MFX_WRN_DEVICE_BUSY;
+pub(super) const WRN_INCOMPATIBLE_VIDEO_PARAM: mfxStatus =
+    mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM;
 pub(super) const WRN_PARTIAL_ACCELERATION: mfxStatus = mfxStatus_MFX_WRN_PARTIAL_ACCELERATION;
 
 pub(super) fn status_name(status: mfxStatus) -> &'static str {

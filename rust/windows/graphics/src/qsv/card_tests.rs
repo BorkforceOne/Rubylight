@@ -374,6 +374,7 @@ fn a_blurred_stream_gets_a_larger_buffer_once_unless_the_connection_has_trouble(
         (Mode::Blurred, 0, Trouble::Bitrate, &[0, 10]),
         (Mode::NeedsLittle, 0, Trouble::None, &[0]),
         (Mode::TellsNothing, 0, Trouble::None, &[0]),
+        (Mode::WarnsOnce, 0, Trouble::None, &[0]),
         // Stands still, and that is worse than a larger keyframe.
         (Mode::StandsStill, 0, Trouble::Packets, &[0, 31]),
         (Mode::StandsStill, 0, Trouble::Picture, &[0, 31, 200]),
@@ -397,6 +398,10 @@ fn a_blurred_stream_gets_a_larger_buffer_once_unless_the_connection_has_trouble(
             }
         }
         assert_eq!(made, keyframes, "{case}");
+        if mode == Mode::WarnsOnce {
+            let sent = session::tests::stream::made().len();
+            assert_eq!(sent, 300, "{case}: every picture once");
+        }
         if mode == Mode::Blurred {
             let expected = if made == [0, 240] { 20_000 } else { 4_000 };
             assert_eq!(last, expected, "{case}");
