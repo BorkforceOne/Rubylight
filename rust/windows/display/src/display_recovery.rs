@@ -616,6 +616,12 @@ pub fn external(pending: bool) -> Result<()> {
     change("external-limiter", "", |e| e.external = pending)
 }
 
+/// The graphics driver's own frame limit, beside RTSS's ([`external`]): either may be pending
+/// while the other is done.
+pub fn driver_limit(pending: bool) -> Result<()> {
+    change("driver-frame-limit", "", |e| e.external = pending)
+}
+
 pub fn audio(pending: bool) -> Result<()> {
     change("audio-routing", "", |e| e.audio = pending)
 }

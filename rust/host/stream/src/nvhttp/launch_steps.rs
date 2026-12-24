@@ -132,6 +132,10 @@ pub const STILL_CLOSING: &str = "The previous stream is still closing. Try again
 /// How long a refused launch may take to come again: a client's own retry, or a user who reads the
 /// words first.
 const RETRY_WITHIN: Duration = Duration::from_secs(15);
+/// How long a game's start waits for the graphics driver to take the stream's frame limit
+/// (`limiter::settle_driver`). The write was asked for before the display was made and takes some
+/// milliseconds; only a driver busy with something else gets here unfinished.
+const DRIVER_LIMIT_WAIT: Duration = Duration::from_millis(300);
 /// The [`STILL_CLOSING`] refusal. Its device is still on its way to the game, which Close on
 /// disconnect must not close meanwhile (`runtime::application_finished`).
 pub(crate) fn still_closing(h: &Shared) -> anyhow::Error {
@@ -835,6 +839,8 @@ pub(super) fn prepare_launch_app(
         );
         // The frame limiter's rate, which the stream's display set up, for the managed game
         // files' double limiter warning.
+        // Without RTSS the graphics driver holds it, and games read its settings as they start.
+        butterpollo_win_io::limiter::settle_driver(DRIVER_LIMIT_WAIT);
         process_args.remove(crate::game_files::FRAME_LIMIT_ARG);
         if let Some(rate) = butterpollo_win_io::limiter::active_rate() {
             process_args.insert(

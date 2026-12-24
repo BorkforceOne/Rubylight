@@ -4,6 +4,8 @@ use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 use serde::{Deserialize, Serialize};
 
+pub mod driver_cap;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rate(pub u32);
 impl std::fmt::Display for Rate {
@@ -279,6 +281,13 @@ pub struct Policy {
     /// Whether the stream chose `sync_limiter` itself (virtual displays and frame generation)
     /// rather than the RTSS limiter mode setting: [`Policy::for_gpu`] makes it Reflex on NVIDIA.
     pub automatic_sync: bool,
+    /// Whether `rate` is what Lossless Scaling multiplies, not what the stream shows.
+    pub multiplied: bool,
+    /// Whether the graphics driver may hold this stream's games where RTSS can't
+    /// ([`Policy::driver_fallback`]).
+    pub driver: bool,
+    /// The automatic cap is off because nothing on this PC can apply it.
+    pub uncapped: bool,
     pub capture: String,
 }
 impl Policy {
@@ -350,6 +359,9 @@ impl Policy {
             provider,
             sync_limiter: sync,
             automatic_sync,
+            multiplied: false,
+            driver: false,
+            uncapped: false,
             capture,
         })
     }
@@ -387,13 +399,15 @@ impl Policy {
         }
         self
     }
-    /// The automatic virtual-display cap only when a limiter provider can apply it. RTSS is the
-    /// only provider; on a host without it the cap would apply nothing and say so on every
-    /// launch, so it stays off and the display's refresh paces the game (Virtual display
-    /// refresh). A cap the user asked for (`frame_limiter_enable`, RTSS by name, an app's own
-    /// frame limit) stays and fails visibly on the stream's card.
+    /// The automatic virtual-display cap only when something can apply it: RTSS, or the
+    /// graphics driver ([`Policy::driver_fps`]). On a host without either the cap would apply
+    /// nothing and say so on every launch, so it stays off, the display's refresh paces the
+    /// game (Virtual display refresh) and the console says so once. A cap the user asked for
+    /// (`frame_limiter_enable`, RTSS by name, an app's own frame limit) stays and fails visibly
+    /// on the stream's card.
     pub fn with_provider_available(mut self, available: bool) -> Self {
         if !available && self.follows_display && self.provider != Provider::Rtss {
+            self.uncapped = self.enabled;
             self.enabled = false;
             self.follows_display = false;
         }

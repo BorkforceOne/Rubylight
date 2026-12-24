@@ -49,6 +49,24 @@
   const stutter = $derived(stream.stutter ?? null);
   // Null when no stage stands out: no stage's id is null.
   const lostStage = $derived(stutter?.stages.find((stage) => stage.id === stutter?.dominant) ?? null);
+  const limiter = $derived(stream.frame_limiter ?? null);
+  // By who limits and why, as the host answers them.
+  const limits: Record<string, string> = {
+    rtss: 'RTSS holds games to this rate.',
+    layer: 'Rubylight holds Vulkan games to this rate.',
+    'nvidia rtss_missing': "The NVIDIA driver holds games to this rate, because RTSS isn't installed. A game that was already running may need a restart.",
+    'nvidia rtss_failed': "The NVIDIA driver holds games to this rate, because RTSS didn't take the limit. A game that was already running may need a restart.",
+    'nvidia own_limit': 'The limit chosen in the NVIDIA driver settings stays.',
+    'none own_limit': 'No limit is what was chosen in the NVIDIA driver settings.',
+    'none sign_in': 'RTSS limits games once somebody signs in to Windows.',
+    'none display': "The display runs too slowly for a limit, so its own refresh rate paces the game.",
+    'none rtss_failed': "Games run without a limit, because RTSS didn't take it.",
+    'none driver_failed': "Games run without a limit: RTSS doesn't hold it, and the NVIDIA driver didn't take it.",
+    'none not_available': linuxHost
+      ? "Games run without a limit, because Rubylight's limiter isn't installed."
+      : 'Games run without a limit. Install RTSS, or set a limit in the game.',
+  };
+  const limit = $derived(limiter ? (limits[[limiter.by, limiter.why].filter(Boolean).join(' ')] ?? null) : null);
   const stageWords: Record<StutterStageId, string> = {
     capture: 'capture',
     convert: 'conversion',
@@ -184,6 +202,13 @@
           measure{#if pipeline}; a late or missing game picture shows as fewer source frames and more repeats in
           Pipeline frame rates{/if}.
         </dd>
+      </div>
+    {/if}
+    {#if limiter && limit}
+      <div class="whole">
+        <dt>Frame limit</dt>
+        <dd class="value num">{limiter.fps == null ? '–' : `${limiter.fps} fps`}</dd>
+        <dd class="sub">{limit}</dd>
       </div>
     {/if}
     {#if pipeline}

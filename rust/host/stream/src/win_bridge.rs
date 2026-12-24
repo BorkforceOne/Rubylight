@@ -109,9 +109,23 @@ pub(crate) fn capture_env() -> CaptureEnv {
     }
 }
 
+/// RTSS's frame limit and the graphics driver's: one that fails doesn't keep the other.
+fn recover_frame_limits(directory: &Path) -> Result<()> {
+    let rtss = limiter::recover(directory);
+    #[cfg(windows)]
+    let rtss = match butterpollo_win_graphics::nvidia_settings::recover_frame_limit(directory) {
+        Ok(()) => rtss,
+        Err(driver) => match rtss {
+            Ok(()) => Err(driver),
+            Err(rtss) => Err(rtss.context(format!("{driver:#}"))),
+        },
+    };
+    rtss
+}
+
 pub fn recovery_hooks() -> RecoveryHooks {
     RecoveryHooks {
-        limiter: limiter::recover,
+        limiter: recover_frame_limits,
         audio: audio_route::recover,
         microphone: audio_route::recover_microphone,
     }

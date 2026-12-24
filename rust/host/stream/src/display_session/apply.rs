@@ -248,6 +248,8 @@ impl Prepared {
             frame_policy(app.as_ref(), launch, stream, config, virtual_mode)?;
         if guest_room {
             framegen.enabled = false;
+        } else {
+            crate::host_warnings::games_uncapped(&h.warnings, &framegen);
         }
         // The limiter and the display need nothing from each other, and either can take most of a
         // second. Both are done when this returns, so games start under the cap.

@@ -2,7 +2,9 @@
 //! fixed-size file mapped by the Rubylight layer. Keep the same inode across streams.
 use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::framegen::{Policy, Rate, cap_suits_display, queue_clamp_step};
+use butterpollo_media_policy::framegen::{
+    Policy, Rate, cap_suits_display, driver_cap::Held, queue_clamp_step,
+};
 use serde_json::{Value as Json, json};
 use std::{
     fs::{File, OpenOptions},
@@ -172,6 +174,21 @@ pub fn provider_usable(_config: &Config) -> bool {
     installed()
 }
 pub fn warn_automatic_cap_needs_rtss_once(_config: &Config) {}
+/// No graphics driver on Linux limits games for the host.
+pub fn driver_usable() -> bool {
+    false
+}
+pub fn settle_driver(_limit: std::time::Duration) {}
+/// What holds the games of a stream with `policy`, for the console.
+pub fn held(policy: &Policy) -> Held {
+    match &state().cap {
+        Some(cap) if cap.nominal.is_some() => cap
+            .rate
+            .map_or_else(|| Held::none("display"), |rate| Held::by("layer", rate, "")),
+        _ if policy.enabled || policy.uncapped => Held::none("not_available"),
+        _ => Held::none(""),
+    }
+}
 /// Only a cap the user asked for is missed.
 pub fn current_warning(policy: &Policy, explicit: bool) -> Option<String> {
     (explicit && policy.enabled && !installed()).then(|| MISSING.to_owned())

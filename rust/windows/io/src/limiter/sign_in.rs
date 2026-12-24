@@ -301,7 +301,12 @@ pub(super) fn apply_pending_outcome(
                     error = %message,
                     "RTSS frame limiter could not be applied"
                 );
-                if missing_provider_is_a_fault(pending.explicit, pending.policy.provider, &message)
+                if pending.policy.driver_fps().is_none()
+                    && missing_provider_is_a_fault(
+                        pending.explicit,
+                        pending.policy.provider,
+                        &message,
+                    )
                 {
                     tracing::warn!(
                         provider = pending.policy.provider.name(),

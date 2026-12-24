@@ -24,12 +24,13 @@
   const providers: Record<string, string> = {
     auto: 'Automatic',
     rtss: 'RTSS',
+    nvidia: 'NVIDIA driver',
     none: 'None',
   };
   const provider = (name: string) => providers[name] ?? (name ? 'Other limiter' : 'None');
 </script>
 
-<Panel title="Frame limiter" level={3} description={linuxHost ? 'Limits Vulkan games while streaming.' : 'Caps game frame rates during streams through RTSS.'}>
+<Panel title="Frame limiter" level={3} description={linuxHost ? 'Limits Vulkan games while streaming.' : 'Caps game frame rates during streams through RTSS, or through the NVIDIA driver where RTSS is missing.'}>
   {#snippet actions()}
     {#if limiter}<StatusPill status={limiter.enabled ? 'ready' : 'idle'} label={limiter.enabled ? 'On' : 'Off'} />{/if}
   {/snippet}

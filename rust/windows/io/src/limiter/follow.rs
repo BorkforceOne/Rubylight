@@ -28,6 +28,7 @@ pub(super) fn sync_flags(state: &State) {
         state.users > 0 && state.pending_sign_in.is_some(),
         Ordering::Release,
     );
+    super::driver::sync(state);
 }
 
 /// A single stream's dynamic RTSS cap state (`follow_display` and/or `frame_limiter_queue_clamp`).
