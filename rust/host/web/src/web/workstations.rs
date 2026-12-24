@@ -567,16 +567,6 @@ fn name_refusal(h: &Shared, checks: &mut [Check]) {
     }
 }
 
-/// The saved setup with what its file leaves out and the console has to show.
-fn shown_setup(policy: &WorkstationProvisioning) -> Value {
-    let mut setup = json!(policy);
-    for (i, app) in policy.applications.iter().enumerate() {
-        setup["applications"][i]["name"] = json!(app.name);
-    }
-    setup["smooth_motion"] = json!(policy.smooth_motion);
-    setup
-}
-
 fn enrich(
     h: &Shared,
     value: &mut Value,
@@ -631,7 +621,11 @@ fn enrich(
         "clipboard_image":caps.clipboard_image,"files_download":caps.files_download,
         "multi_app":caps.multi_app,"microphone":cfg!(windows) || caps.microphone,"desktop_presentation":caps.desktop_presentation
     });
-    value["provisioning"] = shown_setup(&policy);
+    let mut setup = json!(policy);
+    for (i, app) in policy.applications.iter().enumerate() {
+        setup["applications"][i]["name"] = json!(app.name);
+    }
+    value["provisioning"] = setup;
     value["setup_state"] = json!(state);
     value["setup_message"] = json!(message);
     if let Some(kind) = guidance {
@@ -1011,17 +1005,6 @@ mod tests {
             controllers: Exposure::Unknown,
             encoder: None,
             clipboard: ClipboardPreflight::Unknown,
-        }
-    }
-
-    #[test]
-    fn the_console_is_told_about_smooth_motion_whichever_way_it_stands() {
-        for smooth_motion in [true, false] {
-            let policy = WorkstationProvisioning {
-                smooth_motion,
-                ..Default::default()
-            };
-            assert_eq!(shown_setup(&policy)["smooth_motion"], json!(smooth_motion));
         }
     }
 

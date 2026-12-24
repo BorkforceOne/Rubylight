@@ -840,13 +840,6 @@
                 }}
               />
             </div>
-            <div class="option">
-              <div class="option-copy">
-                <label for="{uid}-smooth-motion">Smoother motion</label>
-                <p id="{uid}-smooth-motion-hint">Work can show up to 60 pictures a second instead of 30. That takes more of the graphics card and the network while something moves. Rubylight goes back to 30 on battery power and while a device streams a game, and Intel graphics stay at 30.</p>
-              </div>
-              <Switch id="{uid}-smooth-motion" describedby="{uid}-smooth-motion-hint" checked={draft.smooth_motion === true} disabled={locked} onchange={(next) => (draft = { ...draft, smooth_motion: next })} />
-            </div>
             {#if showGames}
               <div class="option">
                 <div class="option-copy">
