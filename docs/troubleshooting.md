@@ -285,6 +285,8 @@ When all streams have ended, open **Advanced → Troubleshoot → Displays**. **
 
 **Disconnect** beside **Virtual displays** stops every stream and removes the virtual displays Rubylight created. **Reset** beside **Display memory** forgets pending display changes that Rubylight would otherwise undo; it is not the same as restoring a layout. Record the problem before using either.
 
+After an interrupted stream, Rubylight puts the old layout back on its own. It stops as soon as you change a monitor in Windows yourself, and after a few tries when a monitor keeps refusing its old resolution.
+
 The host guards against creating a virtual display waking a dormant monitor. If a monitor still turns on, report the client, chosen layout, active monitors and log time.
 
 ## Windows refuses the virtual display's requested mode

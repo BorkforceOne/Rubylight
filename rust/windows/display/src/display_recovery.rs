@@ -18,6 +18,7 @@ use windows::Win32::{Foundation::*, System::Threading::*};
 mod dpi;
 mod dpi_settle;
 mod hooks;
+mod passes;
 mod restore;
 mod watcher;
 
@@ -117,6 +118,9 @@ struct Entry {
     /// absent (see [`restore::expired_absent`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     absent_since_unix_ms: Option<u64>,
+    /// How the passes over this entry's saved layout went, so that they end.
+    #[serde(default, skip_serializing_if = "passes::Passes::none")]
+    passes: passes::Passes,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -146,6 +150,7 @@ impl Entry {
             absent_since_unix_ms: self.absent_since_unix_ms,
             profile_stale: self.profile_stale,
             position_stale: self.position_stale,
+            passes: self.passes.clone(),
             ..Default::default()
         }
     }
@@ -414,6 +419,7 @@ fn change(id: &str, output: &str, update: impl FnOnce(&mut Entry)) -> Result<()>
         // Recording a change for a display that is here now ends any
         // absent-everywhere window recovery had counted against it.
         entry.absent_since_unix_ms = None;
+        entry.passes = Default::default();
         update(entry);
     })
 }
@@ -687,6 +693,8 @@ pub fn pending_activation() -> Result<
         .and_then(|entry| entry.activation))
 }
 
+/// Put back what is still pending and forget it: whatever a display refuses or whichever is
+/// away, nothing of the displays stays pending.
 pub fn reset() -> Result<()> {
     dpi::join_pending_restore();
     let path = PATH.get().context("display recovery is not initialized")?;

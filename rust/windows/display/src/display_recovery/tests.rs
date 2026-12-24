@@ -775,6 +775,37 @@ fn reset_scope_replays_live_entries_owned_by_the_current_process() -> Result<()>
     Ok(())
 }
 
+/// Issue #363: a monitor refused its saved mode, and the reset failed for the same reason.
+#[test]
+fn a_reset_leaves_nothing_of_the_displays_to_restore() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let node = serde_json::json!({
+        "id": "gone", "device_id": "gone", "label": "gone", "kind": "physical",
+        "active": true, "primary": true, "desired_position": {"x": 0, "y": 0},
+        "mode": {"width": 1404, "height": 2496, "refresh_hz": 180.0},
+    });
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "pid": 0,
+            "started": 0,
+            "entries": {
+                "display-arrangement": {
+                    "output": "",
+                    "arrangement": [{"version": 1, "nodes": [node], "hdr": {}}, []],
+                    // It failed before, so the reset leaves the displays alone.
+                    "passes": {"failed": 1},
+                },
+                "a TV that is away": {"output": r"\\.\DISPLAY2", "hdr": [false, true]},
+            },
+        }))?,
+    )?;
+    recover_with_scope(&path, RecoverScope::All)?;
+    assert!(read_journal(&path)?.entries.is_empty());
+    Ok(())
+}
+
 #[test]
 fn an_absent_virtual_entry_expires_on_its_second_absence_and_a_physical_one_after_the_grace() {
     let grace_ms = u64::try_from(ABSENT_EXPIRY_GRACE.as_millis()).unwrap();

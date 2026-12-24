@@ -102,7 +102,8 @@ pub(super) fn restored_all(
 pub(super) enum RecoverScope {
     /// Skip live entries owned by this running process (only replay `stale` leftovers).
     StaleOnlyIfOwned,
-    /// Replay every entry in the journal, even when this process owns the journal (`reset()`).
+    /// Replay every entry in the journal, even when this process owns the journal, and
+    /// forget what concerns the displays whatever comes of it (`reset()`).
     All,
 }
 
@@ -130,6 +131,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     let journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     let current_pid = std::process::id();
     let stale_only = matches!(scope, RecoverScope::StaleOnlyIfOwned) && journal.pid == current_pid;
+    let forget = matches!(scope, RecoverScope::All);
     let directory = path.parent().context("journal directory missing")?;
     let mut failures = Vec::new();
     let mut step = |what: &str, result: Result<()>| {
@@ -191,9 +193,13 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
         .filter(|(_, e)| !stale_only || e.stale)
     {
         if let Some((before, applied)) = &entry.arrangement {
-            let result = crate::display_arrangement::restore_arrangement(before, applied);
+            let mut passes = entry.passes.clone();
+            let result = passes.run(before, forget, shown, || {
+                crate::display_arrangement::restore_arrangement(before, applied)
+            });
             if result.is_err() {
-                pending_arrangements.insert(id.clone(), (entry.arrangement.clone(), entry.stale));
+                pending_arrangements
+                    .insert(id.clone(), (entry.arrangement.clone(), entry.stale, passes));
             }
             step("display arrangement", result);
         }
@@ -219,10 +225,11 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     // Scales put back below, checked once the layout is restored.
     let mut scales = BTreeMap::new();
     let has_pending_arrangements = !pending_arrangements.is_empty();
-    for (id, (arrangement, stale)) in pending_arrangements {
+    for (id, (arrangement, stale, passes)) in pending_arrangements {
         let kept_entry = kept.entries.entry(id).or_default();
         kept_entry.arrangement = arrangement;
         kept_entry.stale = stale;
+        kept_entry.passes = passes;
     }
     for entry in kept
         .entries
@@ -461,19 +468,24 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 "display activation",
                 restored(
                     &mut pending.activation,
-                    (|| {
+                    pending.passes.run(before, forget, shown, || {
                         if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
                             before.restore()?;
                         }
                         Ok(())
-                    })(),
+                    }),
                 ),
             );
         }
         if let Some((snapshot, excluded)) = &entry.baseline {
             step(
                 "saved display layout",
-                restored(&mut pending.baseline, snapshot.restore_excluding(excluded)),
+                restored(
+                    &mut pending.baseline,
+                    pending.passes.run(snapshot, forget, shown, || {
+                        snapshot.restore_excluding(excluded)
+                    }),
+                ),
             );
         }
     }
@@ -539,6 +551,17 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             );
         }
     }
+    if forget {
+        for entry in kept.entries.values_mut() {
+            *entry = Entry {
+                output: std::mem::take(&mut entry.output),
+                external: entry.external,
+                audio: entry.audio,
+                microphone: entry.microphone,
+                ..Default::default()
+            };
+        }
+    }
     // Keep a valid document so interrupted reads never see partial JSON. Non-stale
     // entries keep this host's PID/start token; un-recovered crash entries have
     // no live lease when `stale_only` is false.
@@ -560,6 +583,13 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 }
                 entry.stale = false;
             }
+        }
+    }
+    // After the last step, as each of them can move a display.
+    if kept.entries.values().any(|entry| !entry.passes.none()) {
+        let left = crate::display::Snapshot::capture().ok();
+        for entry in kept.entries.values_mut() {
+            entry.passes.note_left(left.clone());
         }
     }
     // Quarantine expired entries beside the journal, as corrupt journals
@@ -584,9 +614,25 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     }
     butterpollo_session::state::write_json(path, &kept)?;
     if !failures.is_empty() {
-        bail!("display recovery incomplete: {}", failures.join("; "));
+        let failures = failures.join("; ");
+        if forget && kept.entries.is_empty() {
+            tracing::warn!(%failures, "the display memory was reset, but not every display took its old settings back");
+            return Ok(());
+        }
+        bail!("display recovery incomplete: {failures}");
     }
     Ok(())
+}
+
+/// What the displays show now, and which of them are connected.
+fn shown() -> Option<(crate::display::Snapshot, BTreeSet<String>)> {
+    let connected = crate::display::Topology::query_all()
+        .ok()?
+        .available_basic_monitors()
+        .into_iter()
+        .map(|monitor| monitor.device_id)
+        .collect();
+    Some((crate::display::Snapshot::capture().ok()?, connected))
 }
 
 /// Whether the scale a stream left on a display is put back. A clean end
