@@ -528,6 +528,16 @@ fn an_isolated_stream_keeps_its_settings_whatever_the_device_chose() {
 }
 
 #[test]
+fn a_picture_takes_the_time_of_its_size_and_at_most_half_a_frame() {
+    let picture = |packets| vec![vec![0; 1000]; packets];
+    let us = |packets, kbps| spread(&picture(packets), 60_000, kbps).as_micros();
+    // Three times the stream's 15 Mbps, as on a Wi-Fi link that nobody measured.
+    assert_eq!([us(1, 15_000), us(9, 15_000)], [177, 1_600]);
+    assert_eq!([us(100, 15_000), us(100, 150_000)], [8_333, 1_777]);
+    assert_eq!(us(0, 0), 0);
+}
+
+#[test]
 fn a_picture_leaves_spread_out_and_catches_up_when_late() {
     let start = Instant::now();
     let ms = Duration::from_millis;

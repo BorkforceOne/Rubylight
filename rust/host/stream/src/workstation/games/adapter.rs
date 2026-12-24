@@ -10,6 +10,7 @@ use crate::{
 };
 use anyhow::{Result, anyhow, bail};
 use butterpollo_config::config::Config;
+use butterpollo_media_policy::network_pacing;
 use butterpollo_session::{
     nucleus::generic,
     state::{App, Client, LAUNCH_APPS, device_uuid},
@@ -245,9 +246,6 @@ where
             self.port.bind(id, pass.clone());
             (reel, pass)
         };
-        // Half a frame's time to send a picture in, as a burst of a whole
-        // one overruns a wireless link.
-        let spread = Duration::from_secs(500) / s.config.fps_millihz().max(1);
         let started = Instant::now();
         let mut outbox = Outbox::default();
         let mut packets = Vec::new();
@@ -277,6 +275,7 @@ where
             if due <= now && outbox.packets.is_empty() {
                 reel.picture(now, &mut packets)?;
                 note(s, &packets);
+                let spread = spread(&packets, s.config.fps_millihz(), s.paced_bitrate());
                 outbox.fill(packets.drain(..), Instant::now(), spread);
                 continue;
             }
@@ -300,6 +299,21 @@ fn note(s: &Session, picture: &[Vec<u8>]) {
         .packets
         .fetch_add(picture.len() as u64, Ordering::Relaxed);
     s.stats.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+}
+
+/// How long a picture takes to leave, as a burst of a whole one overruns a wireless link: at the
+/// pace an ordinary stream keeps on a Wi-Fi link it knows nothing about, and at most half a frame.
+/// A small picture given the time of a large one would arrive late for nothing.
+fn spread(picture: &[Vec<u8>], fps_millihz: u32, kbps: u32) -> Duration {
+    let half = Duration::from_secs(500) / fps_millihz.max(1);
+    let bits = picture
+        .iter()
+        .map(|packet| packet.len() as u64 * 8)
+        .sum::<u64>();
+    let pace = network_pacing::rate_bps(0, kbps, 0, true, 0);
+    half.min(Duration::from_nanos(
+        bits.saturating_mul(1_000_000_000) / pace,
+    ))
 }
 
 /// One picture on its way out, spread evenly over part of a frame.
