@@ -606,6 +606,7 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         failure_epoch: 0,
         full_backlog: Some(encoder_backlog::StallTimer::new(start)),
         recreations: 3,
+        failed_again: false,
         device_loss: None,
         compute_fell_back: false,
         progress: None,

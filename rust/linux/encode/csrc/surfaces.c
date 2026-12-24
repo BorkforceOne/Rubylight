@@ -52,6 +52,7 @@ struct rl_surfaces {
 static CUresult cuda_result(CUresult code)
 {
 	if (code == CUDA_ERROR_LAUNCH_TIMEOUT) rl_gpu_stop();
+	if (code == 2 /* CUDA_ERROR_OUT_OF_MEMORY */) rl_out_of_memory = 1;
 	return code;
 }
 
@@ -205,6 +206,7 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 		if (ret >= 0) ret = av_hwframe_ctx_create_derived(&c->frames, AV_PIX_FMT_VAAPI, vaapi, c->drm_frames, AV_HWFRAME_MAP_READ);
 		for (int i = 0; i < PICTURES && ret >= 0; i++) ret = share_picture(c, i);
 		if (ret >= 0) return c;
+		if (ret == AVERROR(ENOMEM)) rl_out_of_memory = 1;
 		snprintf(error, room, "sharing pictures with VA-API: %s", av_err2str(ret));
 		goto fail;
 	}
@@ -230,6 +232,7 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 		ret = av_hwframe_ctx_init(c->frames);
 	}
 	if (ret < 0) {
+		if (ret == AVERROR(ENOMEM)) rl_out_of_memory = 1;
 		snprintf(error, room, "sharing pictures with CUDA: %s", av_err2str(ret));
 		goto fail;
 	}

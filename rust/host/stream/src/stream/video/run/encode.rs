@@ -3,7 +3,7 @@
 
 use super::super::*;
 use super::inline_send::InlineSender;
-use super::rebuild::{apply_frame_cap, encoder_retry_delay, rollback_mode_switch};
+use super::rebuild::{apply_frame_cap, rollback_mode_switch};
 use super::timings::{TimingsWindow, emit_claim_trace};
 use crate::stream::capture::Consumer;
 use crate::stream::capture_worker::CursorPolicy;
@@ -730,18 +730,13 @@ pub(super) fn encode_frame(
             // A stalled or reset GPU costs these frames and a
             // keyframe; the rebuild requests it. Only failures
             // that keep coming end the session.
-            let now = Instant::now();
-            let since = recovery.record_failure(now);
+            recovery.failed_again = recovery.failing.is_some();
+            let since = recovery.record_failure(Instant::now());
             if since.elapsed() >= ENCODER_RECOVERY {
                 return Err(error.context(EncoderFailure("the encoder kept failing")));
             }
             s.launch.warnings.set("encoder_recovery", format!("Encoding failed ({error:#}); recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats."));
             active.log_stall();
-            // An encoder on Linux opens its codec with the first picture, so one that cannot
-            // open fails here every time, not where it is created.
-            if cfg!(target_os = "linux") && since != now {
-                std::thread::sleep(encoder_retry_delay(since.elapsed()));
-            }
             *rebuild_encoder = true;
             Ok(EncodeStep::Continue)
         }

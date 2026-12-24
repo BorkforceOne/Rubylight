@@ -156,7 +156,7 @@ impl Picture {
                 tv_nsec: 0,
             };
             ensure!(
-                rustix::event::poll(&mut wait, Some(&limit))? > 0,
+                rustix::io::retry_on_intr(|| rustix::event::poll(&mut wait, Some(&limit)))? > 0,
                 "the compositor did not finish drawing a picture"
             );
         }

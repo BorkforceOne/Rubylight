@@ -707,19 +707,26 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 	ret = av_buffersrc_add_frame(e->source, frame);
 	av_frame_free(&frame);
 	if (ret >= 0) ret = av_buffersink_get_frame(e->sink, converted);
-	/* Once a picture came through, a failure is no longer about reading the buffer. */
-	if (e->ctx) gpu_result(ret);
 	return ret < 0 ? fail(error, room, "converting on the GPU", ret) : 0;
 }
 
-/* A late picture, or a moment without memory or descriptors, says nothing about whether this GPU
- * can read the buffers. */
-static int not_imported(int ret)
+/* What became of reading a buffer. A late picture, or a moment without memory or descriptors, says
+ * nothing about whether this GPU can. Memory still short after 15 encoders, some two seconds, does:
+ * the pictures then go through ours. */
+static int imported(int ret)
 {
+	static atomic_int short_of_memory;
+
 	if (rl_gpu_stopped()) return AVERROR(EIO);
-	if (rl_out_of_memory) return AVERROR(ENOMEM);
-	return ret == AVERROR(ETIMEDOUT) || ret == AVERROR(ENOMEM) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE) ?
-		ret : RL_REFUSED;
+	if (ret >= 0) {
+		atomic_store(&short_of_memory, 0);
+		return ret;
+	}
+	if (ret == AVERROR(ETIMEDOUT) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE)) return ret;
+	if (!rl_out_of_memory && ret != AVERROR(ENOMEM)) return RL_REFUSED;
+	if (atomic_fetch_add(&short_of_memory, 1) < 14) return AVERROR(ENOMEM);
+	atomic_store(&short_of_memory, 0);
+	return RL_REFUSED;
 }
 
 struct rl_av *rl_warp_open(const char *node)
@@ -752,9 +759,9 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 		if (!converted) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
 		e->by_dmabuf = 1;
 		e->budget = budget;
-		ret = from_dmabuf(e, image, converted, error, room);
+		ret = imported(from_dmabuf(e, image, converted, error, room));
 		av_frame_free(&converted);
-		if (ret < 0) return not_imported(ret);
+		if (ret < 0) return ret;
 	} else {
 		if (!e->input) return fail(error, room, "no picture was given", AVERROR(EINVAL));
 		ret = rl_wave_upload(e->wave, e->input, budget, error, room);
@@ -813,11 +820,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 			goto done;
 		}
 		e->by_dmabuf = 1;
-		ret = from_dmabuf(e, image, frame, error, room);
-		if (ret < 0) {
-			ret = not_imported(ret);
-			goto done;
-		}
+		ret = imported(from_dmabuf(e, image, frame, error, room));
 		if (ret >= 0 && !e->ctx) ret = open_codec(e, frame->hw_frames_ctx, error, room);
 		if (ret < 0) goto done;
 	} else {

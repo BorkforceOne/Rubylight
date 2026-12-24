@@ -384,6 +384,8 @@ pub(super) struct EncoderRecovery {
     pub(super) failure_epoch: u64,
     pub(super) full_backlog: Option<encoder_backlog::StallTimer>,
     pub(super) recreations: u32,
+    /// Encoding failed again before a picture came out: the next encoder waits its turn.
+    pub(super) failed_again: bool,
     pub(super) device_loss: Option<DeviceLost>,
     /// Latch set when a failed or device-lost encoder had already fallen back
     /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
@@ -590,6 +592,7 @@ impl EncoderRecovery {
                     self.hold(now());
                     return Ok(vec![]);
                 }
+                self.failed_again = self.failing.is_some();
                 let since = self.record_failure(now());
                 if now().duration_since(since) >= ENCODER_RECOVERY {
                     return Err(error.context(EncoderFailure("the encoder kept failing")));

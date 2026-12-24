@@ -172,11 +172,16 @@ impl State {
     }
     /// Something that ended the capture.
     pub fn check(&mut self) -> Result<(), Error> {
+        if let Some(trouble) = self.trouble.take() {
+            return Err(trouble);
+        }
         // Upright pictures go in GPU buffers, turned ones in memory: opened again, it uses the other.
-        if self.was_turned.is_some_and(|was| was != self.turned()) {
+        // It may have turned while it was opened.
+        let turned = self.turned();
+        if self.was_turned.is_some_and(|was| was != turned) || self.share.is_some() && turned {
             return Err(Error::Changed);
         }
-        self.trouble.take().map_or(Ok(()), Err)
+        Ok(())
     }
     pub fn choose_output(&mut self, name: &str) -> Result<(), Error> {
         let found = self

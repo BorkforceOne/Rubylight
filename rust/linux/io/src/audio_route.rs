@@ -121,6 +121,27 @@ struct Active {
     /// Channels each live stream asked for; the sink has the most of them.
     channels: BTreeMap<u64, usize>,
 }
+impl Active {
+    /// Makes the host's own sink again unless it is there with `channels`. A restarted PipeWire
+    /// took it along, and refuses a new one until its session manager is back: each try starts
+    /// from what is there.
+    fn renew(&mut self, channels: usize) -> Result<()> {
+        let own = self.own.as_ref().filter(|(_, sink, _)| sink.alive());
+        if own.is_some_and(|(_, _, has)| *has == channels) {
+            return Ok(());
+        }
+        let connection = match own {
+            Some((connection, ..)) => connection.clone(),
+            None => pw::connect()?,
+        };
+        // Two sinks of one name would leave the session manager a choice.
+        self.own = None;
+        let sink = own_sink(&connection, channels)?;
+        connection.set_default(false, Some(&self.sink))?;
+        self.own = Some((connection, sink, channels));
+        Ok(())
+    }
+}
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static NEXT_ROUTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn active() -> std::sync::MutexGuard<'static, Option<Active>> {
@@ -291,6 +312,12 @@ impl Route {
                 active.directory == directory && active.capture_only == capture_only,
                 "another active session uses a different audio route"
             );
+            // Before the game starts, or it plays on the PC until the stream asks for its sound.
+            let gone = !matches!(&active.own, Some((_, sink, _)) if sink.alive());
+            if gone && !capture_only && active.sink == SPEAKERS {
+                let wanted = active.channels.values().copied().max().unwrap_or(channels);
+                active.renew(wanted)?;
+            }
             active.users += 1;
             return Ok(route(active, id));
         }
@@ -437,21 +464,7 @@ impl Route {
                 .find(|node| node.name == active.sink)
                 .map_or(channels, |node| node.positions().len()));
         }
-        // A restarted PipeWire took the sink along, and a session manager that is not back yet
-        // refuses the new one: each try starts from what is there.
-        let own = active.own.as_ref().filter(|(_, sink, _)| sink.alive());
-        if own.is_some_and(|(_, _, has)| *has == wanted) {
-            return Ok(wanted);
-        }
-        let connection = match own {
-            Some((connection, ..)) => connection.clone(),
-            None => pw::connect()?,
-        };
-        // Two sinks of one name would leave the session manager a choice.
-        active.own = None;
-        let sink = own_sink(&connection, wanted)?;
-        active.own = Some((connection.clone(), sink, wanted));
-        connection.set_default(false, Some(&active.sink))?;
+        active.renew(wanted)?;
         Ok(wanted)
     }
 }
