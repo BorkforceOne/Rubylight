@@ -287,7 +287,7 @@ fn an_output_thread_stuck_in_the_driver_does_not_hold_up_the_close() -> Result<(
     let slot = input(&mut encoder, 17)?;
     encoder.submit(slot, None, true, Instant::now())?;
     // The lock that does not return holds the third `stuck` while it waits. A worker that was not in
-    // it yet would see the loss and end on its own, however long a busy PC takes to run it.
+    // it yet would see the stop and end on its own, and a busy PC may take a while to run it.
     let submitted = Instant::now();
     while Arc::strong_count(&stuck) < 3 {
         assert!(submitted.elapsed() < Duration::from_secs(10));

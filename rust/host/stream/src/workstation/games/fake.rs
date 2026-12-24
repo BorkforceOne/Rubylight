@@ -198,7 +198,7 @@ impl Reel for Film {
             // As the real one does when its worker fails.
             match refusal {
                 Refusal::Cancelled => self.session.stop(),
-                _ => self.session.stop_unexplained("Nobody said why."),
+                _ => self.session.stop_unexplained("no reason came"),
             }
             return Err(refusal);
         }
