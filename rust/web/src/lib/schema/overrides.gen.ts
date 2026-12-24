@@ -16,6 +16,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'back_grip_l5',
   'steam_deck_controller',
   'keyboard',
+  'keyboard_mode',
   'key_repeat_delay',
   'key_repeat_frequency',
   'always_send_scancodes',

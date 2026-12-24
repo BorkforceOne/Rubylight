@@ -228,9 +228,43 @@ impl MouseMode {
     }
 }
 
+/// `keyboard_mode`: how the host presses the PC's keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardMode {
+    /// The virtual keyboard where its driver is, Windows' injected input otherwise.
+    Auto,
+    /// The virtual keyboard; where it cannot be, injected input.
+    VirtualKeyboard,
+    /// Windows' injected input (SendInput) only: no virtual keyboard comes or goes.
+    Injection,
+}
+impl KeyboardMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value.trim().to_ascii_lowercase().as_str() {
+            "auto" | "" => Self::Auto,
+            "virtual_keyboard" => Self::VirtualKeyboard,
+            "injection" => Self::Injection,
+            _ => return None,
+        })
+    }
+    pub fn resolve(config: &Config) -> Self {
+        let value = config.get("keyboard_mode", "auto");
+        Self::parse(value).unwrap_or_else(|| {
+            butterpollo_config::config::invalid("keyboard_mode", value);
+            Self::Auto
+        })
+    }
+    /// Whether the virtual keyboard is wanted at all.
+    pub fn wants_virtual(self) -> bool {
+        self != Self::Injection
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Policy {
     pub keyboard: bool,
+    /// `keyboard_mode`: the virtual keyboard or injected input.
+    pub keyboard_mode: KeyboardMode,
     pub mouse: bool,
     pub controller: bool,
     pub native_pen_touch: bool,
@@ -324,6 +358,7 @@ impl Policy {
                 });
         Ok(Self {
             keyboard: config.boolean("keyboard", true),
+            keyboard_mode: KeyboardMode::resolve(config),
             mouse: config.boolean("mouse", true),
             controller: config.boolean("controller", true),
             native_pen_touch: config.boolean("native_pen_touch", true),

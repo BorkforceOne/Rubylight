@@ -903,6 +903,14 @@ test('retired PyroWave encode overlap and Playnite focus-exit-on-first settings 
   assert.equal(settings.has('playnite_focus_exit_on_first'), false);
 });
 
+test('the keyboard input method sits with the keyboard, on Automatic, and is found by what goes wrong', () => {
+  const method = settings.get('keyboard_mode');
+  assert.deepEqual([method.category, method.group, method.default], ['input', 'Keyboard', 'auto']);
+  assert.deepEqual(method.control.options.map(option => option.value), ['auto', 'virtual_keyboard', 'injection']);
+  assert.equal(method.visibleWhen({ keyboard: false }), false);
+  assert.equal(method.visibleWhen({}), true);
+});
+
 test('the mouse input method and device touchpads sit with the mouse, on Automatic and on', () => {
   const method = settings.get('mouse_mode');
   assert.deepEqual([method.category, method.group, method.default], ['input', 'Mouse, pen and touch', 'auto']);
@@ -1155,7 +1163,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 281);
+  assert.equal(parts.length, 282);
 });
 
 test('D3D12 copy queue for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {

@@ -870,6 +870,27 @@ fn mouse_mode_defaults_to_auto_and_reads_foundations_names() {
 }
 
 #[test]
+fn keyboard_mode_keeps_the_virtual_keyboard_unless_injection_is_chosen() {
+    for (value, mode, wanted) in [
+        ("auto", KeyboardMode::Auto, true),
+        ("virtual_keyboard", KeyboardMode::VirtualKeyboard, true),
+        ("injection", KeyboardMode::Injection, false),
+        ("Injection", KeyboardMode::Injection, false),
+        ("nonsense", KeyboardMode::Auto, true),
+    ] {
+        let config = Config::parse(&format!("keyboard_mode = {value}\n")).unwrap();
+        let policy = Policy::resolve(&config).unwrap();
+        assert_eq!(policy.keyboard_mode, mode, "{value}");
+        assert_eq!(policy.keyboard_mode.wants_virtual(), wanted, "{value}");
+        assert!(policy.keyboard, "{value}: keys are still taken");
+    }
+    assert_eq!(
+        KeyboardMode::resolve(&Config::default()),
+        KeyboardMode::Auto
+    );
+}
+
+#[test]
 fn touchpad_packets_need_the_mouse_and_native_touchpad() {
     let touchpad = Input::Touchpad {
         frame: true,

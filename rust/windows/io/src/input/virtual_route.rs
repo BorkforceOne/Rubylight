@@ -44,7 +44,10 @@ impl Injector {
             );
             return;
         }
-        if self.policy.keyboard && vhf_input::VHF_KEYBOARD.acquire() {
+        if self.policy.keyboard
+            && self.policy.keyboard_mode.wants_virtual()
+            && vhf_input::VHF_KEYBOARD.acquire()
+        {
             self.vhf_keyboard = true;
         }
         if !self.policy.mouse {

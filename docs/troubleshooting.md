@@ -285,6 +285,18 @@ To capture Windows' reason, run [trace_display_modes.ps1](../rust/tests/trace_di
 
 Windows can leave a new virtual display switched off, typically because it recalls a layout saved for the other connected displays (two TVs in duplicate mode, for example). The host then switches it on after a second without changing the other displays, and logs `switched the new virtual display on beside the current displays`. If a launch still fails with this error, the error says whether Windows reported the display as connected; include that line and the log around it in the report.
 
+## The PC crashes or restarts when a stream ends
+
+If the whole PC shows a blue screen, freezes or restarts each time a stream ends, a driver of another program may not cope with the virtual keyboard and mouse being removed. In the console, open **Settings → Sound & controls** and change three settings:
+
+1. **Keyboard → Keyboard driver mode**: **Windows injection**
+2. **Mouse, pen and touch → Mouse driver mode**: **Windows injection**
+3. **Mouse, pen and touch → Native touchpad gestures**: off
+
+From the next stream on, Rubylight no longer connects a virtual keyboard, mouse or touchpad. A few games and anti-cheat programs ignore this kind of input; set those games back to the virtual devices on their own page. Controllers are not affected.
+
+If it still crashes, please [report it](https://github.com/RamazanKara/Rubylight/issues) with the stop code from the blue screen and the support bundle.
+
 ## Audio cuts out or lags
 
 Audio and video share the network path. On Wi-Fi, a video burst can fill the adapter's or access point's queue even when the average bitrate looks reasonable, and lost HEVC or AV1 frames can then require a larger recovery frame.
