@@ -1,9 +1,9 @@
-//! The virtual keyboard and mice every stream shares, and the way from `INPUT` records to them.
+//! The virtual keyboard and mice every stream shares, and the way from session records to them.
 use super::{
+    Key, Record,
     ei::Ei,
     uinput::{Axis, Description, Device, EV_ABS, EV_KEY, EV_REL, Emit, Report, SYN, available},
     wayland::Virtual,
-    win::*,
 };
 use anyhow::{Context, Result};
 use rubylight_linux_desktop::gamescope::{self, Session};
@@ -144,19 +144,13 @@ fn uinput_devices() -> Result<Backend> {
 }
 
 /// The evdev key of a key record: a set-1 scan code, extended or not, or a virtual key.
-pub(super) fn evdev_key(input: &KEYBDINPUT) -> Option<u16> {
-    if input.dwFlags & KEYEVENTF_UNICODE != KEYBD_EVENT_FLAGS(0) {
-        return None;
-    }
-    let extended = input.dwFlags & KEYEVENTF_EXTENDEDKEY != KEYBD_EVENT_FLAGS(0);
-    if input.dwFlags & KEYEVENTF_SCANCODE == KEYBD_EVENT_FLAGS(0) {
+pub(super) fn evdev_key(code: Key, extended: bool) -> Option<u16> {
+    match code {
         // Keypad Enter shares its virtual key with Enter.
-        if extended && input.wVk.0 == 0x0d {
-            return Some(96);
-        }
-        return crate::keylayout::evdev_of_vk(input.wVk.0, None);
+        Key::Virtual(0x0d) if extended => Some(96),
+        Key::Virtual(vk) => crate::keylayout::evdev_of_vk(vk, None),
+        Key::Scan(scan) => scan_evdev(scan, extended),
     }
-    scan_evdev(input.wScan, extended)
 }
 
 /// USB keyboard usage on a Linux evdev keymap. Pause is a key of its
@@ -355,13 +349,25 @@ impl Devices {
         }
         Ok(())
     }
-    fn mouse(&self, input: &MOUSEINPUT, out: &mut Report) -> Result<()> {
-        let has = |flag: MOUSE_EVENT_FLAGS| input.dwFlags & flag != MOUSE_EVENT_FLAGS(0);
-        if has(MOUSEEVENTF_MOVE) {
-            if has(MOUSEEVENTF_ABSOLUTE) {
-                debug_assert!(has(MOUSEEVENTF_VIRTUALDESK));
+    fn emit(&self, input: Record, out: &mut Report) -> Result<()> {
+        match input {
+            Record::Key {
+                code,
+                extended,
+                down,
+            } => {
+                let code =
+                    evdev_key(code, extended).context("the client key has no Linux mapping")?;
+                self.keys(&[(code, down)])?;
+            }
+            Record::Unicode { unit, down } => {
+                if down {
+                    self.unicode(unit)?;
+                }
+            }
+            Record::Absolute { x, y } => {
                 debug_assert!(out.is_empty());
-                let (x, y) = (input.dx.clamp(0, 65535), input.dy.clamp(0, 65535));
+                let (x, y) = (x.clamp(0, 65535), y.clamp(0, 65535));
                 match &self.backend {
                     Backend::Uinput { tablet, .. } => {
                         tablet.emit(&[Emit(EV_ABS, 0, x), Emit(EV_ABS, 1, y), SYN])?;
@@ -372,40 +378,34 @@ impl Devices {
                         .unwrap_or_else(PoisonError::into_inner)
                         .absolute(x, y)?,
                 }
-            } else {
-                if input.dx != 0 {
-                    out.push(Emit(EV_REL, REL_X, input.dx));
+            }
+            Record::Relative { x, y } => {
+                if x != 0 {
+                    out.push(Emit(EV_REL, REL_X, x));
                 }
-                if input.dy != 0 {
-                    out.push(Emit(EV_REL, REL_Y, input.dy));
+                if y != 0 {
+                    out.push(Emit(EV_REL, REL_Y, y));
                 }
                 out.push(SYN);
-                if input.dwFlags == MOUSEEVENTF_MOVE {
-                    return Ok(());
-                }
             }
-        }
-        for (down, up, button) in [
-            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
-            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 1),
-            (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 2),
-            // BTN_SIDE and BTN_EXTRA.
-            (
-                MOUSEEVENTF_XDOWN,
-                MOUSEEVENTF_XUP,
-                if input.mouseData == 2 { 4 } else { 3 },
-            ),
-        ] {
-            if has(down) || has(up) {
-                out.extend([Emit(EV_KEY, BTN_LEFT + button, i32::from(has(down))), SYN]);
+            Record::Button { button, down } => {
+                // Moonlight sends middle before right. Evdev puts right first.
+                let offset = match button {
+                    1 => 0,
+                    2 => 2,
+                    3 => 1,
+                    5 => 4,
+                    _ => 3,
+                };
+                out.extend([Emit(EV_KEY, BTN_LEFT + offset, i32::from(down)), SYN]);
             }
-        }
-        for (flag, index, hi_res, notch) in [
-            (MOUSEEVENTF_WHEEL, 0, REL_WHEEL_HI_RES, REL_WHEEL),
-            (MOUSEEVENTF_HWHEEL, 1, REL_HWHEEL_HI_RES, REL_HWHEEL),
-        ] {
-            if has(flag) {
-                let amount = input.mouseData as i32;
+            Record::Scroll { amount, horizontal } => {
+                let index = usize::from(horizontal);
+                let (hi_res, notch) = if horizontal {
+                    (REL_HWHEEL_HI_RES, REL_HWHEEL)
+                } else {
+                    (REL_WHEEL_HI_RES, REL_WHEEL)
+                };
                 let mut left = self.notches.lock().unwrap_or_else(PoisonError::into_inner);
                 left[index] = left[index].saturating_add(amount);
                 let whole = left[index] / 120;
@@ -433,7 +433,7 @@ impl Devices {
         result
     }
     /// How many of `inputs` went out, in order, and why the next did not.
-    pub(super) fn inject(&self, inputs: &[INPUT]) -> (usize, Result<()>) {
+    pub(super) fn inject(&self, inputs: &[Record]) -> (usize, Result<()>) {
         if crate::process::console_moved_on() {
             return (0, Err(anyhow::anyhow!("the graphical login is inactive")));
         }
@@ -450,37 +450,16 @@ impl Devices {
         // press only once the write that carries it has actually succeeded.
         let mut sent = 0;
         for (index, input) in inputs.iter().enumerate() {
-            let motion = if input.r#type == INPUT_KEYBOARD {
-                None
-            } else {
-                // SAFETY: every other record holds a mouse event.
-                Some(unsafe { &input.Anonymous.mi })
-            };
-            if motion.is_none_or(|m| m.dwFlags & MOUSEEVENTF_ABSOLUTE != MOUSE_EVENT_FLAGS(0)) {
+            if matches!(
+                input,
+                Record::Key { .. } | Record::Unicode { .. } | Record::Absolute { .. }
+            ) {
                 if let Err(error) = self.flush(&mut mouse) {
                     return (sent, Err(error));
                 }
                 sent = index;
             }
-            let result = if let Some(motion) = motion {
-                self.mouse(motion, &mut mouse)
-            } else {
-                // SAFETY: a keyboard record holds a key event.
-                let key = unsafe { input.Anonymous.ki };
-                let down = key.dwFlags & KEYEVENTF_KEYUP == KEYBD_EVENT_FLAGS(0);
-                if key.dwFlags & KEYEVENTF_UNICODE != KEYBD_EVENT_FLAGS(0) {
-                    if down {
-                        self.unicode(key.wScan)
-                    } else {
-                        Ok(())
-                    }
-                } else if let Some(code) = evdev_key(&key) {
-                    self.keys(&[(code, down)])
-                } else {
-                    Err(anyhow::anyhow!("the client key has no Linux mapping"))
-                }
-            };
-            if let Err(error) = result {
+            if let Err(error) = self.emit(*input, &mut mouse) {
                 return (sent, Err(error));
             }
             if mouse.is_empty() {
@@ -505,7 +484,7 @@ impl Lease {
 
     /// The route stays fixed for the life of this injector. A disconnected game
     /// must never deliver a key (even its release) to the login desktop.
-    pub(super) fn inject(&self, inputs: &[INPUT]) -> (usize, Result<()>) {
+    pub(super) fn inject(&self, inputs: &[Record]) -> (usize, Result<()>) {
         self.0.inject(inputs)
     }
 }
@@ -517,16 +496,7 @@ pub(crate) fn nudge() -> Result<()> {
         "a headless game does not wake the desktop"
     );
     let lease = acquire(None)?;
-    let motion = |x| INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dx: x,
-                dwFlags: MOUSEEVENTF_MOVE,
-                ..Default::default()
-            },
-        },
-    };
+    let motion = |x| Record::Relative { x, y: 0 };
     // A device plugged just now is opened by the desktop first.
     if available() && Arc::strong_count(&lease.0) == 1 {
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -544,7 +514,6 @@ mod tests {
 
     #[test]
     fn refused_mouse_batch_cannot_claim_a_press_before_a_key() {
-        use super::super::Injector;
         let sink = || Device::test_file(tempfile::tempfile().unwrap());
         let devices = Devices::new(Backend::Uinput {
             keyboard: sink(),
@@ -552,25 +521,23 @@ mod tests {
             tablet: sink(),
         });
         let (sent, result) = devices.inject(&[
-            Injector::key(0x41, true, false),
-            Injector::button(1, true),
-            Injector::button(2, true),
-            Injector::key(0x41, false, false),
+            Record::virtual_key(0x41, true),
+            Record::Button {
+                button: 1,
+                down: true,
+            },
+            Record::Button {
+                button: 2,
+                down: true,
+            },
+            Record::virtual_key(0x41, false),
         ]);
         assert_eq!(sent, 1);
         assert!(result.is_err());
     }
 
     fn scan(code: u16, extended: bool) -> Option<u16> {
-        evdev_key(&KEYBDINPUT {
-            wScan: code,
-            dwFlags: if extended {
-                KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY
-            } else {
-                KEYEVENTF_SCANCODE
-            },
-            ..Default::default()
-        })
+        evdev_key(Key::Scan(code), extended)
     }
     #[test]
     fn scan_codes_become_evdev_keys() {

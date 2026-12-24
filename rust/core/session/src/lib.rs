@@ -31,6 +31,7 @@ pub mod game_settings;
 pub mod gamepad_thread;
 pub mod host_service;
 pub mod hub_sync;
+pub mod input_dispatch;
 pub mod installed_by;
 pub mod invites;
 pub mod launch_curtain;

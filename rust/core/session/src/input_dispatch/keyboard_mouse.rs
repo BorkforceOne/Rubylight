@@ -1,35 +1,34 @@
-//! Keyboard and mouse injection, batching, and held-key ownership.
+//! Keyboard and pointer timing, batching, and held-key ownership.
 
 use super::*;
 
-impl Injector {
-    #[cfg(windows)]
-    fn delivery(&self, inputs: &[INPUT]) -> (usize, Option<String>) {
-        let sent = self.deliver(inputs);
-        let refused = (sent < inputs.len()).then(|| {
-            format!(
-                "Windows input injection failed: {}",
-                std::io::Error::last_os_error()
-            )
-        });
-        (sent, refused)
-    }
-    /// Inject input now.
-    fn send(&self, inputs: &[INPUT]) -> Result<()> {
-        if let Some(error) = self.delivery(inputs).1 {
+impl<T: Target> Dispatch<T> {
+    fn send(&self, inputs: &[T::Native], forced: Option<MouseRoute>) -> Result<()> {
+        if let Some(error) = self.0.delivery(inputs, &[], forced).1 {
             bail!(error);
         }
         Ok(())
     }
-    fn send_with_route(&self, inputs: &[INPUT], route: MouseRoute) -> Result<()> {
-        self.with_forced_route(route, || self.send(inputs))
+    /// A mouse release must follow the exact path of its matching press.
+    fn send_held(&self, keyboard: bool, id: u32, input: T::Native) -> Result<()> {
+        let route = if keyboard {
+            None
+        } else if id & VIRTUAL_BUTTON_FLAG != 0 {
+            Some(MouseRoute::Virtual)
+        } else {
+            Some(MouseRoute::Injection)
+        };
+        self.send(&[input], route)
     }
     /// Record only the keyboard and mouse presses accepted by the host.
     pub(super) fn flush_locked(&mut self, _order: &std::sync::MutexGuard<'_, ()>) {
         if self.pending.inputs.is_empty() {
             return;
         }
-        let (sent, refused) = self.delivery(&self.pending.inputs);
+        let (sent, refused) = self
+            .0
+            .delivery(&self.pending.inputs, &self.pending.routes, None);
+        self.pending.routes.clear();
         self.pending.inputs.clear();
         let mut events = std::mem::take(&mut self.pending.events);
         for (end, press) in events.drain(..) {
@@ -70,9 +69,8 @@ impl Injector {
         // Keys the VHF virtual keyboard takes get OS-native typematic repeat from
         // kbdhid.sys. One it refused, because its driver just went away, was sent
         // with SendInput and needs software repeat like any other.
-        let native = |key: HidKey| HELD_KEY_ROUTES.lock().unwrap().get(&key) != Some(&false);
         if let Some(modifiers) = press.repeat
-            && !press.virtual_key.is_some_and(native)
+            && !press.virtual_key.is_some_and(KeyboardRoute::repeats)
             && let Some(delay) = self.policy.repeat_delay
         {
             // A second held key takes over repeating; the key it displaces
@@ -116,30 +114,17 @@ impl Injector {
             .iter()
             .any(|(_, press)| press.as_ref().is_some_and(|p| p.keyboard == keyboard))
     }
-    pub(super) fn key(key: u16, down: bool, unicode: bool) -> INPUT {
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(if unicode { 0 } else { key }),
-                    wScan: if unicode { key } else { 0 },
-                    dwFlags: (if down {
-                        KEYBD_EVENT_FLAGS(0)
-                    } else {
-                        KEYEVENTF_KEYUP
-                    }) | if unicode {
-                        KEYEVENTF_UNICODE
-                    } else if legacy_extended_key(key) {
-                        KEYEVENTF_EXTENDEDKEY
-                    } else {
-                        KEYBD_EVENT_FLAGS(0)
-                    },
-                    ..Default::default()
-                },
-            },
-        }
+    pub(super) fn key(key: u16, down: bool, unicode: bool) -> T::Native {
+        T::record(if unicode {
+            Record::Unicode { unit: key, down }
+        } else {
+            Record::virtual_key(key, down)
+        })
     }
-    pub(super) fn key_scan(&self, key: u32, down: bool, flags: u8) -> INPUT {
+    pub(super) fn button(button: u8, down: bool) -> T::Native {
+        T::record(Record::Button { button, down })
+    }
+    pub(super) fn key_scan(&self, key: u32, down: bool, flags: u8) -> T::Native {
         Self::keyboard_input(
             key,
             down,
@@ -148,90 +133,37 @@ impl Injector {
             self.layout.as_ref(),
         )
     }
-    fn keyboard_input(
+    pub(super) fn keyboard_input(
         key: u32,
         down: bool,
         flags: u8,
         always_send_scancodes: bool,
-        layout: Option<&crate::keylayout::Layout>,
-    ) -> INPUT {
+        layout: Option<&T::Layout>,
+    ) -> T::Native {
         let extended = key & EXPLICIT_EXTENDED_KEY != 0;
         let key = key as u16;
-        let mut input = Self::key(key, down, false);
-        if extended {
-            // SAFETY: Self::key constructed a keyboard INPUT, so its ki union field is initialized.
-            unsafe { input.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY };
-        }
         // Normalized Moonlight VKs always use the fixed US table. Non-normalized
-        // keys get scan codes only when the administrator asks for it: from the
-        // device's layout when it is known, else from the host's.
+        // keys use the client's layout, falling back to the host only when configured.
         let scan = if key == 0x2c && (flags & 1 == 0 || always_send_scancodes) {
-            // Print Screen is E0 37. The retained table's SysRq scan 54
-            // stops working when a newer client marks it extended.
+            // Print Screen is E0 37. The legacy SysRq scan 54 fails for newer clients.
             0x37
         } else if flags & 1 == 0 {
-            crate::keylayout::SCANCODES[(key & 255) as usize] as u16
+            u16::from(SCANCODES[(key & 255) as usize])
         } else if always_send_scancodes && !matches!(key, 0x5b | 0x5c | 0x13) {
-            match layout.and_then(|layout| layout.scancode(key)) {
-                Some(scan) => u16::from(scan),
-                // SAFETY: MapVirtualKeyW takes a virtual-key value and a valid mapping constant, with no borrowed pointers.
-                None => unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) as u16 },
-            }
+            T::scancode(key, layout)
         } else {
             0
         };
-        if scan != 0 {
-            // SAFETY: Self::key constructed a keyboard INPUT, so its ki union field is initialized.
-            unsafe {
-                input.Anonymous.ki.wVk = VIRTUAL_KEY(0);
-                input.Anonymous.ki.wScan = scan;
-                input.Anonymous.ki.dwFlags |= KEYEVENTF_SCANCODE;
-            }
-        }
-        input
-    }
-    pub(super) fn mouse(dx: i32, dy: i32, data: u32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
-        INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx,
-                    dy,
-                    mouseData: data,
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        }
-    }
-    pub(super) fn button(button: u8, down: bool) -> INPUT {
-        let flag = match (button, down) {
-            (1, true) => MOUSEEVENTF_LEFTDOWN,
-            (1, false) => MOUSEEVENTF_LEFTUP,
-            (2, true) => MOUSEEVENTF_MIDDLEDOWN,
-            (2, false) => MOUSEEVENTF_MIDDLEUP,
-            (3, true) => MOUSEEVENTF_RIGHTDOWN,
-            (3, false) => MOUSEEVENTF_RIGHTUP,
-            (_, true) => MOUSEEVENTF_XDOWN,
-            (_, false) => MOUSEEVENTF_XUP,
+        let code = if scan == 0 {
+            Key::Virtual(key)
+        } else {
+            Key::Scan(scan)
         };
-        Self::mouse(
-            0,
-            0,
-            if button >= 4 {
-                u32::from(button - 3)
-            } else {
-                0
-            },
-            flag,
-        )
-    }
-    pub fn next_due(&self) -> Option<std::time::Instant> {
-        self.left_release
-            .into_iter()
-            .chain(self.repeat.map(|(_, _, _, due)| due))
-            .chain(self.deferred_key_releases.iter().map(|entry| entry.due))
-            .min()
+        T::record(Record::Key {
+            code,
+            extended: extended || legacy_extended_key(key),
+            down,
+        })
     }
     /// Delayed releases and key repeat have their own deadlines; waiting for
     /// the 8 ms feedback tick would make a 10 ms release take up to 18 ms.
@@ -251,7 +183,7 @@ impl Injector {
         {
             self.repeat = Some((key, flags, modifiers, now + self.policy.repeat_period));
             let _order = SEND_ORDER.lock().unwrap();
-            let (inputs, force_sendinput) = {
+            let (target, mods, forced) = {
                 let held = HELD.lock().unwrap();
                 let mods = unheld_modifiers(key, modifiers, &self.keys, &held);
                 let target = Self::keyboard_input(
@@ -261,21 +193,15 @@ impl Injector {
                     self.policy.always_send_scancodes,
                     self.layout.as_ref(),
                 );
-                // SAFETY: `target` was built by `Self::keyboard_input` as `INPUT_KEYBOARD`.
-                let target_vhf = virtual_route::vhf_keyboard_event(unsafe { &target.Anonymous.ki })
-                    .is_some_and(|(hid_key, _)| {
-                        HELD_KEY_ROUTES.lock().unwrap().get(&hid_key) != Some(&false)
-                    });
-                (
-                    Self::with_modifiers(target, mods, self.policy.always_send_scancodes),
-                    mods != 0 && !target_vhf,
-                )
+                let forced = (mods != 0
+                    && !T::key_route(&target).is_some_and(KeyboardRoute::repeats))
+                .then_some(MouseRoute::Injection);
+                (target, mods, forced)
             };
-            let result = if force_sendinput {
-                self.send_with_route(&inputs, MouseRoute::Injection)
-            } else {
-                self.send(&inputs)
-            };
+            let result =
+                Self::with_modifiers(target, mods, self.policy.always_send_scancodes, |inputs| {
+                    self.send(inputs, forced)
+                });
             if let Err(error) = result {
                 first.get_or_insert(error);
             }
@@ -404,41 +330,30 @@ impl Injector {
         unheld_modifiers(key, reported, &self.keys, held)
     }
     /// The key's input surrounded by temporary presses of `modifiers`.
-    pub(super) fn with_modifiers(
-        key: INPUT,
+    pub(super) fn with_modifiers<R>(
+        key: T::Native,
         modifiers: u8,
         always_send_scancodes: bool,
-    ) -> Vec<INPUT> {
-        let generic = [
-            (MODIFIER_SHIFT, 0x10),
-            (MODIFIER_CTRL, 0x11),
+        use_inputs: impl FnOnce(&[T::Native]) -> R,
+    ) -> R {
+        if modifiers == 0 {
+            return use_inputs(&[key]);
+        }
+        // Grow out from the target so modifiers come up in reverse order.
+        let mut chord = [key; 7];
+        let mut n = 0;
+        for (mask, vk) in [
             (MODIFIER_ALT, 0x12),
-        ];
-        let mut inputs = Vec::with_capacity(7);
-        for (mask, vk) in generic {
+            (MODIFIER_CTRL, 0x11),
+            (MODIFIER_SHIFT, 0x10),
+        ] {
             if modifiers & mask != 0 {
-                inputs.push(Self::keyboard_input(
-                    vk,
-                    true,
-                    0,
-                    always_send_scancodes,
-                    None,
-                ));
+                n += 1;
+                chord[3 - n] = Self::keyboard_input(vk, true, 0, always_send_scancodes, None);
+                chord[3 + n] = Self::keyboard_input(vk, false, 0, always_send_scancodes, None);
             }
         }
-        inputs.push(key);
-        for (mask, vk) in generic.iter().rev() {
-            if modifiers & mask != 0 {
-                inputs.push(Self::keyboard_input(
-                    *vk,
-                    false,
-                    0,
-                    always_send_scancodes,
-                    None,
-                ));
-            }
-        }
-        inputs
+        use_inputs(&chord[3 - n..=3 + n])
     }
     /// One repeat of a held key. The modifiers pressed around it at key-down
     /// are pressed again only while still no client holds them: the repeat
@@ -451,12 +366,13 @@ impl Injector {
         keys: &BTreeSet<u32>,
         held: &BTreeMap<(bool, u32), usize>,
         always_send_scancodes: bool,
-        layout: Option<&crate::keylayout::Layout>,
-    ) -> Vec<INPUT> {
+        layout: Option<&T::Layout>,
+    ) -> Vec<T::Native> {
         Self::with_modifiers(
             Self::keyboard_input(key, true, flags, always_send_scancodes, layout),
             unheld_modifiers(key, modifiers, keys, held),
             always_send_scancodes,
+            <[_]>::to_vec,
         )
     }
     #[cfg(test)]
@@ -466,7 +382,7 @@ impl Injector {
         id: u32,
         down: bool,
         owned: bool,
-        input: INPUT,
+        input: T::Native,
     ) -> Result<()> {
         let order = SEND_ORDER.lock().unwrap();
         self.held_locked(&order, keyboard, id, down, owned, input)
@@ -478,7 +394,7 @@ impl Injector {
         id: u32,
         down: bool,
         owned: bool,
-        input: INPUT,
+        input: T::Native,
     ) -> Result<()> {
         let mut send = None;
         Self::update_held(
@@ -495,7 +411,7 @@ impl Injector {
         let Some(input) = send else {
             return Ok(());
         };
-        let sent = self.send(&[input]);
+        let sent = self.send_held(keyboard, id, input);
         if sent.is_err() && down {
             // A refused press is not held, as when it was sent under HELD.
             let mut held = HELD.lock().unwrap();
@@ -507,12 +423,12 @@ impl Injector {
         sent
     }
     /// Update `held` for releasing an owned key/button and return the release
-    /// `INPUT` when this was the last owner.
+    /// `T::Native` when this was the last owner.
     fn take_held_release(
         held: &mut BTreeMap<(bool, u32), usize>,
         identity: (bool, u32),
-        input: INPUT,
-    ) -> Option<INPUT> {
+        input: T::Native,
+    ) -> Option<T::Native> {
         let mut pending = None;
         let _ = Self::update_held(held, identity, false, true, input, |inputs| {
             pending = Some(inputs[0]);
@@ -526,15 +442,15 @@ impl Injector {
     pub(super) fn release_held(
         held: &mut BTreeMap<(bool, u32), usize>,
         identity: (bool, u32),
-        input: INPUT,
-        mut send: impl FnMut(&[INPUT]) -> Result<()>,
+        input: T::Native,
+        mut send: impl FnMut(&[T::Native]) -> Result<()>,
     ) -> Result<()> {
         let Some(input) = Self::take_held_release(held, identity, input) else {
             return Ok(());
         };
         send(&[input]).or_else(|_| send(&[input]))
     }
-    pub(super) fn release_owned(&self, keyboard: bool, id: u32, input: INPUT) -> Result<()> {
+    pub(super) fn release_owned(&self, keyboard: bool, id: u32, input: T::Native) -> Result<()> {
         let order = SEND_ORDER.lock().unwrap();
         self.release_owned_locked(&order, keyboard, id, input)
     }
@@ -545,7 +461,7 @@ impl Injector {
         _order: &std::sync::MutexGuard<'_, ()>,
         keyboard: bool,
         id: u32,
-        input: INPUT,
+        input: T::Native,
     ) -> Result<()> {
         let pending = {
             let mut held = HELD.lock().unwrap();
@@ -554,15 +470,16 @@ impl Injector {
         let Some(input) = pending else {
             return Ok(());
         };
-        self.send(&[input]).or_else(|_| self.send(&[input]))
+        self.send_held(keyboard, id, input)
+            .or_else(|_| self.send_held(keyboard, id, input))
     }
     pub(super) fn update_held(
         held: &mut BTreeMap<(bool, u32), usize>,
         identity: (bool, u32),
         down: bool,
         owned: bool,
-        input: INPUT,
-        send: impl FnOnce(&[INPUT]) -> Result<()>,
+        input: T::Native,
+        send: impl FnOnce(&[T::Native]) -> Result<()>,
     ) -> Result<()> {
         let count = held.get(&identity).copied().unwrap_or(0);
         if down {
@@ -589,25 +506,12 @@ impl Injector {
         Ok(())
     }
 }
-/// Inject input, following the input desktop when Windows refuses it: a UAC
-/// prompt or the lock screen runs on the secure desktop. Returns how many
-/// inputs Windows took, which it takes in order.
-#[cfg(windows)]
-pub(super) fn inject(inputs: &[INPUT]) -> usize {
-    // SAFETY: The INPUT slice is initialized, remains live throughout SendInput, and uses the exact INPUT structure size.
-    let send = |inputs: &[INPUT]| unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
-    let mut sent = send(inputs) as usize;
-    if sent < inputs.len() && follow_input_desktop() {
-        sent += send(&inputs[sent..]) as usize;
-    }
-    sent
-}
 // Moonlight 6.2 adds MODIFIER_EXTENDED (0x10) for keys such as keypad
 // Enter that share a VK with a non-extended key. Keep this identity through
 // held-key ownership, repeats and disconnect cleanup without changing the VK.
 const MODIFIER_EXTENDED: u8 = 0x10;
 pub(super) const EXPLICIT_EXTENDED_KEY: u32 = 1 << 16;
-fn legacy_extended_key(key: u16) -> bool {
+pub(super) fn legacy_extended_key(key: u16) -> bool {
     // Older/non-Windows clients do not mark these VKs extended. Without E0, media
     // scans become letter keys, browser scans become function keys, and NumLock
     // (0x90, scan 0x45) becomes Pause/Break on `SendInput`.
@@ -676,5 +580,4 @@ fn unheld_modifiers(
 }
 
 #[cfg(test)]
-#[cfg_attr(target_os = "linux", path = "keyboard_mouse/tests.rs")]
 mod tests;

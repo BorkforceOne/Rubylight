@@ -454,7 +454,7 @@ impl Touchpad {
 impl Injector {
     fn contact_tap(&mut self, event: u8, rect: RECT, screen: RECT, x: f32, y: f32, alone: bool) {
         if !alone || !matches!(event, 1 | 2) {
-            self.tap.cancel();
+            self.input.tap.cancel();
             return;
         }
         let (x, y) = self.on_display(x, y);
@@ -485,7 +485,7 @@ impl Injector {
         sent
     }
     pub(super) fn cancel_touches(&mut self) -> Result<()> {
-        self.tap.cancel();
+        self.input.tap.cancel();
         self.touch.moves.clear();
         let mut out = Report::new();
         for slot in 0..CONTACTS {
@@ -607,7 +607,7 @@ impl Injector {
         roll: u16,
     ) -> Result<()> {
         if matches!(event, 4 | 6 | 7) {
-            self.tap.cancel();
+            self.input.tap.cancel();
             return self.pen.cancel();
         }
         if self.pen.tool.is_none() && !matches!(event, 0 | 1) {
@@ -694,7 +694,7 @@ impl Injector {
         if self.game.is_some()
             || gamescope::reserved()
             || self.touchpad_refused
-            || !self.policy.native_touchpad
+            || !self.input.policy.native_touchpad
         {
             return;
         }
@@ -704,12 +704,12 @@ impl Injector {
             match Touchpad::create(size) {
                 Ok(pad) => {
                     tracing::info!(width_mm, height_mm, "virtual touchpad plugged");
-                    self.warnings.clear("touchpad");
+                    self.input.warnings.clear("touchpad");
                     self.touchpad = Some(pad);
                 }
                 Err(error) => {
                     self.touchpad_refused = true;
-                    self.warnings.set(
+                    self.input.warnings.set(
                         "touchpad",
                         format!("The client's touchpad cannot be used: {error:#}"),
                     );
@@ -720,7 +720,7 @@ impl Injector {
         if let Some(pad) = &mut self.touchpad
             && let Err(error) = pad.apply(buttons, contacts)
         {
-            self.warnings.set(
+            self.input.warnings.set(
                 "touchpad",
                 format!("Touchpad report failed ({error:#}). Reconnecting the virtual touchpad."),
             );

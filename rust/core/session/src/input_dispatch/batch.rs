@@ -1,13 +1,13 @@
-//! Input event batching, staging, and per-event dispatch for [`Injector`].
+//! Input event batching, staging, and per-event dispatch for [`Dispatch`].
 
 use super::*;
 
-impl Injector {
+impl<T: Target> Dispatch<T> {
     pub fn apply(&mut self, e: &Event) -> Result<()> {
         let mut errors = self.apply_all(std::slice::from_ref(e));
         errors.pop().map_or(Ok(()), Err)
     }
-    /// Apply a pass of events in order, with one SendInput call where the
+    /// Apply a pass of events in order, with one native call where the
     /// order allows; returns why events failed.
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
         if tracing::enabled!(target: "input_timing", tracing::Level::TRACE) {
@@ -15,7 +15,7 @@ impl Injector {
                 if let Event::Relative { x, y } = e {
                     tracing::trace!(
                         target: "input_timing",
-                        qpc = virtual_hid::qpc(),
+                        qpc = T::qpc(),
                         x,
                         y,
                         "arrived"
@@ -60,7 +60,7 @@ impl Injector {
                 self.pending.errors.push(error);
             }
         }
-        if let Err(error) = self.flush_touch_moves() {
+        if let Err(error) = self.0.flush_touch_moves() {
             self.pending.errors.push(error);
         }
         self.flush_and_sync_locked(&order);
@@ -71,7 +71,7 @@ impl Injector {
     }
     /// Pre-initializes `self.gamepads` outside `SEND_ORDER` when `events` will press
     /// `guide_button_hotkey`.
-    fn ensure_gamepads_for_guide(&mut self, events: &[Event]) {
+    pub(super) fn ensure_gamepads_for_guide(&mut self, events: &[Event]) {
         if self.gamepads.is_some() || !self.policy.controller || !self.client_controller_allowed {
             return;
         }
@@ -109,8 +109,9 @@ impl Injector {
             self.pending.errors.push(error.into());
             return;
         }
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.send_batch(&mut self.pending.pad_batch);
+        let state = self.0.state_mut();
+        if let Some(gamepads) = &state.gamepads {
+            gamepads.send_batch(&mut state.pending.pad_batch);
         }
     }
     /// Add an event's keyboard and mouse input to the pass, or apply it.
@@ -121,7 +122,7 @@ impl Injector {
         use Event::*;
         // Touch moves held back go out before anything that follows them.
         if !matches!(e, Touch { event: 3, .. })
-            && let Err(error) = self.flush_touch_moves()
+            && let Err(error) = self.0.flush_touch_moves()
         {
             self.pending.errors.push(error);
         }
@@ -135,15 +136,10 @@ impl Injector {
             // Under a host resolution cap those are the coded picture's pixels, not the
             // larger display's, so tap slop and scroll distance feel slightly finer (absolute
             // positions still map onto the whole display).
-            let size = self.stream.or_else(|| {
-                let rect = self.rect?;
-                Some((
-                    u32::try_from(rect.right - rect.left).ok()?,
-                    u32::try_from(rect.bottom - rect.top).ok()?,
-                ))
-            });
-            let inputs = self.touch_profile.translate(
-                &self.policy.touch,
+            let size = self.0.stream().or_else(|| self.0.rect()?.size());
+            let state = self.0.state_mut();
+            let inputs = state.touch_profile.translate(
+                &state.policy.touch,
                 event,
                 id,
                 [x, y],
@@ -220,12 +216,10 @@ impl Injector {
         match e {
             Relative { x, y } => {
                 self.absolute = false;
-                self.pending.push_auto(Self::mouse(
-                    i32::from(*x),
-                    i32::from(*y),
-                    0,
-                    MOUSEEVENTF_MOVE,
-                ));
+                self.pending.push_auto(T::record(Record::Relative {
+                    x: i32::from(*x),
+                    y: i32::from(*y),
+                }));
             }
             Absolute {
                 x,
@@ -234,64 +228,17 @@ impl Injector {
                 height,
             } => {
                 self.absolute = true;
-                let Some(rect) = self.display() else {
+                let Some(mapping) = self.0.mapping() else {
                     return Ok(None);
                 };
-                let screen = *self
-                    .virtual_screen
-                    .get_or_insert_with(display_rect::virtual_screen);
-                let left = screen.left;
-                let top = screen.top;
-                let w = (screen.right - screen.left).max(1);
-                let h = (screen.bottom - screen.top).max(1);
-                // The client's far edge is the display's last pixel, not the
-                // first pixel of its neighbour.
-                let (width, height) = (i64::from(*width).max(1), i64::from(*height).max(1));
-                let (span_x, span_y) = (
-                    i64::from((rect.right - rect.left - 1).max(0)),
-                    i64::from((rect.bottom - rect.top - 1).max(0)),
-                );
-                let (px, py) = match self.picture() {
-                    // The client's size is the stream's picture with its bars.
-                    Some((stream, picture)) => {
-                        let (fx, fy) = butterpollo_media_policy::display_policy::stream_to_picture(
-                            (
-                                i64::from(*x).clamp(0, width) as f64 / width as f64,
-                                i64::from(*y).clamp(0, height) as f64 / height as f64,
-                            ),
-                            stream,
-                            picture,
-                        );
-                        (
-                            rect.left + (fx * span_x as f64).round() as i32,
-                            rect.top + (fy * span_y as f64).round() as i32,
-                        )
-                    }
-                    None => (
-                        rect.left
-                            + ((i64::from(*x).clamp(0, width) * span_x + width / 2) / width) as i32,
-                        rect.top
-                            + ((i64::from(*y).clamp(0, height) * span_y + height / 2) / height)
-                                as i32,
-                    ),
-                };
-                #[cfg(target_os = "linux")]
-                {
-                    self.absolute_at = Some(POINT { x: px, y: py });
-                }
-                let denom_x = i64::from((w - 1).max(1));
-                let denom_y = i64::from((h - 1).max(1));
-                let rx = i64::from(px - left).clamp(0, denom_x);
-                let ry = i64::from(py - top).clamp(0, denom_y);
-                self.pending.push_auto(Self::mouse(
-                    ((rx * 65535 + denom_x / 2) / denom_x) as i32,
-                    ((ry * 65535 + denom_y / 2) / denom_y) as i32,
-                    0,
-                    MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                ));
+                let (at, motion) = mapping.absolute(*x, *y, *width, *height);
+                self.0.moved_to(at[0], at[1]);
+                self.pending.push_auto(T::record(motion));
             }
             // A press belongs to the position that was dropped before it.
-            MouseButton { down: true, .. } if self.resizing && self.absolute => return Ok(None),
+            MouseButton { down: true, .. } if self.0.resizing() && self.absolute => {
+                return Ok(None);
+            }
             MouseButton { button, down } => {
                 // With absolute input (touch, pen, a tablet), Moonlight sends a
                 // right press right after a left release for a long press: the
@@ -308,7 +255,7 @@ impl Injector {
                         return Ok(None);
                     }
                     if *down && self.left_release.take().is_some() {
-                        // Still down in Windows: its release never went out.
+                        // Still down in the host: its release never went out.
                         self.buttons.insert(*button);
                         if std::mem::take(&mut self.left_release_virtual) {
                             self.virtual_buttons.insert(*button);
@@ -318,7 +265,7 @@ impl Injector {
                 }
                 let owned = self.buttons.contains(button);
                 let virtual_route = if *down {
-                    !owned && self.virtual_mouse_ready()
+                    !owned && self.0.virtual_mouse_ready()
                 } else {
                     owned && self.virtual_buttons.remove(button)
                 };
@@ -361,7 +308,7 @@ impl Injector {
                         virtual_key: None,
                     }));
                 }
-                // A release is recorded even when Windows refuses it.
+                // A release is recorded even when the target refuses it.
                 self.buttons.remove(button);
             }
             Scroll { amount, horizontal } => {
@@ -377,16 +324,10 @@ impl Injector {
                 if amount == 0 {
                     return Ok(None);
                 }
-                self.pending.push_auto(Self::mouse(
-                    0,
-                    0,
-                    amount as u32,
-                    if *horizontal {
-                        MOUSEEVENTF_HWHEEL
-                    } else {
-                        MOUSEEVENTF_WHEEL
-                    },
-                ));
+                self.pending.push_auto(T::record(Record::Scroll {
+                    amount,
+                    horizontal: *horizontal,
+                }));
             }
             Keyboard {
                 key,
@@ -499,28 +440,24 @@ impl Injector {
                     // on SendInput whenever the wrapped target cannot use VHF HID.
                     let count = held.get(&(true, key)).copied().unwrap_or(0);
                     if count == 0 {
-                        // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
-                        let route =
-                            if virtual_route::is_vhf_keyboard_input(unsafe { &input.Anonymous.ki })
-                            {
-                                MouseRoute::Auto
-                            } else {
-                                MouseRoute::Injection
-                            };
-                        for item in Self::with_modifiers(input, modifiers, always_send_scancodes) {
-                            pending.push_routed(item, route);
-                        }
+                        let route = if T::key_route(&input).is_some() {
+                            MouseRoute::Auto
+                        } else {
+                            MouseRoute::Injection
+                        };
+                        Self::with_modifiers(input, modifiers, always_send_scancodes, |items| {
+                            for &item in items {
+                                pending.push_routed(item, route);
+                            }
+                        });
                     }
                     held.insert((true, key), count + 1);
                 }
-                // A press Windows refuses is not held; a release is recorded
-                // even when Windows refuses it, or the key keeps repeating.
+                // A press the target refuses is not held; a release is recorded
+                // even when the target refuses it, or the key keeps repeating.
                 if *down {
-                    // SAFETY: `input` was built by `self.key_scan` as `INPUT_KEYBOARD`.
-                    let event = virtual_route::vhf_keyboard_event(unsafe { &input.Anonymous.ki });
-                    let virtual_key = event
-                        .filter(|_| self.virtual_keyboard_ready())
-                        .map(|(key, _)| key);
+                    let virtual_key =
+                        T::key_route(&input).filter(|_| self.0.virtual_keyboard_ready());
                     return Ok(Some(Press {
                         keyboard: true,
                         id: key,
@@ -548,48 +485,13 @@ impl Injector {
                     }
                 }
             }
-            Touch {
-                event,
-                id,
-                x,
-                y,
-                pressure,
-                major,
-                minor,
-                rotation,
-            } => self.touch(*event, *id, *x, *y, *pressure, *major, *minor, *rotation)?,
-            Pen {
-                event,
-                tool,
-                buttons,
-                x,
-                y,
-                pressure,
-                rotation,
-                tilt,
-                roll,
-            } => self.pen(
-                *event, *tool, *buttons, *x, *y, *pressure, *rotation, *tilt, *roll,
-            )?,
+            Touch { .. } | Pen { .. } | Touchpad { .. } => self.0.pointer_event(e)?,
             Haptics(enabled) => {
                 self.haptics = *enabled;
                 if let Some(gamepads) = &self.gamepads {
                     gamepads.set_haptics(*enabled);
                 }
             }
-            Touchpad {
-                buttons,
-                width_mm,
-                height_mm,
-                contacts,
-                contacts_len,
-                ..
-            } => self.touchpad_packet(
-                *buttons,
-                *width_mm,
-                *height_mm,
-                &contacts[..usize::from(*contacts_len)],
-            ),
             // Only the VHF Steam Controller profile takes them.
             Controller { .. }
             | SteamAttributes(_)
@@ -615,42 +517,4 @@ fn is_gamepad_event(e: &Event) -> bool {
             | Event::Battery { .. }
             | Event::Haptics(_)
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use butterpollo_input_policy::guide_hotkey::GuideHotkey;
-
-    #[test]
-    fn guide_hotkey_preinitializes_gamepads_before_send_order() {
-        let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-        injector.policy.controller = true;
-        injector.client_controller_allowed = true;
-        injector.policy.guide_button_hotkey = Some(GuideHotkey {
-            key: 0x7C, // F13
-            modifiers: 0,
-        });
-        injector.inject = |_| 0;
-
-        // Unrelated key does not spawn GamepadThread.
-        injector.ensure_gamepads_for_guide(&[Event::Keyboard {
-            key: 0x41,
-            down: true,
-            flags: 0,
-            modifiers: 0,
-        }]);
-        assert!(injector.gamepads.is_none());
-
-        // Matching guide hotkey initializes GamepadThread outside SEND_ORDER.
-        let errors = injector.apply_all(&[Event::Keyboard {
-            key: 0x7C,
-            down: true,
-            flags: 0,
-            modifiers: 0,
-        }]);
-        assert!(errors.is_empty(), "{errors:?}");
-        assert!(injector.gamepads.is_some());
-        assert!(injector.guide_hotkey.is_pressed());
-    }
 }

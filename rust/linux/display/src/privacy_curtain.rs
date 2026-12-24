@@ -187,7 +187,7 @@ impl CurtainHandle {
             socket = connection.as_fd().try_clone_to_owned()?;
             Box::new(move |ready| wayland::run(connection, &targets, poster, ready, &cancel))
         } else {
-            let (connection, screen) = desktop::x11rb::connect(None)?;
+            let (connection, screen) = desktop::x11::connect()?;
             socket = connection.stream().as_fd().try_clone_to_owned()?;
             Box::new(move |ready| x11::run(connection, screen, &targets, poster, ready, &cancel))
         };

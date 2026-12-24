@@ -9,7 +9,7 @@ fn overlapping_keybindings_keep_the_destination_held_and_repeating() {
         injector.policy.keybindings.insert(source, 0x46);
     }
     injector.apply(&key(0x70, true)).unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x46, true, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x46, true, 0)]]);
     let repeat = injector.repeat;
     let second = Event::Keyboard {
         key: 0x71,
@@ -28,9 +28,9 @@ fn overlapping_keybindings_keep_the_destination_held_and_repeating() {
     assert_eq!(injector.repeat, repeat);
     injector.repeat.as_mut().unwrap().3 = std::time::Instant::now();
     injector.due().unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x46, true, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x46, true, 0)]]);
     injector.apply(&key(0x71, false)).unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x46, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x46, false, 0)]]);
     assert!(injector.keys.is_empty() && injector.key_sources.is_empty());
     assert!(injector.repeat.is_none());
     assert!(!HELD.lock().unwrap().contains_key(&(true, 0x46)));
@@ -50,7 +50,7 @@ fn mapped_sources_share_one_owner_with_other_clients_and_disconnect_cleanup() {
             .is_empty()
     );
     second.apply(&key(0x47, true)).unwrap();
-    assert_eq!(calls(), [described(&[first.key_scan(0x47, true, 0)])]);
+    assert_eq!(calls(), [vec![first.key_scan(0x47, true, 0)]]);
     assert_eq!(HELD.lock().unwrap().get(&(true, 0x47)), Some(&2));
     first.release_all();
     first.release_all();
@@ -58,7 +58,7 @@ fn mapped_sources_share_one_owner_with_other_clients_and_disconnect_cleanup() {
     assert!(first.keys.is_empty() && first.key_sources.is_empty());
     assert_eq!(HELD.lock().unwrap().get(&(true, 0x47)), Some(&1));
     second.apply(&key(0x47, false)).unwrap();
-    assert_eq!(calls(), [described(&[second.key_scan(0x47, false, 0)])]);
+    assert_eq!(calls(), [vec![second.key_scan(0x47, false, 0)]]);
     assert!(!HELD.lock().unwrap().contains_key(&(true, 0x47)));
 }
 
@@ -103,12 +103,12 @@ fn remapped_enter_keys_retain_their_sources_when_release_loses_extension() {
         })
         .unwrap();
     assert_eq!(injector.key_sources.len(), 2);
-    assert_eq!(calls(), [described(&[injector.key_scan(0x49, true, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x49, true, 0)]]);
     injector.apply(&key(0x0d, false)).unwrap();
     assert!(calls().is_empty());
     assert_eq!(injector.key_sources.len(), 1);
     injector.apply(&key(0x0d, false)).unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x49, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x49, false, 0)]]);
     assert!(injector.keys.is_empty() && injector.key_sources.is_empty());
 }
 
@@ -128,16 +128,19 @@ fn a_pass_of_moves_keys_buttons_and_text_is_one_call_in_order() {
     assert!(injector.apply_all(&events).is_empty());
     assert_eq!(
         calls(),
-        [described(&[
-            Injector::mouse(1, 2, 0, MOUSEEVENTF_MOVE),
+        [vec![
+            Record::Relative { x: 1, y: 2 },
             injector.key_scan(0x42, true, 0),
             Injector::button(2, true),
-            Injector::mouse(0, 0, 120, MOUSEEVENTF_WHEEL),
+            Record::Scroll {
+                amount: 120,
+                horizontal: false
+            },
             Injector::key(u16::from(b'h'), true, true),
             Injector::key(u16::from(b'h'), false, true),
             Injector::key(u16::from(b'i'), true, true),
             Injector::key(u16::from(b'i'), false, true),
-        ])]
+        ]]
     );
     assert!(injector.keys.contains(&0x42) && injector.buttons.contains(&2));
     // Their releases in the next pass also share a call.
@@ -148,10 +151,10 @@ fn a_pass_of_moves_keys_buttons_and_text_is_one_call_in_order() {
     );
     assert_eq!(
         calls(),
-        [described(&[
+        [vec![
             injector.key_scan(0x42, false, 0),
             Injector::button(2, false),
-        ])]
+        ]]
     );
     assert!(injector.keys.is_empty() && injector.buttons.is_empty());
     let held = HELD.lock().unwrap();
@@ -173,9 +176,9 @@ fn a_press_and_its_release_in_one_pass_both_go_out_in_order() {
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x43, true, 0)]),
-            described(&[injector.key_scan(0x43, false, 0), Injector::button(3, true)]),
-            described(&[Injector::button(3, false)]),
+            vec![injector.key_scan(0x43, true, 0)],
+            vec![injector.key_scan(0x43, false, 0), Injector::button(3, true)],
+            vec![Injector::button(3, false)],
         ]
     );
     assert!(injector.keys.is_empty() && injector.buttons.is_empty());
@@ -204,18 +207,21 @@ fn a_burst_of_mixed_mouse_and_keys_keeps_every_event_in_order() {
     assert_eq!(
         calls(),
         [
-            described(&[
-                Injector::mouse(1, 2, 0, MOUSEEVENTF_MOVE),
+            vec![
+                Record::Relative { x: 1, y: 2 },
                 injector.key_scan(0x5c, true, 0),
-                Injector::mouse(3, 1, 0, MOUSEEVENTF_MOVE),
+                Record::Relative { x: 3, y: 1 },
                 Injector::button(9, true),
-                Injector::mouse(0, 0, 120, MOUSEEVENTF_WHEEL),
-            ]),
-            described(&[
+                Record::Scroll {
+                    amount: 120,
+                    horizontal: false
+                },
+            ],
+            vec![
                 injector.key_scan(0x5c, false, 0),
                 Injector::button(9, false),
-                Injector::mouse(5, 0, 0, MOUSEEVENTF_MOVE),
-            ])
+                Record::Relative { x: 5, y: 0 },
+            ]
         ]
     );
     assert!(injector.keys.is_empty() && injector.buttons.is_empty());
@@ -227,6 +233,7 @@ fn a_burst_of_mixed_mouse_and_keys_keeps_every_event_in_order() {
 /// modifier only; the disconnect release frees it exactly like a plain key's.
 #[test]
 fn keys_pressed_inside_reported_modifiers_release_on_disconnect_like_plain_ones() {
+    let _controls = shared_controls();
     let mut injector = recording();
     let with_ctrl = Event::Keyboard {
         key: 0x5e,
@@ -239,12 +246,13 @@ fn keys_pressed_inside_reported_modifiers_release_on_disconnect_like_plain_ones(
     assert_eq!(
         calls(),
         [
-            described(&Injector::with_modifiers(
+            Injector::with_modifiers(
                 injector.key_scan(0x5e, true, 0),
                 0x02,
                 injector.policy.always_send_scancodes,
-            )),
-            described(&[injector.key_scan(0x5f, true, 0)]),
+                <[_]>::to_vec,
+            ),
+            vec![injector.key_scan(0x5f, true, 0)],
         ]
     );
     {
@@ -259,8 +267,8 @@ fn keys_pressed_inside_reported_modifiers_release_on_disconnect_like_plain_ones(
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x5e, false, 0)]),
-            described(&[injector.key_scan(0x5f, false, 0)]),
+            vec![injector.key_scan(0x5e, false, 0)],
+            vec![injector.key_scan(0x5f, false, 0)],
         ]
     );
     assert!(injector.keys.is_empty() && injector.key_sources.is_empty());
@@ -284,8 +292,8 @@ fn control_silence_releases_keys_and_allows_them_to_be_pressed_again() {
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x57, false, 0)]),
-            described(&[Injector::button(5, false)]),
+            vec![injector.key_scan(0x57, false, 0)],
+            vec![Injector::button(5, false)],
         ]
     );
     injector.release_all();
@@ -298,11 +306,12 @@ fn control_silence_releases_keys_and_allows_them_to_be_pressed_again() {
     );
     assert_eq!(
         calls(),
-        [described(&[
+        [vec![
             injector.key_scan(0x57, true, 0),
             Injector::button(5, true),
-        ])]
+        ]]
     );
+    injector.release_all();
 }
 
 #[test]
@@ -331,211 +340,122 @@ fn presses_windows_refuses_are_not_held_and_refused_releases_are_forgotten() {
     assert_eq!(calls().len(), 3);
 }
 
-#[cfg(windows)]
 #[test]
 fn mixed_mode_and_virtual_mouse_button_ownership_stay_isolated() {
-    let _button1 = BUTTON1_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let held_count = |code| HELD.lock().unwrap().get(&(false, code)).copied();
-    let mut send_input_client = recording();
-    let mut virtual_client = recording();
-    // Simulate a button held via the virtual mouse route alongside a SendInput client
-    // holding the same button: both routes stay independent in HELD and release cleanly.
-    virtual_client.buttons.insert(1);
-    virtual_client.virtual_buttons.insert(1);
-    HELD.lock()
-        .unwrap()
-        .insert((false, 1 | VIRTUAL_BUTTON_FLAG), 1);
+    let _controls = shared_controls();
+    let mut native = recording();
+    let mut device = recording();
+    device.0.virtual_mouse = true;
+    device.apply(&click(1, true)).unwrap();
+    native.apply(&click(1, true)).unwrap();
+    assert_eq!(calls(), [vec![Injector::button(1, true)]]);
+    assert_eq!(held(false, 1), Some(1));
+    assert_eq!(held(false, 1 | VIRTUAL_BUTTON_FLAG), Some(1));
 
-    send_input_client.apply(&click(1, true)).unwrap();
-    assert_eq!(calls(), [described(&[Injector::button(1, true)])]);
-    assert_eq!(held_count(1), Some(1));
-
-    // Releasing the virtual button does not drop SendInput's held button 1.
-    virtual_client.apply(&click(1, false)).unwrap();
+    // Losing the virtual device cannot release the injected button.
+    device.0.virtual_mouse = false;
+    device.apply(&click(1, false)).unwrap();
     assert!(calls().is_empty());
-    assert_eq!(held_count(1 | VIRTUAL_BUTTON_FLAG), None);
-    assert_eq!(held_count(1), Some(1));
-
-    // Releasing SendInput's button sends the SendInput UP.
-    send_input_client.apply(&click(1, false)).unwrap();
-    assert_eq!(calls(), [described(&[Injector::button(1, false)])]);
-    assert_eq!(held_count(1), None);
+    assert_eq!(held(false, 1 | VIRTUAL_BUTTON_FLAG), None);
+    assert_eq!(held(false, 1), Some(1));
+    native.apply(&click(1, false)).unwrap();
+    assert_eq!(calls(), [vec![Injector::button(1, false)]]);
+    assert_eq!(held(false, 1), None);
 }
 
-#[cfg(windows)]
+fn held(keyboard: bool, code: u32) -> Option<usize> {
+    HELD.lock().unwrap().get(&(keyboard, code)).copied()
+}
+
 #[test]
 fn due_flushes_deferred_virtual_and_injected_left_releases_on_their_own_routes() {
-    let _button1 = BUTTON1_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let held_count = |code| HELD.lock().unwrap().get(&(false, code)).copied();
-    // WebRTC path: deferred virtual-mouse left release flushed ONLY via `due()` must
-    // clear `(false, 1 | VIRTUAL_BUTTON_FLAG)` without calling `flush_virtual_left_release()`,
-    // must not emit SendInput UP, and must allow subsequent virtual left-clicks.
-    let mut injector = recording();
-    injector.absolute = true;
-    injector.policy.left_release_delay = Duration::from_secs(60);
-    injector.buttons.insert(1);
-    injector.virtual_buttons.insert(1);
-    HELD.lock()
-        .unwrap()
-        .insert((false, 1 | VIRTUAL_BUTTON_FLAG), 1);
+    let _controls = shared_controls();
+    for virtual_mouse in [true, false] {
+        let mut i = recording();
+        i.0.virtual_mouse = virtual_mouse;
+        i.absolute = true;
+        i.policy.left_release_delay = Duration::from_secs(60);
+        let id = if virtual_mouse {
+            1 | VIRTUAL_BUTTON_FLAG
+        } else {
+            1
+        };
+        let expected = |down| {
+            if virtual_mouse {
+                vec![]
+            } else {
+                vec![Injector::button(1, down)]
+            }
+        };
+        assert!(i.apply_all(&[click(1, true), click(1, false)]).is_empty());
+        assert_eq!(calls().concat(), expected(true));
+        assert_eq!(i.left_release_virtual, virtual_mouse);
+        assert_eq!(held(false, id), Some(1));
 
-    // Defer left-up in absolute mode.
-    injector.apply(&click(1, false)).unwrap();
-    assert!(injector.left_release.is_some());
-    assert!(injector.left_release_virtual);
-    assert!(calls().is_empty());
-    assert_eq!(held_count(1 | VIRTUAL_BUTTON_FLAG), Some(1));
+        // A key repeat before expiry must leave the deferred route intact.
+        i.apply(&key(0x52, true)).unwrap();
+        calls();
+        i.repeat.as_mut().unwrap().3 = Instant::now();
+        i.due().unwrap();
+        assert_eq!(calls(), [vec![i.key_scan(0x52, true, 0)]]);
+        assert_eq!(i.left_release_virtual, virtual_mouse);
+        i.apply(&key(0x52, false)).unwrap();
+        calls();
 
-    // A key repeat firing before `left_release` expires must not clobber `left_release_virtual`.
-    injector.apply(&key(0x52, true)).unwrap();
-    calls();
-    injector.repeat.as_mut().unwrap().3 = Instant::now();
-    injector.due().unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x52, true, 0)])]);
-    assert!(injector.left_release.is_some());
-    assert!(injector.left_release_virtual);
-    injector.apply(&key(0x52, false)).unwrap();
-    calls();
+        *i.left_release.as_mut().unwrap() = Instant::now();
+        i.due().unwrap();
+        assert!(i.left_release.is_none() && !i.left_release_virtual);
+        assert_eq!(calls().concat(), expected(false));
+        assert_eq!(held(false, id), None);
 
-    // Expire the deferred release and call ONLY `due()` (as WebRTC does).
-    *injector.left_release.as_mut().unwrap() = Instant::now();
-    injector.due().unwrap();
-    assert!(injector.left_release.is_none());
-    assert!(!injector.left_release_virtual);
-    assert!(
-        calls().is_empty(),
-        "virtual deferred release must not fall through to SendInput"
-    );
-    assert_eq!(
-        held_count(1 | VIRTUAL_BUTTON_FLAG),
-        None,
-        "deferred virtual button must not leak in global HELD"
-    );
-
-    // Subsequent virtual-mouse left press is no longer suppressed by a leaked HELD entry.
-    let mut emitted = Vec::new();
-    Injector::update_held(
-        &mut HELD.lock().unwrap(),
-        (false, 1 | VIRTUAL_BUTTON_FLAG),
-        true,
-        false,
-        Injector::button(1, true),
-        |inputs| {
-            emitted.extend_from_slice(inputs);
-            Ok(())
-        },
-    )
-    .unwrap();
-    assert_eq!(emitted.len(), 1);
-    Injector::update_held(
-        &mut HELD.lock().unwrap(),
-        (false, 1 | VIRTUAL_BUTTON_FLAG),
-        false,
-        true,
-        Injector::button(1, false),
-        |_| Ok(()),
-    )
-    .unwrap();
-    assert_eq!(held_count(1 | VIRTUAL_BUTTON_FLAG), None);
-
-    // Non-virtual (SendInput) deferred left release flushed via `due()` still releases `(false, 1)`.
-    let mut injected = recording();
-    injected.absolute = true;
-    injected.policy.left_release_delay = Duration::from_secs(60);
-    injected.apply(&click(1, true)).unwrap();
-    assert_eq!(calls(), [described(&[Injector::button(1, true)])]);
-    injected.apply(&click(1, false)).unwrap();
-    assert!(injected.left_release.is_some());
-    assert!(!injected.left_release_virtual);
-    assert_eq!(held_count(1), Some(1));
-
-    *injected.left_release.as_mut().unwrap() = Instant::now();
-    injected.due().unwrap();
-    assert!(injected.left_release.is_none());
-    assert_eq!(calls(), [described(&[Injector::button(1, false)])]);
-    assert_eq!(held_count(1), None);
+        // A fresh click must not be suppressed by a leaked owner.
+        i.absolute = false;
+        i.apply(&click(1, true)).unwrap();
+        assert_eq!(held(false, id), Some(1));
+        assert_eq!(calls().concat(), expected(true));
+        i.apply(&click(1, false)).unwrap();
+        assert_eq!(calls().concat(), expected(false));
+        assert_eq!(held(false, id), None);
+    }
 }
 
-#[cfg(windows)]
 #[test]
 fn failed_virtual_mouse_press_stops_batch_without_sticking_trailing_keys() {
-    let mut injector = recording();
-    let held_key = |vk| HELD.lock().unwrap().get(&(true, vk)).copied();
-    let held_vbtn = |btn: u8| {
-        HELD.lock()
-            .unwrap()
-            .get(&(false, u32::from(btn) | VIRTUAL_BUTTON_FLAG))
-            .copied()
-    };
-    let stage_virtual_button = |inj: &mut Injector, btn: u8, down: bool| {
-        let held_id = u32::from(btn) | VIRTUAL_BUTTON_FLAG;
-        if down {
-            HELD.lock().unwrap().insert((false, held_id), 1);
-            inj.virtual_buttons.insert(btn);
-            inj.pending
-                .push_routed(Injector::button(btn, true), MouseRoute::Virtual);
-            let end = inj.pending.inputs.len();
-            inj.pending.events.push((
-                end,
-                Some(Press {
-                    keyboard: false,
-                    id: held_id,
-                    source: 0,
-                    flags: 0,
-                    counted: true,
-                    repeat: None,
-                    virtual_key: None,
-                }),
-            ));
+    let mut i = recording();
+    i.0.virtual_mouse = true;
+    i.0.reject_virtual = true;
+    let id = 4 | VIRTUAL_BUTTON_FLAG;
+    for (prefix, vk) in [(false, 0x5a), (true, 0x59)] {
+        let events = [
+            Event::Relative { x: 5, y: -3 },
+            click(4, true),
+            key(vk, true),
+        ];
+        let errors = i.apply_all(&events[usize::from(!prefix)..]);
+        assert_eq!(errors.len(), 2);
+        if prefix {
+            assert_eq!(calls(), [vec![Record::Relative { x: 5, y: -3 }]]);
         } else {
-            inj.pending
-                .push_routed(Injector::button(btn, false), MouseRoute::Virtual);
-            let end = inj.pending.inputs.len();
-            inj.pending.events.push((end, None));
+            assert!(calls().is_empty());
         }
-    };
+        assert!(i.buttons.is_empty() && i.virtual_buttons.is_empty());
+        assert!(i.keys.is_empty() && i.key_sources.is_empty());
+        assert_eq!(held(false, id), None);
+        assert_eq!(held(true, u32::from(vk)), None);
+    }
 
-    // Case 1: [VirtualMouseButton(down), Keyboard(0x5a, down)] — virtual mouse is not
-    // plugged in, so `!applied` must stop immediately without sending key 0x5a via SendInput.
-    stage_virtual_button(&mut injector, 4, true);
-    let errors = injector.apply_all(&[key(0x5a, true)]);
-    assert_eq!(errors.len(), 2);
-    assert!(
-        calls().is_empty(),
-        "trailing key must not be injected after a failed virtual mouse button press"
-    );
-    assert!(injector.buttons.is_empty() && injector.virtual_buttons.is_empty());
-    assert!(injector.keys.is_empty() && injector.key_sources.is_empty());
-    assert_eq!(held_vbtn(4), None);
-    assert_eq!(held_key(0x5a), None);
-
-    // Case 2: [Relative(5, -3), VirtualMouseButton(down), Keyboard(0x59, down)] —
-    // only the prefix before the failed virtual mouse entry is sent via SendInput;
-    // the trailing keyboard press is neither sent nor left held.
-    let prefix = Injector::mouse(5, -3, 0, MOUSEEVENTF_MOVE);
-    injector.pending.push_auto(prefix);
-    injector.pending.events.push((1, None));
-    stage_virtual_button(&mut injector, 4, true);
-    let errors = injector.apply_all(&[key(0x59, true)]);
-    assert_eq!(errors.len(), 2);
-    assert_eq!(calls(), [described(&[prefix])]);
-    assert!(!injector.keys.contains(&0x59));
-    assert!(injector.buttons.is_empty() && injector.virtual_buttons.is_empty());
-    assert_eq!(held_key(0x59), None);
-    assert_eq!(held_vbtn(4), None);
-
-    // Case 3: Virtual mouse button UP succeeds even when detached, so a trailing key proceeds.
-    stage_virtual_button(&mut injector, 4, false);
-    assert!(injector.apply_all(&[key(0x5b, true)]).is_empty());
-    assert_eq!(calls(), [described(&[injector.key_scan(0x5b, true, 0)])]);
-    assert!(injector.keys.contains(&0x5b));
-    injector.release_all();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x5b, false, 0)])]);
-    assert_eq!(held_key(0x5b), None);
+    // A detached virtual mouse still accepts button up, so the trailing key proceeds.
+    i.0.reject_virtual = false;
+    i.apply(&click(4, true)).unwrap();
+    i.0.virtual_mouse = false;
+    i.0.reject_virtual = true;
+    assert!(i.apply_all(&[click(4, false), key(0x5b, true)]).is_empty());
+    assert_eq!(calls(), [vec![i.key_scan(0x5b, true, 0)]]);
+    assert_eq!(held(false, id), None);
+    assert!(i.keys.contains(&0x5b));
+    i.release_all();
+    assert_eq!(calls(), [vec![i.key_scan(0x5b, false, 0)]]);
+    assert_eq!(held(true, 0x5b), None);
 }
 
 #[test]
@@ -551,7 +471,7 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
             .apply_all(&[key(0x70, true), key(0x70, false)])
             .is_empty()
     );
-    assert_eq!(calls(), [described(&[injector.key_scan(0x70, true, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x70, true, 0)]]);
     assert!(injector.keys.contains(&0x70));
     assert!(injector.next_due().is_some());
     assert!(injector.repeat.is_none());
@@ -559,7 +479,7 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
     // Advance deadline and verify due() releases F1 cleanly.
     injector.deferred_key_releases[0].due = Instant::now() - Duration::from_millis(1);
     injector.due().unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x70, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x70, false, 0)]]);
     assert!(injector.keys.is_empty());
     assert!(injector.deferred_key_releases.is_empty());
     assert!(!HELD.lock().unwrap().contains_key(&(true, 0x70)));
@@ -587,7 +507,7 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
             ])
             .is_empty()
     );
-    assert_eq!(calls(), [described(&[injector.key_scan(0x73, true, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x73, true, 0)]]);
     assert_eq!(injector.deferred_key_releases.len(), 2);
     for entry in &mut injector.deferred_key_releases {
         entry.due = Instant::now() - Duration::from_millis(1);
@@ -596,8 +516,8 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x73, false, 0)]),
-            described(&[injector.key_scan(0xa4, false, 0)]),
+            vec![injector.key_scan(0x73, false, 0)],
+            vec![injector.key_scan(0xa4, false, 0)],
         ]
     );
     assert!(injector.keys.is_empty());
@@ -616,15 +536,15 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x74, true, 0)]),
-            described(&[injector.key_scan(0x74, false, 0)]),
-            described(&[injector.key_scan(0x74, true, 0)]),
+            vec![injector.key_scan(0x74, true, 0)],
+            vec![injector.key_scan(0x74, false, 0)],
+            vec![injector.key_scan(0x74, true, 0)],
         ]
     );
     assert_eq!(injector.deferred_key_releases.len(), 1);
     // Disconnect/release_all immediately releases deferred keys so nothing sticks.
     injector.release_all();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x74, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x74, false, 0)]]);
     assert!(injector.keys.is_empty());
     assert!(injector.deferred_key_releases.is_empty());
     assert!(!HELD.lock().unwrap().contains_key(&(true, 0x74)));
@@ -636,13 +556,14 @@ fn xbox_moonlight_zero_gap_fkey_tap_holds_for_minimum_pulse_and_preserves_chords
         .key_pressed_at
         .insert(0x75, Instant::now() - Duration::from_millis(20));
     injector.apply(&key(0x75, false)).unwrap();
-    assert_eq!(calls(), [described(&[injector.key_scan(0x75, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x75, false, 0)]]);
     assert!(injector.deferred_key_releases.is_empty());
     assert!(injector.keys.is_empty());
 }
 
 #[test]
 fn lifo_rollover_deferred_key_releases_drain_all_due_without_spinning() {
+    let _controls = shared_controls();
     let mut injector = recording();
     injector.synthetic_tap_hold = DEFAULT_SYNTHETIC_TAP_HOLD;
 
@@ -674,7 +595,7 @@ fn lifo_rollover_deferred_key_releases_drain_all_due_without_spinning() {
     injector.due().unwrap();
 
     // F11 released immediately even though F12 at front() is still pending; RShift stayed held.
-    assert_eq!(calls(), [described(&[injector.key_scan(0x7a, false, 0)])]);
+    assert_eq!(calls(), [vec![injector.key_scan(0x7a, false, 0)]]);
     assert_eq!(injector.deferred_key_releases.len(), 2);
     assert_eq!(
         injector.next_due(),
@@ -692,8 +613,8 @@ fn lifo_rollover_deferred_key_releases_drain_all_due_without_spinning() {
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x7b, false, 0)]),
-            described(&[injector.key_scan(0xa1, false, 0)]),
+            vec![injector.key_scan(0x7b, false, 0)],
+            vec![injector.key_scan(0xa1, false, 0)],
         ]
     );
     assert!(injector.deferred_key_releases.is_empty());
@@ -725,6 +646,7 @@ fn lifo_rollover_deferred_key_releases_drain_all_due_without_spinning() {
 
 #[test]
 fn deferred_synthetic_modifier_tap_flushes_before_subsequent_keypress_and_click() {
+    let _controls = shared_controls();
     let mut injector = recording();
     injector.synthetic_tap_hold = DEFAULT_SYNTHETIC_TAP_HOLD;
 
@@ -749,9 +671,9 @@ fn deferred_synthetic_modifier_tap_flushes_before_subsequent_keypress_and_click(
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x7c, false, 0)]),
-            described(&[injector.key_scan(0xa0, false, 0)]),
-            described(&[injector.key_scan(0x7d, true, 0)]),
+            vec![injector.key_scan(0x7c, false, 0)],
+            vec![injector.key_scan(0xa0, false, 0)],
+            vec![injector.key_scan(0x7d, true, 0)],
         ]
     );
     assert!(!injector.keys.contains(&0xa0));
@@ -774,11 +696,11 @@ fn deferred_synthetic_modifier_tap_flushes_before_subsequent_keypress_and_click(
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0xa2, true, 0)]),
-            described(&[injector.key_scan(0x84, true, 0)]),
-            described(&[injector.key_scan(0x84, false, 0)]),
-            described(&[injector.key_scan(0xa2, false, 0)]),
-            described(&[injector.key_scan(0x85, true, 0)]),
+            vec![injector.key_scan(0xa2, true, 0)],
+            vec![injector.key_scan(0x84, true, 0)],
+            vec![injector.key_scan(0x84, false, 0)],
+            vec![injector.key_scan(0xa2, false, 0)],
+            vec![injector.key_scan(0x85, true, 0)],
         ]
     );
     assert!(!injector.keys.contains(&0xa2));
@@ -800,11 +722,11 @@ fn deferred_synthetic_modifier_tap_flushes_before_subsequent_keypress_and_click(
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0xa0, true, 0)]),
-            described(&[injector.key_scan(0x80, true, 0)]),
-            described(&[injector.key_scan(0x80, false, 0)]),
-            described(&[injector.key_scan(0xa0, false, 0)]),
-            described(&[Injector::button(6, true)]),
+            vec![injector.key_scan(0xa0, true, 0)],
+            vec![injector.key_scan(0x80, true, 0)],
+            vec![injector.key_scan(0x80, false, 0)],
+            vec![injector.key_scan(0xa0, false, 0)],
+            vec![Injector::button(6, true)],
         ]
     );
     injector.release_all();
@@ -813,6 +735,7 @@ fn deferred_synthetic_modifier_tap_flushes_before_subsequent_keypress_and_click(
 
 #[test]
 fn deferred_release_flush_preserves_pending_event_order() {
+    let _controls = shared_controls();
     let mut injector = recording();
     injector.synthetic_tap_hold = DEFAULT_SYNTHETIC_TAP_HOLD;
 
@@ -832,9 +755,9 @@ fn deferred_release_flush_preserves_pending_event_order() {
     assert_eq!(
         calls(),
         [
-            described(&[Injector::mouse(7, -3, 0, MOUSEEVENTF_MOVE)]),
-            described(&[injector.key_scan(0x81, false, 0)]),
-            described(&[injector.key_scan(0x81, true, 0)]),
+            vec![Record::Relative { x: 7, y: -3 }],
+            vec![injector.key_scan(0x81, false, 0)],
+            vec![injector.key_scan(0x81, true, 0)],
         ]
     );
     injector.release_all();
@@ -866,74 +789,52 @@ fn deferred_release_flush_preserves_pending_event_order() {
     assert_eq!(
         calls(),
         [
-            described(&[injector.key_scan(0x82, false, 0)]),
-            described(&[injector.key_scan(0x83, false, 0)]),
-            described(&[injector.key_scan(0xa1, false, 0)]),
-            described(&[injector.key_scan(0x81, true, 0)]),
+            vec![injector.key_scan(0x82, false, 0)],
+            vec![injector.key_scan(0x83, false, 0)],
+            vec![injector.key_scan(0xa1, false, 0)],
+            vec![injector.key_scan(0x81, true, 0)],
         ]
     );
     injector.release_all();
     let _ = calls();
 }
 
-#[cfg(windows)]
 #[test]
 fn stage_routes_synthetic_modifier_group_to_injection_only_for_non_vhf_target() {
+    let _controls = shared_controls();
     let mut injector = recording();
     injector.policy.always_send_scancodes = false;
     let order = SEND_ORDER.lock().unwrap();
 
-    // Layout-dependent non-normalized 'A' (`flags = 1`, `scancode = 0`) cannot route over VHF HID,
-    // so the entire [ShiftDown, A, ShiftUp] group is staged with `MouseRoute::Injection`.
-    let non_vhf = Event::Keyboard {
-        key: 0x41,
-        modifiers: keyboard_mouse::MODIFIER_SHIFT,
-        flags: 1,
-        down: true,
-    };
-    injector.stage(&non_vhf, &order).unwrap();
-    assert_eq!(
-        injector.pending.routes,
-        vec![
-            MouseRoute::Injection,
-            MouseRoute::Injection,
-            MouseRoute::Injection
-        ]
-    );
-    injector.pending.inputs.clear();
-    injector.pending.routes.clear();
-    injector.pending.events.clear();
-    HELD.lock().unwrap().remove(&(true, 0x41));
-
-    // Layout-independent F1 (`0x70`) CAN route over VHF HID, so it stays `MouseRoute::Auto`.
-    let vhf = Event::Keyboard {
-        key: 0x70,
-        modifiers: keyboard_mouse::MODIFIER_SHIFT,
-        flags: 1,
-        down: true,
-    };
-    injector.stage(&vhf, &order).unwrap();
-    assert_eq!(
-        injector.pending.routes,
-        vec![MouseRoute::Auto, MouseRoute::Auto, MouseRoute::Auto]
-    );
-    injector.pending.inputs.clear();
-    injector.pending.routes.clear();
-    injector.pending.events.clear();
-    HELD.lock().unwrap().remove(&(true, 0x70));
+    // A layout-dependent A has no HID usage. Layout-independent F24 does.
+    for (key, route) in [(0x41, MouseRoute::Injection), (0x87, MouseRoute::Auto)] {
+        let event = Event::Keyboard {
+            key,
+            modifiers: keyboard_mouse::MODIFIER_SHIFT,
+            flags: 1,
+            down: true,
+        };
+        injector.stage(&event, &order).unwrap();
+        assert_eq!(injector.pending.routes, [route; 3]);
+        injector.pending.inputs.clear();
+        injector.pending.routes.clear();
+        injector.pending.events.clear();
+        HELD.lock().unwrap().remove(&(true, u32::from(key)));
+    }
     drop(order);
 
-    // Repeating a non-VHF key with synthetic modifiers sets `forced_route = Injection` during `send`.
+    // The repeat uses the same route, scoped to this chord.
     injector.repeat = Some((
         0x41,
         1,
         keyboard_mouse::MODIFIER_SHIFT,
         Instant::now() - Duration::from_millis(1),
     ));
-    injector.vhf_keyboard = true;
     injector.due().unwrap();
-    assert!(injector.forced_route.get().is_none());
+    assert_eq!(injector.0.forced.get(), Some(MouseRoute::Injection));
     let repeat_calls = calls();
     assert_eq!(repeat_calls.len(), 1);
     assert_eq!(repeat_calls[0].len(), 3);
+    injector.apply(&Event::Relative { x: 1, y: 0 }).unwrap();
+    assert_eq!(injector.0.forced.get(), None);
 }

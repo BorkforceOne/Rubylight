@@ -14,6 +14,43 @@ use x11rb::{
     },
 };
 
+// Do not reinterpret a lost Wayland socket as an authoritative X11 session.
+pub(crate) fn native() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|s| !s.is_empty())
+        && !["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
+        && !std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+}
+
+/// Use a local native server only. Xwayland has neither the desktop nor all its windows.
+pub fn connect() -> Result<(x11rb::rust_connection::RustConnection, usize)> {
+    let display = std::env::var("DISPLAY").context("DISPLAY is not set")?;
+    let (host, number) = display.split_once(':').context("invalid X11 display")?;
+    ensure!(
+        matches!(host, "" | "unix" | "unix/") && native(),
+        "capture requires a local native X11 session"
+    );
+    // Explicit transport prevents a TCP fallback when the Unix socket is missing.
+    let (connection, screen) = x11rb::connect(Some(&format!("unix/:{number}")))?;
+    ensure!(
+        connection.extension_information("XWAYLAND")?.is_none(),
+        "Xwayland is not a native X11 desktop"
+    );
+    ensure!(
+        screen < connection.setup().roots.len(),
+        "invalid X11 screen"
+    );
+    Ok((connection, screen))
+}
+
+/// Connect to the native X11 screen and return its root window.
+pub fn root_connection() -> Result<(x11rb::rust_connection::RustConnection, u32)> {
+    let (connection, screen) = connect()?;
+    let root = connection.setup().roots[screen].root;
+    Ok((connection, root))
+}
+
 /// Current RandR outputs clipped to the drawable root of this connection.
 pub fn read(connection: &impl Connection, root: u32) -> Result<Vec<Output>> {
     let geometry = connection.get_geometry(root)?;
@@ -81,9 +118,7 @@ pub fn read(connection: &impl Connection, root: u32) -> Result<Vec<Output>> {
 }
 
 pub(crate) fn watch(shared: &Arc<Shared>) -> Result<()> {
-    ensure!(std::env::var_os("DISPLAY").is_some(), "DISPLAY is not set");
-    let (connection, screen) = x11rb::connect(None).context("connecting to the X server")?;
-    let root = connection.setup().roots[screen].root;
+    let (connection, root) = root_connection()?;
     connection
         .extension_information(randr::X11_EXTENSION_NAME)?
         .context("the X server has no RandR")?;

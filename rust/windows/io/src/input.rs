@@ -5,7 +5,7 @@ use butterpollo_input_policy::hid_keymap::HidKey;
 use butterpollo_input_policy::input::Input as Event;
 use butterpollo_input_policy::input_policy::{VHF_AUTO, gamepad_profile};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     mem::size_of,
     time::{Duration, Instant},
 };
@@ -27,16 +27,13 @@ use windows::{
 mod administrator;
 mod desktop;
 mod device_removal;
-mod dispatch;
 mod display_rect;
 mod gamepad_backend;
 mod gamepad_signal;
 mod gamepads;
-mod keyboard_mouse;
 mod keyboard_scale;
 mod lock_curtain;
 mod private_pad;
-mod tap;
 mod touch_pen;
 mod usbip_pad;
 mod vhf_input;
@@ -56,16 +53,13 @@ pub use device_removal::remove_virtual_devices_at_host_end;
 use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
 pub use display_rect::{OsCursorReading, RectHooks, set_rect_hooks};
 #[cfg(test)]
-use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, cursor_in_stream, display_rect};
+use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, display_rect};
 pub use gamepad_backend::{GamepadDriver, gamepad_driver, gamepad_driver_problem};
 pub use gamepads::GamepadThread;
 /// Gated fake pads for other modules' tests.
 #[cfg(test)]
 pub(crate) use gamepads::fake as fake_pads;
 pub use gamepads::{Gamepads, open_interface};
-use keyboard_mouse::{
-    EXPLICIT_EXTENDED_KEY, inject, is_modifier, keyboard_identity, mapped_keyboard_identity,
-};
 pub use lock_curtain::raise_sign_in_before_plug;
 pub use private_pad::PrivatePads;
 pub(crate) use private_pad::{XUSB, owner as pad_owner};
@@ -77,22 +71,13 @@ pub(crate) use virtual_hid::recover_mouse_keys;
 pub(crate) use xinput_pad::interfaces as device_interfaces;
 pub use xinputhid_target::ensure_live_dwm;
 
-static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
-    std::sync::Mutex::new(BTreeMap::new());
-/// Process-global delivery route for currently pressed physical keys (`true` = VHF keyboard,
-/// `false` = `SendInput`), shared across all concurrent [`Injector`] instances so multi-client
-/// key-ups always release on the exact route that pressed the key (lock order: `SEND_ORDER` ->
-/// `HELD` -> `HELD_KEY_ROUTES`).
-static HELD_KEY_ROUTES: std::sync::Mutex<BTreeMap<HidKey, bool>> =
-    std::sync::Mutex::new(BTreeMap::new());
-/// Separates virtual-mouse button identities from SendInput button identities in [`HELD`]
-/// so mixed-mode multi-client streams never suppress or misroute each other's presses.
-const VIRTUAL_BUTTON_FLAG: u32 = 1 << 16;
-/// Keeps sends in the order of their HELD updates without holding HELD through
-/// SendInput, which another injector's thread waited behind: a delayed send holds it
-/// from its update to its send, and a pass's send waits for it. Taken before HELD.
-static SEND_ORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+mod delivery;
+use butterpollo_session::input_dispatch::HELD_KEY_ROUTES;
+use butterpollo_session::input_dispatch::{
+    self, Dispatch, Key, KeyboardRoute, Mapping, MouseRoute, Picture, Record, Size, State, Target,
+};
+use delivery::bounds;
+use delivery::inject;
 pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     let mut flags = 0;
@@ -137,72 +122,20 @@ pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
     flags
 }
 
-/// Minimum hold duration for zero-gap synthetic key taps (e.g. Xbox Moonlight's on-screen
-/// keyboard sending `KeyDown` + `KeyUp` back-to-back with 0 ms delay), ensuring frame-polled
-/// games and overlays (`GetAsyncKeyState`, DirectInput, VHF HID) observe the press.
-const DEFAULT_SYNTHETIC_TAP_HOLD: Duration = Duration::from_millis(12);
-/// Releases arriving faster than this after key-down cannot come from a physical switch
-/// and are treated as programmatic zero-gap taps.
-const SYNTHETIC_TAP_THRESHOLD: Duration = Duration::from_millis(5);
-
-struct DeferredKeyRelease {
-    key: u32,
-    flags: u8,
-    due: Instant,
-}
-
+type InputState = State<INPUT, crate::keylayout::Layout, Gamepads>;
 pub struct Injector {
-    keys: BTreeSet<u32>,
-    key_sources: BTreeMap<u32, u32>,
-    /// When each held host key actually went down, to detect zero-gap synthetic taps.
-    key_pressed_at: BTreeMap<u32, Instant>,
-    /// Key releases deferred to maintain [`Self::synthetic_tap_hold`], stored in key-up arrival order.
-    deferred_key_releases: VecDeque<DeferredKeyRelease>,
-    /// Hold window applied to zero-gap synthetic taps (`0` in tests unless opted in).
-    synthetic_tap_hold: Duration,
-    buttons: BTreeSet<u8>,
-    /// Subset of `buttons` pressed via the virtual mouse, so releases always return
-    /// to the exact route that pressed them even if readiness changes or another client
-    /// uses SendInput.
-    virtual_buttons: BTreeSet<u8>,
+    input: InputState,
     touches: BTreeMap<u32, POINTER_TOUCH_INFO>,
     /// The pass's touch moves not yet injected, by client id: they go out in one frame.
     touch_moves: BTreeMap<u32, POINTER_TOUCH_INFO>,
-    /// Touches on their way to mouse input, with a mouse or trackpad touch profile.
-    touch_profile: butterpollo_input_policy::touch_profile::TouchProfile,
     touch_device: Option<HSYNTHETICPOINTERDEVICE>,
     pen_device: Option<HSYNTHETICPOINTERDEVICE>,
     pen: POINTER_PEN_INFO,
-    /// The press that may become a tap, and who hears of one.
-    tap: butterpollo_input_policy::text_input::Tap,
-    tapped: fn([i32; 2]),
     /// When touch contacts and the pen were last injected.
     touch_refreshed: std::time::Instant,
     pen_refreshed: std::time::Instant,
-    /// The controllers' thread: a controller session's ([`Self::use_gamepads`]), or one of
-    /// its own started with the first controller event.
-    gamepads: Option<std::sync::Arc<GamepadThread>>,
-    /// The `gamepad` profile its own thread opens.
-    gamepad_profile: u16,
-    /// What wakes the control socket wait, for whichever thread the controllers get.
-    feedback_waker: Option<std::sync::Arc<std::net::UdpSocket>>,
     /// The display's desktop rectangle, None until the display exists.
     rect: Option<RECT>,
-    policy: butterpollo_input_policy::input_policy::Policy,
-    /// The layout that gives keys the client did not normalize their scan codes (None:
-    /// the host's), and the one asked for since. It takes over once no key is held, so
-    /// a release sends its press's scan code.
-    layout: Option<crate::keylayout::Layout>,
-    next_layout: Option<crate::keylayout::Layout>,
-    key_flags: BTreeMap<u32, u8>,
-    /// Repeating key, its flags, the modifiers pressed around it at key-down
-    /// and when it repeats.
-    repeat: Option<(u32, u8, u8, std::time::Instant)>,
-    /// Repeatable keys held below the active repeater, oldest first: the last
-    /// resumes repeating when the active key is released.
-    repeat_stack: Vec<(u32, u8, u8, std::time::Instant)>,
-    scroll: [i32; 2],
-    haptics: bool,
     /// The display absolute input maps onto, and when its rectangle was read.
     output: String,
     /// The stream's size: clients place absolute input on the whole stream,
@@ -217,18 +150,10 @@ pub struct Injector {
     virtual_screen: Option<RECT>,
     /// When absolute input was last reported ignored for a missing display.
     display_warned: Option<std::time::Instant>,
-    /// Whether the client last moved the mouse by absolute position, and a
-    /// left-button release held back meanwhile.
-    absolute: bool,
-    left_release: Option<std::time::Instant>,
-    left_release_virtual: bool,
-    forced_route: std::cell::Cell<Option<MouseRoute>>,
-    pending: Pending,
     /// SendInput, or a stand-in in tests.
     inject: fn(&[INPUT]) -> usize,
     /// `inject_pointer` for touch frames, or a stand-in in tests.
     inject_touch: unsafe fn(HSYNTHETICPOINTERDEVICE, &[POINTER_TYPE_INFO]) -> Result<()>,
-    warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     /// This stream holds a share of the virtual mouse (`mouse_mode` auto or virtual_mouse):
     /// mouse input goes to it while it is plugged in.
     virtual_mouse: bool,
@@ -255,71 +180,6 @@ pub struct Injector {
     touchpad_reported: bool,
     /// The code of the warning last set for the touchpad, so each packet need not look it up.
     touchpad_warned: Option<&'static str>,
-    /// Keyboard-to-Guide-button hotkey state (`guide_button_hotkey`).
-    guide_hotkey: butterpollo_input_policy::guide_hotkey::GuideHotkeyState,
-    /// Whether the connected paired client/guest has Controllers permission (`1 << 8`).
-    client_controller_allowed: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum MouseRoute {
-    /// Moves, scrolls, and unowned pairs: virtual mouse when ready, otherwise SendInput.
-    #[default]
-    Auto,
-    /// Pressed via SendInput; must release via SendInput.
-    Injection,
-    /// Pressed via the virtual mouse; must release via the virtual mouse.
-    Virtual,
-}
-
-/// Keyboard and mouse input of one pass of the control loop, sent in one
-/// SendInput call: a call cost 31-36 us whether it carried one input or
-/// eight.
-#[derive(Default)]
-struct Pending {
-    inputs: Vec<INPUT>,
-    /// Parallel to `inputs`: the delivery route each input requires.
-    routes: Vec<MouseRoute>,
-    /// Each event's end in `inputs`, and its press if it is one.
-    events: Vec<(usize, Option<Press>)>,
-    /// Why events of the pass failed.
-    errors: Vec<anyhow::Error>,
-    /// The pass's left button: down or up ([`Injector::tell_clicks`]).
-    clicks: Vec<bool>,
-    /// Reusable scratch buffer for gamepad/motion/arrival events batched in one pass.
-    pad_batch: Vec<Event>,
-}
-impl Pending {
-    fn sync_routes(&mut self) {
-        if self.inputs.is_empty() {
-            self.routes.clear();
-        }
-    }
-    fn push_auto(&mut self, input: INPUT) {
-        self.sync_routes();
-        self.inputs.push(input);
-        self.routes.push(MouseRoute::Auto);
-    }
-    fn push_routed(&mut self, input: INPUT, route: MouseRoute) {
-        self.sync_routes();
-        self.inputs.push(input);
-        self.routes.push(route);
-    }
-}
-
-/// A key or button press, recorded as held once Windows takes it.
-struct Press {
-    keyboard: bool,
-    id: u32,
-    /// Unmapped keyboard identity; unused for mouse presses.
-    source: u32,
-    flags: u8,
-    /// Whether it was counted in HELD, to count it out if Windows refuses it.
-    counted: bool,
-    /// The modifiers pressed around a key that repeats.
-    repeat: Option<u8>,
-    /// The key meant for the virtual keyboard, which repeats what it takes by itself.
-    virtual_key: Option<HidKey>,
 }
 
 impl Injector {
@@ -348,38 +208,24 @@ impl Injector {
         // Keyboard, relative mouse and controllers must work before the
         // stream's display exists: a controller's arrival is sent only once.
         let mut injector = Self {
-            keys: BTreeSet::new(),
-            key_sources: BTreeMap::new(),
-            key_pressed_at: BTreeMap::new(),
-            deferred_key_releases: VecDeque::new(),
-            synthetic_tap_hold: if cfg!(test) {
-                Duration::ZERO
-            } else {
-                DEFAULT_SYNTHETIC_TAP_HOLD
-            },
-            buttons: BTreeSet::new(),
-            virtual_buttons: BTreeSet::new(),
+            input: State::new(
+                policy,
+                profile,
+                warnings,
+                crate::text_focus::tapped,
+                if cfg!(test) {
+                    Duration::ZERO
+                } else {
+                    input_dispatch::DEFAULT_SYNTHETIC_TAP_HOLD
+                },
+            ),
             touches: BTreeMap::new(),
             touch_moves: BTreeMap::new(),
-            touch_profile: Default::default(),
-            tap: Default::default(),
-            tapped: crate::text_focus::tapped,
             touch_device: None,
             pen_device: None,
             pen: Default::default(),
             touch_refreshed: std::time::Instant::now(),
             pen_refreshed: std::time::Instant::now(),
-            gamepads: None,
-            gamepad_profile: profile,
-            feedback_waker: None,
-            policy,
-            layout: None,
-            next_layout: None,
-            key_flags: BTreeMap::new(),
-            repeat: None,
-            repeat_stack: Vec::new(),
-            scroll: [0; 2],
-            haptics: true,
             rect: None,
             output: output.to_owned(),
             stream: None,
@@ -388,14 +234,8 @@ impl Injector {
             lookup: None,
             virtual_screen: None,
             display_warned: None,
-            absolute: false,
-            left_release: None,
-            left_release_virtual: false,
-            forced_route: std::cell::Cell::new(None),
-            pending: Pending::default(),
             inject,
             inject_touch: inject_pointer,
-            warnings,
             virtual_mouse: false,
             vhf_mouse: false,
             vhf_keyboard: false,
@@ -407,70 +247,67 @@ impl Injector {
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,
-            guide_hotkey: Default::default(),
-            client_controller_allowed: true,
         };
         injector.look_up(output);
         injector.start_virtual_devices();
         Ok(injector)
     }
-    /// Updates whether the paired client/guest holds Controllers permission (`1 << 8`).
-    /// If permission is revoked while `guide_button_hotkey` is held, releases Guide cleanly.
     pub fn set_client_controller_allowed(&mut self, allowed: bool) {
-        self.client_controller_allowed = allowed;
-        if !allowed
-            && self.guide_hotkey.release()
-            && let Some(gamepads) = &self.gamepads
-        {
-            gamepads.set_guide_override(false);
-        }
+        self.input.set_client_controller_allowed(allowed)
     }
-    /// The keyboard layout keys the client did not normalize go with (None: the host's),
-    /// read by the control loop from the device's report (0x553E) and `keyboard_layout`.
-    /// It takes over at [`Self::follow_keyboard_layout`].
     pub fn set_keyboard_layout(&mut self, layout: Option<crate::keylayout::Layout>) {
-        self.next_layout = layout;
+        self.input.set_keyboard_layout(layout)
     }
-    /// Each pass: the layout set last takes over once no key is held, so a release sends
-    /// its press's scan code.
     pub fn follow_keyboard_layout(&mut self) {
-        let klid = |layout: &Option<crate::keylayout::Layout>| layout.as_ref().map(|l| l.klid());
-        if self.keys.is_empty() && klid(&self.layout) != klid(&self.next_layout) {
-            self.layout = self.next_layout.clone();
-            tracing::info!(layout = ?self.layout, "keys follow a keyboard layout");
-        }
+        Dispatch(self).follow_keyboard_layout()
     }
-    /// Compatibility wrapper for callers that still invoke this before [`Self::due`].
-    /// [`Self::due`] now releases both virtual and injected deferred left-button releases
-    /// under a single timestamp.
     pub fn flush_virtual_left_release(&mut self) -> Result<()> {
-        if self.left_release_virtual
-            && self
-                .left_release
-                .is_some_and(|due| std::time::Instant::now() >= due)
-        {
-            return self.release_deferred_left(false);
-        }
-        Ok(())
+        Dispatch(self).flush_virtual_left_release()
     }
-    /// While Quick Suspend freezes the game, clears pending key repeats so `next_due()` never
-    /// spins on past-due repeats, and releases any due deferred left-button click across both
-    /// virtual and `SendInput` routes.
     pub fn flush_suspended(&mut self) -> Result<()> {
-        self.repeat = None;
-        self.repeat_stack.clear();
-        let mut first = None;
-        if self
-            .left_release
-            .is_some_and(|due| std::time::Instant::now() >= due)
-            && let Err(error) = self.release_deferred_left(false)
-        {
-            first.get_or_insert(error);
-        }
-        if let Err(error) = self.release_due_deferred_keys() {
-            first.get_or_insert(error);
-        }
-        first.map_or(Ok(()), Err)
+        Dispatch(self).flush_suspended()
+    }
+    pub fn controller_audio(&self, id: u16, kind: u16, payload: &[u8]) {
+        self.input.controller_audio(id, kind, payload)
+    }
+    pub fn controller_audio_ready(&self, id: u16) -> bool {
+        self.input.controller_audio_ready(id)
+    }
+    pub fn gamepad_reports(&self) -> impl Iterator<Item = PadReport> + '_ {
+        self.input.gamepad_reports()
+    }
+    pub fn set_feedback_waker(&mut self, waker: std::sync::Arc<std::net::UdpSocket>) {
+        self.input.set_feedback_waker(waker)
+    }
+    pub fn feedback_allowed(&self, kind: u16) -> bool {
+        self.input.feedback_allowed(kind)
+    }
+    pub fn use_gamepads(&mut self, gamepads: std::sync::Arc<GamepadThread>) {
+        self.input.use_gamepads(gamepads)
+    }
+    pub fn detach_gamepads(&mut self) {
+        self.input.detach_gamepads()
+    }
+    pub fn release_mouse(&mut self) {
+        Dispatch(self).release_mouse()
+    }
+    pub fn release_keyboard_mouse(&mut self) {
+        Dispatch(self).release_keyboard_mouse()
+    }
+    pub fn release_all(&mut self) {
+        Dispatch(self).release_all()
+    }
+    pub fn apply(&mut self, e: &Event) -> Result<()> {
+        Dispatch(self).apply(e)
+    }
+    pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        Dispatch(self).apply_all(events)
+    }
+    pub fn next_due(&self) -> Option<std::time::Instant> {
+        self.input.next_due()
+    }
+    pub fn due(&mut self) -> Result<()> {
+        Dispatch(self).due()
     }
     pub fn refresh(&mut self) -> Result<()> {
         // Every step runs even when an earlier one fails; the first error is
@@ -516,257 +353,20 @@ impl Injector {
         }
         first.map_or(Ok(()), Err)
     }
-    fn flush_and_sync(&mut self) {
-        let order = SEND_ORDER.lock().unwrap();
-        self.flush_and_sync_locked(&order);
-    }
-    fn flush_and_sync_locked(&mut self, order: &std::sync::MutexGuard<'_, ()>) {
-        self.flush_locked(order);
-        self.pending.sync_routes();
-        self.virtual_buttons
-            .retain(|button| self.buttons.contains(button));
-    }
-    fn release_button_on_route(&self, button: u8, was_virtual: bool, teardown: bool) -> Result<()> {
-        let order = SEND_ORDER.lock().unwrap();
-        self.release_button_on_route_locked(&order, button, was_virtual, teardown)
-    }
-    fn with_forced_route<R>(&self, route: MouseRoute, f: impl FnOnce() -> R) -> R {
-        struct ForcedRouteReset<'a>(&'a std::cell::Cell<Option<MouseRoute>>);
-        impl Drop for ForcedRouteReset<'_> {
-            fn drop(&mut self) {
-                self.0.set(None);
-            }
-        }
-        self.forced_route.set(Some(route));
-        let _reset = ForcedRouteReset(&self.forced_route);
-        f()
-    }
-    fn release_button_on_route_locked(
-        &self,
-        order: &std::sync::MutexGuard<'_, ()>,
-        button: u8,
-        was_virtual: bool,
-        teardown: bool,
-    ) -> Result<()> {
-        let held_id = u32::from(button) | if was_virtual { VIRTUAL_BUTTON_FLAG } else { 0 };
-        let route = if was_virtual {
-            MouseRoute::Virtual
-        } else {
-            MouseRoute::Injection
-        };
-        self.with_forced_route(route, || {
-            if teardown {
-                self.release_owned_locked(order, false, held_id, Self::button(button, false))
-            } else {
-                self.held_locked(
-                    order,
-                    false,
-                    held_id,
-                    false,
-                    true,
-                    Self::button(button, false),
-                )
-            }
-        })
-    }
-    fn release_deferred_left(&mut self, teardown: bool) -> Result<()> {
-        let order = SEND_ORDER.lock().unwrap();
-        self.release_deferred_left_locked(&order, teardown)
-    }
-    fn release_deferred_left_locked(
-        &mut self,
-        order: &std::sync::MutexGuard<'_, ()>,
-        teardown: bool,
-    ) -> Result<()> {
-        if self.left_release.take().is_none() {
-            return Ok(());
-        }
-        let was_virtual = std::mem::take(&mut self.left_release_virtual);
-        self.release_button_on_route_locked(order, 1, was_virtual, teardown)
-    }
-    /// The controllers' thread, started here when the injector has none yet: making an
-    /// injector starts no thread a controller session's would replace at once.
-    fn gamepads(&mut self) -> std::io::Result<&std::sync::Arc<GamepadThread>> {
-        if self.gamepads.is_none() {
-            let gamepads = GamepadThread::new(
-                self.gamepad_profile,
-                self.policy.clone(),
-                self.warnings.clone(),
-            )?;
-            if let Some(waker) = &self.feedback_waker {
-                gamepads.set_feedback_waker(waker.clone());
-            }
-            if !self.haptics {
-                gamepads.set_haptics(false);
-            }
-            self.gamepads = Some(std::sync::Arc::new(gamepads));
-        }
-        Ok(self.gamepads.as_ref().expect("started above"))
-    }
-    /// Feedback and motion-sensor requests from the virtual gamepads for the
-    /// client, collected since the last call.
-    pub fn controller_audio(&self, id: u16, kind: u16, payload: &[u8]) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.audio(id, kind, payload);
-        }
-    }
-    pub fn controller_audio_ready(&self, id: u16) -> bool {
-        self.gamepads
-            .as_ref()
-            .is_some_and(|gamepads| gamepads.controller_audio_ready(id))
-    }
-    pub fn gamepad_reports(&self) -> impl Iterator<Item = PadReport> + '_ {
-        self.gamepads.iter().flat_map(|gamepads| gamepads.reports())
-    }
-    /// Wake the control socket wait when the driver posts feedback. The socket
-    /// must be connected and nonblocking before accepting controller input.
-    pub fn set_feedback_waker(&mut self, waker: std::sync::Arc<std::net::UdpSocket>) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.set_feedback_waker(waker.clone());
-        }
-        self.feedback_waker = Some(waker);
-    }
-    pub fn feedback_allowed(&self, kind: u16) -> bool {
-        // 0x5504: Steam Controller haptics, withheld like rumble; its
-        // settings (0x5505) are not feedback a player feels.
-        !matches!(kind, 0x010b | 0x5500 | 0x5503 | 0x5504 | 0x5601)
-            || (self.policy.forward_rumble && self.haptics)
-    }
-    /// The driver worker keeps ownership of its slots until unplug completes.
-    /// Disconnecting a peer must not wait for that driver on the control thread.
-    pub fn use_gamepads(&mut self, gamepads: std::sync::Arc<GamepadThread>) {
-        if let Some(own) = self.gamepads.take() {
-            drop(own.stop());
-        }
-        gamepads.activate();
-        if let Some(waker) = &self.feedback_waker {
-            gamepads.set_feedback_waker(waker.clone());
-        }
-        if !self.haptics {
-            gamepads.set_haptics(false);
-        }
-        self.gamepads = Some(gamepads);
-    }
-    pub fn detach_gamepads(&mut self) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.park();
-            if std::sync::Arc::strong_count(gamepads) == 1 {
-                drop(gamepads.stop());
-            }
-        }
-    }
-    /// Lets go of the mouse buttons, deferred left click, touches, pen and touchpad this
-    /// injector holds while keeping its held keyboard keys and controllers: used when
-    /// pointer ownership changes hands (`butterpollo_session::multiclient::Kbm`) so bumping
-    /// the mouse during shared-keyboard co-op never drops held movement keys.
-    pub fn release_mouse(&mut self) {
-        if let Err(error) = self.release_pointers_with(false) {
-            tracing::warn!(%error, "mouse release incomplete");
-        }
-    }
-    /// Lets go of the keys, mouse buttons and touches this injector holds and keeps its
-    /// controllers: used when a guest loses keyboard-and-mouse permission.
-    pub fn release_keyboard_mouse(&mut self) {
-        if let Err(error) = self.release_pointers_with(true) {
-            tracing::warn!(%error, "keyboard and mouse release incomplete");
-        }
-    }
-    pub fn release_all(&mut self) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.release_all();
-        }
-        if let Err(error) = self.release_pointers_with(true) {
-            tracing::warn!(%error, "input cleanup incomplete");
-        }
-    }
-    fn release_pointers(&mut self) -> Result<()> {
-        self.release_pointers_with(true)
-    }
-    fn release_pointers_with(&mut self, release_keys: bool) -> Result<()> {
-        self.flush_and_sync();
-        let mut failures: Vec<_> = std::mem::take(&mut self.pending.errors)
-            .into_iter()
-            .map(|error| format!("pending input: {error:#}"))
-            .collect();
-        let mut keep = |what: &str, result: Result<()>| {
-            if let Err(error) = result {
-                failures.push(format!("{what}: {error:#}"));
-            }
-        };
-        self.scroll = [0; 2];
-        if release_keys {
-            self.repeat = None;
-            self.repeat_stack.clear();
-            // Every deferred key is still present in `self.keys` and `HELD` and will be
-            // released in the loop below.
-            self.deferred_key_releases.clear();
-            self.key_pressed_at.clear();
-            if self.guide_hotkey.release()
-                && let Some(gamepads) = &self.gamepads
-            {
-                gamepads.set_guide_override(false);
-            }
-        }
-        // The buttons a touch held are released below with the rest.
-        self.touch_profile = Default::default();
-        if self.left_release.is_some() {
-            keep("deferred left button", self.release_deferred_left(true));
-        }
-        if release_keys {
-            for key in &self.keys {
-                keep(
-                    &format!("key {key}"),
-                    self.release_owned(
-                        true,
-                        *key,
-                        self.key_scan(*key, false, self.key_flags.get(key).copied().unwrap_or(0)),
-                    ),
-                );
-            }
-        }
-        for &button in &self.buttons {
-            let was_virtual = self.virtual_buttons.contains(&button);
-            keep(
-                &format!("mouse button {button}"),
-                self.release_button_on_route(button, was_virtual, true),
-            );
-        }
-        // Lift contacts that are still down before their devices go away,
-        // attempting every release even if an earlier device refused it.
-        keep("touch contacts", self.cancel_touches());
-        keep("pen", self.cancel_pen());
-        if release_keys && self.vhf_keyboard && !self.keys.is_empty() {
-            let _order = SEND_ORDER.lock().unwrap();
-            let any_keyboard_held = HELD.lock().unwrap().keys().any(|(kbd, _)| *kbd);
-            if !any_keyboard_held {
-                let _ = vhf_input::VHF_KEYBOARD.release_all();
-                HELD_KEY_ROUTES.lock().unwrap().retain(|_, vhf| !*vhf);
-            }
-        }
-        if self.touchpad {
-            if self.vhf_touchpad {
-                vhf_input::VHF_TOUCHPAD.release_all(Instant::now());
-            } else {
-                virtual_hid::TOUCHPAD.with(|pad| pad.release_all(Instant::now()));
-            }
-        }
-        if release_keys {
-            self.keys.clear();
-            self.key_sources.clear();
-            self.key_flags.clear();
-        }
-        self.buttons.clear();
-        self.virtual_buttons.clear();
-        if !failures.is_empty() {
-            bail!("{}", failures.join("; "));
-        }
-        Ok(())
+    fn tell_contact(&mut self, event: u8, at: POINT, alone: bool) {
+        let corner = self.virtual_screen.unwrap_or_default();
+        let height = self.rect.map_or(0, |rect| rect.bottom - rect.top);
+        self.input.tell_contact(
+            event,
+            [at.x + corner.left, at.y + corner.top],
+            alone,
+            height,
+        );
     }
 }
-
 impl Drop for Injector {
     fn drop(&mut self) {
-        if let Err(error) = self.release_pointers() {
+        if let Err(error) = Dispatch(&mut *self).release_pointers() {
             tracing::warn!(%error, "input cleanup incomplete during teardown");
         }
         // SAFETY: These synthetic device handles are owned by the injector and taken so each is destroyed exactly once.

@@ -1,6 +1,6 @@
 //! Dedicated input devices for an approved MCP session. The host checks authorization, local
 //! preemption and the selected output again before each action, including after device setup.
-use super::{Injector, device::Devices, win::*};
+use super::{Record, device::Devices};
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::mcp_bridge::{DesktopRect, TextKeyEvent};
 use rubylight_linux_desktop::{self as desktop, RECT, gamescope};
@@ -92,28 +92,26 @@ impl Input {
         Devices::separate_desktop().map(Self)
     }
 
-    fn send(&self, input: INPUT) -> Result<()> {
+    fn send(&self, input: Record) -> Result<()> {
         self.0.inject(&[input]).1
     }
 
     pub fn pointer(&self, (x, y): (i32, i32)) -> Result<()> {
-        self.send(Injector::mouse(
-            x,
-            y,
-            0,
-            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-        ))
+        self.send(Record::Absolute { x, y })
     }
 
     pub fn button(&self, button: u8, down: bool) -> Result<()> {
-        self.send(Injector::button(button, down))
+        self.send(Record::Button { button, down })
     }
 
     pub fn scroll(&self, x: i32, y: i32) -> Result<()> {
-        for (amount, flag) in [(y, MOUSEEVENTF_WHEEL), (x, MOUSEEVENTF_HWHEEL)] {
+        for (amount, horizontal) in [(y, false), (x, true)] {
             if amount != 0 {
                 let value = amount.checked_mul(120).context("invalid wheel delta")?;
-                self.send(Injector::mouse(0, 0, value as u32, flag))?;
+                self.send(Record::Scroll {
+                    amount: value,
+                    horizontal,
+                })?;
             }
         }
         Ok(())
@@ -126,9 +124,12 @@ impl Input {
                     crate::keylayout::evdev_of_vk(vk, None).is_some(),
                     "unmapped virtual key"
                 );
-                Injector::key(vk, down, false)
+                Record::virtual_key(vk, down)
             }
-            TextKeyEvent::Unicode { code_unit, down } => Injector::key(code_unit, down, true),
+            TextKeyEvent::Unicode { code_unit, down } => Record::Unicode {
+                unit: code_unit,
+                down,
+            },
         })
     }
 }

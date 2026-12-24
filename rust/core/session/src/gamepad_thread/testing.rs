@@ -96,7 +96,7 @@ impl Gate {
 }
 
 /// A driver whose calls wait at a gate, recording what reached it.
-pub(super) struct Fake {
+pub(crate) struct Fake {
     pub(super) gate: Arc<Gate>,
     pub(super) log: Arc<Mutex<Vec<String>>>,
     pub(super) plugged: bool,

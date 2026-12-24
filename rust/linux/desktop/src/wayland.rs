@@ -28,6 +28,13 @@ pub(crate) fn display_socket() -> Option<PathBuf> {
         let path = runtime.join(name);
         return path.exists().then_some(path);
     }
+    // A native X11 session can have a nested Wayland compositor (for example
+    // Gamescope) in the same runtime directory. It is not the user's desktop.
+    if crate::x11::native()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("x11"))
+    {
+        return None;
+    }
     let mut found: Vec<PathBuf> = std::fs::read_dir(runtime)
         .ok()?
         .flatten()

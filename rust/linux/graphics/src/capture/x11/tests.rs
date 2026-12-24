@@ -20,7 +20,7 @@ fn only_the_verified_window_and_its_cursor() -> Result<()> {
         std::env::var("DISPLAY")?,
         std::env::var("RUBYLIGHT_TEST_XVFB")?
     );
-    let (c, root) = x11_connection()?;
+    let (c, root) = root_connection()?;
     let create = |color| -> Result<u32> {
         let w = c.generate_id()?;
         c.create_window(

@@ -86,16 +86,14 @@ pub fn set_rect_hooks(hooks: RectHooks) {
     let _ = RECT_HOOKS.set(hooks);
 }
 
-/// The desktop rectangle of `output`: a GDI name, a device ID, or empty for
-/// the first display.
+/// Look up an output by connector name or saved ID, defaulting to the first display.
 pub(super) fn display_rect(output: &str) -> Result<RECT> {
     // The app's window streamed in place of a display: input maps onto the
     // window's captured area, wherever it is (butterpollo_media_policy::app_window).
     if window_target(output) {
         return current_rect(output).ok_or_else(|| anyhow::anyhow!("input window missing"));
     }
-    // Before capture publishes its GDI name, the configured display is
-    // often a device ID ({...}); input arriving then was dropped.
+    // Capture may still be resolving a saved ID to a connector name.
     let name = RECT_HOOKS
         .get()
         .and_then(|hooks| (hooks.display_name_for_id)(output))
@@ -118,7 +116,7 @@ pub(super) fn reread_rect(output: &str, last: Option<RECT>, read: Option<RECT>) 
     }
 }
 
-/// The current rectangle of a display by GDI name, read cheaply from its mode.
+/// Query the compositor for the current desktop or window rectangle.
 pub(super) fn current_rect(name: &str) -> Option<RECT> {
     if name == WAITING {
         return None;
@@ -131,35 +129,6 @@ pub(super) fn current_rect(name: &str) -> Option<RECT> {
         .into_iter()
         .find(|found| found.name.eq_ignore_ascii_case(name))
         .map(|found| found.rect)
-}
-
-/// A width and height, and a rectangle (left, top, width, height) in it.
-pub(super) type Size = (u32, u32);
-pub(super) type Picture = (u32, u32, u32, u32);
-
-/// A desktop point as fractions of the stream, when it is on the display at
-/// `rect` whose picture sits at `picture` in the stream (None: it fills it).
-pub(super) fn cursor_in_stream(
-    point: POINT,
-    rect: RECT,
-    picture: Option<(Size, Picture)>,
-) -> Option<(f32, f32)> {
-    let on = |value: i32, start: i32, end: i32| {
-        (start < end && (start..end).contains(&value))
-            .then(|| f64::from(value - start) / f64::from(end - start))
-    };
-    let (x, y) = (
-        on(point.x, rect.left, rect.right)?,
-        on(point.y, rect.top, rect.bottom)?,
-    );
-    let (x, y) = match picture {
-        Some((stream, (left, top, width, height))) => (
-            (f64::from(left) + x * f64::from(width)) / f64::from(stream.0),
-            (f64::from(top) + y * f64::from(height)) / f64::from(stream.1),
-        ),
-        None => (x, y),
-    };
-    Some((x as f32, y as f32))
 }
 
 /// The virtual screen, the rectangle around every display.
@@ -212,34 +181,16 @@ impl Injector {
     }
     /// Where the display's picture sits in the stream, when it does not fill it.
     pub(super) fn picture(&self) -> Option<(Size, Picture)> {
-        let stream = self.stream?;
-        let rect = self.rect?;
-        let display = (
-            u32::try_from(rect.right - rect.left).ok()?,
-            u32::try_from(rect.bottom - rect.top).ok()?,
-        );
-        butterpollo_media_policy::display_policy::picture(display, stream)
-            .map(|picture| (stream, picture))
+        bounds(self.rect?).picture(self.stream)
     }
-    /// A point on the stream as fractions of the display.
     pub(super) fn on_display(&self, x: f32, y: f32) -> (f32, f32) {
-        match self.picture() {
-            Some((stream, picture)) => {
-                let (x, y) = butterpollo_media_policy::display_policy::stream_to_picture(
-                    (f64::from(x), f64::from(y)),
-                    stream,
-                    picture,
-                );
-                (x as f32, y as f32)
-            }
-            None => (x, y),
-        }
+        input_dispatch::on_display(x, y, self.picture())
     }
     pub(super) fn click_at(&self) -> Option<POINT> {
-        if self.resizing || self.game.is_some() || !self.pending.errors.is_empty() {
+        if self.resizing || self.game.is_some() || self.input.has_errors() {
             return None;
         }
-        if self.absolute {
+        if self.input.absolute {
             return self.absolute_at;
         }
         let at = cursor_at(&self.output)?;
@@ -263,7 +214,7 @@ impl Injector {
             x: at.x as i32,
             y: at.y as i32,
         };
-        cursor_in_stream(point, rect, self.picture())
+        bounds(rect).cursor([point.x, point.y], self.picture())
     }
     /// The cursor as last reported by the stream’s capture.
     pub fn os_cursor(&mut self) -> Option<OsCursorReading> {
@@ -283,7 +234,8 @@ impl Injector {
         // A Wayland game confines its pointer with a protocol only it and the compositor see.
         Some(OsCursorReading {
             showing: at.showing,
-            position: cursor_in_stream(point, rect, self.picture())
+            position: bounds(rect)
+                .cursor([point.x, point.y], self.picture())
                 .map(|(x, y)| (f64::from(x), f64::from(y))),
             clip: None,
         })
@@ -380,19 +332,19 @@ impl Injector {
             return;
         }
         self.release_keyboard_mouse();
-        self.paused_input = Some((self.policy.keyboard, self.policy.mouse));
-        self.policy.keyboard = false;
-        self.policy.mouse = false;
+        self.paused_input = Some((self.input.policy.keyboard, self.input.policy.mouse));
+        self.input.policy.keyboard = false;
+        self.input.policy.mouse = false;
         self.rect = None;
         self.virtual_screen = None;
-        self.absolute = false;
+        self.input.absolute = false;
         self.absolute_at = None;
     }
 
     fn resume_input(&mut self) {
         if let Some((keyboard, mouse)) = self.paused_input.take() {
-            self.policy.keyboard = keyboard;
-            self.policy.mouse = mouse;
+            self.input.policy.keyboard = keyboard;
+            self.input.policy.mouse = mouse;
         }
     }
 
@@ -619,7 +571,7 @@ fn window_input_waits_for_a_live_target_and_releases_on_loss() {
         send.try_send(Some((rect, rect))).unwrap();
         i.refresh().unwrap();
         assert!(i.apply_all(&events).is_empty());
-        assert!(!i.keys.is_empty() && !i.buttons.is_empty());
+        assert!(i.input.held_counts() == (1, 1));
         let held = SENT.get();
         i.rect_read -= WINDOW_RECT_INTERVAL;
         i.refresh().unwrap();
@@ -636,7 +588,7 @@ fn window_input_waits_for_a_live_target_and_releases_on_loss() {
             i.set_output(WAITING);
             assert!(send.is_closed());
         }
-        assert!(i.keys.is_empty() && i.buttons.is_empty());
+        assert!(i.input.held_counts() == (0, 0));
         assert!(i.rect.is_none() && i.virtual_screen.is_none() && i.absolute_at.is_none());
         last = SENT.get();
         assert_eq!(last, held + 2);

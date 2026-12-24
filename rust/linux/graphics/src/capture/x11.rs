@@ -8,8 +8,8 @@ pub(super) use buffer::Frame;
 use cursor::Cursor;
 use rubylight_linux_desktop::{
     self as desktop,
-    windows::{x11_connection, x11_owner},
-    x11::PrivateDisplay,
+    windows::x11_owner,
+    x11::{PrivateDisplay, root_connection},
     x11rb::{
         self,
         connection::Connection,
@@ -169,7 +169,7 @@ impl Capture {
         cursor: bool,
         refresh_mhz: u32,
     ) -> Result<Self> {
-        let (c, root) = private.map_or_else(x11_connection, PrivateDisplay::connect)?;
+        let (c, root) = private.map_or_else(root_connection, PrivateDisplay::connect)?;
         let shm = c.shm_query_version()?.reply()?;
         ensure!(
             (shm.major_version, shm.minor_version) >= (1, 2),

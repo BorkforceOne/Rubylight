@@ -112,7 +112,7 @@ pub fn capture_windows() -> Result<Snapshot> {
 
 /// GNOME's opt-in extension intentionally lists only the active workspace.
 pub fn all_workspaces() -> bool {
-    native_x11()
+    crate::x11::native()
         || i3_socket().is_some()
         || PUSHED
             .lock()
@@ -352,34 +352,6 @@ x11rb::atom_manager! {
         _NET_CURRENT_DESKTOP,
     }
 }
-// Do not reinterpret a lost Wayland socket as an authoritative X11 session.
-fn native_x11() -> bool {
-    !crate::is_wayland()
-        && !["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-            .iter()
-            .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
-        && !std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
-}
-
-/// Use a local native server only. Xwayland has neither the desktop nor all its windows.
-pub fn x11_connection() -> Result<(x11rb::rust_connection::RustConnection, u32)> {
-    use x11rb::connection::{Connection, RequestConnection};
-    let display = std::env::var("DISPLAY").context("DISPLAY is not set")?;
-    let (host, number) = display.split_once(':').context("invalid X11 display")?;
-    ensure!(
-        matches!(host, "" | "unix" | "unix/") && native_x11(),
-        "capture requires a local native X11 session"
-    );
-    // Explicit transport prevents a TCP fallback when the Unix socket is missing.
-    let (connection, screen) = x11rb::connect(Some(&format!("unix/:{number}")))?;
-    ensure!(
-        connection.extension_information("XWAYLAND")?.is_none(),
-        "Xwayland is not a native X11 desktop"
-    );
-    let root = connection.setup().roots[screen].root;
-    Ok((connection, root))
-}
-
 /// Only the X server knows which local client owns an XID. A window's PID property is writable
 /// by any client. A zero XID in this request would ask for *all* clients.
 pub fn x11_owner(connection: &impl x11rb::connection::Connection, window: u32) -> Result<u32> {
@@ -456,7 +428,7 @@ fn x11<T>(ask: impl FnOnce(&X11) -> Result<T>) -> Result<T> {
     static X: Mutex<Option<X11>> = Mutex::new(None);
     let mut slot = X.lock().unwrap_or_else(PoisonError::into_inner);
     if slot.is_none() {
-        let (connection, root) = x11_connection()?;
+        let (connection, root) = crate::x11::root_connection()?;
         let atoms = Atoms::new(&connection)?.reply()?;
         *slot = Some(X11 {
             connection,

@@ -1,12 +1,16 @@
+//! Set-1 scans, extended keys, modifier ownership, repeat, and release ordering.
+
+use super::super::tests::{Injector, recording};
 use super::*;
-fn keyboard(key: u32, down: bool, flags: u8) -> KEYBDINPUT {
-    // No input injection or layout API calls: normalized scan codes come
-    // from the static US table; non-normalized keys retain their VK.
-    // SAFETY: keyboard_input constructs a keyboard INPUT with its ki union field initialized.
-    unsafe {
-        Injector::keyboard_input(key, down, flags, false, None)
-            .Anonymous
-            .ki
+
+fn keyboard(key: u32, down: bool, flags: u8) -> Record {
+    Injector::keyboard_input(key, down, flags, false, None)
+}
+fn scan_record(code: u16, extended: bool, down: bool) -> Record {
+    Record::Key {
+        code: Key::Scan(code),
+        extended,
+        down,
     }
 }
 #[test]
@@ -25,18 +29,7 @@ fn voidlink_media_commands_and_older_browser_keys_use_extended_scans() {
         for modifiers in [0, MODIFIER_EXTENDED] {
             for down in [true, false] {
                 let input = keyboard(keyboard_identity(key, modifiers), down, 0);
-                assert_eq!(input.wVk, VIRTUAL_KEY(0));
-                assert_eq!(input.wScan, scan);
-                assert_eq!(
-                    input.dwFlags,
-                    KEYEVENTF_SCANCODE
-                        | KEYEVENTF_EXTENDEDKEY
-                        | if down {
-                            KEYBD_EVENT_FLAGS(0)
-                        } else {
-                            KEYEVENTF_KEYUP
-                        }
-                );
+                assert_eq!(input, scan_record(scan, true, down));
             }
         }
     }
@@ -46,29 +39,15 @@ fn print_screen_uses_e0_37_with_or_without_moonlights_extended_modifier() {
     for modifiers in [0, MODIFIER_EXTENDED] {
         for flags in [0, 1] {
             for down in [true, false] {
-                // SAFETY: keyboard_input initializes the keyboard union field.
-                let input = unsafe {
+                assert_eq!(
                     Injector::keyboard_input(
                         keyboard_identity(0x2c, modifiers),
                         down,
                         flags,
                         true,
-                        None,
-                    )
-                    .Anonymous
-                    .ki
-                };
-                assert_eq!(input.wScan, 0x37);
-                assert_eq!(input.wVk, VIRTUAL_KEY(0));
-                assert_eq!(
-                    input.dwFlags,
-                    KEYEVENTF_SCANCODE
-                        | KEYEVENTF_EXTENDEDKEY
-                        | if down {
-                            KEYBD_EVENT_FLAGS(0)
-                        } else {
-                            KEYEVENTF_KEYUP
-                        }
+                        None
+                    ),
+                    scan_record(0x37, true, down)
                 );
             }
         }
@@ -89,21 +68,25 @@ fn moonlight_keypad_enter_retains_its_identity_for_press_repeat_and_release() {
     );
     for flags in [0, 1] {
         for down in [true, true, false] {
-            let ordinary = keyboard(enter, down, flags);
-            let extended = keyboard(keypad, down, flags);
-            assert_eq!(ordinary.wVk, extended.wVk);
-            assert_eq!(ordinary.wScan, extended.wScan);
+            let code = if flags == 0 {
+                Key::Scan(0x1c)
+            } else {
+                Key::Virtual(0x0d)
+            };
             assert_eq!(
-                ordinary.dwFlags & KEYEVENTF_EXTENDEDKEY,
-                KEYBD_EVENT_FLAGS(0)
+                keyboard(enter, down, flags),
+                Record::Key {
+                    code,
+                    extended: false,
+                    down
+                }
             );
-            assert_eq!(extended.dwFlags, ordinary.dwFlags | KEYEVENTF_EXTENDEDKEY);
             assert_eq!(
-                extended.dwFlags & KEYEVENTF_KEYUP,
-                if down {
-                    KEYBD_EVENT_FLAGS(0)
-                } else {
-                    KEYEVENTF_KEYUP
+                keyboard(keypad, down, flags),
+                Record::Key {
+                    code,
+                    extended: true,
+                    down
                 }
             );
         }
@@ -131,12 +114,7 @@ fn simultaneous_enter_keys_and_shared_clients_release_independently() {
             owned,
             Injector::keyboard_input(key, down, 0, false, None),
             |inputs| {
-                sent.extend(
-                    inputs
-                        .iter()
-                        // SAFETY: Every input here was constructed by keyboard_input, so its ki union field is initialized.
-                        .map(|input| unsafe { input.Anonymous.ki.dwFlags }),
-                );
+                sent.extend_from_slice(inputs);
                 Ok(())
             },
         )
@@ -145,11 +123,11 @@ fn simultaneous_enter_keys_and_shared_clients_release_independently() {
     assert!(held.is_empty());
     assert_eq!(
         sent,
-        vec![
-            KEYEVENTF_SCANCODE,
-            KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY,
-            KEYEVENTF_SCANCODE | KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
-            KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP,
+        [
+            scan_record(0x1c, false, true),
+            scan_record(0x1c, true, true),
+            scan_record(0x1c, true, false),
+            scan_record(0x1c, false, false)
         ]
     );
 }
@@ -208,10 +186,7 @@ fn key_remapping_uses_the_destination_extension_and_legacy_vk_width() {
         0x41
     );
     let right_ctrl = mapped_keyboard_identity(&policy, 0x42, 0);
-    assert_eq!(
-        keyboard(right_ctrl, true, 0).dwFlags & KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_EXTENDEDKEY
-    );
+    assert_eq!(keyboard(right_ctrl, true, 0), scan_record(0x1d, true, true));
     assert_eq!(
         mapped_keyboard_identity(&policy, 0x43, MODIFIER_EXTENDED),
         0x1234
@@ -255,66 +230,25 @@ fn a_key_repeat_does_not_release_a_shift_pressed_after_the_key() {
     // Shift is pressed around it.
     let modifiers = unheld_modifiers(a, MODIFIER_SHIFT, &keys, &held);
     assert_eq!(modifiers, MODIFIER_SHIFT);
-    let sent = |inputs: Vec<INPUT>| -> Vec<_> {
-        inputs
-            .iter()
-            // SAFETY: repeat_inputs constructs only keyboard INPUTs, so each ki union field is initialized.
-            .map(|input| unsafe { (input.Anonymous.ki.wScan, input.Anonymous.ki.dwFlags) })
-            .collect()
+    let shift = u16::from(SCANCODES[0x10]);
+    let key = scan_record(u16::from(SCANCODES[0x41]), false, true);
+    let repeat = |mods, keys: &BTreeSet<_>, held: &BTreeMap<_, _>| {
+        Injector::repeat_inputs(a, 0, mods, keys, held, false, None)
     };
-    let (shift, key) = (
-        u16::from(crate::keylayout::SCANCODES[0x10]),
-        u16::from(crate::keylayout::SCANCODES[0x41]),
-    );
     assert_eq!(
-        sent(Injector::repeat_inputs(
-            a, 0, modifiers, &keys, &held, false, None
-        )),
+        repeat(modifiers, &keys, &held),
         [
-            (shift, KEYEVENTF_SCANCODE),
-            (key, KEYEVENTF_SCANCODE),
-            (shift, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+            scan_record(shift, false, true),
+            key,
+            scan_record(shift, false, false)
         ]
     );
-    // The user then holds the real left Shift: a repeat that released it
-    // would let go of the user's Shift while it is still down.
+    // No repeat can release a real Shift pressed by this client or another.
     keys.insert(0xa0);
-    let repeat = sent(Injector::repeat_inputs(
-        a, 0, modifiers, &keys, &held, false, None,
-    ));
-    assert_eq!(repeat, [(key, KEYEVENTF_SCANCODE)]);
-    assert!(
-        repeat
-            .iter()
-            .all(|(_, flags)| *flags & KEYEVENTF_KEYUP == KEYBD_EVENT_FLAGS(0))
-    );
-    // A Shift another client holds counts too.
+    assert_eq!(repeat(modifiers, &keys, &held), [key]);
     let shared = BTreeMap::from([((true, a), 1), ((true, 0xa1), 1)]);
-    assert_eq!(
-        sent(Injector::repeat_inputs(
-            a,
-            0,
-            modifiers,
-            &BTreeSet::from([a]),
-            &shared,
-            false,
-            None
-        )),
-        [(key, KEYEVENTF_SCANCODE)]
-    );
-    // A modifier that was really held at key-down is not added later.
-    assert_eq!(
-        sent(Injector::repeat_inputs(
-            a,
-            0,
-            0,
-            &BTreeSet::from([a]),
-            &held,
-            false,
-            None
-        )),
-        [(key, KEYEVENTF_SCANCODE)]
-    );
+    assert_eq!(repeat(modifiers, &BTreeSet::from([a]), &shared), [key]);
+    assert_eq!(repeat(0, &BTreeSet::from([a]), &held), [key]);
 }
 #[test]
 fn new_extended_modifier_preserves_legacy_navigation_and_right_modifier_identity() {
@@ -325,17 +259,20 @@ fn new_extended_modifier_preserves_legacy_navigation_and_right_modifier_identity
         let legacy = keyboard_identity(key, 0);
         assert_eq!(legacy, keyboard_identity(key, MODIFIER_EXTENDED));
         for down in [true, false] {
-            assert_eq!(
-                keyboard(legacy, down, 0).dwFlags & KEYEVENTF_EXTENDEDKEY,
-                KEYEVENTF_EXTENDEDKEY
-            );
+            assert!(matches!(
+                keyboard(legacy, down, 0),
+                Record::Key { extended: true, .. }
+            ));
         }
     }
     for key in [0x0d, 0x41, 0xa0, 0xa1, 0xa2, 0xa4] {
-        assert_eq!(
-            keyboard(keyboard_identity(key, 0), true, 0).dwFlags & KEYEVENTF_EXTENDEDKEY,
-            KEYBD_EVENT_FLAGS(0)
-        );
+        assert!(matches!(
+            keyboard(keyboard_identity(key, 0), true, 0),
+            Record::Key {
+                extended: false,
+                ..
+            }
+        ));
     }
 }
 fn held_is_unlocked() -> bool {
@@ -355,7 +292,7 @@ fn release_owned_locked_drops_held_before_send_and_retries_under_send_order() {
         static HELD_UNLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
         static ORDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     }
-    fn probe_send(inputs: &[INPUT]) -> usize {
+    fn probe_send(inputs: &[Record]) -> usize {
         let attempt = ATTEMPTS.get() + 1;
         ATTEMPTS.set(attempt);
         if !held_is_unlocked() {
@@ -375,8 +312,8 @@ fn release_owned_locked_drops_held_before_send_and_retries_under_send_order() {
     }
 
     let key = keyboard_identity(0x7e, 0);
-    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    injector.inject = probe_send;
+    let mut injector = recording();
+    injector.0.inject = probe_send;
 
     for (succeed_on, expect_ok) in [(2, true), (0, false)] {
         ATTEMPTS.set(0);
@@ -415,7 +352,7 @@ fn due_repeat_acquires_send_order_and_drops_held_before_send() {
         static ORDER_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static HELD_UNLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    fn probe_repeat_send(inputs: &[INPUT]) -> usize {
+    fn probe_repeat_send(inputs: &[Record]) -> usize {
         CALLS.set(CALLS.get() + 1);
         ORDER_HELD.set(matches!(
             SEND_ORDER.try_lock(),
@@ -428,8 +365,8 @@ fn due_repeat_acquires_send_order_and_drops_held_before_send() {
     CALLS.set(0);
     ORDER_HELD.set(false);
     HELD_UNLOCKED.set(false);
-    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
-    injector.inject = probe_repeat_send;
+    let mut injector = recording();
+    injector.0.inject = probe_repeat_send;
     let key = keyboard_identity(0x41, 0);
     injector.repeat = Some((key, 0, 0, Instant::now() - Duration::from_millis(1)));
     injector.due().unwrap();
@@ -448,7 +385,7 @@ fn a_key_the_virtual_keyboard_refused_repeats_in_software() {
     // F24, which no other test holds.
     let (key, hid) = (keyboard_identity(0x87, 0), HidKey::Keyboard(0x73));
     for (taken, repeats) in [(true, false), (false, true)] {
-        let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+        let mut injector = recording();
         HELD_KEY_ROUTES.lock().unwrap().insert(hid, taken);
         injector.hold(Press {
             keyboard: true,
@@ -457,7 +394,7 @@ fn a_key_the_virtual_keyboard_refused_repeats_in_software() {
             flags: 0,
             counted: true,
             repeat: Some(0),
-            virtual_key: Some(hid),
+            virtual_key: Some(KeyboardRoute::Hid(hid)),
         });
         HELD_KEY_ROUTES.lock().unwrap().remove(&hid);
         assert_eq!(
@@ -469,7 +406,7 @@ fn a_key_the_virtual_keyboard_refused_repeats_in_software() {
 }
 #[test]
 fn releasing_the_repeating_key_promotes_the_previously_held_one() {
-    let mut injector = Injector::new(r"\\.\DISPLAY99", "vhf").unwrap();
+    let mut injector = recording();
     let hold = |injector: &mut Injector, key: u32| {
         injector.hold(Press {
             keyboard: true,
@@ -533,27 +470,16 @@ fn function_keys_f1_through_f24_map_to_expected_scancodes_and_vks() {
     ];
     for (vk, scan) in expected_scans {
         for down in [true, false] {
-            let norm = keyboard(keyboard_identity(vk, 0), down, 0);
-            assert_eq!(norm.wVk, VIRTUAL_KEY(0));
-            assert_eq!(norm.wScan, scan);
             assert_eq!(
-                norm.dwFlags,
-                KEYEVENTF_SCANCODE
-                    | if down {
-                        KEYBD_EVENT_FLAGS(0)
-                    } else {
-                        KEYEVENTF_KEYUP
-                    }
+                keyboard(keyboard_identity(vk, 0), down, 0),
+                scan_record(scan, false, down)
             );
-            let non_norm = keyboard(keyboard_identity(vk, 0), down, 1);
-            assert_eq!(non_norm.wVk, VIRTUAL_KEY(vk));
-            assert_eq!(non_norm.wScan, 0);
             assert_eq!(
-                non_norm.dwFlags,
-                if down {
-                    KEYBD_EVENT_FLAGS(0)
-                } else {
-                    KEYEVENTF_KEYUP
+                keyboard(keyboard_identity(vk, 0), down, 1),
+                Record::Key {
+                    code: Key::Virtual(vk),
+                    extended: false,
+                    down
                 }
             );
         }
