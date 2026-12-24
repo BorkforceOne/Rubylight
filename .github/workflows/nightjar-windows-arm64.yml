@@ -34,7 +34,26 @@ defaults:
     shell: bash # -e -o pipefail
 
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green), so main takes a
+  # working branch's result over.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
   windows-arm64:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     name: Compile
     runs-on: windows-11-arm
     timeout-minutes: 60

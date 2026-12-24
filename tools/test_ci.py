@@ -2023,6 +2023,14 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertNotIn('merge-base origin/main', (ci.ROOT / '.github/workflows/nightjar-macos.yml').read_text(encoding='utf-8'))
         self.assertIn('release.yml -R "$GITHUB_REPOSITORY" --ref main -f dry_run=true', newest)
 
+    def test_main_takes_a_working_branchs_green_checks_over(self):
+        for name in ('developer-tools', 'nightjar-windows-arm64'):
+            jobs = yaml.safe_load((ci.ROOT / f'.github/workflows/{name}.yml').read_text(encoding='utf-8'))['jobs']
+            gate = jobs.pop('gate')
+            self.assertEqual(gate['steps'][-1]['uses'], './.github/actions/already-green', name)
+            for job, spec in jobs.items():
+                self.assertEqual((spec['needs'], spec['if']), ('gate', "needs.gate.outputs.green != 'true'"), f'{name} {job}')
+
     @unittest.skipUnless(os.name == 'posix' and shutil.which('jq'), 'runs the action with bash and jq')
     def test_already_green_trusts_only_this_repositorys_own_runs(self):
         action = yaml.safe_load((ci.ROOT / '.github/actions/already-green/action.yml').read_text(encoding='utf-8'))

@@ -12,7 +12,26 @@ concurrency:
   group: developer-tools-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Seconds: whether this commit already passed here (.github/actions/already-green), so main takes a
+  # working branch's result over.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      green: ${{ steps.green.outputs.green }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: green
+        uses: ./.github/actions/already-green
   checks:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -40,6 +59,8 @@ jobs:
           python tools/dev.py test-suite tools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
   login:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     # The signing login against a stand-in for SimplySign: no secrets, nothing sent. On the image of each repository's signing job.
     strategy:
       fail-fast: false
@@ -54,6 +75,8 @@ jobs:
       - shell: pwsh
         run: ./client/scripts/test-certum-login.ps1
   linux:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     # The release scripts that need Linux: the Wayland start check and the Flatpak feed skip on Windows.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -75,6 +98,8 @@ jobs:
           python -m unittest -v tools.test_ci 2>&1 | tee tests.log
           if grep -F '... skipped ' tests.log; then echo "::error::a test was skipped on Linux"; exit 1; fi
   decky:
+    needs: gate
+    if: needs.gate.outputs.green != 'true'
     # Nightjar's Steam Deck plugin as its release builds it (client/.github/workflows/release.yml),
     # so that a broken build shows here and not on release day.
     runs-on: ubuntu-24.04
