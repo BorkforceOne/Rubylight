@@ -52,7 +52,6 @@ pub const WGC_START_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// When the stream claims its pictures.
 pub struct ClaimGrid {
-    pub anchor: Instant,
     pub period: Duration,
 }
 /// COM has no counterpart here; the threads that capture still ask for it.

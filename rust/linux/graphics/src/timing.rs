@@ -18,6 +18,13 @@ const SPIN_LEAD: Duration = Duration::from_micros(150);
 
 /// Deadline waits of one media worker, with the wake lateness its paced waits measured (us).
 pub struct Timer(AtomicU32);
+/// What ended a wait for two signals. Where both are set, it is the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitEnd {
+    Deadline,
+    Signal,
+    Extra,
+}
 /// An event that stays set until it is reset. Each consumer owns one; publishing before a wait is
 /// safe.
 pub struct Signal {
@@ -210,16 +217,15 @@ impl Timer {
     }
     /// Waits for `signal` or the deadline; true when the signal ended the wait.
     pub fn until_or_signal(&self, deadline: Instant, signal: &Signal) -> Result<bool> {
-        self.wait_until(deadline, &[signal])
+        Ok(self.wait_until(deadline, &[signal])? != WaitEnd::Deadline)
     }
-    /// Waits for `signal`, `extra` (such as an encoder's output event) or the deadline; true when
-    /// either event ended the wait.
+    /// Waits for `signal`, `extra` (such as an encoder's output event) or the deadline.
     pub fn until_or_signals(
         &self,
         deadline: Instant,
         signal: &Signal,
         extra: Option<&Signal>,
-    ) -> Result<bool> {
+    ) -> Result<WaitEnd> {
         match extra {
             Some(extra) => self.wait_until(deadline, &[signal, extra]),
             None => self.wait_until(deadline, &[signal]),
@@ -228,14 +234,14 @@ impl Timer {
     /// A deadline wait that `event`, when there is one, ends early.
     pub fn until_or_event(&self, deadline: Instant, event: Option<&Signal>) -> Result<bool> {
         match event {
-            Some(event) => self.wait_until(deadline, &[event]),
+            Some(event) => self.until_or_signal(deadline, event),
             None => {
                 self.until(deadline);
                 Ok(false)
             }
         }
     }
-    fn wait_until(&self, deadline: Instant, signals: &[&Signal]) -> Result<bool> {
+    fn wait_until(&self, deadline: Instant, signals: &[&Signal]) -> Result<WaitEnd> {
         exact_timers();
         let mut fds = [-1; 3];
         ensure!(signals.len() <= fds.len(), "too many wait signals");
@@ -245,10 +251,12 @@ impl Timer {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(false);
+                return Ok(WaitEnd::Deadline);
             }
-            if poll(&fds[..signals.len()], Some(left))?.is_some() {
-                return Ok(true);
+            match poll(&fds[..signals.len()], Some(left))? {
+                Some(0) => return Ok(WaitEnd::Signal),
+                Some(_) => return Ok(WaitEnd::Extra),
+                None => {}
             }
         }
     }
@@ -476,7 +484,16 @@ mod tests {
             other.set()
         });
         let start = Instant::now();
-        assert!(timer.until_or_signals(far(), &Signal::new()?, Some(&signal))?);
+        let first = Signal::new()?;
+        assert_eq!(
+            timer.until_or_signals(far(), &first, Some(&signal))?,
+            WaitEnd::Extra
+        );
+        first.set()?;
+        assert_eq!(
+            timer.until_or_signals(far(), &first, Some(&signal))?,
+            WaitEnd::Signal
+        );
         assert!(start.elapsed() < Duration::from_secs(5));
         thread.join().unwrap()
     }

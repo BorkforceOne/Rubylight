@@ -411,6 +411,10 @@ fn static_metadata(metadata: hdr::Metadata) -> native::Hdr {
 }
 
 impl Encoder {
+    /// Whether the host works out a limit for each picture. PyroWave has a budget of its own.
+    pub fn uses_frame_cap(&self) -> bool {
+        self.codec != 3
+    }
     /// Holds pictures to `bytes` where the encoder can change its buffer without starting over.
     pub fn set_frame_cap(&mut self, bytes: u64, _floor: u64) -> Option<u64> {
         if bytes > 0 && self.adjusts() {
