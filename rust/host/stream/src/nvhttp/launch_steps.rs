@@ -44,6 +44,16 @@ pub fn validate_launch_request(
                     Some("No application is running".into()),
                 ));
             };
+            #[cfg(target_os = "linux")]
+            if butterpollo_win_io::process::gamescope::reserved()
+                && !same_device(&game.owner, &client.uuid)
+            {
+                return ControlFlow::Break(xml(
+                    403,
+                    &[("gamesession", "0".into())],
+                    Some(QUIT_REFUSED.into()),
+                ));
+            }
             let guard = !h
                 .config
                 .read()
@@ -733,18 +743,13 @@ pub(super) fn prepare_launch_app(
         if crate::gamescope::held(launch) {
             #[cfg(target_os = "linux")]
             {
-                let reservation = launch
-                    .held
-                    .as_ref()
-                    .and_then(|held| {
-                        held.downcast_ref::<butterpollo_win_io::process::gamescope::Reservation>()
-                    })
+                let reservation = crate::gamescope::reservation(launch)
                     .ok_or_else(|| anyhow::anyhow!("Missing Gamescope reservation"))?;
                 let route = timed("private game audio", || {
                     butterpollo_win_io::audio_route::Route::gamescope(
                         &config,
                         &h.directory,
-                        effective_host_audio,
+                        launch.guest().is_none().then_some(effective_host_audio),
                         reservation,
                     )
                 })?;

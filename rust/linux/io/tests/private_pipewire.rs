@@ -114,12 +114,13 @@ fn the_hosts_sink_delivers_one_packet_per_cycle() {
     // the desktop sink by mistake, even if a stale route asks for it.
     let reservation = rubylight_linux_io::process::gamescope::reserve(1).unwrap();
     let game = |local| Route::gamescope(&config, directory.path(), local, &reservation).unwrap();
-    let first = game(false);
+    let first = game(Some(false));
     let name = first.capture_sink(&config).unwrap();
     assert_ne!(name, desktop.sink);
     assert!(first.open_capture(2, 48_000, &desktop.sink, false).is_err());
     drop(first);
-    let resumed = game(true);
+    let resumed = game(Some(true));
+    assert_eq!(game(None).capture_sink(&config).unwrap(), name);
     assert_eq!(resumed.warning(true), None);
     assert_eq!(resumed.set_channels(6).unwrap(), 8);
     assert_eq!(resumed.capture_sink(&config).unwrap(), name);

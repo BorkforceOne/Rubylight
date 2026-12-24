@@ -52,8 +52,14 @@ running on the desktop. Launch it from the client. Rubylight gives the game a he
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
-This uses the signed-in account. It provides no separate account or filesystem isolation.
-Windows background games and Nucleus Co-op require a Windows host.
+The owner can invite a paired device to the running game, control its input permissions
+and revoke access. **Continue Here** moves the game to another device. The guest uses
+the existing screen and game audio. Changing the guest's speaker preference leaves
+playback on the PC under the owner's control.
+
+Gamescope runs as the signed-in user. It provides no separate account or filesystem
+isolation. Controllers and the virtual microphone are visible to other apps in the
+account. Windows background games and Nucleus Co-op require a Windows host.
 
 ## Work
 

@@ -305,8 +305,8 @@ impl Injector {
         warnings: std::sync::Arc<butterpollo_session::session::Warnings>,
     ) -> Result<Self> {
         let game = gamescope::current()?;
-        if output == gamescope::OUTPUT && game.is_none() {
-            bail!("the requested game is no longer available");
+        if (output == gamescope::OUTPUT) != game.is_some() {
+            bail!("the requested input display is unavailable");
         }
         let game_rect = game.as_ref().map(|g| RECT {
             left: 0,

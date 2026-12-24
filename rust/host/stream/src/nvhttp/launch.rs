@@ -628,10 +628,8 @@ fn launch_back_half(
         None => replace_launch_app(h, &launch, resume, owner)?,
     }
     #[cfg(target_os = "linux")]
-    if gamescope {
-        launch.held = Some(Arc::new(butterpollo_win_io::process::gamescope::reserve(
-            app_id,
-        )?));
+    if let Some(game) = gamescope {
+        game.attach(&mut launch)?;
     }
     // Preparing can outlast the pending launch's 30 s (prep commands may
     // run for minutes); it expires only from the reply on, on every path.

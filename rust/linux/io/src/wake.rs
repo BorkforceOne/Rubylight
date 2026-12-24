@@ -430,6 +430,13 @@ impl PowerRequest {
     }
     /// Keeps the display on and unlocked, and the PC awake.
     pub fn display_required(reason: &str) -> Result<Self> {
+        // A private compositor needs the machine, not the physical screen.
+        if rubylight_linux_desktop::gamescope::reserved() {
+            return Ok(Self {
+                _login: Some(crate::power::inhibit("sleep", reason)?),
+                screen: None,
+            });
+        }
         let login = crate::power::inhibit("sleep:idle", reason);
         let screen = crate::dbus::session().and_then(|bus| {
             let cookie: u32 = bus

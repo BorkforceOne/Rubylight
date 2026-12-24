@@ -115,6 +115,10 @@ fn game(line: &str, action: Option<&Launch>) -> Result<(PathBuf, Vec<String>, bo
 }
 
 impl Process {
+    pub fn gamescope_reservation(&self) -> Option<&Reservation> {
+        self.gamescope.as_ref()
+    }
+
     pub fn is_gamescope(&self) -> bool {
         self.gamescope.is_some()
     }

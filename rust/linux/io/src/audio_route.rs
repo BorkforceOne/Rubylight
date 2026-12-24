@@ -249,7 +249,7 @@ impl Route {
     }
     pub fn warning(&self, host_audio: bool) -> Option<&'static str> {
         if let Some(sink) = &self.private {
-            return sink.warning(host_audio);
+            return sink.warning(self.host_audio);
         }
         (!host_audio && !self.capture_only && !self.virtual_sink).then_some(
             "The selected output is not a virtual device, so game audio also plays on this PC.",

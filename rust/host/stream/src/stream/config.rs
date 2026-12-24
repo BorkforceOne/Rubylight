@@ -515,6 +515,13 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     }
     // Last, so no override hands the device's keyboard and mouse back to the
     // desktop the person at the PC is using.
+    #[cfg(target_os = "linux")]
+    if crate::gamescope::held(launch) {
+        config.values.insert(
+            "output_name".into(),
+            butterpollo_win_io::process::gamescope::OUTPUT.into(),
+        );
+    }
     if launch.runs_apart()
         || crate::gamescope::held(launch)
         // A pinned window already identifies the only permitted owner and surface.

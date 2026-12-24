@@ -77,17 +77,14 @@ pub fn reserved() -> bool {
     RESERVATIONS.load(Ordering::Acquire) != 0
 }
 
-/// The host serializes launches and admits only the game itself or a resume of that game.
+/// Only a fresh launch reserves a display. A resume or guest must hold the running
+/// process's reservation, even when the new game would have the same app id.
 pub fn reserve(app_id: u32) -> Result<Reservation> {
     let mut slot = ACTIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(lease) = slot.upgrade() {
-        ensure!(
-            lease.app_id == app_id,
-            "Another gamescope session is still open"
-        );
-        lease.ready()?.check()?;
-        return Ok(Reservation(lease));
-    }
+    ensure!(
+        slot.strong_count() == 0,
+        "Another gamescope session is still open"
+    );
     let lease = Arc::new(Lease {
         app_id,
         ready: OnceLock::new(),
@@ -99,6 +96,14 @@ pub fn reserve(app_id: u32) -> Result<Reservation> {
 }
 
 impl Reservation {
+    pub fn check(&self) -> Result<()> {
+        self.0.ready()?.check()
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn audio<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         self.0.audio.get()?.clone().downcast().ok()
     }
@@ -173,7 +178,7 @@ impl Ready {
 
 impl Session {
     pub fn alive(&self) -> bool {
-        self.lease.0.ready().and_then(Ready::check).is_ok()
+        self.lease.check().is_ok()
     }
 }
 
@@ -217,13 +222,14 @@ fn only_the_reserved_app_has_the_compositors_picture_even_if_it_dies() {
     )
     .unwrap();
     drop(launch);
-    let resume = reserve(9).unwrap();
-    assert!(reserve(10).is_err());
+    let resume = game.clone();
+    assert!(game.same(&resume) && resume.check().is_ok());
+    assert!(reserve(9).is_err() && reserve(10).is_err());
     let session = current().unwrap().unwrap();
     assert_eq!((session.video, session.fps), (video, 120));
     drop(writer);
     drop(game);
-    assert!(!session.alive() && current().is_err() && reserve(9).is_err());
+    assert!(!session.alive() && resume.check().is_err() && current().is_err());
     drop((session, resume));
     assert!(!reserved() && current().unwrap().is_none());
 }

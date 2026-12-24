@@ -467,6 +467,11 @@ impl Media {
                         butterpollo_win_io::input::follow_input_desktop();
                         let background = butterpollo_session::background::enabled(&capture_config);
                         let present = butterpollo_win_graphics::capture::display_present(&next.0);
+                        #[cfg(target_os = "linux")]
+                        anyhow::ensure!(
+                            present || next.0 != butterpollo_win_io::process::gamescope::OUTPUT,
+                            "The game's compositor has stopped"
+                        );
                         if is_override && !present {
                             if worker_targets.clear_monitor_override_if(&next.0) {
                                 tracing::warn!(

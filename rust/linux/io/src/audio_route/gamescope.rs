@@ -150,10 +150,12 @@ impl Sink {
 }
 
 impl Route {
+    /// Only the owner chooses local playback. A guest shares the monitor and
+    /// must never create, retarget or mute the game's speaker mirror.
     pub fn gamescope(
         config: &Config,
         directory: &Path,
-        host_audio: bool,
+        host_audio: Option<bool>,
         reservation: &Reservation,
     ) -> Result<Self> {
         let sink = match reservation.audio::<Sink>() {
@@ -162,12 +164,18 @@ impl Route {
                 sink
             }
             None => {
+                ensure!(
+                    host_audio.is_some(),
+                    "The game's private audio output has closed"
+                );
                 let sink = Arc::new(Sink::create()?);
                 reservation.bind_audio(sink.clone())?;
                 sink
             }
         };
-        if let Err(error) = sink.play_on_pc(config, host_audio) {
+        if let Some(enabled) = host_audio
+            && let Err(error) = sink.play_on_pc(config, enabled)
+        {
             tracing::warn!(%error, "local game playback is unavailable");
         }
         Ok(Self {
@@ -177,7 +185,7 @@ impl Route {
             keep_default: false,
             capture_only: true,
             virtual_sink: true,
-            host_audio,
+            host_audio: host_audio.unwrap_or(false),
             requested_sink: String::new(),
             id: 0,
         })
