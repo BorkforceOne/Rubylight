@@ -702,6 +702,68 @@ mod restore_retry_tests {
         forget_exited(&mut owned);
         assert!(owned.is_none());
     }
+
+    /// The host's own RTSS has exited and the user has opened another from the same folder: its
+    /// live limit has to come back too, so the journal stays until that is confirmed.
+    #[test]
+    fn an_rtss_the_user_opened_after_the_hosts_own_is_not_left_with_the_streams_limit() {
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("rtss");
+        std::fs::create_dir_all(root.join("Profiles")).unwrap();
+        std::fs::copy(&ping, root.join("RTSS.exe")).unwrap();
+        std::fs::write(root.join("Profiles/Global"), "[Framerate]\nLimit=60\n").unwrap();
+        let start = |image: &Path, count: &str| {
+            crate::process::Process::spawn(
+                image,
+                &["-n", count, "127.0.0.1"].map(std::ffi::OsString::from),
+                None,
+                crate::process::Target::User {
+                    elevated: crate::process::elevated().unwrap(),
+                },
+                &BTreeMap::new(),
+                true,
+            )
+            .unwrap()
+        };
+        let hosts = start(&ping, "1");
+        while hosts.exit_code().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let users = start(&root.join("RTSS.exe"), "30");
+        assert!(rtss::look_for(&root).unwrap());
+        let limit = |fps: u32| BTreeMap::from([("Limit".to_string(), Some(fps))]);
+        let journal = Journal {
+            version: 1,
+            rtss: Some(RtssChange {
+                root: root.clone(),
+                before: limit(120),
+                applied: limit(60),
+                disabled: false,
+                stood_down: None,
+                clamped: None,
+                previous_clamped: None,
+            }),
+            nvidia: Vec::new(),
+        };
+        butterpollo_session::state::write_json(&path(directory.path()), &journal).unwrap();
+        let mut owned = Some((root.clone(), hosts));
+        // Without RTSS's library in the folder the live limit can't be asked for.
+        assert!(restore(directory.path(), &mut owned, false).is_err());
+        assert!(owned.is_none());
+        assert!(load(directory.path()).unwrap().rtss.is_some());
+
+        users.terminate().unwrap();
+        while users.exit_code().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // It saved the stream's limit on its way out.
+        rtss::write_profile(&root, &limit(60)).unwrap();
+        restore(directory.path(), &mut owned, false).unwrap();
+        assert!(load(directory.path()).unwrap().rtss.is_none());
+        let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
+        assert_eq!(profile.get("Limit"), Some(&Some(120)));
+    }
 }
 
 mod sign_in_tests {

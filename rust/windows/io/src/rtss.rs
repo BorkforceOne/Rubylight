@@ -72,7 +72,13 @@ fn hooks(root: &Path) -> Option<PathBuf> {
 pub fn available(root: &Path) -> bool {
     executable(root).is_some() && hooks(root).is_some()
 }
+/// Whether RTSS runs from `root`; a look-up that failed counts as no.
 pub fn running(root: &Path) -> bool {
+    look_for(root).unwrap_or(false)
+}
+/// Whether RTSS runs from `root`, or why that could not be told. An RTSS that exits meanwhile or
+/// belongs to somebody this process may not look at is not the one asked for.
+pub fn look_for(root: &Path) -> Result<bool> {
     use windows::Win32::{
         Foundation::*,
         System::{Diagnostics::ToolHelp::*, Threading::*},
@@ -84,15 +90,15 @@ pub fn running(root: &Path) -> bool {
     // SAFETY: `entry` has dwSize set to its size, `size` is the capacity of `path` in UTF-16 units,
     // and the snapshot and each process handle are closed once.
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
-        };
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            .context("list the processes to find RTSS")?;
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut next = Process32FirstW(snapshot, &mut entry);
         let mut found = false;
+        let mut unknown = None;
         while next.is_ok() {
             let name = String::from_utf16_lossy(
                 &entry.szExeFile[..entry
@@ -104,12 +110,24 @@ pub fn running(root: &Path) -> bool {
             if ["RTSS.exe", "RTSS64.exe"]
                 .iter()
                 .any(|n| name.eq_ignore_ascii_case(n))
-                && let Ok(process) = OpenProcess(
+            {
+                let process = match OpenProcess(
                     PROCESS_QUERY_LIMITED_INFORMATION,
                     false,
                     entry.th32ProcessID,
-                )
-            {
+                ) {
+                    Ok(process) => process,
+                    Err(error) => {
+                        if ![ERROR_INVALID_PARAMETER, ERROR_ACCESS_DENIED]
+                            .iter()
+                            .any(|code| error.code() == code.to_hresult())
+                        {
+                            unknown = Some(error);
+                        }
+                        next = Process32NextW(snapshot, &mut entry);
+                        continue;
+                    }
+                };
                 let mut path = vec![0u16; 32768];
                 let mut size = path.len() as u32;
                 if QueryFullProcessImageNameW(
@@ -136,7 +154,10 @@ pub fn running(root: &Path) -> bool {
             next = Process32NextW(snapshot, &mut entry);
         }
         let _ = CloseHandle(snapshot);
-        found
+        match unknown {
+            Some(error) if !found => Err(error).context("look at a running RTSS"),
+            _ => Ok(found),
+        }
     }
 }
 pub fn start(root: &Path) -> Result<Option<Process>> {

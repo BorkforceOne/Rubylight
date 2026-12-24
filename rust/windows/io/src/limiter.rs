@@ -319,6 +319,20 @@ fn forget_exited(owned: &mut ManagedProcess) {
         *owned = None;
     }
 }
+/// Puts the user's values back into RTSS's profile on disk where they are still the stream's: a
+/// user edit made after our application takes precedence. Returns the values it put back.
+fn restore_profile(change: &RtssChange) -> Result<BTreeMap<String, Option<u32>>> {
+    let current = rtss::properties(&rtss::read(&change.root)?)?;
+    let restore: BTreeMap<_, _> = rtss::KEYS
+        .into_iter()
+        .filter(|key| change.ours(key, &current))
+        .map(|key| (key.into(), change.before.get(key).copied().flatten()))
+        .collect();
+    if !restore.is_empty() {
+        rtss::write_profile(&change.root, &restore)?;
+    }
+    Ok(restore)
+}
 /// `owned`: the RTSS this host started for the stream. When healthy, restore
 /// its live profile via the SDK and retain ownership across transient stream
 /// churn; otherwise stop it after restoring the durable profile on disk.
@@ -332,7 +346,7 @@ fn restore(directory: &Path, owned: &mut ManagedProcess, force_stop_owned: bool)
         let missing_dir = rtss::is_local_path(&change.root)
             && std::fs::symlink_metadata(&change.root)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-        if missing_dir && !rtss::running(&change.root) {
+        if missing_dir && !rtss::look_for(&change.root)? {
             tracing::info!(
                 root = %change.root.display(),
                 "RTSS installation folder is gone; clearing stale frame limiter recovery entry"
@@ -341,20 +355,9 @@ fn restore(directory: &Path, owned: &mut ManagedProcess, force_stop_owned: bool)
             butterpollo_session::state::write_json(&path(directory), &journal)?;
             return Ok(());
         }
-        let text = rtss::read(&change.root)?;
-        let current = rtss::properties(&text)?;
-        let mut restore = BTreeMap::new();
-        // A user edit made after our application takes precedence on restore.
-        for key in rtss::KEYS {
-            if change.ours(key, &current) {
-                restore.insert(key.into(), change.before.get(key).copied().flatten());
-            }
-        }
         // Restore the durable profile even if RTSS's message loop is stalled.
         // Keep the journal until the helper also confirms the live state.
-        if !restore.is_empty() {
-            rtss::write_profile(&change.root, &restore)?;
-        }
+        let restore = restore_profile(change)?;
         if owned.as_ref().is_some_and(|(root, _)| *root == change.root) {
             let alive = owned
                 .as_ref()
@@ -378,7 +381,9 @@ fn restore(directory: &Path, owned: &mut ManagedProcess, force_stop_owned: bool)
             if !keep_owned {
                 owned.take();
             }
-        } else if !rtss::running(&change.root) {
+        } else if !rtss::look_for(&change.root)? {
+            // An RTSS that was just closing may have saved the stream's limit over the first one.
+            restore_profile(change)?;
             tracing::debug!("RTSS is closed; its profile has the user's frame limit back");
         } else if rtss::available(&change.root) {
             restore_live_rtss(&change.root, change.disabled, &restore)?;
