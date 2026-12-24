@@ -538,7 +538,8 @@ fn another_start_ends_the_join_the_device_waits_for() {
         while guests.view(&f.host).waiting.is_empty() {
             assert!(!join.is_finished(), "the join waits for the owner");
             assert!(Instant::now() < deadline, "the owner is asked");
-            std::thread::sleep(Duration::from_millis(5));
+            // Without a pause: the start can come before the join waits.
+            std::thread::yield_now();
         }
         // Input only runs beside a game: the device still wants to join.
         assert_eq!(gate(false, false), Ok(Gate::NotGuest));

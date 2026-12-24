@@ -548,6 +548,7 @@ impl DeviceGuests {
         }
         let name = butterpollo_session::webrtc::guests::guest_name(&join.client.name);
         let now = unix_now();
+        let ticket = self.next_waiter.fetch_add(1, Ordering::AcqRel) + 1;
         let (admission, ended, expired) = {
             let mut state = locked(&self.state);
             let ended = state.follow_game(Some((&generation, &owner)));
@@ -563,6 +564,10 @@ impl DeviceGuests {
                     Instant::now(),
                 )
             });
+            // Under the same lock: whoever sees the request can also end the wait for it.
+            if let Some(Admission::Waiting { id }) = admission {
+                locked(&self.waiters).insert(id, ticket);
+            }
             (admission, ended, expired)
         };
         for launch in &ended {
@@ -602,8 +607,6 @@ impl DeviceGuests {
             }
         }
         let _notice = GuestNoticeGuard(notice_id);
-        let my_ticket = self.next_waiter.fetch_add(1, Ordering::AcqRel) + 1;
-        locked(&self.waiters).insert(id, my_ticket);
         self.answered.notify_all();
         struct WaiterGuard<'a> {
             waiters: &'a Mutex<std::collections::HashMap<u32, u64>>,
@@ -621,12 +624,12 @@ impl DeviceGuests {
         let _waiter = WaiterGuard {
             waiters: &self.waiters,
             id,
-            ticket: my_ticket,
+            ticket,
         };
         let deadline = Instant::now() + APPROVAL_WAIT + Duration::from_secs(1);
         let mut state = locked(&self.state);
         loop {
-            if locked(&self.waiters).get(&id).copied() != Some(my_ticket) {
+            if locked(&self.waiters).get(&id).copied() != Some(ticket) {
                 return Err(Refusal::Unanswered);
             }
             match state.outcome(id, Instant::now()) {
@@ -667,10 +670,14 @@ impl DeviceGuests {
     /// Ends the join `device` waits for, and the wait with it: the PC does not notice that the
     /// device's launch was cancelled.
     fn withdraw(&self, device: &str) {
-        let Some(id) = locked(&self.state).withdraw(device) else {
+        let mut state = locked(&self.state);
+        let Some(id) = state.withdraw(device) else {
             return;
         };
+        // Under the same lock: a join that looked in between would take the missing request for a
+        // game that ended.
         locked(&self.waiters).remove(&id);
+        drop(state);
         self.answered.notify_all();
         self.wake_sweeper();
         tracing::info!(request = id, "join given up for another start");
