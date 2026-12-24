@@ -506,8 +506,8 @@ fn packed(x: i32, y: i32) -> Result<isize> {
 fn place_in(control: &ObservedWindow, p: &PointerObservation) -> Result<isize> {
     let is_open_list = |open: DropDown| open.is_list(Some(control));
     if p.hit.is_none() && p.focus.drop_down.is_some_and(is_open_list) {
-        // An open list may hang over the program's edge, but nobody means a line of it out there.
-        // This is how Windows tells it so.
+        // An open list may hang over the program's edge. Its lines out there don't count yet, so a
+        // drag that ends beside the program chooses none. This is how Windows tells it so.
         return packed(-1, -1);
     }
     let mut pt = POINT {
