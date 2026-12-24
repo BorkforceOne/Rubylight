@@ -335,8 +335,10 @@ async fn connection(
                     {
                         launch.warnings.set("input_touch_pen", "Touch and pen reach games as a mouse on this stream, because this Windows lacks the input they need. Update Windows, or turn off native pen and touch in Settings, Sound & controls on the PC.");
                     }
+                    // The console says so for Game Mode, whose every stream is like that.
                     #[cfg(target_os = "linux")]
                     if config.boolean("mouse", true)
+                        && !butterpollo_win_io::game_mode::active()
                         && ((config.boolean("native_pen_touch", true) && input_capabilities & 1 == 0)
                             || (config.boolean("native_touchpad", true) && input_capabilities & 0x30 == 0))
                     {

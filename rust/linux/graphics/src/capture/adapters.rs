@@ -3,6 +3,7 @@ use super::device;
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::encoder_gpu;
+use rubylight_linux_desktop::game_mode;
 use serde::Serialize;
 use std::{
     fs,
@@ -89,6 +90,7 @@ pub(super) fn select_display<'a>(
     choices: &'a [Display],
     name: &str,
 ) -> Result<Option<&'a Display>> {
+    let name = game_mode::display(name);
     if name.is_empty() {
         return Ok(choices.iter().find(|d| d.primary).or(choices.first()));
     }

@@ -1,9 +1,10 @@
-//! Send keyboard and pointer reports only to the game's gamescope socket.
+//! Send keyboard and pointer reports only to the socket of a private game's gamescope, or of the
+//! one that is the whole login in SteamOS' Game Mode.
 //! Adapted 2026-12-24 from ouryuk's Rubylight Linux host (#366), GPL-3.0-only.
 
 use super::uinput::{EV_KEY, EV_REL, EV_SYN, Emit};
 use anyhow::{Context, Result, ensure};
-use rubylight_linux_desktop::gamescope::Session;
+use rubylight_linux_desktop::{game_mode, gamescope::Session};
 use std::{
     ffi::{c_char, c_int, c_void},
     os::{
@@ -92,7 +93,10 @@ pub(super) struct Ei {
     advertised: c_int,
     sequence: u32,
     disconnected: bool,
-    game: Session,
+    /// `None` for the login's own Gamescope.
+    game: Option<Session>,
+    /// Keys and buttons that are down, by the capability of their device.
+    held: Vec<(c_int, u16)>,
 }
 
 // SAFETY: the context is not tied to a thread. Its sole owner is behind a mutex.
@@ -100,6 +104,12 @@ unsafe impl Send for Ei {}
 
 impl Drop for Ei {
     fn drop(&mut self) {
+        // Gamescope lets go of nothing by itself when a connection ends.
+        if !self.disconnected {
+            for (capability, code) in std::mem::take(&mut self.held) {
+                let _ = self.press(capability, code, false);
+            }
+        }
         // SAFETY: each device is held by one reference, released before its context.
         unsafe {
             for device in &self.devices {
@@ -123,6 +133,17 @@ impl Ei {
             u32::try_from(peer.pid).ok() == Some(game.video.pid) && game.alive(),
             "The game's input socket no longer belongs to its compositor"
         );
+        Self::open(fd, Some(game.clone()))
+    }
+
+    /// Game Mode's own Gamescope. On a real display it ignores the positions of virtual mice.
+    pub(super) fn game_mode() -> Result<Self> {
+        let path = game_mode::input_socket().context("Game Mode's Gamescope isn't running")?;
+        let socket = UnixStream::connect(path).context("connecting to Gamescope's input socket")?;
+        Self::open(socket.into(), None)
+    }
+
+    fn open(fd: OwnedFd, game: Option<Session>) -> Result<Self> {
         let api = Api::load()?;
         // SAFETY: this sender needs no user data.
         let context = unsafe { (api.ei_new_sender)(null_mut()) };
@@ -144,7 +165,8 @@ impl Ei {
             advertised: 0,
             sequence: 0,
             disconnected: false,
-            game: game.clone(),
+            game,
+            held: Vec::new(),
         };
         ei.wait_for_devices()?;
         Ok(ei)
@@ -189,7 +211,10 @@ impl Ei {
     /// After setup, newly available devices never block the input thread.
     pub(super) fn update(&mut self) -> Result<()> {
         ensure!(!self.disconnected, "the game closed its input socket");
-        ensure!(self.game.alive(), "the game's compositor has stopped");
+        ensure!(
+            self.game.as_ref().is_none_or(Session::alive),
+            "the game's compositor has stopped"
+        );
         let api = &self.api;
         // SAFETY: events belong to this context and are released once. Each device is
         // retained from DEVICE_ADDED through DEVICE_REMOVED or connection teardown.
@@ -269,24 +294,46 @@ impl Ei {
     pub(super) fn keys(&mut self, keys: &[(u16, bool)]) -> Result<()> {
         self.update()?;
         for &(code, down) in keys {
-            // SAFETY: send supplies a live, resumed device with keyboard capability.
-            self.send(KEYBOARD, |api, device| unsafe {
-                (api.ei_device_keyboard_key)(device, code.into(), down)
-            })?;
+            self.press(KEYBOARD, code, down)?;
+        }
+        Ok(())
+    }
+
+    fn press(&mut self, capability: c_int, code: u16, down: bool) -> Result<()> {
+        // SAFETY: send supplies a live, resumed device with the capability.
+        self.send(capability, |api, device| unsafe {
+            if capability == KEYBOARD {
+                (api.ei_device_keyboard_key)(device, code.into(), down);
+            } else {
+                (api.ei_device_button_button)(device, code.into(), down);
+            }
+        })?;
+        self.held.retain(|&held| held != (capability, code));
+        if down {
+            self.held.push((capability, code));
         }
         Ok(())
     }
 
     pub(super) fn absolute(&mut self, x: i32, y: i32) -> Result<()> {
         self.update()?;
+        let (width, height) = match &self.game {
+            Some(game) => (game.width, game.height),
+            None => {
+                rubylight_linux_desktop::outputs()?
+                    .first()
+                    .context("Game Mode shows no display")?
+                    .mode
+            }
+        };
         let at = |value, size: u32| f64::from(value) * f64::from(size.saturating_sub(1)) / 65535.;
+        let mut at = [at(x, width), at(y, height)];
+        if self.game.is_none() {
+            at = game_mode::point(at, [width.into(), height.into()]);
+        }
         // SAFETY: send supplies a live absolute pointer. Its far edge is exclusive.
         self.send(ABSOLUTE, |api, device| unsafe {
-            (api.ei_device_pointer_motion_absolute)(
-                device,
-                at(x, self.game.width),
-                at(y, self.game.height),
-            );
+            (api.ei_device_pointer_motion_absolute)(device, at[0].max(0.), at[1].max(0.));
         })
     }
 
@@ -305,9 +352,7 @@ impl Ei {
                         })?;
                         (dx, dy) = (0, 0);
                     }
-                    (EV_KEY, _) => self.send(BUTTON, |api, device| {
-                        (api.ei_device_button_button)(device, code.into(), value != 0);
-                    })?,
+                    (EV_KEY, _) => self.press(BUTTON, code, value != 0)?,
                     // One wheel notch is 120. Gamescope takes down as positive.
                     (EV_REL, 11 | 12) => self.send(SCROLL, |api, device| {
                         let (x, y) = if code == 11 {

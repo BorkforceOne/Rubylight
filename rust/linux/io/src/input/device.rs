@@ -6,7 +6,10 @@ use super::{
     wayland::Virtual,
 };
 use anyhow::{Context, Result};
-use rubylight_linux_desktop::gamescope::{self, Session};
+use rubylight_linux_desktop::{
+    game_mode,
+    gamescope::{self, Session},
+};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 const REL_X: u16 = 0;
@@ -28,7 +31,7 @@ enum Backend {
         tablet: Device,
     },
     Wayland(Virtual),
-    Gamescope(Mutex<Ei>),
+    Gamescope(Box<Mutex<Ei>>),
 }
 pub(super) struct Devices {
     backend: Backend,
@@ -50,7 +53,7 @@ pub(super) fn acquire(game: Option<&Session>) -> Result<Lease> {
         return Ok(Lease(devices));
     }
     let backend = match game {
-        Some(game) => Backend::Gamescope(Mutex::new(Ei::connect(game)?)),
+        Some(game) => Backend::Gamescope(Box::new(Mutex::new(Ei::connect(game)?))),
         None => desktop_devices()?,
     };
     let devices = Arc::new(Devices::new(backend));
@@ -64,6 +67,14 @@ fn desktop_devices() -> Result<Backend> {
         !gamescope::reserved(),
         "desktop input is unavailable during a gamescope session"
     );
+    if game_mode::active() {
+        match Ei::game_mode() {
+            Ok(ei) => return Ok(Backend::Gamescope(Box::new(Mutex::new(ei)))),
+            Err(error) => tracing::warn!(
+                "Gamescope takes no input directly, so the mouse can't jump to a position: {error:#}"
+            ),
+        }
+    }
     match uinput_devices() {
         Ok(backend) => {
             tracing::info!("input goes to uinput devices");

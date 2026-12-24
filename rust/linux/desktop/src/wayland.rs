@@ -22,6 +22,9 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
 /// The compositor's socket: the one the environment names, else the only one in the runtime
 /// folder, for a host started before the session's environment reached its service.
 pub(crate) fn display_socket() -> Option<PathBuf> {
+    if crate::game_mode::active() {
+        return crate::game_mode::socket();
+    }
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
     if let Some(name) = std::env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty()) {
         // An absolute name replaces the folder.

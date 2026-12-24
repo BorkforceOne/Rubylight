@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+pub mod game_mode;
 pub mod gamescope;
 mod heads;
 mod kde;

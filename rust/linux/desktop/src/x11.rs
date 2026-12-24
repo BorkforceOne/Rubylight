@@ -21,6 +21,8 @@ pub(crate) fn native() -> bool {
             .iter()
             .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
         && !std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+        // Its games get an Xwayland, and it calls itself an X11 session for them.
+        && !crate::game_mode::active()
 }
 
 /// Use a local native server only. Xwayland has neither the desktop nor all its windows.
