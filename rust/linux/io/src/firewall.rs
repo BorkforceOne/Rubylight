@@ -62,22 +62,22 @@ fn words<'a>(text: &'a str, key: &str) -> impl Iterator<Item = &'a str> {
 /// from them the zones for a range of addresses, which may be the network's.
 fn zones(active: &str, default: &str, interfaces: &[String]) -> [Vec<String>; 2] {
     let [mut own, mut ranges] = [Vec::new(), Vec::new()];
-    let mut unnamed = interfaces.to_vec();
+    let mut unnamed: Vec<&String> = interfaces.iter().collect();
     let mut zone = "";
     for line in active.lines() {
         if !line.starts_with(char::is_whitespace) {
             zone = line.split_whitespace().next().unwrap_or_default();
             continue;
         }
-        let before = unnamed.len();
-        for pattern in words(line, "interfaces") {
-            // `enp+` is every interface whose name starts so.
-            unnamed.retain(|name| match pattern.strip_suffix('+') {
-                Some(start) => !name.starts_with(start),
-                None => name != pattern,
-            });
-        }
-        if unnamed.len() < before {
+        // `enp+` is every interface whose name starts so.
+        let names = |interface: &str| {
+            words(line, "interfaces").any(|name| match name.strip_suffix('+') {
+                Some(start) => interface.starts_with(start),
+                None => interface == name,
+            })
+        };
+        unnamed.retain(|interface| !names(interface));
+        if interfaces.iter().any(|interface| names(interface)) {
             own.push(zone.to_owned());
         }
         if words(line, "sources").next().is_some() {
@@ -90,40 +90,61 @@ fn zones(active: &str, default: &str, interfaces: &[String]) -> [Vec<String>; 2]
     [own, ranges]
 }
 
-/// Whether a zone, as `--list-all` describes it, lets a stream in; `service` describes a service.
+/// Whether one of firewalld's policies, from `--get-active-policies`, may let the network's
+/// devices in past their zone. firewalld's own `allow-host-ipv6` is for finding neighbours only.
+fn a_policy_may_let_in(active: &str, zones: &[String]) -> bool {
+    let mut policies: Vec<(&str, bool, bool)> = Vec::new();
+    for line in active.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            policies.push((
+                line.split_whitespace().next().unwrap_or_default(),
+                false,
+                false,
+            ));
+        } else if let Some((_, from, to)) = policies.last_mut() {
+            *from |=
+                words(line, "ingress-zones").any(|z| z == "ANY" || zones.iter().any(|o| o == z));
+            *to |= words(line, "egress-zones").any(|z| z == "HOST");
+        }
+    }
+    policies
+        .iter()
+        .any(|&(name, from, to)| from && to && name != "allow-host-ipv6")
+}
+
+/// Whether a zone, as `--list-all` describes it, lets a stream in, or may: `service` describes a
+/// service.
 fn zone_lets_in(
     zone: &str,
     ports: &Ports,
     service: impl Fn(&str) -> Result<String>,
 ) -> Result<bool> {
-    let mut open: Vec<String> = words(zone, "ports").map(str::to_owned).collect();
-    for name in words(zone, "services") {
-        let text = service(name)?;
-        if ["includes", "protocols"]
-            .iter()
-            .any(|key| words(&text, key).next().is_some())
-        {
-            bail!("firewalld's service {name} opens more than ports");
-        }
-        open.extend(words(&text, "ports").map(str::to_owned));
-    }
-    let protocols: Vec<&str> = words(zone, "protocols").collect();
-    for protocol in ["tcp", "udp"] {
-        if protocols.contains(&protocol) {
-            open.push(format!("1-65535/{protocol}"));
-        }
-    }
-    if words(zone, "target").any(|target| target == "ACCEPT") || lets_in(&open, ports) {
+    // What a rich rule lets in depends on addresses and priorities.
+    let rich = zone
+        .lines()
+        .any(|line| line.trim_start().starts_with("rule ") && line.contains("accept"));
+    if rich || words(zone, "target").any(|target| target == "ACCEPT") {
         return Ok(true);
     }
-    // What a rich rule lets in depends on addresses and priorities.
-    if zone
-        .lines()
-        .any(|line| line.trim_start().starts_with("rule ") && line.contains("accept"))
-    {
-        bail!("a rich rule of firewalld may let streams in");
+    let mut open: Vec<String> = words(zone, "ports").map(str::to_owned).collect();
+    let mut protocols: Vec<String> = words(zone, "protocols").map(str::to_owned).collect();
+    let mut names: Vec<String> = words(zone, "services").map(str::to_owned).collect();
+    let mut next = 0;
+    while let Some(name) = names.get(next) {
+        let text = service(name)?;
+        open.extend(words(&text, "ports").map(str::to_owned));
+        protocols.extend(words(&text, "protocols").map(str::to_owned));
+        for name in words(&text, "includes") {
+            if !names.iter().any(|known| known == name) {
+                names.push(name.to_owned());
+            }
+        }
+        next += 1;
     }
-    Ok(false)
+    for protocol in protocols {
+        open.push(format!("1-65535/{protocol}"));
+    }
+    Ok(lets_in(&open, ports))
 }
 
 fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
@@ -152,6 +173,9 @@ fn firewalld_problem(ports: &Ports) -> Result<Option<String>> {
         &default,
         &advertised_interfaces()?,
     );
+    if a_policy_may_let_in(&firewalld(&["--get-active-policies"])?, &own) {
+        return Ok(None);
+    }
     for zone in own.iter().chain(&ranges) {
         let zone = firewalld(&[&format!("--zone={zone}"), "--list-all"])?;
         if zone_lets_in(&zone, ports, |name| {
@@ -252,8 +276,12 @@ mod tests {
         Ok(match name {
             "ssh" => "ssh\n  ports: 22/tcp\n  includes: \n",
             "sunshine" => "sunshine\n  ports: 47984/tcp 47989/tcp 48010/tcp 47998-48000/udp\n",
-            "games" => "games\n  ports: \n  includes: sunshine\n",
-            "ipsec" => "ipsec\n  ports: 500/udp\n  protocols: ah esp\n",
+            // Two services that include each other end the search all the same.
+            "games" => "games\n  ports: \n  includes: loop sunshine\n",
+            "loop" => "loop\n  ports: \n  includes: games\n",
+            "samba-client" => "samba-client\n  ports: 138/udp\n  includes: netbios-ns\n",
+            "netbios-ns" => "netbios-ns\n  ports: 137/udp\n",
+            "everything" => "everything\n  ports: \n  protocols: tcp udp\n",
             _ => bail!("INVALID_SERVICE"),
         }
         .to_owned())
@@ -302,6 +330,12 @@ mod tests {
     #[test]
     fn services_protocols_and_the_target_open_ports_too() {
         assert!(zone_open(&zone("ssh sunshine", "")));
+        assert!(zone_open(&zone("loop", "")));
+        assert!(zone_open(&zone("everything", "")));
+        // The zone Fedora Workstation ships, and its `home`.
+        let workstation = "1025-65535/udp 1025-65535/tcp";
+        assert!(zone_open(&zone("samba-client ssh", workstation)));
+        assert!(!zone_open(&zone("samba-client ssh", "")));
         let closed = zone("ssh", "");
         assert!(zone_open(
             &closed.replace("target: default", "target: ACCEPT")
@@ -315,14 +349,27 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_not_called_blocked() {
         let ports = Ports::from_base(PORT);
-        for name in ["unknown", "games", "ipsec"] {
-            assert!(zone_lets_in(&zone(name, ""), &ports, service).is_err());
-        }
-        let rich =
-            zone("ssh", "") + "\trule family=\"ipv4\" source address=\"192.168.0.0/16\" accept\n";
-        assert!(zone_lets_in(&rich, &ports, service).is_err());
-        let rich = zone("ssh", "") + "\trule service name=\"ssh\" reject\n";
-        assert!(!zone_lets_in(&rich, &ports, service).unwrap());
+        assert!(zone_lets_in(&zone("unknown", ""), &ports, service).is_err());
+        let rule = |rule: &str| zone("ssh", "") + "\trule " + rule + "\n";
+        assert!(zone_open(&rule(
+            "family=\"ipv4\" source address=\"192.168.0.0/16\" accept"
+        )));
+        assert!(!zone_open(&rule("service name=\"ssh\" reject")));
+    }
+
+    #[test]
+    fn a_policy_for_this_pc_may_open_the_ports() {
+        let zones = ["public".to_owned()];
+        let shipped = "allow-host-ipv6\n  ingress-zones: ANY\n  egress-zones: HOST\n";
+        let own = |from: &str, to: &str| {
+            format!("{shipped}mine (active)\n  ingress-zones: {from}\n  egress-zones: {to}\n")
+        };
+        assert!(!a_policy_may_let_in("", &zones));
+        assert!(!a_policy_may_let_in(shipped, &zones));
+        assert!(a_policy_may_let_in(&own("home public", "HOST"), &zones));
+        assert!(a_policy_may_let_in(&own("ANY", "HOST"), &zones));
+        assert!(!a_policy_may_let_in(&own("home", "HOST"), &zones));
+        assert!(!a_policy_may_let_in(&own("ANY", "ANY"), &zones));
     }
 
     #[test]
@@ -344,6 +391,8 @@ mod tests {
         assert_eq!(own(active, &[]), ["public"]);
         assert_eq!(own("", &["eth0"]), ["public"]);
         assert_eq!(own("home\n  interfaces: enp+\n", &["enp5s0"]), ["home"]);
+        let both = "aaa\n  interfaces: enp+\nhome\n  interfaces: enp5s0\n";
+        assert_eq!(own(both, &["enp5s0"]), ["aaa", "home"]);
         let ranges = "guest\n  sources: 10.0.50.0/24\npublic\n  interfaces: eth0\n";
         assert_eq!(zones(ranges, &["eth0"]), [["public"], ["guest"]]);
     }
