@@ -94,6 +94,12 @@ impl Value for Registry {
         // SAFETY: the key is open and the name is terminated.
         done(unsafe { RegDeleteValueW(*key, &HSTRING::from(NAME)) })
     }
+
+    fn save(&self) -> io::Result<()> {
+        let key = self.open(KEY_QUERY_VALUE)?;
+        // SAFETY: the key is open, with the right that this call asks for.
+        done(unsafe { RegFlushKey(*key) })
+    }
 }
 
 /// One for all sessions: two that open at once must know of each other.
@@ -170,6 +176,7 @@ mod tests {
         registry.set().unwrap();
         assert_eq!(registry.stands().unwrap(), Stands::Ours);
         registry.remove().unwrap();
+        registry.save().unwrap();
         assert_eq!(registry.stands().unwrap(), Stands::Nothing);
         for (kind, data) in [
             (REG_DWORD, &(INTERVAL_MS + 1).to_ne_bytes()[..]),

@@ -166,6 +166,16 @@ pub fn delete_value(root: HKEY, path: &str, value: &str, view: REG_SAM_FLAGS) {
         }
     }
 }
+/// Write what was changed at `path` to the disk now. Windows does that by itself only some time
+/// later, and a power cut in between undoes the change.
+pub fn save_key(root: HKEY, path: &str, view: REG_SAM_FLAGS) {
+    if let Some(key) = open_key(root, path, KEY_QUERY_VALUE | view) {
+        // SAFETY: `key` is an open key.
+        unsafe {
+            let _ = RegFlushKey(key.0);
+        }
+    }
+}
 pub fn delete_key(root: HKEY, path: &str) {
     let path = wide(path);
     // SAFETY: `root` is a predefined key and `path` is NUL-terminated UTF-16.

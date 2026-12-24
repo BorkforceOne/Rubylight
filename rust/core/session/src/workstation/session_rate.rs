@@ -43,6 +43,8 @@ pub trait Value {
     fn stands(&self) -> io::Result<Stands>;
     fn set(&self) -> io::Result<()>;
     fn remove(&self) -> io::Result<()>;
+    /// Writes what was changed to the disk. Windows does that by itself only some time later.
+    fn save(&self) -> io::Result<()>;
 }
 
 pub struct SessionRate<V: Value> {
@@ -111,6 +113,9 @@ impl<V: Value> SessionRate<V> {
         if self.value.stands()? == Stands::Ours {
             self.value.remove()?;
         }
+        // A power cut before Windows has saved this brings our value back. Without the note it
+        // would then be taken for somebody else's for good.
+        self.value.save()?;
         std::fs::remove_file(&self.note)
     }
 }
@@ -144,6 +149,9 @@ mod tests {
     struct Registry {
         stands: Option<u32>,
         locked: bool,
+        /// What a power cut leaves, and whether Windows refuses to write it.
+        saved: Option<u32>,
+        unwritable: bool,
         /// Whether the note was on disk each time the value was set.
         noted: Vec<bool>,
     }
@@ -177,6 +185,14 @@ mod tests {
         }
         fn remove(&self) -> io::Result<()> {
             self.change(None)
+        }
+        fn save(&self) -> io::Result<()> {
+            let mut registry = self.0.lock().unwrap();
+            if registry.unwritable {
+                return Err(io::ErrorKind::Other.into());
+            }
+            registry.saved = registry.stands;
+            Ok(())
         }
     }
 
@@ -310,6 +326,46 @@ mod tests {
         assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
         pc.lock(false);
         host.recover().unwrap();
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+    }
+
+    #[test]
+    fn a_power_cut_after_an_opening_leaves_no_value_without_its_note() {
+        let pc = Pc::new(None);
+        let host = pc.host();
+        let open = |unwritable| {
+            let raised = host.raise().unwrap();
+            {
+                // Windows happens to save its registry while the session opens.
+                let mut registry = pc.registry.lock().unwrap();
+                registry.saved = registry.stands;
+                registry.unwritable = unwritable;
+            }
+            drop(raised);
+        };
+        let power_cut = || {
+            let mut registry = pc.registry.lock().unwrap();
+            registry.stands = registry.saved;
+            registry.unwritable = false;
+        };
+        open(false);
+        power_cut();
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+
+        // What can't be saved keeps its note, and the next start puts it back.
+        open(true);
+        assert_eq!((pc.stands(), pc.noted()), (None, true));
+        power_cut();
+        assert_eq!((pc.stands(), pc.noted()), (Some(OURS), true));
+        pc.host().recover().unwrap();
+        power_cut();
+        assert_eq!((pc.stands(), pc.noted()), (None, false));
+
+        // Also when the value is gone already and only the note is left.
+        open(true);
+        pc.registry.lock().unwrap().unwritable = false;
+        pc.host().recover().unwrap();
+        power_cut();
         assert_eq!((pc.stands(), pc.noted()), (None, false));
     }
 

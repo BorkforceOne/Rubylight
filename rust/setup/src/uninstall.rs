@@ -112,6 +112,8 @@ fn put_back_session_rate(root: HKEY, key: &str, profile: &Path) {
         if system::registry_dword(root, key, name, KEY_WOW64_64KEY) == Some(ours) {
             system::delete_value(root, key, name, KEY_WOW64_64KEY);
         }
+        // Without the note nobody would know our value again after a power cut.
+        system::save_key(root, key, KEY_WOW64_64KEY);
         let _ = std::fs::remove_file(note);
     }
 }
