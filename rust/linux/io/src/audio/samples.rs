@@ -53,7 +53,11 @@ impl CaptureSamples {
         self.trimmed += self.resampler.push_slice_clamped(&self.output) as u64;
     }
     /// One packet of `frames` into `out` (emptied first), when that much is queued.
-    pub(super) fn read_into(&mut self, frames: usize, out: &mut Vec<f32>) -> bool {
+    ///
+    /// The node that drives the packets is drained each time, so what is queued in between is only
+    /// the rest of a graph cycle and says nothing about its clock. A node read at that one's pace
+    /// (`paced`) may run apart from it, and its queue shows by how much.
+    pub(super) fn read_into(&mut self, frames: usize, out: &mut Vec<f32>, paced: bool) -> bool {
         // Steady state queues under one graph cycle plus a packet;
         // keep two full packets once a stall left more than 30 ms. Round up
         // so non-integer-ms packet sizes (e.g. 44.1 kHz 5 ms = 221 frames or
@@ -61,42 +65,17 @@ impl CaptureSamples {
         let rate = u64::from(self.output_rate.max(1));
         let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
         let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
-        self.read_bounded(frames, out, limit_ms, target_ms, true)
-            .read
-            .is_some()
-    }
-
-    pub(super) fn read_bounded(
-        &mut self,
-        frames: usize,
-        out: &mut Vec<f32>,
-        limit_ms: u32,
-        target_ms: u32,
-        adjust_drift: bool,
-    ) -> BoundedRead {
         let trimmed_frames = self.resampler.bound(limit_ms, target_ms);
         if trimmed_frames > 0 {
             self.trimmed += trimmed_frames as u64;
             tracing::debug!("audio capture backlog dropped");
         }
-        let read = self.resampler.read_into_tracked(frames, out);
-        if read.is_some() && adjust_drift {
+        let read = self.resampler.read_into(frames, out);
+        if read && paced {
             self.resampler.step_drift(target_ms);
         }
-        BoundedRead {
-            trimmed_frames,
-            read,
-        }
+        read
     }
-}
-
-/// Exact input-frame accounting from [`CaptureSamples::read_bounded`] so timed
-/// loopback capture keeps `CaptureTimes` aligned across backlog trims and PI
-/// clock-drift resampling.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct BoundedRead {
-    pub(super) trimmed_frames: usize,
-    pub(super) read: Option<butterpollo_media_policy::audio::ResampleRead>,
 }
 #[inline]
 fn clamp_sample(v: f32) -> f32 {
@@ -105,4 +84,64 @@ fn clamp_sample(v: f32) -> f32 {
     let finite = (v.to_bits() & 0x7FFF_FFFF) < 0x7F80_0000;
     let clamped = v.clamp(-1.0, 1.0);
     f32::from_bits(clamped.to_bits() & (finite as u32).wrapping_neg())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_media_policy::audio::{Resampler, mix_is_identity, mix_matrix};
+
+    fn capture(channels: usize) -> CaptureSamples {
+        let matrix = mix_matrix(channels, 0, channels).unwrap();
+        CaptureSamples {
+            channels,
+            resampler: Resampler::with_output_rate(48_000, 48_000, channels).unwrap(),
+            output_rate: 48_000,
+            identity: mix_is_identity(&matrix),
+            matrix,
+            input: Vec::new(),
+            output: Vec::new(),
+            trimmed: 0,
+        }
+    }
+
+    #[test]
+    fn stream_capture_follows_the_graph_clock_across_bursts_and_skew() {
+        for quantum in [128, 256, 480, 1024] {
+            for (channels, packet) in [(8, 50), (2, 240)] {
+                // A clock 100 ppm slow, exact and 100 ppm fast.
+                for scale in [9_999, 10_000, 10_001] {
+                    let supplied = |cycle: usize| cycle * quantum * scale / 10_000;
+                    let input: Vec<_> = (0..supplied(60) * channels)
+                        .map(|i| (i % 1021) as f32 / 512. - 1.)
+                        .collect();
+                    let (mut samples, mut out, mut sent) = (capture(channels), Vec::new(), 0);
+                    for cycle in 1usize..=60 {
+                        samples.push_packet(
+                            &input[supplied(cycle - 1) * channels..supplied(cycle) * channels],
+                        );
+                        while samples.read_into(packet, &mut out, false) {
+                            assert!(out == input[sent * channels..(sent + packet) * channels]);
+                            sent += packet;
+                        }
+                        assert_eq!(sent + samples.resampler.queued(), supplied(cycle));
+                    }
+                    assert_eq!((samples.trimmed, samples.resampler.drift_ppm()), (0, 0.));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_read_at_another_ones_pace_is_steered_before_it_has_to_drop_sound() {
+        let (mut samples, mut out) = (capture(2), Vec::new());
+        // Always 20 ms ahead of the packets, where 10 ms are wanted.
+        samples.push_packet(&[0.25; 960 * 2]);
+        for _ in 0..200 {
+            samples.push_packet(&[0.25; 240 * 2]);
+            assert!(samples.read_into(240, &mut out, true));
+        }
+        assert!(samples.resampler.drift_ppm() > 0.);
+        assert_eq!(samples.trimmed, 0);
+    }
 }

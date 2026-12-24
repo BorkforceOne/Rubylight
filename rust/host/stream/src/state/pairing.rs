@@ -336,6 +336,7 @@ pub fn apply_popup_outcome(
         PopupOutcome::TimedOut | PopupOutcome::Cancelled => return,
     };
     if pin.is_some() && prompt_blocked(h) {
+        tracing::info!("the PIN from the host prompt came too late: a stream runs or starts");
         return;
     }
     let pending = {
