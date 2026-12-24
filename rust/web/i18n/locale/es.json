@@ -6061,6 +6061,8 @@
 "{checkedAt} (failed)": "{checkedAt} (falló)",
 "{chosen} selected": "Seleccionados: {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma} de {bitDepth} bits",
+"{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} no se ofrece a los dispositivos: su comprobación falló de golpe {crashes} veces ({reason}). Rubylight lo intentará de nuevo tras reiniciarse.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} no se ofrece a los dispositivos: su comprobación ha fallado ({reason}). Rubylight lo intenta de nuevo mientras no haya ninguna transmisión.",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} Actualiza para descartar tus cambios y comprobar los permisos guardados antes de volver a intentarlo.",
 "{couchMenuKeyboardChord} (not a choice)": "{couchMenuKeyboardChord} (no es una opción)",
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (no es una opción)",

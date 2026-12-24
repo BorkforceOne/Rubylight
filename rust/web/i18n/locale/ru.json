@@ -6095,6 +6095,8 @@
 "{chosen} selected": "Выбрано: {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} бит",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} клип, {used}","few":"{clips}{value} клипа, {used}","many":"{clips}{value} клипов, {used}","other":"{clips}{value} клипа, {used}"},
+"{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} не предлагается устройствам: проверка аварийно завершилась {crashes} раза ({reason}). Rubylight повторит попытку после перезапуска.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} не предлагается устройствам: проверка не удалась ({reason}). Rubylight повторит попытку, когда нет активных трансляций.",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} FPS{value}",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} Прежде чем повторить попытку, обновите страницу: изменения пропадут, и вы увидите сохранённые разрешения.",
 "{couchMenuKeyboardChord} (not a choice)": "{couchMenuKeyboardChord} (нет такого варианта)",

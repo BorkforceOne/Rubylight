@@ -36,7 +36,8 @@ pub mod test_support;
 pub(crate) use codec_probe::PackedProbe;
 #[cfg(test)]
 use codec_probe::{
-    CODEC_RETRY_MIN, CodecRetry, focus_summary, focus_verdict, pyrowave_pass, pyrowave_retry_delay,
+    CODEC_RETRY_MIN, CodecRetry, PYROWAVE_AGAIN, PYROWAVE_WARNING, focus_summary, focus_verdict,
+    pyrowave_pass, pyrowave_retry_delay,
 };
 use library_file::{load_library, normalize_library};
 pub(crate) use lifecycle::drop_displays_then_audio;
@@ -177,6 +178,12 @@ pub struct Host {
     /// Packed 4:4:4 modes whose codec the startup probe did not find, warned
     /// about once each.
     packed_codec_missing: std::sync::atomic::AtomicU8,
+    /// A device asked for the host's information since the last PyroWave probe.
+    pyrowave_asked: std::sync::atomic::AtomicBool,
+    /// A thread is probing PyroWave again (`codec_probe`).
+    pyrowave_retrying: std::sync::atomic::AtomicBool,
+    /// PyroWave probes whose worker crashed since the host started.
+    pyrowave_crashes: std::sync::atomic::AtomicU32,
     /// A thread waits to probe them again, or probes them.
     packed_reprobing: std::sync::atomic::AtomicBool,
     /// One optional child probe at a time: packed 4:4:4 at startup or after

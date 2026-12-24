@@ -6079,6 +6079,8 @@
 "{chosen} selected": "已选择 {chosen} 款",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} 位",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 个片段，{used}"},
+"{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} 未提供给设备：其检查已崩溃 {crashes} 次（{reason}）。Rubylight 重启后会再试。",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} 未提供给设备：其检查失败（{reason}）。没有串流运行时，Rubylight 会再试。",
 "{codec}, HDR": "{codec}，HDR",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict}请刷新以舍弃你的编辑，并在重试前查看已保存的权限。",
 "{couchMenuKeyboardChord} (not a choice)": "{couchMenuKeyboardChord}（不是可用选项）",

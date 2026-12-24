@@ -1,0 +1,1 @@
+- **PyroWave no longer stays away until a restart.** When the PC's check of it fails, it runs again while no stream runs: every ten minutes, and at once when a device asks for the PC's information. The console says why PyroWave isn't offered. After three crashes of the check it stays off until Rubylight restarts.

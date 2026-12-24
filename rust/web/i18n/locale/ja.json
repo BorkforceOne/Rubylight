@@ -6084,6 +6084,8 @@
 "{chosen} selected": "{chosen} 件を選択中",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} ビット",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 件のクリップ、{used}"},
+"{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} はデバイスに提供されません: 確認処理が {crashes} 回クラッシュしました ({reason})。Rubylight は再起動後にもう一度試します。",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} はデバイスに提供されません: 確認に失敗しました ({reason})。Rubylight はストリームがない間にもう一度試します。",
 "{codec} · {width}×{height} · {fps} fps{value}": "{codec} · {width}×{height} · {fps} fps{value}",
 "{codec}, HDR": "{codec}、HDR",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} 更新して編集内容を破棄し、保存済みの権限を確認してから、もう一度お試しください。",

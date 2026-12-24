@@ -57,20 +57,20 @@ fn a_timed_out_early_or_crashed_pyrowave_probe_is_probed_again() {
     // game, is given a minute to pass.
     assert_eq!(
         super::pyrowave_retry_delay(&TimedOut.into()),
-        Some(Duration::from_secs(60))
+        Duration::from_secs(60)
     );
     assert_eq!(
         super::pyrowave_retry_delay(&SessionNotReady::new("no user").into()),
-        Some(Duration::from_secs(5))
+        Duration::from_secs(5)
     );
     // Issue #94: a worker that crashed on half of one PC's starts.
     assert_eq!(
         super::pyrowave_retry_delay(&Crashed::new("exited before replying (0xc0000005)").into()),
-        Some(Duration::from_secs(5))
+        Duration::from_secs(5)
     );
     assert_eq!(
         super::pyrowave_retry_delay(&anyhow::anyhow!("loading libpyrowave-shared-1.dll")),
-        None
+        super::PYROWAVE_AGAIN
     );
 }
 /// The shutdown audio wait: a game that ignores close loses the route at the

@@ -302,9 +302,7 @@ fn run(
                 );
                 return Ok(flags);
             }
-            if flags == 0 {
-                tracing::warn!(errors = %errors.join("; "), "PyroWave has no usable codec mode; clients may select H.264, HEVC or AV1 instead. Check the packaged PyroWave DLL and the graphics driver, then reconnect");
-            }
+            ensure!(flags != 0, "no usable codec mode: {}", errors.join("; "));
             for error in errors {
                 tracing::debug!(%error, "optional codec mode unavailable");
             }

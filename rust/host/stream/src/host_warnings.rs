@@ -269,7 +269,7 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
 
 /// Warnings that report a change Rubylight made or what the graphics card can do. The console
 /// lists them; with nothing broken, the tray stays "Ready".
-const FOR_INFORMATION: [&str; 8] = [
+const FOR_INFORMATION: [&str; 9] = [
     CRASHED,
     FOCUS_LEFT_OUT,
     CODEC_LEFT_OUT,
@@ -277,6 +277,7 @@ const FOR_INFORMATION: [&str; 8] = [
     "nvidia_limiter_retired",
     "display_layout_learned",
     "codec_support",
+    "pyrowave_check",
     AUTOMATIC_GPU,
 ];
 

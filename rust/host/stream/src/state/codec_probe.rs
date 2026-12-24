@@ -90,8 +90,27 @@ pub(super) const PROBE_POLL: Duration =
     });
 
 /// PyroWave probes whose worker crashed, counting the startup probe, before
-/// PyroWave stays off until a restart.
+/// PyroWave stays off until a restart: a crash of the graphics driver is worse
+/// than a missing codec.
 pub(super) const CRASH_ATTEMPTS: u32 = 3;
+
+/// How long a PyroWave probe that failed waits before the next one, unless a
+/// device asks for the host's information.
+pub(super) const PYROWAVE_AGAIN: Duration = if cfg!(any(test, feature = "test-support")) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(600)
+};
+
+/// The least time between two probes that devices ask for.
+const PYROWAVE_ASKED_GAP: Duration = if cfg!(any(test, feature = "test-support")) {
+    Duration::from_millis(100)
+} else {
+    CODEC_RETRY_MIN
+};
+
+/// Why the console lists PyroWave as not offered.
+pub(super) const PYROWAVE_WARNING: &str = "pyrowave_check";
 
 /// Checks PyroWave on the encoder: `codec_probe::pyrowave`, or a fake in
 /// tests. The closure says a stream wants the encoder.
@@ -174,15 +193,16 @@ pub(super) fn focus_summary(
 /// after. A worker that crashed is probed [`CRASH_ATTEMPTS`] times in all:
 /// on one RTX 5070 half of the host starts found PyroWave and half crashed
 /// (issue #94), and each crash had left it off until a restart. Any other
-/// failure, such as a missing DLL, stays one.
-pub(super) fn pyrowave_retry_delay(error: &anyhow::Error) -> Option<Duration> {
+/// failure, such as a driver that says no or no usable mode, may pass later
+/// too, as after a driver was still starting: it waits [`PYROWAVE_AGAIN`].
+pub(super) fn pyrowave_retry_delay(error: &anyhow::Error) -> Duration {
     use butterpollo_win_graphics::codec_probe::{Crashed, SessionNotReady, TimedOut};
     if error.is::<SessionNotReady>() || error.is::<Crashed>() {
-        Some(Duration::from_secs(5))
+        Duration::from_secs(5)
     } else if error.is::<TimedOut>() {
-        Some(Duration::from_secs(60))
+        Duration::from_secs(60)
     } else {
-        None
+        PYROWAVE_AGAIN
     }
 }
 
@@ -190,11 +210,7 @@ pub(super) fn pyrowave_retry_delay(error: &anyhow::Error) -> Option<Duration> {
 /// again. A stream that stopped the probe keeps `previous`, what the last
 /// probe found, and the probe runs again once the stream has ended: the
 /// pass still completes, and its standard codecs are not probed again.
-pub(super) fn pyrowave_pass(
-    result: Result<u32>,
-    previous: u32,
-    standard: bool,
-) -> (u32, Option<Duration>) {
+pub(super) fn pyrowave_pass(result: Result<u32>, previous: u32) -> (u32, Option<Duration>) {
     match result {
         Ok(optional) => (optional, None),
         Err(error) if error.is::<butterpollo_win_graphics::codec_probe::Interrupted>() => {
@@ -205,12 +221,8 @@ pub(super) fn pyrowave_pass(
         }
         Err(error) => {
             let retry = pyrowave_retry_delay(&error);
-            if standard {
-                tracing::warn!(error = %format!("{error:#}"), retry_in_s = retry.map(|delay| delay.as_secs()), "optional PyroWave probe failed; standard codecs remain available");
-            } else {
-                tracing::debug!(error = %format!("{error:#}"), "optional PyroWave probe failed");
-            }
-            (0, retry)
+            tracing::debug!(error = %format!("{error:#}"), retry_in_s = retry.as_secs(), "optional PyroWave probe failed");
+            (0, Some(retry))
         }
     }
 }
@@ -221,6 +233,9 @@ impl Host {
             self.codec_probe_requested
                 .store(true, std::sync::atomic::Ordering::Release);
         }
+        // Heard only by a PyroWave probe that failed and waits to run again.
+        self.pyrowave_asked
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Wait up to `limit` for the startup probe's standard codecs. A client
@@ -323,7 +338,7 @@ impl Host {
                         .spawn(move || host.rehearse_encoder(&rehearsed, flags))
                         .ok();
                     if let Some(delay) = retry_pyrowave {
-                        h.retry_pyrowave_probe(&config, delay, crate::win_bridge::probe_pyrowave);
+                        h.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
                     }
                     return;
                 }
@@ -779,7 +794,7 @@ impl Host {
         probe: PyroWaveProbe,
     ) -> (u32, Option<Duration>) {
         let _probe = self.optional_probe.lock().unwrap();
-        if self.stop.load(std::sync::atomic::Ordering::Acquire) {
+        if self.stop.load(std::sync::atomic::Ordering::Acquire) || self.pyrowave_crashed_out() {
             return (pyrowave, None);
         }
         let streaming = || !self.sessions.lock().unwrap().idle();
@@ -788,7 +803,56 @@ impl Host {
         } else {
             probe(config, &streaming)
         };
-        pyrowave_pass(result, pyrowave, standard)
+        pyrowave_pass(self.note_pyrowave(result, standard), pyrowave)
+    }
+
+    fn pyrowave_crashed_out(&self) -> bool {
+        self.pyrowave_crashes
+            .load(std::sync::atomic::Ordering::Acquire)
+            >= CRASH_ATTEMPTS
+    }
+
+    /// Counts a PyroWave probe's crash and tells the console why PyroWave is not
+    /// offered, or that it is again. A probe that found no usable mode failed.
+    fn note_pyrowave(&self, result: Result<u32>, standard: bool) -> Result<u32> {
+        use butterpollo_win_graphics::codec_probe::{Crashed, Interrupted, SessionNotReady};
+        let result = result.and_then(|flags| {
+            anyhow::ensure!(flags != 0, "no usable codec mode");
+            Ok(flags)
+        });
+        let error = match &result {
+            Ok(_) => {
+                self.warnings.clear(PYROWAVE_WARNING);
+                return result;
+            }
+            // Nothing was tried: a stream started, or nobody is signed in.
+            Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => {
+                return result;
+            }
+            Err(error) => error,
+        };
+        if error.is::<Crashed>() {
+            self.pyrowave_crashes
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        // With no video encoder at all, that warning says more.
+        if standard {
+            let reason: String = format!("{error:#}").chars().take(300).collect();
+            let reason = reason.trim_end_matches('.');
+            let codec = "PyroWave";
+            let crashes = CRASH_ATTEMPTS;
+            let message = if self.pyrowave_crashed_out() {
+                format!(
+                    "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart."
+                )
+            } else {
+                format!(
+                    "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs."
+                )
+            };
+            self.warnings.set(PYROWAVE_WARNING, message);
+        }
+        result
     }
 
     /// Say why each missing codec is missing, once per pass: a log line per
@@ -894,30 +958,50 @@ impl Host {
         self.wait_until_idle(probe)
     }
 
-    /// Probe PyroWave again when the first probe ran before the signed-in
-    /// user's session was ready, as when the host starts with Windows, or
-    /// timed out, as under a busy CPU. PyroWave otherwise stayed unavailable
-    /// until the host restarted. A worker that crashed is tried until
-    /// [`CRASH_ATTEMPTS`] probes have run (issue #94). The first try waits
-    /// `delay`; a timeout is not tried again, and a stream that starts stops the probe until it has
-    /// ended, which counts as no attempt. Returns the attempts made.
-    pub(super) fn retry_pyrowave_probe(
-        &self,
-        config: &Config,
-        delay: Duration,
-        probe: PyroWaveProbe,
-    ) -> u32 {
+    /// Probe PyroWave again after a probe that failed: it must not stay away
+    /// until a restart (nightjar #453). The first try waits `delay`, and a
+    /// probe that ran before the signed-in user's session was ready, as when the
+    /// host starts with Windows, or crashed once, is tried again at once. After
+    /// that it is tried every [`PYROWAVE_AGAIN`], and when a device asks for
+    /// the host's information. A stream that starts stops the probe until it has
+    /// ended, which counts as no attempt. Ends once PyroWave is offered, once
+    /// [`CRASH_ATTEMPTS`] probes have crashed (issue #94), or with the host.
+    /// Returns the attempts made.
+    pub(super) fn retry_pyrowave_probe(&self, delay: Duration, probe: PyroWaveProbe) -> u32 {
+        use std::sync::atomic::Ordering;
+        // A second codec probe asks for no second loop.
+        if self.pyrowave_retrying.swap(true, Ordering::AcqRel) {
+            return 0;
+        }
+        let attempts = self.pyrowave_tries(delay, probe);
+        self.pyrowave_retrying.store(false, Ordering::Release);
+        attempts
+    }
+
+    fn pyrowave_tries(&self, delay: Duration, probe: PyroWaveProbe) -> u32 {
         use butterpollo_win_graphics::codec_probe;
         use std::sync::atomic::Ordering;
-        let mut delay = delay;
+        // A short wait, or `None` for the long one.
+        let mut soon = (delay < PYROWAVE_AGAIN).then_some(delay);
         let mut attempts = 0;
-        while attempts < 6 {
-            if !self.wait_for_session(delay, "PyroWave") {
+        let mut last = Instant::now();
+        loop {
+            if self.pyrowave_crashed_out()
+                || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0
+            {
                 return attempts;
             }
+            let ready = match soon {
+                Some(delay) => self.wait_for_session(delay, "PyroWave"),
+                None => self.wait_for_pyrowave_again(last),
+            };
+            if !ready {
+                return attempts;
+            }
+            let config = self.config.read().unwrap().clone();
             let result = {
                 let _probe = self.optional_probe.lock().unwrap();
-                probe(config, &|| !self.sessions.lock().unwrap().idle())
+                probe(&config, &|| !self.sessions.lock().unwrap().idle())
             };
             if matches!(&result, Err(error) if error.is::<codec_probe::Interrupted>()) {
                 tracing::debug!(
@@ -926,7 +1010,10 @@ impl Host {
                 continue;
             }
             attempts += 1;
-            match result {
+            last = Instant::now();
+            self.pyrowave_asked.store(false, Ordering::Release);
+            let standard = self.codecs.load(Ordering::Acquire) & STANDARD_CODECS != 0;
+            let error = match self.note_pyrowave(result, standard) {
                 Ok(optional) => {
                     let flags = self.codecs.fetch_or(optional, Ordering::AcqRel) | optional;
                     self.metadata.lock().unwrap().take();
@@ -937,23 +1024,42 @@ impl Host {
                     );
                     return attempts;
                 }
-                Err(error) if error.is::<codec_probe::SessionNotReady>() && attempts < 6 => {
-                    tracing::debug!(error = %format!("{error:#}"), attempts, "optional PyroWave probe waits for the session");
-                }
-                // The startup probe was the first of these attempts.
-                Err(error)
-                    if error.is::<codec_probe::Crashed>() && attempts < CRASH_ATTEMPTS - 1 =>
-                {
-                    tracing::warn!(error = %format!("{error:#}"), attempts, "optional PyroWave probe failed again; it is probed once more");
-                }
-                Err(error) => {
-                    tracing::warn!(error = %format!("{error:#}"), attempts, "optional PyroWave probe failed again; standard codecs remain available");
-                    return attempts;
-                }
-            }
-            delay = (delay * 2).min(Duration::from_secs(60));
+                Err(error) => error,
+            };
+            tracing::debug!(error = %format!("{error:#}"), attempts, "optional PyroWave probe failed again");
+            let again = (error.is::<codec_probe::SessionNotReady>() && attempts < 6)
+                || (error.is::<codec_probe::Crashed>() && attempts < CRASH_ATTEMPTS - 1);
+            soon = again.then(|| {
+                soon.map_or(Duration::from_secs(5), |delay| {
+                    (delay * 2).min(Duration::from_secs(60))
+                })
+            });
         }
-        attempts
+    }
+
+    /// Wait until [`PYROWAVE_AGAIN`] has passed since `last`, or a device asked,
+    /// and until a user is signed in and no stream has run or started for
+    /// `PROBE_IDLE`. False when the host is stopping.
+    fn wait_for_pyrowave_again(&self, last: Instant) -> bool {
+        use std::sync::atomic::Ordering;
+        let mut idle_since = None;
+        loop {
+            if self.stop.load(Ordering::Acquire) {
+                return false;
+            }
+            if self.probing_codecs.load(Ordering::Acquire) || !self.sessions.lock().unwrap().idle()
+            {
+                idle_since = None;
+            } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= PROBE_IDLE
+                && (last.elapsed() >= PYROWAVE_AGAIN
+                    || (self.pyrowave_asked.load(Ordering::Acquire)
+                        && last.elapsed() >= PYROWAVE_ASKED_GAP))
+                && self.probe_session_ready()
+            {
+                return true;
+            }
+            std::thread::sleep(PROBE_POLL);
+        }
     }
 }
 

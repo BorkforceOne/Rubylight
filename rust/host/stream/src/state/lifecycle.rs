@@ -912,6 +912,9 @@ impl Host {
             packed_probe_pending: std::sync::atomic::AtomicU8::new(0),
             packed_session_waits: std::sync::atomic::AtomicU8::new(0),
             packed_codec_missing: std::sync::atomic::AtomicU8::new(0),
+            pyrowave_asked: Default::default(),
+            pyrowave_retrying: Default::default(),
+            pyrowave_crashes: Default::default(),
             packed_reprobing: std::sync::atomic::AtomicBool::new(false),
             optional_probe: Mutex::new(()),
             focus_support: Mutex::new(std::array::from_fn(|_| {

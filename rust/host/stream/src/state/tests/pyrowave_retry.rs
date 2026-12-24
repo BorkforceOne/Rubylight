@@ -1,12 +1,25 @@
-//! Unit tests for PyroWave probe retries after timeouts, crashes, missing sessions, and active streams.
+//! Unit tests for PyroWave probe retries: after timeouts, crashes, refusals, missing sessions and
+//! active streams, and when a device asks.
 
 use crate::state::test_support::Fixture;
+use crate::state::{PYROWAVE_AGAIN, PYROWAVE_WARNING};
 use butterpollo_config::config::Config;
 use butterpollo_win_graphics::codec_probe::{Crashed, Interrupted, SessionNotReady, TimedOut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 const PYROWAVE: u32 = 0x0080_0000;
+/// H.264, as a host that has an encoder.
+const STANDARD: u32 = 0x1;
+
+fn warning(f: &Fixture) -> Option<String> {
+    f.host
+        .warnings
+        .snapshot()
+        .into_iter()
+        .find(|warning| warning.code == PYROWAVE_WARNING)
+        .map(|warning| warning.message)
+}
 
 fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -17,39 +30,100 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
-fn a_timeout_is_probed_again_exactly_once() {
+fn a_timeout_is_probed_again_soon_and_then_only_after_a_while() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
+    static SECOND_AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
-        CALLS.fetch_add(1, Ordering::AcqRel);
-        Err(TimedOut.into())
+        if CALLS.fetch_add(1, Ordering::AcqRel) == 0 {
+            return Err(TimedOut.into());
+        }
+        *SECOND_AT.lock().unwrap() = Some(Instant::now());
+        Ok(PYROWAVE)
     }
     let f = Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
-    assert_eq!(
-        f.host.retry_pyrowave_probe(&config, Duration::ZERO, probe),
-        1
-    );
-    assert_eq!(CALLS.load(Ordering::Acquire), 1);
-    assert_eq!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
+    let started = Instant::now();
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, probe), 2);
+    assert!(SECOND_AT.lock().unwrap().unwrap() - started >= PYROWAVE_AGAIN);
+    assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
-/// Issue #94: the startup probe and two more before PyroWave stays
-/// off, and a later one that passes offers it.
+/// Nightjar #453: a probe that found no usable mode, or was refused,
+/// is tried again as soon as a device asks, and the console says why
+/// PyroWave is missing.
 #[test]
-fn a_crashed_worker_is_probed_twice_more() {
+fn a_device_that_asks_has_a_failed_probe_tried_again_at_once() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
+        match CALLS.fetch_add(1, Ordering::AcqRel) {
+            0 => Ok(0),
+            _ => Ok(PYROWAVE),
+        }
+    }
+    let f = Fixture::new();
+    f.host.codecs.store(STANDARD, Ordering::Release);
+    let host = f.host.clone();
+    let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
+    until("the console says why", || warning(&f).is_some());
+    assert!(warning(&f).unwrap().contains("no usable codec mode"));
+    let asked = Instant::now();
+    f.host.request_codec_probe();
+    assert_eq!(retry.join().unwrap(), 2);
+    // Well before the next try would have come by itself.
+    assert!(
+        asked.elapsed() < PYROWAVE_AGAIN / 2,
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(warning(&f), None);
+    assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
+}
+
+#[test]
+fn nothing_is_probed_while_a_stream_runs() {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn probe(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
+        match CALLS.fetch_add(1, Ordering::AcqRel) {
+            0 => anyhow::bail!("loading libpyrowave-shared-1.dll"),
+            _ => Ok(PYROWAVE),
+        }
+    }
+    let f = Fixture::new();
+    let host = f.host.clone();
+    let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
+    until("the first probe", || CALLS.load(Ordering::Acquire) == 1);
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .teardown
+        .insert("stream".into(), Instant::now());
+    f.host.request_codec_probe();
+    std::thread::sleep(PYROWAVE_AGAIN + Duration::from_millis(500));
+    assert_eq!(CALLS.load(Ordering::Acquire), 1);
+    f.host.sessions.lock().unwrap().teardown.clear();
+    assert_eq!(retry.join().unwrap(), 2);
+}
+
+/// Issue #94: three crashes, the startup probe's counted, and PyroWave stays
+/// off until a restart, whoever asks. One that passes before that offers it.
+#[test]
+fn three_crashed_workers_end_it_until_a_restart() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
     fn crashes(_: &Config, _: &dyn Fn() -> bool) -> anyhow::Result<u32> {
         CALLS.fetch_add(1, Ordering::AcqRel);
         Err(Crashed::new("exited before replying (0xc0000005)").into())
     }
     let f = Fixture::new();
+    f.host.codecs.store(STANDARD, Ordering::Release);
     let config = f.host.config.read().unwrap().clone();
-    assert_eq!(
-        f.host
-            .retry_pyrowave_probe(&config, Duration::ZERO, crashes),
-        2
-    );
-    assert_eq!(CALLS.load(Ordering::Acquire), 2);
+    f.host.pass_pyrowave_probe(&config, 0, true, crashes);
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, crashes), 2);
+    assert_eq!(CALLS.load(Ordering::Acquire), 3);
+    assert!(warning(&f).unwrap().contains("crashed 3 times"));
+    f.host.request_codec_probe();
+    f.host.pass_pyrowave_probe(&config, 0, true, crashes);
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, crashes), 0);
+    assert_eq!(CALLS.load(Ordering::Acquire), 3);
     assert_eq!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 
     static SECOND: AtomicU32 = AtomicU32::new(0);
@@ -60,11 +134,7 @@ fn a_crashed_worker_is_probed_twice_more() {
         Ok(PYROWAVE)
     }
     let f = Fixture::new();
-    assert_eq!(
-        f.host
-            .retry_pyrowave_probe(&config, Duration::ZERO, crashes_once),
-        2
-    );
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, crashes_once), 2);
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
@@ -78,11 +148,7 @@ fn a_session_not_ready_is_probed_until_it_is() {
         Ok(PYROWAVE)
     }
     let f = Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
-    assert_eq!(
-        f.host.retry_pyrowave_probe(&config, Duration::ZERO, probe),
-        3
-    );
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, probe), 3);
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
@@ -106,10 +172,8 @@ fn a_stream_that_starts_stops_the_probe_until_it_ends() {
         Err(Interrupted.into())
     }
     let f = Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
     let host = f.host.clone();
-    let retry =
-        std::thread::spawn(move || host.retry_pyrowave_probe(&config, Duration::ZERO, probe));
+    let retry = std::thread::spawn(move || host.retry_pyrowave_probe(Duration::ZERO, probe));
     until("the probe started", || PROBING.load(Ordering::Acquire));
     f.host
         .sessions
@@ -133,8 +197,7 @@ fn a_stream_that_starts_stops_the_probe_until_it_ends() {
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
 
-/// Streams that stop the probe use up none of its six attempts: one
-/// more stream no longer leaves PyroWave off until a restart.
+/// Streams that stop the probe use up no attempt.
 #[test]
 fn streams_that_stop_the_probe_use_up_no_attempt() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
@@ -145,11 +208,7 @@ fn streams_that_stop_the_probe_use_up_no_attempt() {
         Ok(PYROWAVE)
     }
     let f = Fixture::new();
-    let config = f.host.config.read().unwrap().clone();
-    assert_eq!(
-        f.host.retry_pyrowave_probe(&config, Duration::ZERO, probe),
-        1
-    );
+    assert_eq!(f.host.retry_pyrowave_probe(Duration::ZERO, probe), 1);
     assert_eq!(CALLS.load(Ordering::Acquire), 8);
     assert_ne!(f.host.codecs.load(Ordering::Acquire) & PYROWAVE, 0);
 }
@@ -160,12 +219,12 @@ fn streams_that_stop_the_probe_use_up_no_attempt() {
 /// and the standard codecs are not probed again.
 #[test]
 fn a_stream_that_stops_the_pass_probe_keeps_its_modes_and_probes_after() {
-    let (flags, retry) = crate::state::pyrowave_pass(Err(Interrupted.into()), PYROWAVE, true);
+    let (flags, retry) = crate::state::pyrowave_pass(Err(Interrupted.into()), PYROWAVE);
     assert_eq!((flags, retry), (PYROWAVE, Some(Duration::from_secs(5))));
-    let (flags, retry) = crate::state::pyrowave_pass(Ok(PYROWAVE), 0, true);
+    let (flags, retry) = crate::state::pyrowave_pass(Ok(PYROWAVE), 0);
     assert_eq!((flags, retry), (PYROWAVE, None));
-    let (flags, retry) = crate::state::pyrowave_pass(Err(TimedOut.into()), PYROWAVE, true);
+    let (flags, retry) = crate::state::pyrowave_pass(Err(TimedOut.into()), PYROWAVE);
     assert_eq!((flags, retry), (0, Some(Duration::from_secs(60))));
-    let failed = crate::state::pyrowave_pass(Err(anyhow::anyhow!("no DLL")), PYROWAVE, true);
-    assert_eq!(failed, (0, None));
+    let failed = crate::state::pyrowave_pass(Err(anyhow::anyhow!("no DLL")), PYROWAVE);
+    assert_eq!(failed, (0, Some(PYROWAVE_AGAIN)));
 }

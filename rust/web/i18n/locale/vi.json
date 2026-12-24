@@ -6064,6 +6064,8 @@
 "{checkedAt} (failed)": "{checkedAt} (thất bại)",
 "{chosen} selected": "Đã chọn {chosen}",
 "{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} clip, {used}"},
+"{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} không được cung cấp cho thiết bị: phép kiểm tra đã bị treo đổ {crashes} lần ({reason}). Rubylight sẽ thử lại sau khi khởi động lại.",
+"{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} không được cung cấp cho thiết bị: phép kiểm tra thất bại ({reason}). Rubylight thử lại khi không có luồng nào đang chạy.",
 "{codec}, HDR": "{codec}, HDR",
 "{conflict} Refresh to discard your edits and check the saved permissions before trying again.": "{conflict} Hãy làm mới để bỏ các thay đổi của bạn và kiểm tra quyền đã lưu trước khi thử lại.",
 "{couchMenuKeyboardChord} (not a choice)": "{couchMenuKeyboardChord} (không hợp lệ)",
