@@ -164,7 +164,8 @@ fn baseline_compute(gpu: &Device) -> Result<ID3D11ComputeShader> {
         "all(sourceSize == targetSize * 2)",
         "all(sourceSize == targetSize * 3)",
     ] {
-        assert_eq!(source.matches(condition).count(), 1);
+        // Once in `sample_source`, once in `resize_once`.
+        assert_eq!(source.matches(condition).count(), 2);
         source = source.replace(condition, "false");
     }
     // SAFETY: All shader strings and output slots remain live for their calls;
