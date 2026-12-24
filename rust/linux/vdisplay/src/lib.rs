@@ -4,7 +4,7 @@
 //! driver's DRM device, and the returned [`Display`] hands over what the compositor shows on
 //! it. Dropping the last [`Display`] unplugs the monitor, at once or after its grace period.
 //!
-//! ```no_run
+//! ```no_run,ignore-windows
 //! use rubylight_linux_vdisplay::{Driver, DisplayConfig, Mode, Properties};
 //! use std::time::Duration;
 //!
