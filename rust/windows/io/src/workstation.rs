@@ -460,9 +460,7 @@ pub(crate) fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String
     }
 }
 
-mod readback;
-pub use readback::Readback;
-use readback::readback_due;
+use butterpollo_session::workstation::readback::{Readback, readback_due};
 
 /// Identifies a sign-in across a child desktop's connect/disconnect sequence.
 /// Never serialized. This guards child cleanup and does not authorize streaming.

@@ -4,7 +4,7 @@ use butterpollo_config::config::Config;
 #[cfg(windows)]
 use butterpollo_media_policy::display_swap_chain;
 use butterpollo_media_policy::{WarningSink, rtsp::Negotiated};
-use butterpollo_session::session::Warnings;
+use butterpollo_session::{session::Warnings, state::recovery};
 use butterpollo_win_display::{
     display::{self, RenderAdapter},
     display_recovery::{self, RecoveryHooks},
@@ -16,7 +16,7 @@ use butterpollo_win_graphics::{
     user_helper::{HelperPipe, PipedUserChild, UserChild, UserLauncher},
 };
 use butterpollo_win_io::{
-    audio_route::{self, hooks::RecoveryJournalHooks},
+    audio_route,
     input::{self, RectHooks},
     ipc::Pipe,
     limiter,
@@ -118,11 +118,11 @@ pub fn recovery_hooks() -> RecoveryHooks {
 }
 
 pub fn install_hooks() {
-    audio_route::hooks::set_recovery_hooks(RecoveryJournalHooks {
+    recovery::set_journal(recovery::Journal {
         audio: display_recovery::audio,
         microphone: display_recovery::microphone,
+        external: display_recovery::external,
     });
-    limiter::hooks::set_recovery_hook(display_recovery::external);
     #[cfg(target_os = "linux")]
     input::set_cursor_source(capture::cursor_at);
     input::set_rect_hooks(RectHooks {

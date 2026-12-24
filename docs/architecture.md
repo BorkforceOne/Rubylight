@@ -42,6 +42,12 @@ loss recovery, FEC, overlay geometry and the lifetime of devices prepared before
 Each encoder returns an [encoded frame or slice](../rust/core/media-policy/src/encoded.rs).
 Its packetizer view includes any PyroWave framing. Dropping the last owner returns large
 buffers to the same pool on both platforms. The last stream drains the pool after teardown.
+The [HDR reference](../rust/core/media-policy/src/hdr/color.rs) defines the display peak,
+HLG and SDR tone mapping used to check the platform shaders.
+
+The [controller worker](../rust/core/session/src/gamepad_thread.rs) owns queuing, attachment
+and recovery. Each platform supplies the driver and wake signal. The [USB/IP attachment](../rust/core/input-policy/src/usbip/attached.rs)
+holds a numbered slot until the driver releases the device.
 
 The Linux desktop backend resolves an output or a particular application window. Direct Wayland
 capture uses image copy or screencopy. PipeWire carries frames from Mutter, KWin, a portal or
@@ -50,8 +56,9 @@ stream checks ownership and uses a compositor token or redirected pixmap. Waitin
 produces a blank picture. Only an explicit desktop action changes the source to a monitor.
 
 Gamescope holds the selected game, display, input channel and audio routes for the launch.
-A reconnect can use the same launch. Ordinary desktop capture cannot substitute for a missing
-game output. The private compositor runs as the same user and supplies no account boundary.
+Reconnects, moves and approved guests reuse the same reservation held by the running process.
+Guests can capture its audio without changing the owner’s speaker route. Losing that reservation
+ends capture. The private compositor runs as the same user and supplies no account boundary.
 
 When capture and encoder agree on the device, format, modifier and synchronization, DMA-BUF
 keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer. The
@@ -158,7 +165,7 @@ Pairing, app discovery and launch requests enter through the [Moonlight HTTP end
 
 The host keeps an explicit session state (idle, preparing, launching, streaming, suspended, stopping) that records what the stock Moonlight flows already do. Disconnect, End session and Close game are transitions between those states. Radeon or NVIDIA driver settings a client writes are journaled on disk and restored when the session ends, so a crash cannot leave them changed. [Session actions](configuration.md#session-actions) and [Radeon settings](configuration.md#radeon-settings-with-restore) describe the behaviour.
 
-Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/windows/io/src/input/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
+Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/core/session/src/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
 
 ## Stream extensions
 

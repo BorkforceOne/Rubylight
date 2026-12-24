@@ -13,9 +13,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[path = "../../../windows/io/src/crash/report.rs"]
-mod report;
-pub use report::{CrashPlace, Crashed, Fault};
+pub use butterpollo_session::state::crash::{CrashPlace, Crashed, Fault};
 mod signal;
 
 const SIGNALS: [i32; 6] = [

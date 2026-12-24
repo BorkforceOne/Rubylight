@@ -1,5 +1,4 @@
-//! Tests for the tray's status colours, badge compositing, contrast and menu,
-//! and the badge dump (`RUBYLIGHT_TRAY_DUMP_DIR`).
+//! Tests for the tray colors, badge compositing, contrast and menu.
 use super::*;
 
 const SIZES: [usize; 4] = [16, 24, 32, 48];
@@ -420,69 +419,4 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
             .iter()
             .any(|i| matches!(i, Item::Entry { checked: true, .. }))
     );
-}
-
-/// Each status at 16/24/32/48 px through the real GDI path, on a light and a dark
-/// taskbar strip, magnified 8x: `RUBYLIGHT_TRAY_DUMP_DIR=<folder>` turns it on.
-#[cfg(windows)]
-#[test]
-fn tray_badge_dump() {
-    let Some(folder) = std::env::var_os("RUBYLIGHT_TRAY_DUMP_DIR") else {
-        return;
-    };
-    let folder = std::path::PathBuf::from(folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let ico = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/butterpollo.ico");
-    const SCALE: usize = 8;
-    for (theme, background) in [("light", TASKBAR_LIGHT), ("dark", TASKBAR_DARK)] {
-        for size in SIZES {
-            let gap = size / 2;
-            let (width, height) = (gap + Status::ALL.len() * (size + gap), size + 2 * gap);
-            let mut strip: Vec<u8> = background
-                .iter()
-                .copied()
-                .chain([0xff])
-                .cycle()
-                .take(width * height * 4)
-                .collect();
-            let icons =
-                super::super::icon::Icons::load_file(&ico, size as i32).expect("the brand icon");
-            for (n, status) in Status::ALL.into_iter().enumerate() {
-                let (w, h, bgra) = icons.pixels(status).expect("icon pixels");
-                assert_eq!((w, h), (size, size), "{status:?} at {size}px");
-                let left = gap + n * (size + gap);
-                for y in 0..size {
-                    for x in 0..size {
-                        let p = &bgra[(y * size + x) * 4..][..4];
-                        let a = u32::from(p[3]);
-                        let at = ((gap + y) * width + left + x) * 4;
-                        for (c, bgr) in [2usize, 1, 0].into_iter().enumerate() {
-                            let under = u32::from(strip[at + c]);
-                            strip[at + c] =
-                                ((u32::from(p[bgr]) * a + under * (255 - a) + 127) / 255) as u8;
-                        }
-                    }
-                }
-            }
-            let (big_w, big_h) = (width * SCALE, height * SCALE);
-            let mut big = vec![0u8; big_w * big_h * 4];
-            for y in 0..big_h {
-                for x in 0..big_w {
-                    let from = ((y / SCALE) * width + x / SCALE) * 4;
-                    big[(y * big_w + x) * 4..][..4].copy_from_slice(&strip[from..from + 4]);
-                }
-            }
-            let file =
-                std::fs::File::create(folder.join(format!("tray-{theme}-{size}px.png"))).unwrap();
-            let mut encoder =
-                png::Encoder::new(std::io::BufWriter::new(file), big_w as u32, big_h as u32);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder
-                .write_header()
-                .unwrap()
-                .write_image_data(&big)
-                .unwrap();
-        }
-    }
 }

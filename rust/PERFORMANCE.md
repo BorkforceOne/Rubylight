@@ -103,6 +103,20 @@ feed and private worker main threads together used 12.8% of one core before
 and 12.1% after at the median. This excludes the encoder threads, which
 processed more pictures. These short runs include scheduler noise.
 
+The shared controller worker now signals an empty input queue once on the
+first arrival. In ten interleaved release runs per version with a simulated
+stalled driver, median producer time per event dropped from 952 to 25 ns for
+single reports and from 140 to 25 ns for batches of eight. Idle and one-at-a-time
+delivery results were noisy. This measures queueing cost only.
+
+The Linux software converter can draw a scaled cursor without copying the
+entire desktop first. Across three alternating 27-frame samples, median
+conversion to 720p fell from 2.86 to 2.01 ms for a 1080p desktop and from
+10.23 to 6.37 ms for a 4K desktop. SDR output hashes matched. The optional
+BT.2446 conversion took 2.94 ms on the 1080p desktop sample and 24.92 ms
+on independently saturated BT.2020 noise, which exceeded a 60 Hz frame
+period. These timings exclude encoding, and concurrent builds added variance.
+
 The following VA-API runs **precede a hardware timeout**. Each used a
 12-second Moonlight stream. The host timed the first picture from launch.
 The receiver counted intervals over 1.5 frame periods after a two-second

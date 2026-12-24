@@ -32,10 +32,9 @@ use windows::Win32::{
 
 mod earlier;
 mod fault;
-mod report;
+pub use butterpollo_session::state::crash::{CrashPlace, Crashed, Fault};
 pub use earlier::log_earlier;
 pub use fault::{crash_of_helper, crash_place, fault};
-pub use report::{CrashPlace, Crashed, Fault};
 
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 static WRITING: AtomicU32 = AtomicU32::new(0);

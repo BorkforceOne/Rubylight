@@ -7,9 +7,6 @@ pub mod approval;
 pub mod audio;
 pub mod clipboard;
 pub mod controllers;
-#[path = "../../../windows/io/src/workstation/readback.rs"]
-mod readback;
-pub use readback::Readback;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignedIn {

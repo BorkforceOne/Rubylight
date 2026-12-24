@@ -13,8 +13,7 @@ use std::{
 };
 
 mod gamescope;
-#[path = "../../../windows/io/src/audio_route/hooks.rs"]
-pub mod hooks;
+pub(crate) use butterpollo_session::state::recovery as hooks;
 pub(crate) use gamescope::game_sink;
 mod microphone;
 pub mod notify;

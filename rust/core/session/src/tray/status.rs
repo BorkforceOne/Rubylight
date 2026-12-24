@@ -1,9 +1,8 @@
 //! What state the host is in and how the tray shows it: the status, its
 //! badge colour (mirroring `rust/web/src/styles/tokens.css`), the badge
 //! composited onto the brand icon as pure RGBA, the menu's header line and the
-//! status-first menu. Win32 stays in `tray.rs` and `tray/icon.rs`.
-use super::Action;
-use butterpollo_session::tray::Icon;
+//! status-first menu. Each platform handles its own icon and window events.
+use super::{Action, Icon};
 
 /// `--brand`, the ruby of the Rubylight mark.
 pub const BRAND: [u8; 3] = [0xc4, 0x12, 0x42];
@@ -569,7 +568,6 @@ pub fn menu_label(label: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "status_tests.rs"]
 mod tests;
 
 #[cfg(test)]

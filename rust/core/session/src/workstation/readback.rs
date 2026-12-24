@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 // Neither a packet nor an identity check can extend the readback interval.
 const ROUTE_READBACK: Duration = Duration::from_millis(100);
 
-pub(super) fn readback_due(last: Option<Instant>, now: Instant) -> bool {
+pub fn readback_due(last: Option<Instant>, now: Instant) -> bool {
     last.and_then(|at| now.checked_duration_since(at))
         .is_none_or(|age| age >= ROUTE_READBACK)
 }
@@ -19,12 +19,11 @@ pub struct Readback(Cell<Option<Instant>>);
 
 impl Readback {
     /// When the last one that found everything in place began.
-    #[cfg(windows)]
-    pub(super) fn last(&self) -> Option<Instant> {
+    pub fn last(&self) -> Option<Instant> {
         self.0.get()
     }
 
-    /// `unchanged` says whether Windows has reported a change, `read` asks for the settings.
+    /// `unchanged` says whether the platform has reported a change, `read` asks for the settings.
     pub fn check(
         &self,
         unchanged: impl Fn() -> Result<()>,
@@ -40,7 +39,7 @@ impl Readback {
     }
 
     /// Asks also when the last time was a moment ago. After a failure the next check does.
-    pub(super) fn renew(
+    pub fn renew(
         &self,
         unchanged: impl Fn() -> Result<()>,
         read: impl FnOnce() -> Result<()>,

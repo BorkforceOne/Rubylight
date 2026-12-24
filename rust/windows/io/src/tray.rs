@@ -24,7 +24,7 @@ use windows::{
 
 mod icon;
 mod notices;
-pub mod status;
+pub use butterpollo_session::tray::{Action, status};
 
 use icon::Icons;
 #[cfg(test)]
@@ -47,35 +47,6 @@ const APP_CHANGED: u32 = WM_APP + 2;
 /// `NIN_KEYSELECT (NIN_SELECT | NINF_KEY)`), so spell it from them; as a
 /// named constant it is a value pattern in the callback match below.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Open,
-    /// Open the console where a waiting device's PIN goes.
-    EnterPin,
-    /// Open the console where the QR code that pairs a device is.
-    PairDevice,
-    StopSessions,
-    /// Disconnect remote Workstation Mode access without closing apps or touching gaming displays.
-    DisconnectWork,
-    /// Quit the running app, as the console's close button does.
-    QuitApp,
-    /// Set the active stream's live bitrate directly (in kbps).
-    SetBitrateKbps(u32),
-    /// Adjust the active stream's live bitrate by a signed delta (in kbps).
-    AdjustBitrateKbps(i32),
-    /// Look for a newer release and open the console where the result shows.
-    CheckUpdates,
-    /// Open the console where the newer release the menu names is installed.
-    ShowUpdate,
-    /// Open the console at what the menu says needs a look.
-    ShowProblem,
-    /// Save the settings, without secrets, to the user's Documents folder.
-    BackupSettings,
-    /// Open the console where a settings backup is restored.
-    RestoreSettings,
-    Restart,
-    Quit,
-}
 struct State {
     sender: mpsc::Sender<Action>,
     icon: NOTIFYICONDATAW,

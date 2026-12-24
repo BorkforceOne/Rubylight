@@ -11,11 +11,6 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-#[path = "../../../windows/io/src/limiter/hooks.rs"]
-// The RTSS journal alone calls the hook.
-#[allow(dead_code)]
-pub mod hooks;
-
 #[path = "../../limiter/src/file.rs"]
 mod shared;
 

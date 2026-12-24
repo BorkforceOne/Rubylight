@@ -18,36 +18,13 @@ use zbus::{
 };
 
 mod notices;
-#[path = "../../../windows/io/src/tray/status.rs"]
-pub mod status;
+pub use butterpollo_session::tray::{Action, status};
 pub use notices::{
     guest_join_ended, launch_error, notices_due, notify, notify_guest_join, notify_pairing,
     pairing_request_ended, release_overdue_notices, try_notify,
 };
 pub use status::WorkStatus;
 use status::{Item, Status};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Open,
-    EnterPin,
-    PairDevice,
-    StopSessions,
-    /// Cut off Workstation Mode's remote access.
-    DisconnectWork,
-    QuitApp,
-    SetBitrateKbps(u32),
-    AdjustBitrateKbps(i32),
-    CheckUpdates,
-    /// Open the console where the newer release the menu names is installed.
-    ShowUpdate,
-    /// Open the console at what the menu says needs a look.
-    ShowProblem,
-    BackupSettings,
-    RestoreSettings,
-    Restart,
-    Quit,
-}
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
