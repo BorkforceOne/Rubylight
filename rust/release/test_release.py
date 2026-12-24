@@ -2537,13 +2537,14 @@ class ValidationEvidence(unittest.TestCase):
         self.assertIn('[switch] $Fast', params)
         self.assertIn("--profile', $(if ($Fast) { 'fast' } else { 'full' })", script)
         self.assertIn('foreach ($skip in $effectiveSkipStreams)', script)
-        self.assertIn("$reportName = if ($Fast) { 'VALIDATION-FAST.json' } else { 'VALIDATION.json' }", script)
+        self.assertIn("$reportName = if ($unpublished) { 'VALIDATION-LOCAL.json' } "
+                      "elseif ($Fast) { 'VALIDATION-FAST.json' } else { 'VALIDATION.json' }", script)
         # -Fast must write VALIDATION-FAST.json and return before gh release upload so it can
         # never clobber canonical VALIDATION.json on a published release.
         fast_return = script.index('if ($Fast) {\n    Step "done (fast profile')
         upload_idx = script.index('gh release upload $tag -R $repo --clobber $reportPath')
         self.assertLess(fast_return, upload_idx)
-        block = script[script.index('$fullMatrix = @('):script.index('$reportName = if ($Fast)')]
+        block = script[script.index('$fullMatrix = @('):script.index('$reportName = if (')]
         self.assertIn("'h264', 'hevc', 'av1', 'hevc-recovery', 'pyrowave'", block)
         if not shutil.which('pwsh'):
             return
