@@ -452,14 +452,15 @@ impl Compute {
         Ok(*next)
     }
     pub fn completed(&self, value: u64) -> bool {
+        self.completed_through().is_some_and(|done| done >= value)
+    }
+    /// All submissions through this value have completed on this queue.
+    /// A removed device signals u64::MAX and cannot prove completion.
+    pub(super) fn completed_through(&self) -> Option<u64> {
         // SAFETY: `fence` is a live D3D12 fence owned by `self`; GetCompletedValue only reads it.
-        match completed_value(unsafe { self.fence.GetCompletedValue() }) {
-            Ok(done) => done >= value,
-            Err(_) => {
-                self.stuck.store(true, std::sync::atomic::Ordering::Release);
-                false
-            }
-        }
+        completed_value(unsafe { self.fence.GetCompletedValue() })
+            .inspect_err(|_| self.retire())
+            .ok()
     }
     /// A wait or enqueue failed even if the device still reports itself healthy. Captures
     /// must reopen before submitting more work behind a queue with uncertain ordering.

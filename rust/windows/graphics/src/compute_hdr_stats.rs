@@ -398,14 +398,11 @@ impl Converter {
     }
     /// Unmap and drop `self.hdr_stats` once [`Self::stop_hdr_stats`] has been
     /// called and every already-submitted statistics pass has finished on the GPU.
-    pub(super) fn reclaim_stopped_hdr_stats(&mut self) {
+    pub(super) fn reclaim_stopped_hdr_stats(&mut self, done: u64) {
         if !self.hdr_stats_stopped || self.hdr_stats.is_none() {
             return;
         }
-        let all_done = self
-            .slots
-            .iter()
-            .all(|slot| slot.stats == 0 || self.compute.completed(slot.stats));
+        let all_done = self.slots.iter().all(|slot| slot.stats <= done);
         if !all_done {
             return;
         }

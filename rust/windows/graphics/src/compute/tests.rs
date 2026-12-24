@@ -767,6 +767,11 @@ fn capture_ownership_ends_at_conversion_and_handoff_forgets_its_textures() -> Re
         converter.slots[0].fence
     );
     converted.wait()?;
+    // A pass that still needs to read this input pins it even after conversion.
+    converter.slots[0].stats = hdr_stats::QUEUED;
+    converter.release_completed();
+    assert_eq!(Arc::strong_count(&image.texture), before + 1);
+    converter.slots[0].stats = 0;
     converter.release_completed();
     assert_eq!(Arc::strong_count(&image.texture), before);
     drop(handoff);

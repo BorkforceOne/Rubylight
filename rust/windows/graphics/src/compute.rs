@@ -301,9 +301,14 @@ impl Converter {
             .collect()
     }
     pub(crate) fn release_completed(&mut self) {
+        // All slots and their HDR passes run on this one queue. Work that
+        // finishes during the scan can safely wait for the next poll.
+        let Some(done) = self.compute.completed_through() else {
+            return;
+        };
         for slot in &mut self.slots {
             // A queued statistics pass still reads the capture once submitted.
-            if slot.stats != hdr_stats::QUEUED && self.compute.completed(slot.last()) {
+            if slot.stats != hdr_stats::QUEUED && slot.last() <= done {
                 slot.capture = None;
                 slot.inputs = [None, None, None];
                 // Cached planar descriptors use resource addresses as their key.
@@ -316,7 +321,7 @@ impl Converter {
                 slot.pointer_uploads.clear();
             }
         }
-        self.reclaim_stopped_hdr_stats();
+        self.reclaim_stopped_hdr_stats(done);
     }
     pub(crate) fn log_stall(&self) {
         // SAFETY: These live devices and fences are only queried, never waited on.
