@@ -78,10 +78,10 @@ pub use bridge::run_worker_with as run_wgc_worker_with;
 pub use device::Device;
 use device::{GpuMismatch, duplication_device};
 pub use duplication::Duplication;
-pub use integrated::integrated;
 #[cfg(test)]
 use duplication::duplication_upright;
 pub use env::CaptureEnv;
+pub use integrated::integrated;
 pub use luid_resolve::{asked_render_gpu, missing_gpu_text, render_gpu};
 pub(crate) use output::current_refresh_hz;
 pub use output::published_refresh_hz;
