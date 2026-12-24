@@ -1,10 +1,30 @@
-# Rubylight 8.1.2 for Windows
+# Rubylight 8.1.3 for Windows
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.2 installer is named `rubylight-setup-8.1.2.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.3 installer is named `rubylight-setup-8.1.3.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.3
+
+**A still desktop gets its fresh picture sooner, PyroWave holds up better through a tunnel, and on Automatic a stream no longer sets off the Windows crash in the VirtualBox Guest Additions mouse driver.** Update both Rubylight and Nightjar.
+
+#### Fixes
+
+- **PyroWave over Internet Play.** When a tunnel needs smaller packets, Rubylight now packs the picture to match. Error correction then keeps protecting the most important parts of the picture. Before, a tunnel with small packets could leave them without it.
+- **Hi-Res audio.** Rubylight now preserves the samples from the sound device when Windows delivers several audio packets at once.
+- **Picture recovery on a still screen.** A finished keyframe could wait up to one extra frame before it was sent. Rubylight now keeps listening for the encoder to finish after handling a recovery request.
+- **Windows crash when a stream ends.** On physical PCs with the affected VirtualBox mouse driver, **Automatic** skips the virtual mouse, touchpad and Steam controller. The stream card explains which software to remove to use those devices again ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).
+
+<details><summary>Under the hood</summary>
+
+- On Radeon, common 4:2:0 and PyroWave streams convert colors with a smaller shader that takes less time on the graphics card. The stream starts with the general shader and switches once the driver has the smaller one ready.
+- On Radeon, the host reuses the converted picture while both the desktop and the on-screen menu stay still.
+- The host skips unnecessary capture timing calculations and sender wakeups. Quick Sync submits color conversion and the graphics card copy together.
+- Collecting input statistics releases the input lock before sorting. Hi-Res PCM skips the extra audio conversion when controller haptics and speaker mirroring are off.
+
+</details>
 
 ## New in 8.1.2
 
