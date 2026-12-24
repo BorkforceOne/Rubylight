@@ -253,17 +253,15 @@ fn many_checks_ask_windows_once_in_100_ms_and_lost_speakers_end_the_sound_for_go
     };
     let (worker, _plays, sound) = started();
     let (began, before, mut checks) = (Instant::now(), worker.windows.reads.get(), 0);
-    while began.elapsed() < Duration::from_millis(450) {
+    // On a full PC the 450 ms alone hold too few checks to tell anything.
+    while began.elapsed() < Duration::from_millis(450) || checks <= 20 {
         sound.recheck().unwrap();
         checks += 1;
         std::thread::sleep(Duration::from_millis(1));
     }
     let reads = u128::from(worker.windows.reads.get() - before);
     let due = began.elapsed().as_millis() / 100 + 1;
-    assert!(
-        checks > 20 && (2..=due).contains(&reads),
-        "{checks} {reads}"
-    );
+    assert!((2..=due).contains(&reads), "{checks} {reads}");
 
     // A change Windows reports counts at once.
     worker.windows.reported.set(true);
