@@ -6,7 +6,7 @@ use crate::display::{Snapshot, restore_was_refused};
 use anyhow::Result;
 use butterpollo_media_policy::topology::Node;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Passes a display may refuse part of the layout in, such as a mode its driver no longer
 /// offers. More than one, as a monitor that is just waking can refuse what it takes later.
@@ -36,6 +36,9 @@ impl Left {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Passes {
     failed: u32,
+    /// The last failure was a display's refusal: all the rest of the layout is back.
+    #[serde(default)]
+    refused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     left: Option<Left>,
 }
@@ -54,21 +57,21 @@ impl Passes {
 
     /// One pass over a saved layout. `Ok` ends its restoring: the layout is back, a person
     /// changed the displays since the last pass, a display refused its part too often, or
-    /// the person asked to `forget` a layout that failed before.
+    /// the person asked to `forget` a layout that is back but for what was refused.
     pub(super) fn run(
         &mut self,
         saved: &Snapshot,
         forget: bool,
-        shown: impl FnOnce() -> Option<(Snapshot, BTreeSet<String>)>,
+        shown: impl FnOnce() -> Option<Snapshot>,
         restore: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        if forget && !self.none() {
+        if forget && self.refused {
             return Ok(());
         }
         if self.failed >= SETTLED_PASSES
             && let Some(left) = &self.left
-            && let Some((now, connected)) = shown()
-            && changed_by_hand(left, &Left::of(now), &connected)
+            && let Some(now) = shown()
+            && changed_by_hand(left, &Left::of(now))
         {
             tracing::info!(
                 "the displays were changed since the last try to put a stream's saved layout back; leaving them as they are now"
@@ -82,7 +85,8 @@ impl Passes {
             tracing::info!(rotation = ?saved.rotation, "the saved layout that did not go back completely");
         }
         self.failed = self.failed.saturating_add(1);
-        if restore_was_refused(&error) && self.failed >= REFUSED_PASSES {
+        self.refused = restore_was_refused(&error);
+        if self.refused && self.failed >= REFUSED_PASSES {
             tracing::warn!(
                 passes = self.failed,
                 error = %format!("{error:#}"),
@@ -94,10 +98,11 @@ impl Passes {
     }
 }
 
-/// Whether someone changed the displays: one that is still connected was switched off, or the
-/// same ones are on and one was turned, moved, given another mode or made the main display.
-/// A display that left or arrived rearranges the others by itself, so that says nothing.
-fn changed_by_hand(left: &Left, now: &Left, connected: &BTreeSet<String>) -> bool {
+/// Whether someone changed the displays: the same ones are on, and one was turned, moved,
+/// given another mode or made the main display. A display that left or arrived rearranges the
+/// others by itself, so that says nothing. Neither does one that is off now: a monitor that
+/// sleeps looks the same, and leaving it dark would be worse than switching it on once more.
+fn changed_by_hand(left: &Left, now: &Left) -> bool {
     fn on(layout: &Left) -> BTreeMap<&str, &Node> {
         layout
             .nodes
@@ -107,12 +112,6 @@ fn changed_by_hand(left: &Left, now: &Left, connected: &BTreeSet<String>) -> boo
             .collect()
     }
     let (was, is) = (on(left), on(now));
-    if was
-        .keys()
-        .any(|id| !is.contains_key(id) && connected.contains(*id))
-    {
-        return !is.is_empty();
-    }
     if !was.keys().eq(is.keys()) {
         return false;
     }
@@ -161,10 +160,6 @@ mod tests {
         .unwrap()
     }
 
-    fn connected() -> BTreeSet<String> {
-        ["main".to_owned(), "side".to_owned()].into()
-    }
-
     fn refused() -> Result<()> {
         Err(anyhow!(
             "display layout restored except side mode 1404x2496@180.000: Windows refused the requested display mode (-2)"
@@ -182,7 +177,7 @@ mod tests {
         let ended = passes.run(
             now,
             forget,
-            || Some((now.clone(), connected())),
+            || Some(now.clone()),
             || {
                 touched = true;
                 result
@@ -244,9 +239,11 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_layout_that_failed_leaves_the_displays_alone() {
+    fn forgetting_a_layout_leaves_displays_alone_that_have_it_back() {
         let mut passes = Passes::default();
-        // Never tried: it goes back once.
+        // Never tried, or failed before the layout was back: one more pass.
+        let failed = Err(anyhow!("cannot activate the saved displays"));
+        assert!(pass(&mut passes, &shown(2), true, failed).1);
         assert!(pass(&mut passes, &shown(2), true, refused()).1);
         assert!(!pass(&mut passes, &shown(2), true, refused()).1);
     }
@@ -254,36 +251,31 @@ mod tests {
     #[test]
     fn only_a_persons_change_counts() {
         let left = Left::of(shown(2));
-        let differs = |change: fn(&mut Left), connected: &BTreeSet<String>| {
+        let differs = |change: fn(&mut Left)| {
             let mut now = left.clone();
             change(&mut now);
-            changed_by_hand(&left, &now, connected)
+            changed_by_hand(&left, &now)
         };
-        let all = connected();
-        assert!(!differs(|_| {}, &all));
-        assert!(differs(|l| l.nodes[1].mode.width = 1440, &all));
-        assert!(differs(|l| l.nodes[1].mode.refresh_hz = 60.0, &all));
-        assert!(differs(|l| l.nodes[1].desired_position.y = 9, &all));
-        assert!(differs(|l| l.nodes[1].primary = true, &all));
-        assert!(differs(|l| l.nodes[1].active = false, &all));
-        // Unplugged or switched off at the wall, and the other one moved by Windows.
-        let main_only: BTreeSet<String> = ["main".to_owned()].into();
-        assert!(!differs(
-            |l| {
-                l.nodes.pop();
-                l.nodes[0].desired_position.x = 7;
-            },
-            &main_only
-        ));
+        assert!(!differs(|_| {}));
+        assert!(differs(|l| l.nodes[1].mode.width = 1440));
+        assert!(differs(|l| l.nodes[1].mode.refresh_hz = 60.0));
+        assert!(differs(|l| l.nodes[1].desired_position.y = 9));
+        assert!(differs(|l| l.nodes[1].primary = true));
+        // A monitor that is dark, asleep or unplugged, and the other one moved by Windows.
+        assert!(!differs(|l| {
+            l.nodes[1].active = false;
+            l.nodes[0].desired_position.x = 7;
+        }));
+        assert!(!differs(|l| {
+            l.nodes.pop();
+            l.nodes[0].desired_position.x = 7;
+        }));
         // Another display arrived.
-        assert!(!differs(
-            |l| {
-                l.nodes[1].desired_position.x = 9000;
-                l.nodes.push(node("tv", 5000, (3840, 2160)));
-            },
-            &all
-        ));
+        assert!(!differs(|l| {
+            l.nodes[1].desired_position.x = 9000;
+            l.nodes.push(node("tv", 5000, (3840, 2160)));
+        }));
         // Nothing is on: nobody chose that.
-        assert!(!differs(|l| l.nodes.clear(), &all));
+        assert!(!differs(|l| l.nodes.clear()));
     }
 }

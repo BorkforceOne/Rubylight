@@ -587,7 +587,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     }
     // After the last step, as each of them can move a display.
     if kept.entries.values().any(|entry| !entry.passes.none()) {
-        let left = crate::display::Snapshot::capture().ok();
+        let left = shown();
         for entry in kept.entries.values_mut() {
             entry.passes.note_left(left.clone());
         }
@@ -624,15 +624,9 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     Ok(())
 }
 
-/// What the displays show now, and which of them are connected.
-fn shown() -> Option<(crate::display::Snapshot, BTreeSet<String>)> {
-    let connected = crate::display::Topology::query_all()
-        .ok()?
-        .available_basic_monitors()
-        .into_iter()
-        .map(|monitor| monitor.device_id)
-        .collect();
-    Some((crate::display::Snapshot::capture().ok()?, connected))
+/// What the displays show now.
+fn shown() -> Option<crate::display::Snapshot> {
+    crate::display::Snapshot::capture().ok()
 }
 
 /// Whether the scale a stream left on a display is put back. A clean end

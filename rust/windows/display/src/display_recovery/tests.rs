@@ -794,8 +794,8 @@ fn a_reset_leaves_nothing_of_the_displays_to_restore() -> Result<()> {
                 "display-arrangement": {
                     "output": "",
                     "arrangement": [{"version": 1, "nodes": [node], "hdr": {}}, []],
-                    // It failed before, so the reset leaves the displays alone.
-                    "passes": {"failed": 1},
+                    // The rest of it is back, so the reset leaves the displays alone.
+                    "passes": {"failed": 1, "refused": true},
                 },
                 "a TV that is away": {"output": r"\\.\DISPLAY2", "hdr": [false, true]},
             },
