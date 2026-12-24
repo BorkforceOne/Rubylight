@@ -31,6 +31,7 @@ fn a_card_that_never_answers_is_silent_then_hung_then_ends_its_stream_once() {
     rig.run_to(60_000);
     assert_eq!(ends.load(Ordering::Relaxed), 1);
     assert_eq!(rig.issued(), issued, "a silent card is asked nothing new");
+    assert_eq!(rig.anew, 1, "but once on a new device before the end");
 }
 
 #[test]
@@ -43,6 +44,7 @@ fn a_card_that_answers_after_ten_seconds_keeps_its_stream_and_a_second_hang_coun
         rig.run_to(over + 100);
         assert!(!rig.probe.silent() && !rig.cards.hung(), "{hang}");
         assert_eq!(ends.load(Ordering::Relaxed), 0, "{hang}");
+        assert_eq!(rig.anew, 0, "{hang}");
     }
     rig.run_to(54_900);
     assert_eq!(ends.load(Ordering::Relaxed), 0);
@@ -91,21 +93,54 @@ fn a_probe_kept_in_the_driver_still_counts_until_the_stream_learns_of_the_reset(
     assert_eq!(ends.load(Ordering::Relaxed), 0);
 }
 
+/// The card has come back, but the probe's thread has not. New pictures keep the stream, and once
+/// the desktop stands still, the answers on new devices do.
 #[test]
-fn new_pictures_keep_a_stream_whose_query_is_not_answered() {
+fn a_stream_whose_probe_never_returns_goes_on_with_and_without_new_pictures() {
     let (ends, end) = counted();
-    let mut rig = Rig::new(Some(1_000..u64::MAX), None, end);
-    for ms in (1_000..40_000).step_by(100) {
-        rig.run_to(ms);
+    let mut rig = Rig::new([1_000..5_000, 60_000..u64::MAX], None, end);
+    rig.run_to(1_200);
+    rig.keep_probe();
+    rig.run_to(5_000);
+    assert!(rig.cards.hung());
+    for ms in (5_100..20_000).step_by(100) {
         rig.picture();
+        rig.run_to(ms);
         assert!(!rig.probe.silent() && !rig.cards.hung(), "{ms}");
     }
+    assert_eq!(rig.anew, 0, "a picture is an answer");
+    rig.run_to(50_000);
+    assert_eq!(rig.anew, 2);
+    assert_eq!(ends.load(Ordering::Relaxed), 0, "the card is well");
+    // The next hang is for good, and no new device answers either.
+    rig.run_to(70_000);
     assert_eq!(ends.load(Ordering::Relaxed), 0);
-    // And without them the card is judged by its query again.
-    rig.run_to(54_800);
-    assert_eq!(ends.load(Ordering::Relaxed), 0);
-    rig.run_to(55_250);
+    rig.run_to(76_000);
     assert_eq!(ends.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn before_a_stream_ends_nobody_waits_and_only_an_answer_counts() {
+    let cards = Cards::default();
+    let hung = cards.silent_card(CARD_ASKED_ANEW);
+    let until = |done: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < end);
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    hung._card
+        .ask_before_end(|_| -> Result<Anew> { anyhow::bail!("DXGI_ERROR_DEVICE_HUNG") });
+    until(&|| hung._card.asked_anew.load(Ordering::Acquire) == 0);
+    assert!(cards.hung(), "no device is no answer");
+    let began = std::time::Instant::now();
+    hung._card.ask_before_end(|_| Ok(Anew(false)));
+    assert!(began.elapsed() < ANEW_WAIT);
+    assert!(cards.hung());
+    // Also while another question is still open: that one may be kept in the driver as well.
+    hung._card.ask_before_end(|_| Ok(Anew(true)));
+    until(&|| !cards.hung());
 }
 
 #[test]
@@ -164,6 +199,13 @@ fn an_answer_on_a_new_device_ends_the_hang_of_a_probe_that_never_returns() {
     assert!(rig.cards.hung());
     card.ask_anew(|_| Ok(Anew(true)));
     assert!(card.gone.load(Ordering::Acquire));
+    // Should that thread return after all, it asks nothing more and lets go of its device.
+    let mut asking = Asking {
+        card: &card,
+        query: Anew(false),
+        reported: false,
+    };
+    assert_eq!(asking.pass(now), None);
     rig.run_to(60_000);
     assert!(!rig.cards.hung());
     assert_eq!(ends.load(Ordering::Relaxed), 0);

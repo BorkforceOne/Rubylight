@@ -207,7 +207,9 @@ fn watch(watched: &Watched) {
         }
         for (card, silence) in &mut lists.cards {
             if let Some(card) = card.upgrade() {
-                card.look(silence, now());
+                if card.look(silence, now()) {
+                    card.ask_before_end(butterpollo_win_graphics::gpu_probe::Probe::new);
+                }
             }
         }
         for (progress, watch) in &mut lists.streams {

@@ -8,10 +8,13 @@
 //!
 //! - After [`CARD_SILENT`] a stream leaves its stopped encoder alone (`EncoderRecovery`).
 //! - After [`CARD_HUNG`] nothing new is started on it ([`Cards::answers_nothing`]).
-//! - After [`CARD_GIVE_UP`] the stream ends, and its device is told why.
+//! - After [`CARD_GIVE_UP`] the stream ends, and its device is told why, unless the card has
+//!   answered on a new device ([`CARD_ASKED_ANEW`]).
 use super::now;
 use anyhow::Result;
-use butterpollo_media_policy::stall_watch::{CARD_GIVE_UP, CARD_HUNG, CARD_SILENT, Silence};
+use butterpollo_media_policy::stall_watch::{
+    CARD_ASKED_ANEW, CARD_GIVE_UP, CARD_HUNG, CARD_SILENT, Silence,
+};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
@@ -97,8 +100,10 @@ impl Card {
         !self.gone.load(Ordering::Acquire)
             && u128::from(self.silent_ms.load(Ordering::Acquire)) >= length.as_millis()
     }
-    /// One look of the stall watch at `now`.
-    pub(super) fn look(&self, silence: &mut Silence, now: u64) {
+    /// One look of the stall watch at `now`. True when the card has to be asked on a new device
+    /// ([`Self::ask_before_end`]), because its stream ends soon.
+    #[must_use]
+    pub(super) fn look(&self, silence: &mut Silence, now: u64) -> bool {
         let asked = if self.gone.load(Ordering::Acquire) {
             0
         } else {
@@ -108,13 +113,13 @@ impl Card {
         let before = self
             .silent_ms
             .swap(length.as_millis() as u64, Ordering::AcqRel);
-        if length >= CARD_GIVE_UP
-            && u128::from(before) < CARD_GIVE_UP.as_millis()
-            && !self.over.load(Ordering::Acquire)
-        {
+        let reached = |limit: Duration| length >= limit && u128::from(before) < limit.as_millis();
+        let runs = !self.over.load(Ordering::Acquire);
+        if runs && reached(CARD_GIVE_UP) {
             tracing::error!(stream_id = %self.stream, silent_ms = length.as_millis() as u64, "the graphics card has answered nothing for too long; ending the stream");
             (self.end)();
         }
+        runs && reached(CARD_ASKED_ANEW)
     }
     /// Asks the card on a new device, and waits [`ANEW_WAIT`] for it. The probe's thread can be
     /// kept in the driver for good, also when the card has long come back, and nobody could start
@@ -126,34 +131,63 @@ impl Card {
         if before != 0 && u128::from(at.saturating_sub(before)) < ANEW_EVERY.as_nanos() {
             return;
         }
-        self.asked_anew.store(at, Ordering::Release);
         let (answered, answer) = mpsc::channel();
-        let card = self.clone();
-        let started = thread::Builder::new().name("gpu probe".into()).spawn(move || {
-            if let Ok(query) = query(card.gpu) {
-                query.issue();
-                while card.silent_for(CARD_HUNG) && matches!(query.done(), Ok(false)) {
-                    thread::sleep(LOOK_EVERY_SILENT);
-                }
-            }
-            if card.silent_for(CARD_HUNG) {
-                tracing::info!(stream_id = %card.stream, "the graphics card answers on a new device");
-            }
-            card.answered_anew();
+        self.question(at, query, move |card, _| {
+            card.answered_anew(now());
             let _ = answered.send(());
         });
-        match started {
-            Ok(_) => _ = answer.recv_timeout(ANEW_WAIT),
-            Err(error) => tracing::warn!(%error, "GPU stall probe not started"),
+        // At once when no thread could be started: its sender is gone.
+        let _ = answer.recv_timeout(ANEW_WAIT);
+    }
+    /// The same shortly before the card's stream is ended, for a card that has come back while the
+    /// probe's thread has not and the desktop stands still. Nobody waits. Only an answer counts:
+    /// where no device can be made, the stream has no picture either.
+    pub(super) fn ask_before_end<Q: Query>(
+        self: &Arc<Self>,
+        query: impl FnOnce(Gpu) -> Result<Q> + Send + 'static,
+    ) {
+        self.question(now(), query, |card, answer| match answer {
+            Ok(()) => card.answered_anew(now()),
+            Err(error) => {
+                tracing::info!(error = %format!("{error:#}"), stream_id = %card.stream, "the graphics card gives no new device either");
+                card.asked_anew.store(0, Ordering::Release);
+            }
+        });
+    }
+    /// Asks on a device and a thread of their own at `at`, and hands `then` what came of it, also
+    /// once the silence is over otherwise.
+    fn question<Q: Query>(
+        self: &Arc<Self>,
+        at: u64,
+        query: impl FnOnce(Gpu) -> Result<Q> + Send + 'static,
+        then: impl FnOnce(&Card, Result<()>) + Send + 'static,
+    ) {
+        self.asked_anew.store(at, Ordering::Release);
+        let card = self.clone();
+        let started = thread::Builder::new().name("gpu probe".into()).spawn(move || {
+            let answer = query(card.gpu).and_then(|query| {
+                query.issue();
+                while card.silent_for(CARD_HUNG) && !query.done()? {
+                    thread::sleep(LOOK_EVERY_SILENT);
+                }
+                Ok(())
+            });
+            if answer.is_ok() && card.silent_for(CARD_HUNG) {
+                tracing::info!(stream_id = %card.stream, "the graphics card answers on a new device");
+            }
+            then(&card, answer);
+        });
+        if let Err(error) = started {
+            tracing::warn!(%error, "GPU stall probe not started");
         }
     }
     /// The card is well, whatever became of the open query. A stream that still runs keeps being
     /// watched; for one that has ended nobody is left to ask.
-    fn answered_anew(&self) {
+    fn answered_anew(&self, now: u64) {
         if self.over.load(Ordering::Acquire) {
             self.gone.store(true, Ordering::Release);
         }
-        self.picture.fetch_max(now(), Ordering::AcqRel);
+        self.picture.fetch_max(now, Ordering::AcqRel);
         self.silent_ms.store(0, Ordering::Release);
         self.asked_anew.store(0, Ordering::Release);
     }
@@ -169,9 +203,15 @@ impl<Q: Query> Asking<'_, Q> {
     /// One look, and how long to wait for the next; none once nothing is left to ask.
     fn pass(&mut self, now: impl Fn() -> u64) -> Option<Duration> {
         let Card { stream, issued, .. } = self.card;
+        if self.card.gone.load(Ordering::Acquire) {
+            // Nobody needs the open query's answer any longer. While its stream is only over, the
+            // next start does.
+            issued.store(0, Ordering::Release);
+            return None;
+        }
         let mut since = issued.load(Ordering::Acquire);
         if since == 0 {
-            if self.card.over.load(Ordering::Acquire) || self.card.gone.load(Ordering::Acquire) {
+            if self.card.over.load(Ordering::Acquire) {
                 return None;
             }
             // First, so that a card that keeps this thread in the call counts as silent.

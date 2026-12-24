@@ -16,6 +16,9 @@ pub const CARD_HUNG: Duration = Duration::from_secs(2);
 /// No stream came back after a longer silence. Shorter ones do: Windows took 10 s to reset a hung
 /// game, and the streams beside it went on.
 pub const CARD_GIVE_UP: Duration = Duration::from_secs(15);
+/// By then the card is asked once more, on a new device: the first question can stay in the driver
+/// when the card has long come back. A card that is well has two seconds for what takes it 0.1.
+pub const CARD_ASKED_ANEW: Duration = Duration::from_secs(13);
 
 /// For how long a graphics card has answered nothing, looked at every few milliseconds.
 #[derive(Debug, Default)]

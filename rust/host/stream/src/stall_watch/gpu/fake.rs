@@ -46,6 +46,10 @@ pub(crate) struct Rig {
     next: Cell<Option<u64>>,
     reported: Cell<bool>,
     look: u64,
+    /// How often the card was asked on a new device before its stream ends, and whether the
+    /// newest of these questions is still open.
+    pub(crate) anew: usize,
+    open: bool,
 }
 impl Rig {
     /// The card hangs in `hangs` and is reset at `reset`, all in milliseconds. `end` ends its
@@ -76,6 +80,8 @@ impl Rig {
             next: Cell::new(Some(1)),
             reported: Cell::new(false),
             look: 0,
+            anew: 0,
+            open: false,
         }
     }
     /// The time in milliseconds.
@@ -102,7 +108,16 @@ impl Rig {
             }
             if at >= self.look {
                 self.look = at + super::super::TICK.as_millis() as u64;
-                self.card.look(&mut self.silence, at * MS);
+                if self.card.look(&mut self.silence, at * MS) {
+                    self.anew += 1;
+                    self.open = true;
+                }
+            }
+            if self.open && !self.paper.script.hung(at) {
+                self.open = false;
+                if !self.paper.script.reset(at) {
+                    self.card.answered_anew(at * MS);
+                }
             }
         }
     }
