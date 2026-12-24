@@ -65,6 +65,8 @@ pub trait PowerSystem: Send + Sync {
     fn run_fix(&self, plan: &FixPlan) -> Result<Applied>;
     /// A system-required power request, held until the result is dropped.
     fn hold_awake(&self, reason: &str) -> Result<Box<dyn Send>>;
+    /// Whether the PC runs on its battery now.
+    fn on_battery(&self) -> bool;
 }
 
 struct Windows;
@@ -137,6 +139,9 @@ impl PowerSystem for Windows {
         Ok(Box::new(
             butterpollo_win_io::wake::PowerRequest::system_required(reason)?,
         ))
+    }
+    fn on_battery(&self) -> bool {
+        butterpollo_win_io::wake::on_battery()
     }
 }
 

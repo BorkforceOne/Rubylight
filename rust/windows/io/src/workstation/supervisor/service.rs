@@ -274,7 +274,7 @@ trait CallChannel {
 
 struct PipeCallChannel<'a> {
     pipe: &'a WorkstationMedia,
-    until: Instant,
+    until: Awake,
 }
 
 impl CallChannel for PipeCallChannel<'_> {
@@ -392,13 +392,13 @@ pub(in crate::workstation) fn write<T: Serialize>(
 pub(super) fn write_bytes_retry(
     pipe: &WorkstationMedia,
     bytes: &[u8],
-    until: Instant,
+    until: Awake,
 ) -> Result<bool> {
     loop {
         if pipe.try_send(bytes)? {
             return Ok(true);
         }
-        if Instant::now() >= until {
+        if Awake::now() >= until {
             return Ok(false);
         }
         super::wait_for_pipe(Duration::from_micros(250));
@@ -408,14 +408,14 @@ pub(super) fn write_bytes_retry(
 pub(super) fn read_into_adaptive(
     pipe: &WorkstationMedia,
     buf: &mut Vec<u8>,
-    until: Instant,
+    until: Awake,
 ) -> Result<()> {
     let started = Instant::now();
     loop {
         if pipe.try_receive_into(buf)? {
             return Ok(());
         }
-        if Instant::now() >= until {
+        if Awake::now() >= until {
             bail!("workstation worker response expired");
         }
         super::wait_for_pipe(if started.elapsed() < Duration::from_millis(50) {
@@ -428,7 +428,7 @@ pub(super) fn read_into_adaptive(
 
 pub(super) fn read<T: serde::de::DeserializeOwned>(
     pipe: &WorkstationMedia,
-    until: Instant,
+    until: Awake,
 ) -> Result<T> {
     let mut bytes = Vec::new();
     read_into_adaptive(pipe, &mut bytes, until)?;
@@ -595,7 +595,7 @@ impl WorkerLink {
                 body: (session.identity.session_id, width, height, scale, rotation),
             },
         )?;
-        let reply: Envelope<bool> = read(&pipe, Instant::now() + Duration::from_secs(2))?;
+        let reply: Envelope<bool> = read(&pipe, Awake::now() + Duration::from_secs(2))?;
         ensure!(reply.generation == generation && reply.sequence == sequence);
         Ok(reply.body)
     }
@@ -702,7 +702,7 @@ impl WorkerLink {
             c.check_playback_pin()?;
             ensure!(!c.lost.load(Ordering::Acquire) && allowed());
             let encoded = media_wire::encode_playback_request(generation, seq, req)?;
-            let until = Instant::now() + Duration::from_secs(4);
+            let until = Awake::now() + Duration::from_secs(4);
             let sent = write_bytes_retry(&p.pipe, &encoded, until)?;
             ensure!(sent, "workstation playback request timed out");
             let p_mut = &mut *p;
@@ -813,7 +813,7 @@ impl WorkerLink {
         p.tx_buf.zeroize();
         p.tx_buf.clear();
         p.sequence = seq;
-        let until = Instant::now() + Duration::from_secs(2);
+        let until = Awake::now() + Duration::from_secs(2);
         let p_mut = &mut *p;
         if let Err(error) = read_into_adaptive(&p_mut.pipe, &mut p_mut.rx_buf, until) {
             p_mut.dead = true;
@@ -886,7 +886,7 @@ impl WorkerLink {
             None
         };
         let result: Result<Answer> = {
-            let until = Instant::now() + Duration::from_secs(12);
+            let until = Awake::now() + Duration::from_secs(12);
             let mut channel = PipeCallChannel {
                 pipe: &p.pipe,
                 until,

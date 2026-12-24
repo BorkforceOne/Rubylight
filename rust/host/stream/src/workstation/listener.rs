@@ -1832,6 +1832,7 @@ fn serve_loop_inner<
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
     let mut check = Instant::now();
+    let mut front = None::<Instant>;
     let mut next_feed = 0usize;
     while !h.stop.load(Ordering::Acquire)
         && !h.restart.load(Ordering::Acquire)
@@ -2811,6 +2812,15 @@ fn serve_loop_inner<
             let t = member.transport();
             t.route(Service::Playback).is_some() || t.route(Service::Input).is_some()
         });
+        // Nightjar lets go of the keyboard when its window is no longer in front.
+        if front.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+            && member
+                .as_mut()
+                .is_some_and(|member| member.transport().route(Service::Input).is_some())
+        {
+            engine.in_front(&m);
+            front = Some(Instant::now());
+        }
         let any_advancing = workers.iter().any(FeedWorker::is_advancing);
         if !drained && !video_work && !clip_progressed {
             butterpollo_win_graphics::timing::wait(if has_active_rt || any_advancing {

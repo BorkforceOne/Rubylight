@@ -8,7 +8,8 @@ use super::{
     confirmation::{Client, Identity},
     require,
 };
-use std::time::{Duration, Instant};
+use crate::workstation::awake::Awake;
+use std::time::Duration;
 
 const RESPONSE: Duration = Duration::from_secs(1);
 const DESKTOP: Duration = Duration::from_secs(15);
@@ -97,11 +98,11 @@ trait Time {
     }
 }
 
-struct Clock(Instant);
+struct Clock(Awake);
 
 impl Clock {
     fn start() -> Self {
-        Self(Instant::now())
+        Self(Awake::now())
     }
 }
 

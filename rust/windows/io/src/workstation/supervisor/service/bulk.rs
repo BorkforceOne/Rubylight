@@ -1,6 +1,6 @@
 //! Binary clipboard payloads following one authenticated RPC envelope. The
 //! RPC mutex serializes both directions. Frame order is enforced by the pipe.
-use super::{Duration, Instant, Result, WorkstationMedia, ensure};
+use super::{Awake, Duration, Result, WorkstationMedia, ensure};
 use butterpollo_session::workstation::provider::clipboard::{Format, Item};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -127,16 +127,12 @@ impl Payload {
         });
         Ok(())
     }
-    pub(in crate::workstation) fn send(
-        &self,
-        pipe: &WorkstationMedia,
-        until: Instant,
-    ) -> Result<()> {
+    pub(in crate::workstation) fn send(&self, pipe: &WorkstationMedia, until: Awake) -> Result<()> {
         self.check()?;
         ensure!(self.data.0.len() == self.size);
         for part in self.data.0.chunks(PART) {
             loop {
-                ensure!(Instant::now() < until);
+                ensure!(Awake::now() < until);
                 if pipe.try_send(part)? {
                     break;
                 }
@@ -148,14 +144,14 @@ impl Payload {
     pub(in crate::workstation) fn receive(
         &mut self,
         pipe: &WorkstationMedia,
-        until: Instant,
+        until: Awake,
     ) -> Result<()> {
         self.check()?;
         ensure!(self.data.0.is_empty());
         self.data.0.reserve_exact(self.size);
         let mut part = Bytes(Vec::with_capacity(PART.min(self.size)));
         while self.data.0.len() < self.size {
-            ensure!(Instant::now() < until);
+            ensure!(Awake::now() < until);
             if pipe.try_receive_into(&mut part.0)? {
                 ensure!(part.0.len() == PART.min(self.size - self.data.0.len()));
                 self.data.0.extend_from_slice(&part.0);

@@ -13,6 +13,7 @@ use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::workstation::{
+    awake::Awake,
     child::ChildSessions,
     presentation::bridge::Port,
     provider::ProviderError,
@@ -497,7 +498,7 @@ impl Helper {
             Command::End {} => Duration::from_secs(55),
             _ => Duration::from_secs(10),
         };
-        let start = Instant::now();
+        let start = Awake::now();
         let generation = request.generation();
         self.pipe.send(&request)?;
         while start.elapsed() < timeout {

@@ -16,7 +16,8 @@ use crate::process::AudioProcess;
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::workstation::playback::{BLOCK_EXPIRY, PlaybackGate};
 use butterpollo_session::{
-    audio_scope::Identity, workstation::provider::audio::MAX_PLAYBACK_BLOCKS,
+    audio_scope::Identity,
+    workstation::{awake::Awake, provider::audio::MAX_PLAYBACK_BLOCKS},
 };
 use std::{
     collections::BTreeMap,
@@ -203,7 +204,7 @@ fn serve(
             }
         }
         let sent =
-            service::write_bytes_retry(&pipe, &engine.output_buf, Instant::now() + REPLY_TIMEOUT)?;
+            service::write_bytes_retry(&pipe, &engine.output_buf, Awake::now() + REPLY_TIMEOUT)?;
         engine.output_buf.zeroize();
         engine.output_buf.clear();
         ensure!(sent, "workstation playback reply timed out");

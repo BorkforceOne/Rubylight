@@ -561,6 +561,14 @@ impl Drop for PowerRequest {
     }
 }
 
+/// Whether the PC runs on its battery now. A PC without one, or one that doesn't say, does not.
+pub fn on_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: Writes one local structure.
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+}
+
 /// Seconds without input after which a launch wakes the console display.
 pub const WAKE_IDLE_SECONDS: u32 = 60;
 

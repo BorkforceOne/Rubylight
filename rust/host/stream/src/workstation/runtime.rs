@@ -46,6 +46,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod awake;
 mod browser;
 mod console;
 mod viewers;
@@ -927,6 +928,8 @@ struct Visit {
     connected: bool,
     fenced: bool,
     last_active: Instant,
+    /// When the device last had Work in front.
+    in_front: Option<Instant>,
 }
 struct Receipt {
     device: String,
@@ -951,6 +954,7 @@ struct Book {
     /// Devices that the PC's last lock disconnected from this generation of Work and that
     /// have not come back since.
     locked_out: (u64, BTreeSet<String>),
+    awake: awake::StayAwake,
 }
 impl Book {
     /// What the status says to `c` about the end of its last visit.
@@ -958,6 +962,24 @@ impl Book {
         let (generation, devices) = &self.locked_out;
         (!facts.attached && *generation == facts.generation && devices.contains(&c.uuid))
             .then_some(wire::Disconnected::PcLocked)
+    }
+
+    /// Said every second by the thread that sends the pictures. Whoever has the book may be
+    /// waiting for Work's programs, so it never waits here: a second more or less is nothing.
+    fn in_front(book: &Mutex<Self>, m: &Attachment) {
+        if let Ok(mut book) = book.try_lock()
+            && let Some(v) = book.visits.iter_mut().find(|v| v.member.id == m.id)
+        {
+            v.in_front = Some(Instant::now())
+        }
+    }
+
+    /// Asked every quarter of a second. Whoever is disconnected has no visit any more.
+    fn stay_awake(&mut self, power: &dyn crate::wake::PowerSystem) {
+        let connected = self.visits.iter().filter(|v| !v.fenced && v.connected);
+        let front = connected.filter_map(|v| v.in_front).max();
+        let used = awake::in_use(front, self.browser_activity().max(), Instant::now());
+        self.awake.tick(used, power);
     }
 
     fn publisher(&self, member: &Attachment) -> Option<&Attachment> {
@@ -1524,6 +1546,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             connected: false,
                             fenced: false,
                             last_active: Instant::now(),
+                            in_front: None,
                         });
                         book.update(h);
                         result
@@ -1823,6 +1846,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
             }
         }
         let phase_before = live.phase();
+        book.stay_awake(&*h.wake.power());
         book.sign_out_again(&mut live);
         book.idle(&mut live);
         if live.phase() != phase_before {
@@ -2274,6 +2298,10 @@ impl<D: ChildDesktop> Engine<D> {
             v.last_active = Instant::now()
         }
     }
+    /// A window of Work has the keyboard on this device.
+    pub(super) fn in_front(&self, m: &Attachment) {
+        Book::in_front(&self.book, m);
+    }
 }
 fn authorized(h: &Shared, v: &Visit) -> bool {
     match v.member.role {
@@ -2332,8 +2360,8 @@ mod readiness_tests {
     use super::*;
     use crate::workstation::recovery::{Mutation, Step};
     use butterpollo_session::workstation::{
-        ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, MediaBoundary, SessionEvidence,
-        SessionIdentity,
+        ClipboardBoundary, DeviceBoundary, Effects, InputBoundary, MediaBoundary, Permissions,
+        SessionEvidence, SessionIdentity, Workstation,
         access::Grant,
         provider::{ProviderFrame, ProviderStart, WorkstationProvider},
     };
@@ -2630,5 +2658,35 @@ mod readiness_tests {
         assert_eq!(status_readiness(&live, &journal), (false, false));
         live.cancel_start(resume).unwrap();
         assert_eq!(status_readiness(&live, &journal), (false, true));
+    }
+
+    #[test]
+    fn whoever_has_the_book_holds_up_no_picture() {
+        let provider = StubProvider::new();
+        let isolation = provider.evidence(StubProvider::identity()).verify();
+        let mut work = Workstation::start(isolation.unwrap(), LockPolicy::DisconnectOnLock);
+        let presentation = PresentationId::new();
+        let permissions = Permissions {
+            viewer: Some(presentation),
+            control: true,
+            ..Default::default()
+        };
+        work.grant("dev-a", permissions);
+        let member = work
+            .admit("dev-a", Role::Control, AccessPath::Lan, presentation)
+            .unwrap();
+
+        let book = Mutex::new(Book::default());
+        let held = book.lock().unwrap();
+        std::thread::scope(|scope| {
+            let pictures = scope.spawn(|| Book::in_front(&book, &member));
+            let until = Instant::now() + Duration::from_secs(5);
+            while !pictures.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let waits = !pictures.is_finished();
+            drop(held);
+            assert!(!waits);
+        });
     }
 }

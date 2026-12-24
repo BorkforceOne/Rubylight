@@ -2,7 +2,7 @@
 
 use super::*;
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Called with the method's name before a fake answers.
 pub type Hook = Arc<dyn Fn(&Fake, &'static str) + Send + Sync>;
@@ -30,6 +30,7 @@ pub struct Fake {
     /// Power requests taken, and how many are held now.
     pub holds: AtomicUsize,
     pub held: Arc<AtomicUsize>,
+    pub battery: AtomicBool,
 }
 
 /// A fake power request.
@@ -104,6 +105,7 @@ impl Fake {
             fixes: Mutex::default(),
             holds: AtomicUsize::new(0),
             held: Arc::default(),
+            battery: AtomicBool::new(false),
         })
     }
     /// Install it in `h`.
@@ -181,5 +183,8 @@ impl PowerSystem for Fake {
         self.holds.fetch_add(1, Ordering::SeqCst);
         self.held.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Held(self.held.clone())))
+    }
+    fn on_battery(&self) -> bool {
+        self.battery.load(Ordering::SeqCst)
     }
 }

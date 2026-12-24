@@ -7,6 +7,7 @@ use super::service::{media_wire, write_bytes_retry};
 use super::{WorkstationMedia, wait_for_pipe};
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::workstation::playback::BLOCK_EXPIRY;
+use butterpollo_session::workstation::awake::Awake;
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -84,7 +85,7 @@ pub(super) fn serve_owner(pipe: WorkstationMedia, generation: u64) -> Result<()>
         };
         samples.zeroize();
         let reply = media_wire::encode_mic_reply(generation, sequence, delivered)?;
-        match write_bytes_retry(&pipe, &reply, Instant::now() + REPLY_TIMEOUT) {
+        match write_bytes_retry(&pipe, &reply, Awake::now() + REPLY_TIMEOUT) {
             Ok(true) => {}
             Ok(false) => {
                 crate::workstation::microphone::clear_pending();

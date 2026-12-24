@@ -2858,6 +2858,32 @@ async fn a_pc_that_locks_itself_disconnects_nobody_and_neither_does_the_switch_t
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pc_stays_awake_while_a_device_has_work_in_front() -> Result<()> {
+    let work = Work::new().await?;
+    let pc = butterpollo_stream::wake::fake::Fake::new().on(&work.h.h);
+    let held = || pc.held.load(Ordering::SeqCst);
+    work.child.show_only(&[42]);
+    let mut windows = Windows::<1>::subscribed(&work).await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(held(), 0, "Work is only open");
+
+    windows.type_into(&work, 0).await;
+    until("the PC is kept awake", Duration::from_secs(5), || {
+        windows.event();
+        held() == 1
+    })
+    .await;
+    pc.battery.store(true, Ordering::SeqCst);
+    until("Windows' own rules", Duration::from_secs(5), || held() == 0).await;
+    pc.battery.store(false, Ordering::SeqCst);
+    until("the power cord", Duration::from_secs(5), || held() == 1).await;
+    drop(windows);
+    until("the device is gone", Duration::from_secs(5), || held() == 0).await;
+    assert!(!work.child.stopped.load(Ordering::SeqCst));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_window_list_that_fails_leaves_the_open_windows_alone() -> Result<()> {
     let mut session = OneWindow::new().await?;
     let opened = &session.work.child.opened;

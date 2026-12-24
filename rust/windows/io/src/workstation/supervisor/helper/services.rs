@@ -8,6 +8,7 @@ use crate::workstation::{
     identity::{ChildDisplayPin, ResizeDesktopObservation},
 };
 use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
+use butterpollo_session::workstation::awake::Awake;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -338,7 +339,7 @@ impl Server {
         ensure!(request.generation == generation && self.sequence.checked_add(1) == Some(sequence));
         self.sequence = sequence;
         if let Operation::Write(_, data) = &mut request.body {
-            data.receive(&self.pipe, Instant::now() + Duration::from_secs(10))?;
+            data.receive(&self.pipe, Awake::now() + Duration::from_secs(10))?;
         }
         let send = |body| {
             service::write(
@@ -350,7 +351,7 @@ impl Server {
                 },
             )?;
             if let Answer::Data(data) = body {
-                data.send(&self.pipe, Instant::now() + Duration::from_secs(10))?;
+                data.send(&self.pipe, Awake::now() + Duration::from_secs(10))?;
             }
             Ok::<_, anyhow::Error>(())
         };
@@ -381,7 +382,7 @@ impl Server {
             let confirm = || -> Result<bool> {
                 send(Answer::Authorize)?;
                 let response: Envelope<bool> =
-                    service::read(&self.pipe, Instant::now() + Duration::from_secs(3))?;
+                    service::read(&self.pipe, Awake::now() + Duration::from_secs(3))?;
                 ensure!(response.generation == generation && response.sequence == sequence);
                 if self.fence.try_receive()?.is_some() {
                     while matches!(self.fence.try_receive(), Ok(Some(_))) {}

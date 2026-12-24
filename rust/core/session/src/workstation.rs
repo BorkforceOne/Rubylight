@@ -18,6 +18,7 @@
 //! logon method and never stores or asks for a password.
 
 pub mod access;
+pub mod awake;
 pub mod catalog;
 pub mod child;
 pub mod connection;
