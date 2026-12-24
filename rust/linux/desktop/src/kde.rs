@@ -24,6 +24,11 @@ pub(crate) fn apply(changes: &[Change]) -> Result<()> {
         doctor::apply(changes)
     }
 }
+/// Whether KWin is new enough to give its virtual displays another mode than the one they are
+/// made with.
+pub fn takes_modes() -> bool {
+    direct::available()
+}
 /// Gives a virtual display of KWin's a mode it does not list.
 pub(crate) fn add_mode(name: &str, mode: Mode) -> Result<()> {
     anyhow::ensure!(

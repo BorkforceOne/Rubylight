@@ -1,4 +1,5 @@
-//! Virtual displays: KWin's own on KDE, else the kernel driver's, else the compositor's own.
+//! Virtual displays: KWin's own on KDE, else the kernel driver's, else the compositor's own. Before
+//! Plasma 6.6, whose KWin gives its own any mode, the driver's go first there too.
 //!
 //! KWin copies every picture for the driver's display through the processor whenever the PC has
 //! a real graphics card, and draws its own virtual displays on that card. The other desktops
@@ -43,6 +44,15 @@ fn kwin_makes_displays() -> bool {
         let _ = YES.set(());
     }
     yes
+}
+/// What KWin before Plasma 6.6 makes its virtual displays at, in millihertz. It gives them no
+/// other mode.
+const KWIN_REFRESH: u32 = 60_000;
+/// The only refresh rate virtual displays have here: an older KWin's, unless the driver, which
+/// has any, is installed.
+pub fn virtual_display_only_refresh() -> Option<u32> {
+    (kwin_makes_displays() && !desktop::kwin_takes_modes() && driver::Driver::open().is_err())
+        .then_some(KWIN_REFRESH)
 }
 fn desktop_makes_displays() -> bool {
     kwin_makes_displays() || compositor::makes_displays()
@@ -145,6 +155,13 @@ enum Source {
     Compositor(#[allow(dead_code)] Headless),
 }
 impl Source {
+    /// The mode a display asked for in `mode` has: an older KWin's own run at one rate.
+    fn shown(&self, mode: Timing) -> Timing {
+        match self {
+            Self::Kwin(_) if !desktop::kwin_takes_modes() => (mode.0, mode.1, KWIN_REFRESH),
+            _ => mode,
+        }
+    }
     fn driver(&self) -> Option<&driver::Display> {
         match self {
             Self::Driver(display) => Some(display),
@@ -221,6 +238,7 @@ impl VirtualDisplay {
         let identity = virtual_identity(stable_id);
         let mode = (width, height, fps);
         let (source, name) = plug(identity, mode, &options)?;
+        let mode = source.shown(mode);
         let plugged = started.elapsed();
         let handle = source.driver().cloned();
         lock_unpoisoned(&LIVE).insert(name.clone(), handle);
@@ -239,7 +257,7 @@ impl VirtualDisplay {
             output,
             width,
             height,
-            refresh_mhz = fps,
+            refresh_mhz = mode.2,
             plugged_ms = plugged.as_secs_f64() * 1000.,
             ready_ms = started.elapsed().as_secs_f64() * 1000.,
             "virtual display is on"
@@ -326,6 +344,7 @@ impl VirtualDisplay {
         let (source, name) = plug(self.identity, self.mode, &self.options)?;
         let handle = source.driver().cloned();
         lock_unpoisoned(&LIVE).insert(name.clone(), handle);
+        self.mode = source.shown(self.mode);
         self.source = source;
         self.name = name;
         self.generation = self.generation.wrapping_add(1);
@@ -412,13 +431,16 @@ impl Drop for VirtualDisplay {
 }
 /// Makes the display where its pictures reach the encoder fastest.
 fn plug(identity: [u8; 16], mode: Timing, options: &VirtualOptions) -> Result<(Source, String)> {
-    if kwin_makes_displays() {
-        match kwin(identity, mode) {
-            Ok(output) => {
-                let name = output.name().to_owned();
-                tracing::info!(output = %name, reason = "KWin draws its own on the graphics card and copies the driver's through the processor", "the virtual display is KWin's; it shows 8 bits per colour and no HDR");
-                return Ok((Source::Kwin(output), name));
-            }
+    let from_kwin = || {
+        let output = kwin(identity, mode)?;
+        let name = output.name().to_owned();
+        tracing::info!(output = %name, reason = "KWin draws its own on the graphics card and copies the driver's through the processor", "the virtual display is KWin's; it shows 8 bits per colour and no HDR");
+        anyhow::Ok((Source::Kwin(output), name))
+    };
+    let kwins = kwin_makes_displays();
+    if kwins && desktop::kwin_takes_modes() {
+        match from_kwin() {
+            Ok(made) => return Ok(made),
             Err(error) => {
                 tracing::warn!(error = %format!("{error:#}"), "KWin made no virtual display; using the driver's");
             }
@@ -437,6 +459,9 @@ fn plug(identity: [u8; 16], mode: Timing, options: &VirtualOptions) -> Result<(S
         }
         Err(error) => error,
     };
+    if kwins && !desktop::kwin_takes_modes() {
+        return from_kwin().with_context(|| format!("the driver made none either: {refused}"));
+    }
     if !matches!(refused, driver::Error::NotInstalled) || !compositor::makes_displays() {
         bail!("the virtual display could not be made: {refused}");
     }

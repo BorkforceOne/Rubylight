@@ -13,6 +13,7 @@ mod wlr;
 pub mod x11;
 
 pub use heads::{Change, Head, Mode, add_mode, apply, heads, nearest};
+pub use kde::takes_modes as kwin_takes_modes;
 pub use wayland::connect;
 pub use x11::read as x11_outputs;
 pub use {wayland_client, wayland_protocols, wayland_protocols_misc, wayland_protocols_wlr, x11rb};

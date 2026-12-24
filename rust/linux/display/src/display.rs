@@ -34,8 +34,8 @@ pub(crate) use topology::{change_nodes, node_of};
 pub use virtual_display::{
     RenderAdapter, RenderResolver, VirtualDisplay, VirtualOptions, configured_render_adapter_with,
     ensure_virtual_display_available, joinable_mode, virtual_display_available,
-    virtual_display_installed, virtual_display_os, virtual_display_status, virtual_source,
-    windows_build,
+    virtual_display_installed, virtual_display_only_refresh, virtual_display_os,
+    virtual_display_status, virtual_source, windows_build,
 };
 
 /// Width, height and refresh in millihertz.

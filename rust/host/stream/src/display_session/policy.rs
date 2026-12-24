@@ -682,6 +682,12 @@ pub(crate) fn frame_policy(
         virtual_mode,
         stream.vrr_low_latency || launch.vrr_requested,
     );
+    #[cfg(target_os = "linux")]
+    if virtual_mode
+        && let Some(only) = butterpollo_win_display::display::virtual_display_only_refresh()
+    {
+        framegen.display_rate = Rate(only);
+    }
     if let Some(rate_millihz) = app
         .as_ref()
         .and_then(|a| serde_json::to_value(a).ok())

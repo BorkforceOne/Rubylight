@@ -29,7 +29,7 @@ reconnect. For discovery and connection problems, see [Troubleshooting](troubles
 | Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. The screen-sharing portal may ask you to select a screen locally. |
 | X11 desktop | A local X server supplies changed pictures through shared memory. Select a RandR output to limit capture to one monitor. |
 | App window | Select **App window** in the game's capture settings. Rubylight follows a window belonging to the game. A launcher that exits early may need the executable name of the actual game. |
-| Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. |
+| Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. KDE Plasma before 6.6 makes virtual displays at 60 Hz only; for more, install the driver or stream a monitor of the PC. |
 
 A window stream uses a native surface on Sway with foreign-toplevel identifiers and image
 copy, a KWin window ID on supported Plasma sessions, or an XComposite pixmap on local X11.
