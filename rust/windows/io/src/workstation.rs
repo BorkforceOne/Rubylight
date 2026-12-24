@@ -22,6 +22,7 @@ use windows::core::{BOOL, PWSTR};
 pub mod approval;
 pub mod clipboard;
 pub mod controllers;
+pub mod credential_guard;
 pub mod desktop;
 pub mod identity;
 pub mod microphone;

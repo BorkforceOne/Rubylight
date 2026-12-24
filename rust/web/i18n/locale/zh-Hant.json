@@ -5566,6 +5566,7 @@
 "Windows could not enable child sessions. Check the installed service and Windows edition.": "Windows 無法啟用子工作階段。請檢查已安裝的服務和 Windows 版本。",
 "Windows could not open a separate session for the game. Sign in at the PC, then check Workstations in Rubylight’s console.": "Windows 無法為遊戲開啟獨立的工作階段。請在電腦上登入，然後在 Rubylight 網頁 UI 中查看「工作站」。",
 "Windows could not pause or resume {program}. Rubylight resumes whatever it paused as soon as it can.": "Windows 無法暫停或繼續 {program}。Rubylight 會盡快恢復已暫停的內容。",
+"Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.": "Windows 無法登入子工作階段，因為這台電腦上正在執行 Credential Guard。Credential Guard 不允許 Windows 將你的登入資訊傳遞給 Work，因此使用密碼重新登入也沒有用。Credential Guard 開啟期間，Work 無法啟動。如果這台電腦由他人管理，請在變更之前先詢問對方。",
 "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password.": "Windows 無法登入子工作階段。如果你使用 PIN、臉部或指紋登入了 Windows，或在登入後才啟用子工作階段，就可能發生這種情況。請儲存你的工作，登出 Windows，然後使用密碼重新登入。",
 "Windows could not start the check. Try again.": "Windows 無法開始測試。請重試。",
 "Windows could not start the game. Check the .exe in this library entry.": "Windows 無法啟動遊戲。請檢查此遊戲庫項目中的 .exe。",

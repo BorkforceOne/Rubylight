@@ -5,10 +5,10 @@ use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
-use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
+use butterpollo_session::workstation::supervisor::{Refusal, RefusalReason, RefusalStep};
 use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
-    Edition,
+    Edition, credential_guard,
     desktop::SignIn,
     identity::ApprovedExecutable,
     supervisor::{ApprovedApplication, provisioned_desktop},
@@ -45,6 +45,7 @@ const CLIPBOARD_PRIVACY: &str = "Windows could not verify that Clipboard history
 const OWNER_CONSOLE: &str = "Windows could not confirm the active console for Work. Sign in locally, unlock the PC and check that no child session is already running.";
 const OWNER_CONTROL: &str = "The Windows Remote Desktop control could not start or stay active in the background. Check the local Remote Desktop components and retry from the unlocked PC.";
 const OWNER_SIGN_IN: &str = "Windows could not sign in to the child session. This can happen if you signed in to Windows with a PIN, face or fingerprint, or if child sessions were enabled after you signed in. Save your work, sign out of Windows and sign in again with your password.";
+const CREDENTIAL_GUARD: &str = "Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.";
 const OWNER_IDENTITY: &str = "Remote Desktop connected, but Windows could not verify a new child session for the current sign-in. Check for an existing child session before retrying.";
 const OWNER_REDIRECTION: &str = "Work could not verify the Remote Desktop redirection settings. Check the Windows policies for clipboard, device, keyboard and audio redirection.";
 const OWNER_PLAYBACK: &str = "Work could not set up isolated playback on the PC. Check that the virtual output is separate from the default speakers or turn off isolated playback and retry.";
@@ -86,13 +87,30 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
     }
 }
 
+/// Credential Guard is asked for only once Windows has refused the sign-in, so it is never blamed
+/// for a listener that did not answer, nor on a PC where Work starts.
+fn sign_in_reason(
+    error: &butterpollo_session::workstation::provider::ProviderError,
+    guarded: impl FnOnce() -> Option<bool>,
+) -> &'static str {
+    let refused = matches!(
+        Refusal::from_error(error).and_then(|refusal| refusal.step),
+        Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect)
+    );
+    if refused && guarded() == Some(true) {
+        CREDENTIAL_GUARD
+    } else {
+        OWNER_SIGN_IN
+    }
+}
+
 fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
 ) -> &'static str {
     match RefusalReason::from_error(error) {
         Some(RefusalReason::OwnerConsole) => OWNER_CONSOLE,
         Some(RefusalReason::OwnerControl) => OWNER_CONTROL,
-        Some(RefusalReason::OwnerSignIn) => OWNER_SIGN_IN,
+        Some(RefusalReason::OwnerSignIn) => sign_in_reason(error, credential_guard::running),
         Some(RefusalReason::OwnerIdentity) => OWNER_IDENTITY,
         Some(RefusalReason::OwnerRedirection) => OWNER_REDIRECTION,
         Some(RefusalReason::OwnerPlayback) => OWNER_PLAYBACK,
@@ -1094,6 +1112,27 @@ mod tests {
             report(path, message);
             assert_eq!(blocker(path), Some(row));
         }
+        report(path, DISABLED);
+    }
+
+    #[test]
+    fn credential_guard_is_named_only_when_windows_refused_the_sign_in_and_it_runs() {
+        use RefusalStep::*;
+        for step in [Disconnected, ExtendedDisconnect] {
+            let refused = RefusalReason::OwnerSignIn.at(step).into_error();
+            assert_eq!(sign_in_reason(&refused, || Some(true)), CREDENTIAL_GUARD);
+            for unsaid in [Some(false), None] {
+                assert_eq!(sign_in_reason(&refused, || unsaid), OWNER_SIGN_IN);
+            }
+        }
+        for step in [ConnectTimeout, Connect] {
+            let other = RefusalReason::OwnerSignIn.at(step).into_error();
+            let asked = || panic!("nothing to ask about {step:?}");
+            assert_eq!(sign_in_reason(&other, asked), OWNER_SIGN_IN);
+        }
+        let path = Path::new("workstation-credential-guard-test");
+        report(path, CREDENTIAL_GUARD);
+        assert_eq!(blocker(path), Some(StartupBlocker::Provider));
         report(path, DISABLED);
     }
 

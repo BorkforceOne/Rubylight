@@ -479,6 +479,36 @@ pub fn strings(object: &IWbemClassObject, name: &str) -> Result<Vec<String>> {
     }
 }
 
+/// An array of 16 or 32 bit numbers; empty when it is null. WMI hands both out as `VT_I4`.
+pub fn numbers(object: &IWbemClassObject, name: &str) -> Result<Vec<u32>> {
+    let value = Variant::of(object, name)?;
+    if value.missing() {
+        return Ok(Vec::new());
+    }
+    if value.vt().0 != VT_ARRAY.0 | VT_I4.0 {
+        bail!(
+            "the WMI property {name} is not a number array but type {}",
+            value.vt().0
+        );
+    }
+    // SAFETY: The type says `parray` is a one-dimensional SAFEARRAY of 32 bit numbers, alive
+    // with `value`; each element is copied into one.
+    unsafe {
+        let array = value.0.Anonymous.Anonymous.Anonymous.parray;
+        if array.is_null() {
+            return Ok(Vec::new());
+        }
+        let (first, last) = (SafeArrayGetLBound(array, 1)?, SafeArrayGetUBound(array, 1)?);
+        let mut numbers = Vec::new();
+        for index in first..=last {
+            let mut number = 0u32;
+            SafeArrayGetElement(array, &index, (&raw mut number).cast())?;
+            numbers.push(number);
+        }
+        Ok(numbers)
+    }
+}
+
 /// Sets a boolean property on `object`; [`Wmi::update`] saves it.
 pub fn set_boolean(object: &IWbemClassObject, name: &str, flag: bool) -> Result<()> {
     let mut value = Variant(VARIANT::default());

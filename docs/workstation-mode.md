@@ -132,6 +132,8 @@ Confirm you are on Windows Pro, Education, or Enterprise, running the installed 
 
 If the message says that Windows could not sign in to the child session, save your work, sign out of Windows and sign in again with your password, not with a PIN, face or fingerprint. If the sign-in screen offers no password, open **Windows Settings → Accounts → Sign-in options** and turn off **For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device**, then sign out. The same message appears if child sessions were enabled after you signed in, and signing out and in again solves that too. Workstation Mode does not work yet for an account that has no password.
 
+If it names **Credential Guard**, a new sign-in changes nothing: Credential Guard keeps Windows from passing your sign-in on to the child session. Workstation Mode can't start while it is on. Rubylight only reads whether Credential Guard is running and never changes it.
+
 If a check stays blocked, record the check name and the message beside it. If the host log contains a `Workstation helper refused command` entry with `stage="open_err"`, include its `role` and `reason` with your report. For example, `owner_sign_in` means that Windows could not sign in to the child session, while `owner_microphone` points to the microphone route. A separate warning about shared audio devices can appear alongside a sign-in or display failure. You can share these fields without posting account names or the full log.
 
 **Does background gaming use Workstation Mode?**
