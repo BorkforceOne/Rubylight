@@ -33,6 +33,12 @@ use windows::core::GUID;
 /// How long XInput may take to number a private pad that was just plugged in.
 const NUMBERED_WITHIN: Duration = Duration::from_secs(3);
 
+/// How often an inventory may stay unknown before it counts as a loss, and the pause between two
+/// looks. The devices are listed first and asked one by one, so a mouse that is unplugged in
+/// between leaves a look without an answer. It may be several devices, which go one by one.
+const LOOKS: u32 = 4;
+const NEXT_LOOK: Duration = Duration::from_millis(10);
+
 /// Negative evidence only. A quiet watch cannot establish a private input
 /// route, cover every XInput implementation or authorize controller input.
 pub struct ControllerWatch {
@@ -174,15 +180,22 @@ impl WorkerDevices {
 fn verify(
     told: &Told,
     baseline: &Snapshot,
-    read: impl FnOnce() -> Result<Snapshot, Exposure>,
+    read: impl Fn() -> Result<Snapshot, Exposure>,
 ) -> Result<(), Exposure> {
     if told.change() != 0 {
         return Err(Exposure::Changed);
     }
-    let refusal = match read() {
-        Ok(now) if &now == baseline && told.change() == 0 => return Ok(()),
-        Ok(_) => Exposure::Changed,
-        Err(reason) => reason,
+    let mut looks = 1;
+    let refusal = loop {
+        match read() {
+            Ok(now) if &now == baseline && told.change() == 0 => return Ok(()),
+            Ok(_) => break Exposure::Changed,
+            Err(Exposure::Unknown) if looks < LOOKS && told.change() == 0 => {
+                looks += 1;
+                std::thread::sleep(NEXT_LOOK);
+            }
+            Err(reason) => break reason,
+        }
     };
     told.note(INVENTORY);
     Err(refusal)
@@ -460,22 +473,63 @@ mod tests {
 
     #[test]
     fn replacement_or_missing_inventory_retires_the_original_watch() {
-        let mut replacement = sample_device();
-        replacement.collections.values_mut().next().unwrap().handle += 1;
+        let replacement = || {
+            let mut other = sample_device();
+            other.collections.values_mut().next().unwrap().handle += 1;
+            other
+        };
         // Equal safety classifications cannot identify the original device.
-        assert_eq!(replacement.exposure(), sample_device().exposure());
-        for (result, reason) in [
-            (Ok(replacement), Exposure::Changed),
-            (Err(Exposure::Unknown), Exposure::Unknown),
-        ] {
+        assert_eq!(replacement().exposure(), sample_device().exposure());
+        for reason in [Exposure::Changed, Exposure::Unknown] {
             let told = Told::default();
             let baseline = sample_device();
-            assert_eq!(verify(&told, &baseline, || result), Err(reason));
+            let read = || match reason {
+                Exposure::Changed => Ok(replacement()),
+                unknown => Err(unknown),
+            };
+            assert_eq!(verify(&told, &baseline, read), Err(reason));
             assert_eq!(
                 verify(&told, &baseline, || panic!()),
                 Err(Exposure::Changed)
             );
         }
+    }
+
+    #[test]
+    fn a_mouse_unplugged_during_a_look_only_makes_it_look_again() {
+        let looks = std::cell::Cell::new(0);
+        // Gives no answer until the look `answers`.
+        let read = |answers: u32| {
+            looks.set(looks.get() + 1);
+            if looks.get() < answers {
+                Err(Exposure::Unknown)
+            } else {
+                Ok(sample_device())
+            }
+        };
+        let told = Told::default();
+        assert_eq!(verify(&told, &sample_device(), || read(LOOKS)), Ok(()));
+        assert_eq!((looks.take(), told.change()), (LOOKS, 0));
+        assert_eq!(verify(&told, &sample_device(), || read(1)), Ok(()));
+        assert_eq!(looks.take(), 1);
+
+        // A look that stays unknown ends the watch, and so does a controller meanwhile.
+        assert_eq!(
+            verify(&told, &sample_device(), || read(LOOKS + 1)),
+            Err(Exposure::Unknown)
+        );
+        assert_eq!((looks.take(), told.change()), (LOOKS, INVENTORY));
+        let told = Told::default();
+        let came = || {
+            signal(&told, CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL);
+            read(2)
+        };
+        assert_eq!(
+            verify(&told, &sample_device(), came),
+            Err(Exposure::Unknown)
+        );
+        assert_eq!(looks.get(), 1);
+        assert_ne!(told.change(), 0);
     }
 
     #[test]
