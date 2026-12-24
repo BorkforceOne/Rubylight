@@ -21,6 +21,11 @@ fn capable(card: Option<&Card>) -> Pc<'_> {
         card,
     }
 }
+/// A display on the copy queue or on D3D11, copied at normal priority.
+fn on(d3d12: bool) -> Decision {
+    let choice = if d3d12 { Choice::On } else { Choice::Off };
+    decide(choice, capable(None), None)
+}
 fn choice(text: &str) -> Choice {
     Choice::of(&Config::parse(text).unwrap())
 }
@@ -289,7 +294,7 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
     let start = Instant::now();
     let after = |s| start + Duration::from_secs(s);
     let mut ledger = Ledger::new();
-    ledger.created(1, 10, true);
+    ledger.created(1, 10, &on(true), Instant::now());
     ledger.report(10, Event::DeviceLost, start);
     // The driver and the host report the same loss.
     ledger.report(10, Event::DeviceLost, after(1));
@@ -297,7 +302,7 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
     ledger.report(10, Event::DeviceLost, after(60));
     assert_eq!(ledger.leaves(1), Some(Trouble::DeviceLost));
 
-    ledger.created(2, 20, true);
+    ledger.created(2, 20, &on(true), Instant::now());
     ledger.report(20, Event::CopyTimeout, start);
     assert_eq!(ledger.leaves(2), Some(Trouble::CopyTimeout));
 }
@@ -305,12 +310,12 @@ fn the_second_lost_device_or_one_hung_copy_sends_the_display_back() {
 #[test]
 fn the_log_names_the_swap_chain_of_the_display_as_it_is_now() {
     let mut ledger = Ledger::new();
-    ledger.created(7, 1, true);
-    ledger.created(8, 2, false);
+    ledger.created(7, 1, &on(true), Instant::now());
+    ledger.created(8, 2, &on(false), Instant::now());
     assert!(ledger.on_copy_queue(1));
     assert!(!ledger.on_copy_queue(2) && !ledger.on_copy_queue(3));
     // Created again with D3D11: the earlier registration is gone.
-    ledger.created(7, 4, false);
+    ledger.created(7, 4, &on(false), Instant::now());
     assert!(!ledger.on_copy_queue(1) && !ledger.on_copy_queue(4));
 }
 
@@ -318,8 +323,8 @@ fn the_log_names_the_swap_chain_of_the_display_as_it_is_now() {
 fn trouble_is_remembered_for_its_display_only() {
     let now = Instant::now();
     let mut ledger = Ledger::new();
-    ledger.created(1, 10, true);
-    ledger.created(2, 20, true);
+    ledger.created(1, 10, &on(true), Instant::now());
+    ledger.created(2, 20, &on(true), Instant::now());
     ledger.failed(1, Trouble::NoPicture);
     assert_eq!(
         (ledger.leaves(1), ledger.leaves(2)),
@@ -327,16 +332,16 @@ fn trouble_is_remembered_for_its_display_only() {
     );
 
     // Created again on D3D11: it stays there, and nothing more has to be done.
-    ledger.created(1, 11, false);
+    ledger.created(1, 11, &on(false), Instant::now());
     assert_eq!(ledger.leaves(1), None);
     assert_eq!(ledger.trouble(1), Some(Trouble::NoPicture));
 
     // Neither a D3D11 display's trouble nor an earlier display's says anything.
-    ledger.created(3, 30, false);
+    ledger.created(3, 30, &on(false), Instant::now());
     ledger.report(30, Event::CopyTimeout, now);
     ledger.failed(3, Trouble::NoPicture);
     ledger.report(20, Event::DeviceLost, now);
-    ledger.created(2, 21, true);
+    ledger.created(2, 21, &on(true), Instant::now());
     ledger.report(20, Event::CopyTimeout, now);
     assert_eq!((ledger.trouble(2), ledger.trouble(3)), (None, None));
 }
@@ -361,4 +366,112 @@ fn the_console_names_the_active_swap_chain_and_the_reason() {
         failed.contains("until Rubylight restarts") && failed.contains("D3D11"),
         "{failed}"
     );
+}
+
+fn nvidia() -> Card {
+    let vendor = crate::encoder_gpu::NVIDIA_VENDOR;
+    card("NVIDIA GeForce RTX 4070", vendor, 0x2786, 1)
+}
+
+#[test]
+fn only_a_card_that_can_be_nvidia_is_copied_first_for_the_setting() {
+    let intel = card("Intel(R) UHD Graphics 770", 0x8086, 0x4680, 2);
+    let nvidia = nvidia();
+    let both = [nvidia.clone(), intel.clone()];
+    let choose = CopyPriority::choose;
+    let highest = CopyPriority::Highest;
+    assert_eq!(choose(true, true, Some(&nvidia), &both, None), highest);
+    // Windows picks among several, one of them NVIDIA: the driver decides by the card it gets.
+    assert_eq!(choose(true, true, None, &both, None), highest);
+    // The setting is off, or the driver would refuse the display for the flag it doesn't know.
+    let lowered = Some(Lowered::CardReset);
+    for (wanted, driver) in [(false, true), (true, false)] {
+        let priority = choose(wanted, driver, Some(&nvidia), &both, lowered);
+        assert_eq!(priority, CopyPriority::Normal);
+    }
+    // AMD is copied first by the driver itself, Intel never: neither is asked for or warned about.
+    for other in [rx7900(), intel] {
+        let priority = choose(true, true, Some(&other), &both, lowered);
+        assert_eq!(priority, CopyPriority::Normal);
+    }
+    assert_eq!(choose(true, true, None, &[], None), CopyPriority::Normal);
+}
+
+#[test]
+fn the_setting_turns_the_highest_copy_priority_off() {
+    let wanted = |text: &str| CopyPriority::wanted(&Config::parse(text).unwrap());
+    assert!(wanted(""));
+    assert!(!wanted("capture_gpu_priority = false\n"));
+    // The host's own realtime class on NVIDIA is another setting.
+    assert!(wanted("nvenc_realtime_hags = false\n"));
+}
+
+/// A display copied at the highest priority.
+fn raised(d3d12: bool) -> Decision {
+    Decision {
+        priority: CopyPriority::Highest,
+        ..on(d3d12)
+    }
+}
+
+#[test]
+fn one_reset_under_the_highest_copy_priority_ends_it_for_every_display() {
+    let now = Instant::now();
+    // A reset under a display at normal priority says nothing about the highest.
+    let mut ledger = Ledger::new();
+    ledger.created(1, 10, &on(false), now);
+    ledger.created(2, 20, &raised(false), now);
+    ledger.report(10, Event::DeviceLost, now);
+    ledger.report(20, Event::CopyTimeout, now);
+    ledger.report(99, Event::DeviceLost, now);
+    assert_eq!(ledger.lowered(), None);
+    ledger.report(20, Event::DeviceLost, now);
+    assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
+    // A display on D3D11 has nowhere to go back to and stays as it is.
+    assert_eq!((ledger.trouble(2), ledger.leaves(2)), (None, None));
+    let priority = CopyPriority::choose(true, true, Some(&nvidia()), &[], ledger.lowered());
+    assert_eq!(priority, CopyPriority::Lowered(Lowered::CardReset));
+    assert!(
+        priority
+            .warning()
+            .is_some_and(|text| text.contains("reset"))
+    );
+    // The next display runs at normal priority, and nothing raises it again.
+    let next = Decision {
+        priority,
+        ..on(false)
+    };
+    ledger.created(2, 21, &next, now);
+    ledger.report(21, Event::DeviceLost, now);
+    ledger.encoder_stopped(now);
+    assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
+
+    // On the copy queue the first reset lowers the priority, the second leaves the queue.
+    let mut ledger = Ledger::new();
+    ledger.created(3, 30, &raised(true), now);
+    ledger.report(30, Event::DeviceLost, now);
+    assert_eq!(ledger.lowered(), Some(Lowered::CardReset));
+    assert_eq!(ledger.trouble(3), None);
+    ledger.report(30, Event::DeviceLost, now + Duration::from_secs(60));
+    assert_eq!(ledger.trouble(3), Some(Trouble::DeviceLost));
+}
+
+#[test]
+fn an_encoder_that_stops_soon_after_the_raise_ends_it() {
+    let start = Instant::now();
+    let stops = |decision: &Decision, after| {
+        let mut ledger = Ledger::new();
+        ledger.created(1, 10, decision, start);
+        ledger.encoder_stopped(start + after);
+        ledger.lowered()
+    };
+    let stopped = Some(Lowered::EncoderStopped);
+    for d3d12 in [false, true] {
+        assert_eq!(stops(&raised(d3d12), Duration::from_secs(5)), stopped);
+        assert_eq!(stops(&raised(d3d12), SOON), None, "hours of good pictures");
+        assert_eq!(stops(&on(d3d12), Duration::from_secs(5)), None);
+    }
+    let priority = CopyPriority::choose(true, true, Some(&nvidia()), &[], stopped);
+    let warning = priority.warning().unwrap();
+    assert!(warning.contains("encoder") && warning.contains("until Rubylight restarts"));
 }

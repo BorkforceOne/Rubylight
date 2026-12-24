@@ -259,8 +259,9 @@ pub(super) fn ensure_queue_active(retired: &std::sync::atomic::AtomicBool) -> Re
 }
 /// D3D12 compute queue priorities to try in order for `vendor`.
 /// All adapters start at `HIGH` by default so compute conversion stays ahead of normal game work
-/// without triggering realtime preemption contention on RDNA 4 / Adrenalin 26.11.2 (#256) or
-/// starving 3D/Vulkan game contexts under Windows HAGS on NVIDIA (#249). AMD adapters request
+/// without triggering realtime preemption contention on RDNA 4 / Adrenalin 26.11.2 (#256). NVIDIA
+/// left realtime with #249, which turned out to be Memory Integrity inside a virtual machine; what
+/// realtime would do here has not been measured since. AMD adapters request
 /// `GLOBAL_REALTIME` first only when `amd_realtime` (`amd_realtime_gpu_priority = true`) is
 /// explicitly enabled.
 pub(super) fn queue_priorities(vendor: u32, amd_realtime: bool) -> &'static [i32] {

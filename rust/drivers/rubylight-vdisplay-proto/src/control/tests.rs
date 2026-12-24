@@ -135,6 +135,30 @@ fn add_request_refuses_bad_sizes_and_fields() {
     );
 }
 
+#[test]
+fn only_a_driver_that_knows_the_copy_priority_is_asked_for_it() {
+    let raised = AddRequest {
+        flags: ADD_FLAG_EXACT_ID | ADD_FLAG_COPY_PRIORITY,
+        ..fold_pair().add
+    };
+    assert_eq!(AddRequest::decode(&raised.encode()), Ok(raised));
+    // Drivers up to 8.1.2 know the bits below and refuse a request with any other, so a host
+    // looks for the capability first.
+    let known_before = ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12;
+    assert_eq!(
+        (
+            ADD_FLAG_COPY_PRIORITY,
+            ADD_FLAG_COPY_PRIORITY & known_before
+        ),
+        (1 << 2, 0)
+    );
+    let caps_before = CAP_ADD_PAIR | (CAP_ADD_PAIR - 1);
+    assert_eq!(
+        (CAP_COPY_PRIORITY, CAP_COPY_PRIORITY & caps_before),
+        (1 << 8, 0)
+    );
+}
+
 /// A foldable's cover screen first, its inner screen as the other one.
 fn fold_pair() -> AddPairRequest {
     AddPairRequest {

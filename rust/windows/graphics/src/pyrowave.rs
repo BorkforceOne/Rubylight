@@ -520,7 +520,7 @@ impl Drop for Encoder {
 }
 
 /// Vulkan queue global priorities to request in order for `vendor`. All adapters start at `HIGH`
-/// by default (#249, #256); AMD requests `REALTIME` first only when `amd_realtime`
+/// by default (#256); AMD requests `REALTIME` first only when `amd_realtime`
 /// (`amd_realtime_gpu_priority = true`) is explicitly enabled.
 pub(super) fn pyrowave_queue_priorities(
     vendor: u32,

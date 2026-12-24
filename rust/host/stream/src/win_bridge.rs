@@ -169,6 +169,7 @@ fn cards(gpus: &[capture::Gpu]) -> Vec<display_swap_chain::Card> {
 pub(crate) fn swap_chain_options(config: &Config) -> display::SwapChainOptions {
     display::SwapChainOptions {
         choice: display_swap_chain::Choice::of(config),
+        raise_copies: display_swap_chain::CopyPriority::wanted(config),
         cards: display::CardList::new(|| match capture::gpus() {
             Ok(gpus) => cards(&gpus),
             Err(error) => {
@@ -229,6 +230,13 @@ pub(crate) fn hardware_stopped() -> bool {
     return butterpollo_win_graphics::device_loss::DeviceLost::fatal_latched();
     #[cfg(windows)]
     false
+}
+
+/// A stream's encoder returned no pictures any more, or its graphics card answers nothing. The
+/// next virtual display is then copied at normal priority, if it was at the highest on NVIDIA.
+pub(crate) fn report_encoder_stopped() {
+    #[cfg(windows)]
+    display::report_encoder_stopped();
 }
 
 pub(crate) fn encoder_stopped(config: &Config) -> bool {

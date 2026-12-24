@@ -33,7 +33,8 @@ use presence::{
 pub use resize::{ScaleRule, SizeChange};
 use swap_chain::SwapChain;
 pub use swap_chain::{
-    CardList, SwapChainOptions, automatic_swap_chain, on_copy_queue, report_swap_chain,
+    CardList, SwapChainOptions, automatic_swap_chain, on_copy_queue, report_encoder_stopped,
+    report_swap_chain,
 };
 
 mod driver;
@@ -145,7 +146,7 @@ impl VirtualDisplay {
                         (width, height, listed),
                         options.peak_nits,
                         options.hdr_volume,
-                        swap_chain.decision.d3d12,
+                        swap_chain.asks(),
                     ),
                     options.other_screen((width, height)),
                 )?;
@@ -741,7 +742,7 @@ impl VirtualDisplay {
                         recreated,
                         self.options.peak_nits,
                         self.options.hdr_volume,
-                        swap_chain.decision.d3d12,
+                        swap_chain.asks(),
                     ),
                     self.options.other_screen((recreated.0, recreated.1)),
                 )

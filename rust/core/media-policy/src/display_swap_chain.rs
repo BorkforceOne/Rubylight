@@ -7,8 +7,11 @@
 //! D3D11 wherever something is not certain. The choice is made when a display is created. A display
 //! that fails with the copy queue is created again on D3D11 and stays there until the host restarts
 //! ([`Ledger`]).
+//!
+//! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
+//! AMD, and on NVIDIA when the host asks for it.
 
-use crate::encoder_gpu::AMD_VENDOR;
+use crate::encoder_gpu::{AMD_VENDOR, is_nvidia};
 use butterpollo_config::config::Config;
 use std::{
     collections::BTreeMap,
@@ -22,6 +25,9 @@ pub const FIRST_BUILD: u32 = 26100;
 /// How long a display may stay without its first picture after Windows gave it a swap chain.
 /// Windows often assigns the first one twice, which took well under a second.
 pub const FIRST_PICTURE: Duration = Duration::from_secs(3);
+/// An encoder that stops answering this soon after a display was created with the highest copy
+/// priority ends that priority. Later, a game or the graphics driver is the likelier cause.
+const SOON: Duration = Duration::from_secs(10 * 60);
 /// The host's own device and the driver's report the same loss moments apart.
 const SAME_LOSS: Duration = Duration::from_secs(2);
 
@@ -68,6 +74,62 @@ pub fn rendering(cards: &[Card], accepted: Option<(u32, i32)>) -> Option<&Card> 
     match cards {
         [only] => Some(only),
         several => several.iter().find(|card| Some(card.luid) == accepted),
+    }
+}
+
+/// The GPU priority the display driver is asked to copy a display's pictures at on an NVIDIA card,
+/// beside a game that may fill it. AMD and Intel cards don't depend on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyPriority {
+    /// The setting is off, no NVIDIA card can draw the display, or the driver is older.
+    #[default]
+    Normal,
+    Highest,
+    /// Normal, because of what happened while a display was copied at the highest.
+    Lowered(Lowered),
+}
+/// What ended the highest copy priority until the host restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lowered {
+    /// The card was reset or lost.
+    CardReset,
+    /// The encoder stopped returning pictures, or the whole card stopped answering.
+    EncoderStopped,
+}
+impl CopyPriority {
+    /// Whether the setting allows the highest: High GPU priority for capture.
+    pub fn wanted(config: &Config) -> bool {
+        config.boolean("capture_gpu_priority", true)
+    }
+    /// For a display that `card` will draw, or one of `cards` where that is not certain. `wanted`:
+    /// [`Self::wanted`]; `driver`: the display driver can; `lowered`: [`Ledger::lowered`].
+    pub fn choose(
+        wanted: bool,
+        driver: bool,
+        card: Option<&Card>,
+        cards: &[Card],
+        lowered: Option<Lowered>,
+    ) -> Self {
+        let nvidia = card.map_or_else(
+            || cards.iter().any(|card| is_nvidia(card.vendor)),
+            |card| is_nvidia(card.vendor),
+        );
+        if !(wanted && driver && nvidia) {
+            return Self::Normal;
+        }
+        lowered.map_or(Self::Highest, Self::Lowered)
+    }
+    /// The warning on the stream's card.
+    pub fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::Normal | Self::Highest => None,
+            Self::Lowered(Lowered::CardReset) => Some(
+                "The graphics card was reset while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+            ),
+            Self::Lowered(Lowered::EncoderStopped) => Some(
+                "The encoder stopped answering while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+            ),
+        }
     }
 }
 
@@ -140,6 +202,7 @@ pub enum Why {
 pub struct Decision {
     pub d3d12: bool,
     pub why: Why,
+    pub priority: CopyPriority,
 }
 impl Decision {
     /// The log's name of the swap chain.
@@ -199,6 +262,7 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
     Decision {
         d3d12: matches!(why, Why::SetOn | Why::Rdna3(_)),
         why,
+        priority: CopyPriority::Normal,
     }
 }
 
@@ -282,15 +346,21 @@ pub enum Event {
     DeviceLost,
 }
 
-/// The displays that failed on the copy queue since the host started, by their stable id.
+/// The displays that failed on the copy queue since the host started, by their stable id, and
+/// what ended the highest copy priority.
 #[derive(Debug, Default)]
-pub struct Ledger(BTreeMap<u64, Record>);
+pub struct Ledger {
+    displays: BTreeMap<u64, Record>,
+    lowered: Option<Lowered>,
+}
 
 #[derive(Debug, Default)]
 struct Record {
     /// The display as it was created last; an event about an earlier one says nothing about it.
     registration: u64,
     d3d12: bool,
+    /// Since when the driver copies it at [`CopyPriority::Highest`].
+    raised: Option<Instant>,
     lost: Option<Instant>,
     trouble: Option<Trouble>,
 }
@@ -302,47 +372,70 @@ pub fn path(d3d12: bool) -> &'static str {
 
 impl Ledger {
     pub const fn new() -> Self {
-        Self(BTreeMap::new())
+        Self {
+            displays: BTreeMap::new(),
+            lowered: None,
+        }
     }
-    /// The display `id` was created, on the copy queue or not.
-    pub fn created(&mut self, id: u64, registration: u64, d3d12: bool) {
-        let record = self.0.entry(id).or_default();
+    /// The display `id` was created as `decision` says.
+    pub fn created(&mut self, id: u64, registration: u64, decision: &Decision, now: Instant) {
+        let record = self.displays.entry(id).or_default();
         record.registration = registration;
-        record.d3d12 = d3d12;
+        record.d3d12 = decision.d3d12;
+        record.raised = (decision.priority == CopyPriority::Highest).then_some(now);
+    }
+    /// What ended the highest copy priority. Once is enough: no display is asked to be copied like
+    /// that again until the host restarts.
+    pub fn lowered(&self) -> Option<Lowered> {
+        self.lowered
+    }
+    /// A stream's encoder returned no pictures any more, or its card answers nothing. A display
+    /// that is copied first keeps that until it is created again.
+    pub fn encoder_stopped(&mut self, now: Instant) {
+        let soon = |since| now.saturating_duration_since(since) < SOON;
+        if self.displays.values().any(|it| it.raised.is_some_and(soon)) {
+            self.lowered.get_or_insert(Lowered::EncoderStopped);
+        }
     }
     /// Whether the display created as `registration` is on the copy queue.
     pub fn on_copy_queue(&self, registration: u64) -> bool {
-        self.0
+        self.displays
             .values()
             .any(|record| record.registration == registration && record.d3d12)
     }
     /// Why the display `id` stays on D3D11.
     pub fn trouble(&self, id: u64) -> Option<Trouble> {
-        self.0.get(&id).and_then(|record| record.trouble)
+        self.displays.get(&id).and_then(|record| record.trouble)
     }
     /// Why the display `id`, still on the copy queue, has to be created again.
     pub fn leaves(&self, id: u64) -> Option<Trouble> {
-        self.0
+        self.displays
             .get(&id)
             .filter(|record| record.d3d12)
             .and_then(|record| record.trouble)
     }
     /// The display `id` failed on the copy queue.
     pub fn failed(&mut self, id: u64, trouble: Trouble) {
-        if let Some(record) = self.0.get_mut(&id).filter(|record| record.d3d12) {
+        if let Some(record) = self.displays.get_mut(&id).filter(|record| record.d3d12) {
             record.trouble.get_or_insert(trouble);
         }
     }
     /// A capture's event about the display created as `registration`. One lost device is a reset
-    /// that can have any cause; the second one counts.
+    /// that can have any cause; for the copy queue the second one counts.
     pub fn report(&mut self, registration: u64, event: Event, now: Instant) {
         let Some(record) = self
-            .0
+            .displays
             .values_mut()
-            .find(|record| record.registration == registration && record.d3d12)
+            .find(|record| record.registration == registration)
         else {
             return;
         };
+        if record.raised.is_some() && event == Event::DeviceLost {
+            self.lowered.get_or_insert(Lowered::CardReset);
+        }
+        if !record.d3d12 {
+            return;
+        }
         let trouble = match event {
             Event::CopyTimeout => Trouble::CopyTimeout,
             Event::DeviceLost => match record.lost.replace(now) {

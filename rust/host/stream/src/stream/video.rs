@@ -162,6 +162,7 @@ pub(super) fn end_on_hung_card(s: &Session) {
     if s.stopping() {
         return;
     }
+    crate::win_bridge::report_encoder_stopped();
     s.launch
         .warnings
         .set("stream_failure", format!("Stream ended: {CARD_HUNG_END}"));
@@ -490,6 +491,7 @@ impl EncoderRecovery {
     fn hold(&mut self, now: Instant) {
         if self.held.is_none() {
             self.held = Some(now);
+            crate::win_bridge::report_encoder_stopped();
             tracing::warn!(
                 "the graphics card answers nothing; the stream's encoder is left alone until it does"
             );
@@ -661,6 +663,7 @@ impl EncoderRecovery {
                 recovery_ms = now().duration_since(since).as_millis(),
                 "encoder stall recovery"
             );
+            crate::win_bridge::report_encoder_stopped();
             active.log_stall();
             self.recreations += 1;
             *encoder = None;

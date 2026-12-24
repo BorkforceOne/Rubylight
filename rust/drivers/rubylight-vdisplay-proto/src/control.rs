@@ -241,6 +241,9 @@ pub const CAP_D3D12_SWAP_CHAIN: u32 = 1 << 6;
 /// [`InfoReply::caps`]: [`IOCTL_ADD_PAIR`] creates a monitor that lists two sizes on arrival.
 /// Windows fixes what it can set then, so a host without this bit offers no change of size.
 pub const CAP_ADD_PAIR: u32 = 1 << 7;
+/// [`InfoReply::caps`]: [`ADD_FLAG_COPY_PRIORITY`] is known. An older driver refuses the flag, so
+/// a host sends it only to one with this bit.
+pub const CAP_COPY_PRIORITY: u32 = 1 << 8;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,7 +309,11 @@ pub const ADD_FLAG_EXACT_ID: u32 = 1 << 0;
 /// chain for this monitor when the driver advertises [`CAP_D3D12_SWAP_CHAIN`]. Without this
 /// flag monitors use the IddCx 1.10 D3D11 swap chain by default.
 pub const ADD_FLAG_D3D12: u32 = 1 << 1;
-const ADD_FLAGS: u32 = ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12;
+/// [`AddRequest::flags`]: copy this monitor's pictures at the highest GPU priority on an NVIDIA
+/// card too. Without it, also from a host that doesn't know it, an NVIDIA card copies at normal
+/// priority. AMD cards always copy at the highest, other makes never.
+pub const ADD_FLAG_COPY_PRIORITY: u32 = 1 << 2;
+const ADD_FLAGS: u32 = ADD_FLAG_EXACT_ID | ADD_FLAG_D3D12 | ADD_FLAG_COPY_PRIORITY;
 
 /// [`IOCTL_ADD`] input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

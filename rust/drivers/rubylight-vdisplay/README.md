@@ -124,6 +124,11 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   framework version is older than 1.11. This is the driver's default on all Windows versions
   because the IddCx 1.11 D3D12 copy-queue path slows 4K HDR colour conversion and encoding on
   some GPUs (such as RX 9070 XT on Adrenalin 26.11.2, #256).
+- **GPU priority of the copies:** the highest on AMD, and on NVIDIA when the host passes
+  `ADD_FLAG_COPY_PRIORITY` (`capture_gpu_priority`), which it sends only to a driver that reports
+  `CAP_COPY_PRIORITY`. An NVIDIA card that is lost with it gets normal priority until this driver
+  process ends (`raises` in `driver/src/direct_3d_device.rs`). `RLVD_NO_RT_GPU` turns the realtime
+  part off. Other makes always copy at normal priority.
 - **Opt-in D3D12 Copy Engine (Windows 11 24H2+, IddCx 1.11):** enabled per monitor when the
   host passes `ADD_FLAG_D3D12` (`virtual_display_d3d12`, which on Automatic turns it on for known
   RDNA 3 cards: `rust/core/media-policy/src/display_swap_chain.rs`), or globally via

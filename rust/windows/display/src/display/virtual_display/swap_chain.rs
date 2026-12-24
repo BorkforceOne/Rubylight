@@ -6,7 +6,7 @@
 //! creates it again as after a driver restart.
 use super::*;
 use butterpollo_media_policy::display_swap_chain::{
-    Card, Choice, Decision, Event, FirstPicture, Ledger, Pc, Sight, decide, rendering,
+    Card, Choice, CopyPriority, Decision, Event, FirstPicture, Ledger, Pc, Sight, decide, rendering,
 };
 use rubylight_vdisplay_proto::control::MONITOR_SWAP_CHAIN;
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,10 @@ static LEDGER: Mutex<Ledger> = Mutex::new(Ledger::new());
 /// acts on it.
 pub fn report_swap_chain(registration: u64, event: Event) {
     crate::lock_unpoisoned(&LEDGER).report(registration, event, Instant::now());
+}
+/// A stream's encoder, or its whole graphics card, stopped answering.
+pub fn report_encoder_stopped() {
+    crate::lock_unpoisoned(&LEDGER).encoder_stopped(Instant::now());
 }
 /// Whether the display created as `registration` is on the D3D12 copy queue.
 pub fn on_copy_queue(registration: u64) -> bool {
@@ -42,10 +46,13 @@ impl std::fmt::Debug for CardList {
     }
 }
 
-/// What a display's swap chain follows from: the setting, and the PC's cards.
+/// What a display's swap chain follows from: the settings, and the PC's cards.
 #[derive(Clone, Debug, Default)]
 pub struct SwapChainOptions {
     pub choice: Choice,
+    /// The setting allows the highest priority for the driver's copies on an NVIDIA card
+    /// ([`CopyPriority::wanted`]).
+    pub raise_copies: bool,
     pub cards: CardList,
 }
 
@@ -82,11 +89,25 @@ impl SwapChain {
             driver: driver.supports_d3d12_swap_chain(),
             card: rendering(&cards, adapter.map(|adapter| adapter.luid)),
         };
-        let trouble = crate::lock_unpoisoned(&LEDGER).trouble(id);
-        let decision = decide(options.swap_chain.choice, pc, trouble);
+        let (trouble, lowered) = {
+            let ledger = crate::lock_unpoisoned(&LEDGER);
+            (ledger.trouble(id), ledger.lowered())
+        };
+        let priority = CopyPriority::choose(
+            options.swap_chain.raise_copies,
+            driver.knows_copy_priority(),
+            pc.card,
+            &cards,
+            lowered,
+        );
+        let decision = Decision {
+            priority,
+            ..decide(options.swap_chain.choice, pc, trouble)
+        };
         tracing::info!(
             swap_chain = decision.path(),
             setting = ?options.swap_chain.choice,
+            nvidia_copy_priority = ?priority,
             "{}",
             decision.sentence()
         );
@@ -96,9 +117,16 @@ impl SwapChain {
             chosen: Instant::now(),
         }
     }
+    /// What the driver is asked for: the D3D12 copy queue, and the highest copy priority on NVIDIA.
+    pub(super) fn asks(&self) -> (bool, bool) {
+        let Decision {
+            d3d12, priority, ..
+        } = self.decision;
+        (d3d12, priority == CopyPriority::Highest)
+    }
     /// The display `id` exists with this swap chain.
     pub(super) fn created(&self, id: u64, registration: u64) {
-        crate::lock_unpoisoned(&LEDGER).created(id, registration, self.decision.d3d12);
+        crate::lock_unpoisoned(&LEDGER).created(id, registration, &self.decision, Instant::now());
     }
 }
 
