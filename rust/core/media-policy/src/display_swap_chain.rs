@@ -1,9 +1,7 @@
 //! Which swap chain the display driver takes a virtual display's pictures from Windows with:
 //! D3D11, or the D3D12 copy queue of Windows 11 24H2 (`virtual_display_d3d12`).
 //!
-//! Where the display driver encodes the pictures itself, Automatic leaves the display on D3D11,
-//! which that needs. Where the host encodes, Automatic goes by the card's maker
-//! ([`Card::copy_queue`]):
+//! Automatic goes by the card's maker ([`Card::copy_queue`]):
 //!
 //! - NVIDIA and AMD: the copy queue, on every graphics card. It does not wait behind a game that
 //!   fills the card, which makes a stream beside such a game smoother. Measured on an RX 7900 XT;
@@ -22,9 +20,8 @@
 //! picture for that.
 //!
 //! Automatic also stays on D3D11 wherever something is not certain. On uses the copy queue on any
-//! card, and the driver can't encode then. The choice is made when a display is created. A display
-//! that fails with the copy queue is created again on D3D11 and stays there until the host restarts
-//! ([`Ledger`]).
+//! card. The choice is made when a display is created. A display that fails with the copy queue is
+//! created again on D3D11 and stays there until the host restarts ([`Ledger`]).
 //!
 //! The copy's GPU priority is chosen with it ([`CopyPriority`]): the driver always copies first on
 //! AMD, and on NVIDIA when the host asks for it.
@@ -185,11 +182,7 @@ impl Trouble {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
     SetOn,
-    /// Set to On, though the display driver would have encoded from D3D11.
-    SetOnNotDriver,
     SetOff,
-    /// The display driver encodes the pictures itself, which it does from D3D11.
-    DriverEncodes,
     /// Automatic uses the copy queue on this card.
     ForCard(String),
     /// Automatic keeps this card on D3D11.
@@ -225,9 +218,7 @@ impl Decision {
     pub fn sentence(&self) -> String {
         match &self.why {
             Why::SetOn => "The virtual display uses the D3D12 copy queue because it is set to On.".into(),
-            Why::SetOnNotDriver => "The virtual display uses the D3D12 copy queue because it is set to On. That replaces encoding in the display driver, which needs D3D11.".into(),
             Why::SetOff => "The virtual display uses D3D11 because the D3D12 copy queue is set to Off.".into(),
-            Why::DriverEncodes => "The virtual display uses D3D11, because the display driver encodes its picture itself.".into(),
             Why::ForCard(gpu) => format!("The virtual display uses the D3D12 copy queue: Automatic turns it on for this graphics card ({gpu})."),
             Why::NotForCard(gpu) => format!("The virtual display uses D3D11: Automatic turns the D3D12 copy queue on for NVIDIA and Radeon cards only, and this PC draws it on {gpu}."),
             Why::BuiltIn(gpu) => format!("The virtual display uses D3D11: Automatic leaves the D3D12 copy queue off for Radeon graphics built into the processor, and this PC draws it on {gpu}."),
@@ -248,23 +239,17 @@ pub struct Pc<'a> {
     pub driver: bool,
     /// The card that will render the display ([`rendering`]).
     pub card: Option<&'a Card>,
-    /// The display driver is to encode this display's pictures itself. False where that is off,
-    /// was given up or doesn't cover the card or the stream: everything is then as without it.
-    pub driver_encodes: bool,
 }
 
 /// The swap chain for a display about to be created. A person's choice wins wherever the PC can
-/// honour it. Automatic leaves the display on D3D11 when the driver encodes, and otherwise turns
-/// the copy queue on only when everything about the PC is known.
+/// honour it. Automatic turns the copy queue on only when everything about the PC is known.
 pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision {
     let old = |unknown| pc.build.map_or(unknown, |build| build < FIRST_BUILD);
     let why = match (choice, trouble) {
         (Choice::Off, _) => Why::SetOff,
-        (Choice::Automatic, None) if pc.driver_encodes => Why::DriverEncodes,
         (_, Some(trouble)) => Why::Trouble(trouble),
         (_, None) if old(false) => Why::OldWindows,
         (_, None) if !pc.driver => Why::Driver,
-        (Choice::On, None) if pc.driver_encodes => Why::SetOnNotDriver,
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) => match pc.card {
@@ -275,7 +260,7 @@ pub fn decide(choice: Choice, pc: Pc<'_>, trouble: Option<Trouble>) -> Decision 
         },
     };
     Decision {
-        d3d12: matches!(why, Why::SetOn | Why::SetOnNotDriver | Why::ForCard(_)),
+        d3d12: matches!(why, Why::SetOn | Why::ForCard(_)),
         why,
         priority: CopyPriority::Normal,
     }
