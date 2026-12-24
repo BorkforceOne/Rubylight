@@ -903,12 +903,14 @@ pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Re
         })
         .await;
         use rubylight_native_api::error::ErrorCode;
+        // Asked once: the End can be over a moment later.
+        if matches!(result, Ok(Err(ErrorCode::SessionBusy)))
+            && let Some(why) = ending.ending_why()
+        {
+            return error(StatusCode::CONFLICT, why);
+        }
         return match result {
             Ok(Ok(value)) => response(StatusCode::OK, value),
-            Ok(Err(ErrorCode::SessionBusy)) if ending.ending_why().is_some() => error(
-                StatusCode::CONFLICT,
-                ending.ending_why().unwrap_or_default(),
-            ),
             Ok(Err(ErrorCode::RevisionConflict | ErrorCode::NotSessionOwner)) => {
                 refused(AccessError::Conflict)
             }

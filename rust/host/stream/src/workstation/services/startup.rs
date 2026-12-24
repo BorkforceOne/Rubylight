@@ -1128,8 +1128,8 @@ mod tests {
     /// cost Work that program.
     #[test]
     fn the_check_waits_for_a_program_that_is_being_updated() {
-        let temp = tempfile::tempdir().unwrap();
-        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let fixture = crate::state::test_support::Fixture::new();
+        let folder = std::fs::canonicalize(&fixture.host.directory).unwrap();
         let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
         let program = Path::new(folder).join("app.exe");
         std::fs::write(&program, b"MZ").unwrap();

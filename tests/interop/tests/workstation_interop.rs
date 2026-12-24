@@ -1023,8 +1023,11 @@ async fn end_answers_at_once_and_signs_out_beside_it() -> Result<()> {
             "{reply:?}"
         );
     }
-    // Permissions can still be taken away.
-    work.grant(true);
+    // Permissions can still be taken away, and given again.
+    work.manage(Management::RevokeAll {
+        expected_revision: work.access().revision,
+    });
+    work.grant(false);
     assert!(work.h.h.work_runtime.get().unwrap().is_busy());
     assert!(!work.child.stopped.load(Ordering::SeqCst));
     go.send(())?;
