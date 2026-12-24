@@ -14,7 +14,6 @@ const QUICK: Timing = Timing {
     retries: [Duration::from_millis(1), Duration::from_millis(1)],
     restore_again: Duration::from_millis(20),
 };
-type Report = Option<(u32, Standing)>;
 
 /// A host whose limiter wants what a test says.
 struct Host {

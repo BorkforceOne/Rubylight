@@ -7,7 +7,8 @@ struct Fake {
     stored: HashMap<u32, u32>,
     driver: Option<u32>,
     saves: usize,
-    /// Another program has the settings open: nothing can be saved.
+    /// Another program has the settings open. The driver refuses only the save, and the next
+    /// session then reads the old values: here nothing changes to begin with.
     locked: bool,
 }
 
@@ -16,15 +17,16 @@ impl Store for Fake {
         Ok(self.stored.get(&id).copied())
     }
     fn set(&mut self, id: u32, value: u32) -> Result<()> {
+        anyhow::ensure!(!self.locked, "the driver settings are locked");
         self.stored.insert(id, value);
         Ok(())
     }
     fn delete(&mut self, id: u32) -> Result<()> {
+        anyhow::ensure!(!self.locked, "the driver settings are locked");
         self.stored.remove(&id);
         Ok(())
     }
     fn save(&mut self) -> Result<()> {
-        anyhow::ensure!(!self.locked, "the driver settings are locked");
         self.saves += 1;
         Ok(())
     }
