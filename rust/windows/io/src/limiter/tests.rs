@@ -630,7 +630,7 @@ mod restore_retry_tests {
     }
 
     #[test]
-    fn neither_the_end_of_a_stream_nor_a_retry_starts_an_rtss_the_user_closed() {
+    fn putting_the_limit_back_never_starts_an_rtss_that_is_closed() {
         let directory = tempfile::tempdir().unwrap();
         // Installed, but in a folder anyone can write to: starting it is refused.
         let root = directory.path().join("rtss");
@@ -656,27 +656,51 @@ mod restore_retry_tests {
         };
         butterpollo_session::state::write_json(&path(directory.path()), &journal).unwrap();
         let state = Mutex::new(State::default());
-        let retry = |start_closed| {
-            retry_restore_once(&state, 0, |process| {
-                restore_with(directory.path(), process, false, start_closed)
-            })
-        };
-        assert!(!retry(true), "it was not started");
-        assert!(load(directory.path()).unwrap().rtss.is_some());
-        assert!(retry(false));
+        assert!(retry_restore_once(&state, 0, |process| {
+            restore(directory.path(), process, false)
+        }));
         assert!(load(directory.path()).unwrap().rtss.is_none());
+        let restored = || {
+            let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
+            profile.get("Limit") == Some(&Some(120))
+        };
+        assert!(restored());
 
-        // The first try, as the stream ends.
+        // Nor does the next start of the host, after a crash.
         rtss::write_profile(&root, &limit(60)).unwrap();
         butterpollo_session::state::write_json(&path(directory.path()), &journal).unwrap();
-        assert!(
-            restore(directory.path(), &mut None, false).is_err(),
-            "it was not started"
-        );
-        restore_after_stream(directory.path(), &mut None).unwrap();
+        recover(directory.path()).unwrap();
         assert!(load(directory.path()).unwrap().rtss.is_none());
-        let profile = rtss::properties(&rtss::read(&root).unwrap()).unwrap();
-        assert_eq!(profile.get("Limit"), Some(&Some(120)));
+        assert!(restored());
+    }
+
+    #[test]
+    fn an_rtss_of_the_hosts_that_has_exited_is_no_longer_its_own() {
+        let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/ping.exe");
+        let process = crate::process::Process::spawn(
+            &ping,
+            &["-n", "30", "127.0.0.1"].map(std::ffi::OsString::from),
+            None,
+            crate::process::Target::User {
+                elevated: crate::process::elevated().unwrap(),
+            },
+            &BTreeMap::new(),
+            true,
+        )
+        .unwrap();
+        let mut owned = Some((PathBuf::from("rtss"), process));
+        forget_exited(&mut owned);
+        owned
+            .as_ref()
+            .expect("it still runs")
+            .1
+            .terminate()
+            .unwrap();
+        while owned.as_ref().unwrap().1.exit_code().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        forget_exited(&mut owned);
+        assert!(owned.is_none());
     }
 }
 

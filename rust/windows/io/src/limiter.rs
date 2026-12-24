@@ -309,30 +309,24 @@ fn restore_owned_process(
     stop_owned()?;
     Ok(false)
 }
+/// An RTSS that has exited is no longer the host's, so one the user opens afterwards is restored
+/// like any other.
+fn forget_exited(owned: &mut ManagedProcess) {
+    if owned
+        .as_ref()
+        .is_some_and(|(_, process)| process.exit_code().ok().flatten().is_some())
+    {
+        *owned = None;
+    }
+}
 /// `owned`: the RTSS this host started for the stream. When healthy, restore
 /// its live profile via the SDK and retain ownership across transient stream
 /// churn; otherwise stop it after restoring the durable profile on disk.
-fn restore(
-    directory: &Path,
-    owned: &mut Option<(PathBuf, crate::process::Process)>,
-    force_stop_owned: bool,
-) -> Result<()> {
-    restore_with(directory, owned, force_stop_owned, true)
-}
-/// [`restore`] once the last stream has ended. An RTSS that somebody closed during the stream stays
-/// closed: started only for this, it would load its library into a running game and leave again,
+/// An RTSS that does not run stays closed and reads the restored profile from disk when it starts
+/// again: started only for this, it would load its library into a running game and leave again,
 /// and hold Windows up while it shuts down.
-fn restore_after_stream(directory: &Path, owned: &mut ManagedProcess) -> Result<()> {
-    restore_with(directory, owned, false, false)
-}
-/// [`restore`]. Without `start_closed`, an RTSS that does not run is left closed: it reads the
-/// restored profile from disk when it starts again.
-fn restore_with(
-    directory: &Path,
-    owned: &mut Option<(PathBuf, crate::process::Process)>,
-    force_stop_owned: bool,
-    start_closed: bool,
-) -> Result<()> {
+fn restore(directory: &Path, owned: &mut ManagedProcess, force_stop_owned: bool) -> Result<()> {
+    forget_exited(owned);
     let mut journal = load(directory)?;
     if let Some(change) = journal.rtss.as_ref() {
         let missing_dir = rtss::is_local_path(&change.root)
@@ -384,17 +378,11 @@ fn restore_with(
             if !keep_owned {
                 owned.take();
             }
-        } else if !start_closed && !rtss::running(&change.root) {
-            tracing::debug!("RTSS was closed; its profile has the user's frame limit back");
+        } else if !rtss::running(&change.root) {
+            tracing::debug!("RTSS is closed; its profile has the user's frame limit back");
         } else if rtss::available(&change.root) {
-            let process = rtss::start(&change.root)?;
-            let restored = restore_live_rtss(&change.root, change.disabled, &restore);
-            // One started only for this ends with it.
-            if let Some(process) = &process {
-                rtss_processes::host_closes(process.pid);
-            }
-            restored?;
-        } else if rtss::running(&change.root) {
+            restore_live_rtss(&change.root, change.disabled, &restore)?;
+        } else {
             bail!(
                 "RTSS is still running but its hooks are unavailable; retaining exclusive limiter ownership"
             );
@@ -813,7 +801,7 @@ impl Drop for Lease {
             (state.directory.clone(), state.process.take())
         };
         rtss_processes::stream_ended();
-        let restored = restore_after_stream(&directory, &mut process);
+        let restored = restore(&directory, &mut process, false);
         let mut guard = state().lock().unwrap();
         if !restore_ended(&mut guard, process, restored) {
             tracing::warn!(error = %guard.message, "frame limiter restoration remains pending");
@@ -855,7 +843,7 @@ fn retry_restore(directory: PathBuf, lease_gen: u64) {
                 wait = (wait * 2).min(LONGEST);
                 let _op = rtss_op().lock().unwrap();
                 if retry_restore_once(state(), lease_gen, |process| {
-                    restore_after_stream(&directory, process)
+                    restore(&directory, process, false)
                 }) {
                     return;
                 }
@@ -1323,12 +1311,7 @@ fn apply_cap(
     // A failed restoration retains our process until recovery
     // succeeds. start() returns None for that still-running RTSS;
     // replacing its owner with None would kill it on reconnect.
-    if process
-        .as_ref()
-        .is_some_and(|(_, p)| p.exit_code().ok().flatten().is_some())
-    {
-        *process = None;
-    }
+    forget_exited(process);
     let started_now = if let Some(started) = rtss::start(root)? {
         *process = Some((root.into(), started));
         true
