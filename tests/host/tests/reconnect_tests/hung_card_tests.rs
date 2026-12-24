@@ -91,7 +91,7 @@ async fn a_start_on_a_hung_card_is_refused_at_once_until_the_card_answers() -> R
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_browser_stream_on_a_hung_card_is_refused_with_the_same_words() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
-    let _hung = h.h.cards.silent_card(Duration::from_secs(2));
+    let hung = h.h.cards.silent_card(Duration::from_secs(2));
     let request = WebRtcLaunch {
         client: h.h.paired.read().unwrap().clients[0].clone(),
         peer: std::net::Ipv4Addr::LOCALHOST.into(),
@@ -111,6 +111,8 @@ async fn a_browser_stream_on_a_hung_card_is_refused_with_the_same_words() -> Res
         Some(WebRtcLaunchError::Failed(CARD_HUNG.into()))
     );
     h.counts(0, 0).await?;
+    // `finish` starts one more stream.
+    drop(hung);
     h.finish().await
 }
 
