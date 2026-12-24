@@ -26,6 +26,7 @@ use windows::{
 
 mod administrator;
 mod desktop;
+mod device_removal;
 mod dispatch;
 mod display_rect;
 mod dualsense_pad;
@@ -53,6 +54,7 @@ pub use desktop::{
     desktop_refused, follow_input_desktop, input_desktop_name, keep_on_input_desktop,
     on_input_desktop, secure_desktop_shown,
 };
+pub use device_removal::remove_virtual_devices_at_host_end;
 use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
 pub use display_rect::{OsCursorReading, RectHooks, set_rect_hooks};
 #[cfg(test)]

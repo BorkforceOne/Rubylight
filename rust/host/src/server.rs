@@ -174,27 +174,43 @@ fn format_panic_line(
     )
 }
 
-fn write_panic_line(log: &SharedLogFile, line: &str) -> bool {
+/// Writes a line straight to the log file, past the queue of the others, and has `finish` push it
+/// on. False when the file stays locked or refuses it.
+fn write_direct(
+    log: &SharedLogFile,
+    line: &str,
+    finish: impl Fn(&mut butterpollo_session::logfile::RotatingFile) -> std::io::Result<()>,
+) -> bool {
+    use std::io::Write;
     let deadline = Instant::now() + Duration::from_millis(50);
     loop {
-        match log.0.try_lock() {
-            Ok(mut file) => {
-                use std::io::Write;
-                return file.write_all(line.as_bytes()).is_ok() && file.flush().is_ok();
-            }
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                use std::io::Write;
-                let mut file = poisoned.into_inner();
-                return file.write_all(line.as_bytes()).is_ok() && file.flush().is_ok();
-            }
+        let mut file = match log.0.try_lock() {
+            Ok(file) => file,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
                     return false;
                 }
                 std::thread::sleep(Duration::from_millis(1));
+                continue;
             }
-        }
+        };
+        return file.write_all(line.as_bytes()).is_ok() && finish(&mut file).is_ok();
     }
+}
+
+fn write_panic_line(log: &SharedLogFile, line: &str) -> bool {
+    write_direct(log, line, |file| std::io::Write::flush(file))
+}
+
+/// Lines that have to outlive the PC going down ([`butterpollo_session::logfile::on_disk`]).
+fn write_on_disk(log: &SharedLogFile, line: &str) -> bool {
+    let time = utc_timestamp(std::time::SystemTime::now());
+    write_direct(
+        log,
+        &format!("{time}  INFO butterpollo: {line}\n"),
+        |file| file.sync(),
+    )
 }
 
 /// Logs panics directly to `butterpollo.log` and flushes before the process aborts
@@ -368,6 +384,14 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         .finish(shared_log.clone());
     startup_writer.attach(&shared_log, writer);
     logging::apply(log_level);
+    {
+        let log = shared_log.clone();
+        butterpollo_session::logfile::set_on_disk(move |line| {
+            if !write_on_disk(&log, line) {
+                tracing::info!("{line}");
+            }
+        });
+    }
     install_panic_hook(shared_log);
     let action = match run_logged(
         &args,
@@ -919,6 +943,14 @@ async fn run_logged(
             );
         }
     }
+    // One after the other, and before Windows may end the host: with the process they would all
+    // go at once (#362).
+    within(
+        left(Duration::from_secs(3)),
+        "virtual input devices at shutdown",
+        || butterpollo_win_io::input::remove_virtual_devices_at_host_end(Duration::from_secs(3)),
+    )
+    .await;
     // Clients have been told and active displays released (or their bounded wait ran out),
     // so the session's end, if it waits, may go on.
     session_end.ready();
@@ -1192,6 +1224,14 @@ mod shutdown_tests {
             "{on_disk}"
         );
         assert!(on_disk.contains("message=\"boom\""), "{on_disk}");
+        // The log's own append handle has to be allowed to push its lines to the disk.
+        assert!(write_on_disk(&shared, "removing the virtual mouse"));
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        let last = on_disk.lines().last().unwrap();
+        assert!(
+            last.ends_with("Z  INFO butterpollo: removing the virtual mouse"),
+            "{on_disk}"
+        );
         drop(shared);
         let _ = std::fs::remove_dir_all(&dir);
     }

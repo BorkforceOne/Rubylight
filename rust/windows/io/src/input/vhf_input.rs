@@ -693,6 +693,8 @@ struct KeyboardInner {
     reopening: bool,
     /// How often that began since the first of them came.
     reopened: u8,
+    /// Since when it is connected with nobody using it ([`super::device_removal`]).
+    idle_since: Option<Instant>,
 }
 
 pub struct VhfKeyboardSlot {
@@ -709,6 +711,7 @@ pub static VHF_KEYBOARD: VhfKeyboardSlot = VhfKeyboardSlot {
         generation: 0,
         reopening: false,
         reopened: 0,
+        idle_since: None,
     }),
     ready: AtomicBool::new(false),
 };
@@ -720,7 +723,7 @@ impl VhfKeyboardSlot {
 
     fn is_generation_live(&self, generation: u64) -> bool {
         let inner = self.inner.lock().unwrap();
-        inner.generation == generation && inner.handle.is_some() && inner.users > 0
+        inner.generation == generation && inner.handle.is_some()
     }
 
     /// Records whether Windows took up the keyboard opened as `generation`. Returns whether to open
@@ -735,9 +738,10 @@ impl VhfKeyboardSlot {
         match outcome {
             ReadinessOutcome::Ready => {
                 let mut inner = self.inner.lock().unwrap();
-                if inner.generation == generation && inner.handle.is_some() && inner.users > 0 {
+                if inner.generation == generation && inner.handle.is_some() {
                     inner.verified = true;
-                    self.ready.store(true, Ordering::Release);
+                    // The next session finds it ready when the last one has left meanwhile.
+                    self.ready.store(inner.users > 0, Ordering::Release);
                     tracing::info!(
                         ms = started.elapsed().as_millis() as u64,
                         "first-party VHF virtual keyboard ready"
@@ -807,6 +811,7 @@ impl VhfKeyboardSlot {
         let mut inner = self.inner.lock().unwrap();
         if inner.handle.is_some() {
             inner.users += 1;
+            inner.idle_since = None;
             self.ready.store(inner.verified, Ordering::Release);
             return true;
         }
@@ -920,14 +925,42 @@ impl VhfKeyboardSlot {
         }
         inner.reopened = 0;
         self.ready.store(false, Ordering::Release);
-        inner.verified = false;
-        inner.generation = inner.generation.wrapping_add(1);
-        if let Some(handle) = inner.handle.take() {
-            let rel = VhidKeyboardSubmitRequest::release_all().to_bytes();
-            let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_KEYBOARD, &rel, 0);
-            close_vhid_handle(handle, VhidChildKind::Keyboard.close_ioctl());
-            tracing::info!("first-party VHF virtual keyboard closed");
+        let Some(handle) = &inner.handle else {
+            return;
+        };
+        let rel = VhidKeyboardSubmitRequest::release_all().to_bytes();
+        let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_KEYBOARD, &rel, 0);
+        inner.idle_since = Some(Instant::now());
+        drop(inner);
+        super::device_removal::device_left();
+    }
+
+    /// Since when it is connected with nobody using it; at the host's end, also while used.
+    pub(super) fn idle_since(&self, host_ends: bool) -> Option<Instant> {
+        let inner = self.inner.lock().unwrap();
+        inner.handle.as_ref()?;
+        if host_ends {
+            return Some(inner.idle_since.unwrap_or_else(Instant::now));
         }
+        inner.idle_since.filter(|_| inner.users == 0)
+    }
+
+    /// Takes it out of Windows, unless a session uses it again. Returns whether it did.
+    pub(super) fn remove(&self, host_ends: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.users > 0 && !host_ends {
+            return false;
+        }
+        self.ready.store(false, Ordering::Release);
+        inner.verified = false;
+        inner.idle_since = None;
+        inner.generation = inner.generation.wrapping_add(1);
+        let Some(handle) = inner.handle.take() else {
+            return false;
+        };
+        close_vhid_handle(handle, VhidChildKind::Keyboard.close_ioctl());
+        tracing::info!("first-party VHF virtual keyboard closed");
+        true
     }
 
     pub fn submit_key(&self, key: HidKey, pressed: bool) -> bool {
@@ -1059,6 +1092,8 @@ struct MouseInner {
     reopening: bool,
     /// How often that began since the first of them came.
     reopened: u8,
+    /// Since when it is connected with nobody using it ([`super::device_removal`]).
+    idle_since: Option<Instant>,
 }
 
 pub struct VhfMouseSlot {
@@ -1075,6 +1110,7 @@ pub static VHF_MOUSE: VhfMouseSlot = VhfMouseSlot {
         generation: 0,
         reopening: false,
         reopened: 0,
+        idle_since: None,
     }),
     ready: AtomicBool::new(false),
 };
@@ -1086,7 +1122,7 @@ impl VhfMouseSlot {
 
     fn is_generation_live(&self, generation: u64) -> bool {
         let inner = self.inner.lock().unwrap();
-        inner.generation == generation && inner.handle.is_some() && inner.users > 0
+        inner.generation == generation && inner.handle.is_some()
     }
 
     /// Records whether Windows took up the mouse opened as `generation`. Returns whether to open
@@ -1101,9 +1137,10 @@ impl VhfMouseSlot {
         match outcome {
             ReadinessOutcome::Ready => {
                 let mut inner = self.inner.lock().unwrap();
-                if inner.generation == generation && inner.handle.is_some() && inner.users > 0 {
+                if inner.generation == generation && inner.handle.is_some() {
                     inner.verified = true;
-                    self.ready.store(true, Ordering::Release);
+                    // The next session finds it ready when the last one has left meanwhile.
+                    self.ready.store(inner.users > 0, Ordering::Release);
                     tracing::info!(
                         ms = started.elapsed().as_millis() as u64,
                         "first-party VHF virtual mouse ready"
@@ -1173,6 +1210,7 @@ impl VhfMouseSlot {
         let mut inner = self.inner.lock().unwrap();
         if inner.handle.is_some() {
             inner.users += 1;
+            inner.idle_since = None;
             self.ready.store(inner.verified, Ordering::Release);
             return if inner.verified {
                 Availability::Ready
@@ -1292,14 +1330,42 @@ impl VhfMouseSlot {
         }
         inner.reopened = 0;
         self.ready.store(false, Ordering::Release);
-        inner.verified = false;
-        inner.generation = inner.generation.wrapping_add(1);
-        if let Some(handle) = inner.handle.take() {
-            let rel = VhidMouseSubmitRequest::release_all().to_bytes();
-            let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_MOUSE, &rel, 0);
-            close_vhid_handle(handle, VhidChildKind::Mouse.close_ioctl());
-            tracing::info!("first-party VHF virtual mouse closed");
+        let Some(handle) = &inner.handle else {
+            return;
+        };
+        let rel = VhidMouseSubmitRequest::release_all().to_bytes();
+        let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_MOUSE, &rel, 0);
+        inner.idle_since = Some(Instant::now());
+        drop(inner);
+        super::device_removal::device_left();
+    }
+
+    /// Since when it is connected with nobody using it; at the host's end, also while used.
+    pub(super) fn idle_since(&self, host_ends: bool) -> Option<Instant> {
+        let inner = self.inner.lock().unwrap();
+        inner.handle.as_ref()?;
+        if host_ends {
+            return Some(inner.idle_since.unwrap_or_else(Instant::now));
         }
+        inner.idle_since.filter(|_| inner.users == 0)
+    }
+
+    /// Takes it out of Windows, unless a session uses it again. Returns whether it did.
+    pub(super) fn remove(&self, host_ends: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.users > 0 && !host_ends {
+            return false;
+        }
+        self.ready.store(false, Ordering::Release);
+        inner.verified = false;
+        inner.idle_since = None;
+        inner.generation = inner.generation.wrapping_add(1);
+        let Some(handle) = inner.handle.take() else {
+            return false;
+        };
+        close_vhid_handle(handle, VhidChildKind::Mouse.close_ioctl());
+        tracing::info!("first-party VHF virtual mouse closed");
+        true
     }
 
     /// Coalesces compatible consecutive mouse operations into as few
@@ -1454,6 +1520,10 @@ struct TouchpadInner {
     failed_at: Option<Instant>,
     lost_at: Option<Instant>,
     confirmed_active: bool,
+    /// The size it was opened with, in mm.
+    size: (u16, u16),
+    /// As [`KeyboardInner::idle_since`].
+    idle_since: Option<Instant>,
 }
 
 pub struct VhfTouchpadSlot {
@@ -1469,6 +1539,8 @@ pub static VHF_TOUCHPAD: VhfTouchpadSlot = VhfTouchpadSlot {
         failed_at: None,
         lost_at: None,
         confirmed_active: false,
+        size: (0, 0),
+        idle_since: None,
     }),
     ready: AtomicBool::new(false),
 };
@@ -1597,7 +1669,9 @@ fn norm_f32_to_u16(v: f32) -> u16 {
 
 impl VhfTouchpadSlot {
     pub fn acquire(&self) {
-        self.inner.lock().unwrap().users += 1;
+        let mut inner = self.inner.lock().unwrap();
+        inner.users += 1;
+        inner.idle_since = None;
     }
 
     pub fn release(&self) {
@@ -1607,18 +1681,44 @@ impl VhfTouchpadSlot {
             return;
         }
         self.ready.store(false, Ordering::Release);
-        if let Some(handle) = inner.handle.take() {
-            let rel = VhidTouchpadSubmitRequest::release_all(0).to_bytes();
-            let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_TOUCHPAD, &rel, 0);
-            let close = VhidSimpleRequest::new().to_bytes();
-            let _ = ioctl(handle.0, IOCTL_VHID_CLOSE_TOUCHPAD, &close, 0);
-            drop(handle);
-            tracing::info!("first-party VHF Precision Touchpad closed");
-        }
         inner.epoch = None;
         inner.failed_at = None;
         inner.lost_at = None;
         inner.confirmed_active = false;
+        let Some(handle) = &inner.handle else {
+            return;
+        };
+        let rel = VhidTouchpadSubmitRequest::release_all(0).to_bytes();
+        let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_TOUCHPAD, &rel, 0);
+        inner.idle_since = Some(Instant::now());
+        drop(inner);
+        super::device_removal::device_left();
+    }
+
+    /// As [`VhfKeyboardSlot::idle_since`].
+    pub(super) fn idle_since(&self, host_ends: bool) -> Option<Instant> {
+        let inner = self.inner.lock().unwrap();
+        inner.handle.as_ref()?;
+        if host_ends {
+            return Some(inner.idle_since.unwrap_or_else(Instant::now));
+        }
+        inner.idle_since.filter(|_| inner.users == 0)
+    }
+
+    /// As [`VhfKeyboardSlot::remove`].
+    pub(super) fn remove(&self, host_ends: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.users > 0 && !host_ends {
+            return false;
+        }
+        self.ready.store(false, Ordering::Release);
+        inner.idle_since = None;
+        let Some(handle) = inner.handle.take() else {
+            return false;
+        };
+        close_vhid_handle(handle, IOCTL_VHID_CLOSE_TOUCHPAD);
+        tracing::info!("first-party VHF Precision Touchpad closed");
+        true
     }
 
     /// Opens the VHF Precision Touchpad lazily on first packet with the device's physical dimensions.
@@ -1628,7 +1728,14 @@ impl VhfTouchpadSlot {
         }
         let mut inner = self.inner.lock().unwrap();
         if inner.handle.is_some() {
-            return Availability::Ready;
+            if self.ready.load(Ordering::Acquire) || inner.size == (width_mm, height_mm) {
+                self.ready.store(true, Ordering::Release);
+                return Availability::Ready;
+            }
+            // Left connected by a device whose touchpad has another size.
+            if let Some(handle) = inner.handle.take() {
+                close_vhid_handle(handle, IOCTL_VHID_CLOSE_TOUCHPAD);
+            }
         }
         let now = Instant::now();
         if should_skip_touchpad_open_retry(inner.failed_at, &mut inner.lost_at, now) {
@@ -1680,6 +1787,7 @@ impl VhfTouchpadSlot {
                     "first-party VHF Precision Touchpad ready"
                 );
                 inner.handle = Some(handle);
+                inner.size = (width_mm, height_mm);
                 inner.epoch = Some(now);
                 inner.failed_at = None;
                 inner.lost_at = None;
@@ -2045,6 +2153,7 @@ mod tests {
                 generation: 1,
                 reopening: false,
                 reopened: 0,
+                idle_since: None,
             }),
             ready: AtomicBool::new(false),
         };
@@ -2099,6 +2208,7 @@ mod tests {
                     generation: 1,
                     reopening: false,
                     reopened,
+                    idle_since: None,
                 }),
                 ready: AtomicBool::new(false),
             };
@@ -2111,6 +2221,7 @@ mod tests {
                     generation: 1,
                     reopening: false,
                     reopened,
+                    idle_since: None,
                 }),
                 ready: AtomicBool::new(false),
             };
@@ -2173,6 +2284,7 @@ mod tests {
                 generation: 0,
                 reopening: false,
                 reopened: 0,
+                idle_since: None,
             }),
             ready: AtomicBool::new(false),
         };
@@ -2193,6 +2305,94 @@ mod tests {
         slot.release();
         slot.inner.lock().unwrap().users = 1;
         assert!(slot.begin_reopen(), "a new session starts from none");
+    }
+
+    /// An event stands in for the driver: every IOCTL fails on it, and it closes as a handle does.
+    fn connected_keyboard(users: usize, verified: bool) -> VhfKeyboardSlot {
+        // SAFETY: An unnamed event without security attributes; the slot owns and closes it.
+        let event = unsafe {
+            windows::Win32::System::Threading::CreateEventW(None, true, false, PCWSTR::null())
+        }
+        .unwrap();
+        VhfKeyboardSlot {
+            inner: Mutex::new(KeyboardInner {
+                users,
+                handle: Some(OwnedHandle(event)),
+                failed_at: None,
+                verified,
+                generation: 1,
+                reopening: false,
+                reopened: 0,
+                idle_since: None,
+            }),
+            ready: AtomicBool::new(verified),
+        }
+    }
+
+    /// The end of a stream took the keyboard and the mouse out of Windows at once, with a report
+    /// just sent to each (#362).
+    #[test]
+    fn a_device_its_last_user_left_stays_connected_until_it_is_removed() {
+        let slot = connected_keyboard(2, true);
+        slot.release();
+        assert!(slot.ready(), "the other session still uses it");
+        assert!(slot.idle_since(false).is_none());
+        assert!(!slot.remove(false), "used");
+
+        slot.release();
+        assert!(!slot.ready());
+        assert!(slot.idle_since(false).is_some());
+        {
+            let inner = slot.inner.lock().unwrap();
+            assert!(inner.handle.is_some());
+            assert!(inner.verified, "the next session can use it at once");
+            assert_eq!(inner.generation, 1);
+        }
+        assert!(slot.remove(false));
+        assert!(slot.idle_since(false).is_none());
+        assert!(slot.inner.lock().unwrap().handle.is_none());
+        assert!(!slot.remove(false), "once");
+    }
+
+    #[test]
+    fn at_the_hosts_end_a_device_goes_even_while_it_is_used() {
+        let slot = connected_keyboard(1, true);
+        assert!(slot.idle_since(false).is_none());
+        assert!(slot.idle_since(true).is_some());
+        assert!(slot.remove(true));
+        assert!(!slot.ready());
+        assert!(slot.idle_since(true).is_none());
+        slot.release();
+        assert!(slot.idle_since(true).is_none(), "it is gone");
+    }
+
+    /// Windows takes a new device up within seconds. A stream that ended before that left one
+    /// that never became ready for the next.
+    #[test]
+    fn a_device_windows_takes_up_after_its_user_left_is_ready_for_the_next() {
+        let slot = connected_keyboard(1, false);
+        slot.release();
+        assert!(slot.is_generation_live(1), "it is still waited for");
+        assert!(!slot.finish_readiness(1, ReadinessOutcome::Ready, Instant::now()));
+        assert!(!slot.ready(), "nobody uses it");
+        assert!(slot.inner.lock().unwrap().verified);
+
+        // Windows did not take it up: opened again for a session, it does not count as left.
+        let slot = connected_keyboard(1, false);
+        slot.release();
+        assert!(!slot.finish_readiness(1, ReadinessOutcome::TimedOut, Instant::now()));
+        assert!(slot.idle_since(false).is_none());
+        let again = connected_keyboard(1, true)
+            .inner
+            .into_inner()
+            .unwrap()
+            .handle;
+        {
+            let mut inner = slot.inner.lock().unwrap();
+            inner.handle = again;
+            inner.users = 1;
+        }
+        assert!(slot.idle_since(false).is_none());
     }
 
     #[test]

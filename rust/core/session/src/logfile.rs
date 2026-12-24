@@ -6,6 +6,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -47,6 +48,24 @@ pub fn one_event(event: &[u8]) -> Cow<'_, [u8]> {
     }
     out.extend_from_slice(end);
     Cow::Owned(out)
+}
+
+type OnDisk = Box<dyn Fn(&str) + Send + Sync>;
+static ON_DISK: OnceLock<OnDisk> = OnceLock::new();
+
+/// How [`on_disk`] writes from here on: the host's log file, once it is open.
+pub fn set_on_disk(write: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_DISK.set(Box::new(write));
+}
+
+/// Writes a line that is on the disk when this returns, for a step that may take the whole PC
+/// down. It waits for the disk, so never in a running stream. Without a log file, an ordinary
+/// line.
+pub fn on_disk(line: &str) {
+    match ON_DISK.get() {
+        Some(write) => write(line),
+        None => tracing::info!("{line}"),
+    }
 }
 
 pub struct RotatingFile {
@@ -311,6 +330,11 @@ impl Write for RotatingFile {
     }
 }
 impl RotatingFile {
+    /// Has Windows write what is in the file to the disk: a line it only holds in memory is lost
+    /// when the PC goes down.
+    pub fn sync(&self) -> io::Result<()> {
+        self.file.sync_data()
+    }
     /// The backstop, which a log that rotates never reaches: nothing could
     /// replace the file being written (a program holds it or the oldest file
     /// without delete sharing, a folder blocks the rotation, neither the log

@@ -4,6 +4,34 @@ use super::*;
 use butterpollo_media_policy::stutter_report::Stage;
 use std::sync::PoisonError;
 
+/// How long the lines of one ending may wait for the disk in all: a slow one does not hold up the
+/// device that wants to come back.
+const DISK_WAIT: Duration = Duration::from_millis(250);
+
+/// The steps that give the graphics card and the displays back. A driver can take the whole PC
+/// down in one of them, and then only what is on the disk says in which.
+struct Ending<'a> {
+    client: &'a str,
+    /// Set as the PC's last stream ends: writes a line that is on the disk before the step begins.
+    on_disk: Option<fn(&str)>,
+    waited: std::cell::Cell<Duration>,
+}
+impl Ending<'_> {
+    fn step(&self, step: &'static str, work: impl FnOnce()) {
+        if let Some(on_disk) = self.on_disk
+            && self.waited.get() < DISK_WAIT
+        {
+            let began = Instant::now();
+            on_disk(&format!(
+                "the last stream ends: {step} client={:?}",
+                self.client
+            ));
+            self.waited.set(self.waited.get() + began.elapsed());
+        }
+        work();
+    }
+}
+
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
 // reference, as it did when it owned them.
 #[allow(clippy::needless_borrow)]
@@ -76,7 +104,11 @@ impl SessionThread<'_> {
         drop(wifi_pace_memory);
         // A panic on the session thread may have poisoned what the teardown takes; it
         // must still finish, so its own locks recover.
-        h.sessions.lock().unwrap_or_else(PoisonError::into_inner).begin_teardown(&s);
+        let last_stream = {
+            let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            sessions.begin_teardown(&s);
+            sessions.active.values().all(|other| other.stopping())
+        };
         // For the Sessions page: one entry per stream, with why it ended.
         let reason = if s.failed() {
             butterpollo_session::session_history::REASON_FAILED
@@ -96,17 +128,22 @@ impl SessionThread<'_> {
         h.webrtc_links.discard(&s.launch.id);
         drop(timing_record);
         drop(client_commands);
-        drop(encoder);
-        drop(latest);
-        drop(app_window);
-        drop(privacy_curtain);
-        drop(stream_preparation);
+        let ending = Ending {
+            client: &s.launch.client.name,
+            on_disk: last_stream.then_some(butterpollo_session::logfile::on_disk as fn(&str)),
+            waited: Default::default(),
+        };
+        ending.step("encoder", || { drop(encoder); });
+        ending.step("capture", || { drop(latest); });
+        ending.step("app window", || { drop(app_window); });
+        ending.step("privacy curtain", || { drop(privacy_curtain); });
+        ending.step("displays", || { drop(stream_preparation); });
         #[cfg(any(test, feature = "test-support"))]
         drop(fixture_preparation);
         // Release display leases before joining the audio worker and dropping the
         // session's audio route so Windows restores display topology first (#217).
         if let Some(audio) = audio {
-            finish_worker(audio, "audio");
+            ending.step("sound", || { finish_worker(audio, "audio"); });
         }
         let audio_preparation = s
             .launch
@@ -114,7 +151,7 @@ impl SessionThread<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        drop(audio_preparation);
+        ending.step("sound output", || { drop(audio_preparation); });
         drop(streaming);
         // The display may switch off again once the stream is gone (#117).
         drop(display_power);
@@ -122,8 +159,10 @@ impl SessionThread<'_> {
         drop(com);
         // The encoders' reused frame buffers go with the last stream that used them; this
         // session's streaming scope ended above, after the encoder, capture and display leases.
-        butterpollo_win_graphics::frame_pool::clear_after_stream();
-        butterpollo_win_graphics::compute::drain_retained();
+        ending.step("frame buffers", || {
+            butterpollo_win_graphics::frame_pool::clear_after_stream();
+            butterpollo_win_graphics::compute::drain_retained();
+        });
         if s.launch.role == Role::RemoteMonitor && !crate::remote_display::has_newer_stream(&h, &s) {
             if h.config
                 .read()
@@ -183,6 +222,115 @@ mod tests {
                 Ordering::Release,
             );
         }
+    }
+
+    /// What the steps of an ending wrote before each began, and the steps themselves.
+    fn steps(on_disk: fn(&str), last_stream: bool) -> Vec<String> {
+        LINES.with(|lines| lines.borrow_mut().clear());
+        let ending = Ending {
+            client: "fixture",
+            on_disk: last_stream.then_some(on_disk),
+            waited: Default::default(),
+        };
+        for step in ["encoder", "displays", "sound"] {
+            ending.step(step, || push(&format!("{step} done")));
+        }
+        LINES.with(|lines| lines.take())
+    }
+    thread_local! {
+        static LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+    }
+    fn push(line: &str) {
+        LINES.with(|lines| lines.borrow_mut().push(line.to_owned()));
+    }
+
+    #[test]
+    fn the_last_streams_end_says_each_step_before_it_begins() {
+        assert_eq!(
+            steps(push, true),
+            [
+                "the last stream ends: encoder client=\"fixture\"",
+                "encoder done",
+                "the last stream ends: displays client=\"fixture\"",
+                "displays done",
+                "the last stream ends: sound client=\"fixture\"",
+                "sound done",
+            ]
+        );
+        assert_eq!(
+            steps(push, false),
+            ["encoder done", "displays done", "sound done"],
+            "another stream still runs: nothing waits for the disk"
+        );
+    }
+
+    #[test]
+    fn only_the_pcs_last_stream_waits_for_the_disk_as_it_ends() -> Result<()> {
+        static LINES: Mutex<Vec<(thread::ThreadId, String)>> = Mutex::new(vec![]);
+        // For the whole process: other tests' streams end on threads of their own.
+        butterpollo_session::logfile::set_on_disk(|line| {
+            let line = (thread::current().id(), line.to_owned());
+            LINES.lock().unwrap().push(line);
+        });
+        let lines = || {
+            let mut lines = LINES.lock().unwrap();
+            lines.retain(|(thread, _)| *thread == thread::current().id());
+            lines.drain(..).map(|(_, line)| line).collect::<Vec<_>>()
+        };
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        let first = f.session(client.clone(), Role::Stream);
+        let last = f.session(client, Role::Stream);
+        assert_ne!(first.launch.id, last.launch.id);
+        let media = Media::loopback()?;
+        let end = |session: &Arc<Session>| {
+            SessionThread {
+                m: &media,
+                h: &f.host,
+                s: session,
+            }
+            .teardown(Ok(()), Workers::new(session), Leases::default());
+        };
+        end(&first);
+        assert_eq!(lines(), Vec::<String>::new(), "the other one still runs");
+        end(&last);
+        let said = lines();
+        let steps: Vec<_> = said
+            .iter()
+            .map(|line| {
+                let step = line.strip_prefix("the last stream ends: ").unwrap();
+                step.split_once(" client=").unwrap().0
+            })
+            .collect();
+        assert_eq!(
+            steps[..5],
+            [
+                "encoder",
+                "capture",
+                "app window",
+                "privacy curtain",
+                "displays"
+            ]
+        );
+        assert_eq!(steps.last(), Some(&"frame buffers"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_slow_disk_holds_the_end_up_only_once() {
+        fn slow(line: &str) {
+            push(line);
+            thread::sleep(DISK_WAIT);
+        }
+        assert_eq!(
+            steps(slow, true),
+            [
+                "the last stream ends: encoder client=\"fixture\"",
+                "encoder done",
+                "displays done",
+                "sound done",
+            ]
+        );
     }
 
     #[test]
