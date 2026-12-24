@@ -913,6 +913,9 @@ The Linux host's KDE display support (rust/linux/desktop/protocols/kde-output-de
 kde-output-management-v2.xml and kde-output-order-v1.xml, unmodified) uses the protocol descriptions of
 KDE/plasma-wayland-protocols (MIT-CMU; Kristian Høgsberg, Intel Corporation, Collabora, Ltd.,
 Sebastian Kügler, Méven Car, Xaver Hugl), whose copyright and licence notices stay in the files.
+Its SteamOS Game Mode support uses Gamescope's (rust/linux/desktop/protocols/gamescope-pipewire.xml,
+unmodified, https://github.com/ValveSoftware/gamescope, MIT, Copyright © 2021 Valve Corporation), whose
+notice stays in the file too.
 
 Linux host integration, 2026-12-24. Rubylight by RamazanKara (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight, GPL-3.0-only. The Linux backend in rust/linux/,

@@ -1,5 +1,6 @@
 # Linux host
 - **Install with one command.** `curl -fsSL https://rubylight.de/install.sh | sh` picks the package for Debian, Ubuntu, Fedora, openSUSE or Arch and opens the console. New versions install from the console or Nightjar, or by themselves when the PC is idle.
+- **SteamOS too.** The same command puts Rubylight into your home folder on SteamOS, without a password. It streams Game Mode and Desktop Mode, updates from the console, and one command goes back to the version before.
 - **Stream from Linux.** Pair Moonlight or Nightjar, choose a desktop or game in the console and stream with hardware or software encoding. Thanks to **Joar Fogler** (@JorreFog, #337).
 - **Give a game its own screen.** A Linux host can run a game inside Gamescope with its own picture and sound. Thanks to **ouryuk** (@ouryuk, #366).
 - **Recover after an interruption.** Linux can clean up abandoned game sessions and retry a busy network send within the frame’s time budget. Thanks to **ouryuk** (@ouryuk, #365).

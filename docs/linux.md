@@ -61,6 +61,20 @@ Gamescope runs as the signed-in user. It provides no separate account or filesys
 isolation. Controllers and the virtual microphone are visible to other apps in the
 account. Windows background games and Nucleus Co-op require a Windows host.
 
+## Game Mode
+
+On SteamOS, **Desktop** streams Game Mode's screen: Steam's interface, the game and the quick access
+menu, with sound, controllers, keyboard and mouse. The picture has the display's own resolution and
+refresh rate, and Rubylight scales it for your device.
+
+- HDR games stream in SDR, and the stream has no mouse pointer.
+- Game Mode only brings what Steam starts to the front. Add another program to Steam first, or
+  stream it from Desktop Mode.
+- Touch and a stylus act as a mouse. Desktop Mode takes them as they are.
+
+Switching between Game Mode and Desktop Mode ends the login, and the stream with it. Connect again when
+the other mode is up.
+
 ## Work
 
 Open **Workstations** in the console to give a paired Nightjar device its own offline
