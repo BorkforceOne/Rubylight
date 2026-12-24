@@ -224,20 +224,20 @@
   .checks { border-top: 1px solid var(--line); }
   summary {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-1) var(--space-3);
     min-height: var(--bar-height);
     padding-block: var(--space-4);
   }
   .label { font-weight: var(--weight-semibold); }
-  .counts { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .counts { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: end; }
   summary::after { margin-inline-end: var(--space-2); }
   ul { list-style: none; margin: 0; padding: 0 0 var(--space-2); }
   li { border-top: 1px solid var(--line); }
   @container (max-width: 560px) {
     summary { grid-template-columns: minmax(0, 1fr) auto; }
-    .counts { grid-column: 1; }
+    .counts { grid-column: 1; text-align: start; }
     summary::after { grid-column: 2; grid-row: 1 / span 2; }
   }
 </style>
