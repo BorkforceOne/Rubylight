@@ -102,7 +102,7 @@ main() {
 		systemctl --user restart rubylight.service
 		printf '\nRubylight %s is installed and running.\n' "${tag#v}"
 	elif [ "$(id -u)" != 0 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-		printf '\nRubylight %s is installed. Its console opens in your browser.\n' "${tag#v}"
+		printf '\nRubylight %s is installed. Its console opens in your browser: https://localhost:47990\n' "${tag#v}"
 		$start
 	else
 		printf '\nRubylight %s is installed. Open it from the applications menu.\n' "${tag#v}"
