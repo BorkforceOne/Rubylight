@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Linux host | [December 24, UDP, audio and capture measurements](#december-24-linux-host-integration) |
 | Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
 | Each game frame sent once, as it arrives: frames held back, lost and repeated in ten replayed 60 fps sessions and in twenty runs on the RX 7900 XT, beside a second animated window, with hitches, at exactly 60 and 120 fps, 8.0.1 against the change | [December 22, each game frame once, as it arrives](#december-22-each-game-frame-once-as-it-arrives) |
 | AMF keyframe recovery while waiting for the next capture | [December 16, AMF output wakes](#december-16-amf-output-wakes) |
@@ -43,6 +44,72 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 24, Linux host integration
+
+Release builds on a Ryzen 7 H 255 with Radeon 780M, in private sessions on
+loopback. These measurements cover development builds during integration.
+They measure host work and receiver cadence. They exclude Wi-Fi and the
+latency of a physical display.
+
+[UDP transport](transport/src) on one pinned CPU, six interleaved runs per
+build. Each case warmed up for 1,000 batches and measured 5,000 more.
+The timer covers `Batch::send`. The receiver verified the length, order
+and bytes of every datagram after each send. Mixed batches cycle through
+1,200 to 1,204 bytes. Regular batches use 1,200. Figures are medians of
+the six runs' 50th and 95th percentiles in microseconds.
+
+| Batch | Earlier send path p50 / p95 | Native Linux p50 / p95 | System calls |
+| --- | ---: | ---: | ---: |
+| 8 mixed | 11.67 / 11.79 | 10.38 / 10.51 | 8 → 1 |
+| 32 mixed | 46.32 / 47.37 | 40.00 / 41.39 | 32 → 1 |
+| 8 regular | 3.58 / 3.61 | 3.55 / 3.58 | 1 → 1 |
+| 32 regular | 8.77 / 8.86 | 8.73 / 8.81 | 1 → 1 |
+
+Regular batches use UDP segmentation. The mixed path now uses
+`sendmmsg` within one pacing interval and resumes at the first unsent
+packet if the kernel accepts only a prefix. It adds no batching delay.
+
+With a silent game and unrelated desktop sound, host CPU fell from 54.5%
+to 46% of one core in eight alternating 8-second 720p60 software H.264
+streams. The client received silence throughout. This comparison measures
+moving process discovery and PipeWire activation off the packet sender.
+Later tests with PC playback enabled and disabled verified that simultaneous
+game streams mixed and another process's playback stayed out.
+
+An independent check of the transport change alternated the two builds
+over eight 720p60 software H.264 streams with an idle game. Both measured
+43% of one core at the median. On the receiver the game remained silent
+while the desktop played audio.
+
+Optional static-area sharpening uses the same policy and feedback checks
+as the Windows encoders. In 120-frame 640×480 software H.264 runs at 30 fps,
+one textured half stayed still for 20 frames at a time and the other moved.
+With 1.2, 2 and 4 Mbps targets, settled luma PSNR gained 1.01–1.35 dB on
+the still half and lost 0.08–0.29 dB on the moving half. In a separate
+180-frame 1080p60 run, conversion time rose from 0.39–0.40 to 0.59–0.61 ms.
+These are synthetic scenes. The option is off by default.
+
+The following VA-API runs **precede a hardware timeout**. Each used a
+12-second Moonlight stream. The host timed the first picture from launch.
+The receiver counted intervals over 1.5 frame periods after a two-second
+warmup. The desktop source was headless Sway with software rendering.
+Gamescope supplied its own DMA-BUF output. Host CPU is a share of one core.
+
+| Source and requested mode | First picture | Steady fps | Long intervals | CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Desktop H.264 1080p60 | 73 ms | 59.35 | 0 | 23% |
+| Desktop HEVC 1080p60 | 65 ms | 59.45 | 0 | 21% |
+| Desktop AV1 1080p60 | 55 ms | 59.77 | 0 | 21% |
+| Gamescope H.264 1080p120 | 240 ms | 120.00 | 0 | 11% |
+
+Desktop 1080p120 reached 114–115 fps on this setup. During a separate
+10-bit AV1 test on the 780M, the kernel timed out and reset the VCN
+encoder at the first frame (1920×1080 at 60 Hz, PQ, 60 Mbps, Mesa 26.3.2).
+Hardware testing stopped there. The host refuses that combination and
+stops hardware work on a fatal device error. The cause remains unresolved.
+These runs do not establish hardware stability or validate subsequent
+changes to the encoder.
 
 ## December 22, each game frame once, as it arrives
 
@@ -2021,6 +2088,12 @@ and 3.54 ms on 4.0.0 against 3.57 and 3.55 ms on this build (p99 4.01 and 3.86 a
 3.93 ms), the encode 3.07 and 3.05 against 3.07 and 3.06 ms. The longer measurement costs a
 frame nothing these runs can show.
 
+
+## Linux host
+
+See the [Linux checks](../docs/linux.md#verification) for the current host and
+[the original port’s measurements](https://github.com/RamazanKara/Rubylight/blob/4ec237568a411c61211a59c32fae2c063c7a0663/BENCHMARKS.md)
+for Joar Fogler’s results on a GeForce RTX 4080 SUPER.
 
 ## Hardware covered
 

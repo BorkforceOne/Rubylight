@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 
 /// The first sound of a fresh session took Windows ten seconds. Nothing waits for this but the
 /// sound itself, and giving up early would only start the same wait again.
+#[cfg(windows)]
 const PATIENCE: Duration = Duration::from_secs(60);
 
 pub(super) struct Route {
@@ -165,7 +166,11 @@ impl Stream {
         let activation = ProcessActivation::new(process.clone())?;
         let (capture, oldest) = loop {
             let started = Instant::now();
-            if let Some(capture) = activation.poll_within(2, 48_000, PATIENCE)? {
+            #[cfg(windows)]
+            let ready = activation.poll_within(2, 48_000, PATIENCE)?;
+            #[cfg(target_os = "linux")]
+            let ready = activation.poll(2)?;
+            if let Some(capture) = ready {
                 break (capture, started);
             }
             ensure!(!ended.yes(), "the game's sound is not wanted any more");

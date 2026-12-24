@@ -515,7 +515,13 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     }
     // Last, so no override hands the device's keyboard and mouse back to the
     // desktop the person at the PC is using.
-    if launch.runs_apart() || launch.role != Role::Stream || launch.is_guest_room() {
+    if launch.runs_apart()
+        || crate::gamescope::held(launch)
+        // A pinned window already identifies the only permitted owner and surface.
+        || (cfg!(target_os = "linux") && output_name(&config).trim().starts_with("window:"))
+        || launch.role != Role::Stream
+        || launch.is_guest_room()
+    {
         // A co-op player's stream is its game window already; a stream that
         // shows no app has no window to find.
         for key in butterpollo_media_policy::app_window::KEYS {
@@ -566,6 +572,14 @@ fn app_window_capture(config: &mut Config, warnings: &butterpollo_session::sessi
         warnings.clear(APP_WINDOW_METHOD);
         return;
     }
+    // A window-only stream on Linux will not disclose the desktop unless requested.
+    #[cfg(target_os = "linux")]
+    {
+        let key = butterpollo_media_policy::app_window::CLOSED;
+        if !config.get(key, "").trim().eq_ignore_ascii_case("display") {
+            config.values.insert(key.into(), "end".into());
+        }
+    }
     let method = config.get("capture", "auto").trim().to_ascii_lowercase();
     let name = match method.as_str() {
         "ddx" | "dxgi" => "Desktop Duplication",
@@ -576,7 +590,13 @@ fn app_window_capture(config: &mut Config, warnings: &butterpollo_session::sessi
             return;
         }
     };
-    tracing::warn!(capture = %method, "the app's window is captured with WGC in place of the capture method set");
+    tracing::warn!(capture = %method, "using native window capture in place of the selected display method");
+    #[cfg(target_os = "linux")]
+    warnings.set(
+        APP_WINDOW_METHOD,
+        format!("This app uses native window capture because {name} captures whole displays only."),
+    );
+    #[cfg(not(target_os = "linux"))]
     warnings.set(
         APP_WINDOW_METHOD,
         format!("This app's window is captured with Windows Graphics Capture: {name}, the capture method set, captures whole displays only."),
@@ -694,6 +714,20 @@ pub fn report_stream_resolution_cap(
             stream.width, stream.height
         ),
     );
+}
+
+/// Control input may arrive before the first window scan. Do not initialize the
+/// injector on the desktop while the app window is still being identified.
+#[cfg(target_os = "linux")]
+pub(super) fn initial_target<'a>(s: &Session, config: &Config, output: &'a str) -> &'a str {
+    use butterpollo_media_policy::app_window;
+    if s.launch.role == Role::Stream
+        && app_window::wants_window(config.get(app_window::SETTING, ""))
+    {
+        butterpollo_win_graphics::capture::WAITING_WINDOW
+    } else {
+        output
+    }
 }
 
 /// Typed accessors for stream settings read outside `stream/config.rs`.

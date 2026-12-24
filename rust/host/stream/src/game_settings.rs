@@ -500,7 +500,7 @@ pub fn adopt(h: &Shared) {
 
 /// [`adopt`] with [`ADOPT`] held, for the retry, which also reads the journal under it.
 fn adopt_locked(h: &Shared) -> bool {
-    if h.current_app.lock().unwrap().is_some() || !locked(&LIVE).is_empty() {
+    if h.current_app.lock().unwrap().is_some() {
         return false;
     }
     let journal = match store(&h.directory).journal() {
@@ -508,11 +508,18 @@ fn adopt_locked(h: &Shared) -> bool {
         // The retry says why; nothing is adopted from a journal that cannot be read.
         Err(_) => return false,
     };
-    let live = locked(&LIVE).clone();
+    // A launch blocks adoption in its own journal. Other host profiles are independent.
+    let live = locked(&LIVE);
+    if journal.swaps.iter().any(|swap| live.contains(&swap.id)) {
+        return false;
+    }
+    drop(live);
     let adopted = locked(&ADOPTED).clone();
-    let Some(swap) = journal.swaps.iter().find(|swap| {
-        !live.contains(&swap.id) && !adopted.contains(&swap.id) && verified_running(&swap.processes)
-    }) else {
+    let Some(swap) = journal
+        .swaps
+        .iter()
+        .find(|swap| !adopted.contains(&swap.id) && verified_running(&swap.processes))
+    else {
         return false;
     };
     // The app is listed to clients by its uuid: a swap whose app was removed has no client to

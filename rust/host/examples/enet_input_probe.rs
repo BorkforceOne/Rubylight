@@ -3,10 +3,10 @@
 //! wait_readable(1 ms)) records when each packet reaches the apply step.
 //! Usage: enet_input_probe [SAMPLES] [defer]. With `defer` the server holds
 //! what ENet sends until after the apply step, as ControlSocket does.
+use butterpollo_win_io::os::io::AsRawSocket;
 use rusty_enet::{Event, Host, HostSettings, Packet};
 use std::{
     net::UdpSocket,
-    os::windows::io::AsRawSocket,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -14,10 +14,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn timeBeginPeriod(period: u32) -> u32;
 }
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
@@ -84,6 +86,9 @@ impl rusty_enet::Socket for TimedSocket {
 fn main() {
     let defer = std::env::args().any(|a| a == "defer");
     butterpollo_win_graphics::timing::disable_power_throttling();
+    #[cfg(target_os = "linux")]
+    let _priority = butterpollo_win_graphics::timing::ProcessPriorityScope::enter();
+    #[cfg(windows)]
     unsafe {
         timeBeginPeriod(1);
         SetPriorityClass(GetCurrentProcess(), 0x80); // HIGH_PRIORITY_CLASS

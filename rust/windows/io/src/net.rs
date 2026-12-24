@@ -1,20 +1,10 @@
-//! Avoid stale UDP ICMP errors aborting a subsequent streaming client.
+//! Network interfaces, change notifications and QoS for the shared UDP transport.
 
-mod batch;
 mod changes;
-mod datagram;
 mod interfaces;
 mod qos;
-mod reply;
 
-pub use batch::{Batch, BatchDropDelta, BatchDrops, Segments, Sent};
 pub use changes::InterfaceChanges;
-pub use datagram::{
-    AUDIO_ENOBUFS_WAIT, DatagramPass, DatagramSend, DatagramWait, SEND_BUFFER_DEFAULT,
-    WRITABLE_WAIT, WritableWaits, configure_udp, datagram_lost, send_datagram, send_datagram_pass,
-    send_datagram_pass_outcome, send_datagram_with_wait, set_dont_fragment, wait_readable,
-    wait_readable_many, wait_readable_or_wake,
-};
 pub(crate) use interfaces::computer_name;
 pub use interfaces::{
     LanInterface, Link, advertise_addresses, default_gateways, host_name, hyper_v_adapter,
@@ -22,7 +12,7 @@ pub use interfaces::{
     routed_mtu, routed_same_link, tcp_owner, unicast_addresses, vpn_addresses,
 };
 pub use qos::{QosFlow, warm_up_qos};
-pub use reply::ReplySocket;
+pub use rubylight_transport::*;
 
 #[cfg(test)]
 mod tests;

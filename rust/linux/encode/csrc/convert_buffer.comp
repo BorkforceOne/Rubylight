@@ -1,0 +1,106 @@
+#version 450
+// RGB to the encoder's planes in one buffer, as VA-API and NVENC read them: rows of `pitch` bytes, the planes one
+// after the other. One invocation writes the words of 4x2 pixels; the samples are those of convert.comp.
+// Build: glslangValidator -V --target-env vulkan1.1 --vn rl_convert_buffer_code -o convert_buffer.spv.h convert_buffer.comp
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const bool FULL_CHROMA = false;
+layout(constant_id = 1) const bool WIDE = false;  // ten bits at the top of sixteen
+layout(constant_id = 2) const uint PACKING = 0u;
+layout(binding = 0) uniform sampler2D source;
+layout(binding = 1, std430) writeonly buffer Planes { uint words[]; };
+#extension GL_GOOGLE_include_directive : require
+#include "rgb.glsl"
+uint coded(vec4 row, vec3 colour)
+{
+	float code = floor(dot(row.rgb, colour) + row.a + .5);
+	return WIDE ? uint(clamp(code, 0., 1023.)) << 6 : uint(clamp(code, 0., 255.));
+}
+
+// Four samples in a row, the first one at column `x` of the plane that starts at row `y`
+void store(uint x, uint y, uvec4 samples)
+{
+	if (WIDE) {
+		uint at = y * p.pitch + x / 2;
+		words[at] = samples.x | samples.y << 16;
+		words[at + 1] = samples.z | samples.w << 16;
+	} else {
+		words[y * p.pitch + x / 4] = samples.x | samples.y << 8 | samples.z << 16 | samples.w << 24;
+	}
+}
+
+// Both layouts are defined in rubylight_protocol::packed444. Eight columns
+// let one invocation own whole words of each half of the extra luma rows.
+uvec2 detail(uvec2 value, uvec2 base)
+{
+	uint shift = WIDE ? 6u : 0u;
+	uint maximum = WIDE ? 1023u : 255u;
+	return min(((value >> shift) + maximum + 2u - (base >> shift)) / 2u, uvec2(maximum)) << shift;
+}
+void pack444()
+{
+	uvec2 at = gl_GlobalInvocationID.xy * uvec2(8, 2);
+	uint height = p.height / 2u;
+	if (at.x >= p.width || at.y >= height) return;
+	uvec2 last = uvec2(p.visible & 65535u, p.visible >> 16) - 1u;
+	uvec2 anchor[4];
+	for (uint row = 0u; row < 2u; ++row) {
+		uvec4 y[2], uv[2], u, v;
+		for (uint i = 0u; i < 4u; ++i) {
+			uvec2 xy = at + uvec2(i * 2u, row);
+			vec3 a = rgb(vec2(min(xy, last)) + .5);
+			vec3 b = rgb(vec2(min(xy + uvec2(1, 0), last)) + .5);
+			uvec2 even = uvec2(coded(p.cb, a), coded(p.cr, a));
+			uvec2 odd = uvec2(coded(p.cb, b), coded(p.cr, b));
+			if (PACKING == 2u) {
+				if (row == 0u) anchor[i] = even;
+				else even = detail(even, anchor[i]);
+				odd = detail(odd, anchor[i]);
+			}
+			uint j = (i & 1u) * 2u;
+			y[i / 2u][j] = coded(p.luma, a);
+			y[i / 2u][j + 1u] = coded(p.luma, b);
+			uv[i / 2u][j] = even.x;
+			uv[i / 2u][j + 1u] = even.y;
+			u[i] = odd.x;
+			v[i] = odd.y;
+		}
+		uint chroma = p.height + (PACKING == 2u ? at.y / 2u + row * (height / 2u) : at.y + row);
+		for (uint i = 0u; i < 2u; ++i) {
+			store(at.x + 4u * i, at.y + row, y[i]);
+			store(at.x + 4u * i, chroma, uv[i]);
+		}
+		store(at.x / 2u, height + at.y + row, u);
+		store((p.width + at.x) / 2u, height + at.y + row, v);
+	}
+}
+
+void main()
+{
+	if (PACKING != 0u) { pack444(); return; }
+	uvec2 corner = gl_GlobalInvocationID.xy * uvec2(4, 2);
+	if (corner.x >= p.width || corner.y >= p.height) return;
+	for (uint row = 0; row < 2; row++) {
+		uvec2 at = corner + uvec2(0, row);
+		uvec4 y, cb, cr;
+		if (at.y >= p.height) break;
+		for (int i = 0; i < 4; i++) {
+			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
+			y[i] = coded(p.luma, colour);
+			if (FULL_CHROMA) {
+				cb[i] = coded(p.cb, colour);
+				cr[i] = coded(p.cr, colour);
+			}
+		}
+		store(at.x, at.y, y);
+		if (FULL_CHROMA) {
+			store(at.x, at.y + p.height, cb);
+			store(at.x, at.y + 2 * p.height, cr);
+		}
+	}
+	if (FULL_CHROMA || corner.y >= p.height) return;
+	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
+	vec3 first = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
+	vec3 second = (rgb(vec2(corner) + vec2(2, 1)) + rgb(vec2(corner) + vec2(3, 1))) * .5;
+	store(corner.x, p.height + corner.y / 2,
+	      uvec4(coded(p.cb, first), coded(p.cr, first), coded(p.cb, second), coded(p.cr, second)));
+}

@@ -931,7 +931,7 @@ impl Media {
                         Some(display.output.clone()),
                         &h.directory,
                     ));
-                    leases.app_window = session.start_app_window(&config.c, &display.prepared);
+                    leases.app_window = session.start_app_window(&config.c, &display.prepared)?;
                     let Some(capture) = session.start_capture(
                         &config.c,
                         &config.timer,

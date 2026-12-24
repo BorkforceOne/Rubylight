@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
 fn log_encoder_gpu_check() {
     use butterpollo_media_policy::encoder_gpu::{Refusal, Runtimes, check};
     let adapters = butterpollo_win_graphics::capture::gpus()
@@ -301,6 +302,11 @@ enum ExitAction {
 }
 
 pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    anyhow::ensure!(
+        !butterpollo_win_io::process::elevated()?,
+        "Start Rubylight as your desktop user. The host cannot run as root."
+    );
     let supervised = args.service_stop_source.is_some();
     let stop_signal =
         butterpollo_win_io::process::StopSignal::new(args.service_stop_source.as_deref())?;
@@ -308,6 +314,8 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         Some(directory) => directory.clone(),
         None => butterpollo_session::paths::portable_profile()?,
     };
+    #[cfg(target_os = "linux")]
+    butterpollo_win_graphics::capture::set_portal_directory(&directory);
     if let Some(dir) = &args.timing_record {
         let resolved = if dir == std::path::Path::new("@parent") {
             directory.parent().unwrap_or(&directory).join("record")
@@ -343,6 +351,15 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     // reporter process is blocked.
     let crash_reporting = butterpollo_win_io::crash::initialize(&h.directory).err();
     win_bridge::install_hooks();
+    #[cfg(target_os = "linux")]
+    if butterpollo_win_io::service::default_profile(&h.directory)
+        && let Err(error) = butterpollo_win_io::limiter::publish(&h.directory)
+    {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "games that the host does not start itself have no frame limit"
+        );
+    }
     let display_recovery = match butterpollo_win_display::display_recovery::initialize_with(
         &h.directory,
         win_bridge::recovery_hooks(),
@@ -613,8 +630,37 @@ async fn run_logged(
             }
         }
     };
+    #[cfg(target_os = "linux")]
+    let _seat = {
+        let host = Arc::downgrade(&h);
+        butterpollo_win_io::process::SeatWatch::start(move || {
+            butterpollo_win_io::input::UsbipDriver::revoke();
+            if let Some(host) = host.upgrade() {
+                let canceled = host
+                    .sessions
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .request_stop(None);
+                drop(canceled);
+                tracing::info!("the graphical login became inactive, stopping its streams");
+            }
+        })
+        .inspect_err(|error| {
+            tracing::warn!(%error, "no active seat monitor. Input is restricted to the compositor");
+        })
+        .ok()
+    };
     let media = stream::Media::new(h.clone(), bind)?;
+    #[cfg(windows)]
     log_encoder_gpu_check();
+    #[cfg(target_os = "linux")]
+    if h.config.read().unwrap().get("encoder", "auto") != "software"
+        && butterpollo_win_graphics::capture::gpus().is_ok_and(|gpus| gpus.is_empty())
+    {
+        tracing::warn!(
+            "no graphics adapter detected. Check the driver and /dev/dri access, or select the software encoder in settings"
+        );
+    }
     h.probe_codecs();
     let webrtc_service: Arc<dyn WebRtcWebService> =
         Arc::new(WebRtcRuntime::install(&h, Some(media.clone())));
@@ -734,6 +780,7 @@ async fn run_logged(
     }
     // Who may use the drivers. Nothing here is for a person to act on: a stream that misses a
     // device says so itself.
+    #[cfg(windows)]
     {
         let h = h.clone();
         std::thread::spawn(move || {
@@ -769,7 +816,7 @@ async fn run_logged(
                 logoff = ending.logoff,
                 critical = ending.critical,
                 close_app = ending.close_app,
-                "Windows is ending the session; the host shuts down and tells its clients"
+                "the login session is ending, shutting down the host and notifying clients"
             );
             if ending.logoff && supervised {
                 // A sign-out, not the PC shutting down: the service starts the next session's
@@ -785,7 +832,7 @@ async fn run_logged(
     };
     let session_end_watch = session_end_watch
         .inspect_err(|error| {
-            tracing::warn!(%error, "the end of the Windows session cannot be heard; clients learn of it by their timeout")
+            tracing::warn!(%error, "session end notifications are unavailable. Clients will disconnect on timeout")
         })
         .ok();
     let mut session_ended = false;
@@ -1058,7 +1105,7 @@ async fn run_logged(
         if supervised {
             return Ok(ExitAction::Exit(exit_code as i32));
         } else {
-            use std::os::windows::process::CommandExt;
+            use butterpollo_win_io::os::process::CommandExt;
             std::process::Command::new(std::env::current_exe()?)
                 .args(std::env::args_os().skip(1))
                 .creation_flags(0x08000000)

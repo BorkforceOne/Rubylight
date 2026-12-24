@@ -159,6 +159,8 @@ impl SessionThread<'_> {
             use butterpollo_media_policy::stream_policy::{Pacer, StillRefresh};
             Pacer::new(Instant::now(), period)
                 .with_hold(StillRefresh::late(period))
+                // Measured on Linux only.
+                .with_leaving_out(cfg!(target_os = "linux"))
                 .with_prediction(config::frame_pacing_predictive(cfg))
                 .with_fixed_refresh(!vrr)
                 .with_prediction_floor(if vrr {
@@ -326,6 +328,12 @@ impl SessionThread<'_> {
                 sender.backlog()?;
             }
             if let Some(loss) = recovery.take_device_loss() {
+                #[cfg(target_os = "linux")]
+                if loss.fatal() {
+                    let stopped = crate::win_bridge::GPU_STOPPED;
+                    h.warnings.set("video_encoder", stopped);
+                    return Err(anyhow::Error::new(loss).context(stopped));
+                }
                 // A GPU reset or device loss is not the compute path's
                 // fault, so its failure event never counts against it.
                 counted_failures.device_loss(recovery.failure_epoch);
@@ -334,6 +342,8 @@ impl SessionThread<'_> {
                     .device_lost(loss, &latest.warnings, Instant::now())?;
                 *encoder = None;
             }
+            #[cfg(target_os = "linux")]
+            crate::stream::client_refresh::steer(h, s, &stream);
             if Instant::now() >= live_at {
                 live_at = Instant::now() + Duration::from_millis(250);
                 // Release retained GPU work whose fences completed since
@@ -374,6 +384,8 @@ impl SessionThread<'_> {
                     &mut last_cursor_policy,
                 );
                 sync_stream_output(s, &prepared, latest, &mut output);
+                #[cfg(target_os = "linux")]
+                crate::stream::client_refresh::follow(h, s, &runtime_config, &stream);
                 timings.live_tick(
                     &prepared,
                     &output,
@@ -635,7 +647,7 @@ impl SessionThread<'_> {
                         encoder
                             .as_ref()
                             .and_then(EncoderOutput::device_removed)
-                            .or_else(|| DeviceLost::d3d11(&raw_image.gpu.device))
+                            .or_else(|| DeviceLost::capture(&raw_image.gpu))
                     },
                     Instant::now(),
                 )

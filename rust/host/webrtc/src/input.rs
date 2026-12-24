@@ -499,7 +499,7 @@ impl Core {
         let started = Instant::now();
         for error in sink.apply(&events) {
             tracing::warn!(error = %format!("{error:#}"), "input injection failed");
-            session.launch.warnings.event("input_injection", "Input injection failed; keyboard, mouse or controller actions may be missing. Unlock the desktop and check Windows input permissions.", EVENT_PERIOD);
+            session.launch.warnings.event("input_injection", "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.", EVENT_PERIOD);
         }
         let done = Instant::now();
         if done.saturating_duration_since(started) >= SLOW_APPLY {
@@ -539,7 +539,7 @@ impl Core {
         if let Some(sink) = &mut self.sink {
             for error in sink.follow_controllers(&self.session, now) {
                 tracing::warn!(error = %format!("{error:#}"), "input injection failed");
-                self.session.launch.warnings.event("input_injection", "Input injection failed; keyboard, mouse or controller actions may be missing. Unlock the desktop and check Windows input permissions.", EVENT_PERIOD);
+                self.session.launch.warnings.event("input_injection", "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.", EVENT_PERIOD);
             }
         }
         let suspended = self.sink.as_ref().is_some_and(|sink| sink.game_suspended());

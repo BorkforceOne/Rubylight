@@ -174,7 +174,7 @@ impl SessionThread<'_> {
         // The encoders' reused frame buffers go with the last stream that used them; this
         // session's streaming scope ended above, after the encoder, capture and display leases.
         ending.step("frame buffers", || {
-            butterpollo_win_graphics::frame_pool::clear_after_stream();
+            butterpollo_media_policy::frame_pool::clear_after_stream(butterpollo_win_graphics::timing::StreamingScope::active());
             butterpollo_win_graphics::compute::drain_retained();
         });
         if s.launch.role == Role::RemoteMonitor && !crate::remote_display::has_newer_stream(&h, &s) {

@@ -3,6 +3,8 @@
 // Mirrors rust/core/session/src/library/rom.rs so every validation rule is
 // checked inline before PATCH /api/config is sent to the host.
 
+import { linuxHost } from './platform';
+import { localLinuxPath } from './paths';
 import { validFolderId } from './shared-folders';
 
 export interface RomProfile {
@@ -62,9 +64,10 @@ export function normalizeExtension(raw: string): string | null {
   return `.${body}`;
 }
 
-/** Mirrors rom.rs `valid_profile_path`: absolute drive path or UNC share, no device paths or traversal. */
+/** Mirrors rom.rs `valid_profile_path`: absolute path on this host, no device paths or traversal. */
 export function validProfilePath(path: string): boolean {
   const trimmed = path.trim();
+  if (linuxHost) return !trimmed.includes('"') && localLinuxPath(trimmed);
   if (!trimmed || /[\0\r\n"]/.test(trimmed)) return false;
   if (/^(\\\\[.?]\\|\/\/[.?]\/)/.test(trimmed)) return false;
   if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
@@ -188,10 +191,10 @@ export function romProfileErrors(profiles: readonly RomProfile[]): RomProfilePro
           ? 'Profile name must be at most 120 characters.'
           : '',
       emulator: !emulator
-        ? 'Enter the emulator executable path (ending in .exe).'
+        ? linuxHost ? 'Enter the path to the emulator.' : 'Enter the emulator executable path (ending in .exe).'
         : !validProfilePath(emulator)
           ? 'Enter a full path on this PC or network share (no relative paths or ..).'
-          : !emulator.toLowerCase().endsWith('.exe')
+          : !linuxHost && !emulator.toLowerCase().endsWith('.exe')
             ? 'Emulator path must point to an .exe executable.'
             : '',
       args: !args || !args.includes(ROM_PLACEHOLDER)

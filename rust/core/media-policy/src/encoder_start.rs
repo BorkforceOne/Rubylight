@@ -56,6 +56,11 @@ pub fn encoder_at_fault(modules: &[String]) -> bool {
         // NVIDIA's encoder and its video engine, AMD's AMF, Intel's Quick Sync.
         [
             "nvencodeapi",
+            "libnvidia-encode.so",
+            "libnvidia-encode-",
+            "radeonsi_drv_video.so",
+            "ihd_drv_video.so",
+            "i965_drv_video.so",
             "nvcuvid",
             "amfrt",
             "amfenc",

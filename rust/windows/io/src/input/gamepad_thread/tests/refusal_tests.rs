@@ -20,9 +20,7 @@ impl Pads for Refusing {
             .push(format!("{} {event:?}", self.opened));
         if matches!(event, Event::Controller { .. }) && self.refuse.load(Ordering::SeqCst) {
             self.lost = true;
-            return Err(super::super::super::gamepad_backend::driver_error(
-                windows::core::Error::from_hresult(windows::Win32::Foundation::E_HANDLE),
-            ));
+            return Err(crate::input::gamepad_backend::fake::refused());
         }
         Ok(())
     }

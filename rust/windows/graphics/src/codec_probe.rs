@@ -18,6 +18,7 @@ use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 fn send_json<T: Serialize>(pipe: &dyn HelperPipe, message: &T) -> Result<()> {
@@ -207,9 +208,13 @@ enum Reply {
     Checked {
         measured: Box<Measured>,
     },
-    /// Windows reset the graphics card during a check.
+    /// The driver stopped during a check. A hardware submission failure
+    /// on Linux must also stop GPU work in the process that asked.
     Lost {
         message: String,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
+        fatal: bool,
     },
 }
 
@@ -268,7 +273,7 @@ fn checked(reply: Result<Reply>) -> Result<Outcome> {
     match reply {
         Ok(Reply::Checked { measured }) => Ok(Outcome::Measured(measured)),
         Ok(Reply::Error { message }) => Ok(Outcome::Refused(message)),
-        Ok(Reply::Lost { message }) => Ok(Outcome::Broke(message)),
+        Ok(Reply::Lost { message, .. }) => Ok(Outcome::Broke(message)),
         Ok(Reply::Done { .. }) => bail!("the graphics card check got a probe's answer"),
         Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => Err(error),
         Err(error) if error.is::<TimedOut>() => Ok(Outcome::Unfinished),
@@ -327,7 +332,7 @@ fn run(
             }
             Ok(flags)
         }
-        Reply::Error { message } | Reply::Lost { message } => {
+        Reply::Error { message } | Reply::Lost { message, .. } => {
             bail!("optional codec probe: {message}")
         }
         Reply::Checked { .. } => bail!("the optional codec probe got a check's answer"),
@@ -336,6 +341,8 @@ fn run(
 
 /// Starts a child, hands it `request` and returns its answer.
 fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
+    #[cfg(target_os = "linux")]
+    crate::device_loss::DeviceLost::check()?;
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
@@ -381,11 +388,19 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
             Err(error) => return Err(ended(&*worker, error)),
         }
     };
+    // Record a fatal reply before acknowledging it, even if the worker
+    // then crashes or the pipe closes during shutdown.
+    #[cfg(target_os = "linux")]
+    if matches!(reply, Reply::Lost { fatal: true, .. }) {
+        crate::device_loss::DeviceLost::latch();
+    }
     send_json(&*pipe, &())?;
     ensure!(
         worker.wait(Duration::from_secs(1))? == 0,
         "optional codec probe failed during shutdown"
     );
+    #[cfg(target_os = "linux")]
+    crate::device_loss::DeviceLost::check()?;
     Ok(reply)
 }
 
@@ -433,7 +448,11 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
                 |error| {
                     let message = shortened(&format!("{error:#}"), 600);
                     match crate::device_loss::DeviceLost::from_error(&error) {
-                        Some(_) => Reply::Lost { message },
+                        Some(_) => Reply::Lost {
+                            message,
+                            #[cfg(target_os = "linux")]
+                            fatal: crate::device_loss::DeviceLost::fatal_latched(),
+                        },
                         None => Reply::Error { message },
                     }
                 },
@@ -470,6 +489,8 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
         (true, false, 0x0200_0000),
         (true, true, 0x0400_0000),
     ] {
+        #[cfg(target_os = "linux")]
+        crate::device_loss::DeviceLost::check()?;
         let mode = Negotiated {
             width: 640,
             height: 480,
@@ -593,6 +614,14 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
     let reply = probe(&request, &mut open).unwrap_or_else(|error| Reply::Error {
         message: format!("{error:#}").chars().take(600).collect(),
     });
+    #[cfg(target_os = "linux")]
+    let reply = match crate::device_loss::DeviceLost::latched() {
+        Some(loss) => Reply::Lost {
+            message: loss.to_string(),
+            fatal: true,
+        },
+        None => reply,
+    };
     send_json(&*pipe, &reply)?;
     let deadline = Instant::now() + Duration::from_secs(2);
     while receive_json::<()>(&*pipe)?.is_none() {
@@ -618,11 +647,19 @@ fn end_without_teardown(open: Vec<Encoder>) -> ! {
     std::mem::forget(open);
     // SAFETY: Ends this process, whose reply is sent and acknowledged; the
     // pseudo-handle needs no closing.
+    #[cfg(windows)]
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
+    // SAFETY: the same: ends the process without its exit handlers.
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(0)
+    }
+    #[cfg(windows)]
     std::process::exit(0)
 }
 
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "codec_probe/tests.rs")]
 mod tests;

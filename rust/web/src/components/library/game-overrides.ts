@@ -38,7 +38,7 @@ const streamFields = [
   'rtx-hdr', 'rtx-hdr-peak-brightness', 'rtx-hdr-sdr-brightness', 'rtx-hdr-contrast', 'rtx-hdr-saturation',
   'rtx-hdr-middle-gray', 'rtx-video', 'rtx-video-intensity', 'rtx-video-scale',
 ];
-const optIns = ['virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
+const optIns = ['gamescope', 'virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
 
 export function gameOverrides(app: App) {
   const keys = Object.entries(app['config-overrides'] ?? {}).filter(([key, value]) => allowed.has(key) && isSet(value)).map(([key]) => key);

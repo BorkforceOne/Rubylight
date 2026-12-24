@@ -1845,30 +1845,39 @@ class LinuxTier0(unittest.TestCase):
         planned, _ = checks('rust/core/config/src/lib.rs', platform='linux')
         self.assertEqual(
             planned['host'].items,
-            ['butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session', 'rubylight-mcp'],
+            ['butterpollo', 'butterpollo-config', 'butterpollo-input-policy', 'butterpollo-media-policy',
+             'butterpollo-session', 'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
+             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io', 'rubylight-mcp',
+             'rubylight-transport'],
         )
         self.assertEqual(planned['host'].skip, '')
         self.assertIn('host-windows', planned)
         self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
-        self.assertIn('butterpollo', planned['host-windows'].items)
+        self.assertNotIn('butterpollo', planned['host-windows'].items)
         self.assertIn('butterpollo-win-display', planned['host-windows'].items)
         self.assertIn('rubylight-interop', planned['host-windows'].items)
         self.assertNotIn('butterpollo-config', planned['host-windows'].items)
 
-    def test_local_mode_on_linux_scopes_portable_crates_only(self):
+    def test_local_mode_on_linux_checks_shared_host_dependants(self):
         planned_list, _ = dev.plan(['rust/core/config/src/lib.rs'], ROOT, local=True, platform='linux')
         planned = {c.name: c for c in planned_list}
         self.assertEqual(planned['host'].items, ['butterpollo-config'])
         self.assertEqual(
             planned['host'].check_only,
-            ['butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session', 'rubylight-mcp'],
+            ['butterpollo', 'butterpollo-input-policy', 'butterpollo-media-policy', 'butterpollo-session',
+             'butterpollo-stream', 'butterpollo-web', 'butterpollo-webrtc',
+             'rubylight-linux-display', 'rubylight-linux-graphics', 'rubylight-linux-io', 'rubylight-mcp',
+             'rubylight-transport'],
         )
         self.assertTrue(planned['host-windows'].skip.startswith('windows-only:'))
 
     def test_windows_only_crates_and_service_are_explicitly_skipped_on_linux(self):
+        host, _ = checks('rust/host/src/main.rs', platform='linux')
+        self.assertEqual(host['host'].items, ['butterpollo'])
+        display, _ = checks('rust/windows/display/src/lib.rs', platform='linux')
+        self.assertIn('butterpollo-win-display', display['host-windows'].items)
+        self.assertIn('butterpollo-stream', display['host'].items)
         for path in (
-            'rust/windows/display/src/lib.rs',
-            'rust/host/src/main.rs',
             'rust/probes/src/lib.rs',
             'rust/setup/src/main.rs',
         ):

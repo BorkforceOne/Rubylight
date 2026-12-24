@@ -6,6 +6,7 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
+  import { linuxHost } from '../../lib/platform';
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
@@ -100,7 +101,7 @@
         (draft.tristate('terminate-on-pause') !== '' ? 1 : 0) +
         (draft.number('exit-timeout') !== undefined ? 1 : 0),
       display:
-        (['virtual-display-primary', 'use-app-identity', 'per-client-app-identity'] as FlagKey[])
+        (['gamescope', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity'] as FlagKey[])
           .filter((key) => draft.flag(key) !== FLAGS[key]).length +
         (draft.virtualDisplay() !== '' ? 1 : 0) +
         (['virtual-display-layout', 'display-output', 'dd-configuration-option', 'capture-window', 'capture-window-exe', 'capture-window-title', 'capture-window-closed', 'capture-window-frame'] as const)
@@ -384,6 +385,8 @@
           <Button variant="danger" icon="power" busy={busy === 'close'} disabled={busy !== '' && busy !== 'close'} onclick={close}>
             Quit game
           </Button>
+        {:else if linuxHost && draft.savedFlag('gamescope')}
+          <span class="note">Start this game from a streaming device.</span>
         {:else}
           <Button
             variant="primary"
@@ -399,7 +402,9 @@
         <Button icon="image" onclick={editCover}>Edit cover</Button>
       {/snippet}
     </GameStudioHeader>
-    <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
+    {#if !linuxHost}
+      <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
+    {/if}
   {/if}
 
 
@@ -462,7 +467,7 @@
       </Panel>
     </div>
 
-    {#if draft.saved.uuid}
+    {#if !linuxHost && draft.saved.uuid}
       <PlayTogether uuid={draft.saved.uuid} {draft} />
     {/if}
 
@@ -472,7 +477,18 @@
       <div class="group-list">
         <Panel collapsible bind:open={displayOpen} title="Display" description="Virtual display, monitor choice and window capture for this app.">
           {#snippet facts()}{@render foldMeta(customized.display, displayProblems)}{/snippet}
-          <DisplaySettings {draft} />
+          {#if linuxHost}
+            <Toggle
+              label="Run in a private Gamescope display"
+              hint="Starts the game at the streaming device’s resolution. Requires Gamescope with PipeWire and libei. Only one device can use the display at a time."
+              bind:checked={() => draft.flag('gamescope'), (on) => draft.setFlag('gamescope', on)}
+            />
+          {/if}
+          {#if !linuxHost || !draft.flag('gamescope')}
+            <DisplaySettings {draft} />
+          {:else}
+            <p class="note">Use a direct game command. Close any running copy of its launcher on this PC first. The game and its display close together.</p>
+          {/if}
         </Panel>
 
         <Panel collapsible title="Video and input" description="Color depth, frame pacing and input handling.">
@@ -498,7 +514,9 @@
         <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the game starts, keeps running and closes.">
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
-            {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
+            {#if !linuxHost || draft.flag('elevated')}
+              {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
+            {/if}
             {@render flag(
               'auto-detach',
               'Keep streaming after launcher exits',
@@ -519,6 +537,7 @@
               'Skip global pause and resume commands',
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
+            {#if !linuxHost || draft.flag('background-stream')}
             <div>
               {@render flag(
                 'background-stream',
@@ -530,6 +549,7 @@
                 <BackgroundGameHint {host} again={loadHost} on={draft.flag('background-stream')} blocks="This game does not start while this is on" />
               </div>
             </div>
+            {/if}
           </div>
           <div class="form-grid behaviour-numbers">
             <Field label="Close app on disconnect" id="{uid}-terminate">
@@ -600,10 +620,12 @@
           </div>
         </Panel>
 
+        {#if !linuxHost}
         <Panel collapsible bind:open={radeonOpen} title="Graphics driver" description="Driver settings for this game, applied when it starts and put back when the session ends.">
           {#snippet facts()}{@render foldMeta(customized.radeon, draft.radeonError ? 1 : 0)}{/snippet}
           <RadeonSettings {draft} />
         </Panel>
+        {/if}
 
         <Panel collapsible bind:open={filesOpen} title="Managed game files" description="Keys in the game’s own settings files, set for a stream and put back when the session ends.">
           {#snippet facts()}{@render foldMeta(customized.files, draft.filesError ? 1 : 0)}{/snippet}
@@ -615,12 +637,14 @@
           <GameSettingsFiles {draft} id="{uid}-settings-files" />
         </Panel>
 
+        {#if !linuxHost}
         <Panel collapsible bind:open={losslessOpen} title="Lossless Scaling" description="Upscaling and frame generation by Lossless Scaling while the app runs.">
           {#snippet facts()}{@render foldMeta(customized.lossless, losslessProblems)}{/snippet}
           <LosslessSettings {draft} />
         </Panel>
+        {/if}
 
-        {#if session.metadata?.nvidia_enhancements?.component.nvidia_gpu || session.metadata?.nvidia_enhancements?.component.installed}
+        {#if !linuxHost && (session.metadata?.nvidia_enhancements?.component.nvidia_gpu || session.metadata?.nvidia_enhancements?.component.installed)}
           <Panel collapsible bind:open={rtxOpen} title="NVIDIA image enhancement" description="RTX HDR and RTX Video enhancement for this app’s streams.">
             {#snippet facts()}{@render foldMeta(customized.rtx, rtxProblems)}{/snippet}
             <RtxSettings {draft} offered={session.metadata.nvidia_enhancements} />

@@ -239,14 +239,14 @@ chmod +x "$2"/configure"""
         # Only a push to main asks; a tag, a release by hand and the weekly run always test.
         self.assertEqual(jobs['gate']['if'], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
         look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
-        self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint'])
+        self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint', 'linux'])
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
-                         {'wincheck', 'test', 'lint', 'web-lint'})
+                         {'wincheck', 'test', 'lint', 'web-lint', 'linux'})
         # main's own package is always built here: a branch's is for validation only.
         self.assertNotIn('gate', jobs['windows']['needs'])
         checks = jobs['checks']
         self.assertEqual(checks['if'], '${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}')
-        for job in ('test', 'lint', 'web-lint'):
+        for job in ('test', 'lint', 'web-lint', 'linux'):
             self.assertNotIn('continue-on-error', jobs[job])
 
     def test_the_linux_check_of_the_windows_code_holds_nothing_up(self):
@@ -268,7 +268,7 @@ chmod +x "$2"/configure"""
         jobs = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))['jobs']
         step = jobs['checks']['steps'][0]
         self.assertEqual(step['env']['RESULTS'],
-                         '${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }}')
+                         '${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }} ${{ needs.linux.result }}')
 
         def passes(results, green='', earlier='', event='push', ref='refs/heads/main'):
             env = dict(os.environ, RESULTS=results, GREEN=green, EARLIER=earlier, GITHUB_EVENT_NAME=event,
@@ -276,17 +276,17 @@ chmod +x "$2"/configure"""
             return subprocess.run(['bash', '-e', '-c', step['run']], env=env, capture_output=True, timeout=30).returncode == 0
 
         run = 'https://example.org/1'
-        self.assertTrue(passes('success success success'))
-        self.assertTrue(passes('success success success', event='pull_request', ref='refs/pull/1/merge'))
-        self.assertTrue(passes('skipped skipped skipped', 'true', run))
-        self.assertFalse(passes('skipped skipped skipped'))
-        self.assertFalse(passes('skipped skipped skipped', 'false', run))
-        self.assertFalse(passes('skipped skipped skipped', 'true'))
-        self.assertFalse(passes('skipped skipped skipped', 'true', run, ref='refs/tags/v8.0.3'))
-        self.assertFalse(passes('skipped skipped skipped', 'true', run, event='workflow_dispatch'))
-        self.assertFalse(passes('success skipped success', 'true', run))
+        self.assertTrue(passes('success success success success'))
+        self.assertTrue(passes('success success success success', event='pull_request', ref='refs/pull/1/merge'))
+        self.assertTrue(passes('skipped skipped skipped skipped', 'true', run))
+        self.assertFalse(passes('skipped skipped skipped skipped'))
+        self.assertFalse(passes('skipped skipped skipped skipped', 'false', run))
+        self.assertFalse(passes('skipped skipped skipped skipped', 'true'))
+        self.assertFalse(passes('skipped skipped skipped skipped', 'true', run, ref='refs/tags/v8.0.3'))
+        self.assertFalse(passes('skipped skipped skipped skipped', 'true', run, event='workflow_dispatch'))
+        self.assertFalse(passes('success skipped success success', 'true', run))
         for bad in ('failure', 'cancelled', 'skipped', ''):
-            self.assertFalse(passes(f'success success {bad}', 'true', run), bad)
+            self.assertFalse(passes(f'success success success {bad}', 'true', run), bad)
 
     def test_rust_windows_skips_package_job_on_code_only_pr_and_wip(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))

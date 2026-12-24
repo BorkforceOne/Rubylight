@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../lib/platform';
   import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
@@ -280,6 +281,12 @@
       : null,
   );
   const workCard = $derived.by(() => {
+    if (linuxHost) {
+      return {
+        href: '/workstations', mode: 'MCP computer use',
+        detail: 'Review requests to control this desktop.', tone: 'accent' as const,
+      };
+    }
     if (!workOverview) {
       return {
         href: '/workstations',
@@ -549,7 +556,7 @@
     // Only poll /api/metadata while encoder probing is pending; once finished, stop polling
     // so Home does not trigger periodic DXGI/WASAPI/VDD enumeration during gaming.
     if (metadataNeedsPoll() || !(session.live?.streams ?? 0)) startMetadataPoll();
-    const stopCoop = poll(refreshCoop, 3000);
+    const stopCoop = linuxHost ? undefined : poll(refreshCoop, 3000);
     const stopGuests = poll(refreshDeviceGuests, 2000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !live && !stopMetadata) {
@@ -562,7 +569,7 @@
       document.removeEventListener('visibilitychange', onVisibility);
       stopSessions();
       stopMetadataPoll();
-      stopCoop();
+      stopCoop?.();
       stopGuests();
     };
   });
@@ -714,11 +721,11 @@
 
 <!-- Opening Workstations runs Windows discovery. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
-  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
+  <nav class="work" aria-label={linuxHost ? 'MCP computer use' : 'Workstations'} bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
-        <strong>Workstations</strong>
+        <strong>{linuxHost ? 'MCP computer use' : 'Workstations'}</strong>
         <span>{workCard.detail}</span>
       </span>
       <span class="mode {workCard.tone}">{workCard.mode}</span>
@@ -732,7 +739,7 @@
           </span>
           <Button size="sm" href="/workstations">{workAgent.awaiting_approval ? 'Approve / Deny' : 'Pause / Take over'}</Button>
         {/if}
-        {#if showOpenWork}
+        {#if !linuxHost && showOpenWork}
           <!-- Work is a page of its own, outside the console's router. -->
           <a class="open-work" href="/work"><Icon name="external" size={16} /> Open Work</a>
         {/if}
@@ -741,7 +748,7 @@
   </nav>
 {/snippet}
 
-{#if workFirst}{@render workstations()}{/if}
+{#if workFirst && (!linuxHost || workAgent)}{@render workstations()}{/if}
 
 <section class="games" aria-label="Games">
   <div class="games-heading">
@@ -776,7 +783,7 @@
 {#if invites && paired}
   <InviteCard {invites} onchange={syncInvites} />
 {/if}
-{#if !workFirst}{@render workstations()}{/if}
+{#if !workFirst && !linuxHost}{@render workstations()}{/if}
 
 <style>
   .anchor {

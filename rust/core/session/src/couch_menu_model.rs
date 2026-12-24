@@ -5,6 +5,7 @@
 //! host-facing menu pages, native-API item types, and panel drawing.
 
 pub mod model;
+pub mod pairing;
 mod panel;
 pub mod render;
 pub mod theme;

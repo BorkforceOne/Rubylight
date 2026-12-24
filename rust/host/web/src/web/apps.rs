@@ -37,6 +37,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 std::mem::take(&mut app.extra).into_iter().collect();
             butterpollo_config::config::migrate_app(&mut settings);
             app.extra = settings.into_iter().collect();
+            #[cfg(target_os = "linux")]
+            if butterpollo_stream::process::app_bool(&app, "gamescope", false) {
+                butterpollo_stream::gamescope::validate_app(&app)?;
+            }
             if let Some(overrides) = app.extra.get("config-overrides") {
                 butterpollo_session::device_overrides::check_config_overrides(overrides, false)?;
             }
@@ -158,6 +162,10 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .find(|a| a.extra.get("uuid").and_then(Value::as_str) == Some(uuid))
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("application not found"))?;
+            #[cfg(target_os = "linux")]
+            if butterpollo_stream::process::app_bool(&app, "gamescope", false) {
+                anyhow::bail!("Start this Gamescope game from a streaming device.");
+            }
             // A game an earlier host run left running with its settings files swapped in is the
             // running app: the console shows it and closes it, instead of starting a second copy
             // beside it (issue #187).

@@ -13,7 +13,7 @@ pub(in crate::stream) fn monitor_switch_allowed(s: &Session, config: &Config) ->
             .client
             .allows(butterpollo_input_policy::input::KEYBOARD_PERMISSION)
         && !crate::pc_access::leaves_pc_alone(&s.launch, config)
-        && !config::output_name(config).trim().starts_with("window:")
+        && !crate::display_session::window_capture(config)
 }
 
 /// Filters queued keyboard events for `p` before couch-menu handling and queues any

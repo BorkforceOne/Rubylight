@@ -68,6 +68,7 @@ fn quick_sync_and_nvenc_settings_stay_while_removed_knobs_migrate() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn nvidia_settings_a_2_6_host_left_pending_are_reported_at_start() {
     use super::super::test_support::Fixture;

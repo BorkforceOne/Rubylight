@@ -64,11 +64,10 @@ ANDROID_DEV_PROFILE = 'android-dev'
 # Files that change how every host crate builds.
 HOST_WIDE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', '.cargo/',
              'rust/assets/version_info.rs')
-# Host workspace members that depend on Windows APIs or Windows host crates and cannot run on Linux/macOS.
+# Workspace members that still require Windows. The host itself runs on Linux as well.
 # Note: rust/vulkan-layer provides #[cfg(not(windows))] probe stubs and runs its unit tests on Linux.
 WINDOWS_ONLY_HOST_PREFIXES = (
     'rust/windows/',
-    'rust/host',
     'rust/setup',
     'rust/probes',
     'tests/host',
@@ -531,8 +530,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if d:
             host_dirs.add(d)
             hit = True
-            if d.startswith('rust/core') or d.startswith('rust/host'):
+            if d.startswith('rust/core') or d.startswith('rust/host') or d == 'rust/transport':
                 interop_hit = True
+        if path == 'rust/linux/limiter/src/file.rs' and 'rust/linux/io' in host:
+            host_dirs.add('rust/linux/io')
         if path in SETUP_PATH_INPUTS and 'rust/setup' in host:
             host_dirs.add('rust/setup')
             hit = True
@@ -631,7 +632,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             affected.add('rust/probes')
         if interop_in_host and interop_hit:
             affected.add('tests/interop')
-        windows = {d for d in affected if not is_windows and is_windows_only_host_dir(d)}
+        windows = {d for d in affected if not is_windows and (
+            is_windows_only_host_dir(d)
+            or (not platform.startswith('linux') and under(d, ('rust/host', 'rust/host/'))))}
         runnable = affected - windows
         if runnable:
             check = crate_check('host', 'host', host, runnable, host_dirs if local_tests else ())

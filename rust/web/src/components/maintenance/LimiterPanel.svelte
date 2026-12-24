@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Panel from '../Panel.svelte';
   import StatusPill from '../StatusPill.svelte';
@@ -28,12 +29,13 @@
   const provider = (name: string) => providers[name] ?? (name ? 'Other limiter' : 'None');
 </script>
 
-<Panel title="Frame limiter" level={3} description="Caps game frame rates during streams through RTSS.">
+<Panel title="Frame limiter" level={3} description={linuxHost ? 'Limits Vulkan games while streaming.' : 'Caps game frame rates during streams through RTSS.'}>
   {#snippet actions()}
     {#if limiter}<StatusPill status={limiter.enabled ? 'ready' : 'idle'} label={limiter.enabled ? 'On' : 'Off'} />{/if}
   {/snippet}
   {#if limiter}
     <div class="stack">
+      {#if !linuxHost}
       <dl class="facts">
         <dt>Configured</dt>
         <dd>{provider(limiter.configured_provider)}</dd>
@@ -54,6 +56,7 @@
           <dd class="mono">{limiter.resolved_path}</dd>
         {/if}
       </dl>
+      {/if}
       {#if limiter.message}<p class="muted note">{limiter.message}</p>{/if}
     </div>
   {:else}

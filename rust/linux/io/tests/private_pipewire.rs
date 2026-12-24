@@ -1,0 +1,142 @@
+//! The host's virtual sink on a PipeWire of the test's own: no device, no desktop sound.
+//! Skips, saying so, where PipeWire or WirePlumber is not installed.
+#![cfg(target_os = "linux")]
+use rubylight_linux_io::{audio::Loopback, audio_route::Route};
+use std::{
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+struct Server(Vec<Child>);
+impl Drop for Server {
+    fn drop(&mut self) {
+        for child in self.0.iter_mut().rev() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+/// PipeWire and a session manager without hardware, reached only through `directory`.
+fn serve(directory: &Path) -> Option<Server> {
+    // WirePlumber 0.4 (Ubuntu 24.04) uses Lua and otherwise requires logind and the
+    // desktop's portal. 0.5 reads the profile instead. Keep both off the real seat.
+    let configure = |name: &str, body: &str| {
+        let file = directory.join("wireplumber").join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    };
+    configure(
+        "wireplumber.conf.d/80-no-hardware.conf",
+        "wireplumber.profiles = { main = { hardware.audio = disabled, hardware.bluetooth = disabled, \
+         hardware.video-capture = disabled, support.logind = disabled, support.reserve-device = disabled } }\n",
+    );
+    configure(
+        "main.lua.d/80-no-hardware.lua",
+        "alsa_monitor.enabled = false\nlibcamera_monitor.enabled = false\nv4l2_monitor.enabled = false\n\
+         default_access.properties['enable-flatpak-portal'] = false\n",
+    );
+    configure(
+        "bluetooth.lua.d/80-no-hardware.lua",
+        "bluez_monitor.enabled = false\nif bluez_midi_monitor then bluez_midi_monitor.enabled = false end\n",
+    );
+    let mut server = Server(Vec::new());
+    for program in ["pipewire", "wireplumber"] {
+        let child = Command::new(program)
+            .env("XDG_RUNTIME_DIR", directory)
+            .env("PIPEWIRE_RUNTIME_DIR", directory)
+            .env("XDG_CONFIG_HOME", directory)
+            .env("XDG_STATE_HOME", directory)
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env_remove("PIPEWIRE_REMOTE")
+            .env_remove("DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match child {
+            Ok(child) => server.0.push(child),
+            Err(error) => {
+                eprintln!("not run: {program}: {error}");
+                return None;
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while !directory.join("pipewire-0").exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Some(server)
+}
+
+#[test]
+fn the_hosts_sink_delivers_one_packet_per_cycle() {
+    let directory = tempfile::tempdir().unwrap();
+    // SAFETY: the only test of this process, before it makes a thread that reads them.
+    unsafe {
+        std::env::set_var("XDG_RUNTIME_DIR", directory.path());
+        std::env::set_var("PIPEWIRE_RUNTIME_DIR", directory.path());
+        std::env::remove_var("PIPEWIRE_REMOTE");
+    }
+    let Some(_server) = serve(directory.path()) else {
+        return;
+    };
+    let config = butterpollo_config::config::Config::parse("").unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    // The session manager publishes the default devices a moment after it starts.
+    let (desktop, mut capture) = loop {
+        let opened = Route::acquire(&config, directory.path(), false, 2).and_then(|route| {
+            Loopback::new_sink_traced(2, &route.sink, true).map(|capture| (route, capture))
+        });
+        match opened {
+            Ok(opened) => break opened,
+            Err(error) if Instant::now() > until => panic!("{error:#}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let mut trace = butterpollo_media_policy::audio_cadence::Trace::new();
+    let mut packet = Vec::new();
+    let mut packets = 0;
+    let until = Instant::now() + Duration::from_secs(10);
+    while packets < 100 && Instant::now() < until {
+        capture.wait(Duration::from_millis(50));
+        while capture.read_into(240, &mut packet).unwrap() {
+            packets += 1;
+        }
+        capture.drain_trace(&mut trace);
+    }
+    assert!(packets >= 100, "only {packets} packets of silence arrived");
+    // The first cycles may still run at the pace the graph had before.
+    let late: Vec<_> = trace.captured.iter().skip(10).map(|c| c.frames).collect();
+    assert!(late.iter().all(|frames| *frames == 240), "{late:?}");
+
+    // A private game must keep its own monitor across a reconnect. Never open
+    // the desktop sink by mistake, even if a stale route asks for it.
+    let reservation = rubylight_linux_io::process::gamescope::reserve(1).unwrap();
+    let game = |local| Route::gamescope(&config, directory.path(), local, &reservation).unwrap();
+    let first = game(false);
+    let name = first.capture_sink(&config).unwrap();
+    assert_ne!(name, desktop.sink);
+    assert!(first.open_capture(2, 48_000, &desktop.sink, false).is_err());
+    drop(first);
+    let resumed = game(true);
+    assert_eq!(resumed.warning(true), None);
+    assert_eq!(resumed.set_channels(6).unwrap(), 8);
+    assert_eq!(resumed.capture_sink(&config).unwrap(), name);
+    let mut private = resumed.open_capture(6, 48_000, &name, false).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while !private.read_into(240, &mut packet).unwrap() {
+        assert!(
+            Instant::now() < until,
+            "the private sink delivered no packets"
+        );
+        private.wait(Duration::from_millis(50));
+    }
+    assert_eq!(packet.len(), 240 * 6);
+    assert!(
+        rubylight_linux_io::audio_route::endpoints()
+            .unwrap()
+            .iter()
+            .any(|e| e.id == desktop.sink && e.default)
+    );
+}

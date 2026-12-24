@@ -1,11 +1,9 @@
 //! Tests for network interfaces, gateways, link detection, MTU, QoS, and change notifications.
-use super::super::batch::Ancillary;
 use super::super::interfaces::{interface_link, reachable_first, underlying_link};
-use super::super::reply::local_address;
 use super::super::*;
 use anyhow::Result;
 use std::{
-    net::{IpAddr, SocketAddr, UdpSocket},
+    net::{SocketAddr, UdpSocket},
     os::windows::io::AsRawSocket,
     sync::atomic::Ordering,
 };
@@ -259,33 +257,6 @@ fn qos_leaves_clients_it_cannot_tag_alone() -> Result<()> {
 }
 
 #[test]
-fn local_address_reads_pktinfo_after_other_control_messages() {
-    let mut control = Ancillary::default();
-    control.push(IPPROTO_UDP, UDP_SEND_MSG_SIZE, 1200u32);
-    control.source([10, 1, 2, 3].into());
-    assert_eq!(control.len, 48);
-    assert_eq!(
-        local_address(&control.bytes[..control.len]),
-        Some([10, 1, 2, 3].into())
-    );
-    let mut control = Ancillary::default();
-    let address: IpAddr = "fd7a:115c:a1e0::1".parse().unwrap();
-    control.source(address);
-    assert_eq!(control.len, 40);
-    assert_eq!(local_address(&control.bytes[..control.len]), Some(address));
-    // A v4-mapped source is sent, and read back, as IPv4.
-    let mut control = Ancillary::default();
-    control.source("::ffff:100.64.0.1".parse().unwrap());
-    assert_eq!(
-        local_address(&control.bytes[..control.len]),
-        Some([100, 64, 0, 1].into())
-    );
-    // Truncated or malformed control data has no address.
-    assert_eq!(local_address(&control.bytes[..20]), None);
-    assert_eq!(local_address(&[0u8; 32]), None);
-}
-
-#[test]
 #[ignore = "sends to a documentation address; run under a packet capture to see the marks"]
 fn qos_flows_tag_a_network_client() -> Result<()> {
     let socket = ReplySocket::bind("0.0.0.0:0")?;
@@ -356,17 +327,6 @@ fn a_loopback_route_reports_no_mtu_and_a_socket_can_refuse_fragmentation() -> Re
     assert_eq!(read(IPPROTO_IP.0, IP_DONTFRAGMENT), 0);
     assert_eq!(read(IPPROTO_IPV6.0, IPV6_DONTFRAG), 0);
     Ok(())
-}
-
-#[test]
-fn an_oversized_datagram_is_counted_as_oversized_but_still_dropped() {
-    let mut batch = Batch {
-        dont_fragment: true,
-        ..Batch::default()
-    };
-    batch.too_large(2, WSAEMSGSIZE);
-    assert_eq!(batch.dropped, 2);
-    assert_eq!(batch.oversized, 2);
 }
 
 #[test]

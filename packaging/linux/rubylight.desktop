@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rubylight
+GenericName=Game streaming host
+Comment=Open the Rubylight console
+Exec=/usr/bin/rubylight-start
+TryExec=/usr/bin/rubylight-start
+Icon=rubylight
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=stream;moonlight;nightjar;remote;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -75,7 +76,7 @@
             class="input mono"
             autocomplete="off"
             spellcheck="false"
-            placeholder="D:\Games"
+            placeholder={linuxHost ? '/home/user/Games' : 'D:\\Games'}
             aria-invalid={problem.path ? 'true' : undefined}
             aria-describedby={problem.path ? `${id}-${index}-path-error` : undefined}
             value={folder.path}

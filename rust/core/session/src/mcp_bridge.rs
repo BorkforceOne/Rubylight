@@ -358,8 +358,20 @@ pub trait HostMcpBackend: Send + Sync {
     /// Reads the host clipboard text, or `None` if empty / non-text.
     fn clipboard_get(&self) -> Result<Option<String>, McpIpcError>;
 
+    /// Check again at the point where a platform can begin reading the clipboard.
+    fn clipboard_get_guarded(&self, guard: &ExecutionGuard) -> Result<Option<String>, McpIpcError> {
+        guard.check_human_epoch()?;
+        self.clipboard_get()
+    }
+
     /// Replaces the host clipboard text.
     fn clipboard_set(&self, text: &str) -> Result<(), McpIpcError>;
+
+    /// Platforms that need blocking setup must recheck after it, before publishing text.
+    fn clipboard_set_guarded(&self, text: &str, guard: &ExecutionGuard) -> Result<(), McpIpcError> {
+        guard.check_human_epoch()?;
+        self.clipboard_set(text)
+    }
 
     /// Invoked immediately when the panic kill switch fires (e.g. interrupts
     /// `WorkstationRuntime` and tears down active non-lease agent actions).
@@ -1753,7 +1765,10 @@ impl HostMcpDispatcher {
                 };
                 self.require_physical_input_monitor_healthy(now_ms)?;
                 exec_guard.check_human_epoch()?;
-                let text = self.backend.clipboard_get()?.unwrap_or_default();
+                let text = self
+                    .backend
+                    .clipboard_get_guarded(&exec_guard)?
+                    .unwrap_or_default();
                 // Another program can hold the clipboard for a while: what is read after
                 // the human ended the session stays here.
                 exec_guard.check_human_epoch()?;
@@ -1773,7 +1788,7 @@ impl HostMcpDispatcher {
                 };
                 self.require_physical_input_monitor_healthy(now_ms)?;
                 exec_guard.check_human_epoch()?;
-                self.backend.clipboard_set(&text)?;
+                self.backend.clipboard_set_guarded(&text, &exec_guard)?;
                 Ok(McpResult::Ack { detail: None })
             }
             McpOp::DevTelemetry => Ok(McpResult::DevTelemetry(self.backend.telemetry())),
@@ -6901,6 +6916,7 @@ mod tests {
         // 3. Human preemption between dispatcher authorization and text injection fails closed
         //    with Preempted and injects zero text.
         backend.state().active_spectator = Some(initial_snap);
+        let clipboard_guard = disp.clipboard_guard();
         let disp_preempt = Arc::clone(&disp);
         backend.state().on_before_text = Some(Box::new(move |_guard| {
             let _ = disp_preempt.note_human_input(15);
@@ -6909,6 +6925,14 @@ mod tests {
         assert!(!text_err.ok);
         assert_eq!(text_err.error.unwrap().code, McpErrorCode::Preempted);
         assert!(backend.state().injected_text.is_empty());
+        assert_eq!(
+            backend
+                .clipboard_set_guarded("stale", &clipboard_guard)
+                .unwrap_err()
+                .code,
+            McpErrorCode::Preempted
+        );
+        assert!(backend.state().clipboard.is_none());
     }
 
     #[test]

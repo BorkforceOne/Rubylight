@@ -9,12 +9,14 @@
 //! from the SDK shift their raw sequence counter by `seq_offset` before
 //! framing so the decoder observes a strictly monotonic `(seq + 1) & 7` stream.
 
+#[cfg(target_os = "linux")]
+use crate::capture::Picture as CaptureTexture;
 use crate::capture::{GpuImage, Pixel};
 use crate::overlay::Overlay;
 use anyhow::{Context, Result, bail};
 use std::sync::Arc;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::core::Interface;
+#[cfg(windows)]
+use windows::{Win32::Graphics::Direct3D11::ID3D11Texture2D as CaptureTexture, core::Interface};
 
 const HEADER_BIT: u32 = 0x8000_0000;
 const PADDING: u32 = u32::MAX;
@@ -166,6 +168,7 @@ struct CursorKey {
     position: [i32; 2],
     width: u32,
     height: u32,
+    #[cfg(windows)]
     logic: bool,
     sdr_white_nits: u16,
     pixels_ptr: usize,
@@ -185,6 +188,7 @@ pub(super) struct MetaKey {
     source: (u32, u32, Pixel),
     display_in_hdr: Option<bool>,
     origin: u64,
+    #[cfg(windows)]
     ready: Option<(usize, u64)>,
     luminance: [u32; 2],
     cursor: Option<CursorKey>,
@@ -203,6 +207,7 @@ impl MetaKey {
             source: (image.width, image.height, image.pixel),
             display_in_hdr: image.in_hdr(),
             origin: image.origin,
+            #[cfg(windows)]
             ready: image
                 .ready
                 .as_ref()
@@ -212,6 +217,7 @@ impl MetaKey {
                 position: cursor.position,
                 width: cursor.width,
                 height: cursor.height,
+                #[cfg(windows)]
                 logic: cursor.logic,
                 sdr_white_nits: crate::cursor::quantize_sdr_white_nits(cursor.sdr_white_nits),
                 pixels_ptr: Arc::as_ptr(&cursor.pixels).cast::<u8>() as usize,
@@ -233,7 +239,7 @@ impl MetaKey {
 /// capture pool nor allocator reuse can alias stale pixels.
 #[derive(Clone)]
 pub(super) struct RepeatKey {
-    source_texture: Arc<ID3D11Texture2D>,
+    source_texture: Arc<CaptureTexture>,
     _cursor_pixels: Option<Arc<[u8]>>,
     _overlay_rgba: Option<Arc<[u8]>>,
     meta: MetaKey,
@@ -356,6 +362,7 @@ impl<K> RepeatCacheCore<K> {
         Ok(())
     }
 
+    #[cfg(any(windows, test))]
     fn matches_with(&self, limit: usize, predicate: impl FnOnce(&K) -> bool) -> bool {
         self.cached
             .as_ref()
@@ -395,6 +402,7 @@ impl<K: PartialEq> RepeatCacheCore<K> {
 }
 
 impl RepeatCache {
+    #[cfg(windows)]
     pub(super) fn matches_meta(&self, image: &GpuImage, meta: &MetaKey, limit: usize) -> bool {
         self.matches_with(limit, |key| key.matches_meta(image, meta))
     }
@@ -588,6 +596,7 @@ mod tests {
             position: [10, 20],
             width: 32,
             height: 32,
+            #[cfg(windows)]
             logic: false,
             sdr_white_nits: crate::cursor::quantize_sdr_white_nits(Some(200.0)),
             pixels_ptr: 0x2000,

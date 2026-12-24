@@ -61,9 +61,19 @@ impl Vhci for Usbip {
         usbip()?.attach(tcp_port, busid)
     }
     fn detach(&self, port: u32, tcp_port: u16, busid: &str) -> Result<()> {
+        // A seat change can revoke permission to attach. Closing an owned
+        // socket must still work without reopening a privileged control node.
+        #[cfg(target_os = "linux")]
+        return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, Some(port));
+        #[cfg(windows)]
         usbip()?.detach(port, tcp_port, busid)
     }
     fn stop(&self, tcp_port: u16, busid: &str) -> Result<()> {
+        // A seat change can revoke permission to attach. Closing an owned
+        // socket must still work without reopening a privileged control node.
+        #[cfg(target_os = "linux")]
+        return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, None);
+        #[cfg(windows)]
         usbip()?.stop(tcp_port, busid)
     }
 }
@@ -76,7 +86,8 @@ fn unplug(vhci: &dyn Vhci, port: Option<u32>, tcp_port: u16, busid: &str) -> Res
     }
 }
 fn usbip() -> Result<butterpollo_win_io::input::UsbipDriver> {
-    butterpollo_win_io::input::UsbipDriver::find().context("usbip-win2 is not installed")
+    butterpollo_win_io::input::UsbipDriver::find()
+        .context("the USB/IP virtual controller is not available")
 }
 
 /// The devices clients forward to this host.

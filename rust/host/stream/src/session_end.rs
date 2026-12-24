@@ -270,7 +270,10 @@ mod tests {
     #[test]
     fn only_a_supervised_host_ended_with_its_session_leaves_as_windows_ends_it() {
         // The code the service retries after "Windows terminated the host" (0x40010004).
+        #[cfg(windows)]
         assert_eq!(exit_code(true, true), Some(1_073_807_364));
+        #[cfg(target_os = "linux")]
+        assert_eq!(exit_code(true, true), Some(0));
         assert_eq!(exit_code(true, false), None);
         assert_eq!(exit_code(false, true), None);
         assert_eq!(exit_code(false, false), None);

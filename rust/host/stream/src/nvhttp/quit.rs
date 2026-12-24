@@ -44,10 +44,15 @@ pub(crate) fn release_parked_pads(
     if !h.controller_sessions.parked(kept) {
         return Ok(());
     }
-    pads::released(&mut pads::System::open()?, || {
+    let release = || {
         h.controller_sessions
             .release_parked(pads::RETIRE_TIMEOUT, kept)
-    })
+    };
+    #[cfg(windows)]
+    return pads::released(&mut pads::System::open()?, release);
+    // evdev and UHID have no numbered XInput slots to wait for.
+    #[cfg(target_os = "linux")]
+    release().map(|_| ())
 }
 /// A Nucleus Co-op player's quit (Moonlight's cancel, WebRTC's stop-host-session): its own
 /// streams end, never the other players' or the host's app, and its slot is kept for the grace

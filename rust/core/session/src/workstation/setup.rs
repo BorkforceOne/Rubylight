@@ -123,6 +123,18 @@ impl SharedFolderConfig {
         {
             return Err(SetupError::InvalidSharedFolderName(self.id));
         }
+        #[cfg(target_os = "linux")]
+        if self.path.is_absolute() {
+            let Some(raw) = self.path.to_str() else {
+                return Err(SetupError::InvalidSharedFolderPath(self.id));
+            };
+            // Only a named local subdirectory can be shared. Validate the original text
+            // because Path::components would silently normalize repeated separators and dots.
+            if raw.len() > MAX_PATH_BYTES || !raw[1..].split('/').all(is_safe_path_segment) {
+                return Err(SetupError::InvalidSharedFolderPath(self.id));
+            }
+            return Ok(());
+        }
         validate_windows_drive_path(&self.path, false)
             .map_err(|_| SetupError::InvalidSharedFolderPath(self.id))
     }
@@ -540,7 +552,7 @@ impl fmt::Display for SetupError {
             Self::InvalidSharedFolderPath(id) => {
                 write!(
                     f,
-                    "shared folder path for id {id} must be an absolute local Windows subdirectory path"
+                    "shared folder path for id {id} must be an absolute local subdirectory path"
                 )
             }
             Self::InvalidRelativePath => {
@@ -1009,13 +1021,18 @@ mod tests {
             );
         }
 
-        // Bad shared folder paths rejected (including whole-drive root `C:\` and POSIX `/srv/work`).
+        // Bad shared folder paths rejected (including whole-drive root `C:\` and non-canonical paths).
         for bad_share in [
             r"C:\",
             r"D:\",
             r"C:\\",
             r"C:Work",
+            #[cfg(not(target_os = "linux"))]
             "/srv/work",
+            "/",
+            "/srv/../work",
+            "/srv//work",
+            "//server/share",
             "C:/Work/Docs",
             r"\\server\share",
             r"\\?\C:\Work",

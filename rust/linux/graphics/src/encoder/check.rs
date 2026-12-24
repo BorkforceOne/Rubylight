@@ -1,0 +1,93 @@
+//! Probing encoders uses the same render node that a stream would use.
+use super::{Device, Encoder, Image, Negotiated, encoder_focus};
+use crate::capture::{Pixel, ahead};
+use anyhow::{Context, Result};
+use butterpollo_config::config::Config;
+use std::time::{Duration, Instant};
+
+pub(super) fn probe_device(display: &str, tuning: &Config) -> Result<Device> {
+    Device::for_probe(display, tuning.get("adapter_name", ""), tuning.get("adapter_pnp_id", ""))
+        .context("the encoder could not open the configured GPU. Check the Graphics card setting and access to the render node")
+}
+
+/// What a stream reports when VA-API does not start on an AMD GPU.
+pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
+    error.context(format!(
+        "the VA-API encoder could not start on {adapter}. Check that libva-mesa-driver is installed and that this user may open the GPU's render node, or select another codec on the device"
+    ))
+}
+/// What a stream reports when NVENC does not start on `adapter`.
+pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
+    error.context(format!(
+        "NVENC could not start on {adapter}. Check that the NVIDIA driver and nvidia-utils are installed and match, close apps that record or stream with it, or select another codec on the device"
+    ))
+}
+/// What a stream reports when VA-API does not start on an Intel GPU.
+pub(super) fn qsv_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
+    error.context(format!(
+        "the VA-API encoder could not start on {adapter}. Check that intel-media-driver is installed and that this user may open the GPU's render node, or select another codec on the device"
+    ))
+}
+
+/// Time spent opening the selected encoder and waiting for its first picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Rehearsed {
+    pub backend: &'static str,
+    pub total: Duration,
+    pub conversion: Option<Duration>,
+    pub picture: Option<Duration>,
+}
+
+impl Encoder {
+    pub fn rehearse(
+        stream: &Negotiated,
+        config: &Config,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Rehearsed>> {
+        if stop() {
+            return Ok(None);
+        }
+        let _early = ahead::early();
+        let began = Instant::now();
+        let mut encoder = Self::new_options(stream, config.get("output_name", ""), config)?;
+        if stop() {
+            return Ok(None);
+        }
+        // Vulkan's import context is the expensive part of NVENC's first launch.
+        if encoder.backend == "nvenc" {
+            let device = encoder.probe.as_ref().context("missing probe device")?;
+            rubylight_linux_encode::prepare_nvenc(Some(device.render_node()?))?;
+        }
+        if stop() {
+            return Ok(None);
+        }
+        let image = Image {
+            width: stream.width,
+            height: stream.height,
+            stride: stream.width as usize * 4,
+            bytes: vec![128; stream.width as usize * stream.height as usize * 4],
+            captured: Instant::now(),
+            pixel: Pixel::Bgra8,
+        };
+        let submitted = Instant::now();
+        let pictures = encoder.encode(&image, true, stream.bitrate_kbps)?;
+        Ok(Some(Rehearsed {
+            backend: encoder.backend(),
+            total: began.elapsed(),
+            conversion: encoder.conversion_setup(),
+            picture: (!pictures.is_empty()).then(|| submitted.elapsed()),
+        }))
+    }
+
+    pub fn check_stream_focus(
+        stream: &Negotiated,
+        config: &Config,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<encoder_focus::Support>> {
+        if stop() {
+            return Ok(None);
+        }
+        let mut encoder = Self::new_options(stream, config.get("output_name", ""), config)?;
+        encoder.probe_focus().map(Some)
+    }
+}

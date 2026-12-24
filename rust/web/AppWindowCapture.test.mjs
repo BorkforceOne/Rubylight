@@ -29,6 +29,16 @@ test('an app streams its window with its own match rules, and empty choices use 
   }
 });
 
+test('changing or clearing the close action also replaces an imported window override', () => {
+  const draft = new AppDraft(app({ 'capture-window-closed': 'end', 'config-overrides': { capture_window_closed: 'display', stream_preset: 'balanced' } }));
+  assert.equal(draft.text('capture-window-closed'), 'display');
+  draft.setText('capture-window-closed', 'end');
+  assert.equal(draft.record()['capture-window-closed'], 'end');
+  assert.deepEqual(draft.record()['config-overrides'], { stream_preset: 'balanced' });
+  draft.setText('capture-window-closed', '');
+  assert.equal(draft.record()['capture-window-closed'], undefined);
+});
+
 test('a device chooses the display or the window for one app', () => {
   const draft = new AppDraft(app({ 'capture-window': 'window' }));
   draft.addDevice('tv');

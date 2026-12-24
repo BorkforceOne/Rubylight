@@ -14,9 +14,9 @@ on:
     # it itself. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
   pull_request:
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', '!client/protocol/vendor/rav1d/**', 'tests/**', '!tests/**/*.md', 'packaging/linux/**', 'packaging/debian/**', 'client/app/src/main/jni/pyrowave-renderer/prebuilt/include/**', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', '.signpath/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/workflows/driver-update.yml', '.github/actions/setup-windows-rust/**', 'tools/wincheck*.py']
   # Weekly, so that main's caches stay fresh when its pushes were tested before (gate below).
   schedule:
     - cron: '47 2 * * 1'
@@ -209,7 +209,7 @@ jobs:
       - id: green
         uses: ./.github/actions/already-green
         with:
-          jobs: test lint web-lint
+          jobs: test lint web-lint linux
   # A tag must match Cargo.toml and have its release notes. When main's run
   # already built and tested the commit, the release reuses that build.
   tag:
@@ -315,6 +315,33 @@ jobs:
         env:
           RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
         run: python3 tools/dev.py wincheck
+  linux:
+    needs: [tag, gate]
+    if: ${{ !cancelled() && needs.tag.result != 'failure' && !needs.tag.outputs.run && needs.gate.outputs.green != 'true' && !inputs.notes }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RUBYLIGHT_CARGO_JOBS: 4
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: '. -> ../../_temp/pool/1'
+          key: linux-host
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Linux host build and test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get -y --no-install-recommends build-dep ./packaging
+          sudo apt-get -y --no-install-recommends install ffmpeg pipewire-bin wireplumber libopus0 libxkbcommon0
+      - name: Check the Linux host and shared crates
+        env:
+          RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
+        run: python3 tools/dev.py check --local --paths Cargo.toml
   # Tests, clippy, web console checks (web-lint) and the release build (windows)
   # run in parallel. A signed release waits for tests and clippy before it asks
   # SignPath, and publish needs all four (checks and windows) and the check of the installed
@@ -483,10 +510,11 @@ jobs:
           npm run check
           node --test "*.test.mjs"
           npm run build
+          RUBYLIGHT_TARGET=linux npm run build
   # What a release candidate and a release rest on: this commit's tests, clippy and console checks, each
   # passed in this run or, on main, in the earlier run gate found. Skipped without one, the run ends red.
   checks:
-    needs: [tag, gate, test, lint, web-lint]
+    needs: [tag, gate, test, lint, web-lint, linux]
     if: ${{ !cancelled() && !needs.tag.outputs.run && !inputs.notes }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -494,17 +522,17 @@ jobs:
     steps:
       - name: Every check passed on this commit
         env:
-          RESULTS: ${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }}
+          RESULTS: ${{ needs.test.result }} ${{ needs.lint.result }} ${{ needs.web-lint.result }} ${{ needs.linux.result }}
           GREEN: ${{ needs.gate.outputs.green }}
           EARLIER: ${{ needs.gate.outputs.run }}
         run: |
-          if [ "$RESULTS" = 'success success success' ]; then exit 0; fi
-          if [ "$RESULTS" = 'skipped skipped skipped' ] && [ "$GREEN" = true ] && [ -n "$EARLIER" ] &&
+          if [ "$RESULTS" = 'success success success success' ]; then exit 0; fi
+          if [ "$RESULTS" = 'skipped skipped skipped skipped' ] && [ "$GREEN" = true ] && [ -n "$EARLIER" ] &&
              [ "$GITHUB_EVENT_NAME $GITHUB_REF" = 'push refs/heads/main' ]; then
-            echo "::notice::tests, clippy and console checks of $GITHUB_SHA passed in $EARLIER"
+            echo "::notice::Windows, Linux and console checks of $GITHUB_SHA passed in $EARLIER"
             exit 0
           fi
-          echo "::error::test, lint, web-lint: $RESULTS"
+          echo "::error::test, lint, web-lint, linux: $RESULTS"
           exit 1
   # The release build and package, and a release's signing.
   windows:

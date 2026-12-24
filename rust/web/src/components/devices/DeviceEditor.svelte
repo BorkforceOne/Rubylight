@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { onMount, tick, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -94,7 +95,7 @@
       draft.perm = withAccess(draft.perm, next);
       // A preset decides co-op too (Play games and Everything join, Watch only does not),
       // except that a device turned off stays off.
-      draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
+      if (!linuxHost) draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
     }
   }
 
@@ -175,7 +176,7 @@
         displays = [];
         displaysError = `Could not list displays: ${reason(error)}`;
       });
-    api.clients
+    if (!linuxHost) api.clients
       .hdrProfiles()
       .then((result) => (profiles = result.profiles.map((profile) => profile.filename)))
       .catch((error: unknown) => {
@@ -345,15 +346,17 @@
   <section>
     <h3>Permissions</h3>
     <AccessChoice legend="This device can" custom value={access} onchange={chooseAccess} />
-    <Toggle
-      label="Can join co-op games"
-      hint={launches
-        ? 'Take a free slot in a co-op game another device started on this PC. Turning it off ends this device’s streams.'
-        : 'Needs Launch apps, which Play games and Everything include.'}
-      checked={joins}
-      disabled={!launches}
-      onchange={setJoins}
-    />
+    {#if !linuxHost}
+      <Toggle
+        label="Can join co-op games"
+        hint={launches
+          ? 'Take a free slot in a co-op game another device started on this PC. Turning it off ends this device’s streams.'
+          : 'Needs Launch apps, which Play games and Everything include.'}
+        checked={joins}
+        disabled={!launches}
+        onchange={setJoins}
+      />
+    {/if}
     <p class="note">
       The first paired device gets Everything. Later devices get what was chosen when they paired.
       Host control, Sleep PC, USB, Approve new devices (for later devices), File transfer and Restart and shut down PC are granted on their own, never with Everything.
@@ -426,7 +429,7 @@
       <Field
         label="Audio output device"
         id="{uid}-audio-sink"
-        hint="Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used."
+        hint={linuxHost ? 'Playback device to capture when PC audio stays on or virtual speakers are off.' : 'Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used.'}
         error={session.metadata?.audio_error ? `Could not list audio devices: ${session.metadata.audio_error}` : undefined}
       >
         <select id="{uid}-audio-sink" class="select" bind:value={draft.audio_sink}>
@@ -496,6 +499,7 @@
   </section>
   </details>
 
+  {#if !linuxHost || draft.ltr_frames}
   <details class="override" bind:open={encoderOpen}><summary>Encoder overrides {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
@@ -518,6 +522,7 @@
     </div>
   </section>
   </details>
+  {/if}
 
   <details class="override" bind:open={presetOpen}><summary>Stream preset {#if presetUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
@@ -545,6 +550,7 @@
   </section>
   </details>
 
+  {#if !linuxHost || draft.background_stream}
   <details class="override" bind:open={backgroundOpen}><summary>Play in the background</summary>
   <section>
     <Toggle
@@ -556,6 +562,7 @@
     <BackgroundGameHint host={hostConfig} again={loadHostConfig} on={draft.background_stream} blocks="Nothing starts on this device while this is on" />
   </section>
   </details>
+  {/if}
 
   <details class="override"><summary>HDR overrides</summary>
   <section>
@@ -571,6 +578,7 @@
           <option value="off">Off</option>
         </select>
       </Field>
+      {#if !linuxHost}
       <Field
         label="HDR color profile"
         id="{uid}-profile"
@@ -587,6 +595,7 @@
           {/each}
         </select>
       </Field>
+      {/if}
     </div>
   </section>
   </details>

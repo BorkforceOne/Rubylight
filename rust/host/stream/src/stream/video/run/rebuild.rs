@@ -405,7 +405,7 @@ pub(super) fn rebuild_encoder_now(
             encoder
                 .as_ref()
                 .and_then(EncoderOutput::device_removed)
-                .or_else(|| DeviceLost::d3d11(&image.gpu.device))
+                .or_else(|| DeviceLost::capture(&image.gpu))
         },
         Instant::now(),
     ) {
@@ -456,7 +456,7 @@ pub(super) fn rebuild_encoder_now(
         );
     }
     progress.mark(crate::stall_watch::Phase::EncoderCreate);
-    let gpu = butterpollo_win_graphics::host_diag::gpu_of(&image.gpu.device);
+    let gpu = butterpollo_win_graphics::host_diag::capture_gpu(&image.gpu);
     let encoder_config = focus.encoder_starts(&thread.h.encoder_starts, gpu, runtime_config);
     match crate::win_bridge::new_encoder_gpu(
         stream,
@@ -500,7 +500,7 @@ pub(super) fn rebuild_encoder_now(
         }
         Err(error) => {
             if let Some(loss) =
-                DeviceLost::d3d11(&image.gpu.device).or_else(|| DeviceLost::from_error(&error))
+                DeviceLost::capture(&image.gpu).or_else(|| DeviceLost::from_error(&error))
             {
                 recovery.device_loss = Some(loss);
                 recovery.record_failure(Instant::now());

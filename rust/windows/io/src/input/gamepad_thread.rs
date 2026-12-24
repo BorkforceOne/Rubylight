@@ -1,6 +1,7 @@
 //! Drive the virtual gamepads off the input thread. Blocking VHF driver
 //! calls must not delay keyboard, mouse, touch or the control stream's
 //! acknowledgements.
+use super::gamepad_signal::{self, Signal, WaitSource};
 use super::gamepads::PadMemory;
 use super::{Event, Gamepads};
 use anyhow::Result;
@@ -9,7 +10,6 @@ use butterpollo_input_policy::steam_feedback::{SteamHaptic, SteamPads};
 use butterpollo_input_policy::{controller_audio, haptics};
 use std::{
     collections::VecDeque,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering},
@@ -18,13 +18,13 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use windows::Win32::{
-    Foundation::{HANDLE, WAIT_FAILED},
-    System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
-};
 
+// Linux builds this file from another crate by path, where nested modules need theirs.
+#[cfg_attr(target_os = "linux", path = "gamepad_thread/losses.rs")]
 mod losses;
+#[cfg_attr(target_os = "linux", path = "gamepad_thread/state.rs")]
 mod state;
+#[cfg_attr(target_os = "linux", path = "gamepad_thread/worker.rs")]
 mod worker;
 
 #[cfg(test)]
@@ -109,7 +109,7 @@ pub(super) trait Pads {
     /// Events a driver signals when feedback is waiting (ViGEmBus's
     /// notification requests): the thread waits on them beside its queue
     /// and polls at once instead of at the next tick.
-    fn wait_handles(&self, _handles: &mut Vec<HANDLE>) {}
+    fn wait_handles(&self, _handles: &mut Vec<WaitSource>) {}
     /// Whether one of [`Pads::wait_handles`]' requests has completed and
     /// waits for the next feedback poll.
     fn feedback_ready(&self) -> bool {
@@ -236,7 +236,7 @@ impl Pads for Gamepads {
     fn feedback_drained(&mut self) -> usize {
         self.take_feedback_drained()
     }
-    fn wait_handles(&self, handles: &mut Vec<HANDLE>) {
+    fn wait_handles(&self, handles: &mut Vec<WaitSource>) {
         Gamepads::wait_handles(self, handles);
     }
     fn feedback_ready(&self) -> bool {
@@ -313,6 +313,7 @@ impl Pads for Gamepads {
     fn recovering_driver() -> bool {
         super::gamepad_backend::recovery_in_progress()
     }
+    #[cfg(windows)]
     fn refused_for_good(error: &anyhow::Error) -> bool {
         super::gamepad_backend::refused_for_good(error)
     }
@@ -322,9 +323,11 @@ impl Pads for Gamepads {
     fn remember(&mut self, memory: PadMemory) {
         Gamepads::remember(self, memory);
     }
+    #[cfg(windows)]
     fn refresh_sign_in_keyboard(&mut self) {
         Gamepads::refresh_sign_in_keyboard(self);
     }
+    #[cfg(windows)]
     fn refresh_due_keyboard(&mut self) {
         Gamepads::refresh_due_keyboard(self);
     }
@@ -342,7 +345,7 @@ struct Shared {
     /// Signalled with `wake` for the gamepad thread, which waits on it and
     /// the drivers' feedback events together; `wake` stays for
     /// [`GamepadThread::wait_ready`].
-    wake_event: OwnedHandle,
+    wake_event: Signal,
     feedback_waker: Mutex<Option<Arc<std::net::UdpSocket>>>,
     /// Set whenever the worker pushes feedback, motion, haptics or speaker frames
     /// for [`GamepadThread::reports`], so idle 1 kHz passes cost one atomic load
@@ -376,8 +379,7 @@ impl Shared {
     /// Wake the gamepad thread and anyone waiting for its pads.
     fn wake(&self) {
         self.wake.notify_all();
-        // SAFETY: `wake_event` is an event handle Shared owns.
-        if let Err(error) = unsafe { SetEvent(HANDLE(self.wake_event.as_raw_handle())) } {
+        if let Err(error) = self.wake_event.set() {
             tracing::error!(%error, "could not wake the virtual controllers' thread");
         }
     }
@@ -478,15 +480,7 @@ impl GamepadThread {
         warnings: Arc<butterpollo_session::session::Warnings>,
         poll: Polling,
     ) -> std::io::Result<Self> {
-        // SAFETY: CreateEventW returned a new auto-reset event, which only
-        // this OwnedHandle owns.
-        let wake_event = unsafe {
-            OwnedHandle::from_raw_handle(
-                CreateEventW(None, false, false, None)
-                    .map_err(std::io::Error::other)?
-                    .0,
-            )
-        };
+        let wake_event = Signal::new()?;
         let shared = Arc::new(Shared {
             warnings: Mutex::new(warnings),
             warnings_version: AtomicU64::new(1),
@@ -839,6 +833,8 @@ impl Drop for GamepadThread {
 }
 
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "gamepad_thread/recovery_tests.rs")]
 mod recovery_tests;
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "gamepad_thread/tests.rs")]
 pub(crate) mod tests;

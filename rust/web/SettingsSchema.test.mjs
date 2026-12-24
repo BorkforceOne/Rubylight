@@ -23,6 +23,21 @@ const settings = new Map(schema.settings.map(setting => [
 ]));
 const categoryOf = setting => schema.categories.find(category => category.id === setting.category);
 
+test('Linux keeps shared encoder IDs and window matching, with a private close default', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));
+  const choices = key => linux.get(key).control.options.map(option => option.value);
+  assert.deepEqual(choices('encoder'), ['auto', 'amf', 'nvenc', 'qsv', 'pyrowave', 'software']);
+  assert.ok(linux.get('encoder_focus').visibleWhen({ encoder: 'software' }));
+  assert.equal(linux.get('encoder_focus').visibleWhen({ encoder: 'amf' }), false);
+  assert.match(linux.get('pairing_pin_popup').details, /SDL 3/);
+  assert.deepEqual(choices('capture_window'), ['display', 'window', 'window_focus']);
+  assert.ok(linux.has('capture_window_exe') && linux.has('capture_window_title'));
+  assert.equal(linux.get('capture_window_closed').default, 'end');
+  assert.equal(own.get('capture_window_closed').default, 'display');
+  assert.equal(linux.has('capture_window_frame'), false);
+});
+
 test('AMF frame caps distinguish automatic, driver default and saved fixed limits', () => {
   const setting = settings.get('amd_max_frame_size');
   assert.equal(setting.default, 'auto');

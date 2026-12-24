@@ -39,6 +39,10 @@ export const NOT_TEXT = {
   // Websites with covers.
   IGDB: true,
   SteamGridDB: true,
+  // Kernel module and hardware API names.
+  vhci_hcd: true,
+  'AMD (VA-API)': true,
+  'Intel (VA-API)': true,
   // Names Windows, Steam or a file gives something.
   'Steam Streaming Speakers': true,
   'steam streaming speakers': true,
@@ -82,8 +86,14 @@ export const NOT_TEXT = {
   'Tiếng Việt': true,
 };
 
-/** Texts of one small word, which looks like an identifier: the files that show it. */
+/** Texts that look like identifiers or paths: the files that show them. */
 export const SMALL_WORDS = {
+  // Localized examples in platform-dependent placeholders, never stored file names.
+  'game.exe': ['components/library/DisplaySettings.svelte'],
+  '%LOCALAPPDATA%\\Game\\Saved\\Config\\GameUserSettings.ini': ['components/library/GameSettingsFiles.svelte'],
+  'D:\\Games': ['components/settings/FoldersControl.svelte'],
+  'D:\\ROMs': ['components/settings/RomProfilesControl.svelte'],
+  'C:\\Emulators\\emu.exe': ['components/settings/RomProfilesControl.svelte'],
   never: ['lib/format.ts', 'components/maintenance/SessionsPanel.svelte'],
   yesterday: ['lib/format.ts'],
   now: ['components/overview/TelemetrySparklines.svelte'],

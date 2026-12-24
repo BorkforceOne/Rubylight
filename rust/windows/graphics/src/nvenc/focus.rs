@@ -2,6 +2,7 @@
 //! and startup focus probe for NVENC.
 
 use super::*;
+pub(super) use butterpollo_media_policy::encoder_focus::feedback::probe_verdict;
 
 /// A map's mode belongs to the session's first configuration, as in OBS. With
 /// the mode switched on by a reconfigure, one PC's driver crashed around the
@@ -299,16 +300,9 @@ impl Encoder {
             self.session.stream.width,
             self.session.stream.height,
         );
-        let half = crate::amf::focus::Grid {
-            width: columns,
-            height: rows,
-            values: (0..columns * rows)
-                .map(|index| if index % columns < columns / 2 { 10 } else { 0 })
-                .collect(),
-        };
         self.session = session;
         self.answers.clear();
-        let measured = self.probe_frames(&half);
+        let measured = self.probe_frames((columns, rows));
         self.focus.fixed = None;
         self.probing = false;
         self.asked.clear();
@@ -318,22 +312,12 @@ impl Encoder {
             std::mem::take(&mut self.answers),
         ))
     }
-    fn probe_frames(&mut self, half: &crate::amf::focus::Grid) -> Result<()> {
+    fn probe_frames(&mut self, blocks: (u32, u32)) -> Result<()> {
         use crate::amf::focus::{PROBE_FRAMES, PROBE_WARMUP};
         let bitrate = self.config.bitrate_kbps;
-        let mirrored = crate::amf::focus::Grid {
-            values: half.values.iter().map(|value| 10 - value).collect(),
-            ..half.clone()
-        };
         for frame in 0..PROBE_WARMUP + 2 * PROBE_FRAMES {
-            self.probing = frame >= PROBE_WARMUP;
-            self.focus.fixed = (frame >= PROBE_WARMUP).then(|| {
-                if frame < PROBE_WARMUP + PROBE_FRAMES {
-                    half.clone()
-                } else {
-                    mirrored.clone()
-                }
-            });
+            self.focus.fixed = encoder_focus::feedback::probe_map(blocks, frame);
+            self.probing = self.focus.fixed.is_some();
             let image = crate::amf::focus::probe_picture(
                 &self.gpu,
                 self.config.width,
@@ -362,32 +346,6 @@ impl Encoder {
             );
         }
         Ok(())
-    }
-}
-
-/// The focus probe's verdict from its QP grids, in frame order: the first
-/// half with the left half important, the rest mirrored. Missing grids
-/// leave the effect unknown, which is `Unsupported`.
-pub(super) fn probe_verdict(
-    codec: u8,
-    grids: Vec<crate::amf::focus::Grid>,
-) -> crate::amf::focus::Probe {
-    use crate::amf::focus::{PROBE_FRAMES, effect, half_delta, verdict};
-    let mean = |grids: &[crate::amf::focus::Grid]| -> Option<f32> {
-        let deltas = grids.iter().map(half_delta).collect::<Option<Vec<_>>>()?;
-        (!deltas.is_empty()).then(|| deltas.iter().sum::<f32>() / deltas.len() as f32)
-    };
-    let (qp_delta, control_delta) = if grids.len() == 2 * PROBE_FRAMES as usize {
-        let (left, right) = grids.split_at(PROBE_FRAMES as usize);
-        effect(mean(left), mean(right))
-    } else {
-        (None, None)
-    };
-    crate::amf::focus::Probe {
-        support: verdict(codec, qp_delta),
-        qp_delta,
-        control_delta,
-        feedback_grid: grids.first().map(|grid| (grid.width, grid.height)),
     }
 }
 

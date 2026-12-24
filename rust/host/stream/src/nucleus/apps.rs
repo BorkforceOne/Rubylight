@@ -162,6 +162,7 @@ pub fn starts_exe(app: &App) -> bool {
 
 /// Refuses a game Rubylight's handler never starts (on a network share, or
 /// Windows' own program) before anything opens its path as SYSTEM.
+#[cfg(windows)]
 pub(super) fn refuse_path(exe_path: &str) -> Result<(), Missing> {
     let windows = std::env::var("SystemRoot").map_err(|error| Missing::Refused {
         reason: format!("Windows' folder is unknown (SystemRoot): {error}"),
@@ -170,6 +171,24 @@ pub(super) fn refuse_path(exe_path: &str) -> Result<(), Missing> {
         Some(reason) => Err(Missing::Refused { reason }),
         None => Ok(()),
     }
+}
+
+/// Folder probes, including a test helper's catalogue, use the local filesystem.
+/// The real Linux backend reports no installed co-op helper.
+#[cfg(target_os = "linux")]
+pub(super) fn refuse_path(exe_path: &str) -> Result<(), Missing> {
+    let path = Path::new(exe_path);
+    if path.is_absolute()
+        && butterpollo_session::network_path::refused(exe_path).is_none()
+        && !path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Ok(());
+    }
+    Err(Missing::Refused {
+        reason: not_on_this_pc(exe_path),
+    })
 }
 
 /// Runs `work` under [`Pc::as_game_user`] so game-folder probes never traverse

@@ -155,6 +155,7 @@ impl Prepared {
         let recreated = fed?;
         if recreated && let Some(display) = &self.display {
             self.output = display.output.clone();
+            #[cfg(windows)]
             self.mode_report.swap_chain(display.swap_chain());
             self.revision = self.revision.wrapping_add(1);
             self.machine.begin_recovery(std::time::Instant::now());
@@ -164,6 +165,7 @@ impl Prepared {
             let (output, generation) = retained.capture_target();
             if generation != self.revision {
                 self.output = output;
+                #[cfg(windows)]
                 self.mode_report.swap_chain(retained.swap_chain());
                 self.revision = generation;
                 self.machine.begin_recovery(std::time::Instant::now());

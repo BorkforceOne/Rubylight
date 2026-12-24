@@ -32,8 +32,10 @@ use windows::Win32::{
 
 mod earlier;
 mod fault;
-pub use earlier::{Crashed, log_earlier};
-pub use fault::{CrashPlace, Fault, crash_of_helper, crash_place, fault};
+mod report;
+pub use earlier::log_earlier;
+pub use fault::{crash_of_helper, crash_place, fault};
+pub use report::{CrashPlace, Crashed, Fault};
 
 static REPORTER: OnceLock<Reporter> = OnceLock::new();
 static WRITING: AtomicU32 = AtomicU32::new(0);

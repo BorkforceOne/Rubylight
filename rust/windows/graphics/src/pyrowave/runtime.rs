@@ -188,41 +188,6 @@ pub(super) fn timed<T>(call: &'static str, run: impl FnOnce() -> T) -> T {
     }
     result
 }
-pub(super) fn interval(config: &Negotiated) -> pyrowave::Interval {
-    // A pause must not buy a larger burst when capture resumes, including for
-    // legacy clients without record framing or critical FEC.
-    pyrowave::Interval::new(
-        butterpollo_media_policy::framegen::Rate(config.fps_millihz()).period(),
-        true,
-    )
-}
-/// Lets one line through per period, for the numbers of a warning whose text must stay fixed so
-/// `Warnings` keeps it to one log line (a text that changes with every frame never dedups).
-#[derive(Default)]
-pub(super) struct Notice {
-    last: Option<Instant>,
-}
-impl Notice {
-    pub(super) fn due(&mut self, now: Instant, period: Duration) -> bool {
-        if self.last.is_some_and(|at| now.duration_since(at) < period) {
-            return false;
-        }
-        self.last = Some(now);
-        true
-    }
-}
-/// The text of the warning for a frame sent in index order though row order was asked for.
-pub(super) fn row_order_dropped_message(packet_size: usize) -> String {
-    format!(
-        "PyroWave row order was dropped for frames that do not fit the wire budget at a packet size of {packet_size}. Raise the bitrate or turn the client's beam racing off."
-    )
-}
-/// The text of the warning for a frame over the transport limit.
-pub(super) fn frame_size_message(limit: usize) -> String {
-    format!(
-        "PyroWave frames were dropped: over the transport limit of {limit} bytes. Lower bitrate or resolution."
-    )
-}
 /// Frames in flight at most: the SDK keeps a bitstream readback for each of
 /// its frame contexts (`PYROWAVE_MAX_FRAME_CONTEXTS` in pyrowave.h).
 pub(super) const MAX_DEPTH: usize = 2;
@@ -246,14 +211,6 @@ pub(super) fn settle(
         bail!("PyroWave GPU completion timed out after 2 seconds");
     }
     Ok(false)
-}
-/// What a frame's readout needs from its submission.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Plan {
-    /// The bitstream budget the encode was given.
-    pub(super) budget: usize,
-    pub(super) kbps: u32,
-    pub(super) interval: Duration,
 }
 /// A frame on the GPU.
 pub(super) struct Flight<L> {

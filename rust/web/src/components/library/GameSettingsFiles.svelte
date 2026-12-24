@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { untrack } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -54,7 +55,9 @@
     if (!uuid) return;
     const ok = await confirm({
       title: `Clear saved settings for ${deviceName || deviceUuid}?`,
-      message: 'This removes the saved per-device file copies and registry snapshots for this game. Its next launch will start from the PC’s current settings.',
+      message: linuxHost
+        ? 'This removes the saved settings for this device. The next launch will use the PC’s current settings.'
+        : 'This removes the saved per-device file copies and registry snapshots for this game. Its next launch will start from the PC’s current settings.',
       confirm: 'Clear saved copy',
     });
     if (!ok) return;
@@ -118,9 +121,13 @@
   <fieldset class="list" aria-describedby="{id}-hint">
     <legend>Game settings files</legend>
     <p class="hint" id="{id}-hint">
-      Each device gets its own copy of these files, such as the game’s resolution and quality. The PC’s own files
-      come back when the game closes. Use the full path; %LOCALAPPDATA%, %APPDATA%, %USERPROFILE% and other Windows
-      variables work.
+      {#if linuxHost}
+        Enter the full path to each settings file. Each device gets its own copy. The PC’s files come back when the game closes.
+      {:else}
+        Each device gets its own copy of these files, such as the game’s resolution and quality. The PC’s own files
+        come back when the game closes. Use the full path; %LOCALAPPDATA%, %APPDATA%, %USERPROFILE% and other Windows
+        variables work.
+      {/if}
     </p>
     {#each draft.settingsFiles as row, index (row.key)}
       {@const error = settingsFileError(row.value)}
@@ -131,7 +138,7 @@
           aria-invalid={error ? 'true' : undefined}
           autocomplete="off"
           spellcheck="false"
-          placeholder="%LOCALAPPDATA%\Game\Saved\Config\GameUserSettings.ini"
+          placeholder={linuxHost ? '/home/user/.config/game/settings.ini' : '%LOCALAPPDATA%\\Game\\Saved\\Config\\GameUserSettings.ini'}
           bind:value={row.value}
         />
         <button
@@ -154,6 +161,7 @@
     </div>
   </fieldset>
 
+  {#if !linuxHost || draft.settingsRegistry.length}
   <fieldset class="list" aria-describedby="{id}-reg-hint">
     <legend>Registry keys</legend>
     <p class="hint" id="{id}-reg-hint">
@@ -188,16 +196,19 @@
     {#if draft.settingsRegistryError && !draft.settingsRegistry.some((row) => settingsRegistryError(row.value))}
       <p class="error" role="alert">{draft.settingsRegistryError}</p>
     {/if}
-    <div>
-      <Button size="sm" icon="plus" onclick={() => draft.settingsRegistry.push(textRow())}>Add registry key</Button>
-    </div>
-    {#if detached}
+    {#if !linuxHost}
+      <div>
+        <Button size="sm" icon="plus" onclick={() => draft.settingsRegistry.push(textRow())}>Add registry key</Button>
+      </div>
+    {/if}
+  </fieldset>
+  {/if}
+  {#if detached}
       <p class="note">
         This app starts its game with detached commands, so the host may not see the game close: the PC’s settings
         come back when the stream ends, even if the game still runs. The last three PC backups are kept.
       </p>
-    {/if}
-  </fieldset>
+  {/if}
 
   {#if failure}
     <p class="error" role="alert">Could not read the saved copies: {failure}</p>

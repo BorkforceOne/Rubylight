@@ -3,9 +3,15 @@
 use super::*;
 use std::collections::VecDeque;
 
+#[cfg_attr(target_os = "linux", path = "tests/feedback_touch.rs")]
 mod feedback_touch;
+#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "tests/past_xinput.rs")]
 mod past_xinput;
+#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "tests/sign_in.rs")]
 mod sign_in;
+#[cfg_attr(target_os = "linux", path = "tests/steam_profiles.rs")]
 mod steam_profiles;
 
 fn touch(id: u8, touchpad: u8, event: u8, pointer: u32) -> Event {
@@ -101,36 +107,37 @@ fn the_steam_controllers_left_grip_bit_reaches_its_own_pad() {
 /// handle itself (#138) closes the pads instead, which only its answer marks.
 #[test]
 fn only_the_drivers_device_removed_error_creates_the_pad_again() {
-    use gamepad_backend::{driver_error, driver_lost};
-    use windows::Win32::Foundation::{E_HANDLE, ERROR_DEVICE_REMOVED};
-    let removed = anyhow::Error::new(windows::core::Error::from_hresult(
-        ERROR_DEVICE_REMOVED.to_hresult(),
-    ));
+    use gamepad_backend::driver_lost;
+    let removed = device_removed_error();
     assert!(device_removed(&removed));
     assert!(!driver_lost(&removed));
     assert!(device_removed(
         &removed.context("the gamepad driver could not report feedback")
     ));
-    let refused = driver_error(windows::core::Error::from_hresult(E_HANDLE));
+    let refused = refused_error();
     assert!(!device_removed(&refused));
     assert!(driver_lost(&refused));
+    #[cfg(windows)]
     assert!(format!("{refused:#}").contains("0x80070006"), "{refused:#}");
     let refused = refused.context("the gamepad driver could not plug a vhf_ds5 controller");
     assert!(driver_lost(&refused), "through added context");
     assert!(!device_removed(&refused));
     // A bare E_HANDLE, not from the driver, is neither.
-    let bare = anyhow::Error::new(windows::core::Error::from_hresult(E_HANDLE));
-    assert!(!device_removed(&bare));
-    assert!(!driver_lost(&bare));
-    assert!(!driver_lost(&driver_error(ERROR_DEVICE_REMOVED.into())));
+    #[cfg(windows)]
+    {
+        let bare = anyhow::Error::new(windows::core::Error::from_hresult(E_HANDLE));
+        assert!(!device_removed(&bare));
+        assert!(!driver_lost(&bare));
+    }
+    assert!(!driver_lost(&gamepad_backend::driver_error(
+        gamepad_backend::fake::removed()
+    )));
     assert!(!device_removed(&anyhow::anyhow!("injected failure")));
     assert!(!driver_lost(&anyhow::anyhow!("injected failure")));
 }
 
 fn refused_error() -> anyhow::Error {
-    gamepad_backend::driver_error(windows::core::Error::from_hresult(
-        windows::Win32::Foundation::E_HANDLE,
-    ))
+    gamepad_backend::fake::refused()
 }
 
 /// #138: a state the driver refuses the handle for marks the pads lost for
@@ -212,7 +219,10 @@ fn a_recreate_without_the_driver_keeps_the_pad_for_the_next_attempt() {
     assert_eq!(pads.profiles.get(&0), Some(&4));
     // A ViGEmBus pad goes through the same plug: the client replaces the
     // target in the same slot if its bus ever reports the device gone.
-    pads.backend = gamepad_backend::Backend::Vigem(vigem::Client::detached().unwrap());
+    #[cfg(windows)]
+    {
+        pads.backend = gamepad_backend::Backend::Vigem(vigem::Client::detached().unwrap());
+    }
     pads.profiles
         .insert(0, butterpollo_input_policy::input_policy::VIGEM_X360);
     assert!(pads.recreate(0).is_err());
@@ -609,6 +619,7 @@ fn custom_guide_button_chord_emulates_guide_on_gamepads() {
 
 impl Gamepads {
     /// Every controller gets a pad that works without focus from `client`.
+    #[cfg(windows)]
     pub(in crate::input) fn on_xinput(client: xinput_pad::Client) -> Self {
         use butterpollo_input_policy::input_policy::XINPUT_X360;
         let mut pads = broken_pads();
@@ -1078,9 +1089,7 @@ fn usbip_disconnect_clears_guide_override() {
 }
 
 fn device_removed_error() -> anyhow::Error {
-    anyhow::Error::new(windows::core::Error::from_hresult(
-        windows::Win32::Foundation::ERROR_DEVICE_REMOVED.to_hresult(),
-    ))
+    gamepad_backend::fake::removed().into()
 }
 
 /// Gamepads whose driver handle is missing: every plug and unplug fails.

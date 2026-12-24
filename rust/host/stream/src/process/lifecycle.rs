@@ -2,25 +2,42 @@
 
 use super::RunningApp;
 use super::commands::{MenuRun, directory, expand};
-use super::focus::{ExitAction, ProcessScan, SETTINGS_WATCH, exit_action, watches_program};
+use super::focus::{
+    ExitAction, ProcessLookup, ProcessScan, SETTINGS_WATCH, exit_action, watches_program,
+};
 use anyhow::Result;
 use butterpollo_session::{session::session_return::Owner, state::App};
 use butterpollo_win_io::process::Process;
 use std::{collections::HashMap, time::Duration};
 
-pub(crate) type WatchGamePrecheck = (
-    String,
-    Vec<(u32, Option<u64>)>,
-    Vec<butterpollo_session::game_settings::Watched>,
-);
+type Watched = butterpollo_session::game_settings::Watched;
 
-impl RunningApp {
-    pub(crate) fn collect_watched_pids(
-        pids: &[(u32, Option<u64>)],
+/// The app lock protects these inputs. Read process state only after releasing it.
+pub(crate) struct WatchGamePrecheck {
+    generation: String,
+    pids: std::collections::BTreeMap<u32, Option<u64>>,
+    extra: Vec<Watched>,
+    #[cfg(target_os = "linux")]
+    group: Option<butterpollo_win_io::process::Group>,
+}
+
+impl WatchGamePrecheck {
+    pub(crate) fn resolve(
+        mut self,
+        _scan: Option<&ProcessScan>,
         image_path: &impl Fn(u32) -> Option<String>,
-    ) -> Vec<butterpollo_session::game_settings::Watched> {
-        pids.iter()
-            .filter_map(|&(pid, expected_started)| {
+    ) -> (String, Vec<Watched>) {
+        #[cfg(target_os = "linux")]
+        if let Some(group) = self.group {
+            let ids =
+                _scan.map_or_else(|| group.members(), |scan| group.members_in(&scan.processes));
+            for pid in ids {
+                self.pids.entry(pid).or_default();
+            }
+        }
+        self.pids.remove(&std::process::id());
+        self.extra
+            .extend(self.pids.into_iter().filter_map(|(pid, expected_started)| {
                 let started = butterpollo_win_io::process::creation_time(pid);
                 if started == 0 || expected_started.is_some_and(|exp| exp != started) {
                     return None;
@@ -31,29 +48,25 @@ impl RunningApp {
                 if butterpollo_win_io::process::creation_time(pid) != started {
                     return None;
                 }
-                watches_program(&program).then_some(butterpollo_session::game_settings::Watched {
+                watches_program(&program).then_some(Watched {
                     pid,
                     started,
                     program,
                 })
-            })
-            .collect()
+            }));
+        (self.generation, self.extra)
     }
+}
 
-    fn collect_watch_inputs(
-        &self,
-    ) -> (
-        Vec<(u32, Option<u64>)>,
-        Vec<butterpollo_session::game_settings::Watched>,
-    ) {
-        let mut pids: std::collections::BTreeMap<u32, Option<u64>> = self
-            .child
-            .as_ref()
-            .and_then(|child| child.process_ids().ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|pid| (pid, None))
-            .collect();
+impl RunningApp {
+    fn collect_watch_inputs(&self) -> WatchGamePrecheck {
+        let mut pids = std::collections::BTreeMap::new();
+        #[cfg(windows)]
+        if let Some(child) = &self.child
+            && let Ok(ids) = child.process_ids()
+        {
+            pids.extend(ids.into_iter().map(|pid| (pid, None)));
+        }
         if let Some(tracker) = &self.steam {
             for (&pid, &started) in &tracker.tracked {
                 pids.insert(pid, Some(started));
@@ -62,7 +75,6 @@ impl RunningApp {
         for (&pid, &started) in &self.foreign {
             pids.insert(pid, Some(started));
         }
-        pids.remove(&std::process::id());
         // A game started through Playnite is no process of this app's: its launch finds
         // them, in the game's folder (issue #82).
         let extra = self
@@ -76,7 +88,13 @@ impl RunningApp {
                     .collect()
             })
             .unwrap_or_default();
-        (pids.into_iter().collect(), extra)
+        WatchGamePrecheck {
+            generation: self.generation.clone(),
+            pids,
+            extra,
+            #[cfg(target_os = "linux")]
+            group: self.child.as_ref().map(Process::group),
+        }
     }
 
     /// Record the programs of the game as the host sees it (the app's processes, the Steam
@@ -88,12 +106,9 @@ impl RunningApp {
             return;
         }
         self.settings_watch = std::time::Instant::now();
-        let (pids, mut processes) = self.collect_watch_inputs();
-        // By id and creation time: a shared helper or the same game started later at the desk
-        // is a process of its own, and never holds the files.
-        processes.extend(Self::collect_watched_pids(&pids, &|pid| {
-            butterpollo_win_io::process::image_path(pid)
-        }));
+        let (_, processes) = self
+            .collect_watch_inputs()
+            .resolve(None, &butterpollo_win_io::process::image_path);
         if let Some(swap) = &mut self.settings_swap {
             swap.watch(processes);
         }
@@ -107,8 +122,7 @@ impl RunningApp {
             return None;
         }
         self.settings_watch = std::time::Instant::now();
-        let (pids, extra) = self.collect_watch_inputs();
-        Some((self.generation.clone(), pids, extra))
+        Some(self.collect_watch_inputs())
     }
 
     pub(crate) fn precheck_adopted(
@@ -158,6 +172,12 @@ impl RunningApp {
         self.frame_generation_waits = None;
         if let Some(lossless) = self.lossless.take() {
             lossless.stop();
+        }
+        // The private compositor and every game inside it shut down as one owned job.
+        // A store tracker is needed only for a desktop client that we leave running.
+        #[cfg(target_os = "linux")]
+        if self.child.as_ref().is_some_and(Process::is_gamescope) {
+            self.steam = None;
         }
         if let Some(tracker) = self.steam.take() {
             butterpollo_win_io::process::stop_processes(&tracker.tracked, self.exit_timeout);
@@ -320,10 +340,26 @@ impl RunningApp {
     }
     /// The processes in `processes` whose program path the Steam game's
     /// tracker has not read yet, for [`ProcessScan::paths`].
-    pub fn unlooked(&self, processes: &[butterpollo_session::steam::Process]) -> Vec<u32> {
-        self.steam
+    pub(crate) fn unlooked(
+        &self,
+        processes: &[butterpollo_session::steam::Process],
+    ) -> ProcessLookup {
+        let ids = self
+            .steam
             .as_ref()
-            .map_or_else(Vec::new, |tracker| tracker.unchecked(processes))
+            .map_or_else(Vec::new, |tracker| tracker.unchecked(processes));
+        ProcessLookup {
+            ids,
+            // A second copy of the game on the login desktop is never part of a private session.
+            #[cfg(target_os = "linux")]
+            group: self
+                .child
+                .as_ref()
+                .filter(|child| child.is_gamescope())
+                .map(Process::group),
+            #[cfg(target_os = "linux")]
+            marker: self.marker.clone(),
+        }
     }
     /// A process list asked for by [`Self::wants_processes`] could not be
     /// read: the next try is a second away, as after a look.
@@ -363,6 +399,12 @@ impl RunningApp {
     }
 
     fn exited_after_watch(&mut self, scan: Option<&ProcessScan>) -> Result<bool> {
+        #[cfg(target_os = "linux")]
+        if let Some(child) = self.child.as_ref().filter(|child| child.is_gamescope())
+            && child.exit_code()?.is_some()
+        {
+            return Ok(true);
+        }
         if let Some(launch) = &self.playnite {
             return Ok(launch.finished());
         }
@@ -373,6 +415,14 @@ impl RunningApp {
                 return Ok(false);
             };
             self.steam_check = std::time::Instant::now();
+            #[cfg(target_os = "linux")]
+            if !scan.marked.is_empty() {
+                for process in &scan.processes {
+                    if scan.marked.contains(&process.pid) {
+                        tracker.seed(process.pid, process.started, &process.name);
+                    }
+                }
+            }
             // Every path the tracker asks for was read with the scan.
             let path = |pid| scan.paths.get(&pid).cloned().flatten();
             match tracker.update(&scan.processes, path) {
@@ -401,7 +451,9 @@ impl RunningApp {
             return Ok(false);
         };
         let code = child.exit_code()?;
-        let waiting = self.wait_all && child.active_processes()? != 0;
+        // The job's children only matter once the main program has exited. On desktops
+        // without delegated cgroups this also saves a full /proc scan on every poll.
+        let waiting = code.is_some() && self.wait_all && child.active_processes()? != 0;
         match exit_action(self.auto_detach, self.started.elapsed(), code, waiting) {
             ExitAction::Running => Ok(false),
             ExitAction::Detached(error) => {
@@ -413,7 +465,7 @@ impl RunningApp {
                 Ok(false)
             }
             ExitAction::Finished => {
-                if code == Some(9009) {
+                if code.is_some_and(super::focus::missing_command) {
                     butterpollo_win_io::tray::launch_error(&self.name, 9009);
                 }
                 Ok(true)

@@ -9,6 +9,8 @@ import { settings as library } from './schema/library';
 import { settings as extensions } from './schema/extensions';
 import { ALWAYS_ON, DIAGNOSTICS, TRAILING_GROUPS, DEBUG_GROUP, asDebugSwitch, asDiagnostic } from './schema/main';
 import { GAMES_PAGE_KEY_SET, tierOf } from './schema/tiers';
+import { linuxHost } from './platform';
+import { linuxSettings } from './schema/linux';
 
 // Topics for search: a setting is found by its topic's name too. What people
 // see is the settings tabs below, which gather these topics.
@@ -74,10 +76,17 @@ const basicKeys = new Set([
   'steam_enabled',
 ]);
 
+const catalog = [...basics, ...video, ...display, ...library, ...extensions];
+const available = linuxHost ? linuxSettings(catalog) : catalog;
+
+/** A known setting in a profile moved from the other host is never a custom key. */
+export const otherPlatform = new Set(linuxHost ? catalog.map(({ key }) => key) : []);
+if (linuxHost) for (const { key } of available) otherPlatform.delete(key);
+
 export const schema: Schema = {
   categories,
   // Always-on features keep their keys, shown only under Debug switches.
-  settings: [...basics, ...video, ...display, ...library, ...extensions]
+  settings: available
     .filter(setting => !setting.pending || ALWAYS_ON.includes(setting.key))
     .map(setting => (ALWAYS_ON.includes(setting.key) ? asDebugSwitch(setting) : setting))
     .map(setting => (DIAGNOSTICS.includes(setting.key) ? asDiagnostic(setting) : setting))

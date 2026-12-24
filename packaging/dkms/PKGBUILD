@@ -1,0 +1,35 @@
+# The Rubylight virtual display driver, built for every kernel by DKMS.
+# Run makepkg in a checkout of the repository: it packages the sources next to it.
+pkgname=rubylight-vdisplay-dkms
+pkgver=$(awk -F'"' '/^#define RVD_VERSION[[:space:]]/ {print $2}' "$startdir/../../kernel/rubylight-vdisplay/rvd_drv.h")
+pkgrel=1
+pkgdesc='Virtual displays for streaming: DRM/KMS driver of the Rubylight host (DKMS)'
+arch=(any)
+url='https://github.com/RamazanKara/Rubylight'
+license=('GPL-2.0-only' 'GPL-2.0-only WITH Linux-syscall-note')
+depends=(dkms)
+optdepends=('linux-cachyos-headers: build for linux-cachyos'
+            'linux-cachyos-lts-headers: build for linux-cachyos-lts'
+            'linux-headers: build for linux'
+            'clang: build for kernels compiled with LLVM'
+            'lld: link for kernels compiled with LLVM')
+provides=("RUBYLIGHT-VDISPLAY-MODULE=$pkgver")
+backup=(etc/modprobe.d/rubylight-vdisplay.conf)
+install=rubylight-vdisplay-dkms.install
+source=()
+
+package() {
+  local driver="$startdir/../../kernel/rubylight-vdisplay" here="$startdir"
+  local src="$pkgdir/usr/src/rubylight-vdisplay-$pkgver"
+
+  # A local kernel build leaves generated .mod.c files in the same folder.
+  install -Dm644 -t "$src" "$driver"/{Kbuild,Makefile} "$driver"/rvd_*.[ch]
+  sed "s/@VERSION@/$pkgver/g" "$here/dkms.conf" >"$src/dkms.conf"
+  install -Dm644 -t "$src/include/uapi" "$driver"/include/uapi/*.h
+  install -Dm644 "$driver"/include/uapi/rubylight_vdisplay.h "$pkgdir/usr/include/rubylight_vdisplay.h"
+  install -Dm644 "$here/60-rubylight-vdisplay.rules" -t "$pkgdir/usr/lib/udev/rules.d"
+  install -Dm644 "$here/sysusers.conf" "$pkgdir/usr/lib/sysusers.d/rubylight-vdisplay.conf"
+  install -Dm644 "$here/modules-load.conf" "$pkgdir/usr/lib/modules-load.d/rubylight-vdisplay.conf"
+  install -Dm644 "$here/modprobe.conf" "$pkgdir/etc/modprobe.d/rubylight-vdisplay.conf"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" "$startdir"/../../docs/linux-vdisplay*.md
+}

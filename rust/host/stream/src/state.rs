@@ -307,6 +307,7 @@ pub struct Host {
     /// The NVIDIA component's download, removal and last failure.
     pub nvidia_component: crate::nvidia_component::NvidiaComponent,
     /// The virtual gamepad driver, looked after while it doesn't work.
+    #[cfg(windows)]
     pub gamepad_driver: crate::gamepad_driver::Driver,
     pub assets: PathBuf,
     /// Persistent Host Hub Sync store (`hub-sync.json`) and lazy SHA-256 cover cache.

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { texts } from './i18n/plugin.mjs';
+import { targetDefines } from './vite.target';
 
 // The standalone browser workstation bundle (docs/designs/32-workstation-mode.md, §§3–4):
 // built separately from the admin console, /play/ and /guest/ into dist/work, which the host
@@ -9,6 +10,7 @@ import { texts } from './i18n/plugin.mjs';
 const web = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  define: targetDefines,
   root: fileURLToPath(new URL('./work', import.meta.url)),
   base: '/work/',
   plugins: [texts({ page: 'work' }), svelte({ configFile: `${web}svelte.config.js` })],

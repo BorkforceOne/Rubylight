@@ -15,7 +15,7 @@ use crate::state::{Launch, Session, Shared};
 /// sitting at it. Both are needed: a co-op player and a game in its own Windows session carry the
 /// mark on the launch, an ordinary background stream in its settings.
 pub fn leaves_pc_alone(launch: &Launch, config: &Config) -> bool {
-    launch.runs_apart() || background::enabled(config)
+    launch.runs_apart() || crate::gamescope::held(launch) || background::enabled(config)
 }
 
 /// Whether `launch` may act on the PC's desktop. Not while its settings can't be read.
@@ -89,7 +89,13 @@ mod tests {
     #[test]
     fn every_kind_of_stream_beside_the_pc_is_refused() {
         type Mark = fn(&mut Launch);
-        let kinds: [(&str, Mark); 3] = [
+        let kinds: &[(&str, Mark)] = &[
+            #[cfg(target_os = "linux")]
+            ("a private Gamescope display", |l| {
+                l.held = Some(Arc::new(
+                    butterpollo_win_io::process::gamescope::reserve(l.app_id).unwrap(),
+                ));
+            }),
             ("background", |l| l.background = Some(true)),
             ("co-op", |l| {
                 l.nucleus = Some(butterpollo_session::session::Seat {
@@ -99,7 +105,7 @@ mod tests {
             }),
             ("a Windows session of its own", |l| l.isolated = true),
         ];
-        for (name, change) in kinds {
+        for &(name, change) in kinds {
             let f = Fixture::new();
             let device = f.client(u32::MAX);
             let refused = || at_the_pc(&f.host, &device.uuid).err();

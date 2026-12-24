@@ -123,13 +123,17 @@ pub fn local(folder: &Path, programs: &[Program]) -> Option<Game> {
         .trim()
         .to_owned();
     let title = name_key(&name);
+    // The Linux scanner already checked the executable bit. Native ELF binaries, scripts
+    // and AppImages need not have an extension. Windows records retain the .exe check.
+    let native = cfg!(target_os = "linux") && folder.is_absolute();
     let program = programs
         .iter()
         .filter(|program| {
             let mut parts = program.path.components().rev();
             let file = parts.next().map(|part| part.as_os_str().to_string_lossy());
-            file.is_some_and(|file| file.to_lowercase().ends_with(".exe") && !helper_program(&file))
-                && program.path.components().count() <= 3
+            file.is_some_and(|file| {
+                (native || file.to_lowercase().ends_with(".exe")) && !helper_program(&file)
+            }) && program.path.components().count() <= 3
                 && parts.all(|part| {
                     matches!(part, Component::Normal(_))
                         && !LOCAL_SKIPPED_FOLDERS

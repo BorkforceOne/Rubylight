@@ -10,6 +10,7 @@ mod background;
 mod capture;
 mod capture_worker;
 use capture_worker::finish_worker;
+pub(crate) mod client_refresh;
 pub mod clipboard_blobs;
 pub mod clipboard_sync;
 mod config;
@@ -952,7 +953,7 @@ impl Media {
             thread::Builder::new()
                 .name("media-ping".into())
                 .spawn(move || {
-                    use std::os::windows::io::AsRawSocket;
+                    use butterpollo_win_io::os::io::AsRawSocket;
                     let mut b = [0; 2048];
                     let raws = [
                         video.as_raw_socket(),
@@ -1113,6 +1114,7 @@ impl Media {
         (s.launch.role == Role::Stream
             && s.launch.nucleus.is_none()
             && !prepared.is_game_window()
+            && !crate::display_session::window_capture(c)
             && !butterpollo_session::background::enabled(c))
         .then(|| {
             // Virtual displays are keyed by their lease identity so streams sharing one

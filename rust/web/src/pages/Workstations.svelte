@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
@@ -933,8 +934,8 @@
     <Button icon="refresh" disabled={mutating} busy={refreshing} onclick={() => void load(true)}>Refresh</Button>
   {/snippet}
   <PageHeader
-    title="Workstations"
-    subtitle="A second Windows desktop on this PC, for work from your other devices."
+    title={linuxHost ? 'MCP computer use' : 'Workstations'}
+    subtitle={linuxHost ? 'Review requests to control this desktop.' : 'A second Windows desktop on this PC, for work from your other devices.'}
     actions={status && !stale ? refresh : undefined}
   />
 
@@ -954,8 +955,10 @@
 
   {#if status === null}
     {#if loadError}
-      <LoadState error={loadError} what="workstation setup" onretry={() => load(false)} />
+      <LoadState error={loadError} what={linuxHost ? 'MCP computer use' : 'workstation setup'} onretry={() => load(false)} />
       <a class="home" href="/" use:link>Back to Home</a>
+    {:else if linuxHost}
+      <Skeleton shape="block" height="148px" label="MCP computer use" />
     {:else}
       <div class="loading-stack">
         <p class="visually-hidden">Check this PC and prepare device access for a separate Windows desktop.</p>
@@ -966,7 +969,7 @@
     {/if}
   {:else}
     {#if loadError && !conflict}
-      <LoadState error={loadError} what="workstation setup" stale onretry={() => load(true)} />
+      <LoadState error={loadError} what={linuxHost ? 'MCP computer use' : 'workstation setup'} stale onretry={() => load(true)} />
     {/if}
 
     {#if pollError && !stale}
@@ -1025,6 +1028,10 @@
       {/key}
     {/if}
 
+    {#if linuxHost}
+      {#if !activeAgent}<p class="muted">No pending request or active agent.</p>{/if}
+      <Button href="/settings/advanced?setting=mcp_computer_use_enabled" icon="settings">MCP settings</Button>
+    {:else}
     {#if status.access.emergency && !stale}
       <Banner tone="warn" title={status.access.emergency === 'disconnecting' ? 'Disconnecting everyone from Work' : 'Work disconnected at this PC'}>
         All new connections need approval at this PC until Rubylight restarts. Saved permissions still apply after restart.
@@ -1201,6 +1208,7 @@
         <ActivityPanel activity={status.access.activity} />
       {/if}
     </div>
+    {/if}
   {/if}
 </div>
 

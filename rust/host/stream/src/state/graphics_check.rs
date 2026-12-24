@@ -64,6 +64,9 @@ impl Check {
 impl Host {
     /// Starts the check on a thread of its own. The error says why it cannot run now.
     pub fn start_graphics_check(self: &Arc<Self>, attempt: Try) -> Result<(), &'static str> {
+        if crate::win_bridge::hardware_stopped() {
+            return Err(crate::win_bridge::GPU_STOPPED);
+        }
         if self.launching_or_streaming() {
             return Err("A stream is running. End it first, then start the check.");
         }

@@ -19,6 +19,16 @@ pub fn valid_folder_id(id: &str) -> bool {
 /// verbatim path (`\\.\`, `\\?\`), a relative path, `.` or `..`, and a
 /// colon past the drive (an alternate data stream) are refused.
 pub fn valid_folder_root(path: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(local) = path.strip_prefix('/') {
+        // Use the spelling the user supplied. Path::components erases some
+        // repeated separators and dots. Never grant the whole filesystem.
+        return !path.chars().any(char::is_control)
+            && !path.contains(['\\', ':'])
+            && local
+                .split('/')
+                .all(|segment| !matches!(segment, "" | "." | ".."));
+    }
     let bytes = path.as_bytes();
     bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
@@ -61,7 +71,7 @@ pub(super) fn parse_shared_folders(text: &str) -> Result<Vec<SharedFolderConfig>
         }
         if !folder.path.to_str().is_some_and(valid_folder_root) {
             return Err(format!(
-                "shared folder {} is not a folder on a drive of this PC: {}",
+                "shared folder {} needs an absolute local path: {}",
                 folder.id,
                 folder.path.display()
             ));

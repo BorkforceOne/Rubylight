@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { onDestroy } from 'svelte';
   import Button from '../Button.svelte';
   import { api } from '../../lib/api';
@@ -45,8 +46,9 @@
     if (action || phase === 'stopped') return;
     const ok = await confirm({
       title: 'Quit Rubylight?',
-      message:
-        'Streaming stops and this console goes offline.\n\nWhen Rubylight runs as a service, Windows restarts it after a crash but not after Quit. It stays stopped until you start the service again or restart the PC.',
+      message: linuxHost
+        ? 'Streaming stops and this console goes offline. Start Rubylight again to reconnect.'
+        : 'Streaming stops and this console goes offline.\n\nWhen Rubylight runs as a service, Windows restarts it after a crash but not after Quit. It stays stopped until you start the service again or restart the PC.',
       confirm: 'Quit',
       danger: true,
     });

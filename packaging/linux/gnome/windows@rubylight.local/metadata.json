@@ -1,0 +1,8 @@
+{
+  "uuid": "windows@rubylight.local",
+  "name": "Rubylight Windows",
+  "description": "Allow the installed Rubylight host to identify application windows on the current GNOME workspace for single-window streaming.",
+  "shell-version": ["47", "48", "49", "50", "51"],
+  "version": 1,
+  "url": "https://github.com/RamazanKara/Rubylight"
+}

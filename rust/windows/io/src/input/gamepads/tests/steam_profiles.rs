@@ -150,6 +150,7 @@ fn a_plug_keeps_the_slots_free_and_stops_where_the_driver_says_so() {
 
 /// A ViGEmBus pad goes with its client's handle: its slot isn't reserved for
 /// a later unplug no other client could do.
+#[cfg(windows)]
 #[test]
 fn a_vigem_pad_that_will_not_unplug_frees_its_slot_with_its_client() {
     let _stranded = stranded_slots();
@@ -435,7 +436,11 @@ fn steam_controls_say_why_they_got_no_steam_controller() {
         "{old_driver}"
     );
     assert!(
-        old_driver.contains("Run Rubylight setup again"),
+        old_driver.contains(if cfg!(windows) {
+            "Run Rubylight setup again"
+        } else {
+            "/dev/uhid"
+        }),
         "{old_driver}"
     );
     // Motion kept a DualSense: the warning names the pad it got.

@@ -1,26 +1,13 @@
 //! Reads back, at the next start, where an earlier host died: the crash reporter's minidump names
 //! the module and the place in it, and nothing but the dump survives the process.
 
-use serde::Serialize;
+use super::{CrashPlace, Fault};
 use std::{
     fmt,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-
-/// What the crash reporter left of one process.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fault {
-    /// No dump: the process was ended, the power went, or the fault bypassed the reporter.
-    NoReport,
-    /// A panic of its own, or the dump doesn't say where it crashed.
-    Unknown,
-    /// The file name of the module whose code failed, such as `nvEncodeAPI64.dll`, then those of
-    /// the modules that had called it, nearest first, up to the program itself. Read off the
-    /// stack without unwinding it, so a value left there by an earlier call can name one too many.
-    Modules(Vec<String>),
-}
 
 /// The crash of process `pid` reported at `since_ms` (Unix time) or later in the profile
 /// `directory`. A process ID is used again, so an older dump is another process's.
@@ -88,24 +75,6 @@ impl Dump {
     pub(super) fn read(&self) -> Option<Crash> {
         crash(&mut File::open(&self.path).ok()?)
     }
-}
-
-/// Where a crash happened, for the console and the support file: file names, versions and numbers,
-/// never a folder or anything the process had in memory.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct CrashPlace {
-    /// The version of the program that crashed.
-    pub rubylight: Option<String>,
-    /// Such as `0xC0000005`. None after a panic of the program's own.
-    pub code: Option<String>,
-    /// None after a panic, and for an address in no module.
-    pub module: Option<String>,
-    pub module_version: Option<String>,
-    /// How far from the module's beginning.
-    pub offset: Option<String>,
-    /// The module is the program itself.
-    #[serde(skip)]
-    pub own: bool,
 }
 
 /// What the dump at `path` says of where its process crashed. None: it can't be read.

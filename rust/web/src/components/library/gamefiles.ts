@@ -2,6 +2,8 @@
 // when the session ends, as `game-files` in the app or in a device's block. The host checks
 // them when the app is saved and again at launch (rust/core/src/game_files.rs); the checks here
 // only spare a round trip.
+import { linuxHost } from '../../lib/platform';
+import { localLinuxPath } from '../../lib/paths';
 
 export const GAME_FILES_KEY = 'game-files';
 /** The most keys one list holds. */
@@ -90,7 +92,7 @@ export function pathError(text: string): string {
   const path = text.trim();
   if (!path) return 'Name the file.';
   if (path.length > MAX_PATH) return 'The path is too long.';
-  if (/^[\\/]/.test(path)) return 'Network and device paths are not taken. Name a file in the game’s folder.';
+  if (/^[\\/]/.test(path) && !(linuxHost && localLinuxPath(path))) return 'Network and device paths are not taken. Name a file in the game’s folder.';
   const drive = /^[a-zA-Z]:[\\/]/.test(path);
   if (path.slice(drive ? 2 : 0).includes(':')) return 'A colon belongs only after the drive letter.';
   if (path.split(/[\\/]/).some((part) => part.trim() === '..')) return 'Name the file inside the game’s folder, without ..';
@@ -98,6 +100,7 @@ export function pathError(text: string): string {
   return '';
 }
 
+const samePath = (a: string, b: string) => linuxHost ? a.trim() === b.trim() : same(a, b);
 const same = (a: string, b: string) => a.trim().replace(/\//g, '\\').toLowerCase() === b.trim().replace(/\//g, '\\').toLowerCase();
 
 /** What is wrong with a row, or ''. A blank row is dropped when saving and is not an error. */
@@ -114,7 +117,7 @@ export function gameFileError(row: GameFileRow, rows: GameFileRow[]): string {
   if (key.length > MAX_TEXT) return 'The key is too long.';
   if (
     rows.some(
-      (other) => other !== row && same(other.path, row.path) && same(other.section, row.section) && same(other.key, row.key),
+      (other) => other !== row && samePath(other.path, row.path) && same(other.section, row.section) && same(other.key, row.key),
     )
   )
     return 'Listed twice.';

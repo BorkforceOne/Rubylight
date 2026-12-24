@@ -280,7 +280,7 @@ impl Server {
         warnings: Option<&Warnings>,
         oversized_warn: &mut crate::network::Throttle,
     ) -> bool {
-        let (len, from) = match socket.recv_from(buffer) {
+        let (len, from) = match butterpollo_win_io::net::receive_datagram(socket, buffer) {
             Ok(received) => received,
             Err(error)
                 if matches!(
@@ -297,7 +297,7 @@ impl Server {
             // Windows reports an ICMP reset or oversized UDP datagram (`WSAEMSGSIZE`, 10040)
             // on receive; keep serving other requests instead of tearing down the DSU server.
             Err(error) if butterpollo_win_io::net::datagram_lost(&error) => {
-                if error.raw_os_error() == Some(10040)
+                if butterpollo_win_io::net::datagram_too_large(&error)
                     && let Some(skipped) = oversized_warn.allow()
                 {
                     tracing::warn!(
@@ -687,19 +687,23 @@ mod tests {
         assert!(len >= 20, "expected DSU version reply, got {len} bytes");
         assert_eq!(&reply[0..4], b"DSUS");
 
-        // 3. Fatal receive error (`WSAEINVAL` on an unbound socket) must stop the loop and record the console warning.
-        let raw = socket2::Socket::new(
-            socket2::Domain::IPV4,
-            socket2::Type::DGRAM,
-            Some(socket2::Protocol::UDP),
-        )
-        .unwrap();
-        let unbound: UdpSocket = raw.into();
-        let fatal_warnings = Warnings::default();
-        assert!(!server.receive_one(&unbound, &mut buf, Some(&fatal_warnings), &mut throttle));
-        let snap = fatal_warnings.snapshot();
-        assert_eq!(snap.len(), 1);
-        assert_eq!(snap[0].code, WARNING);
+        // Linux permits receiving on an unbound UDP socket.
+        #[cfg(windows)]
+        {
+            // 3. Fatal receive error (`WSAEINVAL` on an unbound socket) must stop the loop and record the console warning.
+            let raw = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::DGRAM,
+                Some(socket2::Protocol::UDP),
+            )
+            .unwrap();
+            let unbound: UdpSocket = raw.into();
+            let fatal_warnings = Warnings::default();
+            assert!(!server.receive_one(&unbound, &mut buf, Some(&fatal_warnings), &mut throttle));
+            let snap = fatal_warnings.snapshot();
+            assert_eq!(snap.len(), 1);
+            assert_eq!(snap[0].code, WARNING);
+        }
     }
 
     #[test]

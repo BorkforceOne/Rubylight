@@ -291,7 +291,8 @@ impl Settings {
     /// and Steam while its own switch is on, so the Library's switch shows the setting.
     pub fn enabled(&self, source: Source) -> bool {
         match source {
-            Source::Local => !self.local_folders.is_empty(),
+            // A Linux host also reads installed game entries from the application menu.
+            Source::Local if !self.local_folders.is_empty() => true,
             Source::Rom => !self.rom_profiles.is_empty(),
             Source::Steam => self.steam,
             _ => self.options(source).is_some_and(|options| options.enabled),
@@ -332,6 +333,13 @@ impl Settings {
     /// subfolder of a configured folder that is not left out. The scan says
     /// nothing about one it does not read.
     pub fn reads_local(&self, id: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        if ["menu:", "lutris:", "bottles:"]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+        {
+            return self.enabled(Source::Local);
+        }
         let folder = folder_key(id);
         folder.rsplit_once('\\').is_some_and(|(parent, _)| {
             self.local_folders
@@ -362,6 +370,14 @@ pub fn folder_key(path: &str) -> String {
         .trim_matches('"')
         .trim()
         .trim_end_matches(['\\', '/']);
+    // Keep case for Linux paths and their already normalized keys. Otherwise two
+    // different ROMs or game folders can acquire the same stable library id.
+    if cfg!(target_os = "linux")
+        && path.starts_with(['/', '\\'])
+        && !path[1..].starts_with(['/', '\\'])
+    {
+        return path.replace('/', "\\");
+    }
     if path.contains('/') {
         path.replace('/', "\\").to_lowercase()
     } else {

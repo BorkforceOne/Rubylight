@@ -399,6 +399,13 @@ pub fn reconcile_at(
             return true;
         }
         let id = app["launcher-id"].as_str().unwrap_or("");
+        // The Linux application menu can be read with no game folders configured.
+        // A missing folder game then says nothing about whether it is still installed.
+        #[cfg(target_os = "linux")]
+        if source == Source::Local && settings.local_folders.is_empty() && !settings.reads_local(id)
+        {
+            return true;
+        }
         if options.excludes(id, app["name"].as_str().unwrap_or("")) {
             return false;
         }

@@ -33,7 +33,11 @@ Each Rust module opens with a `//!` header saying what it owns. The index is bui
 | `rubylight-wire`, `rubylight-native-api`, `rubylight-traverse` | `client/protocol/{wire,native-api,traverse}/` | Also shared: codecs, packet crypto and error correction; the types of the [native API](native-api.md); reaching a paired host from outside its network. |
 | `butterpollo-{crypto, config, media-policy, input-policy, session}` | `rust/core/` | Protocol, state and policy without a Windows call. Decisions are plain functions over plain values, tested on any OS. |
 | `butterpollo-win-{abi, pnp, graphics, display, io}` | `rust/windows/` | Everything that calls Windows: C bindings and shaders (`abi/`), device health (`pnp/`), capture, conversion, encoding and Radeon control (`graphics/`), display layout and recovery (`display/`), audio, input, processes, network and tray (`io/`). |
-| `butterpollo-{stream, webrtc, web}`, `butterpollo` | `rust/host/` | The running host: it asks core what to do and windows to do it. `rust/host/` itself is the thin binary. |
+| `butterpollo-{stream, webrtc, web}`, `butterpollo` | `rust/host/` | The running host asks core what to do. Cargo selects the Windows or Linux implementation. `rust/host/` itself is the thin binary. |
+| `rubylight-linux-{desktop, display, vdisplay}` | `rust/linux/` | Compositor and window identity, display modes and privacy curtains, and the optional kernel display interface. |
+| `rubylight-linux-{graphics, wlcapture, screencast, convert, encode}` | `rust/linux/` | Linux frame ownership, direct Wayland and PipeWire capture, Vulkan conversion, hardware and software encoding. |
+| `rubylight-transport` | `rust/transport/` | UDP batch boundaries, retry deadlines, source-pinned replies and native Linux and Windows socket operations. Check with `cargo test -p rubylight-transport`. |
+| `rubylight-linux-{io, limiter}` | `rust/linux/` | Audio, input, game launch, login sessions, networking and the in-game Vulkan layer. |
 | `butterpollo-host-tests`, `rubylight-interop` | `tests/host/`, `tests/interop/` | Tests of the whole host, and of the host with Nightjar's engine. Both switch on the host crates' `test-support` feature. |
 | console | `rust/web/` | The Svelte console, served by the host from files. |
 | website | `www/` | rubylight.de: static pages built with Astro. `www/README.md` says how to work on it and how it goes online. Its addresses are in `www/src/i18n/routes.ts`, the help pages come from this repository's documents through `www/src/docs/`, the web server is in `www/deploy/`, `www/tools/verify.mjs` checks a finished build, and `www/tools/moved.mjs` makes the pages that stay at the old addresses on GitHub Pages. |
@@ -51,7 +55,7 @@ A behaviour usually has three homes. `rust/core/media-policy/src/encoder_policy.
 | Session thread | [`spawn_session`](../rust/host/stream/src/stream/video.rs), then [`start_media`, `spawn_audio`](../rust/host/stream/src/stream/video/setup.rs), the loop [`run`](../rust/host/stream/src/stream/video/run.rs) and `rust/host/stream/src/stream/video/teardown.rs` |
 | Capture | One worker for all streams that need the same picture (`CaptureKey`): `rust/host/stream/src/stream/capture_worker.rs`, handing out the newest frame through `rust/host/stream/src/stream/capture.rs`; the ways to capture are in `rust/windows/graphics/src/capture.rs` and `capture/`, the choice between them in `rust/core/media-policy/src/capture_policy.rs` |
 | Convert | `rust/windows/graphics/src/compute.rs` (D3D12 compute), `rust/windows/graphics/src/gpu_color.rs` (D3D11), both from `rust/windows/abi/src/shaders/color.hlsl` |
-| Encode | [`configure_encoder`](../rust/host/stream/src/stream.rs) builds an [`Encoder`](../rust/windows/graphics/src/encoder.rs), an enum over AMF, NVENC, [Intel Quick Sync](../rust/windows/graphics/src/qsv.rs) and PyroWave; which one is [`backend`](../rust/core/media-policy/src/encoder_policy.rs) |
+| Encode | [`configure_encoder`](../rust/host/stream/src/stream.rs) selects the [Windows](../rust/windows/graphics/src/encoder.rs) or [Linux](../rust/linux/graphics/src/encoder.rs) encoder through [shared policy](../rust/core/media-policy/src/encoder_policy.rs). [`Encoded`](../rust/core/media-policy/src/encoded.rs), [buffer reuse](../rust/core/media-policy/src/frame_pool.rs) and [PyroWave framing](../rust/core/media-policy/src/pyrowave/encode.rs) are common. |
 | Packetize, send | [`spawn`, `submit`](../rust/host/stream/src/video_send.rs), `rust/host/stream/src/pyrowave_send.rs` for PyroWave, `rust/host/stream/src/stream/slices.rs` for the inline path; formats in `rust/core/media-policy/src/packet.rs` |
 | Control, input | `rust/host/stream/src/stream/control.rs` and `stream/control/` run ENet and dispatch each message by its id; injection is `rust/windows/io/src/input.rs` and `input/` |
 | Audio | `rust/host/stream/src/stream/audio.rs`, `audio_encoder.rs` and `audio_sink.rs` beside it; capture is `rust/windows/io/src/audio.rs` |
@@ -94,6 +98,16 @@ This table has the areas whose files are named differently, and what their heade
 | Setup, drivers | `rust/setup/src/`, `rust/drivers/` | Repair: `rust/setup/src/repair.rs`; a missing driver comes back through `rust/service/src/driver_watch.rs` and `rust/setup/src/install/driver_repair.rs`. Who may use a driver: `rust/setup/src/install/gamepad_access.rs` and `rust/windows/pnp/src/usb_driver.rs`, which the host has too. |
 | Tray, warnings | `rust/windows/io/src/tray/status.rs`, `rust/host/stream/src/runtime.rs` (`user_action`), `rust/host/stream/src/host_warnings.rs` (`problem`) | Warnings for the player's own device: `rust/core/session/src/native/doctor.rs`, shown by `client/protocol/policy/src/stream_problems.rs`. |
 | Probes | `rust/probes/src/` | Several change real settings and say so in their header. The six without tests need `--features dev-probes`: `python tools/dev.py cargo -- run -p butterpollo-probes --features dev-probes --bin <name>`. |
+
+### Linux host
+
+| Change | Start here |
+| --- | --- |
+| Source or window ownership | `rust/linux/graphics/src/capture/source.rs`, `rust/linux/desktop/src/windows.rs`, `rust/linux/graphics/src/capture/window.rs` and `rust/linux/graphics/src/capture/x11.rs`. |
+| Private game session | `rust/host/stream/src/gamescope.rs` reserves the launch. `rust/linux/desktop/src/gamescope.rs` tracks its display. `rust/linux/screencast/src/lib.rs` opens the matching PipeWire node. |
+| Seat change, input and pacing | `rust/linux/io/src/process/seat.rs`, `rust/linux/io/src/input.rs`, `rust/linux/io/src/limiter.rs` and `rust/transport/src/linux.rs`. |
+| Encoder selection and loss | `rust/linux/graphics/src/encoder.rs`, `rust/linux/graphics/src/device_loss.rs`, `rust/linux/encode/src/lib.rs`. |
+| Package and console | `packaging/linux/build.sh`, `packaging/linux/stage.sh`, `rust/web/src/lib/schema/linux.ts` and [Linux installation](linux-install.md). |
 
 ### Workstation, Work and background games
 
@@ -156,6 +170,7 @@ The host says what it offers in three places: serverinfo fields ([`serverinfo_fi
 
 | Change | Test |
 | --- | --- |
+| Linux backend | `python3 tools/dev.py cargo -- test --locked -p rubylight-linux-io limiter::` for frame caps. Substitute the affected crate and module. Run `tests/linux/e2e.py` and `tests/linux/clients.py` only with private profiles and a separate display and audio session. |
 | A decision in core | The module's own tests: `python tools/dev.py cargo -- test -p butterpollo-<crate> --locked <module>` (`crypto`, `config`, `media-policy`, `input-policy`, `session`). No GPU, any OS. |
 | Launch, resume, reconnect, control messages, roaming, session end | `tests/host/tests/reconnect_tests.rs` and the files under `tests/host/tests/reconnect_tests/`: the real HTTP, RTSP, ENet and session workers on loopback with a fake capture, encoder and input. Start here for a session bug: it needs no GPU, driver or service. |
 | Anything Nightjar and the host must agree on | `tests/interop/` (`python tools/dev.py cargo -- test -p rubylight-interop --locked`) runs Nightjar's engine against this host in one process. |

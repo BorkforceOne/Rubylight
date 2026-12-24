@@ -5,10 +5,12 @@ use crate::workstation::{WorkstationRuntime, recovery::RecoveryJournalV2};
 use butterpollo_media_policy::rtsp::{Negotiated, WebRtcCodec};
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
-use butterpollo_session::workstation::supervisor::{Refusal, RefusalReason, RefusalStep};
+#[cfg(any(windows, test))]
+use butterpollo_session::workstation::supervisor::Refusal;
+use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
 use butterpollo_win_io::workstation::supervisor::setup as windows;
 use butterpollo_win_io::workstation::{
-    Edition, SignedIn, credential_guard,
+    Edition, SignedIn,
     desktop::SignIn,
     identity::ApprovedExecutable,
     signed_in_at_the_screen,
@@ -43,7 +45,9 @@ const MEASURE: &str = RefusalReason::WorkerCheck.text();
 const CLIPBOARD_HISTORY: &str = RefusalReason::ClipboardHistory.text();
 const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();
 const CLIPBOARD_PRIVACY: &str = RefusalReason::ClipboardPrivacy.text();
+#[cfg(any(windows, test, feature = "test-support"))]
 const OWNER_SIGN_IN: &str = RefusalReason::OwnerSignIn.text();
+#[cfg(any(windows, test))]
 const CREDENTIAL_GUARD: &str = "Windows could not sign in to the child session because Credential Guard is running on this PC. Credential Guard doesn't let Windows pass your sign-in on to Work, so signing in again with your password doesn't help. Work can't start while Credential Guard is on. If someone else manages this PC, ask them before you change it.";
 const OWNER_IDENTITY: &str = RefusalReason::OwnerIdentity.text();
 const OWNER_REDIRECTION: &str = RefusalReason::OwnerRedirection.text();
@@ -88,6 +92,7 @@ pub fn blocker(path: &Path) -> Option<StartupBlocker> {
 
 /// Credential Guard is asked for only once Windows has refused the sign-in, so it is never blamed
 /// for a listener that did not answer, nor on a PC where Work starts.
+#[cfg(any(windows, test))]
 fn sign_in_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
     guarded: impl FnOnce() -> Option<bool>,
@@ -107,7 +112,11 @@ fn measurement_reason(
     error: &butterpollo_session::workstation::provider::ProviderError,
 ) -> &'static str {
     match RefusalReason::from_error(error) {
-        Some(RefusalReason::OwnerSignIn) => sign_in_reason(error, credential_guard::running),
+        #[cfg(windows)]
+        Some(RefusalReason::OwnerSignIn) => sign_in_reason(
+            error,
+            butterpollo_win_io::workstation::credential_guard::running,
+        ),
         Some(reason) => reason.text(),
         None => MEASURE,
     }
@@ -841,11 +850,11 @@ pub(in crate::workstation) fn for_game(
 ) -> WindowsServices {
     let apps = Approved::from([(app.into(), Default::default())]);
     let mut services = provider(host, true, false, app.into(), apps, Arc::new(NoBrowser));
-    services.worker = services
-        .worker
-        .with_video(video)
-        .for_game(app)
-        .drawn_faster(true);
+    services.worker = services.worker.with_video(video).for_game(app);
+    #[cfg(windows)]
+    {
+        services.worker = services.worker.drawn_faster(true);
+    }
     services.for_game = true;
     services
 }
@@ -1271,6 +1280,7 @@ mod tests {
 
     /// An updater or a virus scanner that has a program for a moment doesn't
     /// cost Work that program.
+    #[cfg(windows)]
     #[test]
     fn the_check_waits_for_a_program_that_is_being_updated() {
         let fixture = crate::state::test_support::Fixture::new();

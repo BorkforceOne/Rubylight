@@ -704,8 +704,8 @@ fn monitor_with_keeps_transient_launcher_folder_fallback_without_resleeping() {
         }
         fn image_path(&self, pid: u32) -> Option<String> {
             match pid {
-                10 => Some(r"C:\Games\MyGame\launcher.exe".into()),
-                20 => Some(r"C:\Games\MyGame\game.exe".into()),
+                10 => Some(r"C:/Games/MyGame/launcher.exe".into()),
+                20 => Some(r"C:/Games/MyGame/game.exe".into()),
                 _ => None,
             }
         }
@@ -783,7 +783,7 @@ fn monitor_with_keeps_transient_launcher_folder_fallback_without_resleeping() {
 
     assert_eq!(
         *applies.lock().unwrap(),
-        vec![(10, None), (20, Some(r"C:\Games\MyGame".into())),]
+        vec![(10, None), (20, Some(r"C:/Games/MyGame".into())),]
     );
     assert_eq!(
         launch_waits.load(Ordering::Acquire),
@@ -1160,8 +1160,8 @@ mod hsc10_tests {
             fn image_path(&self, pid: u32) -> Option<String> {
                 self.probes.fetch_add(1, Ordering::Relaxed);
                 match pid {
-                    200 => Some(r"C:\Game\launcher.exe".into()),
-                    201 => Some(r"C:\Game\game.exe".into()),
+                    200 => Some(r"C:/Game/launcher.exe".into()),
+                    201 => Some(r"C:/Game/game.exe".into()),
                     _ => None,
                 }
             }

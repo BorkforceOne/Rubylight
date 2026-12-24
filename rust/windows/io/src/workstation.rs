@@ -5,9 +5,7 @@
 use anyhow::{Context, Result};
 use butterpollo_session::workstation::supervisor::RefusalStep;
 use serde::Serialize;
-use std::cell::Cell;
 use std::mem::size_of;
-use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     ERROR_NOT_FOUND, ERROR_SUCCESS, GetLastError, SetLastError, WIN32_ERROR,
 };
@@ -462,56 +460,9 @@ pub(crate) fn session_field(session: u32, kind: WTS_INFO_CLASS) -> Option<String
     }
 }
 
-// Notifications are sticky, including changes reverted between calls. In
-// addition to those checks, read back the actual settings during a burst.
-// Neither a packet nor an identity check can extend the readback interval.
-const ROUTE_READBACK: Duration = Duration::from_millis(100);
-
-fn readback_due(last: Option<Instant>, now: Instant) -> bool {
-    last.and_then(|at| now.checked_duration_since(at))
-        .is_none_or(|age| age >= ROUTE_READBACK)
-}
-
-/// One such readback, shared by everything on its thread that depends on the same settings.
-#[derive(Default)]
-pub struct Readback(Cell<Option<Instant>>);
-
-impl Readback {
-    /// When the last one that found everything in place began.
-    fn last(&self) -> Option<Instant> {
-        self.0.get()
-    }
-
-    /// `unchanged` says whether Windows has reported a change, `read` asks for the settings.
-    pub fn check(
-        &self,
-        unchanged: impl Fn() -> Result<()>,
-        read: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let last = self.0.take();
-        if readback_due(last, Instant::now()) {
-            return self.renew(unchanged, read);
-        }
-        unchanged()?;
-        self.0.set(last);
-        Ok(())
-    }
-
-    /// Asks also when the last time was a moment ago. After a failure the next check does.
-    fn renew(
-        &self,
-        unchanged: impl Fn() -> Result<()>,
-        read: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        self.0.set(None);
-        let started = Instant::now();
-        unchanged()?;
-        read()?;
-        unchanged()?;
-        self.0.set(Some(started));
-        Ok(())
-    }
-}
+mod readback;
+pub use readback::Readback;
+use readback::readback_due;
 
 /// Identifies a sign-in across a child desktop's connect/disconnect sequence.
 /// Never serialized. This guards child cleanup and does not authorize streaming.

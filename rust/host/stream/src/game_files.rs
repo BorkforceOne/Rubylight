@@ -402,8 +402,22 @@ pub fn check(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether two paths name one file: targets are resolved to verbatim (`\\?\`) paths, swapped
-/// files are written plainly, maybe with short or linked folder names.
+/// A Unix path is case-sensitive. Hard links and symlinked folders still name one file.
+#[cfg(target_os = "linux")]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let remote = |path: &Path| path.as_os_str().as_encoded_bytes().starts_with(br"\\");
+    if remote(a) || remote(b) {
+        return false;
+    }
+    a == b
+        || std::fs::metadata(a)
+            .ok()
+            .zip(std::fs::metadata(b).ok())
+            .is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()))
+}
+
+#[cfg(windows)]
 fn is_local_disk_path(path: &Path) -> bool {
     match path.components().next() {
         Some(std::path::Component::Prefix(prefix)) => matches!(
@@ -416,6 +430,7 @@ fn is_local_disk_path(path: &Path) -> bool {
 
 /// Do two paths name the same file? Canonicalizes under [`ACCESS`] (as the signed-in user,
 /// never as SYSTEM) and rejects symlinks/junctions that resolve off a local disk.
+#[cfg(windows)]
 fn same_file(a: &Path, b: &Path) -> bool {
     if !is_local_disk_path(a) || !is_local_disk_path(b) {
         return false;
@@ -542,6 +557,20 @@ mod tests {
 
     const INI: &str = "[Framerate]\r\nFramerateLimit=59\r\n";
 
+    fn alias(file: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            PathBuf::from(file.to_string_lossy().to_uppercase())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let other = file.with_file_name("optiscaler.ini");
+            assert!(!same_file(file, &other));
+            std::fs::hard_link(file, &other).unwrap();
+            other
+        }
+    }
+
     fn game(f: &Fixture) -> (App, PathBuf) {
         let folder = f.host.directory.join("Games").join("RDR2");
         std::fs::create_dir_all(&folder).unwrap();
@@ -592,7 +621,7 @@ mod tests {
         let f = Fixture::new();
         let h = &f.host;
         let (app, file) = game(&f);
-        let swapped = PathBuf::from(file.to_string_lossy().to_uppercase());
+        let swapped = alias(&file);
         let error =
             launching_beside(h, &app, &args("phone", "1920x1080x119.88"), &[swapped]).unwrap_err();
         assert!(
@@ -729,10 +758,8 @@ mod tests {
     fn saving_refuses_a_managed_file_that_is_also_a_swapped_settings_file() {
         let f = Fixture::new();
         let (mut app, file) = game(&f);
-        app.extra.insert(
-            "game-settings-files".into(),
-            json!([file.display().to_string().to_uppercase()]),
-        );
+        app.extra
+            .insert("game-settings-files".into(), json!([alias(&file)]));
         let error = check(&app).unwrap_err();
         assert!(
             format!("{error:#}").contains("both a managed game file"),

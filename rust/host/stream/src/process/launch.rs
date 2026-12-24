@@ -127,6 +127,14 @@ pub(super) fn launch_with_environment(
     environment: Result<BTreeMap<String, String>>,
 ) -> Result<RunningApp> {
     let background = args.get(BACKGROUND_ARG).is_some_and(|v| v == "1");
+    #[cfg(target_os = "linux")]
+    if app_bool(app, "gamescope", false) {
+        // A console launch has no streaming display or input reservation. Refuse before
+        // changing an account, game files or running any preparation commands.
+        butterpollo_win_io::process::gamescope::Reservation::pending(app.id())?;
+        crate::gamescope::validate_app(app)?;
+        anyhow::ensure!(!background, "Gamescope needs a separate game stream");
+    }
     let terminate_on_pause = app_bool(
         app,
         "terminate-on-pause",
@@ -312,6 +320,10 @@ pub(super) fn launch_with_environment(
     if let Some(rate) = mode.get(2) {
         let rate = crate::nvhttp::launch_steps::parse_launch_mode_rate(rate)?;
         environment.insert("SUNSHINE_CLIENT_FPS".into(), rate.to_string());
+    }
+    #[cfg(target_os = "linux")]
+    for (name, value) in butterpollo_win_io::limiter::game_environment(environment.keys()) {
+        environment.insert(name.into(), value);
     }
     for (key, value) in args {
         let name = match key.as_str() {

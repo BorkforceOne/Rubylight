@@ -189,6 +189,9 @@ struct Sending {
     bps: u64,
     /// The small-buffer cap this picture skips, while it leaves at the route's pace.
     capped_bps: Option<u64>,
+    /// The stream's wire demand when the first batch may hold an average picture
+    /// ([`network_pacing::opening_burst_payload_limit`]).
+    opening_burst: Option<u64>,
     packets: usize,
     frame_bytes: usize,
     wire_bytes: usize,
@@ -383,6 +386,15 @@ impl Transport<'_> {
             );
         }
         self.send_buffer.fit(&self.socket, bps);
+        // Only where the adaptive controller found room above the demand for a client it knows is
+        // behind an access point. Keyframes and repairs stay spread.
+        let opening_burst = (cfg!(target_os = "linux")
+            && !frame.idr
+            && !frame.after_invalidation
+            && configured_kbps == 0
+            && s.client_wireless()
+            && s.automatic_pacing_enabled())
+        .then_some(pace.needed);
         s.stats
             .video_frame
             .store(u64::from(frame.wire_frame) + 1, Ordering::Release);
@@ -395,9 +407,15 @@ impl Transport<'_> {
         {
             s.record_link_sent(frame.wire_frame, planned_packets, planned_wire_bytes as u64);
         }
+        // Linux UDP segmentation is atomic. Every attempt at the unsent part, including
+        // individual packets, draws on the same half-picture allowance (ouryuk, #365).
+        #[cfg(target_os = "linux")]
+        self.batch
+            .begin_frame((period / 2).min(Duration::from_millis(8)));
         // A full socket is waited on for about one picture period, shared by
         // every batch of this frame; transient ENOBUFS gets a separate recovery
         // window so startup bursts do not drop while QoS and adapter queues warm.
+        #[cfg(not(target_os = "linux"))]
         self.batch.begin_frame_with_enobufs(
             network_pacing::frame_send_wait(period),
             network_pacing::enobufs_frame_wait(frame.wire_frame, period),
@@ -409,6 +427,7 @@ impl Transport<'_> {
             prepared: frame.prepared,
             bps,
             capped_bps,
+            opening_burst,
             packets: 0,
             frame_bytes: 0,
             wire_bytes: 0,
@@ -569,6 +588,17 @@ impl Transport<'_> {
             max_batch,
             period,
         );
+        let opening = cur.opening_burst.map_or(budget, |needed| {
+            network_pacing::opening_burst_payload_limit(
+                bps,
+                needed,
+                period,
+                super::early::datagram(&frame.packetizer),
+                wire_overhead,
+                budget,
+                max_batch,
+            )
+        });
         let part_packets: usize = frame.counts.iter().sum();
         let part_bytes: usize = frame
             .blocks
@@ -637,7 +667,8 @@ impl Transport<'_> {
                     cur.pacing_wait += after_wait.saturating_duration_since(send_started);
                     send_started = after_wait;
                 }
-                let count = Batch::slab_count(block_count - offset, stride, budget);
+                let limit = if cur.batches == 0 { opening } else { budget };
+                let count = Batch::slab_count(block_count - offset, stride, limit);
                 let chunk = slab.range_bytes(offset, count);
                 let batch_wire_bytes = if frame.idr {
                     chunk.len() + count * wire_overhead

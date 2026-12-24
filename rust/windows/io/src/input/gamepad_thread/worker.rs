@@ -7,23 +7,12 @@ use super::*;
 fn wait<'a>(
     shared: &'a Shared,
     queue: MutexGuard<'a, Queue>,
-    handles: &[HANDLE],
+    handles: &mut [WaitSource],
     timeout: Option<Duration>,
 ) -> MutexGuard<'a, Queue> {
     drop(queue);
-    // Rounded up: a wait that ends before its deadline would only spin.
-    let ms = timeout.map_or(INFINITE, |timeout| {
-        u32::try_from(timeout.as_micros().div_ceil(1000))
-            .map_or(INFINITE - 1, |ms| ms.min(INFINITE - 1))
-    });
-    // SAFETY: the wake event lives in `shared`, and the drivers' events in
-    // the pads this thread owns and does not touch while it waits.
-    if unsafe { WaitForMultipleObjects(handles, false, ms) } == WAIT_FAILED {
-        // Only an invalid handle fails this: loud, and no busy loop.
-        tracing::error!(
-            error = %windows::core::Error::from_thread(),
-            "the virtual controllers' thread could not wait for events"
-        );
+    if let Err(error) = gamepad_signal::wait(handles, timeout) {
+        tracing::error!(%error, "the virtual controllers' thread could not wait for events");
         std::thread::sleep(timeout.unwrap_or(POLL).min(POLL));
     }
     shared.queue.lock().unwrap()
@@ -216,7 +205,7 @@ pub(super) fn run<P: Pads>(
                     break (false, None);
                 }
                 handles.clear();
-                handles.push(HANDLE(shared.wake_event.as_raw_handle()));
+                handles.push(shared.wake_event.source());
                 if let Some(pads) = &pads {
                     pads.wait_handles(&mut handles);
                 }
@@ -227,9 +216,9 @@ pub(super) fn run<P: Pads>(
                             if now >= at {
                                 break (false, None);
                             }
-                            queue = wait(shared, queue, &handles, Some(at - now));
+                            queue = wait(shared, queue, &mut handles, Some(at - now));
                         }
-                        None => queue = wait(shared, queue, &handles, None),
+                        None => queue = wait(shared, queue, &mut handles, None),
                     }
                     continue;
                 }
@@ -237,7 +226,7 @@ pub(super) fn run<P: Pads>(
                 if now >= poll_at {
                     break (false, None);
                 }
-                queue = wait(shared, queue, &handles, Some(poll_at - now));
+                queue = wait(shared, queue, &mut handles, Some(poll_at - now));
             }
         };
         if let Some(policy) = pending_policy

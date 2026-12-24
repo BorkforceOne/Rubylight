@@ -410,6 +410,8 @@ fn a_check_tells_a_refusal_from_a_driver_that_failed() {
     let refused = checked(Ok(refused)).unwrap();
     assert_eq!(refused, Outcome::Refused("no such mode".into()));
     let lost = Reply::Lost {
+        #[cfg(target_os = "linux")]
+        fatal: false,
         message: "reset".into(),
     };
     assert!(!checked(Ok(lost)).unwrap().goes_on());

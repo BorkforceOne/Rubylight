@@ -4,19 +4,27 @@
 //! in place of an Xbox pad past Windows' four XInput players.
 
 use super::*;
+#[cfg(windows)]
+use butterpollo_input_policy::xinput_players::XinputPlayers;
 use butterpollo_input_policy::{
     input_policy::{
         VHF_STEAM_CONTROLLER, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, VIGEM_DS4,
         XINPUT_X360,
     },
     steam_pad,
-    xinput_players::{self, XinputPlayer, XinputPlayers},
+    xinput_players::{self, XinputPlayer},
 };
+use rubylight_vgamepad_proto::lifecycle::DriverStatus;
 
+#[cfg_attr(target_os = "linux", path = "gamepads/attach.rs")]
 mod attach;
+#[cfg_attr(target_os = "linux", path = "gamepads/feedback.rs")]
 mod feedback;
+#[cfg_attr(target_os = "linux", path = "gamepads/slots.rs")]
 mod slots;
+#[cfg_attr(target_os = "linux", path = "gamepads/submit.rs")]
 mod submit;
+#[cfg_attr(target_os = "linux", path = "gamepads/touch.rs")]
 mod touch;
 
 use attach::profile_name;
@@ -29,18 +37,21 @@ use feedback::{FeedbackFailure, SlotFeedbackCounters};
 pub(in crate::input) const DEFAULT_MOTION_RATE_HZ: u16 = 200;
 /// Motion sensor request rate (Hz) for `vhf_steam` (matches the Steam Controller 2026's 4 ms HID cadence).
 pub(in crate::input) const VHF_STEAM_MOTION_RATE_HZ: u16 = 250;
+#[cfg(windows)]
+pub(super) use slots::interface_present;
+#[cfg(windows)]
 pub use slots::open_interface;
 #[cfg(test)]
 use slots::reclaim;
 use slots::{SLOTS, STRANDED, device_removed, plug_in_free_slot, reclaim_until_lost};
-pub(super) use slots::{Slot, interface_present, request};
+pub(super) use slots::{Slot, request};
 #[cfg(test)]
 use submit::profile_button_word;
 pub(super) use touch::GamepadTouchRequest;
 use touch::{CCAP_DUAL_TOUCHPAD, gamepad_touch_request};
 
 /// The XInput players taken by the pads of every stream.
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 static XINPUT_PLAYERS: XinputPlayers = XinputPlayers::new();
 
 pub struct Gamepads {
@@ -93,6 +104,7 @@ pub struct Gamepads {
     /// through Steam: the session's warning stays while any does.
     steam_fallbacks: BTreeSet<u16>,
     /// Where XInput players are counted; tests count their own.
+    #[cfg(windows)]
     xinput: &'static XinputPlayers,
     /// The place each Xbox pad here holds, from before its plug until it is gone.
     xinput_players: BTreeMap<u16, XinputPlayer>,
@@ -167,6 +179,7 @@ pub struct Gamepads {
     guide_override: Option<u16>,
     /// Whether the sign-in screen was asked for since a controller last came to these pads
     /// without another one there ([`crate::input::lock_curtain`]).
+    #[cfg(windows)]
     sign_in_asked: bool,
     /// Controllers whose async USB/IP attach completed with motion sensors and need a motion request.
     pending_motion_requests: Vec<(u8, u16)>,
@@ -205,6 +218,7 @@ const LOST_PAD: u16 = u16::MAX;
 
 /// Between unplugging every pad and plugging them in again to start a fresh sign-in keyboard:
 /// time for Windows to remove their devices, so the first one back counts as the PC's first.
+#[cfg(windows)]
 const KEYBOARD_REFRESH_GAP: Duration = Duration::from_millis(500);
 
 fn retain_usb_pads<T: Send + 'static>(
@@ -359,9 +373,9 @@ impl Gamepads {
             steam_at_arrival: BTreeMap::new(),
             steam_running: steam_deck_pad::steam_running,
             steam_fallbacks: BTreeSet::new(),
-            #[cfg(not(test))]
+            #[cfg(all(windows, not(test)))]
             xinput: &XINPUT_PLAYERS,
-            #[cfg(test)]
+            #[cfg(all(windows, test))]
             xinput: Box::leak(Box::new(XinputPlayers::new())),
             xinput_players: BTreeMap::new(),
             past_xinput: BTreeSet::new(),
@@ -391,6 +405,7 @@ impl Gamepads {
             next_attach_gen: 0,
             wake: None,
             guide_override: None,
+            #[cfg(windows)]
             sign_in_asked: false,
             pending_motion_requests: Vec::new(),
             #[cfg(test)]
@@ -420,7 +435,10 @@ impl Gamepads {
         retain_usb_pads(&mut self.decks, active, &mut self.detaching);
         retain_usb_pads(&mut self.dualsenses, active, &mut self.detaching);
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
-        self.sign_in_asked &= active != 0;
+        #[cfg(windows)]
+        {
+            self.sign_in_asked &= active != 0;
+        }
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
         self.usb_lost_at.retain(|i, _| active & (1 << *i) != 0);
@@ -1085,6 +1103,10 @@ impl Gamepads {
         }
         failure.map_or(Ok(()), Err)
     }
+}
+
+#[cfg(windows)]
+impl Gamepads {
     /// At a stream's start with these pads still plugged in from before: when the sign-in
     /// screen's touch keyboard runs at another scale than the stream's (one started on the
     /// physical monitor while an earlier stream ended, say), ends it and plugs the pads in again,
@@ -1183,6 +1205,9 @@ impl Gamepads {
         tracing::info!(controllers = pads.len(), plugged, "{done}");
         crate::input::keyboard_scale::report_fresh_keyboard(replaced);
     }
+}
+
+impl Gamepads {
     /// What the pads opened after these must keep (#138).
     pub(super) fn memory(&self) -> PadMemory {
         // Answers carried from the pads before whose arrival was not replayed
@@ -1218,11 +1243,15 @@ impl Gamepads {
     /// Whether the VHF driver's device is still there once it refused the
     /// handle: the driver lost the host's open, or its device failed.
     pub(super) fn driver_present(&self) -> bool {
-        interface_present(gamepad_backend::VHF_INTERFACE)
+        gamepad_backend::present()
     }
     /// The events of the plugged pads' pending feedback requests.
-    pub(super) fn wait_handles(&self, handles: &mut Vec<HANDLE>) {
-        for &global in self.active.values() {
+    pub(super) fn wait_handles(&self, handles: &mut Vec<gamepad_signal::WaitSource>) {
+        let slots = self.active.values();
+        // The Linux driver has one feedback event for all its controllers.
+        #[cfg(target_os = "linux")]
+        let slots = slots.take(1);
+        for &global in slots {
             handles.extend(self.backend.wait_handle(u32::from(global)));
         }
     }
@@ -1277,6 +1306,8 @@ impl Gamepads {
 }
 
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "gamepads/recovery_tests.rs")]
 mod recovery_tests;
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "gamepads/tests.rs")]
 mod tests;

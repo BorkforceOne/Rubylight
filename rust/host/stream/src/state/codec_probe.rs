@@ -183,6 +183,12 @@ fn failed_outcome(error: &anyhow::Error) -> butterpollo_media_policy::codec_supp
 /// refuses it before the probe tries one.
 fn native_444_refusal(backend: &str, codec: u8) -> Option<&'static str> {
     match backend {
+        #[cfg(target_os = "linux")]
+        "software" => None,
+        #[cfg(target_os = "linux")]
+        "amf" => {
+            Some("AMD VA-API encodes 4:2:0 here. Use PyroWave or the software encoder for 4:4:4")
+        }
         "nvenc" => butterpollo_media_policy::nvenc::sdk_444_refusal(codec),
         "qsv" => Some("Intel Quick Sync encodes 4:2:0 only; PyroWave can stream 4:4:4"),
         _ => Some(butterpollo_media_policy::codec_support::AMF_NATIVE_444),
@@ -347,6 +353,15 @@ impl Host {
                 if h.stop.load(Ordering::Acquire) {
                     return;
                 }
+                if crate::win_bridge::encoder_stopped(&config) {
+                    h.codecs.store(0, Ordering::Release);
+                    h.metadata.lock().unwrap().take();
+                    h.warnings
+                        .set("video_encoder", crate::win_bridge::GPU_STOPPED);
+                    *h.encoder_probe_error.lock().unwrap() =
+                        Some(crate::win_bridge::GPU_STOPPED.into());
+                    return;
+                }
                 let now = Instant::now();
                 let again = retry.completed(flags, error.as_deref(), &h.warnings, now);
                 if flags & !0x40000000 != 0 {
@@ -411,7 +426,9 @@ impl Host {
     /// stream, which would wait for the driver behind it, and never again with a driver that failed
     /// in it or kept not ending it ([`butterpollo_media_policy::rehearsal`]).
     fn rehearse_encoder(&self, config: &Config, flags: u32) {
-        if !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf") {
+        if crate::win_bridge::hardware_stopped()
+            || !matches!(*self.probed_encoder.lock().unwrap(), "nvenc" | "amf")
+        {
             return;
         }
         let stop = || {
@@ -661,6 +678,10 @@ impl Host {
         let mut shared = butterpollo_win_graphics::encoder::SharedDevice::default();
         let mut checked = None;
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
+            anyhow::ensure!(
+                !crate::win_bridge::encoder_stopped(config),
+                crate::win_bridge::GPU_STOPPED
+            );
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
             if matches!(codec, 1 | 2) && mode == 1 {
@@ -798,7 +819,9 @@ impl Host {
             .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
         let mut retry_pyrowave = None;
-        if !self.stop.load(std::sync::atomic::Ordering::Acquire) {
+        if !self.stop.load(std::sync::atomic::Ordering::Acquire)
+            && !crate::win_bridge::hardware_stopped()
+        {
             let (optional, retry) = self.pass_pyrowave_probe(
                 config,
                 pyrowave,
@@ -1032,7 +1055,8 @@ impl Host {
         let mut soon = (delay < PYROWAVE_AGAIN).then_some(delay);
         let mut attempts = 0;
         loop {
-            if self.pyrowave_crashed_out()
+            if crate::win_bridge::hardware_stopped()
+                || self.pyrowave_crashed_out()
                 || self.codecs.load(Ordering::Acquire) & PYROWAVE_CODECS != 0
             {
                 return attempts;
@@ -1143,6 +1167,8 @@ mod tests {
         assert!(!qsv.contains("AMF"), "{qsv}");
         assert!(!qsv.contains("AMD"), "{qsv}");
         assert!(!qsv.contains("NVIDIA"), "{qsv}");
+        #[cfg(target_os = "linux")]
+        assert_eq!(native_444_refusal("software", 0), None);
         assert_eq!(native_444_refusal("nvenc", 0), None);
         assert!(native_444_refusal("nvenc", 2).unwrap().contains("NVENC"));
         assert!(native_444_refusal("amf", 0).unwrap().contains("AMD"));

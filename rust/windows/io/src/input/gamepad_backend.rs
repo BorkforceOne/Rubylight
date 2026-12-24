@@ -1,8 +1,14 @@
 //! Virtual gamepad driver backend dispatch and VHF/ViGEmBus availability diagnostics.
 
+use super::gamepad_signal::WaitSource;
 use super::gamepads::{GamepadTouchRequest, request};
+#[cfg(target_os = "linux")]
+use super::vgamepad::{self, Error as DriverError, status};
+#[cfg(windows)]
 use super::{administrator, open_interface, vigem, xinput_pad};
-use anyhow::{Context, Result, bail};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use butterpollo_input_policy::{
     input_latency::{DRIVER_CALLS, Device},
     input_policy::{
@@ -10,14 +16,22 @@ use butterpollo_input_policy::{
         VIGEM_X360, XINPUT_X360,
     },
 };
+use rubylight_vgamepad_proto::lifecycle::DriverStatus;
+#[cfg(windows)]
 use windows::{
     Win32::{Foundation::*, System::IO::DeviceIoControl},
-    core::GUID,
+    core::{Error as DriverError, GUID},
 };
 
+type DriverResult<T> = std::result::Result<T, DriverError>;
+
+#[cfg(windows)]
+// Never built on Linux; the path lets rustfmt find the file from the Linux crate.
+#[cfg_attr(target_os = "linux", path = "gamepad_backend/recovery.rs")]
 pub(super) mod recovery;
 
 /// What Windows says of the virtual gamepad driver, for the host's console and log.
+#[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GamepadDriver {
     Works,
@@ -31,12 +45,14 @@ pub enum GamepadDriver {
     Unknown,
 }
 /// Asks Plug and Play, which changes nothing.
+#[cfg(windows)]
 pub fn gamepad_driver() -> GamepadDriver {
     if super::gamepads::interface_present(VHF_INTERFACE) {
         return GamepadDriver::Works;
     }
     without_interface(recovery::inspect())
 }
+#[cfg(windows)]
 fn without_interface(device: recovery::DevnodeState) -> GamepadDriver {
     use recovery::DevnodeState;
     match device {
@@ -50,6 +66,7 @@ fn without_interface(device: recovery::DevnodeState) -> GamepadDriver {
     }
 }
 /// Why setup could not install the driver, as its script noted.
+#[cfg(windows)]
 pub fn gamepad_driver_problem() -> Option<String> {
     crate::steam::registry_string(
         windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
@@ -58,21 +75,42 @@ pub fn gamepad_driver_problem() -> Option<String> {
     )
     .filter(|problem| !problem.trim().is_empty())
 }
+/// The VHF driver's device, which on Linux this process serves itself.
+#[cfg(windows)]
+pub(super) type VhfDevice = HANDLE;
+#[cfg(target_os = "linux")]
+pub(super) type VhfDevice = vgamepad::Driver;
 
 /// Starts bounded off-thread PnP recovery for a stopped, failed VHF devnode (#138).
 pub(super) fn recover_driver() -> bool {
-    recovery::request() == recovery::RecoveryState::InProgress
+    #[cfg(windows)]
+    return recovery::request() == recovery::RecoveryState::InProgress;
+    #[cfg(target_os = "linux")]
+    false
 }
 
 /// Whether bounded VHF devnode recovery is currently running or settling.
 pub(super) fn recovery_in_progress() -> bool {
-    recovery::in_progress()
+    #[cfg(windows)]
+    return recovery::in_progress();
+    #[cfg(target_os = "linux")]
+    false
 }
+/// Whether the VHF driver is there, without opening it.
+pub(super) fn present() -> bool {
+    #[cfg(windows)]
+    return super::gamepads::interface_present(VHF_INTERFACE);
+    #[cfg(target_os = "linux")]
+    vgamepad::available()
+}
+const IGNORED: &str = "controller input is ignored while keyboard and mouse remain available";
 
 /// A chosen ViGEmBus pad without the driver: no other pad stands in, which a
 /// tool waiting for this one wouldn't see either (#74).
+#[cfg(windows)]
 #[derive(Debug)]
 struct VigemMissing(&'static str);
+#[cfg(windows)]
 impl std::fmt::Display for VigemMissing {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("ViGEmBus could not be opened")
@@ -81,15 +119,19 @@ impl std::fmt::Display for VigemMissing {
 
 /// The pad that works without focus, chosen with a driver that doesn't have it
 /// (#224). Any other pad would stop with the focus and look like a broken game.
+#[cfg(windows)]
 #[derive(Debug)]
 struct XinputPadMissing;
+#[cfg(windows)]
 impl std::fmt::Display for XinputPadMissing {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("the installed gamepad driver doesn't have this controller type")
     }
 }
+#[cfg(windows)]
 impl std::error::Error for XinputPadMissing {}
 
+#[cfg(windows)]
 fn chosen_pad_missing(error: &anyhow::Error) -> bool {
     error.downcast_ref::<VigemMissing>().is_some()
         || error.downcast_ref::<XinputPadMissing>().is_some()
@@ -97,11 +139,18 @@ fn chosen_pad_missing(error: &anyhow::Error) -> bool {
 
 /// Whether the driver stays closed for as long as this host runs: it was started without
 /// administrator rights. Any other failure to open it may pass.
+#[cfg(windows)]
 pub(super) fn refused_for_good(error: &anyhow::Error) -> bool {
     !chosen_pad_missing(error) && administrator::explains(error)
 }
 
+/// What the stream says when no controller can be made, with what fixes it.
+#[cfg(target_os = "linux")]
+pub(super) fn unavailable(error: &anyhow::Error) -> String {
+    format!("Virtual controllers unavailable ({error:#}); {IGNORED}.")
+}
 /// What the stream says about a driver that won't open, with what fixes it.
+#[cfg(windows)]
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
     if chosen_pad_missing(error) {
         return unavailable_detail(
@@ -121,7 +170,7 @@ pub(super) fn unavailable(error: &anyhow::Error) -> String {
         recovery::state(),
     )
 }
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn unavailable_text(error: &anyhow::Error, recorded: Option<String>) -> String {
     unavailable_detail(
         error,
@@ -130,13 +179,13 @@ fn unavailable_text(error: &anyhow::Error, recorded: Option<String>) -> String {
         recovery::RecoveryState::Idle,
     )
 }
+#[cfg(windows)]
 fn unavailable_detail(
     error: &anyhow::Error,
     recorded: Option<String>,
     devnode: recovery::DevnodeState,
     state: recovery::RecoveryState,
 ) -> String {
-    const IGNORED: &str = "controller input is ignored while keyboard and mouse remain available";
     if let Some(VigemMissing(pad)) = error.downcast_ref::<VigemMissing>() {
         format!(
             "{pad} (ViGEmBus) controller unavailable ({error:#}); {IGNORED}. Rubylight doesn't install ViGEmBus: install it from github.com/nefarius/ViGEmBus/releases, or choose another controller type."
@@ -151,6 +200,7 @@ fn unavailable_detail(
 }
 
 /// The VHF gamepad driver's device interface.
+#[cfg(windows)]
 pub(super) const VHF_INTERFACE: GUID =
     GUID::from_u128(rubylight_vgamepad_proto::protocol::DEVICE_INTERFACE_GUID);
 
@@ -169,30 +219,47 @@ impl std::fmt::Display for DriverLost {
 pub(super) fn driver_lost(error: &anyhow::Error) -> bool {
     error.downcast_ref::<DriverLost>().is_some()
 }
-/// A VHF driver's answer, marked [`DriverLost`] when it refused the handle or
-/// its UMDF host process terminated (`ERROR_DRIVER_PROCESS_TERMINATED`,
-/// `0x8007050B`, #310). Only a real handle reaches the driver: the USB/IP
-/// profiles' placeholder fails with its own error before any request.
-pub(super) fn driver_error(error: windows::core::Error) -> anyhow::Error {
-    if error.code() == E_HANDLE || error.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult() {
-        anyhow::Error::new(error).context(DriverLost)
+/// The Windows device maps protocol statuses to system errors. The in-process
+/// Linux driver returns the protocol status itself.
+#[cfg(windows)]
+fn status(error: &DriverError) -> Option<DriverStatus> {
+    let code = error.code();
+    if code == ERROR_NO_MORE_ITEMS.to_hresult() {
+        Some(DriverStatus::NoMoreEntries)
+    } else if code == ERROR_NOT_FOUND.to_hresult() {
+        Some(DriverStatus::NotFound)
+    } else if code == ERROR_DEVICE_REMOVED.to_hresult() {
+        Some(DriverStatus::DeviceRemoved)
+    } else if code == ERROR_INVALID_FUNCTION.to_hresult() {
+        Some(DriverStatus::NotSupported)
     } else {
-        error.into()
+        None
     }
 }
 
-/// A VHF create-controller (`0x801`) answer: `E_HANDLE` (`0x80070006`),
-/// `ERROR_DRIVER_PROCESS_TERMINATED` (`0x8007050B`, #310), and
-/// `ERROR_NO_MORE_ITEMS` (`0x80070103`, stale child/slot after AFK disconnect)
-/// mark the handle lost so the thread closes it and reopens cleanly (#138).
-pub(super) fn plug_error(error: windows::core::Error) -> anyhow::Error {
-    if error.code() == E_HANDLE
-        || error.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult()
-        || error.code() == ERROR_NO_MORE_ITEMS.to_hresult()
-    {
+pub(super) fn answered(error: &anyhow::Error, expected: DriverStatus) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<DriverError>()
+            .is_some_and(|error| status(error) == Some(expected))
+    })
+}
+
+/// Only the VHF driver can refuse the host's handle or lose its UMDF host process (#310).
+pub(super) fn driver_error(error: DriverError) -> anyhow::Error {
+    #[cfg(windows)]
+    if error.code() == E_HANDLE || error.code() == ERROR_DRIVER_PROCESS_TERMINATED.to_hresult() {
+        return anyhow::Error::new(error).context(DriverLost);
+    }
+    error.into()
+}
+
+/// On create-controller (0x801) a stale child slot also requires reopening the driver (#138).
+pub(super) fn plug_error(error: DriverError) -> anyhow::Error {
+    if status(&error) == Some(DriverStatus::NoMoreEntries) {
         anyhow::Error::new(error).context(DriverLost)
     } else {
-        error.into()
+        driver_error(error)
     }
 }
 
@@ -263,10 +330,12 @@ pub(super) enum Backend {
     /// The VHF gamepad driver, which the installer brings: Xbox One, Xbox
     /// Series, DualShock 4, DualSense, Switch Pro and Steam Controller pads in
     /// 16 slots.
-    Vhf(Option<HANDLE>),
+    Vhf(Option<VhfDevice>),
     /// ViGEmBus, only when `gamepad = vigem_x360` or `vigem_ds4` asks for it.
+    #[cfg(windows)]
     Vigem(vigem::Client),
     /// The VHF driver's pads that work without focus, each a device of its own.
+    #[cfg(windows)]
     Xinput(xinput_pad::Client),
     /// Tests: a driver whose answers are scripted, for the paths that need a
     /// real driver's failures and recovery.
@@ -275,11 +344,13 @@ pub(super) enum Backend {
 }
 /// Whether the installed driver has the pad that works without focus, the only one that can
 /// belong to one Windows session.
+#[cfg(windows)]
 pub(super) fn xinput_driver() -> Result<()> {
     Backend::open(XINPUT_X360).map(drop)
 }
 
 impl Backend {
+    #[cfg(windows)]
     fn vigem(client: Result<vigem::Client>, profile: u16) -> Result<(Self, u32)> {
         let pad = if profile == VIGEM_DS4 {
             "DualShock 4"
@@ -299,7 +370,13 @@ impl Backend {
     /// Whether the driver removes a client's pads as its handle closes, as
     /// ViGEmBus and the first-party VHF driver (`EvtFileCleanup`) do.
     pub(super) fn frees_pads_on_close(&self) -> bool {
-        matches!(self, Self::Vigem(_) | Self::Xinput(_) | Self::Vhf(Some(_)))
+        match self {
+            #[cfg(windows)]
+            Self::Vigem(_) | Self::Xinput(_) => true,
+            Self::Vhf(device) => device.is_some(),
+            #[cfg(test)]
+            Self::Fake(_) => false,
+        }
     }
     /// Returns the profiles the installed driver offers, as a bit per profile.
     pub(super) fn open(profile: u16) -> Result<(Self, u32)> {
@@ -310,9 +387,26 @@ impl Backend {
         if profile == USBIP_SWITCH2 {
             return Ok((Self::Vhf(None), 1 << (VHF_SWITCH - 1)));
         }
-        if matches!(profile, VIGEM_X360 | VIGEM_DS4) {
-            return Self::vigem(vigem::Client::open(), profile);
+        #[cfg(target_os = "linux")]
+        vgamepad::check_profile(profile)?;
+        #[cfg(target_os = "linux")]
+        if profile == XINPUT_X360 {
+            // Evdev devices are visible to games even without focus.
+            return Ok((
+                Self::Vhf(Some(vgamepad::Driver::open()?)),
+                1 << (profile - 1),
+            ));
         }
+        if matches!(profile, VIGEM_X360 | VIGEM_DS4) {
+            #[cfg(windows)]
+            return Self::vigem(vigem::Client::open(), profile);
+            // The same Xbox 360 and DualShock 4 controllers, without that driver.
+            #[cfg(target_os = "linux")]
+            return Ok((Self::Vhf(Some(vgamepad::Driver::open()?)), VIGEM_PROFILES));
+        }
+        #[cfg(target_os = "linux")]
+        let handle = vgamepad::Driver::open()?;
+        #[cfg(windows)]
         let handle = match open_interface(VHF_INTERFACE) {
             Ok(handle) => handle,
             Err(error) => {
@@ -332,12 +426,18 @@ impl Backend {
         }
         let available = u32::from_le_bytes(out[12..16].try_into().unwrap());
         if !matches!(profile, 0 | VHF_AUTO) && available & (1 << (profile - 1)) == 0 {
+            #[cfg(windows)]
             if profile == XINPUT_X360 {
                 return Err(XinputPadMissing.into());
             }
+            #[cfg(windows)]
             bail!("configured controller profile is unavailable in the installed VHF driver");
+            #[cfg(target_os = "linux")]
+            bail!("the configured controller is unavailable on this Linux host");
         }
+        #[cfg(windows)]
         recovery::healthy();
+        #[cfg(windows)]
         if profile == XINPUT_X360 {
             // Offered alone: every other pad of the driver stops with the focus.
             let client = xinput_pad::Client::open(None);
@@ -347,19 +447,29 @@ impl Backend {
     }
     pub(super) fn name(&self) -> &'static str {
         match self {
+            #[cfg(windows)]
             Self::Vhf(_) => "VHF",
+            #[cfg(target_os = "linux")]
+            Self::Vhf(_) => "Linux",
+            #[cfg(windows)]
             Self::Vigem(_) => "ViGEmBus",
+            #[cfg(windows)]
             Self::Xinput(_) => "XInput",
             #[cfg(test)]
             Self::Fake(_) => "fake",
         }
     }
-    fn ioctl_into(
-        &mut self,
-        function: u32,
-        data: &[u8],
-        out: &mut [u8],
-    ) -> windows::core::Result<usize> {
+    #[cfg(target_os = "linux")]
+    fn ioctl_into(&mut self, function: u32, data: &[u8], out: &mut [u8]) -> DriverResult<usize> {
+        match self {
+            Self::Vhf(Some(driver)) => driver.control(function, data, out),
+            _ => Err(DriverError::Device(anyhow::anyhow!(
+                "no virtual controller device: a USB/IP controller profile opens none"
+            ))),
+        }
+    }
+    #[cfg(windows)]
+    fn ioctl_into(&mut self, function: u32, data: &[u8], out: &mut [u8]) -> DriverResult<usize> {
         // SAFETY: self owns a synchronous device handle; both initialized buffers and
         // the byte-count output live through DeviceIoControl, with lengths within their allocations.
         unsafe {
@@ -387,12 +497,7 @@ impl Backend {
             Ok(n as usize)
         }
     }
-    fn ioctl(
-        &mut self,
-        function: u32,
-        data: &[u8],
-        output: usize,
-    ) -> windows::core::Result<Vec<u8>> {
+    fn ioctl(&mut self, function: u32, data: &[u8], output: usize) -> DriverResult<Vec<u8>> {
         let mut result = vec![0; output];
         let n = self.ioctl_into(function, data, &mut result)?;
         result.truncate(n);
@@ -413,15 +518,26 @@ impl Backend {
         if let Self::Fake(driver) = self {
             return driver.plug(slot);
         }
+        #[cfg(windows)]
         if let Self::Xinput(client) = self {
             return client.plug(slot);
         }
         // Windows' own drivers for the pads below serve the window manager that a state names. It
         // must be the console's, not one that ended with its session.
+        #[cfg(windows)]
         super::xinputhid_target::ensure_live_dwm();
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return client.plug(slot, profile);
         }
+        #[cfg(target_os = "linux")]
+        if matches!(profile, VIGEM_X360 | XINPUT_X360)
+            && let Self::Vhf(Some(driver)) = self
+        {
+            return driver.plug_xbox_360(slot).map_err(plug_error);
+        }
+        #[cfg(target_os = "linux")]
+        let profile = if profile == VIGEM_DS4 { 5 } else { profile };
         let b = plug_packet(slot, profile);
         self.ioctl_into(0x801, &b, &mut []).map_err(plug_error)?;
         Ok(())
@@ -431,9 +547,11 @@ impl Backend {
         if let Self::Fake(driver) = self {
             return driver.unplug(slot);
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return client.unplug(slot);
         }
+        #[cfg(windows)]
         if let Self::Xinput(client) = self {
             client.unplug(slot);
             return Ok(());
@@ -453,11 +571,13 @@ impl Backend {
             driver.last_buttons = Some(buttons);
             return driver.submit(slot);
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return DRIVER_CALLS.timed(Device::Gamepad, || {
                 client.submit(slot, buttons, left, right, sticks)
             });
         }
+        #[cfg(windows)]
         if let Self::Xinput(client) = self {
             return DRIVER_CALLS.timed(Device::Gamepad, || {
                 client.submit(slot, buttons, left, right, sticks)
@@ -472,9 +592,11 @@ impl Backend {
             driver.motion_calls.push((slot, kind));
             return Ok(());
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return DRIVER_CALLS.timed(Device::Gamepad, || client.motion(slot, kind, xyz));
         }
+        #[cfg(windows)]
         if let Self::Xinput(_) = self {
             return Ok(());
         }
@@ -486,11 +608,13 @@ impl Backend {
         if let Self::Fake(_) = self {
             return Ok(());
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return DRIVER_CALLS.timed(Device::Gamepad, || {
                 client.touch(update.global, update.slot, update.event, update.position)
             });
         }
+        #[cfg(windows)]
         if let Self::Xinput(_) = self {
             return Ok(());
         }
@@ -502,9 +626,11 @@ impl Backend {
             driver.battery_calls.push((slot, state, percent));
             return Ok(());
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return client.battery(slot, state, percent);
         }
+        #[cfg(windows)]
         if let Self::Xinput(client) = self {
             return client.battery(slot, state, percent);
         }
@@ -532,9 +658,11 @@ impl Backend {
         if let Self::Fake(driver) = self {
             return driver.feedback(slot);
         }
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             return client.feedback(slot);
         }
+        #[cfg(windows)]
         if let Self::Xinput(client) = self {
             return client.feedback(slot);
         }
@@ -547,33 +675,45 @@ impl Backend {
 impl Backend {
     /// Whether games can see the slot's pad. Only the XInput pads start aside; every other one
     /// is there when its plug returns.
-    pub(super) fn started(&self, slot: u32) -> bool {
+    pub(super) fn started(&self, _slot: u32) -> bool {
         match self {
-            Self::Xinput(client) => client.started(slot),
+            #[cfg(windows)]
+            Self::Xinput(client) => client.started(_slot),
             _ => true,
         }
     }
     /// When a pad that starts aside last failed, and why, while it is not tried again.
     pub(super) fn start_failure(&self) -> Option<(std::time::Instant, String)> {
         match self {
+            #[cfg(windows)]
             Self::Xinput(client) => client.failure().map(|(at, why)| (at, why.to_owned())),
             _ => None,
         }
     }
     /// The event a pad's pending feedback request signals; the VHF driver's
     /// pads have none and are polled.
-    pub(super) fn wait_handle(&self, slot: u32) -> Option<HANDLE> {
+    pub(super) fn wait_handle(&self, _slot: u32) -> Option<WaitSource> {
         match self {
-            Self::Vigem(client) => client.wait_handle(slot),
-            Self::Vhf(_) | Self::Xinput(_) => None,
+            #[cfg(windows)]
+            Self::Vigem(client) => client.wait_handle(_slot),
+            #[cfg(target_os = "linux")]
+            Self::Vhf(Some(driver)) => Some(driver.feedback_event()),
+            #[cfg(windows)]
+            Self::Xinput(_) => None,
+            Self::Vhf(_) => None,
             #[cfg(test)]
             Self::Fake(_) => None,
         }
     }
     pub(super) fn feedback_ready(&self, slot: u32) -> bool {
         match self {
+            #[cfg(windows)]
             Self::Vigem(client) => client.feedback_ready(slot),
-            Self::Vhf(_) | Self::Xinput(_) => false,
+            #[cfg(target_os = "linux")]
+            Self::Vhf(Some(driver)) => driver.feedback_ready(slot),
+            #[cfg(windows)]
+            Self::Xinput(_) => false,
+            Self::Vhf(_) => false,
             #[cfg(test)]
             Self::Fake(_) => false,
         }
@@ -582,6 +722,7 @@ impl Backend {
     /// when controllers are released/parked so identical re-sent feedback after reconnect
     /// is not suppressed.
     pub(super) fn reset_feedback_state(&mut self) {
+        #[cfg(windows)]
         if let Self::Vigem(client) = self {
             client.reset_feedback_state();
         }
@@ -589,28 +730,26 @@ impl Backend {
     /// Keeps a ViGEmBus DualShock 4's report flowing; VHF pads need nothing.
     pub(super) fn refresh(&mut self) -> Result<()> {
         match self {
+            #[cfg(windows)]
             Self::Vigem(client) => client.refresh(),
-            Self::Vhf(_) | Self::Xinput(_) => Ok(()),
-            #[cfg(test)]
-            Self::Fake(_) => Ok(()),
+            _ => Ok(()),
         }
     }
     /// The slots whose client should be asked for motion again.
     pub(super) fn motion_requests(&mut self) -> Vec<u32> {
         match self {
+            #[cfg(windows)]
             Self::Vigem(client) => client.motion_requests(),
-            Self::Vhf(_) | Self::Xinput(_) => Vec::new(),
-            #[cfg(test)]
-            Self::Fake(_) => Vec::new(),
+            _ => Vec::new(),
         }
     }
 }
 
-fn decode_feedback_slice(result: windows::core::Result<&[u8]>) -> Result<Option<(u16, Vec<u8>)>> {
+fn decode_feedback_slice(result: DriverResult<&[u8]>) -> Result<Option<(u16, Vec<u8>)>> {
     let b = match result {
         // libvirtualgamepad's poll_feedback consumes one pending event, or
         // returns STATUS_NO_MORE_ENTRIES. An empty queue is normal at 125 Hz.
-        Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => return Ok(None),
+        Err(error) if status(&error) == Some(DriverStatus::NoMoreEntries) => return Ok(None),
         result => result.map_err(driver_error)?,
     };
     if b.len() == 48 {
@@ -624,13 +763,14 @@ fn decode_feedback_slice(result: windows::core::Result<&[u8]>) -> Result<Option<
 }
 
 #[cfg(test)]
-fn decode_feedback(result: windows::core::Result<Vec<u8>>) -> Result<Option<(u16, Vec<u8>)>> {
+fn decode_feedback(result: DriverResult<Vec<u8>>) -> Result<Option<(u16, Vec<u8>)>> {
     match result {
         Ok(b) => decode_feedback_slice(Ok(&b)),
         Err(error) => decode_feedback_slice(Err(error)),
     }
 }
 
+#[cfg(windows)]
 impl Drop for Backend {
     fn drop(&mut self) {
         // SAFETY: open_interface transferred this handle to Backend, which closes it
@@ -649,6 +789,27 @@ impl Drop for Backend {
 pub(crate) mod fake {
     use super::*;
     use std::collections::{BTreeMap, VecDeque};
+
+    pub(in crate::input) fn removed() -> DriverError {
+        #[cfg(windows)]
+        return ERROR_DEVICE_REMOVED.into();
+        #[cfg(target_os = "linux")]
+        DriverError::Status(DriverStatus::DeviceRemoved)
+    }
+
+    pub(in crate::input) fn no_more_entries() -> DriverError {
+        #[cfg(windows)]
+        return ERROR_NO_MORE_ITEMS.into();
+        #[cfg(target_os = "linux")]
+        DriverError::Status(DriverStatus::NoMoreEntries)
+    }
+
+    pub(in crate::input) fn refused() -> anyhow::Error {
+        #[cfg(windows)]
+        return driver_error(E_HANDLE.into());
+        #[cfg(target_os = "linux")]
+        anyhow::anyhow!("test driver closed").context(DriverLost)
+    }
 
     #[derive(Default)]
     pub(crate) struct Driver {

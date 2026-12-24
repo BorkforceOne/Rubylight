@@ -4,14 +4,20 @@
 use super::*;
 
 impl Injector {
-    /// The left button of a pass, once Windows has the pass: a click is where the pointer is then.
+    /// Tell the watcher where the pointer landed after the last input batch.
     pub(super) fn tell_clicks(&mut self) {
         if self.pending.clicks.is_empty() {
             return;
         }
+        #[cfg(windows)]
         let mut at = POINT::default();
+        #[cfg(windows)]
         // SAFETY: writes the pointer's place into a live local.
         let known = unsafe { GetCursorPos(&mut at) }.is_ok();
+        #[cfg(target_os = "linux")]
+        let point = self.click_at();
+        #[cfg(target_os = "linux")]
+        let (at, known) = (point.unwrap_or_default(), point.is_some());
         for i in 0..self.pending.clicks.len() {
             if known {
                 self.tell_tap([at.x, at.y], self.pending.clicks[i]);

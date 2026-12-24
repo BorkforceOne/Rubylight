@@ -331,6 +331,16 @@ fn a_resume_leaves_its_own_kept_display_for_the_one_the_game_is_on() {
     let take = |launch: &Launch, serves: bool, live: bool| {
         take_retained_display(host, launch, &config, Some(&app), |_| serves, |_| live)
     };
+    // Changing to a window must revalidate it, even on a same-mode reconnect.
+    keep(&client.uuid, false);
+    let mut window = config.clone();
+    window
+        .values
+        .insert("output_name".into(), "window:invalid".into());
+    assert!(matches!(
+        take_retained_display(host, &plain, &window, Some(&app), |_| true, |_| true),
+        Err(Some(_))
+    ));
     // It tapped the tile, saw an empty desktop and left. A launch comes back to that.
     keep(&client.uuid, false);
     assert!(take(&plain, true, true).is_ok());

@@ -337,9 +337,8 @@ pub(super) fn encode_frame(
     // Taken either way: a recovery keyframe also serves Stream DVR.
     let dvr_keyframe = s.dvr.take_keyframe();
     let keyframe = idr || dvr_keyframe;
-    // The device draws the pointer: Desktop Duplication and cursor-separated `idd-push`
-    // supply the pointer apart from the desktop; otherwise DWM already composited the OS
-    // pointer into the video, so the pointer stays in the video and the device hides its own.
+    // The device may draw a pointer delivered apart from the desktop.
+    // Keep an embedded pointer in the video and hide the device's copy.
     // Snapshot `toggle_gen` before reading `active()` so any concurrent enable/disable
     // landing mid-pass stays pending for the next tick.
     let cursor_gen = s.client_cursor.toggle_gen();
@@ -390,6 +389,11 @@ pub(super) fn encode_frame(
                     tracing::warn!(
                         capture = backend,
                         "the Rubylight virtual display hardware cursor is unavailable or inactive; the OS pointer stays in the video"
+                    );
+                } else if cfg!(target_os = "linux") {
+                    tracing::warn!(
+                        capture = backend,
+                        "the desktop did not supply a separate cursor for the device to draw"
                     );
                 } else {
                     tracing::warn!(
@@ -698,13 +702,17 @@ pub(super) fn encode_frame(
         Err(error) => {
             if let Some(loss) = active
                 .device_removed()
-                .or_else(|| DeviceLost::d3d11(&image.gpu.device))
+                .or_else(|| DeviceLost::capture(&image.gpu))
                 .or_else(|| DeviceLost::from_error(&error))
             {
                 recovery.device_loss = Some(loss);
                 recovery.record_failure(Instant::now());
                 counted_failures.device_loss(recovery.failure_epoch);
                 return Ok(EncodeStep::Continue);
+            }
+            #[cfg(target_os = "linux")]
+            if error.is::<butterpollo_win_graphics::encoder::BlockedMode>() {
+                return Err(error);
             }
             // The first frame at a size the client asked for failed:
             // go back to the mode the stream had, as when the encoder
@@ -805,12 +813,12 @@ fn arm_confirm_keyframe(
     });
 }
 
-/// Whether `encode_frame` may omit the pointer from the encoded video and hand its shape to
-/// the client-drawn cursor. Only Desktop Duplication and `idd-push` frames whose virtual
-/// display driver actively separated the OS cursor qualify; any other frame already has the
-/// OS cursor composited by DWM.
+/// Linux shares the compositor backend name with WGC. Only a PipeWire
+/// frame carrying negotiated cursor metadata can omit the pointer there.
 fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
-    backend == "ddx" || (backend == "idd-push" && cursor_separated)
+    backend == "ddx"
+        || (cursor_separated
+            && (backend == "idd-push" || (cfg!(target_os = "linux") && backend == "wgc")))
 }
 
 /// Whether a fresh cursor-only update on a static desktop can skip GPU encoding and packet
@@ -994,13 +1002,16 @@ mod tests {
     }
 
     #[test]
-    fn leave_pointer_out_requires_ddx_or_active_idd_push_separation() {
+    fn leave_pointer_out_requires_separate_cursor_support() {
         assert!(can_leave_pointer_out("ddx", true));
         assert!(can_leave_pointer_out("ddx", false));
         assert!(can_leave_pointer_out("idd-push", true));
         // Critical safety invariant: if `rubylight-vdisplay` lacks `CAP_HARDWARE_CURSOR` or
         // setup failed/deactivated, `idd-push` keeps the OS cursor in video.
         assert!(!can_leave_pointer_out("idd-push", false));
+        #[cfg(target_os = "linux")]
+        assert!(can_leave_pointer_out("wgc", true));
+        #[cfg(not(target_os = "linux"))]
         assert!(!can_leave_pointer_out("wgc", true));
         assert!(!can_leave_pointer_out("wgc", false));
         assert!(!can_leave_pointer_out("amd", true));

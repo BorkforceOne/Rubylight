@@ -573,7 +573,7 @@ impl InlineSender {
                     }
                 }
                 for buf in self.streaming_overflow.drain(..) {
-                    butterpollo_win_graphics::frame_pool::give(buf);
+                    butterpollo_media_policy::frame_pool::give(buf);
                 }
                 self.streaming_presentation = None;
                 let next = slices::drop_frame(

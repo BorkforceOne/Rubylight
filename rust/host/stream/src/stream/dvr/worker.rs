@@ -323,7 +323,7 @@ impl Worker {
     }
 
     fn drain_recycled(&mut self) {
-        butterpollo_win_graphics::frame_pool::give_batch(&mut self.recycled);
+        butterpollo_media_policy::frame_pool::give_batch(&mut self.recycled);
     }
 
     /// The stream's format changed mid-recording: this part is finished and the next starts.

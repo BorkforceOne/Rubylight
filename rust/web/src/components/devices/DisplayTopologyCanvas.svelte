@@ -7,6 +7,7 @@
    * tiles can be dragged with a pointer or nudged with arrow keys, with snapping, overlap
    * prevention, Apply, and Reset.
    */
+  import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -379,7 +380,9 @@
     </ul>
     {#if !canArrange}
       <p class="note">
-        {#if map.spatial}
+        {#if linuxHost}
+          Use your desktop’s display settings to arrange the monitors.
+        {:else if map.spatial}
           Drawn as Windows arranges the displays. To move one, use Windows’ display settings.
         {:else}
           Windows did not report where these displays sit, so they are listed in order.

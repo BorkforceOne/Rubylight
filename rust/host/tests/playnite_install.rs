@@ -1,3 +1,6 @@
+//! The Windows worker installs and removes the Playnite extension.
+#![cfg(windows)]
+
 use butterpollo_win_io::process::{Process, Target};
 use std::{collections::BTreeMap, ffi::OsStr, path::Path, time::Duration};
 

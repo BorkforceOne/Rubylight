@@ -72,6 +72,18 @@ fn monitor_switch_allowed_enforces_role_mode_and_keyboard_permission() {
         r"window:0x1234/56@\\.\DISPLAY1".into(),
     );
     assert!(!monitor_switch_allowed(&owner_stream, &window_cfg));
+    #[cfg(target_os = "linux")]
+    for mode in ["window", "window_focus"] {
+        let config = Config::parse(&format!("capture_window = {mode}")).unwrap();
+        assert!(!monitor_switch_allowed(&owner_stream, &config));
+        assert_eq!(
+            super::super::config::initial_target(&owner_stream, &config, "eDP-1"),
+            butterpollo_win_graphics::capture::WAITING_WINDOW
+        );
+        let display =
+            crate::display_session::test_support::retained_on(&f.host, &config, "game", false);
+        assert!(Media::switch_scope(&f.host, &owner_stream, &config, &display).is_none());
+    }
 }
 
 #[test]

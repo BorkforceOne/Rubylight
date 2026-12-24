@@ -2,7 +2,10 @@
 //! exception's code, the module it happened in with its version, and the place there. A support
 //! file then says where Rubylight crashed without the memory dump, which can hold anything.
 
-use super::fault::{Crash, CrashPlace, Dump, Place, dumps};
+#[cfg(test)]
+use super::CrashPlace;
+use super::Crashed;
+use super::fault::{Crash, Dump, Place, dumps};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -14,14 +17,6 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const LOGGED: &str = "logged.txt";
 /// The names of many more dumps than are kept.
 const LONGEST_NOTE: u64 = 64 << 10;
-
-/// A crash of the host itself that no start had seen before.
-pub struct Crashed {
-    /// Unix time in milliseconds.
-    pub stamp: u64,
-    /// None: its dump can't be read.
-    pub place: Option<CrashPlace>,
-}
 
 /// Writes the lines that the dumps in the profile `directory` have not had yet, on a thread of
 /// its own: no start waits for a slow disk or a damaged dump. `tell` then gets the newest of

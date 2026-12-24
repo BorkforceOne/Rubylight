@@ -234,12 +234,10 @@ fn a_slow_steam_launch_keeps_its_process_tracker() {
     app.steam_check = std::time::Instant::now() - Duration::from_secs(2);
     assert!(app.wants_processes());
     let processes = butterpollo_win_io::process::processes().unwrap();
-    let paths = app
+    let scan = app
         .unlooked(&processes)
-        .into_iter()
-        .map(|pid| (pid, butterpollo_win_io::process::image_path(pid)))
-        .collect();
-    assert!(!app.exited(Some(&ProcessScan { processes, paths })).unwrap());
+        .read(processes, butterpollo_win_io::process::image_path);
+    assert!(!app.exited(Some(&scan)).unwrap());
     assert!(app.steam.is_some());
     // Looked once: the next look is a second away.
     assert!(!app.wants_processes());
@@ -261,11 +259,18 @@ fn quitting_closes_a_store_launched_game_but_not_the_store_or_older_programs() {
         assert!(!foreign_game(client, launched + 1, launched), "{client}");
     }
 }
-/// An app that runs `ping` for a while, so its job has a process to name.
+/// A long-running app, so its job has a process to name.
 fn app_with_a_child() -> RunningApp {
     let mut app = App::desktop();
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    app.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        app.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        app.cmd = "exec sleep 30".into();
+    }
     RunningApp::with_environment(&app, BTreeMap::new()).unwrap()
 }
 
@@ -276,7 +281,12 @@ fn the_process_stopped_notice_arrives_before_undo_commands() {
     let mut app = app_with_a_child();
     app.undo.push(PrepCommand {
         r#do: String::new(),
-        undo: "ping -n 3 127.0.0.1 >nul".into(),
+        undo: if cfg!(windows) {
+            "ping -n 3 127.0.0.1 >nul"
+        } else {
+            "sleep 1"
+        }
+        .into(),
         elevated: false,
         extra: Default::default(),
     });
@@ -299,21 +309,27 @@ fn the_process_stopped_notice_arrives_before_undo_commands() {
 
 #[test]
 fn a_process_of_the_apps_own_job_is_the_game_and_an_unrelated_one_is_not() {
+    fn observe(app: &mut RunningApp, pid: u32, name: &str) {
+        if let Some(check) = app.observe_foreground(pid, name) {
+            let verdict = check.run();
+            app.finish_foreground(check, verdict);
+        }
+    }
     let mut app = app_with_a_child();
     assert_eq!(app.launch_progress().map(|(up, _)| up), Some(false));
     let owned = app.child.as_ref().unwrap().process_ids().unwrap();
     assert!(!owned.is_empty());
     // A window of some other program in front says nothing about the game.
-    app.observe_foreground(std::process::id(), "notepad.exe");
+    observe(&mut app, std::process::id(), "notepad.exe");
     assert_eq!(app.launch_progress().map(|(up, _)| up), Some(false));
     // A launcher's own window is never the game, even from the job.
-    app.observe_foreground(owned[0], "steamwebhelper.exe");
+    observe(&mut app, owned[0], "steamwebhelper.exe");
     assert_eq!(app.launch_progress().map(|(up, _)| up), Some(false));
     // The job's program in front is the game.
-    app.observe_foreground(owned[0], "game.exe");
+    observe(&mut app, owned[0], "game.exe");
     assert_eq!(app.launch_progress().map(|(up, _)| up), Some(true));
     // And once seen it stays seen.
-    app.observe_foreground(std::process::id(), "notepad.exe");
+    observe(&mut app, std::process::id(), "notepad.exe");
     assert_eq!(app.launch_progress().map(|(up, _)| up), Some(true));
 }
 
@@ -652,6 +668,7 @@ fn client_hooks_use_the_saved_environment_on_disconnect() {
     assert!(ClientCommands::with_environment(&invalid, environment).is_err());
     assert!(!path.exists());
 }
+#[cfg(windows)]
 #[test]
 fn output_redirection_preserves_shell_opening_for_uris_and_shortcuts() {
     assert_eq!(

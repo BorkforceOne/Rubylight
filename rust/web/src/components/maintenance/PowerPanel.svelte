@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
@@ -36,7 +37,7 @@
   const idle = $derived(power ? idleSleep(power) : null);
   const notes = $derived(power ? systemNotes(power) : []);
   const changes = $derived(power?.fix.changes ?? []);
-  const offered = $derived(power?.fix.fast_startup_off_offered ?? false);
+  const offered = $derived(!linuxHost && power?.fix.fast_startup_off_offered === true);
   const pending = $derived(power?.fix.running === true || awaiting !== null);
   const last = $derived(power?.fix.last ?? null);
 
@@ -188,7 +189,7 @@
 
       <dl class="facts">
         <dt>Sleep</dt><dd>{sleepState(power)}</dd>
-        <dt>Fast Startup</dt><dd>{fastStartup(power)}</dd>
+        {#if !linuxHost}<dt>Fast Startup</dt><dd>{fastStartup(power)}</dd>{/if}
         <dt>Sleep after idle</dt>
         <dd>
           <span class="tone-{idle.tone}">{idle.title}</span>

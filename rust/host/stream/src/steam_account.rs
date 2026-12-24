@@ -21,10 +21,9 @@ use butterpollo_session::{
         },
     },
 };
-use butterpollo_win_io::{
-    process::{CommandCancellation, Process, Target},
-    steam::account,
-};
+#[cfg(windows)]
+use butterpollo_win_io::process::{Process, Target};
+use butterpollo_win_io::{process::CommandCancellation, steam::account};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -211,6 +210,9 @@ impl<'a> Host<'a> {
         })
     }
     fn steam(&self, argument: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        let started = account::ask(&self.root, argument);
+        #[cfg(windows)]
         let started = Process::spawn_detached(
             &self.root.join("steam.exe"),
             &[argument.into()],
@@ -244,7 +246,10 @@ impl<'a> Host<'a> {
                 !window.minimized
                     && !window.cloaked
                     && processes.iter().any(|process| {
-                        process.pid == window.pid && launcher_of(&process.name) == Some("steam")
+                        process.pid == window.pid
+                            && (launcher_of(&process.name) == Some("steam")
+                                || cfg!(target_os = "linux")
+                                    && matches!(process.name.as_str(), "steam" | "steamwebhelper"))
                     })
             });
         others_stream(self.h, self.device)
@@ -463,6 +468,14 @@ fn before_launch_on<P: Pc>(
         || !steam::launched_through_steam(&serde_json::to_value(app)?)
     {
         return Ok(());
+    }
+    // Changing or restoring an account starts a client on the login desktop before
+    // the private compositor exists. Never start the game in another device's account.
+    #[cfg(target_os = "linux")]
+    if crate::process::app_bool(app, "gamescope", false) {
+        bail!(
+            "Gamescope needs the PC's current Steam account. Finish any pending account change and turn off account switching for this game."
+        );
     }
     let quiet = quiet.unwrap_or_else(|| h.steam_account.quiet());
     let keep = |why: Refusal| h.steam_account.locked().kept = Some(why.kept());

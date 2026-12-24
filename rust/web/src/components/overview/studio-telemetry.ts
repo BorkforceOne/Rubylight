@@ -1,12 +1,19 @@
 // What the live command stage shows about a stream, worked out from what the host reports.
 // Nothing here invents a figure: a value the host did not send is left out, never guessed.
 import { CODEC_NAMES, type StageTimings, type StreamSession } from '../../lib/api';
+import { linuxHost } from '../../lib/platform';
 
-const ENCODERS: Record<string, string> = { amf: 'AMD AMF', nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', pyrowave: 'PyroWave' };
+export const ENCODERS: Record<string, string> = {
+  amf: linuxHost ? 'AMD (VA-API)' : 'AMD AMF',
+  nvenc: 'NVIDIA NVENC',
+  qsv: linuxHost ? 'Intel (VA-API)' : 'Intel Quick Sync',
+  software: 'Software (CPU)',
+  pyrowave: 'PyroWave',
+};
 const CAPTURES: Record<string, string> = {
   'idd-push': 'Direct driver push',
   idd_push: 'Direct driver push',
-  wgc: 'Windows Graphics Capture',
+  wgc: linuxHost ? 'Desktop compositor' : 'Windows Graphics Capture',
   dxgi: 'Desktop Duplication',
   ddx: 'Desktop Duplication',
   d3d11: 'Direct3D 11',

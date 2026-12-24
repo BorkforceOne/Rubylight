@@ -223,15 +223,8 @@ impl Encoder {
         }
         let (width, height) = coded_size(self.config.coded_size());
         let (columns, rows) = encoder_focus::grid(self.codec, width, height);
-        let half = Grid {
-            width: columns,
-            height: rows,
-            values: (0..columns * rows)
-                .map(|index| if index % columns < columns / 2 { 10 } else { 0 })
-                .collect(),
-        };
         self.focus.answers.clear();
-        let measured = self.probe_frames(&half);
+        let measured = self.probe_frames((columns, rows));
         self.focus.fixed = None;
         self.focus.keep = false;
         self.focus.asked.clear();
@@ -260,38 +253,13 @@ impl Encoder {
                 }
             }
         }
-        let mean = |grids: &[Grid]| -> Option<f32> {
-            let deltas = grids.iter().map(half_delta).collect::<Option<Vec<_>>>()?;
-            (!deltas.is_empty()).then(|| deltas.iter().sum::<f32>() / deltas.len() as f32)
-        };
-        let (qp_delta, control_delta) = if grids.is_empty() {
-            (None, None)
-        } else {
-            let (left, right) = grids.split_at(PROBE_FRAMES as usize);
-            effect(mean(left), mean(right))
-        };
-        Ok(Probe {
-            support: verdict(self.codec, qp_delta),
-            qp_delta,
-            control_delta,
-            feedback_grid: grids.first().map(|grid| (grid.width, grid.height)),
-        })
+        Ok(encoder_focus::feedback::probe_verdict(self.codec, grids))
     }
-    fn probe_frames(&mut self, half: &Grid) -> Result<()> {
+    fn probe_frames(&mut self, blocks: (u32, u32)) -> Result<()> {
         let bitrate = self.config.bitrate_kbps;
-        let mirrored = Grid {
-            values: half.values.iter().map(|value| 10 - value).collect(),
-            ..half.clone()
-        };
         for frame in 0..PROBE_WARMUP + 2 * PROBE_FRAMES {
-            self.focus.keep = frame >= PROBE_WARMUP;
-            self.focus.fixed = (frame >= PROBE_WARMUP).then(|| {
-                if frame < PROBE_WARMUP + PROBE_FRAMES {
-                    half.clone()
-                } else {
-                    mirrored.clone()
-                }
-            });
+            self.focus.fixed = encoder_focus::feedback::probe_map(blocks, frame);
+            self.focus.keep = self.focus.fixed.is_some();
             let image = probe_picture(&self._device, self.config.width, self.config.height, frame)?;
             let started = Instant::now();
             let output = self.encode_gpu(&image, frame == 0, bitrate)?;
@@ -410,15 +378,7 @@ impl Encoder {
 /// A diagnostic frame without grain: the probe's scrolling cells alone.
 #[cfg(test)]
 fn smooth_picture(device: &Device, width: u32, height: u32, frame: u32) -> Result<GpuImage> {
-    let mut bytes = vec![0u8; width as usize * height as usize * 4];
-    for (y, row) in bytes.chunks_exact_mut(width as usize * 4).enumerate() {
-        let y = y as u32;
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let x = x as u32;
-            let level = (48 + mix(((x + 3 * frame) / 8) | ((y / 8) << 16)) % 160) as u8;
-            *pixel = [level, level, level, 255];
-        }
-    }
+    let bytes = encoder_focus::feedback::probe_pixels::<0>(width, height, frame);
     let image = GpuImage::upload(
         device,
         &Image {

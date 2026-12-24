@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import { CODEC_NAMES, type StreamSession, type StutterStageId } from '../../lib/api';
   import { duration, ms } from '../../lib/format';
   import TelemetrySparklines from './TelemetrySparklines.svelte';
-  import { colorFormat, pipelinePhases, traces } from './studio-telemetry';
+  import { ENCODERS, colorFormat, pipelinePhases, traces } from './studio-telemetry';
 
   let {
     stream,
@@ -45,12 +46,6 @@
   const timing = (value: number) => (measured ? ms(value) : '–');
   const pipeline = $derived(stream.pipeline_rates ?? null);
   const hz = (mhz: number | null) => (mhz == null ? '–' : (mhz / 1000).toFixed(mhz < 100_000 ? 1 : 0));
-  const encoders: Record<string, string> = {
-    amf: 'AMD AMF',
-    nvenc: 'NVIDIA NVENC',
-    qsv: 'Intel Quick Sync',
-    pyrowave: 'PyroWave',
-  };
   const stutter = $derived(stream.stutter ?? null);
   // Null when no stage stands out: no stage's id is null.
   const lostStage = $derived(stutter?.stages.find((stage) => stage.id === stutter?.dominant) ?? null);
@@ -99,7 +94,7 @@
     </li>
     <li>{codec}</li>
     {#if color}<li>{color}</li>{/if}
-    {#if stream.encoder}<li>Encoder: {encoders[stream.encoder] ?? 'Other encoder'}</li>{/if}
+    {#if stream.encoder}<li>Encoder: {ENCODERS[stream.encoder] ?? 'Other encoder'}</li>{/if}
     {#if stream.hdr}<li><abbr title="High dynamic range">HDR</abbr></li>{/if}
     {#if stream.vrr}<li><abbr title="Variable refresh rate">VRR</abbr></li>{/if}
     <li class="num">{mbps.toFixed(mbps < 100 ? 1 : 0)} Mbps</li>
@@ -165,10 +160,10 @@
       <dd class="value num">{presentToSent ? ms(presentToSent.mean_ms) : '–'}</dd>
       <dd class="sub">
         {#if presentToSent}
-          Average from Windows' present to the last packet sent, for new pictures; 99% below
+          {linuxHost ? 'Average from the desktop frame to the last packet sent, 99% below' : "Average from Windows' present to the last packet sent, for new pictures; 99% below"}
           <span class="num">{ms(presentToSent.p99_ms)}</span>.
         {:else}
-          From Windows' present to the last packet sent.
+          {linuxHost ? 'From the desktop frame to the last packet sent.' : "From Windows' present to the last packet sent."}
           {#if measured}No new pictures in the last <span class="num">{perf.stages?.window_seconds ?? 5}</span> seconds.{/if}
         {/if}
       </dd>
@@ -183,7 +178,7 @@
             <span class="num">{stutter.pictures}</span> new pictures took longer than this stream's usual path and
             lost <span class="num">{ms(stutter.lost_ms)}</span>{#if lostStage}, {lostStage.percent}% of it in {stageWords[lostStage.id]}{/if}.
           {:else}
-            No new picture took longer than this stream's usual path from Windows' present to the host's last packet.
+            {linuxHost ? 'Every new picture reached the last packet within the usual time.' : "No new picture took longer than this stream's usual path from Windows' present to the host's last packet."}
           {/if}
           The game's own intervals, the network and the device are outside this
           measure{#if pipeline}; a late or missing game picture shows as fewer source frames and more repeats in

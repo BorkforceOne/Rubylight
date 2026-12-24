@@ -88,6 +88,11 @@ Under **Settings → This PC → Updates**, read the current phase and any error
 
 ## Moonlight cannot find or pair with the PC
 
+If Moonlight cannot find a Linux PC, open the console in the signed-in desktop and
+check `systemctl --user status rubylight.service`. A standalone compositor may need to
+[pass its display to the user service](linux.md#first-start). Then try adding the PC by
+its local IP address to tell a discovery problem from a connection problem.
+
 - Open **https://localhost:47990** on the host. If it does not open, check the host or service first.
 - Confirm both devices are on the same local network, then try adding the host's local IP address in Moonlight. Guest networks and access-point isolation can keep devices from reaching each other.
 - Check **Settings → Network → Pairing → Allow pairing**. Open **Devices**, select **Pair a device** and enter the four-digit PIN **shown by Moonlight** for the device under **Use PIN**.

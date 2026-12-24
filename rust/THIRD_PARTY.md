@@ -533,3 +533,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The Linux host generates its KDE output protocol bindings from `kde-output-device-v2.xml` and `kde-output-management-v2.xml` of KDE/plasma-wayland-protocols (MIT-CMU, https://github.com/KDE/plasma-wayland-protocols), kept unmodified in `rust/linux/desktop/protocols/` with their copyright notices, and takes `zkde_screencast_unstable_v1` from the `wayland-protocols-plasma` crate (MIT).
+
+The optional full-screen pairing prompt loads the system's [SDL 3](https://github.com/libsdl-org/SDL)
+at runtime using [sdl3-sys](https://codeberg.org/maia/sdl3-sys-rs) (zlib, Maia S Ravn).
+The host package does not bundle SDL.
+
+The Linux host integrates [Joar Fogler’s port](https://github.com/RamazanKara/Rubylight/pull/337) and
+[ouryuk’s Gamescope](https://github.com/RamazanKara/Rubylight/pull/366) and
+[stream cleanup changes](https://github.com/RamazanKara/Rubylight/pull/365) under GPL-3.0-only.
+The Linux conversion shader uses the same Sunshine HLG curve as the Windows host. The separately
+built DRM module is GPL-2.0-only. See [NOTICE](../NOTICE) for file credits and the
+[Punktfunk](https://github.com/punktfunk/punktfunk) and [Moonshine](https://github.com/hgaiser/moonshine)
+design references.

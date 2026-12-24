@@ -1,0 +1,304 @@
+//! Native X11 capture. A window stream reads only a pinned Composite pixmap.
+mod buffer;
+mod cursor;
+
+use anyhow::{Context, Result, ensure};
+use buffer::Buffer;
+pub(super) use buffer::Frame;
+use cursor::Cursor;
+use rubylight_linux_desktop::{
+    self as desktop,
+    windows::{x11_connection, x11_owner},
+    x11rb::{
+        self,
+        connection::Connection,
+        protocol::{
+            Event,
+            composite::{ConnectionExt as _, Redirect},
+            damage::{ConnectionExt as _, ReportLevel},
+            randr::{self, ConnectionExt as _},
+            shm::ConnectionExt as _,
+            xproto::{
+                ChangeWindowAttributesAux, ConnectionExt as _, EventMask, MapState, Rectangle,
+            },
+        },
+        rust_connection::RustConnection,
+    },
+};
+use rubylight_linux_wlcapture::Error;
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    time::{
+        Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, timerfd_create,
+        timerfd_settime,
+    },
+};
+use std::{
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+// As on Wayland, allow for the encoder's pictures, a repeat, the latest and a copy in flight.
+// Most streams use only two or three mappings, allocated on demand.
+const BUFFERS: usize = 6;
+
+struct Target {
+    window: u32,
+    drawable: u32,
+    rect: Rectangle,
+    fourcc: u32,
+}
+
+impl Target {
+    fn output(c: &RustConnection, root: u32, name: &str) -> Result<Self> {
+        c.randr_select_input(
+            root,
+            randr::NotifyMask::SCREEN_CHANGE
+                | randr::NotifyMask::CRTC_CHANGE
+                | randr::NotifyMask::OUTPUT_CHANGE,
+        )?
+        .check()?;
+        let outputs = desktop::x11_outputs(c, root)?;
+        let output = if name.is_empty() {
+            outputs
+                .iter()
+                .find(|o| o.primary)
+                .or_else(|| outputs.first())
+        } else {
+            outputs.iter().find(|o| o.name == name)
+        }
+        .context("the requested X11 output is unavailable")?;
+        let r = output.rect;
+        let rect = Rectangle {
+            x: r.left.try_into()?,
+            y: r.top.try_into()?,
+            width: (r.right - r.left).try_into()?,
+            height: (r.bottom - r.top).try_into()?,
+        };
+        let visual = c.get_window_attributes(root)?.reply()?.visual;
+        Ok(Self {
+            window: root,
+            drawable: root,
+            rect,
+            fourcc: buffer::format(c, visual)?,
+        })
+    }
+
+    fn window(c: &RustConnection, root: u32, window: u32, pid: u32) -> Result<Self> {
+        ensure!(
+            window != root && x11_owner(c, window)? == pid,
+            "X11 window owner changed"
+        );
+        let v = c.composite_query_version(0, 4)?.reply()?;
+        ensure!(
+            (v.major_version, v.minor_version) >= (0, 2),
+            "window capture requires XComposite 0.2"
+        );
+        let attrs = c.get_window_attributes(window)?.reply()?;
+        ensure!(
+            attrs.map_state == MapState::VIEWABLE,
+            "the X11 window is not visible"
+        );
+        let fourcc = buffer::format(c, attrs.visual)?;
+        // Automatic redirection leaves normal presentation and the desktop compositor alone.
+        c.composite_redirect_window(window, Redirect::AUTOMATIC)?
+            .check()?;
+        let drawable = c.generate_id()?;
+        c.composite_name_window_pixmap(window, drawable)?.check()?;
+        let g = c.get_geometry(window)?.reply()?;
+        ensure!(
+            g.root == root && x11_owner(c, window)? == pid,
+            "X11 window owner changed"
+        );
+        // Named pixmaps include the window's border, which isn't part of the client area.
+        let border = i16::try_from(g.border_width)?;
+        let rect = Rectangle {
+            x: border,
+            y: border,
+            width: g.width,
+            height: g.height,
+        };
+        Ok(Self {
+            window,
+            drawable,
+            rect,
+            fourcc,
+        })
+    }
+
+    fn is_window(&self) -> bool {
+        self.window != self.drawable
+    }
+}
+
+pub(super) struct Capture {
+    connection: RustConnection,
+    target: Target,
+    cursor: Option<Cursor>,
+    damage: u32,
+    dirty: bool,
+    buffers: Vec<Arc<Buffer>>,
+    period: Duration,
+    due: Instant,
+    timer: OwnedFd,
+}
+
+impl Capture {
+    pub fn open(
+        output: &str,
+        target: Option<(u64, u32)>,
+        cursor: bool,
+        refresh_mhz: u32,
+    ) -> Result<Self> {
+        let (c, root) = x11_connection()?;
+        let shm = c.shm_query_version()?.reply()?;
+        ensure!(
+            (shm.major_version, shm.minor_version) >= (1, 2),
+            "X11 capture requires MIT-SHM 1.2"
+        );
+        c.damage_query_version(1, 1)?.reply()?;
+        let window = target.map_or(Ok(root), |(id, _)| u32::try_from(id))?;
+        let mut mask = EventMask::STRUCTURE_NOTIFY;
+        if cursor {
+            mask |= EventMask::ENTER_WINDOW | EventMask::LEAVE_WINDOW | EventMask::POINTER_MOTION;
+        }
+        c.change_window_attributes(window, &ChangeWindowAttributesAux::new().event_mask(mask))?
+            .check()?;
+        let target = match target {
+            Some((_, pid)) => Target::window(&c, root, window, pid)?,
+            None => Target::output(&c, root, output)?,
+        };
+        let damage = c.generate_id()?;
+        c.damage_create(damage, window, ReportLevel::NON_EMPTY)?
+            .check()?;
+        let cursor = cursor.then(|| Cursor::open(&c, root, window)).transpose()?;
+        let timer = timerfd_create(TimerfdClockId::Monotonic, TimerfdFlags::CLOEXEC)?;
+        let rate = if refresh_mhz == 0 {
+            60_000
+        } else {
+            refresh_mhz.clamp(1_000, 1_000_000)
+        };
+        Ok(Self {
+            connection: c,
+            target,
+            cursor,
+            damage,
+            dirty: true,
+            buffers: Vec::new(),
+            period: Duration::from_nanos(1_000_000_000_000 / u64::from(rate)),
+            due: Instant::now(),
+            timer,
+        })
+    }
+
+    // Idle desktops sleep on damage or cursor events. Once dirty, coalesce events until the
+    // next presentation slot without blocking the host's interruptible wait.
+    pub fn poll_fd(&self) -> BorrowedFd<'_> {
+        if self.dirty {
+            self.timer.as_fd()
+        } else {
+            self.connection.stream().as_fd()
+        }
+    }
+
+    fn events(&mut self) -> Result<(), Error> {
+        while let Some(event) = self.connection.poll_for_event().map_err(lost)? {
+            match event {
+                Event::DamageNotify(_) => self.dirty = true,
+                Event::DestroyNotify(_) | Event::UnmapNotify(_) => return Err(Error::OutputGone),
+                Event::RandrNotify(_) | Event::RandrScreenChangeNotify(_) => {
+                    return Err(Error::Changed);
+                }
+                Event::ConfigureNotify(e) if self.target.is_window() => {
+                    let r = self.target.rect;
+                    if (e.width, e.height, e.border_width) != (r.width, r.height, r.x as u16) {
+                        return Err(Error::Changed);
+                    }
+                    if let Some(cursor) = &mut self.cursor {
+                        self.dirty |= cursor.event(&event);
+                    }
+                }
+                Event::Error(e) => return Err(lost(format!("{e:?}"))),
+                event => {
+                    if let Some(cursor) = &mut self.cursor {
+                        self.dirty |= cursor.event(&event);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn next(&mut self, deadline: Option<Instant>) -> Result<Option<Frame>, Error> {
+        loop {
+            self.events()?;
+            let now = Instant::now();
+            if self.dirty {
+                if now >= self.due {
+                    if let Some(frame) = self
+                        .snapshot()
+                        .map_err(|e| Error::Buffer(format!("{e:#}")))?
+                    {
+                        self.dirty = false;
+                        self.due += self.period;
+                        if self.due <= now {
+                            self.due = now + self.period;
+                        }
+                        return Ok(Some(frame));
+                    }
+                    // All slots are in use. Drop the intermediate pictures, not their storage.
+                    self.due = now + self.period;
+                }
+                let delay = self
+                    .due
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_nanos(1));
+                timerfd_settime(
+                    &self.timer,
+                    TimerfdTimerFlags::empty(),
+                    &Itimerspec {
+                        it_interval: Default::default(),
+                        it_value: delay.try_into().map_err(lost)?,
+                    },
+                )
+                .map_err(lost)?;
+            }
+            let remaining = deadline.map(|end| end.saturating_duration_since(Instant::now()));
+            if remaining == Some(Duration::ZERO) {
+                return Ok(None);
+            }
+            let timeout = remaining.map(TryInto::try_into).transpose().map_err(lost)?;
+            let mut fd = [PollFd::from_borrowed_fd(self.poll_fd(), PollFlags::IN)];
+            match poll(&mut fd, timeout.as_ref()) {
+                Ok(0) => return Ok(None),
+                Ok(_) | Err(rustix::io::Errno::INTR) => (),
+                Err(error) => return Err(lost(error)),
+            }
+        }
+    }
+
+    fn snapshot(&mut self) -> Result<Option<Frame>> {
+        let c = &self.connection;
+        let slot = if let Some(i) = self.buffers.iter().position(|b| Arc::strong_count(b) == 1) {
+            &mut self.buffers[i]
+        } else {
+            if self.buffers.len() == BUFFERS {
+                return Ok(None);
+            }
+            self.buffers.push(Arc::new(Buffer::new(c, &self.target)?));
+            self.buffers.last_mut().unwrap()
+        };
+        // Rearm damage before the copy. A redraw during readback will wake the next wait.
+        c.damage_subtract(self.damage, x11rb::NONE, x11rb::NONE)?;
+        let frame = Buffer::snapshot(slot, c, &self.target, self.cursor.as_mut())?;
+        Ok(Some(frame))
+    }
+}
+
+fn lost(error: impl std::fmt::Display) -> Error {
+    Error::Lost(error.to_string())
+}
+
+#[cfg(test)]
+mod tests;

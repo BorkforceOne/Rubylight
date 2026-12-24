@@ -10,6 +10,7 @@ use butterpollo_session::workstation::{
         storage::{PinnedSource, PrivateSlot},
     },
 };
+use butterpollo_win_io::os::fs::{MetadataExt, OpenOptionsExt};
 use butterpollo_win_io::{
     shared_folder::SharedFolder,
     user_folder::{ExpectedUser, PartFile, UserContext, UserFolder},
@@ -20,7 +21,6 @@ use std::{
     collections::{HashMap, VecDeque},
     fs::{File, OpenOptions},
     io::{Read, Seek, Write},
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::PathBuf,
     time::UNIX_EPOCH,
 };
@@ -367,6 +367,16 @@ fn directory_page<T>(
     let user = UserContext::open(expected_user)?;
     let (_pins, mut items) = user.run(|| -> anyhow::Result<_> {
         let pins = share::pin_directories(&directory)?;
+        // POSIX permits moving a directory whose descriptor is open. Enumerate
+        // the pinned directory itself even if its path has since been replaced.
+        #[cfg(target_os = "linux")]
+        let directory = {
+            use std::os::fd::AsRawFd;
+            format!(
+                "/proc/self/fd/{}",
+                pins.last().context("missing share directory")?.as_raw_fd()
+            )
+        };
         let items = std::fs::read_dir(&directory)?.enumerate().skip(start);
         Ok((pins, items))
     })??;
@@ -960,6 +970,13 @@ mod tests {
         ))
     }
 
+    /// Nothing lends a thread another user's rights on Linux.
+    #[cfg(target_os = "linux")]
+    fn host_authority() -> bool {
+        true
+    }
+
+    #[cfg(windows)]
     fn host_authority() -> bool {
         use windows::Win32::{
             Foundation::{CloseHandle, ERROR_NO_TOKEN, HANDLE},

@@ -1,6 +1,7 @@
 // The settings Settings opens with, from MAIN_KEYS (settings.toml), worded for a short list. The
 // categories and search still use the full catalog.
 import type { ConfigValue } from '../../lib/api';
+import { linuxHost } from '../../lib/platform';
 import type { Setting } from '../../lib/settings-types';
 import { SETTING as PRESET } from '../../lib/stream-presets';
 import { MAIN_KEYS, onHome, presetOutcome, type VirtualDisplayDriver } from '../../lib/schema/main';
@@ -10,6 +11,7 @@ import { MAIN_KEYS, onHome, presetOutcome, type VirtualDisplayDriver } from '../
 export function conciseDefault(setting: Setting, preset: string): Setting {
   switch (setting.key) {
     case 'sunshine_name':
+      if (linuxHost) return setting;
       return { ...setting, description: 'The name devices see. Leave blank to use the Windows name.' };
     case 'dd_resolution_option':
       return { ...setting, description: 'Match the device or keep the PC’s resolution. Virtual screens match the device unless fixed.' };

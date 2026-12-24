@@ -1,113 +1,20 @@
-//! Shared video encoder output types (`Unit`, `Encoded`), error formatting
-//! (`SizeTooLarge`, AMF/NVENC/QSV failure guidance), backend selection, and cursor focus helpers.
+//! Graphics device selection, error formatting
+//! (`SizeTooLarge`, AMF/NVENC/QSV failure guidance), and cursor focus helpers.
 
+#[cfg(target_os = "linux")]
+use super::check::probe_device;
 use crate::capture::GpuImage;
-use anyhow::{Context, Result};
-use butterpollo_media_policy::{WarningSink, encoder_gpu};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(windows)]
+use butterpollo_media_policy::WarningSink;
+use butterpollo_media_policy::encoder_gpu;
 
-/// How `Encoded::bytes` relates to a picture. Only slice delivery
-/// (`video_slice_delivery`: AMF's slice output mode, NVENC's subframe
-/// readback) returns anything but `Whole`: a P-frame then comes as `Slice`
-/// units in order, ending with `Last`, all of one frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unit {
-    Whole,
-    Slice { index: u32 },
-    Last { index: u32 },
-}
+pub use butterpollo_media_policy::encoded::{Encoded, NotOnThisGpu, SizeTooLarge, Unit};
 
-pub struct Encoded {
-    pub bytes: Vec<u8>,
-    /// How `bytes` go on the wire. `None` sends them as they are. PyroWave
-    /// sets its record framing or older clients' container here, as pieces of
-    /// `bytes`, which the packetizer copies straight into packets
-    /// ([`Self::payload`]): `bytes` then holds the codec's own output.
-    pub framing: Option<butterpollo_media_policy::pyrowave::Framing>,
-    pub unit: Unit,
-    pub idr: bool,
-    pub after_invalidation: bool,
-    /// AMF marked this frame into a long-term reference slot (`ltr::Plan::mark.is_some()`),
-    /// eligible for `EXTRA_FLAG_LTR_FRAME` (`0x01`) when `rlLtrAck=1` is negotiated.
-    pub ltr_marked: bool,
-    /// Driver-read AMF frame limit, or NVENC's VBV bound, at submission. None
-    /// means unavailable or unsupported; Some(0) means AMF's
-    /// unrestricted/default setting.
-    pub frame_cap_bytes: Option<u64>,
-    /// The encoder made this keyframe again in place of an oversize scene cut.
-    pub reencoded: bool,
-    /// The pace-based budget the host asked the encoder to hold this frame to
-    /// (the last `set_frame_cap`), against which a keyframe's size is judged.
-    pub frame_cap_target: Option<u64>,
-    /// Submission through completed codec output, including asynchronous work.
-    pub latency: Option<std::time::Duration>,
-    /// When the hardware first reported the frame complete (the NVENC
-    /// fence/event, AMF's output-thread push, or PyroWave's settle), before
-    /// this thread collected it. `None` for an encoder that does not say:
-    /// the collect stage is then zero and the whole span stays `latency`.
-    pub ready_at: Option<std::time::Instant>,
-    pub presentation: Option<std::time::Instant>,
-}
-impl Encoded {
-    /// The picture as the packetizer reads it: `bytes`, or `bytes` framed.
-    pub fn payload(&self) -> Result<butterpollo_media_policy::pyrowave::Payload<'_>> {
-        Ok(match &self.framing {
-            None => butterpollo_media_policy::pyrowave::Payload::Bytes(&self.bytes),
-            Some(framing) => framing.view(&self.bytes)?.into(),
-        })
-    }
-    /// Bytes the picture takes on the wire, before packet headers.
-    pub fn wire_len(&self) -> usize {
-        self.framing.as_ref().map_or(
-            self.bytes.len(),
-            butterpollo_media_policy::pyrowave::Framing::len,
-        )
-    }
-}
-/// A large frame's buffer goes back to the encoders' pool
-/// ([`crate::frame_pool`]) when the sender is done with it.
-impl Drop for Encoded {
-    fn drop(&mut self) {
-        crate::frame_pool::give(std::mem::take(&mut self.bytes));
-    }
-}
-
-/// A stream size the encoder cannot take: no driver update or sign in helps,
-/// a lower resolution on the device does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SizeTooLarge {
-    pub encoder: &'static str,
-    pub width: u32,
-    pub height: u32,
-    /// The largest width and height, where the driver says them.
-    pub max: Option<(u32, u32)>,
-}
-impl std::fmt::Display for SizeTooLarge {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}x{} is larger than {} on this GPU can encode",
-            self.width, self.height, self.encoder
-        )?;
-        if let Some((width, height)) = self.max {
-            write!(f, " (at most {width}x{height})")?;
-        }
-        f.write_str("; choose a lower resolution on the device")
-    }
-}
-impl std::error::Error for SizeTooLarge {}
-
-/// A codec or picture format the GPU's encoder does not have, in words that
-/// say what to choose instead: no driver update or sign in adds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotOnThisGpu(pub String);
-impl std::fmt::Display for NotOnThisGpu {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-impl std::error::Error for NotOnThisGpu {}
-
-/// The device a check of several codecs hands from one encoder to the next. Only an Intel GPU's is
+/// The device a check of several codecs hands from one encoder to the next. On Linux the
+/// selected render node is shared for the whole check. On Windows only an Intel GPU's is
 /// kept: Quick Sync converts on D3D11, and the driver translates the conversion's shader for every
 /// device again, seven seconds a codec on a UHD 620 (#257). Any other one only passes from
 /// [`Self::next_gpu`] to the encoder it was asked for. Drop it with the check, because Windows
@@ -123,7 +30,7 @@ impl SharedDevice {
         tuning: &butterpollo_config::config::Config,
     ) -> Result<butterpollo_media_policy::encoder_start::Gpu> {
         let device = self.open(|| probe_device(display, tuning))?;
-        let gpu = crate::host_diag::gpu_of(&device.device);
+        let gpu = crate::host_diag::capture_gpu(&device);
         self.0 = Some(device);
         Ok(gpu)
     }
@@ -134,12 +41,12 @@ impl SharedDevice {
         let kept = self
             .0
             .take()
-            .filter(|gpu| crate::device_loss::DeviceLost::d3d11(&gpu.device).is_none());
+            .filter(|gpu| crate::device_loss::DeviceLost::capture(gpu).is_none());
         let device = match kept {
             Some(device) => device,
             None => make()?,
         };
-        if encoder_gpu::is_intel(device.vendor) {
+        if cfg!(target_os = "linux") || encoder_gpu::is_intel(device.vendor) {
             self.0 = Some(device.clone());
         }
         Ok(device)
@@ -149,6 +56,7 @@ impl SharedDevice {
 /// The GPU the encoding adapter setting names, as capture opens it; the display's own GPU only
 /// when nothing is set. A Radeon beside another card that drives the monitor must probe on the
 /// Radeon.
+#[cfg(windows)]
 pub(super) fn probe_device(
     display: &str,
     tuning: &butterpollo_config::config::Config,
@@ -164,6 +72,7 @@ pub(super) fn probe_device(
 
 /// The size error in `error`, said once with the adapter, in place of the
 /// driver and sign-in advice that does not apply to it.
+#[cfg(windows)]
 pub(super) fn size_failed(
     error: &anyhow::Error,
     encoder: &str,
@@ -177,11 +86,13 @@ pub(super) fn size_failed(
 
 /// Whether an AMF encoder that failed with a compute queue is tried again on
 /// the graphics queue: not for a size the encoder cannot take on any queue.
+#[cfg(windows)]
 pub(super) fn retries_on_graphics(error: &anyhow::Error) -> bool {
     error.downcast_ref::<SizeTooLarge>().is_none()
 }
 
 /// What a stream reports when AMF does not start on `adapter`.
+#[cfg(windows)]
 pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
     if let Some(size) = size_failed(&error, "AMF", adapter) {
         return size;
@@ -192,6 +103,7 @@ pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
 }
 
 /// What a stream reports when NVENC does not start on `adapter`.
+#[cfg(windows)]
 pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
     if let Some(size) = size_failed(&error, "NVENC", adapter) {
         return size;
@@ -212,6 +124,7 @@ pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error
 }
 
 /// What a stream reports when Intel Quick Sync does not start on `adapter`.
+#[cfg(windows)]
 pub(super) fn qsv_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
     if let Some(size) = size_failed(&error, "Intel Quick Sync", adapter) {
         return size;
@@ -271,6 +184,7 @@ pub(super) fn backend(
 
 /// Preserve startup warnings when the selected encoder adopts the session's
 /// shared reporter; future encoder warnings must use that same reporter too.
+#[cfg(windows)]
 pub(super) fn attach_warnings(
     current: &mut std::sync::Arc<dyn WarningSink>,
     reported: &std::sync::Arc<dyn WarningSink>,

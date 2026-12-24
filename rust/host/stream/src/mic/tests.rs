@@ -283,10 +283,10 @@ fn a_host_that_cannot_find_its_executable_fails_loudly() {
     assert!(format!("{bare:#}").contains("has no folder"), "{bare:#}");
     assert_eq!(
         exe_directory(Ok(PathBuf::from(
-            r"C:\Program Files\Rubylight\butterpollo.exe"
+            "C:/Program Files/Rubylight/butterpollo.exe"
         )))
         .unwrap(),
-        PathBuf::from(r"C:\Program Files\Rubylight")
+        PathBuf::from("C:/Program Files/Rubylight")
     );
 }
 
@@ -587,7 +587,7 @@ fn oversized_datagram_is_classified_as_datagram_lost_in_microphone_loop() {
         .send_to(&vec![0xAA; 4096], receiver.local_addr().unwrap())
         .unwrap();
     let mut small = [0u8; 2048];
-    let err = receiver.recv_from(&mut small).unwrap_err();
+    let err = butterpollo_win_io::net::receive_datagram(&receiver, &mut small).unwrap_err();
     assert!(
         butterpollo_win_io::net::datagram_lost(&err),
         "expected datagram_lost for oversized UDP datagram, got {err:?}"

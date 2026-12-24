@@ -3,28 +3,33 @@
 use super::*;
 
 impl Injector {
-    /// Inject input now.
-    fn send(&self, inputs: &[INPUT]) -> Result<()> {
-        if self.deliver(inputs) < inputs.len() {
-            bail!(
+    #[cfg(windows)]
+    fn delivery(&self, inputs: &[INPUT]) -> (usize, Option<String>) {
+        let sent = self.deliver(inputs);
+        let refused = (sent < inputs.len()).then(|| {
+            format!(
                 "Windows input injection failed: {}",
                 std::io::Error::last_os_error()
-            );
+            )
+        });
+        (sent, refused)
+    }
+    /// Inject input now.
+    fn send(&self, inputs: &[INPUT]) -> Result<()> {
+        if let Some(error) = self.delivery(inputs).1 {
+            bail!(error);
         }
         Ok(())
     }
     fn send_with_route(&self, inputs: &[INPUT], route: MouseRoute) -> Result<()> {
         self.with_forced_route(route, || self.send(inputs))
     }
-    /// Send the pass's keyboard and mouse input, and record the presses
-    /// Windows took. A refused press is not held.
+    /// Record only the keyboard and mouse presses accepted by the host.
     pub(super) fn flush_locked(&mut self, _order: &std::sync::MutexGuard<'_, ()>) {
         if self.pending.inputs.is_empty() {
             return;
         }
-        let sent = self.deliver(&self.pending.inputs);
-        let refused =
-            (sent < self.pending.inputs.len()).then(|| std::io::Error::last_os_error().to_string());
+        let (sent, refused) = self.delivery(&self.pending.inputs);
         self.pending.inputs.clear();
         let mut events = std::mem::take(&mut self.pending.events);
         for (end, press) in events.drain(..) {
@@ -45,13 +50,13 @@ impl Injector {
                 };
             }
             self.pending.errors.push(anyhow::anyhow!(
-                "Windows input injection failed: {}",
-                refused.as_deref().unwrap_or_default()
+                "{}",
+                refused.as_deref().unwrap_or("input injection failed")
             ));
         }
         self.pending.events = events;
     }
-    /// Record a press Windows took.
+    /// Record a press accepted by the host.
     pub(super) fn hold(&mut self, press: Press) {
         if !press.keyboard {
             self.buttons.insert(press.id as u8);
@@ -587,6 +592,7 @@ impl Injector {
 /// Inject input, following the input desktop when Windows refuses it: a UAC
 /// prompt or the lock screen runs on the secure desktop. Returns how many
 /// inputs Windows took, which it takes in order.
+#[cfg(windows)]
 pub(super) fn inject(inputs: &[INPUT]) -> usize {
     // SAFETY: The INPUT slice is initialized, remains live throughout SendInput, and uses the exact INPUT structure size.
     let send = |inputs: &[INPUT]| unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
@@ -670,4 +676,5 @@ fn unheld_modifiers(
 }
 
 #[cfg(test)]
+#[cfg_attr(target_os = "linux", path = "keyboard_mouse/tests.rs")]
 mod tests;

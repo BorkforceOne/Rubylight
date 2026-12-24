@@ -97,7 +97,9 @@ The GPU luminance statistics those writers take, the hdr_stats_cs compute shader
 (rust/windows/abi/src/shaders/color.hlsl) and its dispatch and readback
 (rust/windows/graphics/src/compute_hdr_stats.rs), follow Foundation Sunshine's
 hdr_luminance_analysis_cs.hlsl from the same commit. The HLG encoding curve, hlg in
-rust/windows/abi/src/shaders/color.hlsl, follows scRGBTo2100HLG, DisplayLinearToHLGScene
+rust/windows/abi/src/shaders/color.hlsl, rust/linux/encode/csrc/rgb.glsl (used by
+rust/linux/encode/csrc/convert_buffer.comp) and rust/linux/graphics/src/encoder/tone.rs,
+follows scRGBTo2100HLG, DisplayLinearToHLGScene
 and LinearToHLG in that commit's src_assets/windows/assets/shaders/directx/include/common.hlsl.
 
 HDR desktops streamed as SDR are converted with ITU-R BT.2446-1 Method B: method_b and
@@ -877,3 +879,23 @@ facts documented by these projects:
   strengths of the Kishi V3 Pro XL, and taking interface 4 by force.
 - HapticBridge (https://github.com/Xuhk12426/HapticBridge, commit 59fc32c, MIT), Copyright (c) 2026
   HapticBridge contributors: one band for each grip on the Kishi Ultra.
+
+The Linux host's KDE display support (rust/linux/desktop/protocols/kde-output-device-v2.xml and
+kde-output-management-v2.xml, unmodified) uses the protocol descriptions of
+KDE/plasma-wayland-protocols (MIT-CMU; Kristian Høgsberg, Intel Corporation, Collabora, Ltd.,
+Sebastian Kügler, Méven Car, Xaver Hugl), whose copyright and licence notices stay in the files.
+
+Linux host integration, 2026-12-24. Rubylight by RamazanKara (formerly Butterpollo)
+https://github.com/RamazanKara/Rubylight, GPL-3.0-only. The Linux backend in rust/linux/,
+the host and console integration, packaging/linux/ and tests/linux/ build on Joar Fogler's
+work in #337. The separately built kernel/rubylight-vdisplay/ module and kernel/tests/
+are under their own SPDX licences (GPL-2.0-only). The Gamescope session, application
+cleanup and bounded UDP backpressure handling in rust/linux/io/, rust/host/stream/ and
+rust/transport/ adapt ouryuk's work in #366 and #365.
+
+Design references (no source copied): PipeWire cursor metadata, sync timelines, pixel format negotiation
+and paced packet batches in Punktfunk (Enrico Bühler, MIT, c52f2e06, pf-capture/src/linux/
+and punktfunk-host/src/gamestream/stream.rs), and Linux UDP segmentation and socket sizing
+in Moonshine (Hans Gaiser, BSD-2-Clause, 4a62a26b, src/session/stream/video/gso_socket.rs).
+https://github.com/punktfunk/punktfunk
+https://github.com/hgaiser/moonshine

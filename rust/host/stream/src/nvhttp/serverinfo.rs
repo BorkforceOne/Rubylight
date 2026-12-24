@@ -328,7 +328,7 @@ pub fn serverinfo_response(
         ),
         ("hostname", crate::network::host_name(config)),
         // Matches Vibepollo 2.23.1 / Vibeshine 2.25.1 so clients can tailor OS-specific shortcut hints.
-        ("HostPlatform", "windows".into()),
+        ("HostPlatform", std::env::consts::OS.into()),
         ("appversion", "7.1.431.-1".into()),
         ("GfeVersion", "3.23.0.74".into()),
         ("uniqueid", h.paired.read().unwrap().unique_id.clone()),
@@ -600,12 +600,13 @@ mod tests {
             plain_body.contains(&tag),
             "paired serverinfo must advertise {tag}: {plain_body}"
         );
+        let platform = format!("<HostPlatform>{}</HostPlatform>", std::env::consts::OS);
         assert!(
-            unpaired_body.contains("<HostPlatform>windows</HostPlatform>"),
+            unpaired_body.contains(&platform),
             "unpaired serverinfo must advertise HostPlatform: {unpaired_body}"
         );
         assert!(
-            plain_body.contains("<HostPlatform>windows</HostPlatform>"),
+            plain_body.contains(&platform),
             "paired serverinfo must advertise HostPlatform: {plain_body}"
         );
         let gamepad_override_tag = format!(

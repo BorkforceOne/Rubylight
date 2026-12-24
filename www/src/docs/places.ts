@@ -32,7 +32,11 @@ type Place = readonly [file: string, label: string, slug?: string]
 
 export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>>> = {
   rubylight: {
-    'get-started': [['docs/getting-started.md', 'Install and first stream']],
+    'get-started': [
+      ['docs/getting-started.md', 'Install and first stream'],
+      ['docs/linux.md', 'Stream from Linux'],
+      ['docs/linux-install.md', 'Install on Linux'],
+    ],
     'everyday-use': [
       ['docs/everyday-use.md', 'Games, devices and sharing'],
       ['docs/workstation-mode.md', 'Workstation Mode'],
@@ -74,6 +78,9 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
     ],
     'for-developers': [
       ['docs/mcp-computer-use.md', 'MCP server'],
+      ['docs/linux-mcp.md', 'Linux computer use'],
+      ['docs/linux-vdisplay-install.md', 'Linux display driver'],
+      ['docs/linux-vdisplay.md', 'Linux virtual displays'],
       ['docs/api.md', 'HTTP API'],
       ['docs/native-api.md', 'Native API'],
       ['docs/control-messages.md', 'Control messages'],

@@ -26,14 +26,21 @@ impl Filter {
     }
 }
 /// Programs the app editor can run.
-fn executable(path: &Path) -> bool {
+#[cfg(target_os = "linux")]
+fn executable(_: &Path, metadata: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(target_os = "linux"))]
+fn executable(path: &Path, _: &std::fs::Metadata) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| ["exe", "bat", "cmd", "ps1"].contains(&e.to_ascii_lowercase().as_str()))
 }
 /// Whether `path` asks for the list of drives rather than a folder.
 pub fn root(path: &str) -> bool {
-    matches!(path.trim(), "" | "\\" | "/")
+    matches!(path.trim(), "" | "\\") || (!cfg!(target_os = "linux") && path.trim() == "/")
 }
 /// The listing of drives, e.g. `C:\`.
 pub fn drives(drives: &[String]) -> Value {
@@ -75,7 +82,7 @@ pub fn listing(path: &Path, filter: Filter) -> Result<Value, String> {
                 || match filter {
                     Filter::Any => true,
                     Filter::File => metadata.is_file(),
-                    Filter::Executable => metadata.is_file() && executable(&path),
+                    Filter::Executable => metadata.is_file() && executable(&path, &metadata),
                     Filter::None => false,
                 };
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -125,6 +132,15 @@ mod tests {
         std::fs::create_dir(d.path().join("apps")).unwrap();
         for file in ["readme.txt", "Game.EXE", "start.bat", "setup.msi"] {
             std::fs::write(d.path().join(file), b"x").unwrap();
+            #[cfg(target_os = "linux")]
+            if matches!(file, "Game.EXE" | "start.bat") {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(
+                    d.path().join(file),
+                    std::fs::Permissions::from_mode(0o700),
+                )
+                .unwrap();
+            }
         }
         let pair = |name: &str, kind: &str| (name.to_owned(), kind.to_owned());
         let all = listing(d.path(), Filter::Any).unwrap();
@@ -193,7 +209,8 @@ mod tests {
     }
     #[test]
     fn an_empty_path_or_a_slash_lists_the_drives() {
-        for path in ["", " ", "\\", "/"] {
+        assert_eq!(root("/"), !cfg!(target_os = "linux"));
+        for path in ["", " ", "\\"] {
             assert!(root(path));
         }
         assert!(!root("C:\\"));

@@ -28,8 +28,11 @@ macro_rules! idle {
 }
 pub(super) use idle;
 
+#[cfg_attr(target_os = "linux", path = "tests/async_attach_tests.rs")]
 mod async_attach_tests;
+#[cfg_attr(target_os = "linux", path = "tests/audio_lifecycle.rs")]
 mod audio_lifecycle;
+#[cfg_attr(target_os = "linux", path = "tests/refusal_tests.rs")]
 mod refusal_tests;
 
 #[test]
@@ -443,7 +446,7 @@ fn a_batchs_wait_counts_from_its_oldest_event() {
 /// A pad whose driver signals an event when its feedback request
 /// completes, as ViGEmBus's notification does.
 struct Signalled {
-    event: Arc<OwnedHandle>,
+    event: Arc<Signal>,
     ready: Arc<AtomicBool>,
     plugged: bool,
 }
@@ -461,8 +464,8 @@ impl Pads for Signalled {
             vec![]
         }
     }
-    fn wait_handles(&self, handles: &mut Vec<HANDLE>) {
-        handles.push(HANDLE(self.event.as_raw_handle()));
+    fn wait_handles(&self, handles: &mut Vec<WaitSource>) {
+        handles.push(self.event.source());
     }
     fn feedback_ready(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
@@ -474,10 +477,10 @@ impl Pads for Signalled {
 
 #[test]
 fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
-    // SAFETY: CreateEventW returned a new manual-reset event, owned here.
-    let event = Arc::new(unsafe {
-        OwnedHandle::from_raw_handle(CreateEventW(None, true, false, None).unwrap().0)
-    });
+    #[cfg(windows)]
+    let event = Arc::new(Signal::manual().unwrap());
+    #[cfg(target_os = "linux")]
+    let event = Arc::new(Signal::new().unwrap());
     let ready = Arc::new(AtomicBool::new(false));
     // No poll comes within the test: only the event can bring the report.
     let pads = GamepadThread::spawn_polled(
@@ -505,8 +508,7 @@ fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
     std::thread::sleep(Duration::from_millis(20));
     for _ in 0..3 {
         ready.store(true, Ordering::SeqCst);
-        // SAFETY: the event is alive in `event`.
-        unsafe { SetEvent(HANDLE(event.as_raw_handle())).unwrap() };
+        event.set().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let report = loop {
             if let Some(report) = pads.reports().next() {
@@ -523,10 +525,7 @@ fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
                 data: vec![0xff; 8]
             }
         );
-        // SAFETY: as above; the driver resets it as the next request starts.
-        unsafe {
-            windows::Win32::System::Threading::ResetEvent(HANDLE(event.as_raw_handle())).unwrap()
-        };
+        event.reset().unwrap();
     }
 }
 

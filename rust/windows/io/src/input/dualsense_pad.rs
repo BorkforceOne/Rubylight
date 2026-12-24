@@ -77,8 +77,9 @@ impl DualSensePad {
                 anyhow::bail!("DualSense USB attachment cancelled before enumeration finished");
             }
             if std::time::Instant::now() >= deadline {
+                let system = if cfg!(windows) { "Windows" } else { "Linux" };
                 anyhow::bail!(
-                    "Windows has not finished enumerating the DualSense HID/audio interfaces"
+                    "{system} has not finished enumerating the DualSense HID/audio interfaces"
                 );
             }
             std::thread::sleep(std::time::Duration::from_millis(20));

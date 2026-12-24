@@ -41,6 +41,8 @@ use repeat::{RepeatCache, RepeatKey};
 use slot::WARMUP_MIN_BUDGET;
 use slot::{Slot, finish_warmup, source_rebuilds_slots, warmup_budget};
 mod encode;
+use butterpollo_media_policy::pyrowave::encode as framing;
+use framing::*;
 mod runtime;
 pub use runtime::available;
 use runtime::*;

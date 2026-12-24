@@ -156,6 +156,7 @@ impl ModeReport {
         state.warnings.clear("display_hdr");
     }
     /// The swap chain the virtual display was created with, now or again after trouble.
+    #[cfg(any(windows, test))]
     pub(super) fn swap_chain(&self, decision: Option<Decision>) {
         let mut state = self.0.lock().unwrap();
         state.swap_chain = decision;

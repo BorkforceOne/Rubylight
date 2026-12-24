@@ -565,6 +565,11 @@ fn a_window_output_streams_that_window_and_a_display_name_does_not() {
                 .owned_by(812)
         )
     );
+    let pinned = configured_window(&window).unwrap().unwrap().to_string();
+    assert!(super::super::same_window(&window, &pinned).unwrap());
+    assert!(!super::super::same_window(&window, "DP-1").unwrap());
+    assert!(!super::super::same_window(&Config::default(), &pinned).unwrap());
+    assert!(!super::super::same_window(&window, &pinned.replace("/812@", "/813@")).unwrap());
     for display in ["", r"output_name=\\.\DISPLAY1", "output_name=Dell U2723QE"] {
         assert_eq!(
             configured_window(&Config::parse(display).unwrap()).unwrap(),

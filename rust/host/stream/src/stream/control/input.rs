@@ -238,12 +238,16 @@ pub(super) fn ensure_input_ready(
         // Keys, clicks and moves need no controller: create the injector immediately and
         // acquire controllers off the control thread so a blocking unplug/join never stalls
         // other peers' input.
+        let target = if output.is_empty() {
+            let initial = config::output_name(&c);
+            #[cfg(target_os = "linux")]
+            let initial = config::initial_target(s, &c, initial);
+            initial
+        } else {
+            &output
+        };
         match Injector::new_options_reported(
-            if output.is_empty() {
-                config::output_name(&c)
-            } else {
-                &output
-            },
+            target,
             config::gamepad_setting(&c),
             &c,
             s.launch.warnings.clone(),
@@ -394,7 +398,12 @@ pub(super) fn apply_input(
     }
     menus.send(h, s, batch.nav);
     for e in batch.errors {
-        s.launch.warnings.event("input_injection", format!("Input injection failed ({e:#}); keyboard, mouse, touch or pen actions may be missing. Unlock the desktop and check Windows input permissions or disable native touch/pen if unsupported."), butterpollo_session::session::EVENT_PERIOD);
+        let advice = if cfg!(target_os = "linux") {
+            "Check the Gamescope input socket for a headless game, or access to /dev/uinput for a desktop stream."
+        } else {
+            "Unlock the desktop and check Windows input permissions or disable native touch and pen if unsupported."
+        };
+        s.launch.warnings.event("input_injection", format!("Input injection failed ({e:#}). Keyboard, mouse, touch or pen actions may be missing. {advice}"), butterpollo_session::session::EVENT_PERIOD);
     }
     p.inputs.clear();
 }

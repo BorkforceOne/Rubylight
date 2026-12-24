@@ -189,14 +189,21 @@ struct LostOnce<const CRASHED: bool> {
 }
 impl<const CRASHED: bool> Pads for LostOnce<CRASHED> {
     fn apply(&mut self, event: &Event) -> Result<()> {
-        use super::super::gamepad_backend::{driver_error, driver_lost, plug_error};
-        use windows::Win32::Foundation::{ERROR_DRIVER_PROCESS_TERMINATED, ERROR_NO_MORE_ITEMS};
+        use super::super::gamepad_backend::{driver_lost, fake, plug_error};
         if let Event::Arrival { id, .. } = event {
             if self.opened == 1 {
                 let err = if CRASHED {
-                    driver_error(ERROR_DRIVER_PROCESS_TERMINATED.into())
+                    #[cfg(windows)]
+                    {
+                        use windows::Win32::Foundation::ERROR_DRIVER_PROCESS_TERMINATED;
+                        crate::input::gamepad_backend::driver_error(
+                            ERROR_DRIVER_PROCESS_TERMINATED.into(),
+                        )
+                    }
+                    #[cfg(target_os = "linux")]
+                    fake::refused()
                 } else {
-                    plug_error(ERROR_NO_MORE_ITEMS.into())
+                    plug_error(fake::no_more_entries())
                 };
                 self.lost = driver_lost(&err);
                 return Err(err);

@@ -379,8 +379,10 @@ static SEND_BUFFER_LOCK: Mutex<()> = Mutex::new(());
 /// grows: a falling pace, or a second session at a lower pace, never shrinks
 /// the shared socket under a session another thread already sized it for.
 pub(crate) struct SendBuffer {
-    /// The size last asked for; the socket starts at the floor.
+    /// Payload bytes the socket can hold. The socket starts at the floor.
     size: usize,
+    #[cfg(target_os = "linux")]
+    capped: bool,
     /// The first resize is logged at info, a refused size once at warn.
     logged: bool,
     refused: bool,
@@ -389,6 +391,8 @@ pub(crate) struct SendBuffer {
 impl Default for SendBuffer {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            capped: false,
             size: butterpollo_win_io::net::SEND_BUFFER_DEFAULT,
             logged: false,
             refused: false,
@@ -405,6 +409,16 @@ fn planned_frame_wire_bytes(demand_bps: u64, fps_millihz: u32) -> usize {
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
+/// Linux reports twice the granted payload budget, including kernel accounting.
+fn payload_capacity(socket: &socket2::SockRef<'_>) -> std::io::Result<usize> {
+    let bytes = socket.send_buffer_size()?;
+    Ok(if cfg!(target_os = "linux") {
+        bytes / 2
+    } else {
+        bytes
+    })
+}
+
 impl SendBuffer {
     /// The size the socket needs at `bps`, if it grows past the last one
     /// asked for. Never shrinks the process-wide shared video socket below
@@ -414,7 +428,7 @@ impl SendBuffer {
     fn wanted(&self, bps: u64) -> Option<usize> {
         let size = network_pacing::paced_send_buffer(bps)
             .max(butterpollo_win_io::net::SEND_BUFFER_DEFAULT);
-        (size > self.size).then_some(size)
+        (size > self.size.max(butterpollo_win_io::net::SEND_BUFFER_DEFAULT)).then_some(size)
     }
 
     /// [`Self::wanted`] plus room for the whole frame with `pipeline_slots`
@@ -435,7 +449,7 @@ impl SendBuffer {
                 butterpollo_win_io::net::SEND_BUFFER_DEFAULT,
                 network_pacing::SEND_BUFFER_CEILING,
             );
-        (size > self.size).then_some(size)
+        (size > self.size.max(butterpollo_win_io::net::SEND_BUFFER_DEFAULT)).then_some(size)
     }
 
     pub(crate) fn fit(&mut self, socket: &std::net::UdpSocket, bps: u64) {
@@ -457,6 +471,12 @@ impl SendBuffer {
     }
 
     fn apply(&mut self, socket: &std::net::UdpSocket, bps: u64, size: usize) {
+        // Linux silently clamps SO_SNDBUF to net.core.wmem_max. Once a successful
+        // resize proved this ceiling, avoid two syscalls per picture for this stream.
+        #[cfg(target_os = "linux")]
+        if self.capped {
+            return;
+        }
         let _resize = SEND_BUFFER_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -465,7 +485,7 @@ impl SendBuffer {
         // have already raised this shared socket to (or past) `size`. Grow-only
         // means adopt that actual size here instead of setting a smaller one back
         // under it, and never resize if the current kernel size cannot be read.
-        let kernel = match socket.send_buffer_size() {
+        let kernel = match payload_capacity(&socket) {
             Ok(kernel) => kernel,
             Err(error) => {
                 if !self.refused {
@@ -484,16 +504,22 @@ impl SendBuffer {
         // or failed resize and prevent retrying.
         match socket.set_send_buffer_size(size) {
             Ok(()) => {
-                if let Ok(actual) = socket.send_buffer_size() {
-                    self.size = actual;
+                let Ok(actual) = payload_capacity(&socket) else {
+                    return;
+                };
+                self.size = actual;
+                #[cfg(target_os = "linux")]
+                if actual < size {
+                    self.capped = true;
+                    tracing::debug!(
+                        requested = size,
+                        granted = actual,
+                        "video send buffer limited by net.core.wmem_max"
+                    );
                 }
                 if !self.logged {
                     self.logged = true;
-                    tracing::info!(
-                        bytes = self.size.max(size),
-                        pacing_bps = bps,
-                        "video send buffer sized"
-                    );
+                    tracing::info!(bytes = actual, pacing_bps = bps, "video send buffer sized");
                 }
             }
             Err(error) if !self.refused => {
@@ -654,6 +680,22 @@ mod tests {
         assert!(check.due(now + Duration::from_millis(20) + ROUTE_INTERVAL, new));
     }
 
+    /// The limit varies per Linux network namespace. An independent socket
+    /// measures what the kernel grants for the same request.
+    fn grant(requested: usize) -> usize {
+        #[cfg(target_os = "linux")]
+        {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let socket = socket2::SockRef::from(&socket);
+            socket.set_send_buffer_size(requested).unwrap();
+            socket.send_buffer_size().unwrap() / 2
+        }
+        #[cfg(windows)]
+        {
+            requested
+        }
+    }
+
     /// The video socket's buffer follows the pace in whole MiB steps above the
     /// shared video socket's 4 MiB default, grows only, and never shrinks
     /// below that default or back under a size another session raised it to.
@@ -669,14 +711,18 @@ mod tests {
         );
         assert_eq!(buffer.wanted(3_600_000_000), Some(5 << 20));
         buffer.fit(&socket, 3_600_000_000);
-        let kernel = socket2::SockRef::from(&socket).send_buffer_size().unwrap();
-        assert!(kernel >= 5 << 20, "{kernel}");
+        let kernel = payload_capacity(&socket2::SockRef::from(&socket)).unwrap();
+        assert!(kernel >= grant(5 << 20), "{kernel}");
         assert_eq!(
             buffer.size, kernel,
             "cached size is the kernel's actual size"
         );
-        assert_eq!(buffer.wanted(3_800_000_000), None, "the same step");
-        assert_eq!(buffer.wanted(4_500_000_000), Some(6 << 20));
+        let planned = SendBuffer {
+            size: 5 << 20,
+            ..Default::default()
+        };
+        assert_eq!(planned.wanted(3_800_000_000), None, "the same step");
+        assert_eq!(planned.wanted(4_500_000_000), Some(6 << 20));
         // The pace falls back (a send loss): grow-only, so the size this
         // session already raised the socket to stays; it never returns to
         // (or below) the 4 MiB shared default mid-session.
@@ -687,8 +733,11 @@ mod tests {
         // own record adopts the shared size instead of fighting over it.
         let mut other = SendBuffer::default();
         other.fit(&socket, 500_000_000);
-        let kernel = socket2::SockRef::from(&socket).send_buffer_size().unwrap();
-        assert!(kernel >= 5 << 20, "{kernel}: the lower pace shrank nothing");
+        let kernel = payload_capacity(&socket2::SockRef::from(&socket)).unwrap();
+        assert!(
+            kernel >= grant(5 << 20),
+            "{kernel}: the lower pace shrank nothing"
+        );
         // A pace wanting the size already there adopts the kernel size
         // instead of setting it again.
         other.fit(&socket, 3_600_000_000);
@@ -717,13 +766,11 @@ mod tests {
             "two pipeline slots"
         );
         framed.fit_for_frame(&framed_socket, 500_000_000, frame_wire, 1);
-        let kernel = socket2::SockRef::from(&framed_socket)
-            .send_buffer_size()
-            .unwrap();
-        assert!(kernel >= 16 << 20, "{kernel}");
+        let kernel = payload_capacity(&socket2::SockRef::from(&framed_socket)).unwrap();
+        assert!(kernel >= grant(16 << 20), "{kernel}");
         assert_eq!(framed.size, kernel);
         framed.fit_for_frame(&framed_socket, 400_000_000, frame_wire, 2);
-        assert!(framed.size >= 24 << 20, "{}", framed.size);
+        assert!(framed.size >= grant(24 << 20), "{}", framed.size);
         // A lower frame need does not shrink the shared socket.
         let grown = framed.size;
         framed.fit_for_frame(&framed_socket, 400_000_000, 1 << 20, 1);
@@ -751,8 +798,8 @@ mod tests {
     /// caching more than the kernel retained.
     #[test]
     fn concurrent_send_buffer_fits_never_shrink_the_shared_socket() {
-        let high = 24 << 20;
-        let low = 16 << 20;
+        let high = grant(24 << 20);
+        let low = grant(16 << 20);
         for _ in 0..8 {
             let socket = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
             let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -774,9 +821,7 @@ mod tests {
             });
             let high_size = high_thread.join().unwrap();
             let low_size = low_thread.join().unwrap();
-            let kernel = socket2::SockRef::from(socket.as_ref())
-                .send_buffer_size()
-                .unwrap();
+            let kernel = payload_capacity(&socket2::SockRef::from(socket.as_ref())).unwrap();
             assert!(
                 kernel >= high,
                 "kernel {kernel} must keep the larger growth, high cached {high_size}"

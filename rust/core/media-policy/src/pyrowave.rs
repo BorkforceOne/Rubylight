@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
+pub mod encode;
 mod fec;
 mod framing;
 mod pack;

@@ -53,7 +53,7 @@ pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
     tracing::info!(
         phase,
         ready = result.is_ok(),
-        "Windows streaming session gate sampled"
+        "streaming session gate sampled"
     );
     result
 }
@@ -466,6 +466,8 @@ fn launch_back_half(
     let app_id = launch.app_id;
     let id = launch.id.clone();
     card_answers(h, role)?;
+    #[cfg(target_os = "linux")]
+    let gamescope = crate::gamescope::requested(h, &launch, app.as_ref(), coop.is_some(), resume)?;
     // Before anything of this launch reaches Windows as input.
     h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
@@ -625,6 +627,12 @@ fn launch_back_half(
         }
         None => replace_launch_app(h, &launch, resume, owner)?,
     }
+    #[cfg(target_os = "linux")]
+    if gamescope {
+        launch.held = Some(Arc::new(butterpollo_win_io::process::gamescope::reserve(
+            app_id,
+        )?));
+    }
     // Preparing can outlast the pending launch's 30 s (prep commands may
     // run for minutes); it expires only from the reply on, on every path.
     struct Preparing(std::sync::Arc<std::sync::atomic::AtomicBool>);
@@ -674,7 +682,10 @@ fn launch_back_half(
         }
     }
     // The rest of the launch and the client's handshake need no GPU: open it meanwhile.
-    let gpu = if role != Role::InputOnly && launch.nucleus.is_none() {
+    let gpu = if role != Role::InputOnly
+        && launch.nucleus.is_none()
+        && !crate::gamescope::held(&launch)
+    {
         let hdr = args.get("hdrMode").is_some_and(|v| v == "1");
         crate::stream::first_picture::prepare_gpu(h, &launch, hdr)
     } else {
@@ -682,44 +693,46 @@ fn launch_back_half(
     };
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
-    let prepared_controllers =
-        if launch.nucleus.is_none() && h.device_guests.gamepads_allowed(&launch) {
-            if let Some(value) = args.get("rlControllers") {
-                match crate::controller_sessions::prepare(h, &launch, value) {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
-                        drop(canceled);
-                        return Err(error);
-                    }
+    let prepared_controllers = if launch.nucleus.is_none()
+        && !crate::gamescope::held(&launch)
+        && h.device_guests.gamepads_allowed(&launch)
+    {
+        if let Some(value) = args.get("rlControllers") {
+            match crate::controller_sessions::prepare(h, &launch, value) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    let canceled = h.sessions.lock().unwrap().pending.remove(&id);
+                    drop(canceled);
+                    return Err(error);
                 }
-            } else if let Some(spec) = crate::controller_sessions::stock_bitmap_spec(args) {
-                // Stock Moonlight sends `gcmap` / `remoteControllersBitmap` (and optional `psmap`):
-                // pre-attach those controllers best-effort when controller types are unambiguous
-                // (explicit `psmap` or fixed host gamepad profile) with a short timeout so launches
-                // never stall without a driver or churn Xbox->DualSense under `gamepad=auto`.
-                match crate::controller_sessions::prepare_best_effort(
-                    h,
-                    &launch,
-                    &spec,
-                    args.contains_key("psmap"),
-                ) {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        tracing::debug!(
-                            client = %launch.client.name,
-                            %error,
-                            "stock controller pre-attach skipped"
-                        );
-                        None
-                    }
+            }
+        } else if let Some(spec) = crate::controller_sessions::stock_bitmap_spec(args) {
+            // Stock Moonlight sends `gcmap` / `remoteControllersBitmap` (and optional `psmap`):
+            // pre-attach those controllers best-effort when controller types are unambiguous
+            // (explicit `psmap` or fixed host gamepad profile) with a short timeout so launches
+            // never stall without a driver or churn Xbox->DualSense under `gamepad=auto`.
+            match crate::controller_sessions::prepare_best_effort(
+                h,
+                &launch,
+                &spec,
+                args.contains_key("psmap"),
+            ) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    tracing::debug!(
+                        client = %launch.client.name,
+                        %error,
+                        "stock controller pre-attach skipped"
+                    );
+                    None
                 }
-            } else {
-                None
             }
         } else {
             None
-        };
+        }
+    } else {
+        None
+    };
     if let Some(session) = &session {
         session.app_starting();
     }

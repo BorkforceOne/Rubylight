@@ -3,9 +3,9 @@
 //! Connects [`butterpollo_session::mcp_bridge::HostMcpDispatcher`] to the live
 //! [`Host`] session registry, lock-free [`butterpollo_session::session::Stats::mcp_snapshot`],
 //! opt-in [`crate::logging`] developer log ring, [`WorkstationRuntime::interrupt`]
-//! panic kill-switch hook, direct Windows GDI screen capture, Win32 `SendInput`
-//! mouse/text/hotkey injection, Windows clipboard, held-input release, isolated
-//! spectator virtual display leases, live `--dev` configuration/fault diagnostics,
+//! panic kill-switch hook, platform screen capture, mouse/text/hotkey injection,
+//! desktop clipboard, held-input release, Windows isolated spectator virtual
+//! display leases, live `--dev` configuration/fault diagnostics,
 //! and the local Windows named-pipe / Unix socket IPC server.
 //!
 //! This module lives outside `stream/**` and never reads raw `Config` fields on
@@ -34,6 +34,9 @@ use rubylight_native_api::mcp_ipc::{
 
 use crate::logging;
 use crate::state::Host;
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// Changes the saved settings as the console does: serialized with its saves,
 /// written before they take effect. Returns the new configuration version.
@@ -321,6 +324,13 @@ type SpectatorRecoverySlot = Arc<
 >;
 
 enum SpectatorArrangementLease {
+    #[cfg_attr(
+        target_os = "linux",
+        expect(
+            dead_code,
+            reason = "only Windows can acquire the isolated display, but lease checks and release are shared"
+        )
+    )]
     Live(Arc<butterpollo_win_display::display_arrangement::Lease>),
     #[cfg(test)]
     Test(butterpollo_media_policy::display_policy::Arrangement),
@@ -623,7 +633,6 @@ impl PhysicalInputMonitorTracker {
         }
     }
 
-    #[cfg(windows)]
     fn attach_subscription(
         &self,
         health_flag: Arc<AtomicBool>,
@@ -689,7 +698,6 @@ impl HotkeyLivenessTracker {
         }
     }
 
-    #[cfg(any(windows, test))]
     fn attach(&self, alive: Arc<AtomicBool>) {
         let is_alive = alive.load(Ordering::Acquire);
         *self
@@ -734,6 +742,7 @@ impl HotkeyLivenessTracker {
 /// Live DisplayConfig monitor descriptor evaluated by
 /// [`extract_spectator_identity`] and [`match_spectator_monitor`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(any(windows, test))]
 struct LiveMonitorCandidate {
     display_name: String,
     device_id: String,
@@ -789,6 +798,7 @@ fn live_monitor_candidates(
 /// owned Rubylight virtual display at `display_id`. Rejects physical,
 /// non-driver-owned (including unrelated Rubylight virtual displays reassigned
 /// the same OS display name), missing, incomplete, or ambiguous monitor entries.
+#[cfg(any(windows, test))]
 fn extract_spectator_identity(
     candidates: &[LiveMonitorCandidate],
     display_id: &str,
@@ -842,6 +852,7 @@ fn extract_spectator_identity(
 /// `Err`, if `Arrangement::Isolated` does not match, if `Retained`'s target
 /// drifted during verification, or if no uniquely driver-owned Rubylight
 /// monitor matches `display_id`.
+#[cfg(any(windows, test))]
 fn evaluate_spectator_acquisition(
     strict_candidates: Result<&[LiveMonitorCandidate], &str>,
     display_id: &str,
@@ -859,6 +870,7 @@ fn evaluate_spectator_acquisition(
 /// Evaluates a live strict active-route topology query for an active spectator
 /// lease: fails closed on any incomplete DisplayConfig query error before
 /// verifying exact driver-owned monitor identity and geometry.
+#[cfg(any(windows, test))]
 fn verify_live_spectator_query(
     expected_display_id: &str,
     expected_identity: Option<&SpectatorMonitorIdentity>,
@@ -898,6 +910,7 @@ fn retained_target_matches_state(
 /// that `Retained::capture_target()` has not drifted before recovery, and that
 /// `Arrangement::Isolated` still matches current topology. Never falls back to
 /// name-only or GDI-only matching.
+#[cfg(any(windows, test))]
 fn match_spectator_monitor(
     expected_display_id: &str,
     expected_identity: Option<&SpectatorMonitorIdentity>,
@@ -1099,6 +1112,7 @@ impl SpectatorDisplayLease {
     /// `(expected_prev_token, expected_prev_generation)`, mints `new_token`,
     /// bumps `generation`, and derives both [`SpectatorSnapshot`] and
     /// [`SpectatorDisplayLeaseInfo`] from that single lock acquisition.
+    #[cfg(any(windows, test))]
     fn retokenize_snapshot_and_info(
         &self,
         new_token: u64,
@@ -1132,6 +1146,7 @@ impl SpectatorDisplayLease {
     }
 }
 
+#[cfg(any(windows, test))]
 fn verify_isolated_placement(
     arrangement: butterpollo_media_policy::display_policy::Arrangement,
     topology_verified: bool,
@@ -1140,6 +1155,7 @@ fn verify_isolated_placement(
         && topology_verified
 }
 
+#[cfg(any(windows, test))]
 fn run_spectator_recovery_step(
     state: &Mutex<SpectatorDisplayState>,
     reapply_and_verify: impl FnOnce()
@@ -1233,12 +1249,15 @@ pub struct StreamMcpBackend {
     allow_dev: AtomicBool,
     watchdog_swept: AtomicBool,
     frame_seq: AtomicU64,
+    #[cfg(windows)]
     next_spectator_token: AtomicU64,
     spectator_lifecycle: Mutex<()>,
     spectator_lease: Mutex<Option<SpectatorDisplayLease>>,
     dev_fault_lifecycle: Mutex<()>,
     dev_faults: Mutex<DevFaultState>,
     physical_input_monitor: Arc<PhysicalInputMonitorTracker>,
+    #[cfg(target_os = "linux")]
+    agent_input: Mutex<Option<butterpollo_win_io::input::agent::Input>>,
     assist: butterpollo_session::assist::Service,
     /// The PC's real mouse and keyboard don't count: somebody may use the PC a test runs on.
     #[cfg(test)]
@@ -1257,12 +1276,15 @@ impl StreamMcpBackend {
             allow_dev: AtomicBool::new(false),
             watchdog_swept: AtomicBool::new(false),
             frame_seq: AtomicU64::new(1),
+            #[cfg(windows)]
             next_spectator_token: AtomicU64::new(1),
             spectator_lifecycle: Mutex::new(()),
             spectator_lease: Mutex::new(None),
             dev_fault_lifecycle: Mutex::new(()),
             dev_faults: Mutex::new(DevFaultState::default()),
             physical_input_monitor: Arc::new(PhysicalInputMonitorTracker::new()),
+            #[cfg(target_os = "linux")]
+            agent_input: Mutex::default(),
         }
     }
 
@@ -1314,6 +1336,7 @@ impl StreamMcpBackend {
         guard.as_ref().map(SpectatorDisplayLease::info)
     }
 
+    #[cfg(any(windows, test))]
     fn invalidate_spectator_lease(&self, expected_token: u64, reason: &str) {
         let guard = self
             .spectator_lease
@@ -1410,7 +1433,6 @@ impl StreamMcpBackend {
         }
     }
 
-    #[cfg(windows)]
     fn active_stream_output(&self, session: Option<&crate::state::Session>) -> Option<String> {
         let output = session?.output.read().ok()?.clone();
         (!output.is_empty() && !output.starts_with("window:")).then_some(output)
@@ -1658,8 +1680,10 @@ impl StreamMcpBackend {
             let active_output = self.active_stream_output(active_session);
             windows_capture::resolve_active_or_primary_monitor(active_output.as_deref())
         };
-        #[cfg(not(windows))]
-        let resolved: Option<(u32, u32, u32)> = None;
+        #[cfg(target_os = "linux")]
+        if let Some(geometry) = self.linux_geometry() {
+            return geometry;
+        }
 
         if let Some(session) = active_session {
             #[cfg(windows)]
@@ -1680,10 +1704,7 @@ impl StreamMcpBackend {
                 None => (session.config.width, session.config.height, 100),
             };
             #[cfg(not(windows))]
-            let (w, h, scale_pct) = {
-                let _ = resolved;
-                (session.config.width, session.config.height, 100)
-            };
+            let (w, h, scale_pct) = (session.config.width, session.config.height, 100);
             return display_geometry_from_metrics(w, h, scale_pct, None, false);
         }
 
@@ -1855,7 +1876,6 @@ impl HostMcpBackend for StreamMcpBackend {
                 "dev_watchdogs".to_owned(),
             ]);
         }
-        #[cfg(windows)]
         {
             capabilities.extend([
                 "screen_capture".to_owned(),
@@ -1866,6 +1886,7 @@ impl HostMcpBackend for StreamMcpBackend {
                 "clipboard_set".to_owned(),
                 "release_held".to_owned(),
             ]);
+            #[cfg(windows)]
             if butterpollo_win_display::display::virtual_display_available() {
                 capabilities.push("spectator_virtual_display".to_owned());
             }
@@ -2325,12 +2346,9 @@ impl HostMcpBackend for StreamMcpBackend {
             let seq = self.frame_seq.fetch_add(1, Ordering::Relaxed);
             Ok((monitor.rect.width, monitor.rect.height, rgba, seq))
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "direct host screen capture is only available on Windows",
-            ))
+            self.capture_linux(guard)
         }
     }
 
@@ -2384,13 +2402,9 @@ impl HostMcpBackend for StreamMcpBackend {
                 }
             })
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            let _ = (req, geom);
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "direct host mouse injection is only available on Windows",
-            ))
+            self.linux_mouse(req, geom, guard)
         }
     }
 
@@ -2409,13 +2423,9 @@ impl HostMcpBackend for StreamMcpBackend {
                 Ok(())
             })
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            let _ = text;
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "direct host text injection is only available on Windows",
-            ))
+            self.linux_text(text, guard)
         }
     }
 
@@ -2437,13 +2447,9 @@ impl HostMcpBackend for StreamMcpBackend {
             let _ = self.verified_spectator_for_guard(guard)?;
             windows_input::send_hotkey(keys)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            let _ = keys;
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "direct host hotkey injection is only available on Windows",
-            ))
+            self.linux_hotkey(keys, guard)
         }
     }
 
@@ -2472,54 +2478,53 @@ impl HostMcpBackend for StreamMcpBackend {
                 );
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            tracing::warn!(
-                keys = release.keys.len(),
-                buttons = release.buttons.len(),
-                "MCP guard requested release of held inputs on non-Windows host"
-            );
+            self.release_linux()
         }
     }
 
     fn clipboard_get(&self) -> Result<Option<String>, McpIpcError> {
-        #[cfg(windows)]
-        {
-            butterpollo_win_io::clipboard::read()
-                .map(|text| (!text.is_empty()).then_some(text))
-                .map_err(|err| {
-                    McpIpcError::new(
-                        McpErrorCode::Internal,
-                        format!("host clipboard read failed: {err}"),
-                    )
-                })
-        }
-        #[cfg(not(windows))]
-        {
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "host clipboard is only available on Windows",
-            ))
-        }
+        self.clipboard_get_guarded(&ExecutionGuard::unchecked())
+    }
+
+    fn clipboard_get_guarded(&self, guard: &ExecutionGuard) -> Result<Option<String>, McpIpcError> {
+        #[cfg(target_os = "linux")]
+        self.check_linux_desktop(guard)?;
+        guard.check_human_epoch()?;
+        let text = butterpollo_win_io::clipboard::read().map_err(|err| {
+            McpIpcError::new(
+                McpErrorCode::Internal,
+                format!("host clipboard read failed: {err}"),
+            )
+        })?;
+        #[cfg(target_os = "linux")]
+        self.check_linux_desktop(guard)?;
+        Ok((!text.is_empty()).then_some(text))
     }
 
     fn clipboard_set(&self, text: &str) -> Result<(), McpIpcError> {
+        self.clipboard_set_guarded(text, &ExecutionGuard::unchecked())
+    }
+
+    fn clipboard_set_guarded(&self, text: &str, guard: &ExecutionGuard) -> Result<(), McpIpcError> {
+        let failed = |err| {
+            McpIpcError::new(
+                McpErrorCode::Internal,
+                format!("host clipboard write failed: {err}"),
+            )
+        };
+        #[cfg(target_os = "linux")]
+        {
+            self.check_linux_desktop(guard)?;
+            let submit = butterpollo_win_io::clipboard::prepare_write(text).map_err(failed)?;
+            self.check_linux_desktop(guard)?;
+            submit().map_err(failed)
+        }
         #[cfg(windows)]
         {
-            butterpollo_win_io::clipboard::write(text).map_err(|err| {
-                McpIpcError::new(
-                    McpErrorCode::Internal,
-                    format!("host clipboard write failed: {err}"),
-                )
-            })
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = text;
-            Err(McpIpcError::new(
-                McpErrorCode::Unsupported,
-                "host clipboard is only available on Windows",
-            ))
+            guard.check_human_epoch()?;
+            butterpollo_win_io::clipboard::write(text).map_err(failed)
         }
     }
 
@@ -2861,11 +2866,12 @@ struct HotkeyWatcherState {
     registered_spec: Option<String>,
     #[cfg(windows)]
     handle: Option<windows_hotkey::PanicHotkeyHandle>,
+    #[cfg(target_os = "linux")]
+    handle: Option<butterpollo_win_io::hotkey::Hotkey>,
 }
 
 #[derive(Default)]
 struct RawInputWatcherState {
-    #[cfg(windows)]
     subscription: Option<butterpollo_win_io::local_input::RawInputSubscription>,
 }
 
@@ -2961,9 +2967,9 @@ impl StreamMcpBridge {
         let panic_hotkey = config.panic_hotkey.clone();
         let backend = Arc::new(StreamMcpBackend::new(Arc::clone(&host)));
         backend.set_runtime_metadata(resolved_endpoint.clone(), allow_dev);
-        // Require a healthy Windows physical-input Raw Input subscription
-        // before activating agent control on the live host server.
-        backend.physical_input_monitor.set_enforced(cfg!(windows));
+        // The socket must never admit a control request before the physical input
+        // monitor is ready, including while its first subscription is starting.
+        backend.physical_input_monitor.set_enforced(true);
         let dispatcher = Arc::new(HostMcpDispatcher::new(
             config,
             Arc::clone(&backend) as Arc<dyn HostMcpBackend>,
@@ -3044,11 +3050,16 @@ impl StreamMcpBridge {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             })
-            .ok();
+            .map_err(|err| {
+                McpIpcError::new(
+                    McpErrorCode::Internal,
+                    format!("failed to start MCP input watchdog: {err}"),
+                )
+            })?;
         *bridge
             .watchdog_thread
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = watchdog_thread;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(watchdog_thread);
 
         install_bridge(&host, Arc::clone(&bridge));
         tracing::info!(
@@ -3061,7 +3072,7 @@ impl StreamMcpBridge {
         Ok(bridge)
     }
 
-    /// Synchronizes the shared Windows Raw Input subscription and the global
+    /// Synchronizes the shared physical input subscription and the global
     /// panic hotkey independently so failure of either never suppresses retries
     /// of the other.
     fn sync_watchers(&self, enabled: bool, spec: &str) {
@@ -3070,133 +3081,120 @@ impl StreamMcpBridge {
     }
 
     fn sync_raw_input_watcher(&self, enabled: bool) {
-        #[cfg(windows)]
-        {
-            let mut state = self
-                .raw_input_watcher
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if !enabled {
-                state.subscription.take();
-                self.backend.physical_input_monitor.detach_unhealthy();
-                self.raw_input_watcher_active
-                    .store(false, Ordering::Release);
-                return;
-            }
-            let alive = state
-                .subscription
-                .as_ref()
-                .is_some_and(|sub| sub.is_alive());
-            let plan = plan_watcher_sync(true, None, None, true, alive);
-            if !plan.retry_raw_input {
-                let healthy = state
-                    .subscription
-                    .as_ref()
-                    .is_some_and(|sub| sub.is_healthy());
-                self.raw_input_watcher_active
-                    .store(healthy, Ordering::Release);
-                return;
-            }
-
-            // Previous subscription missing or exited unexpectedly: drop and re-subscribe
-            // to the single process-wide Raw Input hub without disturbing PanicHotkeyHandle.
+        let mut state = self
+            .raw_input_watcher
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !enabled {
             state.subscription.take();
             self.backend.physical_input_monitor.detach_unhealthy();
             self.raw_input_watcher_active
                 .store(false, Ordering::Release);
-
-            let human_dispatcher = Arc::clone(&self.dispatcher);
-            let unhealthy_dispatcher = Arc::clone(&self.dispatcher);
-            let raw_active_flag = Arc::clone(&self.raw_input_watcher_active);
-            #[cfg(test)]
-            let backend = Arc::clone(&self.backend);
-            match butterpollo_win_io::local_input::subscribe_raw_input_monitored(
-                move |packet| {
-                    use butterpollo_win_io::local_input::RawInputPacket;
-                    #[cfg(test)]
-                    if backend.nobody_at_the_pc.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let event = match packet {
-                        RawInputPacket::Mouse {
-                            has_device,
-                            button_flags,
-                            last_x,
-                            last_y,
-                            extra_info,
-                            ..
-                        } => RawInputEvent::Mouse {
-                            has_device,
-                            button_flags,
-                            last_x,
-                            last_y,
-                            extra_info,
-                        },
-                        RawInputPacket::Keyboard {
-                            has_device,
-                            vkey,
-                            flags,
-                            extra_info,
-                            ..
-                        } => RawInputEvent::Keyboard {
-                            has_device,
-                            vkey,
-                            flags,
-                            extra_info,
-                        },
-                        RawInputPacket::Digitizer { is_local_device } => RawInputEvent::Digitizer {
-                            local: is_local_device,
-                        },
-                    };
-                    if is_physical_human_raw_input(event) {
-                        let now_ms = unix_time_ms();
-                        let _ = if is_motion_or_release(event) {
-                            human_dispatcher.note_human_motion(now_ms)
-                        } else {
-                            human_dispatcher.note_human_input(now_ms)
-                        };
-                    }
-                },
-                move || {
-                    raw_active_flag.store(false, Ordering::Release);
-                    tracing::warn!(
-                        "shared Windows Raw Input hub lost registration or exited; revoking active MCP agent control"
-                    );
-                    let _ =
-                        unhealthy_dispatcher.on_physical_input_monitor_unhealthy(unix_time_ms());
-                },
-            ) {
-                Ok(sub) => {
-                    let healthy = sub.is_healthy();
-                    self.backend.physical_input_monitor.attach_subscription(
-                        sub.health_flag(),
-                        sub.alive_flag(),
-                        healthy,
-                    );
-                    self.raw_input_watcher_active
-                        .store(healthy, Ordering::Release);
-                    state.subscription = Some(sub);
-                    tracing::info!(
-                        healthy,
-                        "subscribed MCP bridge to shared Windows Raw Input hub"
-                    );
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "failed to subscribe MCP bridge to shared Windows Raw Input hub; agent control will fail closed until retry succeeds"
-                    );
-                    self.backend.physical_input_monitor.detach_unhealthy();
-                    self.raw_input_watcher_active
-                        .store(false, Ordering::Release);
-                }
-            }
+            return;
         }
-        #[cfg(not(windows))]
-        {
-            let _ = (enabled, &self.raw_input_watcher);
+        let alive = state
+            .subscription
+            .as_ref()
+            .is_some_and(|sub| sub.is_alive());
+        let plan = plan_watcher_sync(true, None, None, true, alive);
+        if !plan.retry_raw_input {
+            let healthy = state
+                .subscription
+                .as_ref()
+                .is_some_and(|sub| sub.is_healthy());
             self.raw_input_watcher_active
-                .store(false, Ordering::Release);
+                .store(healthy, Ordering::Release);
+            return;
+        }
+
+        // Previous subscription missing or exited unexpectedly: drop and re-subscribe
+        // to the single process-wide Raw Input hub without disturbing PanicHotkeyHandle.
+        state.subscription.take();
+        self.backend.physical_input_monitor.detach_unhealthy();
+        self.raw_input_watcher_active
+            .store(false, Ordering::Release);
+
+        let human_dispatcher = Arc::clone(&self.dispatcher);
+        let unhealthy_dispatcher = Arc::clone(&self.dispatcher);
+        let raw_active_flag = Arc::clone(&self.raw_input_watcher_active);
+        #[cfg(test)]
+        let backend = Arc::clone(&self.backend);
+        match butterpollo_win_io::local_input::subscribe_raw_input_monitored(
+            move |packet| {
+                use butterpollo_win_io::local_input::RawInputPacket;
+                #[cfg(test)]
+                if backend.nobody_at_the_pc.load(Ordering::Acquire) {
+                    return;
+                }
+                let event = match packet {
+                    RawInputPacket::Mouse {
+                        has_device,
+                        button_flags,
+                        last_x,
+                        last_y,
+                        extra_info,
+                        ..
+                    } => RawInputEvent::Mouse {
+                        has_device,
+                        button_flags,
+                        last_x,
+                        last_y,
+                        extra_info,
+                    },
+                    RawInputPacket::Keyboard {
+                        has_device,
+                        vkey,
+                        flags,
+                        extra_info,
+                        ..
+                    } => RawInputEvent::Keyboard {
+                        has_device,
+                        vkey,
+                        flags,
+                        extra_info,
+                    },
+                    RawInputPacket::Digitizer { is_local_device } => RawInputEvent::Digitizer {
+                        local: is_local_device,
+                    },
+                };
+                if is_physical_human_raw_input(event) {
+                    let now_ms = unix_time_ms();
+                    let _ = if is_motion_or_release(event) {
+                        human_dispatcher.note_human_motion(now_ms)
+                    } else {
+                        human_dispatcher.note_human_input(now_ms)
+                    };
+                }
+            },
+            move || {
+                raw_active_flag.store(false, Ordering::Release);
+                tracing::warn!(
+                    "physical input monitor lost registration or exited; revoking active MCP agent control"
+                );
+                let _ = unhealthy_dispatcher.on_physical_input_monitor_unhealthy(unix_time_ms());
+            },
+        ) {
+            Ok(sub) => {
+                let healthy = sub.is_healthy();
+                self.backend.physical_input_monitor.attach_subscription(
+                    sub.health_flag(),
+                    sub.alive_flag(),
+                    healthy,
+                );
+                self.raw_input_watcher_active
+                    .store(healthy, Ordering::Release);
+                state.subscription = Some(sub);
+                tracing::info!(healthy, "subscribed MCP bridge to physical input monitor");
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "failed to subscribe MCP bridge to physical input monitor; agent control will fail closed until retry succeeds"
+                );
+                self.backend.physical_input_monitor.detach_unhealthy();
+                self.raw_input_watcher_active
+                    .store(false, Ordering::Release);
+            }
         }
     }
 
@@ -3210,65 +3208,45 @@ impl StreamMcpBridge {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !enabled || desired_spec.is_none() {
-            #[cfg(windows)]
-            {
-                state.handle.take();
-            }
+            state.handle.take();
             state.registered_spec = None;
             self.panic_hotkey.clear();
             return;
         }
-        #[cfg(windows)]
-        {
-            let alive = state.handle.as_ref().is_some_and(|h| h.is_alive());
-            let plan = plan_watcher_sync(
-                true,
-                desired_spec.as_deref(),
-                state.registered_spec.as_deref(),
-                alive,
-                true,
-            );
-            if !plan.retry_hotkey {
-                if let Some(ref handle) = state.handle {
-                    self.panic_hotkey.attach(handle.alive_flag());
-                }
-                return;
+        let alive = state.handle.as_ref().is_some_and(|h| h.is_alive());
+        let plan = plan_watcher_sync(
+            true,
+            desired_spec.as_deref(),
+            state.registered_spec.as_deref(),
+            alive,
+            true,
+        );
+        if !plan.retry_hotkey {
+            if let Some(ref handle) = state.handle {
+                self.panic_hotkey.attach(handle.alive_flag());
             }
-            state.handle.take();
-            state.registered_spec = None;
-            self.panic_hotkey.clear();
-
-            if let Some(ref hotkey_spec) = desired_spec {
-                let takeover_dispatcher = Arc::clone(&self.dispatcher);
-                let handle = windows_hotkey::PanicHotkeyHandle::register(
-                    hotkey_spec,
-                    Arc::new(move || {
-                        let _ = takeover_dispatcher.trigger_panic_kill_switch(unix_time_ms());
-                    }),
-                );
-                if let Some(handle) = handle.filter(|h| h.is_alive()) {
-                    self.panic_hotkey.attach(handle.alive_flag());
-                    state.registered_spec = Some(hotkey_spec.clone());
-                    state.handle = Some(handle);
-                } else {
-                    self.panic_hotkey.clear();
-                }
-            }
+            return;
         }
-        #[cfg(not(windows))]
-        {
-            let _ = (
-                &desired_spec,
-                plan_watcher_sync(
-                    enabled,
-                    desired_spec.as_deref(),
-                    state.registered_spec.as_deref(),
-                    false,
-                    false,
-                ),
-            );
-            state.registered_spec = None;
-            self.panic_hotkey.clear();
+        state.handle.take();
+        state.registered_spec = None;
+        self.panic_hotkey.clear();
+
+        if let Some(ref hotkey_spec) = desired_spec {
+            let takeover_dispatcher = Arc::clone(&self.dispatcher);
+            let takeover = Arc::new(move || {
+                let _ = takeover_dispatcher.trigger_panic_kill_switch(unix_time_ms());
+            });
+            #[cfg(windows)]
+            let handle = windows_hotkey::PanicHotkeyHandle::register(hotkey_spec, takeover);
+            #[cfg(target_os = "linux")]
+            let handle = linux::panic_hotkey(hotkey_spec, takeover);
+            if let Some(handle) = handle.filter(|h| h.is_alive()) {
+                self.panic_hotkey.attach(handle.alive_flag());
+                state.registered_spec = Some(hotkey_spec.clone());
+                state.handle = Some(handle);
+            } else {
+                self.panic_hotkey.clear();
+            }
         }
     }
 
@@ -3278,7 +3256,7 @@ impl StreamMcpBridge {
         self.panic_hotkey.is_registered()
     }
 
-    /// Returns whether the Windows physical mouse/keyboard Raw Input preemption
+    /// Returns whether the physical mouse/keyboard preemption
     /// watcher is currently active and healthy.
     pub fn raw_input_watcher_active(&self) -> bool {
         self.raw_input_watcher_active.load(Ordering::Acquire)
@@ -3396,12 +3374,8 @@ impl StreamMcpBridge {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             hk.registered_spec = None;
-            #[cfg(windows)]
-            {
-                hk.handle.take();
-            }
+            hk.handle.take();
         }
-        #[cfg(windows)]
         {
             self.raw_input_watcher
                 .lock()
@@ -3418,6 +3392,8 @@ impl StreamMcpBridge {
         {
             handle.shutdown();
         }
+        #[cfg(target_os = "linux")]
+        self.backend.release_linux();
         self.backend.clear_active_faults();
         let _ = self.dispatcher.on_client_disconnect(unix_time_ms());
         self.backend.drop_spectator_lease(None);

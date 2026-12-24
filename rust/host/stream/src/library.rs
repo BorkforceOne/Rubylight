@@ -46,7 +46,17 @@ fn lock_caches() -> MutexGuard<'static, HashMap<PathBuf, Cache>> {
 
 /// Which launchers the scan reads, from the host's settings.
 fn settings(h: &Shared) -> library::Settings {
-    library::Settings::from_config(&h.config.read().unwrap())
+    let settings = library::Settings::from_config(&h.config.read().unwrap());
+    #[cfg(target_os = "linux")]
+    let settings = {
+        // XDG menu games are installed locally even without a configured game folder.
+        let mut settings = settings;
+        if let Some(local) = settings.sources.get_mut(&library::Source::Local) {
+            local.enabled = true;
+        }
+        settings
+    };
+    settings
 }
 #[cfg(any(test, not(feature = "test-support")))]
 fn non_steam_settings(settings: &library::Settings) -> library::Settings {
@@ -1096,6 +1106,7 @@ fn steam_moved(directory: &Path, stamp: u64) -> bool {
 }
 #[cfg(not(any(test, feature = "test-support")))]
 fn steam_stamp(roots: &crate::steam::Roots) -> u64 {
+    let roots = roots.as_slice();
     butterpollo_win_io::library::in_background(|| butterpollo_session::steam::library_stamp(roots))
 }
 /// Tests never read the registry and the launchers' folders.

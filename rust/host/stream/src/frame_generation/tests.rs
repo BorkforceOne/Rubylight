@@ -23,6 +23,12 @@ fn host(fields: serde_json::Value) -> Fixture {
         "lossless_scaling_path".into(),
         program.to_string_lossy().into_owned(),
     );
+    // The test worker stands in for the Windows program, including on Linux.
+    #[cfg(target_os = "linux")]
+    {
+        *locked(&f.host.frame_generation.installed) =
+            Some((program.to_string_lossy().into_owned(), Instant::now(), true));
+    }
     f
 }
 fn app(f: &Fixture, name: &str) -> App {

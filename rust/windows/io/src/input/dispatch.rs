@@ -275,6 +275,10 @@ impl Injector {
                                 as i32,
                     ),
                 };
+                #[cfg(target_os = "linux")]
+                {
+                    self.absolute_at = Some(POINT { x: px, y: py });
+                }
                 let denom_x = i64::from((w - 1).max(1));
                 let denom_y = i64::from((h - 1).max(1));
                 let rx = i64::from(px - left).clamp(0, denom_x);

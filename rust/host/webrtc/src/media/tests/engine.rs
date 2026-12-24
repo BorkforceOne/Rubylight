@@ -599,7 +599,7 @@ fn encoder_buffers_move_once_and_shared_payloads_outlive_reuse() {
     ]
     .concat();
     for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
-        let mut bytes = butterpollo_win_graphics::frame_pool::copy(&frame);
+        let mut bytes = butterpollo_media_policy::frame_pool::copy(&frame);
         let source = bytes.as_ptr();
         let data = FrameData::take_encoder_buffer(&mut bytes);
         assert!(bytes.is_empty());
@@ -611,14 +611,14 @@ fn encoder_buffers_move_once_and_shared_payloads_outlive_reuse() {
         let shared = data.share(codec).unwrap();
         let guest = FrameData::Shared(shared.clone()).share(codec).unwrap();
         assert!(Arc::ptr_eq(&shared, &guest));
-        let mut another = butterpollo_win_graphics::frame_pool::take(frame.len());
+        let mut another = butterpollo_media_policy::frame_pool::take(frame.len());
         another.resize(frame.len(), 0);
         if codec == VideoCodec::Av1 {
             assert_eq!(shared.as_ref(), [base.clone(), base.clone()].concat());
         } else {
             assert_eq!(shared.as_ref(), frame);
         }
-        butterpollo_win_graphics::frame_pool::give(another);
+        butterpollo_media_policy::frame_pool::give(another);
     }
     let mut invalid = vec![0x80; 70_000];
     assert!(

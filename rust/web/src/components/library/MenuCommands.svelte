@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
@@ -40,10 +41,12 @@
         />
       </label>
       <div class="controls">
-        <label class="check">
-          <input type="checkbox" bind:checked={row.elevated} />
-          As administrator
-        </label>
+        {#if !linuxHost || row.elevated}
+          <label class="check">
+            <input type="checkbox" bind:checked={row.elevated} />
+            As administrator
+          </label>
+        {/if}
         <button
           type="button"
           class="icon-button remove"

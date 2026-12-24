@@ -31,6 +31,7 @@ mod dispatch;
 mod display_rect;
 mod dualsense_pad;
 mod gamepad_backend;
+mod gamepad_signal;
 mod gamepad_thread;
 mod gamepads;
 mod keyboard_mouse;

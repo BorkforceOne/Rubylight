@@ -3,12 +3,16 @@
 //! halved and a loss reported on the way. Runs only in the child process of
 //! [`crate::codec_probe::check_with`], never in the host.
 
+#[cfg(windows)]
+use crate::capture::GpuPool;
+use crate::device_loss::DeviceLost;
 use crate::{
-    capture::{Device, GpuImage, GpuPool, Pixel},
-    device_loss::DeviceLost,
+    capture::{Device, GpuImage, Pixel},
     encoder::{Encoded, Encoder, Unit},
 };
-use anyhow::{Context, Result};
+#[cfg(windows)]
+use anyhow::Context;
+use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     graphics_check::{Case, HALF_RATE_AT, KEYFRAME_AT, LOSS_AT, Measured, PICTURES, shortened},
@@ -19,6 +23,7 @@ use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 /// Different pictures, shown in turn; as many as the capture's pool holds.
@@ -36,18 +41,18 @@ pub(crate) fn measure(case: Case, output: &str, config: &Config) -> Result<Measu
         output,
         config.get("adapter_name", ""),
         config.get("adapter_pnp_id", ""),
+        #[cfg(windows)]
         config.get("capture", "auto"),
     )?;
-    let device = gpu.device.clone();
-    let result = measure_on(gpu, case, config);
-    match (DeviceLost::d3d11(&device), result) {
+    let result = measure_on(&gpu, case, config);
+    match (DeviceLost::capture(&gpu), result) {
         (Some(lost), Ok(_)) => Err(lost.into()),
         (Some(lost), Err(error)) => Err(error.context(lost)),
         (None, result) => result,
     }
 }
 
-fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
+fn measure_on(gpu: &Device, case: Case, config: &Config) -> Result<Measured> {
     let stream = Negotiated {
         width: case.width,
         height: case.height,
@@ -58,7 +63,7 @@ fn measure_on(gpu: Device, case: Case, config: &Config) -> Result<Measured> {
         yuv444: case.yuv444,
         ..Default::default()
     };
-    let pictures = pictures(&gpu, case.width, case.height)?;
+    let pictures = pictures(gpu, case.width, case.height)?;
     let warnings = recorded_warnings();
     let opening = Instant::now();
     let mut encoder =
@@ -197,6 +202,7 @@ impl Run {
 }
 
 /// Moving pictures in textures like a capture's, which the encoder may read on its own queue.
+#[cfg(windows)]
 fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
     let mut pool = GpuPool::shared();
     let mut pictures = Vec::with_capacity(SCENES);
@@ -223,6 +229,26 @@ fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
     // Another queue reads them next, which waits for no upload.
     crate::gpu_color::finished(gpu, Duration::from_secs(5))?;
     Ok(pictures)
+}
+
+/// Linux uploads the same scenes through the encoder's ordinary system-memory path.
+#[cfg(target_os = "linux")]
+fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
+    (0..SCENES)
+        .map(|scene| {
+            GpuImage::upload(
+                gpu,
+                &crate::capture::Image {
+                    width,
+                    height,
+                    stride: width as usize * 4,
+                    bytes: scene_pixels(scene, width as usize, height as usize),
+                    captured: Instant::now(),
+                    pixel: Pixel::Bgra8,
+                },
+            )
+        })
+        .collect()
 }
 
 /// A soft gradient that moves by eight pixels a scene, for the motion search, with a band of

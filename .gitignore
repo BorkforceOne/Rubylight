@@ -22,3 +22,4 @@ venv/
 
 # Local scratch drafts (APKs, PNGs, prototype dependencies)
 /drafts/
+/packaging/arch/work/

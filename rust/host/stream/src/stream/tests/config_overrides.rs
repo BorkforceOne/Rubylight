@@ -197,6 +197,15 @@ fn an_app_window_stream_captures_with_wgc_whatever_whole_display_method_is_set()
             .unwrap_or_else(|| panic!("no warning for {method}"));
         assert!(warning.message.contains(name), "{}", warning.message);
     }
+    #[cfg(target_os = "linux")]
+    {
+        let target = "window:1234/5678@DP-1";
+        *f.host.config.write().unwrap() = Config::parse(&format!("output_name={target}")).unwrap();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let config = effective_config(&f.host, &launch).unwrap();
+        assert_eq!(config.get("output_name", ""), target);
+        assert!(butterpollo_media_policy::app_window::settings(&config).is_none());
+    }
 }
 #[test]
 fn an_apps_block_for_the_device_wins_over_the_app_the_device_and_the_host() {

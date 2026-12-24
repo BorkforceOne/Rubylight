@@ -6,7 +6,7 @@
 </h1>
 <p align="center">
   <strong>Play your PC games on your TV, phone or handheld.</strong><br>
-  A free, open-source Windows app that streams your games to <a href="client/README.md">Nightjar</a>, Moonlight or a browser.<br>
+  A free, open-source host for Windows and <a href="docs/linux.md">Linux</a> that streams your games to <a href="client/README.md">Nightjar</a>, Moonlight or a browser.<br>
   <strong>Coming from Sunshine, Apollo or Vibepollo?</strong> <a href="docs/getting-started.md#coming-from-another-host">Your devices stay paired.</a>
 </p>
 <p align="center">
@@ -34,6 +34,8 @@
 - **Free, without an account.** Rubylight has no cloud service. [What it sends over the network](docs/privacy.md)
 
 ## Get started in three steps
+
+On Linux, follow the [Linux installation and first stream guide](docs/linux.md). The steps below cover Windows.
 
 1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
 2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Under **Devices**, select **Pair a device**. Scan the QR code with [Nightjar](client/README.md#download), or enter the 4-digit PIN another client shows.
@@ -293,6 +295,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | **Operating system** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
+| **Linux** | [Build and run the Linux host](docs/linux.md) on a Wayland or X11 desktop with PipeWire. |
 | **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
 
@@ -386,6 +389,7 @@ Rubylight began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo) (w
 - PyroWave and Granite are by **Themaister** (MIT); the PyroWave Moonlight protocol and clients are **joemossjr16’s** work.
 - Nightjar's software AV1 fallback uses [rav1d](https://github.com/memorysafety/rav1d) by **VideoLAN, the dav1d authors and Internet Security Research Group** (BSD 2-Clause), with a [portable CDEF edge fix](rust/THIRD_PARTY.md#nightjar-software-av1-decoder).
 - Composite DualSense haptics draw on **Nonary’s** Vibepollo protocol and its DualSense rumble-stop fix, **Chase Payne’s** libvirtualgamepad USB reports, and **HIDMaestro contributors’** composite descriptors.
+- The Linux host is built on **[Joar Fogler’s port](https://github.com/RamazanKara/Rubylight/pull/337)** and **[ouryuk’s Gamescope host](https://github.com/RamazanKara/Rubylight/pull/366)**. Thanks to **Enrico Bühler** ([Punktfunk](https://github.com/punktfunk/punktfunk)) and **Hans Gaiser** ([Moonshine](https://github.com/hgaiser/moonshine)) for publishing their Linux capture and networking designs.
 - The Xbox 360 pad that works without focus rests on what **HIDMaestro’s contributors** and **Enrico Bühler’s** Punktfunk documented about XInput’s device interface (both MIT).
 - PlayStation controller speakers for Nonary’s Moonlight and Nightjar’s speaker over Bluetooth follow **Nonary’s** speaker PCM format and **Chase Payne’s** Bluetooth audio reports in Nonary’s moonlight-qt, built on **mrFunkill’s** DualSense research.
 - The virtual Steam Controller is **jlobue10’s** profile in Nonary’s libvirtualgamepad, and the host maps clients onto it as **Nonary’s** Vibepollo does; Nightjar’s Steam Controller (2026) Bluetooth LE support follows **jlobue10’s** Moonlight Android and Qt drivers (GPL-3.0), Linux `hid-steam`, SDL’s Triton driver (zlib), and `SteamController-Android` (MIT).
