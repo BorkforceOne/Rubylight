@@ -99,7 +99,7 @@ impl Filter {
             let texture = ID3D11Texture2D::from_raw_borrowed(&output)
                 .with_context(|| format!("RTX HDR conversion failed: {}", describe(error)))?;
             self.lock.Enter();
-            self.time.end(&self.device);
+            self.time.end(&self.device, texture);
             let result = (|| {
                 let mut copy = self.pool.copy(&self.device, texture, None);
                 if copy.is_err()
@@ -184,6 +184,40 @@ mod tests {
         // SAFETY: `gpu.device` is live and `desc` describes a valid 16x16 texture.
         unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut tex))? };
         Ok(Arc::new(tex.context("WARP texture")?))
+    }
+
+    #[test]
+    fn a_finished_conversion_reports_its_time() -> Result<()> {
+        unsafe extern "C" fn convert(
+            _: *mut c_void,
+            input: *mut c_void,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: u32,
+            _: *mut u32,
+        ) -> *mut c_void {
+            input
+        }
+        let device = Device::warp_for_test()?;
+        for pool in [GpuPool::shared(), GpuPool::default()] {
+            let mut filter = Filter {
+                state: ptr::null_mut(),
+                convert,
+                destroy: crate::rtx_video::test_adapter::destroy,
+                device: device.clone(),
+                lock: device.context.cast()?,
+                parameters: [0; 4],
+                pool,
+                time: GpuTime::default(),
+                _dll: libloading::os::windows::Library::this()?.into(),
+            };
+            crate::rtx_video::test_adapter::reports(&device, Pixel::Bgra8, |image| {
+                filter.apply_gpu(image)?;
+                Ok((filter.time.sent(), filter.take_time()))
+            })?;
+        }
+        Ok(())
     }
 
     #[test]

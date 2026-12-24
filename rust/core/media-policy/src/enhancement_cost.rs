@@ -41,6 +41,10 @@ pub struct EnhancementCost {
     /// Windows in a row that speak against `slow` as it stands.
     against: u8,
     slow: bool,
+    /// The time per picture `slow` was judged at.
+    period: Duration,
+    /// The frame rate changed under the warning, which no full window has judged since.
+    afresh: bool,
 }
 
 impl EnhancementCost {
@@ -65,14 +69,25 @@ impl EnhancementCost {
         let at = |percent: usize| times[(times.len() * percent).div_ceil(100).max(1) - 1];
 
         let was = self.slow;
+        // A twentieth is no other frame rate: 59.94 against 60.
+        let changed = self.period.abs_diff(period) * 20 > period;
+        if changed {
+            (self.period, self.against, self.afresh) = (period, 0, self.slow);
+        }
         if self.running != Enhancement::RtxVideo {
-            (self.slow, self.against) = (false, 0);
+            (self.slow, self.against, self.afresh) = (false, 0, false);
+        } else if changed && was {
+            // It holds pictures from before the change: the next window judges.
         } else if times.len() >= FEWEST {
             let share = u128::from(at(50)) * 100;
+            let slow = share > period.as_micros() * SLOW_PERCENT;
+            if std::mem::take(&mut self.afresh) {
+                self.slow = slow;
+            }
             let turned = if self.slow {
                 share < period.as_micros() * FINE_PERCENT
             } else {
-                share > period.as_micros() * SLOW_PERCENT
+                slow
             };
             self.against = if turned { self.against + 1 } else { 0 };
             if self.against == WINDOWS {
@@ -97,14 +112,9 @@ impl EnhancementCost {
     }
 }
 
-/// The stream's warning while RTX Video takes too much.
-pub fn slow_message(cost: &Cost, period: Duration) -> String {
-    let ms = format!("{:.0}", f64::from(cost.p50_us) / 1000.);
-    let period = format!("{:.1}", period.as_secs_f64() * 1000.);
-    format!(
-        "RTX Video enhancement delays every picture by about {ms} ms, and at this frame rate there are only {period} ms for each. For less delay, lower its Processing scale or turn it off."
-    )
-}
+/// The stream's warning while RTX Video takes too much. It names no figures: they change while it
+/// stands, and the stream's details show the current ones.
+pub const SLOW_WARNING: &str = "RTX Video enhancement takes much of the time each picture has at this frame rate, which adds delay. For less delay, lower its Processing scale or turn it off.";
 
 #[cfg(test)]
 mod tests {
@@ -217,13 +227,44 @@ mod tests {
     }
 
     #[test]
-    fn the_warning_names_the_time_and_both_remedies() {
+    fn another_frame_rate_judges_the_warning_afresh() {
+        // 7 ms are 84 % of a picture at 120 fps and 42 % at 60: neither slow nor below the limit
+        // that clears a warning raised at the same rate.
+        for (after, cleared) in [(7_000, true), (9_000, false)] {
+            let mut cost = EnhancementCost::default();
+            window(&mut cost, HZ120, |_| 7_000);
+            assert_eq!(window(&mut cost, HZ120, |_| 7_000).1, Some(true));
+            // The window of the change holds pictures of both rates.
+            assert_eq!(window(&mut cost, HZ60, |_| 7_000).1, None);
+            // A still screen can't be judged and leaves it to the next window.
+            assert_eq!(cost.window(HZ60), (None, None));
+            let (figures, turned) = window(&mut cost, HZ60, |_| after);
+            assert_eq!(turned, cleared.then_some(false));
+            assert_eq!(figures.unwrap().slow, !cleared);
+            for _ in 0..4 {
+                assert_eq!(window(&mut cost, HZ60, |_| after).1, None);
+            }
+        }
+    }
+
+    #[test]
+    fn turning_it_off_at_another_frame_rate_leaves_nothing_behind() {
         let mut cost = EnhancementCost::default();
-        let (figures, _) = window(&mut cost, HZ120, |_| 13_400);
-        let message = slow_message(&figures.unwrap(), HZ120);
-        assert_eq!(
-            message,
-            "RTX Video enhancement delays every picture by about 13 ms, and at this frame rate there are only 8.3 ms for each. For less delay, lower its Processing scale or turn it off."
-        );
+        window(&mut cost, HZ60, |_| 20_000);
+        assert_eq!(window(&mut cost, HZ60, |_| 20_000).1, Some(true));
+        cost.picture(Enhancement::None, None);
+        assert_eq!(cost.window(HZ120), (None, Some(false)));
+        assert_eq!(window(&mut cost, HZ120, |_| 20_000).1, None, "too early");
+        assert_eq!(window(&mut cost, HZ120, |_| 20_000).1, Some(true));
+    }
+
+    #[test]
+    fn a_frame_rate_that_only_wavers_is_the_same() {
+        let mut cost = EnhancementCost::default();
+        for (period, turned) in [(16_667, None), (16_683, Some(true)), (16_650, None)] {
+            let (_, now) = window(&mut cost, Duration::from_micros(period), |_| 8_500);
+            assert_eq!(now, turned);
+        }
+        assert_eq!(window(&mut cost, HZ60, |_| 7_500).1, None);
     }
 }

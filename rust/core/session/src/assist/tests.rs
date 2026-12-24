@@ -461,15 +461,28 @@ fn a_game_that_fills_the_card_is_not_blamed_on_the_encoder() {
 
 #[test]
 fn a_slow_rtx_video_is_not_blamed_on_the_encoder() {
-    for slow in [true, false] {
+    // Frame rate, encoding time with RTX Video in it, RTX Video's own, whether that is too much,
+    // and whether the encoder is slow by itself: at 120 fps 16 - 4.5 ms don't fit in 8.3.
+    for (fps, encode, rtx, slow, encoder) in [
+        (60, 21.0, 13.4, true, false),
+        (60, 21.0, 13.4, false, true),
+        (120, 16.0, 4.5, true, true),
+        (120, 12.0, 4.5, true, false),
+    ] {
         let mut host = Fake::new();
-        Arc::get_mut(&mut host).unwrap().live[0]["enhancement"] = json!({
-            "enhancement": "rtx_video", "pictures": 20, "p50_us": 13_400, "p95_us": 15_000,
+        let live = &mut Arc::get_mut(&mut host).unwrap().live[0];
+        live["fps"] = json!(fps);
+        live["performance"]["encode_p95_ms"] = json!(encode);
+        live["enhancement"] = json!({
+            "enhancement": "rtx_video", "pictures": 20, "p50_us": rtx * 1000., "p95_us": 15_000,
             "max_us": 16_000, "slow": slow});
         let answer = ask(&allowed(&host), 1, AssistCall::Doctor { stream: None }).unwrap();
         let findings = answer["diagnosis"]["findings"].to_string();
-        assert_eq!(findings.contains("It took 13.4 ms"), slow, "{answer:#}");
-        assert_eq!(findings.contains("encoder_too_slow"), !slow, "{answer:#}");
+        let named = findings.contains(&format!("It took {rtx} ms"));
+        assert_eq!(named, slow, "{answer:#}");
+        assert_eq!(findings.contains("encoder_too_slow"), encoder, "{answer:#}");
+        let part = findings.contains("went to RTX Video");
+        assert_eq!(part, slow && encoder, "{answer:#}");
     }
 }
 

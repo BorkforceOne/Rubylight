@@ -4,7 +4,7 @@
 mod report;
 
 use super::super::*;
-use butterpollo_media_policy::enhancement_cost::{EnhancementCost, slow_message};
+use butterpollo_media_policy::enhancement_cost::{EnhancementCost, SLOW_WARNING};
 use report::{Reports, Tick, Window};
 
 /// The session warning while RTX Video takes too much of a picture's time.
@@ -76,25 +76,21 @@ impl TimingsWindow {
         }
     }
 
-    /// Ends a window of an NVIDIA enhancement's time, and warns while RTX Video takes too much. The
-    /// warning keeps the time it was raised with; the stream's details have the current one.
+    /// Ends a window of an NVIDIA enhancement's time, and warns while RTX Video takes too much.
     fn end_enhancement_window(&mut self) {
         let s = &self.session;
         let (cost, slow) = self.enhancement.window(self.stream_period);
         *s.stats.enhancement.lock().unwrap() = cost;
-        match (slow, &cost) {
-            (Some(true), Some(cost)) => s
-                .launch
-                .warnings
-                .set(RTX_VIDEO_SLOW, slow_message(cost, self.stream_period)),
-            (Some(false), _) => {
+        match slow {
+            Some(true) => s.launch.warnings.set(RTX_VIDEO_SLOW, SLOW_WARNING),
+            Some(false) => {
                 s.launch.warnings.clear(RTX_VIDEO_SLOW);
                 tracing::info!(
                     client = %s.launch.client.name,
                     "RTX Video enhancement no longer takes too much of a picture's time"
                 );
             }
-            _ => {}
+            None => {}
         }
     }
 
@@ -557,15 +553,47 @@ mod tests {
         let s = f.session(f.client(u32::MAX), Role::Stream);
         let period = Duration::from_micros(16_667);
         let mut timings = TimingsWindow::new(&f.host, &s, period, String::new());
+        // Pictures are sent all the while, with 17 ms from submit to coded, RTX Video's in it.
+        let base = Instant::now();
+        let at = |us: u64| base + Duration::from_micros(us);
+        let stamps = Claim {
+            key: at(0),
+            presented: at(0),
+            detected: at(0),
+            acquired: at(100),
+            published: at(150),
+            claimed: at(200),
+            submitted: at(700),
+            ready: at(17_700),
+        }
+        .sent(at(17_800), at(17_900), at(18_000), at(18_500));
+        {
+            let mut perf = s.stats.performance.lock().unwrap();
+            for _ in 0..30 {
+                perf.record(Instant::now(), 17_100, 50_000);
+                perf.record_stages(&stamps, 17_100);
+            }
+        }
+        s.stats.latency_us.store(17_100, Ordering::Relaxed);
+        let request = butterpollo_media_policy::host_timing::HostTimingRequest {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(s.host_timings.on_request(&request.encode()), Some(true));
         let clients = || {
             let info = s.info();
+            s.host_timings.record(7, &stamps, base);
             (
                 pipeline_rates::report(&Default::default(), &s.pipeline_counts(), period, period),
                 info["performance"]["encode_p95_ms"].clone(),
+                info["performance"]["stages"]["encode_hw"].clone(),
                 info["encode_latency_ms"].clone(),
+                s.host_timings.take_report().expect("the client asked"),
             )
         };
         let before = clients();
+        assert_eq!(before.1, 17.1);
+        assert_eq!(before.3, 17.1);
         let mut window = |ms: u64| {
             for _ in 0..20 {
                 timings
@@ -582,7 +610,6 @@ mod tests {
         assert!(!window(13).contains(RTX_VIDEO_SLOW));
         let warned = window(13);
         assert!(warned.contains(RTX_VIDEO_SLOW), "{warned}");
-        assert!(warned.contains("about 13 ms"), "{warned}");
         assert_eq!(window(20), warned, "not repeated");
         assert_eq!(clients(), before);
         window(3);
