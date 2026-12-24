@@ -2201,9 +2201,20 @@ class CheckStreams(unittest.TestCase):
                     break
                 except (FileExistsError, PermissionError):
                     time.sleep(.01)
+            else:
+                raise TimeoutError('the simulated GPU holder never acquired its lock')
             time.sleep(.5)
-            gpu.unlink()
-            (self.locks / 'BUILD-LOCK').unlink()
+            # PowerShell can still be reading the fixture's owner text on Windows.
+            # Retry a sharing violation without changing the check's GPU deadline.
+            for path in (gpu, self.locks / 'BUILD-LOCK'):
+                while True:
+                    try:
+                        path.unlink()
+                        break
+                    except PermissionError as error:
+                        if getattr(error, 'winerror', None) != 32 or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.01)
         thread = threading.Thread(target=others)
         thread.start()
         run, held, _ = self.stream('0', FAKE_GPU_DEADLINE='4')
