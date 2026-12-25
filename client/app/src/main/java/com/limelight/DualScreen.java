@@ -128,7 +128,7 @@ final class DualScreen {
         java.util.Set<Integer> builtInIds = BuiltInScreens.named(manager);
         boolean builtInKnown = !builtInIds.isEmpty();
         Display main = manager.getDisplay(mainId);
-        BuiltInScreens.Screen first = main == null ? null : BuiltInScreens.Screen.of(main);
+        BuiltInScreens.Screen first = main == null ? null : BuiltInScreens.Screen.of(main, builtInIds);
         Display[] displays = BuiltInScreens.all(manager).values().toArray(new Display[0]);
         int[] ids = new int[displays.length];
         boolean[] usable = new boolean[displays.length];
@@ -136,7 +136,7 @@ final class DualScreen {
             ids[i] = displays[i].getDisplayId();
             usable[i] = usableSecondDisplay(displays[i].getFlags(), displays[i].isValid(),
                     builtInKnown, builtInKnown ? builtInIds.contains(ids[i])
-                            : first != null && BuiltInScreens.isSecond(first, BuiltInScreens.Screen.of(displays[i])));
+                            : first != null && BuiltInScreens.isSecond(first, BuiltInScreens.Screen.of(displays[i], builtInIds)));
         }
         int id = pickSecondDisplayId(ids, usable, mainId);
         if (id < 0) {
