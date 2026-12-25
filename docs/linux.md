@@ -26,10 +26,10 @@ reconnect. For discovery and connection problems, see [Troubleshooting](troubles
 
 | Source | How it works |
 | --- | --- |
-| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. The screen-sharing portal may ask you to select a screen locally. |
+| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. Plasma 6.6.3 or newer gives the smoothest picture; before, KWin holds pictures back to a clock of its own. The screen-sharing portal may ask you to select a screen locally. |
 | X11 desktop | A local X server supplies changed pictures through shared memory. Select a RandR output to limit capture to one monitor. |
 | App window | Select **App window** in the game's capture settings. Rubylight follows a window belonging to the game. A launcher that exits early may need the executable name of the actual game. |
-| Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. |
+| Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. KDE Plasma before 6.6 makes virtual displays at 60 Hz only; for more, install the driver or stream a monitor of the PC. |
 
 A window stream uses a native surface on Sway with foreign-toplevel identifiers and image
 copy, a KWin window ID on supported Plasma sessions, or an XComposite pixmap on local X11.
@@ -67,9 +67,9 @@ Open **Workstations** in the console to give a paired Nightjar device its own of
 desktop. The person at the PC can keep using the normal desktop. Pairing for games
 gives the device no access to Work.
 
-1. [Install the Work packages](linux-install.md#optional-features). Sign in locally
-   and unlock the desktop. Work checks that it can start a private X server and
-   close it cleanly before accepting connections.
+1. [Install the Work packages](linux-install.md#optional-features). Sign in at
+   the PC. Work checks that it can start a private X server and close it cleanly
+   before accepting connections.
 2. Select **Desktop** for keyboard and mouse control. Approve native executables
    using absolute paths, for example `/usr/bin/xterm`, without arguments.
    Individual application windows can be viewed separately. Linux input goes
@@ -83,9 +83,12 @@ gives the device no access to Work.
    **End** closes them. Only Documents survives the desktop closing or Rubylight
    stopping. It lives in `Work Documents` in the host's settings directory.
 
-Locking the Linux desktop disconnects everyone from Work, including when the
-screen locks automatically. The apps keep running until Work ends or the idle
-policy closes it. Unlock the PC before you resume in Nightjar.
+Locking the PC disconnects devices from Work, and the apps keep running. A
+permitted device can open Work again at once, also while the PC is still locked.
+Only a device that needs approval at the PC waits for the unlock. A lock that the
+desktop starts by itself after a while without input disconnects nobody, and neither
+does a lock from afar when the PC had no input in the 10 seconds before. To stay
+connected in any case, turn off **Disconnect on PC lock** under **Idle policy**.
 
 Rubylight learns of a lock from the desktop's screen saver service or the login's
 `LockedHint`, which KDE Plasma and GNOME set. Lockers such as swaylock set neither.
@@ -96,6 +99,8 @@ With those, run this command from the script that locks the screen, and again wi
 busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
   org.freedesktop.login1.Session SetLockedHint b true
 ```
+
+If a desktop doesn't report how long the PC was unused, every lock counts as yours.
 
 A clipboard upload goes to Work Documents. Copying a file back requires permission
 to read both files and the clipboard, and an approved shared folder covering the file.

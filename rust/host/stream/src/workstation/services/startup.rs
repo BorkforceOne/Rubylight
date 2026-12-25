@@ -33,7 +33,7 @@ const PORT_OVERLAP: &str = "The Work port overlaps a host service. Choose anothe
 const PORT_TAKEN: &str =
     "The configured Work TLS port is unavailable. Choose a free port in Setup.";
 #[cfg(target_os = "linux")]
-const PARENT: &str = "Sign in to an unlocked graphical desktop on this PC and check Work again.";
+const PARENT: &str = "Sign in to a graphical desktop on this PC and check Work again.";
 #[cfg(windows)]
 const PARENT: &str = "Enable Windows child sessions before signing in. Close any existing child session and sign in at the PC.";
 #[cfg(any(windows, test))]

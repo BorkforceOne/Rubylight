@@ -337,9 +337,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux host build and test dependencies
         run: |
-          sudo apt-get update -q
-          sudo apt-get -y --no-install-recommends build-dep ./packaging
-          sudo apt-get -y --no-install-recommends install ffmpeg pipewire-bin wireplumber libopus0 libxkbcommon0
+          apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300"
+          sudo apt-get $apt update -q
+          sudo apt-get $apt -y --no-install-recommends build-dep ./packaging
+          sudo apt-get $apt -y --no-install-recommends install ffmpeg pipewire-bin wireplumber libopus0 libxkbcommon0
       - name: Check the Linux host and shared crates
         env:
           RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
@@ -558,8 +559,9 @@ jobs:
           cache-dependency-path: rust/web/package-lock.json
       - name: Install the build dependencies
         run: |
-          sudo apt-get update -q
-          sudo apt-get -y --no-install-recommends build-dep ./packaging
+          apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300"
+          sudo apt-get $apt update -q
+          sudo apt-get $apt -y --no-install-recommends build-dep ./packaging
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: codecs
         with: &linux-codecs
@@ -579,7 +581,7 @@ jobs:
             done
             docker run --rm -v "$PWD:/check:ro" "$1" bash /check/packaging/linux/check-package.sh /check/dist > "$2.log" 2>&1
           }
-          images=(ubuntu:24.04 debian:13 fedora:latest archlinux:latest)
+          images=(ubuntu:24.04 debian:13 fedora:latest opensuse/tumbleweed:latest archlinux:latest)
           jobs=()
           for i in "${!images[@]}"; do check "${images[i]}" "$i" & jobs+=($!); done
           failed=0

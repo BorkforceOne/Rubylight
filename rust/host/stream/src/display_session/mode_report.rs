@@ -21,6 +21,8 @@ struct ModeReportState {
     /// A shared virtual display: another stream on it may have raised its
     /// refresh above the requested one, which serves this stream too.
     shared: bool,
+    /// The only refresh the stream's virtual display can have here.
+    one_rate: Option<u32>,
     /// The exclusive layout stopped switching a display off because it kept coming back.
     kept_on: bool,
     /// Why what Windows recalled when this stream's display arrived could not be put back.
@@ -69,6 +71,7 @@ impl ModeReportState {
                         requested,
                         *actual,
                         self.stream_rate,
+                        self.one_rate,
                     );
                 } else {
                     butterpollo_media_policy::display_policy::report_mode(
@@ -76,6 +79,7 @@ impl ModeReportState {
                         requested,
                         *actual,
                         self.stream_rate,
+                        self.one_rate,
                     );
                 }
             }
@@ -135,6 +139,7 @@ impl ModeReport {
             last: None,
             unfollowed: None,
             shared: false,
+            one_rate: None,
             kept_on: false,
             unrepaired_at_start: None,
             unrepaired: None,
@@ -224,6 +229,12 @@ impl ModeReport {
         let mut state = self.0.lock().unwrap();
         state.kept_on = true;
         state.report();
+    }
+    /// The stream's virtual display takes no other refresh than this one here.
+    #[cfg(target_os = "linux")]
+    pub(super) fn one_rate(self, rate: Option<u32>) -> Self {
+        self.0.lock().unwrap().one_rate = rate;
+        self
     }
     /// The display is a shared virtual display: only a refresh below the
     /// requested one is reported.

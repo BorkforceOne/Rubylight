@@ -89,7 +89,7 @@ pub fn preflight(audio: bool) -> Result<(), &'static str> {
 pub fn signed_in() -> Result<(), &'static str> {
     super::sandbox::Login::current()
         .map(|_| ())
-        .map_err(|_| "Sign in to an unlocked graphical desktop on this PC and check Work again.")
+        .map_err(|_| "Sign in to a graphical desktop on this PC and check Work again.")
 }
 
 /// Bubblewrap keeps the profile lock until its PID namespace is gone. Never

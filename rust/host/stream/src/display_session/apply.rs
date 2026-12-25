@@ -630,6 +630,11 @@ impl Prepared {
         if virtual_mode && shares {
             mode_report = mode_report.shared();
         }
+        #[cfg(target_os = "linux")]
+        if virtual_mode {
+            mode_report = mode_report
+                .one_rate(butterpollo_win_display::display::virtual_display_only_refresh());
+        }
         #[cfg(windows)]
         mode_report.swap_chain(match &retained {
             Some(retained) => retained.swap_chain(),

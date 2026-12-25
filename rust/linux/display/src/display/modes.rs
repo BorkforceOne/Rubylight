@@ -72,21 +72,20 @@ pub fn timing_matches(requested: Timing, actual: Timing) -> bool {
     (requested.0, requested.1) == (actual.0, actual.1) && refresh_matches(requested.2, actual.2)
 }
 pub fn highest_refresh(output: &str, resolution: Option<(u32, u32)>) -> Result<Rate> {
-    let monitor = find(output)?;
+    // As for the stream itself: the main display when none is chosen.
+    let monitors = Topology::query()?.monitors();
+    let monitor = super::guard::choose(&monitors, output).context("display unavailable")?;
     let current = of(&monitor.head).context("the display has no mode")?;
-    let size = resolution.unwrap_or((current.dmPelsWidth, current.dmPelsHeight));
-    let turned = monitor.head.transform & 1 == 1;
-    let size = if turned { (size.1, size.0) } else { size };
-    Ok(Rate(
-        monitor
-            .head
-            .modes
-            .iter()
-            .filter(|mode| (mode.width, mode.height) == size)
-            .map(|mode| mode.refresh_mhz)
-            .max()
-            .unwrap_or(current.refresh_mhz),
-    ))
+    let current = (
+        current.dmPelsWidth,
+        current.dmPelsHeight,
+        current.refresh_mhz,
+    );
+    Ok(Rate(super::guard::highest(
+        &monitor.head,
+        resolution,
+        current,
+    )))
 }
 /// The display's scale in percent.
 pub fn dpi_scale(monitor: &Monitor) -> Result<u32> {

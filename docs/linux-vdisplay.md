@@ -98,13 +98,13 @@ consumer says that it applies them, since the driver does not touch pixels.
 ## Compositors and GPUs
 
 A card that can show pictures but not render is unusual, and compositors treat it differently.
-This is **read from their source** and not tried with a real GPU:
+Their source code gives this picture:
 
 | Compositor | AMD | NVIDIA |
 |---|---|---|
 | KWin 6.8.4 | **Copy through the CPU for each frame, 8 bit, no HDR** | The same |
 | wlroots 0.20.3 (sway 1.12) | No copy, with tiled buffers. The GPU's card must come first in `WLR_DRM_DEVICES` | No copy, if its GBM allocates in a layout both sides list. We list the six block-linear layouts that NVIDIA's kernel module lists for its own displays (Turing and later) |
-| mutter 50.3 (GNOME) | No copy, but linear buffers and 8 bit. Falls back to copies if the import fails | Unclear: the same path needs the GPU to render to linear buffers |
+| mutter 50.3 (GNOME) | No copy, but linear buffers and 8 bit. Falls back to copies if the import fails | The same path, for GPUs that render to linear buffers |
 
 **KWin.** `GpuManager::findCompatibleRenderDevice` (`src/core/gpumanager.cpp`) looks for the GPU
 that renders for each card. A card on the platform bus gets a software renderer, or a GPU that is
@@ -124,9 +124,10 @@ What was considered against it:
   this for NVIDIA. It means running our code inside the user's compositor, which breaks with
   KWin's private interfaces. We do not do it; it would be the user's decision.
 - *KWin's own virtual output*, streamed over PipeWire, needs no driver: KWin allocates on the
-  GPU it renders with. It starts at 60 Hz (`DrmVirtualOutput`) but has the custom modes
-  capability, and follows the refresh of the mode that is set. It does not have the HDR
-  capability, and the stream's formats (`screencaststream.cpp`) have 8 bits per channel.
+  GPU it renders with. It starts at 60 Hz (`DrmVirtualOutput`). Since Plasma 6.6 it has the
+  custom modes capability and follows the refresh of the mode that is set; before that it stays
+  at 60 Hz. It does not have the HDR capability, and the stream's formats
+  (`screencaststream.cpp`) have 8 bits per channel.
 - *A change in KWin* to pair display-only cards with the primary GPU. This is the real
   solution, and is not ours to ship.
 

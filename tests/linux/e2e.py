@@ -22,19 +22,20 @@ for name in ('REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'): os.environ.pop(name, None)
 def profile(path, port, lines):
     if not os.environ.get('RL_INNER') or not os.environ.get('SWAYSOCK'):
         raise RuntimeError('use session.sh with an isolated headless compositor')
+    if os.path.exists('/dev/rubylight-vdisplay') and 'virtual_display_mode=disabled' not in lines:
+        raise RuntimeError("the display driver would add a screen to this PC's own desktop: --config virtual_display_mode=disabled")
     manifest = create_manifest(profile_dir=path, ports=derive_host_ports(port), build_sha=os.getenv('RL_BUILD_SHA'))
     path.mkdir(parents=True, exist_ok=False, mode=0o700)
     write_manifest(manifest, path.parent / 'run-manifest.json')
-    defaults = {'port': port, 'upnp': 'false', 'enable_discovery': 'false', 'system_tray': 'false', 'updates': 'off',
-                'stream_audio': 'true', 'virtual_display_mode': 'disabled', 'dd_configuration_option': 'disabled',
-                'frame_limiter_enable': 'false', 'minimum_fps_target': 0}
+    # Only what keeps the host to itself. Everything else stays as on a fresh install, so that these
+    # streams go the way everybody's go; --config changes a setting for one run.
+    defaults = {'port': port, 'upnp': 'false', 'enable_discovery': 'false', 'updates': 'off'}
     for line in lines:
         key, value = line.split('=', 1)
         if key.strip().lower() in {'port', 'upnp', 'enable_discovery'} or '\n' in line or '\r' in line:
             raise ValueError('keep the isolated host on its assigned ports')
         defaults[key.strip()] = value.strip()
     (path / 'sunshine.conf').write_text(''.join(f'{k} = {v}\n' for k, v in defaults.items()))
-    (path / 'apps.json').write_text(json.dumps({'apps': [{'name': 'Desktop', 'cmd': '', 'virtual-display': False}]}))
     # interop.py's fixture account, in the format earlier hosts stored it.
     salt = os.urandom(8).hex()
     (path / 'sunshine_state.json').write_text(json.dumps({

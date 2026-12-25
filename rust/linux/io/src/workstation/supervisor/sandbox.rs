@@ -26,6 +26,8 @@ use butterpollo_media_policy::workstation::playback::PLAYBACK_FENCE_BOUND;
 
 /// One uncached reply from the pinned graphical login. Missing fields are an
 /// error, including the booleans whose default would otherwise admit a caller.
+/// Whether the screen is locked is not asked: Work has its own X server and
+/// input, and a lock only disconnects devices.
 #[derive(zbus::zvariant::DeserializeDict, zbus::zvariant::Type)]
 #[zvariant(
     signature = "dict",
@@ -41,7 +43,6 @@ struct LoginStatus {
     kind: String,
     active: bool,
     remote: bool,
-    locked_hint: bool,
 }
 
 impl LoginStatus {
@@ -75,14 +76,8 @@ struct LoginWatch {
     verified: Option<Instant>,
 }
 
-enum LoginState {
-    Unlocked,
-    Locked,
-    Inactive,
-}
-
 impl LoginWatch {
-    fn state(&mut self, login: &Login, watched: bool) -> Result<LoginState> {
+    fn active(&mut self, login: &Login, watched: bool) -> Result<bool> {
         // Only high-rate operations use the most recent full verification.
         // Any signal, invalidation, or overdue observation forces a new one.
         if watched
@@ -91,7 +86,7 @@ impl LoginWatch {
                 .is_some_and(|at| at.elapsed() < PLAYBACK_FENCE_BOUND)
             && self.signals.unchanged()?
         {
-            return Ok(LoginState::Unlocked);
+            return Ok(true);
         }
         let began = Instant::now();
         let status = LoginStatus::read(&mut self.signals)?;
@@ -102,14 +97,8 @@ impl LoginWatch {
                 && began.elapsed() < PLAYBACK_FENCE_BOUND,
             "the graphical login changed or stopped responding"
         );
-        self.verified = (status.active && !status.locked_hint).then_some(began);
-        Ok(if !status.active {
-            LoginState::Inactive
-        } else if status.locked_hint {
-            LoginState::Locked
-        } else {
-            LoginState::Unlocked
-        })
+        self.verified = status.active.then_some(began);
+        Ok(status.active)
     }
 }
 
@@ -121,11 +110,10 @@ impl Login {
         let handle = process::pidfd(status.leader)?;
         ensure!(
             status.active
-                && !status.locked_hint
                 && !process::console_moved_on()
                 && !process::wait_fd(&handle, Duration::ZERO)
                 && began.elapsed() < PLAYBACK_FENCE_BOUND,
-            "Work needs an active, unlocked graphical login"
+            "Work needs an active graphical login"
         );
         Ok(Self {
             uid: status.user.0,
@@ -139,35 +127,26 @@ impl Login {
         })
     }
 
-    pub fn recheck(&self) -> Result<()> {
-        ensure!(
-            self.unlocked(false)?,
-            "Work needs an unlocked graphical login"
-        );
-        Ok(())
-    }
-
-    /// The same active login can remain locked while its worker releases
-    /// input or clears the clipboard. An inactive or lost login cannot.
-    pub fn unlocked(&self, watched: bool) -> Result<bool> {
+    /// The same login, still active on this PC. `watched` allows the most
+    /// recent full verification for high-rate operations.
+    pub fn recheck(&self, watched: bool) -> Result<()> {
         let mut pin = self
             .watch
             .lock()
             .map_err(|_| anyhow::anyhow!("login watch stopped"))?;
-        let state = pin
+        let active = pin
             .as_mut()
             .context("lost the graphical login")?
-            .state(self, watched);
-        // Losing a subscription is terminal. A normal screen lock, however,
-        // permits a fresh full verification after the user unlocks.
-        let state = state.inspect_err(|_| *pin = None)?;
+            .active(self, watched);
+        // Losing a subscription is terminal.
+        let active = active.inspect_err(|_| *pin = None)?;
         ensure!(
-            !matches!(state, LoginState::Inactive)
+            active
                 && !process::console_moved_on()
                 && !process::wait_fd(&self.handle, Duration::ZERO),
             "Work needs the same active graphical login"
         );
-        Ok(matches!(state, LoginState::Unlocked))
+        Ok(())
     }
 }
 

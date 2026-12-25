@@ -387,7 +387,7 @@ fn configure(
             .collect();
         let listed: Vec<Mode> = own.iter().map(|mode| mode.mode).collect();
         let near = nearest(&listed, wanted)
-            .filter(|mode| mode.refresh_mhz.abs_diff(wanted.refresh_mhz) <= 500);
+            .filter(|mode| mode.refresh_mhz.abs_diff(wanted.refresh_mhz) <= 5);
         match near.and_then(|near| own.iter().find(|mode| mode.mode == near)) {
             Some(mode) => head.set_mode(&mode.proxy),
             None => head.set_custom_mode(

@@ -909,8 +909,8 @@ facts documented by these projects:
 - HapticBridge (https://github.com/Xuhk12426/HapticBridge, commit 59fc32c, MIT), Copyright (c) 2026
   HapticBridge contributors: one band for each grip on the Kishi Ultra.
 
-The Linux host's KDE display support (rust/linux/desktop/protocols/kde-output-device-v2.xml and
-kde-output-management-v2.xml, unmodified) uses the protocol descriptions of
+The Linux host's KDE display support (rust/linux/desktop/protocols/kde-output-device-v2.xml,
+kde-output-management-v2.xml and kde-output-order-v1.xml, unmodified) uses the protocol descriptions of
 KDE/plasma-wayland-protocols (MIT-CMU; Kristian Høgsberg, Intel Corporation, Collabora, Ltd.,
 Sebastian Kügler, Méven Car, Xaver Hugl), whose copyright and licence notices stay in the files.
 

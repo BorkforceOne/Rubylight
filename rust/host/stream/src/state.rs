@@ -314,9 +314,6 @@ pub struct Host {
     pub hub: Arc<crate::hub_store::HubStore>,
     /// Separate, explicitly configured Work permissions. Pairing alone grants none.
     pub work_access: butterpollo_session::workstation::access::AccessStore,
-    /// The signed-in Linux desktop must remain unlocked for a remote Work visit.
-    #[cfg(target_os = "linux")]
-    pub(crate) work_locked: std::sync::atomic::AtomicBool,
     /// Installed only by an isolated provider. Normal game sessions never set this.
     pub workspaces: WorkSlot<butterpollo_session::workstation::catalog::Endpoint>,
     /// Published last, after verified isolation, recovery and listener setup.
@@ -348,10 +345,6 @@ pub(crate) struct RotatedWebSession {
 
 impl Host {
     pub(crate) fn work_interrupted(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        if self.work_locked.load(std::sync::atomic::Ordering::Acquire) {
-            return true;
-        }
         self.work_access.disconnect_pending()
     }
 

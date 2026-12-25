@@ -1,5 +1,6 @@
-//! KWin's displays through `kscreen-doctor`, which makes the changes of one command line in one
-//! transaction and speaks whichever version of KWin's protocol is running.
+//! Plasma's displays on X11 through `kscreen-doctor`, which makes the changes of one command line
+//! in one transaction. On Wayland it now and then takes a display for off that is on, and writes
+//! that back.
 use crate::heads::{Change, Head, Mode};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -15,21 +16,43 @@ pub(crate) fn available() -> bool {
 const TOOL: &str = "kscreen-doctor";
 
 pub(crate) fn heads() -> Result<Vec<Head>> {
+    parse(&config()?)
+}
+fn config() -> Result<Value> {
     let answer = Command::new(TOOL).arg("-j").output()?;
     ensure!(
         answer.status.success(),
         "{TOOL} could not list the displays"
     );
-    parse(&answer.stdout)
+    serde_json::from_slice(&answer.stdout).context("reading kscreen-doctor's answer")
 }
-fn parse(text: &[u8]) -> Result<Vec<Head>> {
-    let config: Value = serde_json::from_slice(text).context("reading kscreen-doctor's answer")?;
-    let outputs = config["outputs"].as_array().context("no displays listed")?;
-    let mode = |mode: &Value| Mode {
+fn mode(mode: &Value) -> Mode {
+    Mode {
         width: mode["size"]["width"].as_u64().unwrap_or(0) as u32,
         height: mode["size"]["height"].as_u64().unwrap_or(0) as u32,
         refresh_mhz: (mode["refreshRate"].as_f64().unwrap_or(0.) * 1000.).round() as u32,
-    };
+    }
+}
+/// What `kscreen-doctor` calls a display's mode: its id. The name made of the size and the
+/// rounded rate also fits a neighbour, 59.94 Hz beside 60.
+fn mode_name(config: &Value, output: &str, wanted: Mode) -> String {
+    let outputs = config["outputs"].as_array().into_iter().flatten();
+    outputs
+        .filter(|known| known["name"] == output)
+        .filter_map(|known| known["modes"].as_array())
+        .flatten()
+        .find(|known| mode(known) == wanted)
+        .and_then(|known| known["id"].as_str())
+        .map_or_else(
+            || {
+                let hertz = (wanted.refresh_mhz + 500) / 1000;
+                format!("{}x{}@{hertz}", wanted.width, wanted.height)
+            },
+            str::to_owned,
+        )
+}
+fn parse(config: &Value) -> Result<Vec<Head>> {
+    let outputs = config["outputs"].as_array().context("no displays listed")?;
     let coordinate = |value: &Value| value.as_f64().unwrap_or(0.) as i32;
     let lowest = outputs
         .iter()
@@ -72,7 +95,7 @@ fn parse(text: &[u8]) -> Result<Vec<Head>> {
         })
         .collect())
 }
-fn arguments(changes: &[Change]) -> Vec<String> {
+fn arguments(changes: &[Change], config: &Value) -> Vec<String> {
     let mut words = vec![];
     for change in changes {
         let mut say = |what: String| words.push(format!("output.{}.{what}", change.name));
@@ -85,9 +108,7 @@ fn arguments(changes: &[Change]) -> Vec<String> {
             None => {}
         }
         if let Some(mode) = change.mode {
-            // KWin names a mode by its rounded rate.
-            let hertz = (mode.refresh_mhz + 500) / 1000;
-            say(format!("mode.{}x{}@{hertz}", mode.width, mode.height));
+            say(format!("mode.{}", mode_name(config, &change.name, mode)));
         }
         if let Some((x, y)) = change.position {
             say(format!("position.{x},{y}"));
@@ -111,7 +132,14 @@ fn arguments(changes: &[Change]) -> Vec<String> {
     words
 }
 pub(crate) fn apply(changes: &[Change]) -> Result<()> {
-    let answer = Command::new(TOOL).args(arguments(changes)).output()?;
+    let config = if changes.iter().any(|change| change.mode.is_some()) {
+        config()?
+    } else {
+        Value::Null
+    };
+    let answer = Command::new(TOOL)
+        .args(arguments(changes, &config))
+        .output()?;
     ensure!(
         answer.status.success(),
         "KWin refused the display layout: {}",
@@ -126,31 +154,37 @@ mod tests {
 
     #[test]
     fn a_configuration_is_read_and_changed_in_one_command() {
-        let heads = parse(
-            br#"{"outputs":[{"name":"DP-1","connected":true,"enabled":true,"currentModeId":"2",
-            "modes":[{"id":"1","refreshRate":59.94,"size":{"width":1920,"height":1080}},
+        let config = serde_json::from_str(
+            r#"{"outputs":[{"name":"DP-1","connected":true,"enabled":true,"currentModeId":"2",
+            "modes":[{"id":"3","refreshRate":60.0,"size":{"width":1920,"height":1080}},
+            {"id":"1","refreshRate":59.94,"size":{"width":1920,"height":1080}},
             {"id":"2","refreshRate":143.856,"size":{"width":2560,"height":1440}}],
             "pos":{"x":0,"y":0},"priority":1,"rotation":1,"scale":1.25,"hdr":false},
             {"name":"Virtual-1","connected":true,"enabled":false,"modes":[],"priority":0}]}"#,
         )
         .unwrap();
+        let heads = parse(&config).unwrap();
+        assert_eq!(mode_name(&config, "DP-1", heads[0].modes[1]), "1");
         assert_eq!(heads.len(), 2);
         assert!(heads[0].primary && !heads[1].primary);
         assert_eq!(heads[0].mode.unwrap().refresh_mhz, 143_856);
         assert_eq!(heads[0].logical(), (2048, 1152));
-        let words = arguments(&[
-            Change {
-                enabled: Some(true),
-                mode: heads[0].mode,
-                position: Some((0, 0)),
-                primary: Some(true),
-                ..Change::of("Virtual-1")
-            },
-            Change {
-                enabled: Some(false),
-                ..Change::of("DP-1")
-            },
-        ]);
+        let words = arguments(
+            &[
+                Change {
+                    enabled: Some(true),
+                    mode: heads[0].mode,
+                    position: Some((0, 0)),
+                    primary: Some(true),
+                    ..Change::of("Virtual-1")
+                },
+                Change {
+                    enabled: Some(false),
+                    ..Change::of("DP-1")
+                },
+            ],
+            &config,
+        );
         assert_eq!(
             words,
             [

@@ -46,10 +46,10 @@ impl Client {
     }
 
     /// The expected identity came from this session's immutable, pinned
-    /// worker. A lock with those pins intact is a denial, not a failed link.
-    fn unlocked(&self, watched: bool) -> Result<bool> {
+    /// worker.
+    fn recheck(&self, watched: bool) -> Result<()> {
         self.session
-            .unlocked(self.expected.generation, watched)
+            .recheck(self.expected.generation, watched)
             .inspect_err(|_| self.fail())
     }
 
@@ -59,14 +59,14 @@ impl Client {
         &self,
         line: &Mutex<Line>,
         allowed: &dyn Fn() -> bool,
-        clearing: bool,
         denied: T,
         call: impl FnOnce(&mut Line, u64) -> Result<T>,
     ) -> Result<T> {
         let epoch = self.epoch();
         let mut line = line.lock().unwrap();
         let permitted = || -> Result<bool> {
-            Ok((self.unlocked(true)? || clearing) && allowed() && self.epoch() == epoch)
+            self.recheck(true)?;
+            Ok(allowed() && self.epoch() == epoch)
         };
         if !permitted()? {
             return Ok(denied);
@@ -206,13 +206,11 @@ impl WorkerLink {
         let session = self.client(s)?;
         let docs = &session.session.sandbox.documents;
         docs.verify()?;
-        ensure!(session.unlocked(false)?, "the graphical login is locked");
+        session.recheck(false)?;
         Ok(docs.clone())
     }
     pub fn console_user(&self, s: &ProviderSession) -> Option<crate::user_folder::ExpectedUser> {
-        if !self.client(s).ok()?.unlocked(false).ok()? {
-            return None;
-        }
+        self.client(s).ok()?.recheck(false).ok()?;
         Some(crate::user_folder::ExpectedUser {
             session_id: Some(crate::process::current_session().ok()?),
             account_sid: Some(crate::process::own_sid().ok()?),
@@ -264,10 +262,11 @@ impl WorkerLink {
         );
         let observe = matches!(op, Operation::Observe);
         let mut line = client.calls.lock().unwrap();
-        let permitted = |while_locked| -> Result<bool> {
-            Ok((client.unlocked(watched)? || while_locked) && allowed() && client.epoch() == epoch)
+        let permitted = || -> Result<bool> {
+            client.recheck(watched)?;
+            Ok(allowed() && client.epoch() == epoch)
         };
-        if !permitted(cleanup || observe)? {
+        if !permitted()? {
             return Ok(Answer::Denied);
         }
         let sequence = line.next()?;
@@ -276,9 +275,9 @@ impl WorkerLink {
             socket: &line.socket,
             until: Instant::now() + Duration::from_secs(12),
         };
-        // A lock during a call must send Authorize(false) and still drain
+        // A denial during a call must send Authorize(false) and still drain
         // the final reply (including bulk data). Never revive a denied call
-        // on a later authorization or unlock within the same exchange.
+        // on a later authorization within the same exchange.
         let mut authorized = true;
         let mut completed = false;
         let answer = rpc::drive_call_exchange(
@@ -288,11 +287,11 @@ impl WorkerLink {
             op,
             &client.session.lost,
             || {
-                authorized &= permitted(false)?;
+                authorized &= permitted()?;
                 Ok(authorized)
             },
             || {
-                completed = permitted(cleanup || observe)?;
+                completed = permitted()?;
                 Ok(())
             },
         )
@@ -316,7 +315,7 @@ impl WorkerLink {
     }
     pub fn observe(&self, s: &ProviderSession) -> Result<IsolationEvidence> {
         let c = self.client(s)?;
-        // A lock can fence an observation already in flight. Discard its reply
+        // An interruption can fence an observation already in flight. Discard its reply
         // and sample the same pinned worker again under the new grant epoch.
         let epoch = c.epoch();
         let mut sample = self.call(s, Operation::Observe, &|| true)?;
@@ -343,8 +342,7 @@ impl WorkerLink {
         };
         let c = self.client(s)?;
         let stop = matches!(request, wire::PlaybackReq::Stop { .. });
-        let epoch = c.epoch();
-        let reply = c.media(&c.playback, allowed, stop, Answer::Denied, |line, epoch| {
+        c.media(&c.playback, allowed, Answer::Denied, |line, epoch| {
             let seq = line.next()?;
             let until = Instant::now() + Duration::from_secs(4);
             let request = wire::encode_playback_request(s.generation, seq, request)?;
@@ -357,13 +355,7 @@ impl WorkerLink {
                 wire::PlaybackResp::Done if stop => Answer::Done,
                 _ => Answer::Denied,
             })
-        })?;
-        // A reversible login lock silences the last in-flight pull. Telling
-        // the coordinator the port was lost would also destroy the session.
-        if !stop && matches!(reply, Answer::Denied) && !c.unlocked(true)? && c.epoch() == epoch {
-            return Ok(Answer::Audio(Vec::new()));
-        }
-        Ok(reply)
+        })
     }
     pub fn call_microphone(
         &self,
@@ -373,25 +365,19 @@ impl WorkerLink {
         allowed: &dyn Fn() -> bool,
     ) -> Result<bool> {
         let c = self.client(s)?;
-        c.media(
-            &c.microphone,
-            allowed,
-            samples.is_empty(),
-            false,
-            |line, epoch| {
-                let seq = line.next()?;
-                let until = Instant::now() + Duration::from_secs(2);
-                let age = started.elapsed().as_micros().try_into().unwrap_or(u32::MAX);
-                wire::encode_mic_request(&mut line.buffer, s.generation, seq, age, samples)?;
-                line.buffer.extend_from_slice(&clock_us().to_le_bytes());
-                line.socket.send_scoped(epoch, &line.buffer, until)?;
-                line.buffer.zeroize();
-                let (generation, sequence, reply) =
-                    wire::decode_mic_reply(line.receive(wire::MIC_RESP_LEN, until)?)?;
-                ensure!(generation == s.generation && sequence == seq);
-                Ok(reply)
-            },
-        )
+        c.media(&c.microphone, allowed, false, |line, epoch| {
+            let seq = line.next()?;
+            let until = Instant::now() + Duration::from_secs(2);
+            let age = started.elapsed().as_micros().try_into().unwrap_or(u32::MAX);
+            wire::encode_mic_request(&mut line.buffer, s.generation, seq, age, samples)?;
+            line.buffer.extend_from_slice(&clock_us().to_le_bytes());
+            line.socket.send_scoped(epoch, &line.buffer, until)?;
+            line.buffer.zeroize();
+            let (generation, sequence, reply) =
+                wire::decode_mic_reply(line.receive(wire::MIC_RESP_LEN, until)?)?;
+            ensure!(generation == s.generation && sequence == seq);
+            Ok(reply)
+        })
     }
 }
 

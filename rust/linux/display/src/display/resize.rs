@@ -31,6 +31,7 @@ pub struct SizeChange {
 impl Guard {
     pub fn lists_both(&self, sizes: [Size; 2]) -> bool {
         !self.attached_existing()
+            && super::rubylight_vdd::second_size_supported()
             && self
                 .virtual_display
                 .as_ref()
