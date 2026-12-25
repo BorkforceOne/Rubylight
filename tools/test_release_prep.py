@@ -751,7 +751,7 @@ class ReleasePrepUnitTests(unittest.TestCase):
             "client/RELEASE_NOTES.md",
             (
                 f"# Nightjar release notes\n\n## New in {self.next_ver}\n\n"
-                "Summary.\n\n## 5.1 surround\n\n"
+                "Summary.\n\n### Thank you!\n\nAlice fixed a tweak.\n\n## 5.1 surround\n\n"
                 "- Fixed tweak. Thanks to **Alice Example** "
                 "(@alice, https://github.com/RamazanKara/Rubylight/pull/789).\n"
             ),
@@ -770,6 +770,27 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertEqual(res["steps"]["audit"]["contributor_credits"]["credited_above_fold"], [789])
         risk_codes = {r["code"] for r in res["review_summary"]["risk_flags"]}
         self.assertNotIn("missing_nightjar_notes", risk_codes)
+
+        # The audit stops without a thank-you, and when the notes say what we tested with.
+        finished = self.root / "client/RELEASE_NOTES.md"
+        text = finished.read_text(encoding="utf-8")
+        for changed, problem in (
+            (text.replace("### Thank you!\n\nAlice fixed a tweak.\n\n", ""), "no `Thank you!` section"),
+            (text.replace("Fixed tweak.", "Fixed tweak, measured on a Radeon."), "what we tested with"),
+        ):
+            finished.write_text(changed, encoding="utf-8")
+            stopped = release_prep.run_release_prep(
+                root=self.root,
+                version=self.next_ver,
+                manifest_path=self.manifest,
+                audit_only=True,
+                dry_run=True,
+                no_gh=True,
+                skip_gates=True,
+            )
+            self.assertFalse(stopped["ok"])
+            self.assertTrue(any(problem in e for e in stopped["errors"]), stopped["errors"])
+        finished.write_text(text, encoding="utf-8")
 
         # Retained draft / Play text must NOT mask a missing credit in finalized client/RELEASE_NOTES.md.
         self._add_commit(

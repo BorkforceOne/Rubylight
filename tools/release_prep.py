@@ -1567,6 +1567,13 @@ def run_release_prep(
         if not nightjar_section_now and not nightjar_draft_text and not nightjar_whats_new_path.is_file():
             credit_sources[play_changelog_rel] = play_text
 
+    if "-" not in version:
+        checker = load_module("rubylight_extract_release_notes", root / "client/scripts/extract_release_notes.py")
+        for name, section in (("rust/RELEASE_NOTES.md", host_section_now), ("client/RELEASE_NOTES.md", nightjar_section_now)):
+            # The first run writes a draft; the audit reads the finished text, and so does the release itself.
+            found = checker.section_problems(section) if section else []
+            (errors if audit_only else warnings).extend(f"{name}: {problem}" for problem in found)
+
     combined_notes = "\n\n".join(credit_sources.values())
     contributor_audit = audit_contributor_credits(merged_prs, combined_notes)
     if contributor_audit["missing"]:

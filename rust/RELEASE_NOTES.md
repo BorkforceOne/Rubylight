@@ -10,6 +10,21 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 **Rubylight lands on Linux, SteamOS included! One command turns your Linux PC into a streaming host. Give games a screen of their own with Gamescope, and on most distributions open a private desktop from Nightjar. And on Windows 11 24H2 or later, virtual displays get their own fast lane through the graphics card, on NVIDIA and on every Radeon card.** Update Rubylight and Nightjar together and enjoy it all.
 
+#### Thank you!
+
+**Rubylight on Linux began with two of you:**
+
+- **Joar Fogler** (@JorreFog) brought Rubylight to Linux, and the host in this release is built on that work ([#337](https://github.com/RamazanKara/Rubylight/pull/337)). A first contribution, and what a first one. Welcome!
+- **ouryuk** (@ouryuk) gave every game a screen of its own with Gamescope ([#366](https://github.com/RamazanKara/Rubylight/pull/366)), and taught Rubylight to clear away stuck game sessions and to ride out a busy network ([#365](https://github.com/RamazanKara/Rubylight/pull/365)).
+
+**And you wrote to us:**
+
+- **@jrgiacone** asked for Linux ([#177](https://github.com/RamazanKara/Rubylight/issues/177)), and **@TheoKondak**, **@Re4mstr**, **@maltyjava**, **@MayRedBeWithYou**, **@ch3vr0n5** and **@Squeaks72** offered to test it.
+- **@dhaneswaraditto-maker** and **@MarcAlmirallBertran** measured 4K HDR again and again, and showed that the copy engine can slow it down ([#256](https://github.com/RamazanKara/Rubylight/issues/256)).
+- **@morrisc348** traced crashing games to RTSS ([#361](https://github.com/RamazanKara/Rubylight/issues/361)), and **@magarcia-dev** read out five crash files that all named VirtualBox's mouse driver ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).
+
+Lenny, Karan Misra and harleybong made Nightjar better, and [its notes](https://github.com/RamazanKara/nightjar/releases/tag/v8.1.3) thank them. Found something yourself? [Tell us](https://github.com/RamazanKara/Rubylight/issues/new/choose), the next version may well have your name in it.
+
 #### What's new
 
 - **Rubylight for Linux is here.** Paste one line, and your Linux PC streams to your phone, your TV and every other screen you own:
@@ -20,7 +35,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
   - **Give a game its own screen.** Install Gamescope, switch on **Run in a private Gamescope display** for the game, and it runs at exactly the size and frame rate of the device in your hands, with its own sound, while your monitors stay yours. Thanks to **ouryuk** (@ouryuk, #366).
   - **It picks itself up.** Rubylight clears away game sessions that got stuck, and a busy network no longer costs you the picture right away. Thanks to **ouryuk** (@ouryuk, #365).
   - **Your own Linux desktop, from Nightjar.** Work opens a private desktop on your PC with its own apps, keyboard, mouse, clipboard and sound, while somebody else uses the PC. One device at a time is in control. Disconnect, come back later, and everything is still open. It runs offline at 720p30, and what you save in Documents is there next time. It needs [a few extra packages](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md#optional-features), which SteamOS doesn't have. On KDE Plasma and GNOME, locking the PC disconnects the devices; with lockers such as swaylock, [one command](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux.md#work) does it.
-- **A fast lane for your stream, now on NVIDIA and every Radeon graphics card.** Turn the game's graphics all the way up: on Windows 11 24H2 or later, the picture of a virtual display takes the card's copy engine, beside the game instead of behind it. Until now only the Radeon RX 7000 had that. It is on by itself, and if a display stays black or its picture stops with it, Rubylight switches back on its own and tells you. On an RX 7000 a picture takes up to half a millisecond longer in light games, in 4K HDR about one. If 4K HDR feels slower, as it did on an RX 9070 XT in earlier versions ([#256](https://github.com/RamazanKara/Rubylight/issues/256)), set **D3D12 copy queue for virtual displays** to **Off**.
+- **A fast lane for your stream, now on NVIDIA and every Radeon graphics card.** Turn the game's graphics all the way up: on Windows 11 24H2 or later, the picture of a virtual display takes the card's copy engine, beside the game instead of behind it. Until now only the Radeon RX 7000 had that. It is on by itself, and if a display stays black or its picture stops with it, Rubylight switches back on its own and tells you. In our measurements a picture took up to half a millisecond longer in light games and about one in 4K HDR. On some cards 4K HDR slowed down more in earlier versions ([#256](https://github.com/RamazanKara/Rubylight/issues/256)): if it feels slower, set **D3D12 copy queue for virtual displays** to **Off**.
 - **First in line on NVIDIA, too.** Rubylight's display driver now copies your picture at the highest GPU priority, as it always has on AMD. A game that fills the card can lose some frames to it, so that your stream keeps moving. **High GPU priority for capture** turns it off.
 - **Frame limits on NVIDIA, now without RTSS.** Is RTSS missing? No problem: Rubylight sets the NVIDIA driver's own limit to your stream's frame rate and puts yours back afterwards, even after a crash. A game that was already open may need a restart.
 - **See what limits your game.** Stream details name the limiter, its rate and the reason. If nothing on the PC can limit games, the console tells you how to fix it.
@@ -32,7 +47,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Fixes
 
-- **Smoother 120 fps on displays with variable refresh rate.** Under heavy load, pictures could go out half a frame late for seconds at a time. Rubylight now picks a better moment for each one: late pictures nearly halved in our test streams on a Radeon RX 7900 XT, from 197 to 103. The gain varies from stream to stream, and when Windows hands pictures over unevenly, one can wait about 1 ms longer, at worst 3.
+- **Smoother 120 fps on displays with variable refresh rate.** Under heavy load, pictures could go out half a frame late for seconds at a time. Rubylight now picks a better moment for each one: late pictures nearly halved in our test streams, from 197 to 103. The gain varies from stream to stream, and when Windows hands pictures over unevenly, one can wait about 1 ms longer, at worst 3.
 - **Rubylight no longer starts RTSS just to put your frame limit back** ([#361](https://github.com/RamazanKara/Rubylight/issues/361)), and your own limit comes back even when you open RTSS again during a stream.
 - **PyroWave holds up over Internet Play.** Rubylight now fits its packets to the tunnel, so error correction protects the most important parts of the picture there, too.
 - **Hi-Res audio keeps every sample,** also when Windows delivers several packets at once.

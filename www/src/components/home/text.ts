@@ -182,7 +182,7 @@ export interface Moment {
   at: number
   title: Text
   text: Text
-  /** What the numbers were measured with stands here. */
+  /** When and how the numbers were measured stands here. */
   method?: true
   /** Something said on the way: it has no time of its own. */
   aside?: true
@@ -262,8 +262,8 @@ export const one = {
     },
   ] satisfies Moment[],
   measured: {
-    en: 'Measured in October 2026 with a Radeon RX 7900 XT and a Retroid Pocket 6, over Wi-Fi.',
-    de: 'Gemessen im Oktober 2026 mit einer Radeon RX 7900 XT und einem Retroid Pocket 6, über WLAN.',
+    en: 'Measured in October 2026, over Wi-Fi.',
+    de: 'Gemessen im Oktober 2026, über WLAN.',
   },
   how: { en: 'How we measured', de: 'So haben wir gemessen' },
   method: {

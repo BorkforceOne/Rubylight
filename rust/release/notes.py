@@ -3,10 +3,11 @@
 usage: python rust/release/notes.py TAG --out FILE [--run URL]
 
 Fails unless TAG names the workspace version in Cargo.toml and its
-"## New in <label>" section is filled in. The section goes into body.md;
-links relative to rust/ point at the tagged source.
+"## New in <label>" section is filled in. A stable version's section also needs
+a "Thank you!" part and must not say what we tested with. The section goes into
+body.md; links relative to rust/ point at the tagged source.
 """
-import argparse, pathlib, re
+import argparse, pathlib, re, sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument('tag')
@@ -27,6 +28,10 @@ history = (root / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8')
 section = re.search(r'(?ms)^## New in %s\s*\n(.*?)(?=^## )' % re.escape(label), history)
 if not section or section[1].strip() in ('', '-'):
     raise SystemExit(f"Fill in the '## New in {label}' section of rust/RELEASE_NOTES.md.")
+sys.path.insert(0, str(root / 'client/scripts'))
+from extract_release_notes import section_problems
+if '-' not in version and (problems := section_problems(section[1])):
+    raise SystemExit('\n'.join(f'rust/RELEASE_NOTES.md, {label}: {problem}' for problem in problems))
 notes = re.sub(r'\]\((?!https?:|#)([^)]+)\)',
                lambda m: f'](https://github.com/{repo}/blob/{tag}/rust/{m[1]})', section[1].strip())
 body = (root / 'rust/release/body.md').read_text(encoding='utf-8')

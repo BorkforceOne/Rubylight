@@ -1327,8 +1327,9 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                 return subprocess.run([sys.executable, '-c', script], cwd=work, env=env,
                                       capture_output=True, text=True, timeout=30)
 
+        thanks = '### Thank you!\n\nTo all of you.\n\n'
         for heading in ('## New in 7.9.3', '## 7.9.3'):
-            self.assertEqual(check(f'# Notes\n\n{heading}\n\n- A fix.\n').returncode, 0, heading)
+            self.assertEqual(check(f'# Notes\n\n{heading}\n\n{thanks}- A fix.\n').returncode, 0, heading)
         for notes in (None, '## New in 7.9.2\n\n- A fix.\n', '## New in 7.9.3\n\n-\n',
                       '## New in 7.9.3-rc.1\n\n- A fix.\n',
                       "## New in 7.9.3\n\n## What's new\n\n-\n\n## Fixes\n", '## New in 7.9.3\n\n<!-- TODO:\nwrite -->\n'):
@@ -1338,6 +1339,12 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
             dry = check(notes, publish='false')
             self.assertEqual(dry.returncode, 0, dry.stderr)
             self.assertIn('::warning::', dry.stdout)
+        # Notes also thank people, and never say what we tested with.
+        for text, problem in (('- A fix.', 'no `Thank you!` section'), (f'{thanks}### Fixes\n\n- Measured on a Radeon.', 'what we tested with')):
+            tag, dry = (check(f'## New in 7.9.3\n\n{text}\n', publish) for publish in ('true', 'false'))
+            self.assertEqual((tag.returncode, dry.returncode), (1, 0), tag.stderr + dry.stderr)
+            self.assertRegex(tag.stdout, f'::error::.*{problem}')
+            self.assertRegex(dry.stdout, f'::warning::.*{problem}')
 
     def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))

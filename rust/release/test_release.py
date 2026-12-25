@@ -18,7 +18,8 @@ class ReleaseVersions(unittest.TestCase):
                      'docs/getting-started.md', 'rust/README.md', 'rust/RELEASE_NOTES.md',
                      'rust/release/bump.py', 'rust/release/notes.py', 'rust/release/body.md',
                      'rust/release/fragments.py', 'rust/release/notes.d/README.md',
-                     'rust/web/package.json', 'rust/web/package-lock.json'):
+                     'rust/web/package.json', 'rust/web/package-lock.json',
+                     'client/scripts/extract_release_notes.py'):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -38,7 +39,7 @@ class ReleaseVersions(unittest.TestCase):
         notes = self.root / 'rust/RELEASE_NOTES.md'
         # Only 2.0.0 release candidates are headed by their bare label; every later version keeps its full version.
         label = self.version.split('-')[-1] if self.version.startswith('2.0.0-rc.') else self.version
-        notes.write_text(f'## New in {label}\n\nA [guide](../docs/api.md).\n\n## Earlier\n', encoding='utf-8')
+        notes.write_text(f'## New in {label}\n\n#### Thank you!\n\nTo you.\n\nA [guide](../docs/api.md).\n\n## Earlier\n', encoding='utf-8')
         for tag in (f'v{self.version}', self.version):
             with self.subTest(tag=tag):
                 out = self.root / 'body.md'
@@ -51,6 +52,23 @@ class ReleaseVersions(unittest.TestCase):
                 self.assertIn(f'/blob/{tag}/rust/RELEASE_NOTES.md', body)
                 # The SignPath Foundation asks for the policy on every download page.
                 self.assertIn('[Code signing policy](https://ramazankara.github.io/Rubylight/docs/code-signing-policy.html)', body)
+
+    def test_a_stable_version_thanks_people_and_does_not_name_our_test_hardware(self):
+        cargo, notes, out = self.root / 'Cargo.toml', self.root / 'rust/RELEASE_NOTES.md', self.root / 'body.md'
+        text = cargo.read_text(encoding='utf-8')
+        thanks = '#### Thank you!\n\n- **Alex** (@alex) fixed it.\n\n'
+        for version, section, problem in (
+                ('8.7.0', thanks + 'Half as many late pictures in our test streams.', ''),
+                ('8.7.0', 'Half as many late pictures.', 'no `Thank you!` section'),
+                ('8.7.0', '#### Thank you!\n\n#### Fixes\n\n- One.', 'no `Thank you!` section'),
+                ('8.7.0', thanks + 'Measured on a Radeon.', 'says what we tested with'),
+                ('8.7.0-rc.1', 'A first look.', '')):
+            with self.subTest(section=section):
+                cargo.write_text(re.sub(r'(?m)^version = "[^"]+"', f'version = "{version}"', text, count=1), encoding='utf-8')
+                notes.write_text(f'## New in {version}\n\n{section}\n\n## Earlier\n', encoding='utf-8')
+                result = self.run_tool('notes.py', version, '--out', str(out))
+                self.assertEqual(result.returncode, 1 if problem else 0, result.stderr)
+                self.assertIn(problem, result.stderr)
 
     def test_wrong_tag_version_is_rejected(self):
         out = self.root / 'body.md'
