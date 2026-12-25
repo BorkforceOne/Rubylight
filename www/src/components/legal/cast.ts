@@ -1,4 +1,4 @@
-/** Who made what: the cast of the credits page in both languages. It sums up NOTICE, README.md ("Credits and license") and
+/** Who made what: the cast of the credits page in both languages. It sums up NOTICE, rust/THIRD_PARTY.md and
  *  client/docs/index.md ("License and credits"), which stay the full record. A new port gets its line there first. */
 
 import type { Lang } from '@/i18n/routes.ts'

@@ -775,8 +775,8 @@ These components ship with their license texts beside them:
 - libadrenotools (BSD 2-Clause, Copyright (c) 2021 Billy Laws;
   https://github.com/bylaws/libadrenotools at 8fae8ce254dfc1344527e05301e43f37dea2df80):
   text in client/app/src/main/assets/pyrowave_notices.txt.
-- AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
-  client/app/src/main/assets/NOTICE-FSR1.txt.
+- AMD FSR 1 (https://github.com/GPUOpen-Effects/FidelityFX-FSR, MIT, Copyright (c) 2021
+  Advanced Micro Devices, Inc.): text in client/app/src/main/assets/NOTICE-FSR1.txt.
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors,
   https://github.com/erikdkennedy/figtree), in Nightjar and in the Rubylight host:
   - Nightjar's Android, desktop and website copies: text in

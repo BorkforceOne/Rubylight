@@ -46,7 +46,7 @@ Keeping FFmpeg in the video decode hot path imposes five concrete costs across W
 - **Wire protocol:** Zero changes to `PROTOCOL_VERSION`, RTSP, control messages, `/serverinfo`, or Native API. Stock Moonlight and Rubylight interoperate unchanged.
 - **No silent degradation:** Every native decoder rung logs its exact active path (`video path: ...`) and fails over visibly on unsupported profiles (e.g. HEVC RExt 4:4:4, Dolby Vision profile 5, missing driver extensions) with explicit env escape hatches (`NIGHTJAR_NATIVE_DECODER=0` while FFmpeg fallback remains compiled in during migration).
 - **License compatibility (GPL-3.0-only):**
-  - Permitted upstream crates (all GPL-3.0-compatible, credited in code comments, `NOTICE`, `rust/THIRD_PARTY.md`, and README — never in UI text or release notes):
+  - Permitted upstream crates (all GPL-3.0-compatible, credited in code comments, `NOTICE` and `rust/THIRD_PARTY.md` — never in UI text or release notes):
     - `cros-codecs` (**BSD-3-Clause**, ChromeOS/crosvm): pure-Rust stateless H.264, H.265, and AV1 bitstream parsers + DPB management, built specifically to drive stateless hardware decoders (VA-API, V4L2, Vulkan Video, DXVA).
     - `rav1d` (**BSD-2-Clause**): Rust port of `dav1d` for AV1 software floor.
     - `openh264` (**BSD-2-Clause**): H.264 software floor (or keep optional FFmpeg feature flag only for HEVC software fallback until a GPL-compatible Rust/C HEVC floor is chosen).
