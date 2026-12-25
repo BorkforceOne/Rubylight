@@ -41,7 +41,7 @@ export const areas = [
     id: 'games',
     name: { en: 'Your games', de: 'Deine Spiele' },
     lead: { en: 'Everything you have installed, with its cover, one press away.', de: 'Alles, was du installiert hast, mit Cover und nur einen Knopfdruck entfernt.' },
-    best: ['library', 'curtain', 'steam-accounts', 'last-game'],
+    best: ['library', 'curtain', 'steam-accounts', 'linux-pc'],
   },
   {
     id: 'playing',
@@ -83,8 +83,8 @@ export interface Feature {
   name: Text
   text: Text
   on: Where
-  /** The Windows it takes on the PC, if not every one will do. */
-  pc?: 'windows11' | 'editions'
+  /** The system it takes on the PC, if not every one will do. */
+  pc?: 'windows' | 'windows11' | 'editions' | 'linux'
   /** The guide behind /docs/, with its heading. */
   guide: string
   /** The version that brought it, for the mark "New in ...". Only the current one is shown. */
@@ -115,6 +115,19 @@ export const features: Feature[] = [
     on: 'apps',
     guide: 'picture-and-smoothness/#displays',
     pc: 'windows11',
+  },
+  {
+    id: 'linux-own-screen',
+    area: 'picture',
+    name: { en: 'A screen just for the game, on Linux', de: 'Unter Linux hat das Spiel seinen eigenen Bildschirm' },
+    text: {
+      en: 'Switch on Gamescope for a game on your Linux PC, and it runs in your device’s resolution and frame rate, with sound of its own. Your desktop stays out of the stream.',
+      de: 'Schalte auf deinem Linux-PC für ein Spiel Gamescope ein, und es läuft in Auflösung und Bildrate deines Geräts, mit eigenem Ton. Dein Desktop bleibt aus dem Stream heraus.',
+    },
+    on: 'apps',
+    guide: 'linux/#gamescope',
+    pc: 'linux',
+    since: '8.1',
   },
   {
     id: 'monitors-back',
@@ -232,12 +245,36 @@ export const features: Feature[] = [
     guide: 'nightjar/video-and-latency/#refresh-rate-and-vrr',
   },
   {
+    id: 'balanced-motion',
+    area: 'picture',
+    name: { en: 'Even motion from the first start', de: 'Von Anfang an gleichmäßig' },
+    text: {
+      en: 'On Android phones and TVs, Nightjar now starts with “Balanced”, and motion is more even. If you already play with it, Nightjar asks you once.',
+      de: 'Auf Android-Handys und Fernsehern startet Nightjar jetzt mit „Ausgewogen“, und Bewegungen laufen gleichmäßiger. Spielst du schon damit, fragt Nightjar dich einmal.',
+    },
+    on: ['android'],
+    guide: 'nightjar/video-and-latency/#refresh-rate-and-vrr',
+    since: '8.1',
+  },
+  {
+    id: 'ultra-low-latency',
+    area: 'picture',
+    name: { en: 'Ultra low latency', de: 'Ultraniedrige Latenz' },
+    text: {
+      en: 'Every millisecond counts? This new choice shows each picture as soon as it can. On a Retroid Pocket 6 at 120 fps, that was about 4 ms sooner.',
+      de: 'Jede Millisekunde zählt? Diese neue Wahl zeigt jedes Bild, sobald es geht. Auf einem Retroid Pocket 6 mit 120 fps war das etwa 4 ms früher.',
+    },
+    on: ['android', 'windows', 'linux'],
+    guide: 'nightjar/video-and-latency/#what-ultra-low-latency-leaves-out',
+    since: '8.1',
+  },
+  {
     id: 'thirty-fps',
     area: 'picture',
     name: { en: 'Even motion at 30 fps, too', de: 'Gleichmäßig auch bei 30 fps' },
     text: {
-      en: 'Choose “Balanced” on an Android phone or TV with 60 Hz, and a game at 30 fps keeps its own steady rhythm.',
-      de: 'Wähl auf einem Android-Handy oder Fernseher mit 60 Hz „Ausgewogen“, und ein Spiel mit 30 fps behält seinen ruhigen Takt.',
+      en: 'With “Balanced”, a game at 30 fps keeps its own steady rhythm on an Android phone or TV with 60 Hz.',
+      de: 'Mit „Ausgewogen“ behält ein Spiel mit 30 fps auf einem Android-Handy oder Fernseher mit 60 Hz seinen ruhigen Takt.',
     },
     on: ['android'],
     guide: 'nightjar/video-and-latency/#refresh-rate-and-vrr',
@@ -275,6 +312,7 @@ export const features: Feature[] = [
     },
     on: 'apps',
     guide: 'configuration/#rtx-hdr-and-rtx-video-enhancement',
+    pc: 'windows',
   },
   {
     id: 'upscaling',
@@ -297,6 +335,18 @@ export const features: Feature[] = [
     },
     on: [...both, 'ios', 'appletv'],
     guide: 'configuration/#pyrowave',
+  },
+  {
+    id: 'pyrowave-mac',
+    area: 'picture',
+    name: { en: 'PyroWave, quick on a Mac', de: 'PyroWave, flott auf dem Mac' },
+    text: {
+      en: 'On Apple silicon, the graphics chip now opens the pictures. On an M6 at 4K and 120 fps, a picture was on its way to the screen after 8 ms instead of 29.',
+      de: 'Auf Macs mit Apple-Chip öffnet jetzt der Grafikchip die Bilder. Auf einem M6 mit 4K und 120 fps war ein Bild nach 8 statt 29 ms auf dem Weg zum Bildschirm.',
+    },
+    on: ['mac'],
+    guide: 'nightjar/desktop/#macos',
+    since: '8.1',
   },
   {
     id: 'magnifier',
@@ -397,6 +447,18 @@ export const features: Feature[] = [
     },
     on: ['android', 'windows'],
     guide: 'nightjar/video-and-latency/#sound',
+  },
+  {
+    id: 'surround-check',
+    area: 'sound',
+    name: { en: 'Nightjar notices when surround turns into stereo', de: 'Nightjar merkt, wenn aus Surround Stereo wird' },
+    text: {
+      en: 'You chose 5.1 or 7.1, but the output plays stereo? Turn off “Hide connection warnings”, and Nightjar tells you so.',
+      de: 'Du hast 5.1 oder 7.1 gewählt, aber die Ausgabe spielt Stereo? Schalte „Verbindungswarnungen ausblenden“ aus, und Nightjar sagt es dir.',
+    },
+    on: both,
+    guide: 'nightjar/video-and-latency/#surround-and-a-subwoofer',
+    since: '8.1',
   },
   {
     id: 'headphones',
@@ -776,6 +838,32 @@ export const features: Feature[] = [
     guide: 'everyday-use/#games-and-apps',
   },
   {
+    id: 'linux-pc',
+    area: 'games',
+    name: { en: 'Your Linux PC streams, too', de: 'Auch dein Linux-PC streamt' },
+    text: {
+      en: 'One line installs Rubylight on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS. Then your games, or the whole desktop, are on every screen. New versions install right from Nightjar.',
+      de: 'Eine Zeile installiert Rubylight auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS. Danach sind deine Spiele oder dein Desktop auf jedem Bildschirm. Updates startest du aus Nightjar.',
+    },
+    on: 'any',
+    guide: 'linux-install/',
+    pc: 'linux',
+    since: '8.1',
+  },
+  {
+    id: 'steamos',
+    area: 'games',
+    name: { en: 'SteamOS streams, too', de: 'Auch SteamOS streamt' },
+    text: {
+      en: 'From SteamOS 3.8 on, one line installs Rubylight without a password, and a system update leaves it alone. Game Mode and Desktop Mode then come to your other screens.',
+      de: 'Ab SteamOS 3.8 installiert eine Zeile Rubylight ganz ohne Passwort, und ein Systemupdate lässt es in Ruhe. Spielmodus und Desktopmodus kommen dann auf deine anderen Bildschirme.',
+    },
+    on: 'any',
+    guide: 'linux-install/#steamos',
+    pc: 'linux',
+    since: '8.1',
+  },
+  {
     id: 'last-game',
     area: 'games',
     name: { en: 'Your last game is waiting', de: 'Dein letztes Spiel wartet schon' },
@@ -834,6 +922,7 @@ export const features: Feature[] = [
     },
     on: 'any',
     guide: 'configuration/#radeon-settings-per-game',
+    pc: 'windows',
   },
   {
     id: 'steam-accounts',
@@ -1075,6 +1164,20 @@ export const features: Feature[] = [
     },
     on: 'any',
     guide: 'picture-and-smoothness/#smooth-motion',
+    pc: 'windows',
+    since: '8.1',
+  },
+  {
+    id: 'nvidia-limit',
+    area: 'playing',
+    name: { en: 'The right frame limit on NVIDIA', de: 'Das passende Bildlimit für NVIDIA' },
+    text: {
+      en: 'Rubylight sets the limit in your NVIDIA driver to the stream’s frame rate and puts yours back afterwards. No extra program to install.',
+      de: 'Rubylight stellt das Limit in deinem NVIDIA-Treiber auf die Bildrate des Streams und danach wieder auf deins. Ganz ohne Zusatzprogramm.',
+    },
+    on: 'any',
+    guide: 'configuration/#the-nvidia-drivers-limit',
+    pc: 'windows',
     since: '8.1',
   },
   {
@@ -1087,6 +1190,7 @@ export const features: Feature[] = [
     },
     on: [...both, 'ios', 'appletv'],
     guide: 'configuration/#radeon-settings-with-restore',
+    pc: 'windows',
   },
   {
     id: 'overlay',
@@ -1190,6 +1294,7 @@ export const features: Feature[] = [
     },
     on: 'any',
     guide: 'nucleus-coop/',
+    pc: 'windows',
   },
   {
     id: 'two-pcs',
@@ -1329,6 +1434,19 @@ export const features: Feature[] = [
     pc: 'editions',
   },
   {
+    id: 'linux-work',
+    area: 'work',
+    name: { en: 'A private desktop on your Linux PC', de: 'Ein privater Desktop auf deinem Linux-PC' },
+    text: {
+      en: 'Somebody uses the PC while you work on it from your laptop, on a desktop with its own apps, keyboard, mouse, clipboard and sound. Leave, and your apps keep running.',
+      de: 'Jemand benutzt den PC, und du arbeitest vom Laptop aus auf einem Desktop mit eigenen Apps, eigener Tastatur, Maus, Zwischenablage und eigenem Ton. Gehst du, laufen deine Apps weiter.',
+    },
+    on: both,
+    guide: 'linux/#work',
+    pc: 'linux',
+    since: '8.1',
+  },
+  {
     id: 'app-windows',
     area: 'work',
     name: { en: 'Single programs, as windows', de: 'Einzelne Programme als Fenster' },
@@ -1437,6 +1555,7 @@ export const features: Feature[] = [
     },
     on: 'any',
     guide: 'getting-started/#coming-from-another-host',
+    pc: 'windows',
   },
   {
     id: 'from-moonlight',

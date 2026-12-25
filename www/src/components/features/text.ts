@@ -55,21 +55,25 @@ export const choices: Record<System | 'moonlight', Text> = {
   moonlight: { en: 'with Moonlight', de: 'mit Moonlight' },
 }
 
-/** The Windows a feature takes, behind where it runs. */
-const windows: Record<NonNullable<Feature['pc']>, Text> = {
+/** The system a feature takes on the PC, behind where it runs. */
+const from: Record<NonNullable<Feature['pc']>, Text> = {
+  windows: { en: ', from a Windows PC', de: ', von einem Windows-PC aus' },
   windows11: { en: ', from Windows 11', de: ', von Windows 11 aus' },
   editions: { en: ', from Windows Pro, Education or Enterprise', de: ', von Windows Pro, Education oder Enterprise aus' },
+  linux: { en: ', from a Linux PC', de: ', von einem Linux-PC aus' },
 }
 
 /** The same in the tag. */
 const machines: Record<NonNullable<Feature['pc']>, Text> = {
+  windows: { en: 'PC with Windows', de: 'PC mit Windows' },
   windows11: { en: 'PC with Windows 11', de: 'PC mit Windows 11' },
   editions: { en: 'PC with Windows Pro', de: 'PC mit Windows Pro' },
+  linux: { en: 'PC with Linux', de: 'PC mit Linux' },
 }
 
 /** Where a feature runs, in a few words. */
 export function where({ on, pc }: Pick<Feature, 'on' | 'pc'>, lang: Lang): string {
-  return apps(on, lang) + (pc ? windows[pc][lang] : '')
+  return apps(on, lang) + (pc ? from[pc][lang] : '')
 }
 
 function apps(on: Where, lang: Lang): string {

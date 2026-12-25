@@ -10,8 +10,8 @@ export const signer = 'Open Source Developer Ramazan Kara'
 export const wall = {
   title: { en: 'Install it once. Get all of this.', de: 'Einmal installiert, alles dabei.' },
   lead: {
-    en: 'Rubylight starts with Windows and works in the background, while you sit wherever you like.',
-    de: 'Rubylight startet mit Windows und arbeitet im Hintergrund. Du sitzt, wo du willst.',
+    en: 'Rubylight starts with your PC and works in the background, while you sit wherever you like.',
+    de: 'Rubylight startet mit deinem PC und arbeitet im Hintergrund. Du sitzt, wo du willst.',
   },
   features: ['hdr', 'workstation', 'power', 'monitors-back', 'split-screen', 'steam-accounts', 'backup', 'own-screen'],
 }
@@ -23,16 +23,17 @@ export const glance = {
 }
 
 const en = {
-  title: 'Rubylight for Windows: your PC games on every screen',
-  description: 'Get Rubylight free for Windows 10 and 11, and play your PC games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
+  title: 'Rubylight for Windows and Linux: PC games on every screen',
+  description: 'Get Rubylight free for Windows and Linux, and play your PC games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
   heading: 'The PC your whole house plays on.',
   lead: 'Install Rubylight once, and your games are on every screen: in up to 8K and HDR, with surround sound and the controller you already have.',
   picture: 'A paper house, cut open. The PC glows in the attic, and somebody plays in every room.',
 
   windows: { get: 'Download Rubylight for Windows', free: 'Free, without ads and without sign-up.', signed: 'Signed by' },
-  /** Near the download and nowhere else: which Windows gives you what. */
+  /** Near the download and nowhere else: which system gives you what. */
   fits: [
     { title: 'Windows 10 and 11', text: 'With Radeon, GeForce or Intel graphics.', link: 'Find your card' },
+    { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS: one line installs it.', link: 'The line for it', card: 'mac-linux' },
     { title: 'Windows 11, from 23H2 on', text: 'Every device gets a display made for it, and the PC’s own monitors go dark while you play.' },
     {
       title: 'Windows Pro, Education or Enterprise',
@@ -52,18 +53,27 @@ const en = {
     already: 'Sunshine, Apollo or Vibepollo already running on your PC? Nightjar works with them, too.',
     next: 'What comes next',
   },
+  linux: {
+    get: 'Rubylight for Linux',
+    line: 'Copy this line into a terminal.',
+    then: 'It finds the package for your Linux and opens Rubylight in your browser. Then go on below with step 3.',
+    guide: 'More about it',
+    play: 'Your games are on another PC?',
+    nightjar: 'Get Nightjar for Linux',
+  },
   other: {
-    needs: 'Rubylight goes on the Windows PC with your games.',
-    arm: 'Rubylight goes on a Windows PC with an Intel or AMD processor.',
+    needs: 'Rubylight goes on the PC with your games, with Windows or Linux.',
+    arm: 'Rubylight goes on a PC with an Intel or AMD processor.',
     there: 'Open rubylight.de/pc there.',
     mac: 'And you can play on this Mac, with Nightjar.',
-    linux: 'And you can play on this computer, with Nightjar.',
     deck: 'And you can play on this Steam Deck, with Nightjar.',
+    steamos: 'Rubylight installs on SteamOS 3.8 or newer, too, and streams its games to your other screens.',
+    line: 'The line for it',
     here: 'And you can play on this PC, with Nightjar.',
     file: 'Download the Windows file here',
   },
 
-  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, then three with the device you play on.' },
+  steps: { heading: 'From the download to your first game', lead: 'Three steps at the PC, then three with the device you play on. On Linux, one line does the first two.' },
 
   open: {
     title: 'Open the file',
@@ -225,9 +235,9 @@ const en = {
 export type PcText = typeof en
 
 const de: PcText = {
-  title: 'Rubylight für Windows: deine PC-Spiele auf jedem Bildschirm',
+  title: 'Rubylight für Windows und Linux: PC-Spiele im ganzen Haus',
   description:
-    'Rubylight kostenlos für Windows 10 und 11: Spiel deine PC-Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
+    'Rubylight kostenlos für Windows und Linux: Spiel deine PC-Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
   heading: 'Der PC, auf dem das ganze Haus spielt.',
   lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: in bis zu 8K und HDR, mit Surround-Ton und dem Controller, den du schon hast.',
   picture: 'Ein aufgeschnittenes Papierhaus. Unter dem Dach leuchtet der PC, und in jedem Zimmer spielt jemand.',
@@ -235,6 +245,7 @@ const de: PcText = {
   windows: { get: 'Rubylight für Windows herunterladen', free: 'Kostenlos, ohne Werbung und ohne Registrierung.', signed: 'Signiert von' },
   fits: [
     { title: 'Windows 10 und 11', text: 'Mit Radeon-, GeForce- oder Intel-Grafik.', link: 'Deine Karte finden' },
+    { title: 'Linux', text: 'Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS: Eine Zeile installiert es.', link: 'Zur Zeile', card: 'mac-linux' },
     { title: 'Windows 11 ab 23H2', text: 'Jedes Gerät bekommt ein Display nach Maß, und die Monitore am PC bleiben dunkel, solange du spielst.' },
     {
       title: 'Windows Pro, Education oder Enterprise',
@@ -254,18 +265,27 @@ const de: PcText = {
     already: 'Läuft auf deinem PC schon Sunshine, Apollo oder Vibepollo? Damit funktioniert Nightjar auch.',
     next: 'So geht’s weiter',
   },
+  linux: {
+    get: 'Rubylight für Linux',
+    line: 'Kopier diese Zeile in ein Terminal.',
+    then: 'Sie findet das Paket für dein Linux und öffnet Rubylight im Browser. Danach geht es unten mit Schritt 3 weiter.',
+    guide: 'Mehr dazu (Englisch)',
+    play: 'Deine Spiele sind auf einem anderen PC?',
+    nightjar: 'Nightjar für Linux holen',
+  },
   other: {
-    needs: 'Rubylight kommt auf den Windows-PC mit deinen Spielen.',
-    arm: 'Rubylight kommt auf einen Windows-PC mit einem Prozessor von Intel oder AMD.',
+    needs: 'Rubylight kommt auf den PC mit deinen Spielen, mit Windows oder Linux.',
+    arm: 'Rubylight kommt auf einen PC mit einem Prozessor von Intel oder AMD.',
     there: 'Öffne dort rubylight.de/pc.',
     mac: 'Und auf diesem Mac kannst du spielen, mit Nightjar.',
-    linux: 'Und auf diesem Computer kannst du spielen, mit Nightjar.',
     deck: 'Und auf diesem Steam Deck kannst du spielen, mit Nightjar.',
+    steamos: 'Rubylight gibt es auch für SteamOS ab 3.8. Dann streamst du die Spiele von dort auf deine anderen Bildschirme.',
+    line: 'Zur Zeile',
     here: 'Und auf diesem PC kannst du spielen, mit Nightjar.',
     file: 'Die Windows-Datei hier herunterladen',
   },
 
-  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, dann drei mit dem Gerät, auf dem du spielst.' },
+  steps: { heading: 'Vom Download bis zum ersten Spiel', lead: 'Drei Schritte am PC, dann drei mit dem Gerät, auf dem du spielst. Unter Linux erledigt eine Zeile die ersten zwei.' },
 
   open: {
     title: 'Öffne die Datei',

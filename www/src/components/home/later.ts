@@ -204,7 +204,7 @@ export const switching = {
   gains,
   /** Programs that do on the PC what Rubylight does there (docs/getting-started.md:84-98). */
   programs: ['Sunshine', 'Apollo', 'Vibepollo'],
-  lead: { en: 'Setup finds {name} on your PC and asks what to do with it.', de: 'Das Setup findet {name} auf deinem PC und fragt, was damit geschehen soll.' },
+  lead: { en: 'On Windows, setup finds {name} on your PC and asks what to do with it.', de: 'Unter Windows findet das Setup {name} auf deinem PC und fragt, was damit geschehen soll.' },
   ways: [
     {
       id: 'replace',
@@ -301,9 +301,18 @@ export const questions = {
       room: 'microphone',
       ask: { en: 'What is the difference between Rubylight and Nightjar?', de: 'Was ist der Unterschied zwischen Rubylight und Nightjar?' },
       say: {
-        en: 'Rubylight is the program on your Windows PC. It runs in the background and streams your games. Nightjar is the app on the TV, phone, handheld or computer you play on. They are made for each other, and each one also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo or Vibepollo.',
-        de: 'Rubylight ist das Programm auf deinem Windows-PC. Es läuft im Hintergrund und streamt deine Spiele. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst. Die beiden sind füreinander gemacht und verstehen sich auch mit anderen: Rubylight mit Moonlight, Nightjar mit Sunshine, Apollo oder Vibepollo.',
+        en: 'Rubylight is the program on your PC, with Windows or Linux. It runs in the background and streams your games. Nightjar is the app on the TV, phone, handheld or computer you play on. They are made for each other, and each one also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo or Vibepollo.',
+        de: 'Rubylight ist das Programm auf deinem PC, mit Windows oder Linux. Es läuft im Hintergrund und streamt deine Spiele. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst. Die beiden sind füreinander gemacht und verstehen sich auch mit anderen: Rubylight mit Moonlight, Nightjar mit Sunshine, Apollo oder Vibepollo.',
       },
+    },
+    {
+      room: 'own-screen',
+      ask: { en: 'Does it run on Linux?', de: 'Läuft es auch unter Linux?' },
+      say: {
+        en: `Yes, both do. New in ${checked.version}: Rubylight streams from your Linux PC, too. One line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well.`,
+        de: `Ja, beide. Neu in ${checked.version}: Rubylight streamt auch von deinem Linux-PC. Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck.`,
+      },
+      more: { text: { en: 'Rubylight on Linux, step by step', de: 'Rubylight unter Linux, Schritt für Schritt (Englisch)' }, guide: 'linux-install' },
     },
     {
       room: 'library',
@@ -345,8 +354,8 @@ export const questions = {
       room: 'suspend',
       ask: { en: 'How much delay is there?', de: 'Wie groß ist die Verzögerung?' },
       say: {
-        en: `A picture took ${said(ready).en} from the PC to our handheld, over Wi-Fi, in October 2026. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still.`,
-        de: `Vom PC bis zu unserem Handheld brauchte ein Bild im Oktober 2026 über WLAN ${said(ready).de}. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller.`,
+        en: `A picture took ${said(ready).en} from the PC to our handheld, over Wi-Fi, in October 2026. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux, new in ${checked.version}.`,
+        de: `Vom PC bis zu unserem Handheld brauchte ein Bild im Oktober 2026 über WLAN ${said(ready).de}. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux, neu in ${checked.version}.`,
       },
       more: { text: { en: 'Feel what a delay is like', de: 'Spür, wie sich Verzögerung anfühlt' }, route: 'play' },
     },
@@ -354,8 +363,8 @@ export const questions = {
       room: 'pin-lock',
       ask: { en: 'Is it safe to install?', de: 'Kann ich es bedenkenlos installieren?' },
       say: {
-        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer is signed by Open Source Developer Ramazan Kara. Setup tells you beforehand what it adds: a service, a firewall rule, a virtual display and a virtual controller. And if you ever want to, the uninstaller takes all of it away again.',
-        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Es sagt dir vorher, was dazukommt: ein Dienst, eine Firewallregel, ein virtuelles Display und ein virtueller Controller. Und wenn du willst, nimmt die Deinstallation alles wieder mit.',
+        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer for Windows is signed by Open Source Developer Ramazan Kara. It tells you beforehand what it adds: a service, a firewall rule, a virtual display and a virtual controller. And if you ever want to, the uninstaller takes all of it away again.',
+        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup für Windows ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Es sagt dir vorher, was dazukommt: ein Dienst, eine Firewallregel, ein virtuelles Display und ein virtueller Controller. Und wenn du willst, nimmt die Deinstallation alles wieder mit.',
       },
       more: { text: { en: 'What happens on your PC', de: 'Was auf deinem PC passiert' }, route: 'pc' },
     },
@@ -407,5 +416,6 @@ export const morning = {
     en: 'The same house in the morning. Every screen is off, all rooms are white paper, and the cat sleeps on the back of the sofa.',
     de: 'Dasselbe Haus am Morgen. Alle Bildschirme sind aus, alle Zimmer sind aus weißem Papier, und die Katze schläft auf der Sofalehne.',
   },
+  windows: { en: 'for Windows', de: 'für Windows' },
   signed: { en: 'signed', de: 'signiert' },
 } satisfies Record<string, Text>

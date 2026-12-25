@@ -6,9 +6,9 @@ import Command from '@/components/Command.astro'
 import { type FileKey, pick, releases } from '@/data/releases.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import Code from './Code.astro'
-import { downloadText, type HereKind } from './download-text.ts'
+import { downloadText, type HereKind, linuxHost } from './download-text.ts'
 import Facts from './Facts.astro'
-import { hands, heres, others, pcs } from './here.ts'
+import { hands, heres, linux, others, pcs } from './here.ts'
 import HereLink from './HereLink.astro'
 import Own from './Own.astro'
 
@@ -44,6 +44,13 @@ const answers = heres.flatMap((one) => {
         <p><Button href={setup.url} kind="primary" size="large" icon="down" lang={lang} data-part="link">{pc.get}</Button></p>
         <Facts file="setup" found={setup} lang={lang} />
         <p><a href={steps}>{pc.steps}</a></p>
+      </div>
+    </Own>
+    <Own who={linux}>
+      <div class="answer">
+        <p>{pc.linux}</p>
+        <Command text={linuxHost} lang={lang} />
+        <p><a href="#pc-linux">{pc.more}</a></p>
       </div>
     </Own>
     <Own who={[...hands, ...others]}>

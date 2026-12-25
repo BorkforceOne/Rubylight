@@ -19,11 +19,11 @@ const page = (route: Route) => full(to(route, lang))
 
 const words = {
   en: {
-    rubylight: 'Free, open-source program for a Windows PC. It streams your games, or the whole desktop, to Nightjar or Moonlight on your TV, phone, handheld or another computer.',
+    rubylight: 'Free, open-source program for a Windows or Linux PC. It streams your games, or the whole desktop, to Nightjar or Moonlight on your TV, phone, handheld or another computer.',
     nightjar: 'Open-source app for the screen you play on. It shows and controls the games that run on your PC with Rubylight, Sunshine or another Moonlight-compatible program. Free from GitHub, paid on Google Play.',
   },
   de: {
-    rubylight: 'Kostenloses, quelloffenes Programm für einen Windows-PC. Es überträgt deine Spiele oder den ganzen Desktop zu Nightjar oder Moonlight auf Fernseher, Handy, Handheld oder einem anderen Computer.',
+    rubylight: 'Kostenloses, quelloffenes Programm für einen PC mit Windows oder Linux. Es überträgt deine Spiele oder den ganzen Desktop zu Nightjar oder Moonlight auf Fernseher, Handy, Handheld oder einem anderen Computer.',
     nightjar: 'Quelloffene App für das Gerät, auf dem du spielst. Sie zeigt und steuert die Spiele, die auf deinem PC mit Rubylight, Sunshine oder einem anderen Moonlight-kompatiblen Programm laufen. Kostenlos bei GitHub, kostenpflichtig bei Google Play.',
   },
 }[lang]
@@ -51,7 +51,7 @@ const subjects: Record<Subject, object> = {
     description: words.rubylight,
     url: page('pc'),
     image: full('/icon-512.png'),
-    operatingSystem: 'Windows 10, Windows 11',
+    operatingSystem: 'Windows 10, Windows 11, Linux, SteamOS',
     processorRequirements: 'x64',
     softwareHelp: { '@type': 'WebPage', url: page('docs') },
     sameAs: [links.host],

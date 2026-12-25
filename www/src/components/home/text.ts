@@ -29,10 +29,10 @@ export const hero = {
   /** Its two halves: the line breaks between them wherever there is room for that. */
   title: { en: ['Play your PC games', 'in any room.'], de: ['Deine PC-Spiele', 'in jedem Zimmer.'] },
   lead: {
-    en: 'Rubylight streams them from your Windows PC. Nightjar shows them on your TV, phone, handheld or laptop, and the game moves along when you do.',
-    de: 'Rubylight streamt sie von deinem Windows-PC. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel zieht mit dir um.',
+    en: 'Rubylight streams them from your Windows or Linux PC. Nightjar shows them on your TV, phone, handheld or laptop, and the game moves along when you do.',
+    de: 'Rubylight streamt sie von deinem PC mit Windows oder Linux. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel zieht mit dir um.',
   },
-  pc: { en: 'Download for Windows', de: 'Für Windows herunterladen' },
+  pc: { en: 'Get Rubylight', de: 'Rubylight holen' },
   nightjar: { en: 'Get Nightjar', de: 'Nightjar holen' },
   /** On a phone or tablet. */
   hand: {

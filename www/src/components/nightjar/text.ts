@@ -220,7 +220,7 @@ const en = {
       'Brings you back into the game on its own',
     ],
     more: 'Rubylight adds',
-    moreNames: 'Free, for Windows 10 and 11.',
+    moreNames: 'Free, for Windows and Linux.',
     /** What it is, and where it runs. */
     moreList: [
       ['“Continue here”, and links for friends', ''],
@@ -473,7 +473,7 @@ const de: typeof en = {
       'Bringt dich von allein zurück ins Spiel',
     ],
     more: 'Mit Rubylight kommt dazu',
-    moreNames: 'Kostenlos, für Windows 10 und 11.',
+    moreNames: 'Kostenlos, für Windows und Linux.',
     moreList: [
       ['„Hier fortsetzen“ und Links für Gäste', ''],
       ['Ein Spiel im Hintergrund, während jemand den PC benutzt', ''],

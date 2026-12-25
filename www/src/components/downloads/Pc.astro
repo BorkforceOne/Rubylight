@@ -1,9 +1,10 @@
 ---
 /** /pc/: the page a phone sends to the PC. One button, what the PC then does for every device in the house, and the way to
- *  the first game with what people will really see. On a phone the button sends the link on; on a Mac or a Linux computer
- *  the page leads to Nightjar for it: here.ts says who gets what.
+ *  the first game with what people will really see. On a phone the button sends the link on, on a Linux PC there is a line to
+ *  copy in its place, and on a Mac the page leads to Nightjar for it: here.ts says who gets what.
  *  What somebody chose elsewhere arrives in the address only: ?card=nvidia&screen=fire-tv (ids from data/works.ts). */
 import Button from '@/components/Button.astro'
+import Command from '@/components/Command.astro'
 import Data from '@/components/Data.astro'
 import Wall from '@/components/features/Wall.astro'
 import Fold from '@/components/Fold.astro'
@@ -19,11 +20,11 @@ import Page from '@/layouts/Page.astro'
 import AccountArt from './AccountArt.astro'
 import Dark from './Dark.astro'
 import Device from '../Device.astro'
-import { downloadText } from './download-text.ts'
+import { downloadText, linuxHost } from './download-text.ts'
 import End from './End.astro'
 import Facts from './Facts.astro'
 import FileArt from './FileArt.astro'
-import { apple, hands, others, pcs, visitors } from './here.ts'
+import { apple, hands, linux, others, pcs, visitors } from './here.ts'
 import HereButton from './HereButton.astro'
 import OpenArt from './OpenArt.astro'
 import Orb from './Orb.astro'
@@ -86,14 +87,22 @@ const { iphone } = downloadText[lang].here.on
             </li>
           </ol>
         </Own>
+        <Own who={linux}>
+          <div class="on-other" id="linux">
+            <p><b>{t.linux.line}</b></p>
+            <Command text={linuxHost} lang={lang} />
+            <p class="small">{t.linux.then} <a href="/docs/linux-install/" hreflang={lang === 'en' ? undefined : 'en'}>{t.linux.guide}</a></p>
+            <p class="small">{t.linux.play} <a href={to('nightjar', lang, 'linux')}>{t.linux.nightjar}</a></p>
+          </div>
+        </Own>
         <Own who={others}>
           <div class="on-other">
             <Own who={['windows-arm']}><p><b>{t.other.arm}</b> {t.other.there} {t.other.here}</p></Own>
             <Own who={['mac']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.mac}</p></Own>
-            <Own who={['linux']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.linux}</p></Own>
             <Own who={['steam-deck']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.deck}</p></Own>
             <Own who={['chromebook']}><p><b>{t.other.needs}</b> {t.other.there}</p></Own>
             <div class="act"><HereButton lang={lang} /></div>
+            <Own who={['steam-deck']}><p class="small">{t.other.steamos} <a href={to('works', lang, 'mac-linux')}>{t.other.line}</a></p></Own>
             <p class="small"><a href={setup.url} data-part="link">{t.other.file}</a></p>
           </div>
         </Own>
@@ -101,7 +110,7 @@ const { iphone } = downloadText[lang].here.on
     </Top>
 
     <ul class="wrap fits" role="list">
-      {t.fits.map(({ title, text, link }: { title: string; text: string; link?: string }) => <li><h2>{title}</h2><p>{text}{link && <>{' '}<a href={to('works', lang)}>{link}</a></>}</p></li>)}
+      {t.fits.map(({ title, text, link, card }: { title: string; text: string; link?: string; card?: string }) => <li><h2>{title}</h2><p>{text}{link && <>{' '}<a href={to('works', lang, card)}>{link}</a></>}</p></li>)}
     </ul>
 
     <Wall lang={lang} id="features" title={wall.title[lang]} lead={wall.lead[lang]} list={wall.features} />
@@ -205,7 +214,7 @@ const { iphone } = downloadText[lang].here.on
             <div class="act"><HereButton lang={lang} /></div>
             <p>{t.device.open}<br /><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
           </Own>
-          <Own who={[...pcs, ...others]}>
+          <Own who={[...pcs, ...linux, ...others]}>
             <p>{t.device.camera}</p>
             <p><a class="address" href={to('nightjar', lang)}>rubylight.de/nightjar</a></p>
           </Own>
@@ -375,8 +384,8 @@ const { iphone } = downloadText[lang].here.on
 
   .fits {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-5) clamp(24px, 4vw, 64px);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-5) clamp(24px, 3vw, 48px);
     padding-block-start: clamp(36px, 4vw, 60px);
   }
 

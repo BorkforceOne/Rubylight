@@ -25,7 +25,7 @@ const en = {
   /** Followed by what one can turn on: "HDR, surround sound". */
   more: 'And then: ',
   button: 'Rubylight for your PC',
-  /** Where another program streams, as on Linux, only this one comes from here. */
+  /** Where the PC is a Mac, its games come from another one, and this is what the Mac gets. */
   nightjar: 'Nightjar for your device',
   copy: 'Copy link',
   send: 'Send link',
@@ -36,11 +36,11 @@ const en = {
   allLead: 'Every row opens its steps and has a link of its own, for when somebody asks.',
   pc: 'The PC with your games',
   rest: 'The rest of your setup',
-  windows: { name: 'Your Windows', text: 'Rubylight runs on Windows 10 and 11, on PCs with an Intel or AMD processor (x64).' },
+  windows: { name: 'Your Windows', text: 'Rubylight runs on Windows 10 and 11, on PCs with an Intel or AMD processor (x64). It’s there for Linux, too.' },
   network: { name: 'Your network', text: 'At home the game goes straight from your PC to your device, over your own network.' },
   hands: { name: 'What you play with', text: 'Whatever you press at your screen happens in the game on the PC.' },
   missing: 'Another card, another screen?',
-  missingText: 'Ask on GitHub, and name your graphics card, your version of Windows and the device you want to play on.',
+  missingText: 'Ask on GitHub, and name your graphics card, your Windows or Linux and the device you want to play on.',
   ask: 'Ask a question',
   checked: 'Checked against version {version} on {day}.',
 }
@@ -76,11 +76,11 @@ const de: typeof en = {
   allLead: 'Jede Zeile öffnet ihre Schritte und hat einen eigenen Link, falls dich jemand fragt.',
   pc: 'Der PC mit deinen Spielen',
   rest: 'Und was noch dazugehört',
-  windows: { name: 'Dein Windows', text: 'Rubylight läuft unter Windows 10 und 11, auf PCs mit einem Prozessor von Intel oder AMD (x64).' },
+  windows: { name: 'Dein Windows', text: 'Rubylight läuft unter Windows 10 und 11, auf PCs mit einem Prozessor von Intel oder AMD (x64). Für Linux gibt es das auch.' },
   network: { name: 'Dein Netzwerk', text: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk.' },
   hands: { name: 'Womit du spielst', text: 'Was du an deinem Bildschirm drückst, passiert im Spiel auf dem PC.' },
   missing: 'Eine andere Karte, ein anderer Bildschirm?',
-  missingText: 'Frag auf GitHub, und nenn deine Grafikkarte, deine Windows-Version und das Gerät, auf dem du spielen willst.',
+  missingText: 'Frag auf GitHub, und nenn deine Grafikkarte, dein Windows oder Linux und das Gerät, auf dem du spielen willst.',
   ask: 'Frage stellen',
   checked: 'Abgeglichen mit Version {version} am {day}.',
 }

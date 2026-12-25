@@ -4,6 +4,7 @@
 
 import { type Route, to } from '../i18n/routes.ts'
 import type { Result, Stage } from '../lib/choice.ts'
+import { linuxHost } from '../components/downloads/download-text.ts'
 import { links as out } from './links.ts'
 import type { Text } from './text.ts'
 
@@ -97,7 +98,7 @@ const moonlight = site(
 /** What every answer about a screen begins with. The plan leaves out the first where the answer about the card says it,
  *  and /pc/ has chapters of its own for both. */
 export const onThePc = [
-  pc('Install Rubylight on the Windows PC with your games.', 'Installiere Rubylight auf dem Windows-PC mit deinen Spielen.', { link: rubylight }),
+  pc('Install Rubylight on the PC with your games.', 'Installiere Rubylight auf dem PC mit deinen Spielen.', { link: rubylight }),
   pc('Open it there and choose a username and a password.', 'Öffne es dort und wähl einen Benutzernamen und ein Passwort.'),
 ]
 /** The step that says where to get Rubylight. */
@@ -333,32 +334,66 @@ export const cards: Answer[] = [
     sources: [needs, choosing, 'docs/quick-sync.md, “Choose a GPU”', encoders],
   },
   {
+    // Its address is from when a Mac was part of this answer, and stays.
     id: 'mac-linux',
-    inline: t('macOS or Linux on it', 'macOS oder Linux'),
-    name: t('Mac or Linux PC', 'Mac oder Linux-PC'),
-    option: t('macOS or Linux instead of Windows', 'macOS oder Linux statt Windows'),
-    result: 'way',
-    verdict: t('On Linux, Sunshine does this job', 'Unter Linux übernimmt das Sunshine'),
-    get: t('Linux games with Sunshine and Nightjar', 'Linux-Spiele mit Sunshine und Nightjar'),
+    inline: t('Linux on it', 'Linux'),
+    name: t('Linux PC', 'Linux-PC'),
+    option: t('Linux or SteamOS instead of Windows', 'Linux oder SteamOS statt Windows'),
+    result: 'yes',
+    get: t('Your Linux games on every screen', 'Deine Linux-Spiele auf jedem Bildschirm'),
     short: t(
-      'On Linux, the free program Sunshine sends your games to Nightjar. On a Mac, you play the games from a Windows PC.',
-      'Unter Linux schickt das kostenlose Programm Sunshine deine Spiele an Nightjar. Auf einem Mac spielst du die Spiele eines Windows-PCs.',
+      'One line installs Rubylight on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS. Then play your games, or use the whole desktop, on every screen.',
+      'Eine Zeile installiert Rubylight auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS. Danach hast du deine Spiele oder den ganzen Desktop auf jedem Bildschirm.',
     ),
     steps: [
-      step(
-        'Games on Linux: install Sunshine there, and Nightjar on the device you play on.',
-        'Spiele unter Linux: Installiere dort Sunshine, und Nightjar auf dem Gerät, auf dem du spielst.',
-        { link: site('https://github.com/LizardByte/Sunshine', 'Sunshine', 'Sunshine') },
-      ),
-      step(
-        'Games on Windows 10 or 11 (x64): install Rubylight there, and Nightjar on the Mac or Linux computer.',
-        'Spiele unter Windows 10 oder 11 (x64): Installiere dort Rubylight, und Nightjar auf dem Mac oder Linux-Rechner.',
-        { link: rubylight },
+      pc(
+        'Copy this line into a terminal on the PC with your games. It finds the package for your Linux and opens Rubylight in your browser.',
+        'Kopier diese Zeile auf dem PC mit deinen Spielen in ein Terminal. Sie findet das Paket für dein Linux und öffnet Rubylight im Browser.',
+        { copy: linuxHost, link: rubylight },
       ),
     ],
+    notes: [
+      step(
+        'It runs on 64-bit PCs with Ubuntu 24.04, Debian 13, Fedora 40, SteamOS 3.8 or newer, openSUSE Tumbleweed, Arch and their relatives.',
+        'Es läuft auf 64-Bit-PCs mit Ubuntu 24.04, Debian 13, Fedora 40, SteamOS 3.8 oder neuer, openSUSE Tumbleweed, Arch und ihren Verwandten.',
+      ),
+      step(
+        'On SteamOS, run the line in Desktop Mode. Rubylight goes into your home folder without a password, and a SteamOS update leaves it alone.',
+        'Unter SteamOS führst du die Zeile im Desktopmodus aus. Rubylight kommt ohne Passwort in deinen persönlichen Ordner, und ein Update von SteamOS lässt es in Ruhe.',
+        { link: guide('linux-install/#steamos', 'Install on SteamOS', 'Installation unter SteamOS') },
+      ),
+      step(
+        'SteamOS streams Desktop Mode and Game Mode. Game Mode comes in the display’s own resolution, in SDR and without a mouse pointer.',
+        'SteamOS streamt den Desktopmodus und den Spielmodus. Der Spielmodus kommt in der Auflösung des Displays, in SDR und ohne Mauszeiger.',
+        { link: guide('linux/#game-mode', 'More about Game Mode', 'Mehr zum Spielmodus') },
+      ),
+      step(
+        'New versions install from Nightjar, or in Rubylight under *Settings → This PC → Updates*.',
+        'Neue Versionen installierst du aus Nightjar oder in Rubylight unter *Einstellungen → Dieser PC → Updates*.',
+      ),
+    ],
+    links: [guide('linux-install/', 'Install on Linux', 'Installation unter Linux'), guide('linux/', 'Everything about Rubylight on Linux', 'Alles über Rubylight unter Linux')],
+    sources: ['docs/linux-install.md, “Install Rubylight on Linux”, “SteamOS”, “Update”', 'docs/linux.md, “First start”, “Game Mode”', requirements],
+  },
+  {
+    id: 'mac-pc',
+    inline: t('macOS on it', 'macOS'),
+    name: t('Mac', 'Mac'),
+    option: t('macOS instead of Windows', 'macOS statt Windows'),
+    result: 'way',
+    verdict: t('A Mac plays the games of your PC', 'Ein Mac spielt die Spiele deines PCs'),
+    get: t('The games of your PC, on your Mac', 'Die Spiele deines PCs, auf deinem Mac'),
+    short: t(
+      'With Nightjar on the Mac, you play the games of a PC with Windows or Linux.',
+      'Mit Nightjar auf dem Mac spielst du die Spiele eines PCs mit Windows oder Linux.',
+    ),
+    steps: [
+      step('Install Rubylight on the PC with your games, with Windows or Linux.', 'Installiere Rubylight auf dem PC mit deinen Spielen, mit Windows oder Linux.', { link: rubylight }),
+      step('Install Nightjar on the Mac and pair the two.', 'Installiere Nightjar auf dem Mac und kopple die beiden.', { link: downloads }),
+    ],
     whole: true,
-    links: [answer('mac', 'The steps for a Mac', 'Die Schritte für den Mac'), answer('linux', 'The steps for Linux', 'Die Schritte für Linux')],
-    sources: [requirements, 'client/docs/faq.md, “Does it work without Rubylight?”', apps, 'docs.lizardbyte.dev, Sunshine (read 22 December 2026)'],
+    links: [answer('mac', 'The steps for a Mac', 'Die Schritte für den Mac')],
+    sources: [requirements, apps, 'docs/linux-install.md'],
   },
   {
     id: 'unknown',
@@ -698,12 +733,18 @@ export const devices: Device[] = [
         'With Windows 11 23H2 or newer on the PC, the picture fits your screen exactly.',
         'Mit Windows 11 ab 23H2 auf dem PC passt das Bild genau auf deinen Bildschirm.',
       ),
+      step(
+        'Rubylight installs on SteamOS 3.8 or newer, too, and streams its games to your other screens.',
+        'Rubylight gibt es auch für SteamOS ab 3.8. Dann streamst du die Spiele von dort auf deine anderen Bildschirme.',
+        { link: answer('mac-linux', 'The steps for Linux and SteamOS', 'Die Schritte für Linux und SteamOS') },
+      ),
     ],
     links: [guide('nightjar/steam-deck/', 'The whole guide for the Steam Deck', 'Die ganze Anleitung für das Steam Deck')],
     sources: [
       'client/docs/steam-deck.md, “Install”, “Add a Non-Steam Game”, “Game Mode controls”',
       'docs/configuration.md, “Steam Deck”',
       onDisplays,
+      'docs/linux-install.md, “SteamOS”',
       'help.steampowered.com, Steam Deck Desktop FAQ (read 22 December 2026)',
       pairing,
     ],

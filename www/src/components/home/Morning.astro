@@ -21,7 +21,7 @@ const setup = pick(releases, 'setup')
       <h2 class="headline" id="start-title">{morning.title[lang]}</h2>
       <p class="lead">{morning.lead[lang]}</p>
       <Actions lang={lang} />
-      {setup && <p class="small version" data-file="setup">Rubylight <span data-part="version">{version(setup.release)}</span> · <span data-part="size">{megabytes(setup.file.size)} MB</span> · {morning.signed[lang]}</p>}
+      {setup && <p class="small version" data-file="setup">Rubylight <span data-part="version">{version(setup.release)}</span> {morning.windows[lang]} · <span data-part="size">{megabytes(setup.file.size)} MB</span> · {morning.signed[lang]}</p>}
     </div>
   </div>
 </section>

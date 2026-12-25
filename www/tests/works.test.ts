@@ -43,7 +43,7 @@ test('an id is a short address of its own', () => {
 })
 
 test('addresses that are already out there stay', () => {
-  const known = ['radeon', 'rx-6400', 'nvidia', 'intel', 'two-cards', 'mac-linux', 'unknown', 'android-tv', 'fire-tv', 'fire-tv-vega', 'lg', 'samsung', 'apple-tv', 'other-tv', 'steam-deck', 'windows-handheld', 'android-handheld', 'android', 'iphone', 'windows', 'mac', 'linux', 'windows-11', 'windows-10', 'hdr-greyed-out', 'workstation-mode', 'cable', 'wifi', 'away', 'controller', 'touch', 'keyboard', 'remote']
+  const known = ['radeon', 'rx-6400', 'nvidia', 'intel', 'two-cards', 'mac-linux', 'mac-pc', 'unknown', 'android-tv', 'fire-tv', 'fire-tv-vega', 'lg', 'samsung', 'apple-tv', 'other-tv', 'steam-deck', 'windows-handheld', 'android-handheld', 'android', 'iphone', 'windows', 'mac', 'linux', 'windows-11', 'windows-10', 'hdr-greyed-out', 'workstation-mode', 'cable', 'wifi', 'away', 'controller', 'touch', 'keyboard', 'remote']
   const now = new Set(topics.map((topic) => topic.id))
   assert.deepEqual(known.filter((id) => !now.has(id)), [])
 })
@@ -106,7 +106,7 @@ test('links stay in their language, and say so when they can’t', () => {
 
 test('the answer is yes; where it is a way to go, it says which and shows every step of it', () => {
   const ways = topics.filter(({ result }) => result === 'way')
-  assert.deepEqual(ways.map(({ id }) => id), ['mac-linux', 'unknown'])
+  assert.deepEqual(ways.map(({ id }) => id), ['mac-pc', 'unknown'])
   for (const { id, verdict, steps } of ways) assert.ok(verdict && steps.length > 1, id)
   for (const { id, result, verdict } of topics) {
     if (!verdict) continue
@@ -155,7 +155,7 @@ test('a card and a screen make one plan: first the PC, then the device, then the
       for (const stage of stages) assert.ok(parts[stage].every(({ at }) => at === stage), `${both}: ${stage}`)
     }
   }
-  assert.deepEqual(cards.filter(({ whole }) => whole).map(({ id }) => id), ['mac-linux'])
+  assert.deepEqual(cards.filter(({ whole }) => whole).map(({ id }) => id), ['mac-pc'])
 })
 
 test('every screen lights up a room, and every place has its screens', () => {
@@ -185,13 +185,13 @@ test('a card and a screen give one answer', () => {
   const yes: Half = { id: 'nvidia', result: 'yes' }
   const chip: Half = { id: 'rx-6400', result: 'yes', verdict: 'Yes, with the graphics chip in your processor' }
   const stick: Half = { id: 'fire-tv-vega', result: 'yes', verdict: 'Yes, with a Google TV stick in the same TV' }
-  const linux: Half = { id: 'mac-linux', result: 'way', verdict: 'On Linux, Sunshine does this job' }
+  const mac: Half = { id: 'mac-pc', result: 'way', verdict: 'A Mac plays the games of your PC' }
   assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'en'), { result: 'yes', text: 'Yes, that works' })
   assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'de'), { result: 'yes', text: 'Ja, das geht' })
   assert.deepEqual(together(yes, stick, 'en'), { result: 'yes', text: stick.verdict })
   // a stream begins at the PC, so its words come first
   assert.deepEqual(together(chip, stick, 'en'), { result: 'yes', text: chip.verdict })
-  assert.deepEqual(together(linux, stick, 'en'), { result: 'way', text: linux.verdict })
+  assert.deepEqual(together(mac, stick, 'en'), { result: 'way', text: mac.verdict })
 })
 
 test('the address keeps the choice', () => {

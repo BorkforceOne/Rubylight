@@ -26,11 +26,13 @@ export const visitors = [
 export type Visitor = (typeof visitors)[number]
 
 /** Those with an App Store of their own, those who hold or watch what they play on, those at a computer Rubylight doesn't go
- *  on, and those who may sit at the PC with the games. Everybody is in one of the last three. */
+ *  on, those at a Linux PC, where one line installs it, and those who may sit at a Windows PC with the games. Everybody is in
+ *  one of the last four. */
 export const apple: Visitor[] = ['iphone', 'ipad']
 export const hands: Visitor[] = ['android', ...apple, 'androidtv', 'firetv', 'lgtv', 'samsungtv']
-export const others: Visitor[] = ['mac', 'linux', 'steam-deck', 'chromebook', 'windows-arm']
-export const pcs: Visitor[] = visitors.filter((one) => ![...hands, ...others].includes(one))
+export const others: Visitor[] = ['mac', 'steam-deck', 'chromebook', 'windows-arm']
+export const linux: Visitor[] = ['linux']
+export const pcs: Visitor[] = visitors.filter((one) => ![...hands, ...others, ...linux].includes(one))
 
 export interface Here {
   words: HereKind

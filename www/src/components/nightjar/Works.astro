@@ -1,7 +1,7 @@
 ---
 /** What Nightjar works with, as two lists on one sheet: what every PC gets, and what Rubylight adds. Where a thing runs is a
  *  small tag below it. After them, on a computer, what comes along from Moonlight. */
-import { others, pcs } from '@/components/downloads/here.ts'
+import { linux, others, pcs } from '@/components/downloads/here.ts'
 import Own from '@/components/downloads/Own.astro'
 import More from '@/components/More.astro'
 import { type Lang, to } from '@/i18n/routes.ts'
@@ -34,7 +34,7 @@ const t = words[lang].works
         <ul role="list">{t.moreList.map(([line, where]) => <li>{line}{where && <span class="hush">: </span>}{where && <span class="tag">{where}</span>}</li>)}</ul>
       </div>
     </div>
-    <Own who={[...pcs, ...others]}>
+    <Own who={[...pcs, ...linux, ...others]}>
       <div class="moonlight sheet">
         <h3 class="subhead">{t.coming}</h3>
         <p>{t.comingText} <a href="/docs/nightjar/pairing/#from-moonlight" hreflang={lang === 'en' ? undefined : 'en'}>{t.comingMore}</a></p>

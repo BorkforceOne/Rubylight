@@ -5,7 +5,7 @@ import Button from '@/components/Button.astro'
 import More from '@/components/More.astro'
 import type { Found } from '@/data/releases.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
-import { hands, others, pcs } from './here.ts'
+import { hands, linux, others, pcs } from './here.ts'
 import HereButton from './HereButton.astro'
 import House from './House.astro'
 import Own from './Own.astro'
@@ -43,6 +43,10 @@ const rooms = [
           <Button href={to('nightjar', lang, 'get')} size="large" lang={lang}>{t.end.nightjar}</Button>
         </Own>
         <Own who={hands}><Send t={t.phone} /><HereButton lang={lang} kind="plain" /></Own>
+        <Own who={linux}>
+          <Button href="#linux" kind="primary" size="large" lang={lang}>{t.linux.get}</Button>
+          <Button href={to('nightjar', lang, 'get')} size="large" lang={lang}>{t.end.nightjar}</Button>
+        </Own>
         <Own who={others}><HereButton lang={lang} /><Send t={t.phone} kind="plain" /></Own>
       </div>
       <p><More href={`${to('docs', lang)}troubleshooting/`} text={t.end.help} lang={lang} /></p>
