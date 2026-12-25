@@ -76,7 +76,19 @@ function Test-LockOurs([string] $Path) {
 function Lock-Try([string] $Path, [string] $Owner) {
     $start = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
     $text = "$Owner $(Get-Date -Format o) pid=$PID start=$start"
-    try { $file = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None') } catch [IO.IOException] { return $null }
+    for ($try = 1; ; $try++) {
+        try {
+            $file = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+            break
+        } catch [IO.IOException] {
+            return $null
+        } catch [UnauthorizedAccessException] {
+            # Windows denies a name whose file is deleted but still open in a reader.
+            # Denied for longer than that takes, this user may not write here.
+            if ($try -ge 20) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
     try {
         $writer = [IO.StreamWriter]::new($file)
         $writer.Write($text)
@@ -96,10 +108,11 @@ function Lock-Try([string] $Path, [string] $Owner) {
 }
 
 # Another session reading a lock (Python's read_text) holds it open without
-# delete sharing for a moment: retry for about a second.
+# delete sharing for a moment, and one deleted meanwhile is denied until the
+# reader closes it: retry for about a second.
 function Invoke-LockFile([scriptblock] $Action) {
     for ($try = 1; ; $try++) {
-        try { return & $Action } catch [IO.IOException] {
+        try { return & $Action } catch [IO.IOException], [UnauthorizedAccessException] {
             if ($try -ge 20) { throw }
             Start-Sleep -Milliseconds 50
         }

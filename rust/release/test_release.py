@@ -2120,6 +2120,34 @@ Set-Content -LiteralPath (Join-Path $Locks 'ready') 'go'
 Exit-CheckLocks @{ gpu = 'G'; build = 'B' }
 'DONE'
 """
+# A lock deleted while a reader has it open: Windows denies the name until the reader closes it.
+PENDING_DRIVER = """param([string]$Locks)
+$ErrorActionPreference = 'Stop'
+. $env:CHECK_STREAMS
+Initialize-CheckLocks $Locks
+$path = Join-Path $Locks 'GPU-LOCK'
+Add-Type -Namespace Win32 -Name File -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+    string name, uint access, uint share, System.IntPtr security, uint disposition, uint flags, System.IntPtr template);
+[DllImport("kernel32.dll")] public static extern bool SetFileInformationByHandle(
+    Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, ref int value, int size);
+'@
+foreach ($use in { Lock-Try $path 'release check.ps1' }, { "read: $(Read-Lock $path)" }) {
+    [IO.File]::WriteAllText($path, 'G')
+    $reader = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+    # DELETE access, every sharing mode, OPEN_EXISTING, then FileDispositionInfo.
+    $deleter = [Win32.File]::CreateFileW($path, 0x10000, 7, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    $delete = 1
+    if (-not [Win32.File]::SetFileInformationByHandle($deleter, 4, [ref] $delete, 1)) { throw 'not deleted' }
+    $deleter.Dispose()
+    try { [IO.File]::Open($path, 'CreateNew', 'Write', 'None').Dispose(); 'free' } catch { $_.Exception.InnerException.GetType().Name }
+    $closing = Start-ThreadJob { Start-Sleep -Milliseconds 300; ($using:reader).Dispose() }
+    & $use
+    Receive-Job $closing -Wait -AutoRemoveJob
+    [IO.File]::Delete($path)
+}
+'DONE'
+"""
 # Prints the ticket it wrote, the file while held, and the file after Exit.
 PRIORITY_DRIVER = """param([string]$Locks)
 $ErrorActionPreference = 'Stop'
@@ -2351,6 +2379,19 @@ class CheckStreams(unittest.TestCase):
                 if gpu_left:
                     self.assertIn('LOCK LEFT BEHIND: GPU-LOCK', run.stdout)
                     (self.locks / 'GPU-LOCK').unlink()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows file sharing')
+    def test_a_lock_being_deleted_is_waited_for(self):
+        (self.root / 'pending.ps1').write_text(PENDING_DRIVER)
+        env = dict(os.environ, CHECK_STREAMS=str(ROOT / 'rust/release/check_streams.ps1'))
+        run = subprocess.run(['pwsh', '-NoProfile', '-File', str(self.root / 'pending.ps1'), '-Locks', str(self.locks)],
+                             capture_output=True, text=True, env=env, timeout=120)
+        lines = run.stdout.splitlines()
+        self.assertEqual(lines[-1:], ['DONE'], run.stdout + run.stderr)
+        denied, taken, denied_again, read = lines[:4]
+        self.assertEqual((denied, denied_again), ('UnauthorizedAccessException',) * 2, run.stdout)
+        self.assertTrue(taken.startswith('release check.ps1 '), run.stdout)
+        self.assertEqual(read.strip(), 'read:', run.stdout)
 
     def test_shared_locks_work_without_the_old_machine_helper(self):
         (self.locks / 'build-lock.ps1').unlink()
