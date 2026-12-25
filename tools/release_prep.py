@@ -60,7 +60,7 @@ NIGHTJAR_VERSION_BOUNDARY_RE = (
 )
 
 # Static port-credit patterns that must stay out of release notes and UI
-# (they belong in code comments, NOTICE, rust/THIRD_PARTY.md, and README credits).
+# (they belong in code comments, NOTICE and rust/THIRD_PARTY.md).
 PORT_ATTRIBUTION_PHRASE_RE = re.compile(
     r"\b(?:ported|adapted|derived|borrowed|taken)\s+from\b"
     r"|\bupstream\s+(?:port|credit|commit)\b"
