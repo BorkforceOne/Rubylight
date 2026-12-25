@@ -1,10 +1,9 @@
 ---
-/** Who is behind the two apps: their workshop, where the red bird gets its last fold, and beside it four things one can
+/** Who is behind the two apps: their workshop, where the red bird gets its last fold, and beside it three things one can
  *  check for oneself. */
 import Box from '@/components/Box.astro'
 import Icon from '@/components/Icon.astro'
 import { links } from '@/data/links.ts'
-import { guide } from '@/docs/index.ts'
 import { type Lang, to } from '@/i18n/routes.ts'
 import { shared } from '@/i18n/shared.ts'
 import { maker } from './later.ts'
@@ -13,7 +12,7 @@ interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const goes = { source: links.host, credits: to('credits', lang), privacy: to('privacy', lang), hardware: guide('docs/hardware-matrix.md') }
+const goes = { source: links.host, credits: to('credits', lang), privacy: to('privacy', lang) }
 const away = (address: string) => address.startsWith('http')
 /** The thread falls out of the box, over the sheet's edge and onto the next one; with the words below the box it is short
  *  and ends beside the headline. */

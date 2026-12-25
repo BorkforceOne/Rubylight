@@ -281,16 +281,7 @@ export const maker = {
       more: { en: 'Privacy', de: 'Datenschutz' },
       to: 'privacy',
     },
-    {
-      title: { en: 'It’s tested on real devices', de: 'Es wird auf echten Geräten getestet' },
-      text: {
-        en: 'One page lists the cards, handhelds and TVs, and everything that was tried on them.',
-        de: 'Eine Seite nennt die Karten, Handhelds und Fernseher und alles, was darauf ausprobiert wurde.',
-      },
-      more: { en: 'Hardware', de: 'Hardware (Englisch)' },
-      to: 'hardware',
-    },
-  ] satisfies { title: Text; text: Text; more: Text; to: 'source' | 'credits' | 'privacy' | 'hardware' }[],
+  ] satisfies { title: Text; text: Text; more: Text; to: 'source' | 'credits' | 'privacy' }[],
 }
 
 /** Each question lights up a little room beside it: a ticket for the price, an hourglass for the delay. */

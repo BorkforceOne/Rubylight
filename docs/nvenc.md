@@ -1,6 +1,6 @@
 # NVENC
 
-[Rubylight docs](README.md) › [Reference](README.md#reference) · [Architecture](architecture.md) · [Hardware matrix](hardware-matrix.md)
+[Rubylight docs](README.md) › [Reference](README.md#reference) · [Architecture](architecture.md)
 
 Rubylight uses AMF on AMD, NVENC on NVIDIA and Quick Sync on Intel. With `encoder = auto`, the host picks the encoder from the vendor of the GPU that captures. NVENC is called through NVIDIA's driver ABI (`rust/windows/graphics/src/nvenc.rs`), API 11 to 13, on the compute conversion's D3D12 device or the capture's D3D11 device. Its settings are the `nvenc_*` keys ([configuration](configuration.md)).
 

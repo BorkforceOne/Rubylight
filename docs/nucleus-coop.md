@@ -44,8 +44,7 @@ a Windows administrator account that Windows elevates; [Without administrator
 rights](#without-administrator-rights) lists what runs on other accounts. When
 a device takes a seat (a background stream or a co-op slot), the PC shows a
 notice, "\<device> started playing \<app>.", once per seat: a reconnect to the
-same seat shows nothing. The sections below describe each step in detail, and
-the [hardware matrix](hardware-matrix.md) records the tested configurations.
+same seat shows nothing. The sections below describe each step in detail.
 
 ## Background streams
 

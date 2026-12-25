@@ -219,7 +219,7 @@ Compare the same moving scene at the same resolution, frame rate, codec and bitr
 
 None of the host timings measures the complete input-to-screen delay. Smoothness also depends on distinct pictures arriving regularly. The [performance guide](performance.md) separates host timings, measured picture age, fresh-picture rate and arrival gaps.
 
-If the problem starts when the GPU is fully occupied, compare with a lower game frame cap or lighter graphics settings. If client network loss rises, reduce the bitrate or compare a wired connection. If decoder time rises, reduce resolution or rate, or select another hardware-decoded codec. Keep the default capture and compute settings for the baseline; use capture and compute overrides only for a recorded comparison. The published measurements cover the Radeon GPUs and networks listed in the [hardware matrix](hardware-matrix.md), not every model or Wi-Fi connection.
+If the problem starts when the GPU is fully occupied, compare with a lower game frame cap or lighter graphics settings. If client network loss rises, reduce the bitrate or compare a wired connection. If decoder time rises, reduce resolution or rate, or select another hardware-decoded codec. Keep the default capture and compute settings for the baseline; use capture and compute overrides only for a recorded comparison. The published measurements do not cover every GPU model or Wi-Fi connection.
 
 **Only in a Windows 11 virtual machine, not on a normal PC**, a game can run far slower than the graphics card allows because of **Memory integrity**, which runs a second hypervisor inside the machine ([#249](https://github.com/RamazanKara/Rubylight/issues/249)).
 

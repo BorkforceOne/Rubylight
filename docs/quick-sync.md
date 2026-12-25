@@ -1,8 +1,8 @@
 # Intel Quick Sync
 
-[Rubylight docs](README.md) › [Hardware matrix](hardware-matrix.md)
+[Rubylight docs](README.md) › [Reference](README.md#reference)
 
-The host probes each codec on the selected Intel GPU. See the [hardware matrix](hardware-matrix.md) for validation status.
+The host probes each codec on the selected Intel GPU.
 
 ## Choose a GPU
 
@@ -48,4 +48,4 @@ Use an idle test PC and a release build. The synthetic performance probe does no
 
 Check the output for `encoder` equal to `qsv`, the Intel adapter name, completed frames, bytes and recovery keyframes. Repeat with `--codec hevc` and `--codec av1` for advertised modes. Record any driver refusal. With an AMD or NVIDIA adapter explicitly selected, the same `--encoder qsv` request must fail.
 
-Follow with a real client on an isolated host. Check the first picture, color, bitrate changes, recovery after packet loss, disconnect and reconnect. Record the Windows build, graphics driver, GPU and codec for each test in the [hardware matrix](hardware-matrix.md). Throughput from synthetic frames does not measure end-to-end delay.
+Follow with a real client on an isolated host. Check the first picture, color, bitrate changes, recovery after packet loss, disconnect and reconnect. Note the Windows build, graphics driver, GPU and codec with each test. Throughput from synthetic frames does not measure end-to-end delay.

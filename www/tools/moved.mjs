@@ -17,13 +17,13 @@ const github = links.host
 /** The guides the old site had, all under the names they still have. */
 const guides =
   'ai-troubleshooting api architecture beam-racing-pyrowave browser-guests building butterpollo-cpp code-map code-signing-policy configuration ' +
-  'control-messages controllers dualsense-haptics everyday-use features frame-warp getting-started hardware-matrix hardware-metrics ' +
+  'control-messages controllers dualsense-haptics everyday-use features frame-warp getting-started hardware-metrics ' +
   'internet-play mcp-computer-use microphone multiclient native-api network-path nucleus-coop nvenc performance performance-post-800 ' +
   'picture-and-smoothness play-anywhere play-together privacy quick-sync troubleshooting usb-forwarding virtual-mouse webhooks webrtc ' +
   'workstation-mode'
 
 /** Documents the old site showed too. They are for the people who build the programs, and stay on GitHub now. */
-const kept = ['docs/b2-slice-delivery', 'docs/code-signing', 'docs/timing-record', 'rust/PERFORMANCE', 'rust/PERFORMANCE_WORK', 'rust/RELEASE_NOTES_OLD', 'rust/performance/2026-10']
+const kept = ['docs/b2-slice-delivery', 'docs/code-signing', 'docs/hardware-matrix', 'docs/timing-record', 'rust/PERFORMANCE', 'rust/PERFORMANCE_WORK', 'rust/RELEASE_NOTES_OLD', 'rust/performance/2026-10']
 
 /** Others rely on finding these texts at the old address: Google Play, the code signing service, installers that are out there. */
 const whole = new Set(['docs/privacy.html', 'docs/code-signing-policy.html', 'privacy.html'])

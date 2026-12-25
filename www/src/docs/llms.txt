@@ -64,7 +64,6 @@ Every guide is there as plain Markdown, too: take its address and put `.md` in p
 - [Controllers, keyboard, mouse](https://rubylight.de/docs/controllers/): which controller games see, touch and pen
 - [Workstation Mode](https://rubylight.de/docs/workstation-mode/): setup, requirements and rights for each device
 - [Browser and Samsung TV](https://rubylight.de/docs/webrtc/): playing without an app
-- [Hardware](https://rubylight.de/docs/hardware-matrix/): what each graphics card generation offers, and what has been checked
 - [AI troubleshooting](https://rubylight.de/docs/ai-troubleshooting/): let an AI assistant find out why a stream stutters
 - [MCP server](https://rubylight.de/docs/mcp-computer-use/): let an AI assistant see and control the PC, with approval
 - [Privacy](https://rubylight.de/docs/privacy/): every connection Rubylight makes, and how to turn it off

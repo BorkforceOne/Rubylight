@@ -13,6 +13,7 @@ const files = {
   'docs/getting-started.md': '# Getting started\n\n## Pair a device\n\n<a id="old-name"></a>\n\n## New name\n',
   'docs/privacy.md': '# Privacy\n',
   'docs/couch-menu-design.md': '# Design\n\n## Why\n',
+  'docs/hardware-matrix.md': '# Hardware matrix\n\n## 4. Clients\n',
   'client/docs/controls.md': '# Controls\n\n## Touch modes\n',
   'rust/PERFORMANCE.md': '# Performance\n\n## A day\n\n10.11.12.13\n',
   'rust/RELEASE_NOTES.md': '# Notes\n\n## New in 8.0.2\n',
@@ -51,6 +52,12 @@ test('full GitHub addresses, as the two apps link each other', () => {
   assert.equal(controls(`${main}/docs/getting-started.md#pair-a-device`), '/docs/getting-started/#pair-a-device')
   assert.equal(guide('https://github.com/RamazanKara/nightjar/blob/main/docs/controls.md'), '/docs/nightjar/controls/')
   assert.equal(controls('https://github.com/RamazanKara/Rubylight/tree/main/rust'), 'https://github.com/RamazanKara/Rubylight/tree/main/rust')
+})
+
+test('the page with our test hardware is never linked', () => {
+  for (const href of ['hardware-matrix.md', 'hardware-matrix.md#4-clients', `${main}/docs/hardware-matrix.md`, `${main.replace('main', 'v8.0.0')}/docs/hardware-matrix.md`]) {
+    assert.deepEqual(guide(href), { kind: 'text', why: 'this site doesn\'t link to docs/hardware-matrix.md' }, href)
+  }
 })
 
 test('what has no page leads to GitHub', () => {

@@ -70,7 +70,6 @@ export const places: Record<Product, Partial<Record<SectionId, readonly Place[]>
     reference: [
       ['docs/configuration.md', 'All settings'],
       ['docs/features.md', 'All features'],
-      ['docs/hardware-matrix.md', 'Hardware'],
       ['docs/nvenc.md', 'NVIDIA encoder'],
       ['docs/quick-sync.md', 'Intel Quick Sync'],
       ['docs/performance.md', 'Measurements'],
@@ -200,10 +199,14 @@ export const kept: readonly RegExp[] = [
   /-plan\.md$/,
   /-audit-\d{4}[\d-]*\.md$/,
   /^docs\/bug-hunt-/,
-  /^docs\/(b2-slice-delivery|code-signing|status|timing-record)\.md$/,
+  /^docs\/(b2-slice-delivery|code-signing|hardware-matrix|status|timing-record)\.md$/,
   /^client\/docs\/redesign-/,
   /^client\/docs\/(RENAME|early-decode|pyrowave-decode|pyrowave-decode-stages)\.md$/,
 ]
+
+/** Documents in the repository that no page of this site links to: which hardware we tested on says little about anybody
+ *  else's, and reads as if the rest weren't meant. */
+export const unlinked: readonly string[] = ['docs/hardware-matrix.md']
 
 /** Release notes: split into one page per version (notes.ts). Files named like RELEASE_NOTES_OLD.md belong to them. */
 export const notes: Record<Product, { folder: string; name: RegExp }> = {

@@ -49,8 +49,6 @@ The pacer times the game's own frames rather than each capture: under VRR Window
 
 30 minutes of HEVC 1080p60 decoded all 107,814 frames at 60.1 fps with no growth in host or encode time. A moonlight-common-c client on wired LAN to a second PC decoded every frame of a 60 second HEVC 1080p60 stream, with an arrival interval p99 of 20.9 ms.
 
-Phones and other GPU generations are labelled in the [hardware matrix](hardware-matrix.md).
-
 ## October 17: 2.5.0 comparisons
 
 The 2.5.0 work targets smoother recovery, more accurate downscaling and an optional capture transport. Short isolated comparisons used an RX 7900 XT; the installed service and display settings were preserved.

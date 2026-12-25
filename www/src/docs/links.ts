@@ -3,7 +3,7 @@
 
 import path from 'node:path'
 import { isGuide, type Library } from './library.ts'
-import { notes, type Product } from './places.ts'
+import { notes, type Product, unlinked } from './places.ts'
 import { describe } from './private.ts'
 import { github, githubNightjar } from './repository.ts'
 
@@ -70,6 +70,7 @@ export function openLinks(library: Library, ids: Ids, notesPlace: NotesPlace) {
   /** A path in the repository, from its root. */
   function toFile(file: string, id: string, pinned?: { repo: string; at: string }): Target {
     const hash = id && `#${id}`
+    if (unlinked.includes(file)) return { kind: 'text', why: `this site doesn't link to ${file}` }
     // An address for letters may stand in a document on GitHub, but not on this site's pages.
     const finding = library.findings(file).find(({ what }) => what !== 'e-mail address')
     const held = finding && ({ kind: 'text', why: `${file}, ${describe(finding)}` } as const)

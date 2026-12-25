@@ -216,7 +216,6 @@ export const cards: Answer[] = [
     ],
     links: [
       answer('rx-6400', 'RX 6300, 6400 and 6500', 'RX 6300, 6400 und 6500'),
-      guide('hardware-matrix/#1-gpu-generations', 'Every Radeon generation', 'Alle Radeon-Generationen'),
     ],
     sources: [matrix, chosen, needs, refused, engines],
   },
