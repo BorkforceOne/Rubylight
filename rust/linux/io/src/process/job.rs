@@ -1,5 +1,5 @@
 //! Everything one command started, as Windows' job objects group it.
-use super::inspect::{creation_time, environment_of, pidfd, pids, signal, stat, wait_fd};
+use super::inspect::{creation_time, environment, pidfd, pids, signal, stat, wait_fd};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
@@ -109,8 +109,47 @@ impl Group {
         self.leader
             .as_ref()
             .is_some_and(|(id, fd)| *id == pid && super::inspect::alive(fd))
-            || environment_of(pid, MARKER).as_deref() == Some(&self.marker)
+            || self.marked(pid)
     }
+
+    /// Whether `pid` has the command's marker. While a process starts another program its
+    /// environment is empty or denied for a moment, and it is asked again: missed there, the last
+    /// one of a command would outlive its session.
+    fn marked(&self, pid: u32) -> bool {
+        const LOOKS: u32 = 50;
+        for look in 1..=LOOKS {
+            if let Some(raw) = environment(pid).filter(|raw| !raw.is_empty()) {
+                return has_marker(&raw, &self.marker);
+            }
+            // Nobody else's process is the command's, nor an older one. An ended one has no time.
+            if look == LOOKS || !ours(pid) || creation_time(pid) < self.since.max(1) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+}
+
+/// Whether an environment names the command `marker`. A shell reading its variables ends each name
+/// where its `=` was, for a moment.
+fn has_marker(raw: &[u8], marker: &str) -> bool {
+    let mut named = false;
+    raw.split(|b| *b == 0).any(|entry| {
+        if std::mem::replace(&mut named, entry == MARKER.as_bytes()) && entry == marker.as_bytes() {
+            return true;
+        }
+        let value = entry
+            .strip_prefix(MARKER.as_bytes())
+            .and_then(|rest| rest.strip_prefix(b"="));
+        value == Some(marker.as_bytes())
+    })
+}
+
+/// Whether `pid` runs as this user: only then may it be signalled.
+fn ours(pid: u32) -> bool {
+    // SAFETY: signal 0 is never delivered, it only checks the permission.
+    i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
 impl Job {
@@ -291,6 +330,26 @@ fn collect(cgroup: &Path, found: &mut Vec<u32>) {
     for entry in std::fs::read_dir(cgroup).into_iter().flatten().flatten() {
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             collect(&entry.path(), found);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_marker_is_found_whole_and_while_a_shell_reads_it() {
+        for (raw, found) in [
+            (&b"A=1\0RUBYLIGHT_JOB=7.a.1\0B=2\0"[..], true),
+            (b"A\x001\0RUBYLIGHT_JOB\x007.a.1\0B=2\0", true),
+            (b"RUBYLIGHT_JOB=7.a.12\0", false),
+            (b"RUBYLIGHT_JOB\x007.a.12\0", false),
+            (b"RUBYLIGHT_JOB\0A=1\x007.a.1\0", false),
+            (b"MY_RUBYLIGHT_JOB=7.a.1\0OTHER=7.a.1\x007.a.1\0", false),
+            (b"", false),
+        ] {
+            assert_eq!(has_marker(raw, "7.a.1"), found, "{:?}", raw.escape_ascii());
         }
     }
 }

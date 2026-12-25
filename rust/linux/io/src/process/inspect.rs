@@ -426,12 +426,24 @@ pub(crate) fn belongs_to(
 
 /// A bounded snapshot of `pid`'s initial environment. Drop it after querying the needed keys.
 pub(crate) fn environment(pid: u32) -> Option<Vec<u8>> {
-    let mut raw = Vec::new();
-    std::fs::File::open(format!("/proc/{pid}/environ"))
-        .ok()?
-        .take(1024 * 1024)
-        .read_to_end(&mut raw)
-        .ok()?;
+    const LIMIT: usize = 1024 * 1024;
+    let mut file = std::fs::File::open(format!("/proc/{pid}/environ")).ok()?;
+    // In one read wherever it fits, as `read_to_end` does not: a process that starts another
+    // program between two reads ends the text there.
+    let mut raw = vec![0; 128 * 1024];
+    let mut len = 0;
+    loop {
+        match file.read(&mut raw[len..]) {
+            Ok(read) => len += read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+        if len < raw.len() || len >= LIMIT {
+            break;
+        }
+        raw.resize(LIMIT, 0);
+    }
+    raw.truncate(len);
     Some(raw)
 }
 

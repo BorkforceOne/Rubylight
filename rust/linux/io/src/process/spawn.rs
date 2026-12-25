@@ -500,6 +500,48 @@ mod tests {
         }
     }
 
+    /// Starting a program, a process shows no environment for a moment, and half of one when it is
+    /// read in pieces. The command's child is looked for right then, again and again.
+    #[test]
+    fn a_child_that_is_just_starting_its_program_belongs_to_its_command() {
+        for look in 0..40 {
+            let process =
+                Process::shell_leaving_children("sleep 44 & exit 0", None, false, &none()).unwrap();
+            process.wait(Duration::from_secs(5)).unwrap();
+            let ids = process.process_ids().unwrap();
+            assert_eq!(ids.len(), 1, "look {look}");
+            process.stop().unwrap();
+            assert_eq!(super::super::creation_time(ids[0]), 0, "look {look}");
+        }
+    }
+
+    /// The same with one that does nothing else, until it ends by itself after a while.
+    #[test]
+    #[ignore = "keeps a processor busy; run after a change to how members are found"]
+    fn a_process_between_two_programs_still_belongs_to_its_command() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("again"),
+            "[ $1 -lt 20000 ] && exec sh ./again $(($1 + 1))",
+        )
+        .unwrap();
+        let process = Process::shell_leaving_children(
+            "sh ./again 0 & exit 0",
+            Some(folder.path()),
+            false,
+            &none(),
+        )
+        .unwrap();
+        process.wait(Duration::from_secs(5)).unwrap();
+        for look in 0..100 {
+            let ids = process.process_ids().unwrap();
+            assert_eq!(ids.len(), 1, "look {look}");
+        }
+        let id = process.process_ids().unwrap()[0];
+        process.stop().unwrap();
+        assert_eq!(super::super::creation_time(id), 0, "{id} still runs");
+    }
+
     /// A detached command reads its own variables, in the host's unit (where the tests have an
     /// `INVOCATION_ID`) and out of it.
     #[test]
