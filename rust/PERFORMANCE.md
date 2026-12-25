@@ -2122,6 +2122,26 @@ and 3.54 ms on 4.0.0 against 3.57 and 3.55 ms on this build (p99 4.01 and 3.86 a
 frame nothing these runs can show.
 
 
+## December 25: late pictures at 120 fps under load
+
+`gaming-pc` (Radeon RX 7900 XT, 1080p monitor, the graphics card full), 25 s a run, old and new pacing in
+pairs, commit 5c14002075 against the 8.1.3 build before it. A picture is late when more than 1.5 periods lie
+between it and the one before, counted on the host. The wait is from the finished picture to its sending.
+
+| Pair | Late, old and new | Pictures a second, old and new | Wait, average | Wait, p95 |
+| --- | --- | --- | --- | --- |
+| 120 fps, 1 | 57, 79 | 119.04, 119.12 | 0.08, 0.07 ms | 0.08, 0.10 ms |
+| 120 fps, 2 | 88, 0 | 119.03, 119.99 | 0.08, 0.05 ms | 0.13, 0.10 ms |
+| 120 fps, 3 | 49, 24 | 120.00, 120.09 | 0.06, 0.06 ms | 0.12, 0.12 ms |
+| 120 fps, 4 | 3, 0 | 120.02, 120.01 | 0.05, 0.11 ms | 0.11, 0.10 ms |
+| 60 fps, 1 | 0, 0 | 60.00, 60.00 | 0.04, 0.05 ms | 0.04, 0.12 ms |
+| 60 fps, 2 | 0, 0 | 60.00, 60.00 | 0.04, 0.04 ms | 0.08, 0.04 ms |
+
+In all 197 late pictures became 103. In pair 1 the source had no picture for 72 of the 79. The runs differ too
+much for four pairs to prove the size of the gain; the same eight recordings played through both versions give
+470 and 283, none worse. When Windows hands over every third picture about 6 ms late, a replay shows a wait
+of 0.5 to 1.5 ms, at worst 3; these runs had no such stretch.
+
 ## Linux host
 
 See the [Linux checks](../docs/linux.md#verification) for the current host and

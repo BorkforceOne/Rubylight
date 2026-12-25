@@ -37,6 +37,11 @@ header extension, capture-clock probes (0x5510/0x5511), <HostPlatform> serverinf
 field, and client-selected Dolby AC-3 / E-AC-3 quality negotiation follow
 Nonary/Vibepollo, Nonary/vibeshine (PR #430), and Nonary/moonlight-qt (GPLv3).
 
+PyroWave protocol
+-----------------
+The PyroWave Moonlight protocol and clients are joemossjr16's work
+(https://github.com/joemossjr16/pyrowave-streaming).
+
 PyroWave Android renderer
 
 Nightjar's Android PyroWave renderer is adapted from

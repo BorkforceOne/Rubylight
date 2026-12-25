@@ -1672,7 +1672,7 @@ class PortedCredits(unittest.TestCase):
         self.assertIn('commit 3340d28', notice)
 
     def test_release_notes_and_setting_text_carry_no_port_credits(self):
-        # Credits live in the code, NOTICE, THIRD_PARTY.md and the README, not in what users read per release.
+        # Credits live in the code, NOTICE and THIRD_PARTY.md, not in what users read per release.
         texts = [*sorted((ROOT / 'rust/release/notes.d').glob('*.md')),
                  *sorted((ROOT / 'client/notes.d').glob('*.md')),
                  *sorted((ROOT / 'rust/web/src/lib/schema').glob('*.ts'))]

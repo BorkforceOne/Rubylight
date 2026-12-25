@@ -120,5 +120,5 @@ No mutex is ever held across an IddCx DDI call, a thread join, or handle `Drop`.
    - Host IOCTL methods, sealed AU section + `AuReader`, `VddEncoderSession`, `SessionThread` integration & dynamic fallback handoff.
    - Verify: `tools\dev.ps1 check -Local`, `tests/host` reconnect & extension tests.
 5. **Slice 5 (Attribution, Docs & RX 7900 XT Hardware Benchmark)**:
-   - Update `NOTICE`, `rust/THIRD_PARTY.md`, README credits, `docs/code-map.md`, `docs/nvenc.md`, `rust/release/notes.d/`.
+   - Update `NOTICE`, `rust/THIRD_PARTY.md`, `docs/code-map.md`, `docs/nvenc.md`, `rust/release/notes.d/`.
    - Run `python tools/code_map.py check`, `python tools/arch_check.py`, `cargo fmt -- --check`, and benchmark host AMF throughput on RX 7900 XT via `rubylight-hw` MCP.
