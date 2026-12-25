@@ -394,20 +394,33 @@ fn a_kept_display_serves_a_launch_only_when_it_was_set_up_for_the_same_choice() 
 fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
     let warnings = crate::TestWarnings::default();
     let requested = (Some((3840, 2160)), Some(116_000), Some(true));
-    super::report_mode(&warnings, requested, (1920, 1080, 60_000, false), 116_000);
+    super::report_mode(
+        &warnings,
+        requested,
+        (1920, 1080, 60_000, false),
+        116_000,
+        None,
+    );
     let entries = warnings.snapshot();
     assert_eq!(
         entries.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(),
         ["display_hdr", "display_refresh", "display_resolution"]
     );
     assert!(entries[1].message.contains("60.000 Hz"));
-    super::report_mode(&warnings, requested, (3840, 2160, 116_000, true), 116_000);
+    super::report_mode(
+        &warnings,
+        requested,
+        (3840, 2160, 116_000, true),
+        116_000,
+        None,
+    );
     assert!(warnings.snapshot().is_empty());
     super::report_mode(
         &warnings,
         (None, None, None),
         (3840, 2160, 59_940, false),
         60_000,
+        None,
     );
     assert!(warnings.snapshot().is_empty());
     super::report_mode(
@@ -415,6 +428,7 @@ fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
         (None, None, None),
         (3840, 2160, 60_000, false),
         116_000,
+        None,
     );
     assert_eq!(warnings.snapshot()[0].code, "display_refresh");
     // Explicit fractional requests must warn when the display stays on integer 60/120 Hz,
@@ -424,6 +438,7 @@ fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
         (Some((3840, 2160)), Some(59_940), None),
         (3840, 2160, 60_000, false),
         59_940,
+        None,
     );
     assert_eq!(warnings.snapshot()[0].code, "display_refresh");
     super::report_mode(
@@ -431,6 +446,7 @@ fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
         (Some((3840, 2160)), Some(59_940), None),
         (3840, 2160, 59_940, false),
         59_940,
+        None,
     );
     assert!(warnings.snapshot().is_empty());
     // Integer 60 Hz requests still tolerate a physical 59.94 Hz panel.
@@ -439,8 +455,20 @@ fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
         (Some((3840, 2160)), Some(60_000), None),
         (3840, 2160, 59_940, false),
         60_000,
+        None,
     );
     assert!(warnings.snapshot().is_empty());
+    // Where a virtual display has one rate only, choosing one is no way out.
+    let virtual_120 = (None, Some(60_000), None);
+    super::report_mode(
+        &warnings,
+        virtual_120,
+        (2560, 1440, 60_000, false),
+        120_000,
+        Some(60_000),
+    );
+    let message = &warnings.snapshot()[0].message;
+    assert!(message.contains("at 60 Hz without") && message.contains("Install the driver"));
 }
 
 #[test]

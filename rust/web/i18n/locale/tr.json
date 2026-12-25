@@ -1476,6 +1476,7 @@
 "Display name": "Görünen ad",
 "Display overrides": "Ekran için özel ayarlar",
 "Display phase lock": "Ekran faz kilidi",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "Ekran {value} Hz, yayın {value2} fps. Yeni kare sayısı ekranın hızını aşamaz. Bu masaüstünde sanal ekran, Rubylight'ın ekran sürücüsü olmadan {value3} Hz ile çalışır. Sürücüyü kurun veya bu hızı destekleyen bir monitörü yayınlayın.",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "Ekran {value} Hz, yayın {value2} fps. Ekran istenen hızı desteklemiyor veya başka bir yayın onu sabit tutuyor olabilir. Yeni kare sayısı ekranın hızını aşamaz. Desteklenen bir yenileme hızı veya sanal ekran seçin.",
 "Display refresh rate": "Ekran yenileme hızı",
 "Display resolution": "Ekran çözünürlüğü",

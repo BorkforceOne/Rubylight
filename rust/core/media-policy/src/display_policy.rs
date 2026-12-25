@@ -154,13 +154,16 @@ pub fn physical_mode(
         .unwrap_or(current_rate);
     (width, height, rate)
 }
+/// Warns where the display (`actual`) is not as `requested`. `only_virtual` is the only refresh
+/// virtual displays have here, on a system where they take no other.
 pub fn report_mode(
     warnings: &(impl crate::WarningSink + ?Sized),
     requested: (Option<(u32, u32)>, Option<u32>, Option<bool>),
     actual: (u32, u32, u32, bool),
     stream_rate: u32,
+    only_virtual: Option<u32>,
 ) {
-    report_mode_with(warnings, requested, actual, stream_rate, true);
+    report_mode_with(warnings, requested, actual, stream_rate, only_virtual, true);
 }
 
 /// Like [`report_mode`], but leaves `"display_hdr"` untouched when the stream already fell back
@@ -170,8 +173,16 @@ pub fn report_mode_keeping_hdr(
     requested: (Option<(u32, u32)>, Option<u32>, Option<bool>),
     actual: (u32, u32, u32, bool),
     stream_rate: u32,
+    only_virtual: Option<u32>,
 ) {
-    report_mode_with(warnings, requested, actual, stream_rate, false);
+    report_mode_with(
+        warnings,
+        requested,
+        actual,
+        stream_rate,
+        only_virtual,
+        false,
+    );
 }
 
 fn report_mode_with(
@@ -179,6 +190,7 @@ fn report_mode_with(
     requested: (Option<(u32, u32)>, Option<u32>, Option<bool>),
     actual: (u32, u32, u32, bool),
     stream_rate: u32,
+    only_virtual: Option<u32>,
     check_hdr: bool,
 ) {
     if let Some((width, height)) = requested.0
@@ -193,7 +205,12 @@ fn report_mode_with(
         .is_some_and(|rate| !refresh_matches(rate, actual.2))
         || actual.2.saturating_add(NOMINAL_RATE_TOLERANCE_MHZ) < stream_rate
     {
-        warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.", f64::from(actual.2) / 1000., f64::from(stream_rate) / 1000.));
+        let hertz = |rate: u32| f64::from(rate) / 1000.;
+        if let Some(only) = only_virtual {
+            warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {:.0} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.", hertz(actual.2), hertz(stream_rate), hertz(only)));
+        } else {
+            warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.", hertz(actual.2), hertz(stream_rate)));
+        }
     } else {
         warnings.clear("display_refresh");
     }

@@ -7,7 +7,7 @@
 //!
 //! One display serves every stream that names the same id. It appears on the compositor's event
 //! and goes the moment its last lease ends; nothing here waits a fixed time.
-use super::{Monitor, Timing, Topology, modes, timing_matches_exact};
+use super::{Monitor, Timing, Topology, modes};
 use crate::{
     compositor::{self, Headless},
     lock_unpoisoned,
@@ -51,8 +51,12 @@ const KWIN_REFRESH: u32 = 60_000;
 /// The only refresh rate virtual displays have here: an older KWin's, unless the driver, which
 /// has any, is installed.
 pub fn virtual_display_only_refresh() -> Option<u32> {
-    (kwin_makes_displays() && !desktop::kwin_takes_modes() && driver::Driver::open().is_err())
-        .then_some(KWIN_REFRESH)
+    only_refresh(kwin_makes_displays(), desktop::kwin_takes_modes(), || {
+        driver::Driver::open().is_ok()
+    })
+}
+fn only_refresh(kwins: bool, takes_modes: bool, driver: impl FnOnce() -> bool) -> Option<u32> {
+    (kwins && !takes_modes && !driver()).then_some(KWIN_REFRESH)
 }
 fn desktop_makes_displays() -> bool {
     kwin_makes_displays() || compositor::makes_displays()
@@ -71,11 +75,14 @@ pub fn virtual_display_status() -> serde_json::Value {
         serde_json::json!({"capable":true,"ready":true,"reason":"","protocol":"rubylight",
             "driver_version":version})
     };
-    if kwin_makes_displays() {
+    // In the order `plug` asks them.
+    let kwins = kwin_makes_displays();
+    if kwins && desktop::kwin_takes_modes() {
         return version("KWin");
     }
     match driver::Driver::open() {
         Ok(driver) => version(&driver.info().version),
+        Err(_) if kwins => version("KWin"),
         Err(_) if compositor::makes_displays() => version("compositor"),
         Err(error) => {
             serde_json::json!({"capable":false,"ready":false,"reason":error.to_string(),"protocol":"rubylight"})
@@ -158,7 +165,7 @@ impl Source {
     /// The mode a display asked for in `mode` has: an older KWin's own run at one rate.
     fn shown(&self, mode: Timing) -> Timing {
         match self {
-            Self::Kwin(_) if !desktop::kwin_takes_modes() => (mode.0, mode.1, KWIN_REFRESH),
+            Self::Kwin(_) => kwin_shows(mode, desktop::kwin_takes_modes()),
             _ => mode,
         }
     }
@@ -168,6 +175,16 @@ impl Source {
             _ => None,
         }
     }
+}
+fn kwin_shows(mode: Timing, takes_modes: bool) -> Timing {
+    let rate = if takes_modes { mode.2 } else { KWIN_REFRESH };
+    (mode.0, mode.1, rate)
+}
+/// What a desktop may lose of a rate, in millihertz, when it works it out of a pixel clock. The
+/// rates streams ask for are further apart.
+const ROUNDED: u32 = 15;
+fn same(wanted: Timing, shown: Timing) -> bool {
+    (wanted.0, wanted.1) == (shown.0, shown.1) && wanted.2.abs_diff(shown.2) <= ROUNDED
 }
 pub struct VirtualDisplay {
     pub name: String,
@@ -195,6 +212,7 @@ const APPEAR: Duration = Duration::from_secs(5);
 const LEFT_OFF: Duration = Duration::from_millis(250);
 /// How long it may take to read a display's modes again. After that the display is plugged in anew.
 const READ: Duration = Duration::from_millis(500);
+const UNCHANGED: &str = "the desktop did not take the virtual display's new mode";
 
 fn config(
     identity: [u8; 16],
@@ -311,7 +329,7 @@ impl VirtualDisplay {
             let head = desktop::heads()?.into_iter().find(|h| h.name == self.name);
             if head.is_some_and(|head| {
                 let mut modes = head.modes.iter();
-                modes.any(|known| timing_matches_exact(timing(&mode), timing(known)))
+                modes.any(|known| same(timing(&mode), timing(known)))
             }) {
                 return Ok(());
             }
@@ -326,17 +344,26 @@ impl VirtualDisplay {
     }
     /// Waits until every reader of the desktop's outputs sees the display in this size.
     fn wait_size(&self, mode: Timing) -> Result<()> {
-        desktop::wait_outputs(APPEAR, |all| {
-            all.iter()
-                .any(|output| output.name == self.name && output.mode == (mode.0, mode.1))
-        })?
-        .context("the desktop did not take the virtual display's new mode")?;
+        let seen = self.seen(APPEAR, |shown| (shown.0, shown.1) == (mode.0, mode.1))?;
+        ensure!(seen, UNCHANGED);
         Ok(())
     }
-    fn shows(&self, mode: Timing) -> bool {
-        modes::mode(&self.name).is_ok_and(|now| {
-            timing_matches_exact(mode, (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz))
+    /// The same with its rate, where the desktop says one.
+    fn wait_rate(&self, mode: Timing, timeout: Duration) -> Result<bool> {
+        self.seen(timeout, |shown| {
+            same(mode, shown) || same(mode, (shown.0, shown.1, mode.2)) && shown.2 == 0
         })
+    }
+    fn seen(&self, timeout: Duration, is: impl Fn(Timing) -> bool) -> Result<bool> {
+        let shown = desktop::wait_outputs(timeout, |all| {
+            let mut own = all.iter().filter(|output| output.name == self.name);
+            own.any(|output| is((output.mode.0, output.mode.1, output.refresh_mhz)))
+        })?;
+        Ok(shown.is_some())
+    }
+    fn shows(&self, mode: Timing) -> bool {
+        modes::mode(&self.name)
+            .is_ok_and(|now| same(mode, (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz)))
     }
     /// Checks that the display is still there and makes it again when it is not. True when it
     /// is a new one.
@@ -387,23 +414,26 @@ impl VirtualDisplay {
             height: mode.1,
             refresh_mhz: mode.2,
         })?;
-        let change = |refresh_mhz| {
-            desktop::apply(&[Change {
-                mode: Some(Mode {
-                    width: mode.0,
-                    height: mode.1,
-                    refresh_mhz,
-                }),
-                ..Change::of(&self.name)
-            }])
-        };
-        if let Err(refused) = change(mode.2) {
-            let Source::Driver(display) = &self.source else {
-                return Err(refused);
-            };
-            display.set_mode(driver::Mode::new(mode.0, mode.1, mode.2), true)?;
+        let taken = desktop::apply(&[Change {
+            mode: Some(Mode {
+                width: mode.0,
+                height: mode.1,
+                refresh_mhz: mode.2,
+            }),
+            ..Change::of(&self.name)
+        }]);
+        if let Source::Driver(display) = &self.source {
+            // A desktop that has not read the new mode yet refuses it, or takes the nearest one it
+            // knows. Plugged in anew, the display has no other.
+            if taken.is_err() || !self.wait_rate(mode, READ)? {
+                tracing::info!(output = %self.name, ?mode, ?taken, "the desktop does not take the virtual display's new mode; plugging it in anew");
+                display.set_mode(driver::Mode::new(mode.0, mode.1, mode.2), true)?;
+                ensure!(self.wait_rate(mode, APPEAR)?, UNCHANGED);
+            }
+        } else {
+            taken?;
+            self.wait_size(mode)?;
         }
-        self.wait_size(mode)?;
         self.mode = mode;
         Ok(())
     }
@@ -546,4 +576,24 @@ pub fn joinable_mode(id: &str) -> Option<Timing> {
     let display = lock_unpoisoned(&slot).upgrade()?;
     let mode = lock_unpoisoned(&display).modes();
     Some(mode)
+}
+
+#[test]
+fn an_older_kwin_has_one_rate_unless_the_driver_is_there() {
+    assert_eq!(only_refresh(true, false, || false), Some(60_000));
+    assert_eq!(only_refresh(true, false, || true), None);
+    assert_eq!(only_refresh(true, true, || false), None);
+    assert_eq!(only_refresh(false, false, || false), None);
+    let asked = (2560, 1440, 120_000);
+    assert_eq!(kwin_shows(asked, false), (2560, 1440, 60_000));
+    assert_eq!(kwin_shows(asked, true), asked);
+}
+#[test]
+fn a_rounded_rate_is_the_same_and_the_nearest_other_one_is_not() {
+    let mode = |rate| (640, 480, rate);
+    assert!(same(mode(60_000), mode(59_986)));
+    for (asked, other) in [(24_000, 23_980), (60_000, 59_940), (120_000, 60_000)] {
+        assert!(!same(mode(asked), mode(other)));
+    }
+    assert!(!same(mode(60_000), (800, 600, 60_000)));
 }

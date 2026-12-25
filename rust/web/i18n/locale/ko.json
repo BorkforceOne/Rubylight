@@ -1441,6 +1441,7 @@
 "Display name": "표시 이름",
 "Display overrides": "디스플레이 개별 설정",
 "Display phase lock": "디스플레이 위상 고정",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "디스플레이는 {value} Hz, 스트림은 {value2} FPS입니다. 새 화면은 디스플레이 주사율보다 많을 수 없습니다. 이 데스크톱에서는 Rubylight 디스플레이 드라이버가 없으면 가상 디스플레이가 {value3} Hz로 작동합니다. 드라이버를 설치하거나 이 주사율을 지원하는 모니터를 스트리밍하세요.",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "디스플레이는 {value} Hz, 스트림은 {value2} FPS입니다. 요청한 주사율이 지원되지 않거나 다른 스트림이 고정하고 있을 수 있습니다. 새 화면은 디스플레이 주사율보다 많을 수 없습니다. 지원되는 주사율이나 가상 디스플레이를 선택하세요.",
 "Display refresh rate": "디스플레이 주사율",
 "Display resolution": "디스플레이 해상도",

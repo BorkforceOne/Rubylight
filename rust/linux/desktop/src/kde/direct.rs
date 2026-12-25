@@ -103,7 +103,7 @@ impl Dispatch<WlRegistry, ()> for Outputs {
         else {
             return;
         };
-        if interface == KdeOutputManagementV2::interface().name && version >= NEEDED {
+        if interface == KdeOutputManagementV2::interface().name && enough(version) {
             state.manager = Some(registry.bind(name, version.min(MANAGEMENT), queue, ()));
         } else if interface == KdeOutputDeviceRegistryV2::interface().name {
             state.registry = Some(registry.bind(name, version.min(DEVICE), queue, ()));
@@ -266,7 +266,7 @@ impl Session {
         // The displays' own events follow their announcement.
         events.roundtrip(&mut outputs)?;
         events.roundtrip(&mut outputs)?;
-        if outputs.version() < MODES {
+        if !own_modes(outputs.version()) {
             for (_, listed) in &mut outputs.listed {
                 let named = |name: &String| *name == listed.head.name;
                 let place = outputs.order.iter().rposition(named);
@@ -324,11 +324,17 @@ fn version() -> u32 {
         }),
     }
 }
+fn enough(version: u32) -> bool {
+    version >= NEEDED
+}
+fn own_modes(version: u32) -> bool {
+    version >= MODES
+}
 pub(super) fn available() -> bool {
-    version() >= NEEDED
+    enough(version())
 }
 pub(super) fn takes_modes() -> bool {
-    version() >= MODES
+    own_modes(version())
 }
 pub(super) fn heads() -> Result<Vec<Head>> {
     let listed = Session::open()?.outputs.listed;
@@ -398,31 +404,37 @@ pub(super) fn apply(changes: &[Change]) -> Result<()> {
                 configuration.set_wide_color_gamut(device, u32::from(hdr));
             }
         }
-        order(outputs, configuration, changes);
+        if arranges(outputs.version(), changes) {
+            let all: Vec<_> = outputs.listed.iter().filter(|(_, one)| !one.gone).collect();
+            let known: Vec<_> = all
+                .iter()
+                .map(|(_, one)| (&one.head, one.priority))
+                .collect();
+            for (place, at) in (1..).zip(order(&known, changes)) {
+                configuration.set_priority(&all[at].0, place);
+            }
+        }
         Ok(())
     })
 }
-/// Puts the display that is to be primary first and keeps the order of the others. KWin before
-/// Plasma 6.6 tells the desktop's panels and wallpapers of displays that come and go only when a
-/// configuration brings an order, and takes one only with every display named and no gap among
-/// those that are on after the change: the others go last.
-fn order(outputs: &Outputs, configuration: &KdeOutputConfigurationV2, changes: &[Change]) {
-    let primary = changes.iter().find(|change| change.primary == Some(true));
-    if primary.is_none() && outputs.version() >= MODES {
-        return;
-    }
-    let off = |head: &Head| {
+/// Whether a change brings the order of the displays. KWin before Plasma 6.6 tells the desktop's
+/// panels and wallpapers of displays that come and go only when a configuration has one.
+fn arranges(version: u32, changes: &[Change]) -> bool {
+    !own_modes(version) || changes.iter().any(|change| change.primary == Some(true))
+}
+/// The displays, by their number in `known`, in the order they get: the one that is to be primary
+/// first, then as they were. KWin takes an order only with every display named and no gap among
+/// those that are on after the change, so the others go last.
+fn order(known: &[(&Head, u32)], changes: &[Change]) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..known.len()).collect();
+    all.sort_by_key(|at| {
+        let (head, priority) = known[*at];
         let change = changes.iter().find(|change| change.name == head.name);
-        !change.and_then(|c| c.enabled).unwrap_or(head.enabled)
-    };
-    let mut all: Vec<_> = outputs.listed.iter().filter(|(_, one)| !one.gone).collect();
-    all.sort_by_key(|(_, listed)| {
-        let first = primary.is_some_and(|change| change.name == listed.head.name);
-        (off(&listed.head), !first, listed.priority)
+        let on = change.and_then(|c| c.enabled).unwrap_or(head.enabled);
+        let first = change.is_some_and(|change| change.primary == Some(true));
+        (!on, !first, priority)
     });
-    for (place, (device, _)) in (1..).zip(all) {
-        configuration.set_priority(device, place);
-    }
+    all
 }
 pub(super) fn add_mode(name: &str, wanted: Mode) -> Result<()> {
     let mut session = Session::open()?;
@@ -471,7 +483,61 @@ fn exact_scale(sent: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::exact_scale;
+    use super::*;
+
+    #[test]
+    fn the_new_primary_display_goes_first_and_those_that_are_off_last() {
+        let head = |name: &str, enabled| Head {
+            name: name.into(),
+            enabled,
+            ..Default::default()
+        };
+        let [left, main, tv] = [("DP-1", true), ("DP-2", true), ("HDMI-A-1", false)]
+            .map(|(name, enabled)| head(name, enabled));
+        // KWin lists them in the order they came; a display without a place has the last one.
+        let known = [(&tv, u32::MAX), (&left, 2), (&main, 1)];
+        let names = |changes: &[Change]| {
+            let order = order(&known, changes).into_iter();
+            order
+                .map(|at| known[at].0.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        let set = |name, enabled, primary| Change {
+            enabled,
+            primary,
+            ..Change::of(name)
+        };
+        assert_eq!(names(&[]), ["DP-2", "DP-1", "HDMI-A-1"]);
+        assert_eq!(
+            names(&[set("DP-1", None, Some(true))]),
+            ["DP-1", "DP-2", "HDMI-A-1"]
+        );
+        // One that goes off leaves its place, and one that comes on takes it.
+        assert_eq!(
+            names(&[
+                set("DP-2", Some(false), None),
+                set("HDMI-A-1", Some(true), Some(true)),
+            ]),
+            ["HDMI-A-1", "DP-1", "DP-2"]
+        );
+    }
+    #[test]
+    fn each_plasma_gets_what_its_kwin_takes() {
+        // The protocol's version in KWin 5.26, 5.27, 6.5 and 6.6.
+        assert_eq!([2, 3, 17, 18].map(enough), [false, true, true, true]);
+        assert_eq!([2, 3, 17, 18].map(own_modes), [false, false, false, true]);
+        // Without an order an older one leaves the panels where they were.
+        let moved = [Change {
+            position: Some((0, 0)),
+            ..Change::of("DP-1")
+        }];
+        assert!(arranges(17, &moved) && !arranges(18, &moved));
+        let primary = [Change {
+            primary: Some(true),
+            ..Change::of("DP-1")
+        }];
+        assert!(arranges(18, &primary));
+    }
 
     #[test]
     fn a_scale_survives_the_protocols_rounding() {

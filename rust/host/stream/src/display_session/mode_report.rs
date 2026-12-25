@@ -63,12 +63,17 @@ impl ModeReportState {
                 {
                     requested.1 = None;
                 }
+                #[cfg(target_os = "linux")]
+                let only = butterpollo_win_display::display::virtual_display_only_refresh();
+                #[cfg(not(target_os = "linux"))]
+                let only = None;
                 if self.hdr_fell_back {
                     butterpollo_media_policy::display_policy::report_mode_keeping_hdr(
                         &self.warnings,
                         requested,
                         *actual,
                         self.stream_rate,
+                        only,
                     );
                 } else {
                     butterpollo_media_policy::display_policy::report_mode(
@@ -76,6 +81,7 @@ impl ModeReportState {
                         requested,
                         *actual,
                         self.stream_rate,
+                        only,
                     );
                 }
             }

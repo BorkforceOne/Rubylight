@@ -1449,6 +1449,7 @@
 "Display name": "Отображаемое имя",
 "Display overrides": "Настройки дисплея",
 "Display phase lock": "Фазовая синхронизация экрана",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "Частота дисплея {value} Гц, а трансляции — {value2} FPS. Новых кадров не может быть больше, чем показывает дисплей. На этом рабочем столе виртуальный дисплей без драйвера дисплея Rubylight работает на {value3} Гц. Установите драйвер или транслируйте монитор, который поддерживает эту частоту.",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "Частота дисплея {value} Гц, а трансляции — {value2} FPS. Возможно, дисплей не поддерживает нужную частоту или её удерживает другая трансляция. Новых кадров не может быть больше, чем показывает дисплей. Выберите поддерживаемую частоту или виртуальный дисплей.",
 "Display refresh rate": "Частота обновления дисплея",
 "Display resolution": "Разрешение дисплея",

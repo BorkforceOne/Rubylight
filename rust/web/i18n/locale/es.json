@@ -1442,6 +1442,7 @@
 "Display name": "Nombre visible",
 "Display overrides": "Excepciones de pantalla",
 "Display phase lock": "Bloqueo de fase de pantalla",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "La pantalla va a {value} Hz y la transmisión a {value2} fps. No puede haber más imágenes nuevas de las que muestra la pantalla. En este escritorio, una pantalla virtual va a {value3} Hz sin el controlador de pantalla de Rubylight. Instala el controlador o transmite un monitor que admita la frecuencia.",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "La pantalla va a {value} Hz y la transmisión a {value2} fps. Puede que la pantalla no admita la frecuencia pedida o que otra transmisión la tenga fijada. No puede haber más imágenes nuevas de las que muestra la pantalla. Elige una frecuencia compatible o una pantalla virtual.",
 "Display refresh rate": "Frecuencia de actualización de pantalla",
 "Display resolution": "Resolución de pantalla",

@@ -1442,6 +1442,7 @@
 "Display name": "显示名称",
 "Display overrides": "显示器单独设置",
 "Display phase lock": "显示相位锁定",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "显示器为 {value} Hz，串流为 {value2} fps。新画面的数量不会超过显示器的刷新率。在此桌面环境中，如果没有 Rubylight 的显示驱动程序，虚拟显示器以 {value3} Hz 运行。请安装该驱动程序，或串流支持该刷新率的显示器。",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "显示器为 {value} Hz，串流为 {value2} fps。显示器可能不支持所需的刷新率，或被其他串流占用。新画面的数量不会超过显示器的刷新率。请选择支持的刷新率或虚拟显示器。",
 "Display refresh rate": "显示器刷新率",
 "Display resolution": "显示器分辨率",
