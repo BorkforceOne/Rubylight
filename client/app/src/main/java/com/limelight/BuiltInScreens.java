@@ -44,9 +44,11 @@ public final class BuiltInScreens {
             this.height = height;
         }
 
-        static Screen of(Display display) {
+        /** {@code builtIn}: the ones Android calls that ({@link #named}), whatever their type says or does not. */
+        static Screen of(Display display, Set<Integer> builtIn) {
             Display.Mode mode = display.getMode();
-            return new Screen(display.getDisplayId(), display.getFlags(), type(display), display.isValid(), display.getName(),
+            int type = builtIn.contains(display.getDisplayId()) ? TYPE_INTERNAL : type(display);
+            return new Screen(display.getDisplayId(), display.getFlags(), type, display.isValid(), display.getName(),
                     mode == null ? 0 : mode.getPhysicalWidth(), mode == null ? 0 : mode.getPhysicalHeight());
         }
 
@@ -84,9 +86,10 @@ public final class BuiltInScreens {
         Display main = manager == null ? null : manager.getDisplay(mainId);
         if (main == null) return null;
         Map<Integer, Display> displays = all(manager);
+        Set<Integer> builtIn = named(manager);
         java.util.List<Screen> screens = new java.util.ArrayList<>();
-        for (Display display : displays.values()) screens.add(Screen.of(display));
-        Screen picked = pickForPanel(Screen.of(main), screens);
+        for (Display display : displays.values()) screens.add(Screen.of(display, builtIn));
+        Screen picked = pickForPanel(Screen.of(main, builtIn), screens);
         return picked == null ? null : displays.get(picked.id);
     }
 
@@ -100,9 +103,10 @@ public final class BuiltInScreens {
         DisplayManager manager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         if (manager == null) return "none";
         StringBuilder text = new StringBuilder();
+        Set<Integer> builtIn = named(manager);
         for (Display display : all(manager).values()) {
             if (text.length() > 0) text.append("; ");
-            text.append(Screen.of(display));
+            text.append(Screen.of(display, builtIn));
         }
         return text.toString();
     }

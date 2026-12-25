@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowDisplayManager;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.time.Duration;
+import java.util.Collections;
 
 /** When a stream puts its Control Center on a handheld's second screen, and what a tap there does to the stream. */
 @RunWith(RobolectricTestRunner.class)
@@ -50,6 +51,14 @@ public class GameSecondScreenTest {
         Display display = game.getSystemService(DisplayManager.class).getDisplay(displayId);
         ReflectionHelpers.setField(display, "mType", BuiltInScreens.TYPE_INTERNAL);
         ReflectionHelpers.setField(display, "mFlags", Display.FLAG_PRESENTATION);
+    }
+
+    @Test
+    public void aDisplayAndroidCallsBuiltInIsOneWhateverItsTypeSays() {
+        Display display = game.getSystemService(DisplayManager.class).getDisplay(displayId);
+        ReflectionHelpers.setField(display, "mType", BuiltInScreens.TYPE_UNKNOWN);
+        assertEquals(BuiltInScreens.TYPE_UNKNOWN, BuiltInScreens.Screen.of(display, Collections.emptySet()).type);
+        assertEquals(BuiltInScreens.TYPE_INTERNAL, BuiltInScreens.Screen.of(display, Collections.singleton(displayId)).type);
     }
 
     @After
