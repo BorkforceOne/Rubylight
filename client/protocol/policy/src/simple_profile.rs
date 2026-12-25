@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 /// What the stream should favour: the measured recommendation, a smooth cadence, a balance, or the
-/// lowest delay.
+/// low delay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Smoothness {
@@ -29,7 +29,7 @@ pub enum Smoothness {
     /// One picture per stream turn, always the newest: smooth fixed-refresh pacing with lower delay
     /// than Smoothest. Variable refresh rate is off so it does not override Balanced pacing.
     Balanced,
-    /// Immediate presentation without waiting for V-Sync, VRR, or fractional holds: lowest delay.
+    /// Immediate presentation without waiting for V-Sync, VRR, or fractional holds: low delay.
     LowestDelay,
 }
 
@@ -118,7 +118,7 @@ impl Smoothness {
             Self::Auto => "Auto (recommended)",
             Self::Smoothest => "Smoothest",
             Self::Balanced => "Balanced",
-            Self::LowestDelay => "Lowest delay",
+            Self::LowestDelay => "Low delay",
         }
     }
 }
@@ -301,13 +301,13 @@ pub struct Values {
     pub fps: Option<u32>,
     pub pacing: Pacing,
     /// Variable refresh rate where the screen offers it (Auto only; Balanced, Smoothest, and
-    /// Lowest delay keep VRR off so their own pacing or immediate presentation takes effect).
+    /// Low delay keep VRR off so their own pacing or immediate presentation takes effect).
     pub vrr: bool,
-    /// V-Sync (desktop): on for Auto, Balanced, and Smoothest; off for Lowest delay so frames show
+    /// V-Sync (desktop): on for Auto, Balanced, and Smoothest; off for Low delay so frames show
     /// immediately. Platforms without a V-Sync switch ignore this field.
     pub vsync: bool,
     /// Fractional V-Sync (2x–4x even cadence hold): on for Auto, Balanced, and Smoothest; off for
-    /// Lowest delay so frames on higher-refresh displays never wait for a held turn.
+    /// Low delay so frames on higher-refresh displays never wait for a held turn.
     pub fractional_vsync: bool,
     /// The decoding and input switches that cut latency stay on.
     pub latency_switches: bool,
@@ -412,7 +412,7 @@ pub fn values(choices: Choices, capabilities: &Capabilities) -> Values {
             Smoothness::Smoothest => Pacing::Smoothest,
         },
         // Only Auto uses VRR where the screen offers it: Balanced and Smoothest turn VRR off so
-        // their fixed-refresh pacing is not overridden by VRR, and Lowest delay turns VRR, V-Sync,
+        // their fixed-refresh pacing is not overridden by VRR, and Low delay turns VRR, V-Sync,
         // and fractional V-Sync off so frames present immediately.
         vrr: choices.smoothness == Smoothness::Auto && display.vrr,
         vsync: choices.smoothness != Smoothness::LowestDelay,
@@ -428,7 +428,7 @@ pub fn values(choices: Choices, capabilities: &Capabilities) -> Values {
         hdr,
         adaptive_bitrate: choices.picture == Picture::SaveData,
         // Adaptive quality belongs to the Picture row, not Smoothness: Save data alone turns the
-        // quality ladder on, including under Lowest delay, whose own keys are pacing and syncs.
+        // quality ladder on, including under Low delay, whose own keys are pacing and syncs.
         adaptive_quality: if choices.picture == Picture::SaveData {
             AdaptiveQuality::SavePower
         } else {
@@ -437,7 +437,7 @@ pub fn values(choices: Choices, capabilities: &Capabilities) -> Values {
     }
 }
 
-/// The values to compare settings with `pacing` against. Settings stored while Lowest latency was the
+/// The values to compare settings with `pacing` against. Settings stored while Low latency was the
 /// default keep it, and still read as Auto.
 pub fn values_beside(
     choices: Choices,
@@ -553,6 +553,8 @@ pub mod json {
         #[serde(default)]
         host: Option<Host>,
         #[serde(default)]
+        standard_pacing: Pacing,
+        #[serde(default)]
         current: Option<Current>,
     }
 
@@ -569,7 +571,7 @@ pub mod json {
             display: request.display.unwrap_or_default(),
             decoder: request.decoder.unwrap_or_default(),
             host: request.host.unwrap_or_default(),
-            standard_pacing: Pacing::default(),
+            standard_pacing: request.standard_pacing,
         }
     }
 

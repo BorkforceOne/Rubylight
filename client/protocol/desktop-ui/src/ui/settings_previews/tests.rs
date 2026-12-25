@@ -48,7 +48,7 @@ fn on_a_refresh(time: f32) -> bool {
 
 #[test]
 fn every_pacing_shows_a_frame_after_it_arrives_and_in_order() {
-    for choice in FramePacing::ALL {
+    for &choice in FramePacing::ALL {
         let (times, kept) = paced(choice);
         for frame in 0..pacing::FRAMES {
             assert!(
@@ -128,8 +128,11 @@ fn no_two_values_of_a_setting_draw_the_same_picture() {
     };
     differ(
         FramePacing::ALL
-            .map(|choice| Picture::Pacing(choice, choice.forces_vsync()).pose())
-            .to_vec(),
+            .iter()
+            .map(|&choice| Picture::Pacing(choice, choice.forces_vsync()))
+            .filter(|picture| picture.tells_the_value())
+            .map(Picture::pose)
+            .collect(),
         "Frame pacing",
     );
     differ(
@@ -306,8 +309,9 @@ fn each(shapes: &[Shape], visit: &mut dyn FnMut(&Shape)) {
 
 fn pictures() -> Vec<Picture> {
     let mut all: Vec<Picture> = FramePacing::ALL
-        .map(|choice| Picture::Pacing(choice, choice.forces_vsync()))
-        .to_vec();
+        .iter()
+        .map(|&choice| Picture::Pacing(choice, choice.forces_vsync()))
+        .collect();
     all.extend([false, true].map(|hdr| Picture::Tone { hdr }));
     all.extend(
         [

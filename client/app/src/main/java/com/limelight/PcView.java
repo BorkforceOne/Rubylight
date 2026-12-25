@@ -15,6 +15,7 @@ import com.limelight.grid.PcGridAdapter;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.PairingManager.PairState;
+import com.limelight.preferences.BalancedPacingNotice;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.GlRendererProbe;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -180,7 +181,8 @@ public class PcView extends NightjarActivity implements AdapterFragmentCallbacks
             setShouldDockBigOverlays(false);
         }
 
-        // Set default preferences if we've never been run
+        // Set default preferences if we've never been run. They fill in what older settings don't hold.
+        PreferenceConfiguration.keepEarlierPacing(this);
         PreferenceManager.setDefaultValues(this, R.xml.preferences, false);
 
         TopAppBar.configure(this, R.id.home_toolbar, getString(R.string.library_computers), 0);
@@ -453,7 +455,7 @@ public class PcView extends NightjarActivity implements AdapterFragmentCallbacks
         super.onResume();
 
         // Display a decoder crash notification if we've returned after a crash
-        UiHelper.showDecoderCrashDialog(this);
+        if (!UiHelper.showDecoderCrashDialog(this) && completeOnCreateCalled) BalancedPacingNotice.show(this);
 
         inForeground = true;
         viewChrome.onResume();

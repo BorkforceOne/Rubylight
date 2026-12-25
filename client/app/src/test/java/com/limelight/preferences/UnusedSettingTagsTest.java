@@ -26,7 +26,8 @@ public class UnusedSettingTagsTest {
     @Before
     public void clear() {
         prefs = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
-        prefs.edit().clear().commit();
+        // Most of these settings belong to Low latency.
+        prefs.edit().clear().putString("frame_pacing", "latency").commit();
     }
 
     private String reason(String key) {
@@ -42,16 +43,18 @@ public class UnusedSettingTagsTest {
             prefs.edit().putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, true).commit();
             assertNull(reason(key));
             prefs.edit().putString("frame_pacing", "balanced").commit();
-            assertEquals("Not used without Lowest latency", reason(key));
+            assertEquals("Not used without Low latency", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));
             prefs.edit().putString("video_format", "forcepyrowave")
                     .putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, false).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, false).commit();
-            assertEquals("Not used without Lowest latency", reason(key));
-            prefs.edit().remove("frame_pacing").commit();
-            assertNull(reason(key));
+            assertEquals("Not used without Low latency", reason(key));
+            for (String latency : new String[] {"latency", "ultra"}) {
+                prefs.edit().putString("frame_pacing", latency).commit();
+                assertNull(latency, reason(key));
+            }
         } finally {
             com.limelight.binding.video.DisplayFrameRatePolicy.vrrOfferedOverride = null;
         }
@@ -123,16 +126,19 @@ public class UnusedSettingTagsTest {
     public void fractionalVsyncNamesWhatShowsFramesWithoutIt() {
         String key = SettingRules.FRACTIONAL_VSYNC;
         screenAt(120f);
-        assertNull("Lowest latency, the default", reason(key));
+        assertNull("Low latency", reason(key));
         // Balanced shows a stream at a half to a quarter of the refresh from the vsync callback, at that
         // cadence already, and sends no phase report there.
         prefs.edit().putString("frame_pacing", "balanced").commit();
         assertTrue(reason(key).startsWith("Not used with Balanced"));
+        prefs.edit().putString("frame_pacing", "ultra").commit();
+        assertEquals("Not used with Ultra low latency", reason(key));
         prefs.edit().putString("frame_pacing", "smoothness").commit();
         assertEquals("Not used with Smoothest video", reason(key));
         prefs.edit().putString("frame_pacing", "cap-fps").commit();
         assertEquals("Not used with Balanced with FPS limit", reason(key));
-        prefs.edit().clear().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
+        prefs.edit().clear().putString("frame_pacing", "latency")
+                .putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
         if (SettingRules.vrrOn(RuntimeEnvironment.getApplication(), prefs)) {
             assertEquals("Not used with Variable refresh rate", reason(key));
         } else {
@@ -214,7 +220,7 @@ public class UnusedSettingTagsTest {
         if (SettingRules.vrrOn(RuntimeEnvironment.getApplication(), prefs)) {
             assertEquals("Not used with Variable refresh rate", reason(key));
         }
-        prefs.edit().clear().putBoolean(SettingRules.PHASE_LOCK, false).commit();
+        prefs.edit().clear().putString("frame_pacing", "latency").putBoolean(SettingRules.PHASE_LOCK, false).commit();
         assertEquals("Not used without Display phase lock", reason(SettingRules.FRACTIONAL_VSYNC));
     }
 
@@ -260,7 +266,7 @@ public class UnusedSettingTagsTest {
             // Standard is always valid.
             assertNull(reason(key));
 
-            // Follow PC frame timing is active on Lowest latency direct output, supersedes
+            // Follow PC frame timing is active on Low latency direct output, supersedes
             // Fractional V-Sync, and keeps Display phase lock active.
             prefs.edit().putString(key, "host_timing").commit();
             assertNull(reason(key));
@@ -279,7 +285,7 @@ public class UnusedSettingTagsTest {
             assertNull(reason(key));
             assertEquals("Not used with Fast V-Sync", reason(SettingRules.PHASE_LOCK));
 
-            // Immediate is active on direct Lowest latency and disables Phase Lock + Fractional V-Sync.
+            // Immediate is active on direct Low latency and disables Phase Lock + Fractional V-Sync.
             screenAt(120f);
             prefs.edit().putString(key, "immediate").commit();
             assertNull(reason(key));
@@ -304,9 +310,19 @@ public class UnusedSettingTagsTest {
                     .commit();
             screenAt(120f);
 
+            // Ultra low latency makes no frame wait, so it leaves out the methods that do.
+            prefs.edit().putString("frame_pacing", "ultra").commit();
+            assertNull(reason(key));
+            for (String waits : new String[] {"host_timing", "fast_vsync"}) {
+                prefs.edit().putString(key, waits).commit();
+                assertEquals("Not used with Ultra low latency", reason(key));
+                assertNull("the phase lock goes on", reason(SettingRules.PHASE_LOCK));
+            }
+            prefs.edit().putString(key, "immediate").commit();
+
             // Ineligible modes report the exact blocking setting while keeping the saved selection.
             prefs.edit().putString("frame_pacing", "balanced").commit();
-            assertEquals("Not used without Lowest latency", reason(key));
+            assertEquals("Not used without Low latency", reason(key));
             prefs.edit().putString("frame_pacing", "latency")
                     .putString("upscaling_mode", "fsr1").commit();
             assertTrue(reason(key).startsWith("Not used with "));

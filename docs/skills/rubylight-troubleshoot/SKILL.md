@@ -48,7 +48,7 @@ A stutter every few seconds or minutes in a steady rhythm on Wi-Fi is usually a 
 
 ### 2. Controls feel delayed
 
-Look at `round_trip_ms`, the network queue and the encode time. Then ask about the display: a TV's **Game mode** often removes more delay than any setting here. In Nightjar, **Frame pacing: Lowest latency**. A Bluetooth controller or a wireless hop on both ends adds delay too.
+Look at `round_trip_ms`, the network queue and the encode time. Then ask about the display: a TV's **Game mode** often removes more delay than any setting here. In Nightjar, **Frame pacing: Low latency**, or **Ultra low latency** for the least there is at the price of less even motion. A Bluetooth controller or a wireless hop on both ends adds delay too.
 
 ### 3. The picture is blocky, breaks up or freezes
 

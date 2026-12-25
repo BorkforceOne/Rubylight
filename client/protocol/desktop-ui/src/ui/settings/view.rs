@@ -168,7 +168,7 @@ pub(in crate::ui) fn simple_smoothness_name(value: simple::Smoothness) -> &'stat
         simple::Smoothness::Auto => en("Auto (recommended)"),
         simple::Smoothness::Smoothest => en("Smoothest"),
         simple::Smoothness::Balanced => en("Balanced"),
-        simple::Smoothness::LowestDelay => en("Lowest delay"),
+        simple::Smoothness::LowestDelay => en("Low delay"),
     }
 }
 
@@ -230,7 +230,7 @@ pub(crate) fn simple_current(
         FramePacing::Latency => Some(simple::Pacing::Latency),
         FramePacing::Balanced => Some(simple::Pacing::Balanced),
         FramePacing::Smoothness => Some(simple::Pacing::Smoothest),
-        FramePacing::CapFps => None,
+        FramePacing::Ultra | FramePacing::CapFps => None,
     };
     let bitrate_milli = match (s.bitrate_kbps, default_kbps) {
         (0, _) => None,

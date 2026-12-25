@@ -909,6 +909,24 @@ fn kms_late_commit_absorbs_single_jitter_crossing_and_drains_sustained_queue() {
     assert_eq!((pic.unwrap().decoded.ready_us, dropped), (402_000, 2));
 }
 
+/// The newest picture is shown at once, on a display faster than the stream too.
+#[cfg(not(target_vendor = "apple"))]
+#[test]
+fn ultra_low_latency_shows_the_newer_of_a_pair_on_a_kms_plane() {
+    for (interval_us, fps) in [(16_667, 60), (6_944, 60)] {
+        let mut pacer =
+            Pacer::new(PacingMode::Vsync, interval_us).with_frame_pacing(FramePacing::Ultra, fps);
+        pacer.accept(decoded(100_000));
+        pacer.accept(decoded(112_000));
+        let (pic, dropped) = pacer.take_due_for_kms(112_667, true);
+        assert_eq!(
+            (pic.unwrap().decoded.ready_us, dropped),
+            (112_000, 1),
+            "{fps} fps, a refresh every {interval_us} us"
+        );
+    }
+}
+
 #[test]
 fn link_profile_selection_and_pacer_propagation() {
     assert_eq!(

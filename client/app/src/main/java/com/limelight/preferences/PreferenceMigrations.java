@@ -40,6 +40,8 @@ final class PreferenceMigrations {
     private PreferenceMigrations() {}
 
     static void resetStreamingSettings(Context context) {
+        // The first thing this version does may be this reset: a missing pacing is still Low latency then.
+        keepEarlierPacing(context);
         String crashHostUuid = context.getSharedPreferences("DecoderTombstone", Context.MODE_PRIVATE)
                 .getString("CrashHostUuid", null);
         if (crashHostUuid != null) {
@@ -48,6 +50,9 @@ final class PreferenceMigrations {
         StreamProfiles.clearVideoOverrides(context);
         AppStreamSettings.clearVideoOverrides(context, crashHostUuid);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        // Who has either low latency mode, or answered to keep it, doesn't get Balanced from a crash.
+        boolean lowLatency = PreferenceResolution.framePacingValue(PreferenceResolution.storedFramePacing(context))
+                == PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
         prefs.edit()
                 // Keep migration version at or above native defaults so readPreferences() won't undo the crash reset.
                 .putInt(PREFS_VERSION_PREF_STRING, Math.max(prefs.getInt(PREFS_VERSION_PREF_STRING, 0), PROFILE_NATIVE_VERSION))
@@ -77,7 +82,8 @@ final class PreferenceMigrations {
                 .remove(SimpleProfile.VRR_OPT_IN)
                 .remove(SimpleProfile.VRR_LAST)
                 .remove(CONTENT_RATE_FRAME_RATE_PREF_STRING)
-                .remove(FRAME_PACING_PREF_STRING)
+                // Written, not removed: a missing one is from a version whose default was Low latency (keepEarlierPacing).
+                .putString(FRAME_PACING_PREF_STRING, lowLatency ? FramePacingChoice.LATENCY : DEFAULT_FRAME_PACING)
                 .remove(FRACTIONAL_VSYNC_PREF_STRING)
                 .remove(PHASE_LOCK_PREF_STRING)
                 .remove(PreferenceConfiguration.LOW_LATENCY_RELEASE_MODE_PREF_STRING)
@@ -117,13 +123,16 @@ final class PreferenceMigrations {
         }
         SharedPreferences.Editor editor = prefs.edit();
         if (version < NATIVE_DEFAULTS_VERSION) {
+            // Low latency stays (keepEarlierPacing), and BalancedPacingNotice asks about it.
+            String pacing = FramePacingChoice.LATENCY.equals(prefs.getString(FRAME_PACING_PREF_STRING, null))
+                    ? FramePacingChoice.LATENCY : DEFAULT_FRAME_PACING;
             String fps = Integer.toString(DisplayFrameRatePolicy.streamFrameRate(panelMaxHz));
             editor.putString(RESOLUTION_PREF_STRING, nativeResolution)
                     .putString(FPS_PREF_STRING, fps)
                     .putInt(BITRATE_PREF_STRING, PreferenceResolution.getDefaultBitrate(nativeResolution, fps))
                     .putBoolean(BITRATE_USER_SET_PREF_STRING, false)
                     .remove(BITRATE_PREF_OLD_STRING)
-                    .putString(FRAME_PACING_PREF_STRING, DEFAULT_FRAME_PACING)
+                    .putString(FRAME_PACING_PREF_STRING, pacing)
                     .putString(UPSCALING_PREF_STRING, "off")
                     // Off was only the default of these installs, not a choice (migrateAv1LowLatencyOff).
                     .remove("checkbox_codec_low_latency")
@@ -135,8 +144,42 @@ final class PreferenceMigrations {
         return true;
     }
 
+    /**
+     * Balanced is the default of new installs alone. One without any settings is new: it gets Balanced here, whatever
+     * else can't be read yet, and there is nothing to ask. Every other keeps the Low latency it streamed with ({@link #keepPacingOfSettings}).
+     */
+    static void keepEarlierPacing(Context context) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        if (prefs.getAll().isEmpty()) {
+            prefs.edit().putString(FRAME_PACING_PREF_STRING, DEFAULT_FRAME_PACING).apply();
+            BalancedPacingNotice.nothingToAsk(context);
+        } else {
+            keepPacingOfSettings(context);
+        }
+    }
+
+    /**
+     * Before 8.1.3 a missing frame pacing meant Low latency (a reset after crashes removed it), and settings older than
+     * the native defaults got it with them, whatever they held. Both keep that, and {@link BalancedPacingNotice} asks. Such
+     * old ones with Balanced have it by choice, or from the defaults this version just stored: nothing to ask. A
+     * restored backup goes through this too, before anything stores the new default for what it doesn't hold.
+     */
+    static void keepPacingOfSettings(Context context) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        // Folds the older switch the pacing replaced.
+        String stored = prefs.contains(LEGACY_DISABLE_FRAME_DROP_PREF_STRING) ? PreferenceResolution.storedFramePacing(context)
+                : prefs.getString(FRAME_PACING_PREF_STRING, null);
+        boolean beforeNativeDefaults = prefs.getInt(PREFS_VERSION_PREF_STRING, 0) < NATIVE_DEFAULTS_VERSION;
+        if (beforeNativeDefaults && FramePacingChoice.BALANCED.equals(stored)) {
+            BalancedPacingNotice.nothingToAsk(context);
+        } else if (stored == null || beforeNativeDefaults) {
+            prefs.edit().putString(FRAME_PACING_PREF_STRING, FramePacingChoice.LATENCY).apply();
+        }
+    }
+
     static void migrateToNativeDefaults(Context context) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        keepEarlierPacing(context);
         int version = prefs.getInt(PREFS_VERSION_PREF_STRING, 0);
         if (version < FOLLOW_SCREEN_VERSION) {
             String nativeResolution = PreferenceResolution.nativeResolution(context);

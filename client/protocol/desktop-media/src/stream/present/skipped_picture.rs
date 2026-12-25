@@ -21,7 +21,7 @@ pub(in crate::stream::present) const PICTURES_SHORTEN: u32 = 1024;
 /// The same for Balanced (~34 s at 120 fps), whose pictures come out evener that way while the display
 /// tells no refreshes (`Pacer::host_grid`). Where it needs the longer hold, each step down loses
 /// pictures until it grows back: in a composed window at 120 Hz recorded arrivals lost 86 a minute with
-/// Lowest latency's and 57 with this, but took 2 ms longer, nearly all of both from the way back
+/// Low latency's and 57 with this, but took 2 ms longer, nearly all of both from the way back
 /// after [`SkippedPicture::missed`]. On the refresh grid the hold did not grow at all.
 const PICTURES_SHORTEN_BALANCED: u32 = 4096;
 /// One refused present in so many of those lets it get a step shorter (1.56%): late pictures now
@@ -79,6 +79,8 @@ pub struct SkippedPicture {
     pub(in crate::stream::present) missed: u32,
     /// Whether the last window reached `MISSED_WAIT`.
     missed_often: bool,
+    /// Ultra low latency: neither misses nor refusals make each picture wait its turn.
+    never_holds: bool,
     /// Pictures until misses count, on a new stream or display.
     pub(in crate::stream::present) settling: u32,
     /// Refusals kept coming even once the hold passed a whole refresh: wait for each picture's
@@ -108,6 +110,7 @@ impl SkippedPicture {
             missed_of: 0,
             missed: 0,
             missed_often: false,
+            never_holds: false,
             settling: MISSED_OF,
             waiting: false,
             resumed_pending: false,
@@ -116,11 +119,13 @@ impl SkippedPicture {
         }
     }
 
-    /// Lowest latency takes a longer hold back quickly, Balanced slowly.
+    /// Low latency takes a longer hold back quickly, Balanced slowly. Misses never lengthen Ultra low
+    /// latency's: that keeps every picture a refresh behind for over a minute.
     pub fn with_frame_pacing(mut self, frame_pacing: FramePacing) -> Self {
         if frame_pacing == FramePacing::Balanced {
             self.pictures_shorten = PICTURES_SHORTEN_BALANCED;
         }
+        self.never_holds = frame_pacing.never_holds();
         self
     }
 
@@ -147,7 +152,7 @@ impl SkippedPicture {
     /// leaves the decoder alone. It comes back a step at a time, like any hold that grew. Returns
     /// the new hold when it grew.
     pub fn missed(&mut self, frame_us: u64, refresh_us: u64) -> Option<std::time::Duration> {
-        if self.settling > 0 || !a_picture_a_refresh(frame_us, refresh_us) {
+        if self.never_holds || self.settling > 0 || !a_picture_a_refresh(frame_us, refresh_us) {
             return None;
         }
         self.missed += 1;
@@ -216,8 +221,8 @@ impl SkippedPicture {
     /// A picture was refused. Refused often on a stream with a picture a refresh, the hold grows
     /// until they stop; if refusals still keep coming past a whole refresh (alternating refused
     /// and shown frames never hit `REFUSED_IN_A_ROW`), wait for each picture's turn until a clean
-    /// window lets no-wait presents try again. A stream faster than the display is refused by
-    /// design. Returns the new hold when it grew.
+    /// window lets no-wait presents try again, except in Ultra low latency. A stream faster than the
+    /// display is refused by design. Returns the new hold when it grew.
     pub fn skipped(
         &mut self,
         now_us: u64,
@@ -243,6 +248,13 @@ impl SkippedPicture {
         self.refused = 0;
         self.widen_cooldown = WIDEN_COOLDOWN;
         if self.hold_us > refresh_us {
+            // Ultra low latency goes on refusing: on a display faster than the stream, waiting for
+            // each picture's turn puts them all about a refresh behind and saves hardly any. A hold
+            // that grew delays nothing by itself, a refused present only tries again for longer and
+            // is out as soon as the display takes it.
+            if self.never_holds {
+                return None;
+            }
             self.waiting = true;
             if std::mem::take(&mut self.resumed_pending) {
                 self.resume_failures = self.resume_failures.saturating_add(1);

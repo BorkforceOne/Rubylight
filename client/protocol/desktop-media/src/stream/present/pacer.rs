@@ -96,7 +96,7 @@ pub fn refresh_grid(refresh_us: i64, period_ns: i64) -> Grid {
 
 /// The share of pictures, in percent, that Balanced waits for on the refresh grid, where a late one
 /// costs a whole refresh. With the clock's own 60 recorded arrivals came out no evener than with
-/// Lowest latency at 120 Hz (`tests/recorded.rs`).
+/// Low latency at 120 Hz (`tests/recorded.rs`).
 const BALANCED_PERCENTILE: u8 = 95;
 
 /// How long Balanced counts refreshes on from the last one the display told of.
@@ -182,11 +182,16 @@ pub fn deadline_before_refresh(refresh_hz: f32) -> i64 {
     (3_000.0 + refresh_us / 4.0).min(refresh_us * 3.0 / 5.0) as i64
 }
 
-/// Whether fractional V-Sync stands aside for VRR: VRR is active on this display (`vrr_active`,
-/// false when VRR is off or when the display check fell back to V-Sync on a fixed-refresh or
-/// windowed display), or the pacing shows pictures as they come.
-pub fn fractional_vsync_stands_aside(vrr_active: bool, mode: PacingMode) -> bool {
-    vrr_active || mode != PacingMode::Vsync
+/// Whether fractional V-Sync stands aside: VRR is wanted and the display check did not fall back to
+/// V-Sync (`fell_back`: a fixed-refresh or windowed display), the pacing shows pictures as they come,
+/// or the player picked Ultra low latency, whether VRR is wanted or not.
+pub fn fractional_vsync_stands_aside(
+    vrr_wanted: bool,
+    fell_back: bool,
+    mode: PacingMode,
+    frame_pacing: FramePacing,
+) -> bool {
+    vrr_wanted && !fell_back || frame_pacing.never_holds() || mode != PacingMode::Vsync
 }
 
 /// The draws a held picture's margin follows (`DrawTime`): 32, half a second at 60 fps.
@@ -303,7 +308,7 @@ pub fn path_deadline_us(uncomposed: bool, commit_us: Option<u64>, refresh_hz: f3
 /// the next one.
 ///
 /// Two keep the refresh itself (`aims_at_the_refresh`): exclusive fullscreen that skips instead of
-/// waiting, and Lowest latency whose presents wait where often nothing composes (`quickest`: a KMS
+/// waiting, and Low latency whose presents wait where often nothing composes (`quickest`: a KMS
 /// plane, X11). There the earlier aim showed its pictures later, by calculation about 4 ms on a KMS
 /// plane. A picture fractional V-Sync holds for its turn is aimed at the hold's own target instead
 /// (`phase::held_present_lead_us`, the refresh it is presented in plus the guard
@@ -341,7 +346,10 @@ pub fn skips_instead_of_waiting(
     refresh_hz: f32,
 ) -> bool {
     mode == PacingMode::Vsync
-        && matches!(frame_pacing, FramePacing::Latency | FramePacing::Balanced)
+        && matches!(
+            frame_pacing,
+            FramePacing::Ultra | FramePacing::Latency | FramePacing::Balanced
+        )
         && refresh_hz > 0.0
         && frame_us as f64 <= 1_020_000.0 / f64::from(refresh_hz)
 }
@@ -656,7 +664,7 @@ impl Pacer {
     /// FPS limit, the smoothest pacing, and Balanced straight to the display (KMS) at its own rate.
     pub fn in_order(&self) -> bool {
         match self.frame_pacing {
-            FramePacing::Latency => false,
+            FramePacing::Ultra | FramePacing::Latency => false,
             FramePacing::Balanced => self.kms && self.at_display_rate(),
             FramePacing::CapFps | FramePacing::Smoothness => true,
         }
@@ -837,7 +845,7 @@ impl Pacer {
     /// so the refresh it picks is one the picture can still make; it is presented that much before
     /// the clock's release (`lead_us` ahead of the deadline), never before it is ready.
     ///
-    /// Shown at once instead, as with Lowest latency: a picture with no cadence to keep
+    /// Shown at once instead, as with Low latency: a picture with no cadence to keep
     /// (`PresentClock::on_cadence`), like the first ones after a still screen, and each one while the
     /// display has told no refresh for a second. Counted from an old one, a refresh could be off.
     fn schedule_on_grid(&mut self, decoded: &Decoded) -> (u64, i64, bool) {
@@ -888,7 +896,7 @@ impl Pacer {
     /// late-commit is active (`kms_late_commit == true`, nightjar#412): a single transient two-deep
     /// arrival across the commit deadline shows both frames in turn, while a genuine standing
     /// queue (`>= 4` consecutive refreshes, a stale front frame, or `>= 3` due frames) drains
-    /// immediately to keep display latency low.
+    /// immediately to keep display latency low. Ultra low latency takes the newer of every pair.
     pub fn take_due_for_kms(
         &mut self,
         now_us: u64,
@@ -914,6 +922,7 @@ impl Pacer {
         let mut pending = super::super::pipeline::lock(&self.pending);
         let transient_pair = !keeps_every_picture
             && kms_late_commit
+            && !self.frame_pacing.never_holds()
             && self.kms_two_deep_streak < KMS_SUSTAINED_QUEUE_REFRESHES - 1
             && pending.iter().take(3).take_while(|p| due(p)).count() == 2
             && !pending.front().is_some_and(stale);

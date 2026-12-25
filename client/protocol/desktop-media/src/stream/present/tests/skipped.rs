@@ -58,7 +58,12 @@ fn without_vrr_honors_explicit_vsync_override_across_frame_pacing_modes() {
 fn a_stream_with_no_refreshes_to_spare_skips_instead_of_waiting() {
     let skips =
         |pacing, fps, hz| skips_instead_of_waiting(PacingMode::Vsync, pacing, frame_us(fps), hz);
-    for pacing in [FramePacing::Latency, FramePacing::Balanced] {
+    // Ultra low latency too: where the display has refreshes to spare, skipping would lose pictures.
+    for pacing in [
+        FramePacing::Ultra,
+        FramePacing::Latency,
+        FramePacing::Balanced,
+    ] {
         for (fps, hz) in [
             (120, 120.0),
             (60, 60.0),
@@ -456,6 +461,32 @@ fn many_missed_refreshes_make_each_picture_wait_its_turn() {
     assert_eq!(looks, 8, "8.5 seconds a step at 120 Hz");
 }
 
+/// At the display's own rate a hold of a whole refresh lasts over a minute. Ultra low latency goes
+/// without, on a faster display too.
+#[cfg(not(target_vendor = "apple"))]
+#[test]
+fn many_missed_refreshes_never_make_ultra_low_latency_wait() {
+    for (pacing, frame, refresh, waits) in [
+        (FramePacing::Ultra, 8_333, 8_333, false),
+        (FramePacing::Ultra, 16_667, 16_667, false),
+        (FramePacing::Ultra, 8_333, 6_944, false),
+        (FramePacing::Latency, 8_333, 8_333, true),
+        (FramePacing::Latency, 8_333, 6_944, true),
+    ] {
+        let mut skipped = SkippedPicture::new(REFUSED_HOLD).with_frame_pacing(pacing);
+        let mut waited = false;
+        for _ in 0..8 {
+            for _ in 0..MISSED_OF {
+                skipped.shown();
+            }
+            for _ in 0..2 * MISSED_WAIT {
+                waited |= skipped.missed(frame, refresh).is_some();
+            }
+        }
+        assert_eq!(waited, waits, "{pacing:?}, {frame} on {refresh} us");
+    }
+}
+
 #[test]
 fn misses_spread_over_many_pictures_leave_the_hold_as_it_is() {
     let mut skipped = SkippedPicture::new(REFUSED_HOLD);
@@ -531,16 +562,43 @@ fn the_desktop_deadline_stays_under_most_of_a_refresh() {
 
 #[test]
 fn fractional_vsync_stands_aside_while_vrr_is_active_and_engages_on_fallback() {
+    use FramePacing::Latency;
+    use PacingMode::{HostTimes, Immediate, Vsync};
+    for (vrr_wanted, fell_back) in [(false, false), (false, true), (true, true)] {
+        assert!(
+            !fractional_vsync_stands_aside(vrr_wanted, fell_back, Vsync, Latency),
+            "VRR off or fallen back to V-Sync: held"
+        );
+    }
     assert!(
-        !fractional_vsync_stands_aside(false, PacingMode::Vsync),
-        "VRR off or fallen back to V-Sync: held"
-    );
-    assert!(
-        fractional_vsync_stands_aside(true, PacingMode::Vsync),
+        fractional_vsync_stands_aside(true, false, Vsync, Latency),
         "VRR active: fractional V-Sync stands aside"
     );
-    assert!(fractional_vsync_stands_aside(false, PacingMode::Immediate));
-    assert!(fractional_vsync_stands_aside(true, PacingMode::HostTimes));
+    assert!(fractional_vsync_stands_aside(
+        false, false, Immediate, Latency
+    ));
+    assert!(fractional_vsync_stands_aside(
+        true, false, HostTimes, Latency
+    ));
+}
+
+/// VRR is on by default: where the display doesn't follow it, Ultra low latency still holds nothing.
+#[cfg(not(target_vendor = "apple"))]
+#[test]
+fn fractional_vsync_never_holds_ultra_low_latency() {
+    for vrr_wanted in [false, true] {
+        for fell_back in [false, true] {
+            assert!(
+                fractional_vsync_stands_aside(
+                    vrr_wanted,
+                    fell_back,
+                    PacingMode::Vsync,
+                    FramePacing::Ultra
+                ),
+                "VRR wanted {vrr_wanted}, fallen back {fell_back}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -787,6 +845,34 @@ fn the_hold_stops_at_a_refresh_and_never_grows_on_a_stream_faster_than_the_displ
             faster.skipped(0, 8_333, 16_666),
             None,
             "120 fps at 60 Hz is refused by design"
+        );
+    }
+}
+
+/// Refusals that go on past a whole refresh make each picture wait its turn, about a refresh behind.
+/// Ultra low latency never does: its hold stops there and it goes on without waiting.
+#[test]
+fn refusals_never_make_ultra_low_latency_wait_for_each_pictures_turn() {
+    for (pacing, waits) in [
+        (FramePacing::Latency, true),
+        (FramePacing::Balanced, true),
+        (FramePacing::Ultra, false),
+    ] {
+        let mut skipped = SkippedPicture::new(REFUSED_HOLD).with_frame_pacing(pacing);
+        let (frame, refresh) = (8_333, 6_060);
+        let mut waited = false;
+        for _ in 0..10_000 {
+            // Two refused, one shown: never enough in a row for a single present to wait.
+            skipped.skipped(0, frame, refresh);
+            skipped.skipped(0, frame, refresh);
+            waited |= skipped.must_wait();
+            skipped.shown();
+        }
+        assert_eq!(waited, waits, "{pacing:?}");
+        assert!(
+            skipped.hold_us <= refresh + HOLD_STEP_US,
+            "{pacing:?}: {} us",
+            skipped.hold_us
         );
     }
 }

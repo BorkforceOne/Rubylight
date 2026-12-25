@@ -244,7 +244,7 @@ public class SettingsCatalogGen {
     static final int DEFAULT_TRACKPAD_SENSITIVITY = 100;
     static final int DEFAULT_TRACKPAD_SCROLL_SPEED = 50;
     static final String DEFAULT_AUDIO_CONFIG = "2";
-    static final String DEFAULT_FRAME_PACING = "latency";
+    static final String DEFAULT_FRAME_PACING = "balanced";
     static final boolean DEFAULT_ABSOLUTE_MOUSE_MODE = false;
     static final boolean DEFAULT_ENABLE_AUDIO_FX = false;
     static final boolean DEFAULT_REDUCE_REFRESH_RATE = false;
@@ -397,7 +397,7 @@ public class SettingsCatalogGen {
             {"video_scaling", "black bars", "stretch", "letterbox", "crop", "aspect ratio", "fill screen"},
             {"stream_orientation", "portrait", "landscape", "rotate screen"},
             {"checkbox_vrr", "gsync", "freesync", "screen tearing", "adaptive sync"},
-            {"frame_pacing", "vsync", "input lag", "stutter", "screen tearing", "judder", "latency"},
+            {"frame_pacing", "vsync", "input lag", "stutter", "screen tearing", "judder", "lowest latency"},
             {"checkbox_reduce_refresh_rate", "battery life", "power saving", "60 hz"},
             {"upscaling_mode", "fsr", "sharpen image", "super resolution", "sgsr"},
             {"upscaling_sharpness", "sharpen image", "cas", "soft picture"},
