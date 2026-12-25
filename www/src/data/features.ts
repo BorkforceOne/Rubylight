@@ -261,8 +261,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Ultra low latency', de: 'Ultraniedrige Latenz' },
     text: {
-      en: 'Every millisecond counts? This new choice shows each picture as soon as it can. On a Retroid Pocket 6 at 120 fps, that was about 4 ms sooner.',
-      de: 'Jede Millisekunde zählt? Diese neue Wahl zeigt jedes Bild, sobald es geht. Auf einem Retroid Pocket 6 mit 120 fps war das etwa 4 ms früher.',
+      en: 'Every millisecond counts? This new choice shows each picture as soon as it can. In our measurements on Android at 120 fps, that was about 4 ms sooner.',
+      de: 'Jede Millisekunde zählt? Diese neue Wahl zeigt jedes Bild, sobald es geht. In unseren Messungen auf Android mit 120 fps war das etwa 4 ms früher.',
     },
     on: ['android', 'windows', 'linux'],
     guide: 'nightjar/video-and-latency/#what-ultra-low-latency-leaves-out',
