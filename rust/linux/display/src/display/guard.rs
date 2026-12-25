@@ -38,7 +38,46 @@ pub struct DisplayDiagnostics {
 struct Changed {
     users: usize,
     before: Head,
-    applied: Change,
+    /// Every change asked for, also one the desktop refused or did not answer in time: it may
+    /// have made it all the same.
+    asked: Vec<Change>,
+}
+impl Changed {
+    fn change(&mut self, change: Change, apply: impl FnOnce(&Change) -> Result<()>) -> Result<()> {
+        let result = apply(&change);
+        if !self.asked.contains(&change) {
+            self.asked.push(change);
+        }
+        result
+    }
+    /// What undoes the changes the display shows now; what the user changed since stays.
+    fn undo(&self, now: &Head) -> Change {
+        let before = &self.before;
+        let shown = |is: &dyn Fn(&Change) -> bool| self.asked.iter().any(is);
+        let mode = shown(&|asked| {
+            let mode = asked.mode;
+            mode.is_some()
+                && Change {
+                    mode,
+                    ..Default::default()
+                }
+                .met_by(now)
+        });
+        let transform = shown(&|asked| asked.transform == Some(now.transform));
+        let scale = shown(&|asked| {
+            asked
+                .scale
+                .is_some_and(|scale| (scale - now.scale).abs() < 0.005)
+        });
+        let hdr = shown(&|asked| asked.hdr.is_some() && asked.hdr == now.hdr);
+        Change {
+            mode: before.mode.filter(|_| mode),
+            transform: transform.then_some(before.transform),
+            scale: scale.then_some(before.scale),
+            hdr: before.hdr.filter(|_| hdr),
+            ..Change::of(&before.name)
+        }
+    }
 }
 static PHYSICAL: Mutex<BTreeMap<String, Changed>> = Mutex::new(BTreeMap::new());
 /// Displays held now, by device id.
@@ -204,7 +243,7 @@ impl Guard {
                 .or_insert_with(|| Changed {
                     users: 0,
                     before: monitor.head.clone(),
-                    applied: Change::of(&guard.output),
+                    asked: vec![],
                 });
             entry.users += 1;
             entry.users == 1
@@ -259,13 +298,9 @@ impl Guard {
         crate::display_recovery::display_changing(&self.identity, &entry.before)?;
         let mut change = Change::of(&self.output);
         edit(&mut change, &monitor);
-        desktop::apply(std::slice::from_ref(&change))?;
-        let applied = &mut entry.applied;
-        applied.mode = change.mode.or(applied.mode);
-        applied.scale = change.scale.or(applied.scale);
-        applied.transform = change.transform.or(applied.transform);
-        applied.hdr = change.hdr.or(applied.hdr);
-        Ok(())
+        entry.change(change, |change| {
+            desktop::apply(std::slice::from_ref(change))
+        })
     }
     /// Give this running stream's display another HDR state (`requested`, or without one what it
     /// had before the stream) when the stream is its sole user; teardown, or recovery after a
@@ -545,49 +580,20 @@ impl Drop for Guard {
         let Some(entry) = entry else {
             return;
         };
-        if let Err(error) = give_back(&entry.before, &entry.applied) {
+        if let Err(error) = give_back(&entry) {
             tracing::warn!(output = %self.output, error = %format!("{error:#}"), "the display's own settings could not be restored; the next start tries again");
         } else if let Err(error) = crate::display_recovery::release(&self.identity) {
             tracing::warn!(error = %format!("{error:#}"), "the display recovery journal could not be cleared");
         }
     }
 }
-/// Undoes `applied` where the display still has it; what the user changed since stays.
-fn give_back(before: &Head, applied: &Change) -> Result<()> {
+fn give_back(entry: &Changed) -> Result<()> {
     let heads = desktop::heads()?;
     let now = heads
         .iter()
-        .find(|head| head.name == before.name)
+        .find(|head| head.name == entry.before.name)
         .context("the display is not connected")?;
-    let mut change = Change::of(&before.name);
-    let unchanged = |single: Change| {
-        Change {
-            name: before.name.clone(),
-            ..single
-        }
-        .met_by(now)
-    };
-    if applied.mode.is_some()
-        && unchanged(Change {
-            mode: applied.mode,
-            ..Default::default()
-        })
-    {
-        change.mode = before.mode;
-    }
-    if applied.transform.is_some_and(|turn| turn == now.transform) {
-        change.transform = Some(before.transform);
-    }
-    if applied
-        .scale
-        .is_some_and(|scale| (scale - now.scale).abs() < 0.005)
-    {
-        change.scale = Some(before.scale);
-    }
-    if applied.hdr.is_some() && applied.hdr == now.hdr {
-        change.hdr = before.hdr;
-    }
-    desktop::apply(&[change])
+    desktop::apply(&[entry.undo(now)])
 }
 /// The displays that are on, with those moved for remote monitors in their own places.
 pub fn baseline_nodes() -> Result<Vec<Node>> {
@@ -662,4 +668,61 @@ fn a_stream_gets_a_mode_the_display_lists() {
         stream_mode(&head(0, &[]), full_hd, Some(60_000), current),
         current
     );
+}
+#[test]
+fn a_change_the_desktop_answered_too_late_is_undone() {
+    let mode = |refresh_mhz| {
+        Some(desktop::Mode {
+            width: 2560,
+            height: 1440,
+            refresh_mhz,
+        })
+    };
+    let before = Head {
+        name: "DP-1".into(),
+        enabled: true,
+        mode: mode(143_998),
+        scale: 1.25,
+        hdr: Some(false),
+        ..Default::default()
+    };
+    let mut entry = Changed {
+        users: 1,
+        before: before.clone(),
+        asked: vec![],
+    };
+    let slower = Change {
+        mode: mode(59_951),
+        ..Change::of("DP-1")
+    };
+    // The desktop makes the change and its answer is lost.
+    let mut now = before.clone();
+    let late = entry.change(slower.clone(), |change| {
+        now.mode = change.mode;
+        anyhow::bail!("KWin did not answer in time")
+    });
+    assert!(late.is_err());
+    let back = Change {
+        mode: before.mode,
+        ..Change::of("DP-1")
+    };
+    assert_eq!(entry.undo(&now), back);
+    // It refuses the change, or the user has chosen another mode since: both stay.
+    assert_eq!(entry.undo(&before), Change::of("DP-1"));
+    now.mode = mode(119_998);
+    assert_eq!(entry.undo(&now), Change::of("DP-1"));
+    // HDR went on, and the way back to SDR was refused.
+    now = before.clone();
+    for hdr in [true, false] {
+        let change = Change {
+            hdr: Some(hdr),
+            ..Change::of("DP-1")
+        };
+        let _ = entry.change(change, |change| {
+            anyhow::ensure!(change.hdr == Some(true), "refused");
+            now.hdr = change.hdr;
+            Ok(())
+        });
+    }
+    assert_eq!(entry.undo(&now).hdr, Some(false));
 }
