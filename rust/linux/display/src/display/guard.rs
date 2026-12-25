@@ -108,6 +108,7 @@ pub struct Guard {
 pub type VirtualWarmState<'a> = (&'a Monitor, Timing, Option<bool>);
 
 pub(super) fn choose(monitors: &[Monitor], output: &str) -> Option<Monitor> {
+    let output = rubylight_linux_desktop::game_mode::display(output);
     if output.is_empty() {
         let primary = monitors.iter().find(|monitor| monitor.primary);
         return primary.or(monitors.first()).cloned();

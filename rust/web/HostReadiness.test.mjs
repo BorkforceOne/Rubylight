@@ -294,3 +294,16 @@ test('Home leads with a stream, then what stops streams, then pairing, then a pr
   assert.equal(lead({ probing: true }), 'checking');
   assert.equal(lead({ unavailable: true, live: true }), 'unavailable');
 });
+
+test('Game Mode says what its streams show', () => {
+  const at = (game_mode, id = 'capture') => hostChecks({
+    ...metadata, virtual_display: { ready: false, capable: false },
+    capture_status: { displays: [{ name: 'gamescope' }], error: null, virtual_display_configured: true, game_mode },
+  }).find((check) => check.id === id);
+  assert.match(at(true).text, /own resolution, without HDR or a mouse pointer\. .*It shows what Steam starts/);
+  assert.equal(at(true).tone, 'ok');
+  assert.match(at(false).text, /1 display found/);
+  // A virtual display it can't have is no fault, and turning it off would turn it off in Desktop Mode too.
+  assert.deepEqual([at(true, 'virtual-display').tone, at(true, 'virtual-display').fix], ['neutral', undefined]);
+  assert.equal(at(false, 'virtual-display').tone, 'danger');
+});

@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use butterpollo_input_policy::input::Input as Event;
 use butterpollo_input_policy::input_policy::{VHF_AUTO, gamepad_profile};
-use rubylight_linux_desktop::{POINT, RECT, gamescope};
+use rubylight_linux_desktop::{POINT, RECT, game_mode, gamescope};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -71,11 +71,16 @@ pub fn check_controller(pad: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether touch, pen and touchpad gestures arrive as such. In Game Mode they act as a mouse:
+/// Gamescope ignores pens, and turns every touch screen the way the built-in one is mounted.
+fn pointing() -> bool {
+    !gamescope::reserved() && !game_mode::active() && uinput::available()
+}
+
 pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
-    let pointing = !gamescope::reserved() && uinput::available();
     let usb = matches!(config.get("gamepad", "auto"), "usbip_ds5" | "usbip_switch2")
         && UsbipDriver::find().is_some();
-    capabilities_with(config, pointing, vgamepad::hid_available(), usb)
+    capabilities_with(config, pointing(), vgamepad::hid_available(), usb)
 }
 
 fn capabilities_with(
@@ -235,7 +240,7 @@ impl Injector {
         if injector.input.policy.mouse
             && injector.input.policy.native_pen_touch
             && !cfg!(test)
-            && uinput::available()
+            && pointing()
         {
             for (device, code, ready) in [
                 ("Touch screen", "input_touch", injector.touch.prepare()),
@@ -310,15 +315,14 @@ impl Injector {
         Dispatch(self).due()
     }
     pub fn refresh(&mut self) -> Result<()> {
-        if self.game.is_some() {
-            let result = self.due();
-            if let Some(devices) = &self.devices {
-                devices.refresh()?;
-            }
-            return result;
+        if self.game.is_none() {
+            self.refresh_rect();
         }
-        self.refresh_rect();
-        self.due()
+        let result = self.due();
+        if let Some(devices) = &self.devices {
+            devices.refresh()?;
+        }
+        result
     }
     fn tell_contact(&mut self, event: u8, at: POINT, alone: bool) {
         let corner = self.virtual_screen.unwrap_or_default();

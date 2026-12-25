@@ -460,6 +460,10 @@ fn metadata(
     let probing = shared
         .probing_codecs
         .load(std::sync::atomic::Ordering::Acquire);
+    #[cfg(target_os = "linux")]
+    let game_mode = butterpollo_win_io::game_mode::active();
+    #[cfg(not(target_os = "linux"))]
+    let game_mode = false;
     let virtual_display = &inventory["virtual_display"];
     let capable = virtual_display["capable"].as_bool().unwrap_or(false);
     let config = shared.config.read().unwrap().clone();
@@ -537,6 +541,7 @@ fn metadata(
             "virtual_display_configured": config.virtual_display_mode(virtual_display_os) != "disabled",
             "displays": inventory["displays"],
             "error": inventory["display_error"],
+            "game_mode": game_mode,
         },
         "virtual_display": virtual_display,
         "gpus": inventory["gpus"],

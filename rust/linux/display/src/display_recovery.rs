@@ -126,18 +126,22 @@ fn undo(left: &mut Journal, directory: &Path, hooks: Option<RecoveryHooks>) -> R
             false
         }
     };
-    if let Some(layout) = &left.layout
+    // Game Mode has none of a desktop's displays: their settings wait for the desktop.
+    let desktop = !rubylight_linux_desktop::game_mode::active();
+    if desktop
+        && let Some(layout) = &left.layout
         && keep("layout", layout.restore())
     {
         left.layout = None;
     }
     left.displays.retain(|_, settings| {
-        !keep(
-            "display settings",
-            rubylight_linux_desktop::apply(&[settings.change()]),
-        )
+        !desktop
+            || !keep(
+                "display settings",
+                rubylight_linux_desktop::apply(&[settings.change()]),
+            )
     });
-    if !left.positions.is_empty() {
+    if desktop && !left.positions.is_empty() {
         let result = crate::display::Topology::query()
             .and_then(|mut topology| topology.set_positions(&left.positions));
         if keep("display positions", result) {
@@ -187,8 +191,16 @@ pub fn initialize_with(directory: &Path, hooks: RecoveryHooks) -> Result<Option<
     })?;
     Ok(trouble)
 }
+/// Whether this session can still undo something an earlier host left.
 pub fn has_pending() -> bool {
-    with(|state| !state.left.is_empty())
+    with(|state| {
+        let left = &state.left;
+        if rubylight_linux_desktop::game_mode::active() {
+            left.limiter || left.audio || left.microphone
+        } else {
+            !left.is_empty()
+        }
+    })
 }
 /// Tries again to undo what an earlier host left. `Ok(true)` when nothing is left any more.
 pub fn recover_pending() -> Result<bool> {

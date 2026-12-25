@@ -543,7 +543,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The Linux host generates its KDE output protocol bindings from `kde-output-device-v2.xml`, `kde-output-management-v2.xml` and `kde-output-order-v1.xml` of KDE/plasma-wayland-protocols (MIT-CMU, https://github.com/KDE/plasma-wayland-protocols), kept unmodified in `rust/linux/desktop/protocols/` with their copyright notices, and takes `zkde_screencast_unstable_v1` from the `wayland-protocols-plasma` crate (MIT).
+The Linux host generates its KDE output protocol bindings from `kde-output-device-v2.xml`, `kde-output-management-v2.xml` and `kde-output-order-v1.xml` of KDE/plasma-wayland-protocols (MIT-CMU, https://github.com/KDE/plasma-wayland-protocols), kept unmodified in `rust/linux/desktop/protocols/` with their copyright notices, and takes `zkde_screencast_unstable_v1` from the `wayland-protocols-plasma` crate (MIT). `gamescope-pipewire.xml` there is Gamescope's (https://github.com/ValveSoftware/gamescope, Copyright © 2021 Valve Corporation, MIT), unmodified.
 
 The optional full-screen pairing prompt loads the system's [SDL 3](https://github.com/libsdl-org/SDL)
 at runtime using [sdl3-sys](https://codeberg.org/maia/sdl3-sys-rs) (zlib, Maia S Ravn).

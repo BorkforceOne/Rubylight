@@ -32,6 +32,7 @@ pub(super) enum Source {
         share: Option<Share>,
         /// Of the first picture. The stream follows a mode change by itself; the host does not.
         size: Option<(u32, u32)>,
+        still: Option<desktop::game_mode::Still>,
     },
 }
 pub(super) enum Frame {
@@ -75,11 +76,33 @@ impl Source {
                 share: options.dmabuf.as_ref().map(|_| Share::Linear),
                 size: Some((game.width, game.height)),
                 game: Some(game),
+                still: None,
             });
         }
         anyhow::ensure!(!gamescope::reserved(), "A private game is using capture");
         let name = options.output.as_deref().unwrap_or("");
         let target = WindowTarget::parse(name)?;
+        if desktop::game_mode::active() {
+            anyhow::ensure!(
+                target.is_none(),
+                "Game Mode shows one app at a time. Stream Desktop instead of a window."
+            );
+            let wanted = cast::Options {
+                connection: Some(desktop::connect()?),
+                refresh_mhz,
+                // As above: linear buffers only.
+                modifiers: options.dmabuf.iter().map(|_| 0).collect(),
+                ..Default::default()
+            };
+            let capture = cast::Capture::open_way(cast::Way::GameMode, &wanted)?;
+            return Ok(Self::Cast {
+                capture,
+                share: options.dmabuf.as_ref().map(|_| Share::Linear),
+                size: None,
+                game: None,
+                still: Some(desktop::game_mode::Still::watch()?),
+            });
+        }
         if !desktop::is_wayland() && std::env::var_os("DISPLAY").is_some() {
             options.dmabuf = None;
             let app = target.as_ref().map(window::resolve).transpose()?;
@@ -174,6 +197,7 @@ impl Source {
                 game: None,
                 share: share.filter(|_| options.dmabuf.is_some()),
                 size: None,
+                still: None,
             }),
             Err(error @ cast::Error::Selection(_)) => Err(error.into()),
             Err(error) => Err(anyhow!(
@@ -203,9 +227,13 @@ impl Source {
                 capture,
                 size,
                 game,
+                still,
                 ..
             } => match capture.next(deadline) {
                 Ok(Some(frame)) => {
+                    if let Some(still) = still {
+                        still.drawn();
+                    }
                     if game.as_ref().is_some_and(|game| !game.alive()) {
                         return Err(Error::OutputGone);
                     }

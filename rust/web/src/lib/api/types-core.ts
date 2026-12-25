@@ -172,6 +172,8 @@ export interface Metadata {
     virtual_display_configured: boolean;
     displays: CaptureDisplay[] | null;
     error: string | null;
+    /** The login is SteamOS' Game Mode, not a desktop. */
+    game_mode?: boolean;
   };
   /** `d3d12.note`: what Automatic does here with `virtual_display_d3d12`. Absent without the driver and from older hosts. */
   virtual_display: { capable: boolean; ready: boolean; reason: string; protocol: string; d3d12?: { note: string } };

@@ -218,6 +218,18 @@ pub(super) fn joining_physical_game(
     )
 }
 
+/// Whether Steam alone arranges the PC's one display, as in SteamOS' Game Mode: a stream takes it
+/// as it is, whatever the settings ask of a desktop's. Background streaming refuses it like any
+/// monitor.
+#[cfg(target_os = "linux")]
+pub(super) fn display_is_fixed(background: bool) -> bool {
+    !background && butterpollo_win_io::game_mode::active()
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) fn display_is_fixed(_background: bool) -> bool {
+    false
+}
+
 /// The display a launch resumes, if `serves` says it still does for the stream. A
 /// launch that asked for the running game does not take its own empty display over
 /// the game's, while that is `live`: only a new setup can join it. Likewise, a
@@ -244,6 +256,7 @@ pub(crate) fn take_retained_display(
     );
     let output_override = super::virtual_dd::display_output_override(launch, app);
     let virtual_requested = !joining_physical
+        && !display_is_fixed(background)
         && super::virtual_dd::virtual_display_request(
             launch,
             app,
@@ -668,6 +681,7 @@ pub(crate) fn frame_policy(
     )?;
     if !virtual_mode {
         // A monitor lists the stream's rate, not what the device's own display was measured at.
+        // The two only differ on Linux, see `game_rate`.
         framegen.display_rate = Rate(stream.fps_millihz());
     }
     if let Some((_, _, rate)) = device_mode {

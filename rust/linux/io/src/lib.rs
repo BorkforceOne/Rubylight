@@ -52,6 +52,8 @@ pub mod window_list;
 pub mod window_placement;
 pub mod workstation;
 
+pub use rubylight_linux_desktop::game_mode;
+
 /// The host's folder for sockets, locks and other state that ends with the login:
 /// `$XDG_RUNTIME_DIR/rubylight`, or a private folder under the temporary one.
 pub fn runtime_dir() -> anyhow::Result<std::path::PathBuf> {

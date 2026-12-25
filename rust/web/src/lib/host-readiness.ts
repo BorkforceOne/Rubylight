@@ -112,6 +112,12 @@ function virtualDisplay(meta: Metadata): Check {
   const driver = meta.virtual_display;
   const on = meta.capture_status.virtual_display_configured;
   const detail = driver.reason || undefined;
+  if (meta.capture_status.game_mode) {
+    return {
+      ...base, tone: 'neutral', state: 'Off', headline: 'Off',
+      text: 'Game Mode has none. Streams show the PC’s own screen, as people at the PC see it. The setting counts in Desktop Mode.',
+    };
+  }
   if (driver.ready) {
     return on
       ? { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: 'Streams use a virtual display.' }
@@ -181,6 +187,12 @@ function capture(meta: Metadata): Check {
     };
   }
   const displays = monitors(meta);
+  if (displays && status.game_mode) {
+    return {
+      ...base, tone: 'ok', state: 'Ready', headline: 'Ready',
+      text: 'Streams Game Mode at the display’s own resolution, without HDR or a mouse pointer. Touch and pen act as a mouse. It shows what Steam starts. For everything else, switch to Desktop Mode.',
+    };
+  }
   if (displays) {
     return { ...base, tone: 'ok', state: 'Ready', headline: 'Ready', text: `${method} ${plural(displays, 'display', 'displays')} found.` };
   }

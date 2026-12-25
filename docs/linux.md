@@ -26,7 +26,7 @@ reconnect. For discovery and connection problems, see [Troubleshooting](troubles
 
 | Source | How it works |
 | --- | --- |
-| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. Plasma 6.6.3 or newer gives the smoothest picture; before, KWin holds pictures back to a clock of its own. The screen-sharing portal may ask you to select a screen locally. |
+| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. Plasma 6.6.3 or newer gives the smoothest picture; before, KWin paces pictures by a clock of its own, so a display above 60 Hz may be less even. The screen-sharing portal may ask you to select a screen locally. |
 | X11 desktop | A local X server supplies changed pictures through shared memory. Select a RandR output to limit capture to one monitor. |
 | App window | Select **App window** in the game's capture settings. Rubylight follows a window belonging to the game. A launcher that exits early may need the executable name of the actual game. |
 | Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. KDE Plasma before 6.6 makes virtual displays at 60 Hz only; for more, install the driver or stream a monitor of the PC. |
@@ -60,6 +60,22 @@ playback on the PC under the owner's control.
 Gamescope runs as the signed-in user. It provides no separate account or filesystem
 isolation. Controllers and the virtual microphone are visible to other apps in the
 account. Windows background games and Nucleus Co-op require a Windows host.
+
+## Game Mode
+
+On SteamOS, **Desktop** streams Game Mode's screen: Steam's interface, the game and the quick access
+menu, with sound, controllers, keyboard and mouse. The picture has the display's own resolution and
+refresh rate, and Rubylight scales it for your device.
+
+- It is the PC's own screen, which people at the PC see too. Virtual displays, scaling and rotation are
+  for Desktop Mode.
+- HDR games stream in SDR, and the stream has no mouse pointer.
+- Game Mode only brings what Steam starts to the front. Add another program to Steam first, or
+  stream it from Desktop Mode.
+- Touch and a stylus act as a mouse. Desktop Mode takes them as they are.
+
+Switching between Game Mode and Desktop Mode ends the login, and the stream with it. Connect again when
+the other mode is up.
 
 ## Work
 

@@ -24,6 +24,7 @@ packaging/linux/build.sh "$work/build"
 packaging/linux/stage.sh "$work/build" "$work/root" "$version"
 install -Dm644 -t "$work/root/usr/share/licenses/rubylight/codecs" "$codecs/share/licenses/codecs/"*
 install -Dm755 -t "$work/root/usr/lib/rubylight" "$work/build/bin/rubylight-update"
+install -Dm755 packaging/linux/rubylight-home.sh "$work/root/usr/lib/rubylight/rubylight-home"
 install -Dm644 -t "$work/root/usr/share/polkit-1/actions" packaging/linux/io.github.ramazankara.rubylight.policy
 
 # What the programs link has to be what the packages ask for below.

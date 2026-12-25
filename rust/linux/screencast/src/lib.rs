@@ -67,6 +67,8 @@ pub enum Way {
     Mutter,
     Kwin,
     Portal,
+    /// The display of SteamOS' Game Mode.
+    GameMode,
     /// An already owned PipeWire stream. Never consult another desktop if it closes.
     Gamescope {
         node: u32,
@@ -82,7 +84,7 @@ impl Way {
             Self::Mutter => "org.gnome.Mutter.ScreenCast",
             Self::Kwin => "zkde_screencast_unstable_v1",
             Self::Portal => "org.freedesktop.portal.ScreenCast",
-            Self::Gamescope { .. } => "gamescope",
+            Self::GameMode | Self::Gamescope { .. } => "gamescope",
         }
     }
 }
@@ -116,6 +118,20 @@ impl Capture {
             Way::Mutter => return Self::native(way, options, mutter::cast),
             Way::Kwin => return Self::native(way, options, kwin::cast),
             Way::Portal => return portal::open(options),
+            Way::GameMode => Cast {
+                remote: None,
+                node: options
+                    .connection
+                    .as_ref()
+                    .ok_or(Error::Unsupported)
+                    .and_then(|connection| {
+                        rubylight_linux_desktop::game_mode::video_node(connection)
+                            .map_err(|error| Error::Refused(format!("{error:#}")))
+                    })?,
+                metadata: false,
+                size: None,
+                _session: Box::new(()),
+            },
             Way::Gamescope {
                 node,
                 width,

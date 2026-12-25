@@ -4,6 +4,9 @@
 //! lets the signed-in user do so without a password (packaging/linux/io.github.ramazankara.rubylight.policy).
 //! That program therefore trusts nothing it is given: it asks GitHub itself which package belongs to
 //! the release, and installs only that one and only a newer version.
+//!
+//! SteamOS takes no packages. There the Arch package is unpacked into the home folder, and its
+//! `rubylight-home` (packaging/linux/rubylight-home.sh) replaces the copy without root.
 use super::{
     Installer, client, failed, installer, release_list, remove_download, report_failed_install,
     verify,
@@ -37,27 +40,32 @@ pub(super) enum Format {
     Deb,
     Rpm,
     Arch,
+    /// The Arch package, unpacked into the home folder.
+    Home,
 }
 impl Format {
     pub(super) fn installed() -> Option<Self> {
         Some(Self::with_version()?.0)
     }
     fn with_version() -> Option<(Self, String)> {
-        let text = std::fs::read_to_string(Path::new(FOLDER).join("package")).ok()?;
+        let folder = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        let text = std::fs::read_to_string(folder.join("package")).ok()?;
         let (format, version) = text.trim().split_once(' ')?;
         let format = match format {
             "deb" => Self::Deb,
             "rpm" => Self::Rpm,
             "arch" => Self::Arch,
+            "home" => Self::Home,
             _ => return None,
         };
-        Some((format, version.to_owned()))
+        // A system package that somebody unpacked elsewhere is not the installed one.
+        (format == Self::Home || folder == Path::new(FOLDER)).then(|| (format, version.to_owned()))
     }
     pub(super) fn asset(self, version: &str) -> String {
         let extension = match self {
             Self::Deb => "deb",
             Self::Rpm => "rpm",
-            Self::Arch => "pkg.tar.zst",
+            Self::Arch | Self::Home => "pkg.tar.zst",
         };
         format!("rubylight-{version}-linux-x86_64.{extension}")
     }
@@ -72,7 +80,7 @@ impl Format {
                 "--allow-unsigned-rpm",
             ],
             Self::Rpm => &["dnf", "install", "-y"],
-            Self::Arch => &["pacman", "-U", "--noconfirm"],
+            Self::Arch | Self::Home => &["pacman", "-U", "--noconfirm"],
         }
     }
 }
@@ -91,7 +99,6 @@ pub(super) fn installed_by(_h: &Shared) -> Option<(&'static str, &'static str)> 
 pub(super) fn supported(h: &Shared) -> bool {
     Format::installed().is_some()
         && !image_based()
-        && std::env::current_exe().is_ok_and(|program| program.starts_with(FOLDER))
         && std::env::args_os().any(|argument| argument == "--service-stop-source")
         && butterpollo_win_io::service::default_profile(&h.directory)
 }
@@ -101,18 +108,30 @@ pub(super) fn download_folder(h: &Shared) -> Result<PathBuf> {
     Ok(h.directory.clone())
 }
 
-/// Hands the downloaded package to the package manager and restarts the host into the new version,
+/// Hands the downloaded package to whoever installs it and restarts the host into the new version,
 /// which ends its streams.
 pub(super) fn start(h: &Shared, package: &Path, version: &str, _install_now: bool) -> Result<()> {
-    let child = Command::new("pkexec")
-        .arg("--disable-internal-agent")
-        .arg(Path::new(FOLDER).join("rubylight-update"))
-        .arg(version)
-        .stdin(File::open(package)?)
+    let home = Format::installed() == Some(Format::Home);
+    let mut command;
+    if home {
+        command = Command::new(std::env::current_exe()?.with_file_name("rubylight-home"));
+        command.arg("update").arg(package).stdin(Stdio::null());
+    } else {
+        command = Command::new("pkexec");
+        command
+            .arg("--disable-internal-agent")
+            .arg(Path::new(FOLDER).join("rubylight-update"))
+            .arg(version)
+            .stdin(File::open(package)?);
+    }
+    let child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| {
+            if home {
+                return refusal(None, "").to_string();
+            }
             format!("pkexec is missing. Install polkit, or update with: {INSTALL_COMMAND}")
         })?;
     let (h, version) = (h.clone(), version.to_owned());
@@ -218,6 +237,10 @@ pub fn install_as_root(version: &str) -> Result<()> {
     }
     let (format, installed) =
         Format::with_version().context("this copy is not from a release package")?;
+    ensure!(
+        format != Format::Home,
+        "a copy in the home folder updates without root"
+    );
     if !newer(version, &installed) {
         // Somebody installed it meanwhile. The host only has to start again.
         return Ok(());
@@ -299,6 +322,7 @@ mod tests {
 
     #[test]
     fn a_release_offers_each_distribution_its_own_package() {
+        assert_eq!(Format::Home.asset("9.1.0"), Format::Arch.asset("9.1.0"));
         let formats = [Format::Deb, Format::Rpm, Format::Arch];
         let asset = |format: Format| {
             let name = format.asset("9.1.0");

@@ -4,7 +4,8 @@
 #   curl -fsSL https://rubylight.de/install.sh | sh
 #
 # It downloads the package for this distribution from GitHub, checks it and hands it to the
-# package manager, which asks for your password.
+# package manager, which asks for your password. On SteamOS, whose system is read-only, it goes to
+# your home folder and needs no password.
 set -eu
 
 repository=https://github.com/RamazanKara/Rubylight
@@ -28,7 +29,7 @@ main() {
 	image=
 	[ ! -e /run/ostree-booted ] || image=image
 	case "$image $(. /etc/os-release && echo "${ID:-} ${ID_LIKE:-}") " in
-	*' steamos '*) stop "SteamOS keeps its system read-only, so the package can't be installed there." ;;
+	*' steamos '*) format=pkg.tar.zst manager=home ;;
 	image*) format=rpm manager=rpm-ostree ;;
 	*' debian '* | *' ubuntu '*) format=deb manager=apt ;;
 	*' arch '*) format=pkg.tar.zst manager=pacman ;;
@@ -51,9 +52,14 @@ main() {
 	curl -fL --progress-bar -O "$repository/releases/download/$tag/$package" || stop 'The download broke off. Try again.'
 	grep " $package\$" SHA256SUMS-linux | sha256sum -c --quiet - || stop 'The download is damaged. Try again.'
 
-	new=true
+	new=true start=rubylight-start
 	[ ! -e /usr/lib/rubylight/package ] || new=false
-	if [ "$(id -u)" = 0 ]; then
+	if [ $manager = home ]; then
+		[ "$(id -u)" != 0 ] || stop 'Run this without sudo, as the user whose desktop you want to stream.'
+		home=$HOME/.local/lib/rubylight
+		[ ! -e "$home/app" ] || new=false
+		start=$HOME/.local/bin/rubylight-start
+	elif [ "$(id -u)" = 0 ]; then
 		root=
 	elif has sudo; then
 		root=sudo
@@ -61,6 +67,11 @@ main() {
 		stop "Run this as root, or install sudo: $manager needs it."
 	fi
 	case $manager in
+	home)
+		bsdtar -xOf "$folder/$package" usr/lib/rubylight/rubylight-home >"$folder/rubylight-home"
+		sh "$folder/rubylight-home" update "$folder/$package"
+		[ -e /etc/udev/rules.d/60-rubylight-input.rules ] || printf '\nPlayStation and Nintendo controllers of your devices are Xbox controllers here until you run:\n  ~/.local/bin/rubylight-home controllers\nIt explains what it changes and asks for your password. Xbox controllers need nothing.\n'
+		;;
 	apt)
 		$root apt-get update -q || true
 		$root apt-get install -y "$folder/$package"
@@ -91,8 +102,8 @@ main() {
 		systemctl --user restart rubylight.service
 		printf '\nRubylight %s is installed and running.\n' "${tag#v}"
 	elif [ "$(id -u)" != 0 ] && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-		printf '\nRubylight %s is installed. Its console opens in your browser.\n' "${tag#v}"
-		rubylight-start
+		printf '\nRubylight %s is installed. Its console opens in your browser: https://localhost:47990\n' "${tag#v}"
+		$start
 	else
 		printf '\nRubylight %s is installed. Open it from the applications menu.\n' "${tag#v}"
 	fi

@@ -465,7 +465,13 @@ pub fn capture_output_rgba(output: &str) -> Result<(u32, u32, Vec<u8>)> {
                 refresh_mhz: display.refresh_mhz,
                 ..Default::default()
             };
-            let capture = match cast::Capture::open_way(cast::Way::Mutter, &options) {
+            let game_mode = rubylight_linux_desktop::game_mode::active();
+            let first = if game_mode {
+                cast::Way::GameMode
+            } else {
+                cast::Way::Mutter
+            };
+            let capture = match cast::Capture::open_way(first, &options) {
                 Err(cast::Error::Unsupported) => {
                     cast::Capture::open_way(cast::Way::Kwin, &options)?
                 }
@@ -476,6 +482,9 @@ pub fn capture_output_rgba(output: &str) -> Result<(u32, u32, Vec<u8>)> {
                 game: None,
                 share: None,
                 size: None,
+                still: game_mode
+                    .then(rubylight_linux_desktop::game_mode::Still::watch)
+                    .transpose()?,
             }
         }
         Err(error) => return Err(error.into()),

@@ -19,10 +19,10 @@ like: it is short.
 | Debian 13, Ubuntu 24.04 or newer, and what builds on them (Linux Mint 22, Pop!_OS 24.04) | `rubylight-<version>-linux-x86_64.deb` |
 | Fedora 40 or newer, Nobara, Bazzite, openSUSE Tumbleweed | `rubylight-<version>-linux-x86_64.rpm` |
 | Arch Linux, CachyOS, EndeavourOS, Manjaro | `rubylight-<version>-linux-x86_64.pkg.tar.zst` |
+| SteamOS 3.8 or newer | The same file, [in your home folder](#steamos) |
 
 You need a 64-bit Intel or AMD processor and a desktop with PipeWire, which these distributions
-have. SteamOS keeps its system read-only and can't install the package. On Bazzite, Silverblue and other
-image-based systems the installation takes a restart.
+have. On Bazzite, Silverblue and other image-based systems the installation takes a restart.
 
 To install by hand, download the package from the release page and run one of these:
 
@@ -37,6 +37,32 @@ The package brings its own FFmpeg and x264. Hardware encoding uses your graphics
 `intel-media-driver` for Intel, NVIDIA's own driver for NVIDIA. Fedora and openSUSE leave H.264 and
 HEVC out of their Mesa. On Fedora, get it from [RPM Fusion](https://rpmfusion.org/Howto/Multimedia)
 (`mesa-va-drivers-freeworld`).
+
+## SteamOS
+
+Switch to Desktop Mode, open Konsole and run the command from the top of this page. SteamOS keeps its
+system read-only, so Rubylight goes to `~/.local/lib/rubylight`: without a password, and a SteamOS
+update leaves it alone. Set the console's password there. From then on Rubylight also starts with
+Game Mode. [What a Game Mode stream shows](linux.md#game-mode) is in the guide.
+
+Your devices' controllers arrive as Xbox controllers. To let PlayStation and Nintendo controllers keep
+their motion sensors, touchpads and own buttons, run this once:
+
+```sh
+~/.local/bin/rubylight-home controllers
+```
+
+It lists the three files it adds to `/etc` before it asks for your password. SteamOS sets none: choose one
+with `passwd` first.
+
+[Update](#update) from the console as on any other PC. The version before stays on the disk:
+
+```sh
+~/.local/bin/rubylight-home back    # return to it
+~/.local/bin/rubylight-home remove  # remove Rubylight; settings and pairings stay
+```
+
+A private Work desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
 
 ## First launch
 
@@ -95,7 +121,8 @@ Open **Settings → This PC → Updates** in the console, or press **Update** on
 **Install when idle** waits until nothing streams, **Install now** doesn't. **Automatic updates** does it
 by itself. Rubylight checks the download against GitHub's checksum, your package manager installs it, and the
 host starts again. The user signed in at the PC needs no password for this: the part that runs as
-root asks GitHub itself which package belongs to a release, and installs nothing else.
+root asks GitHub itself which package belongs to a release, and installs nothing else. On SteamOS
+nothing runs as root.
 
 Updates in the console need a release package and the user service. Otherwise, use the
 command from the top of this page. Image-based systems always do.
@@ -103,7 +130,7 @@ command from the top of this page. Image-based systems always do.
 ## Go back to an older version
 
 Set **Automatic updates** to **Notify only** first, or the next check installs the new version again.
-Then download the older package from [its release](https://github.com/RamazanKara/Rubylight/releases), run one
+On SteamOS, run `~/.local/bin/rubylight-home back`. Elsewhere, download the older package from [its release](https://github.com/RamazanKara/Rubylight/releases), run one
 of these and restart the host with `systemctl --user restart rubylight.service`:
 
 ```sh
@@ -119,6 +146,8 @@ sudo pacman -U rubylight-<version>-linux-x86_64.pkg.tar.zst
 systemctl --user disable --now rubylight.service
 sudo apt remove rubylight  # or: sudo dnf remove rubylight, sudo pacman -R rubylight
 ```
+
+On SteamOS, `~/.local/bin/rubylight-home remove` does both.
 
 Your settings and pairings stay in your profile. Remove the optional virtual display package
 separately if it is installed.
