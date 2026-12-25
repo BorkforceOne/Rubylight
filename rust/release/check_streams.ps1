@@ -72,15 +72,10 @@ function Test-LockOurs([string] $Path) {
         ($holder -notmatch '\bstart=' -or (Test-PriorityAlive $holder)))
 }
 
-# Writes the lock if it is free and returns what it wrote, else $null.
-function Lock-Try([string] $Path, [string] $Owner) {
-    $start = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
-    $text = "$Owner $(Get-Date -Format o) pid=$PID start=$start"
+# Creates the file and returns it open, or $null where there is one already.
+function New-LockFile([string] $Path) {
     for ($try = 1; ; $try++) {
-        try {
-            $file = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
-            break
-        } catch [IO.IOException] {
+        try { return [IO.File]::Open($Path, 'CreateNew', 'Write', 'None') } catch [IO.IOException] {
             return $null
         } catch [UnauthorizedAccessException] {
             # Windows denies a name whose file is deleted but still open in a reader.
@@ -89,6 +84,14 @@ function Lock-Try([string] $Path, [string] $Owner) {
             Start-Sleep -Milliseconds 50
         }
     }
+}
+
+# Writes the lock if it is free and returns what it wrote, else $null.
+function Lock-Try([string] $Path, [string] $Owner) {
+    $start = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
+    $text = "$Owner $(Get-Date -Format o) pid=$PID start=$start"
+    $file = New-LockFile $Path
+    if (-not $file) { return $null }
     try {
         $writer = [IO.StreamWriter]::new($file)
         $writer.Write($text)
@@ -123,6 +126,14 @@ function Read-Lock([string] $Path) {
     Invoke-LockFile { if ([IO.File]::Exists($Path)) { [IO.File]::ReadAllText($Path) } }
 }
 
+# Deletes the file while it says `$Written`, asked again before every try: once
+# the delete is denied the file may be gone and the name another session's.
+function Remove-LockWritten([string] $Path, [string] $Written) {
+    Invoke-LockFile {
+        if ([IO.File]::Exists($Path) -and [IO.File]::ReadAllText($Path) -ceq $Written) { [IO.File]::Delete($Path) }
+    }
+}
+
 # A lock this run wrote that is gone or holds another session's text: said
 # loudly, and Invoke-StreamCase adds it to the case's result.json.
 function Test-LockStillOurs([string] $Path, [string] $Written) {
@@ -143,9 +154,7 @@ function Lock-Release([string] $Path, [string] $Written) {
         $script:CheckBuildGuards[$Path].Dispose()
         $script:CheckBuildGuards.Remove($Path)
     }
-    if ($Written -and (Test-LockStillOurs $Path $Written)) {
-        Invoke-LockFile { [IO.File]::Delete($Path) }
-    }
+    if ($Written -and (Test-LockStillOurs $Path $Written)) { Remove-LockWritten $Path $Written }
 }
 
 # Keeps a long hold of BUILD-LOCK from looking stale to build-lock.ps1.
@@ -239,9 +248,11 @@ function Enter-CheckPriority {
     $start = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
     $text = "release check.ps1 $(Get-Date -Format o) pid=$PID start=$start"
     while ($true) {
-        try { $file = [IO.File]::Open($script:CheckPriority, 'CreateNew', 'Write', 'None') } catch [IO.IOException] {
-            if (Test-PriorityAlive (Read-Lock $script:CheckPriority)) { return $null }
-            Invoke-LockFile { [IO.File]::Delete($script:CheckPriority) }
+        $file = New-LockFile $script:CheckPriority
+        if (-not $file) {
+            $ticket = Read-Lock $script:CheckPriority
+            if (Test-PriorityAlive $ticket) { return $null }
+            Remove-LockWritten $script:CheckPriority $ticket
             continue
         }
         try {
@@ -262,9 +273,7 @@ function Test-PriorityAlive([string] $Ticket) {
 }
 
 function Exit-CheckPriority([string] $Written) {
-    if ($Written -and (Read-Lock $script:CheckPriority) -ceq $Written) {
-        Invoke-LockFile { [IO.File]::Delete($script:CheckPriority) }
-    }
+    if ($Written) { Remove-LockWritten $script:CheckPriority $Written }
 }
 
 # Between the fixture builds, so a long one never looks stale.

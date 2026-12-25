@@ -2125,14 +2125,16 @@ PENDING_DRIVER = """param([string]$Locks)
 $ErrorActionPreference = 'Stop'
 . $env:CHECK_STREAMS
 Initialize-CheckLocks $Locks
-$path = Join-Path $Locks 'GPU-LOCK'
 Add-Type -Namespace Win32 -Name File -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
     string name, uint access, uint share, System.IntPtr security, uint disposition, uint flags, System.IntPtr template);
 [DllImport("kernel32.dll")] public static extern bool SetFileInformationByHandle(
     Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, ref int value, int size);
 '@
-foreach ($use in { Lock-Try $path 'release check.ps1' }, { "read: $(Read-Lock $path)" }) {
+foreach ($case in @('GPU-LOCK', { Lock-Try $path 'release check.ps1' }), @('GPU-LOCK', { "read: $(Read-Lock $path)" }),
+    @('PRIORITY', { Enter-CheckPriority }), @('GPU-LOCK', { Remove-LockWritten $path 'G'; 'asked' }, 'theirs')) {
+    $name, $use, $next = $case
+    $path = Join-Path $Locks $name
     [IO.File]::WriteAllText($path, 'G')
     $reader = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
     # DELETE access, every sharing mode, OPEN_EXISTING, then FileDispositionInfo.
@@ -2141,9 +2143,14 @@ foreach ($use in { Lock-Try $path 'release check.ps1' }, { "read: $(Read-Lock $p
     if (-not [Win32.File]::SetFileInformationByHandle($deleter, 4, [ref] $delete, 1)) { throw 'not deleted' }
     $deleter.Dispose()
     try { [IO.File]::Open($path, 'CreateNew', 'Write', 'None').Dispose(); 'free' } catch { $_.Exception.InnerException.GetType().Name }
-    $closing = Start-ThreadJob { Start-Sleep -Milliseconds 300; ($using:reader).Dispose() }
+    $closing = Start-ThreadJob {
+        Start-Sleep -Milliseconds 300
+        ($using:reader).Dispose()
+        if ($using:next) { [IO.File]::WriteAllText($using:path, $using:next) }
+    }
     & $use
     Receive-Job $closing -Wait -AutoRemoveJob
+    "after: $(Read-Lock $path)"
     [IO.File]::Delete($path)
 }
 'DONE'
@@ -2388,10 +2395,13 @@ class CheckStreams(unittest.TestCase):
                              capture_output=True, text=True, env=env, timeout=120)
         lines = run.stdout.splitlines()
         self.assertEqual(lines[-1:], ['DONE'], run.stdout + run.stderr)
-        denied, taken, denied_again, read = lines[:4]
-        self.assertEqual((denied, denied_again), ('UnauthorizedAccessException',) * 2, run.stdout)
-        self.assertTrue(taken.startswith('release check.ps1 '), run.stdout)
-        self.assertEqual(read.strip(), 'read:', run.stdout)
+        denied, answers, after = ([line.strip() for line in lines[i:-1:3]] for i in range(3))
+        self.assertEqual(denied, ['UnauthorizedAccessException'] * 4, run.stdout)
+        lock, read, ticket, _ = answers
+        self.assertTrue(lock.startswith('release check.ps1 ') and ticket.startswith('release check.ps1 '), run.stdout)
+        self.assertEqual(read, 'read:', run.stdout)
+        # The last one is the next session's, which a delete asked for before must not take.
+        self.assertEqual(after, [f'after: {lock}', 'after:', f'after: {ticket}', 'after: theirs'], run.stdout)
 
     def test_shared_locks_work_without_the_old_machine_helper(self):
         (self.locks / 'build-lock.ps1').unlink()
