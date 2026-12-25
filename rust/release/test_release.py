@@ -1101,6 +1101,15 @@ class Signing(unittest.TestCase):
             self.assertEqual([one.wait() for one in both], [0, 0])
             self.assertEqual(marker.read_text(), 'home 9.2.0\n')
             self.assertEqual(len(list(base.glob('copy.*'))), 2)
+            # A package that can't be unpacked, as on a full disk, changes nothing and leaves nothing.
+            whole = newer.read_bytes()
+            for size in (len(whole) // 3, 3000):
+                newer.write_bytes(whole[:size])
+                broken = run(command, 'update', newer)
+                self.assertNotEqual(broken.returncode, 0)
+                self.assertIn('Check the free space', broken.stderr)
+                self.assertEqual(marker.read_text(), 'home 9.2.0\n')
+                self.assertEqual(len(list(base.glob('copy.*'))), 2)
             self.assertEqual(run(command, 'back').returncode, 0)
             self.assertEqual(marker.read_text(), 'home 9.1.0\n')
             (home / '.config/rubylight').mkdir(parents=True)

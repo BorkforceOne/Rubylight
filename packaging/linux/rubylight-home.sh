@@ -47,9 +47,14 @@ point() {
 
 update() {
 	new=$(mktemp -d "$base/copy.XXXXXX")
-	bsdtar -xf "$1" -C "$new" --strip-components 1 usr
+	next=$new/lib/rubylight/rubylight-home
+	if ! bsdtar -xf "$1" -C "$new" --strip-components 1 usr || [ ! -x "$next" ]; then
+		# On a full disk every further try would take more of it.
+		rm -rf "$new"
+		stop 'Rubylight could not be unpacked. Check the free space in your home folder and try again.'
+	fi
 	# The new version knows best what belongs to it.
-	exec "$new/lib/rubylight/rubylight-home" switch
+	exec "$next" switch
 }
 
 # Takes the copy this file belongs to into use.
