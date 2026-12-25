@@ -4258,7 +4258,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "Войдите в Windows на самом ПК и разблокируйте его, затем подключитесь снова. Если ошибка повторяется, обновите графический драйвер.",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "Войдите в Windows на самом ПК и разблокируйте его, затем подключитесь снова. Если транслируется монитор, включите его или выберите на ПК другой в «Физический дисплей» («Настройки › Изображение»).",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "Войдите в Windows прямо на этом ПК (не через удалённый рабочий стол), затем снова проверьте готовность ПК.",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "Войдите в графическую среду на этом ПК, разблокируйте рабочий стол и снова проверьте «Работу».",
+"Sign in to a graphical desktop on this PC and check Work again.": "Войдите в графическую среду на этом ПК и снова проверьте «Работу».",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "Войдите в этот аккаунт один раз в Steam на ПК, включив «Запомнить меня».",
 "Sign out": "Выйти",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "Выполняет выход, когда последнее устройство отключилось и время истекло. При повторном подключении отсчёт прекращается. Несохранённая работа может пропасть.",

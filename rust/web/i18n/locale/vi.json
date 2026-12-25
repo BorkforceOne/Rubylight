@@ -4237,7 +4237,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "Hãy đăng nhập và mở khóa PC, rồi kết nối lại. Nếu vẫn thất bại, hãy cập nhật trình điều khiển đồ họa.",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "Hãy đăng nhập và mở khóa PC, rồi kết nối lại. Nếu bạn stream một màn hình vật lý, hãy bật màn hình đó hoặc chọn màn hình khác trong mục “Màn hình vật lý” ở Cài đặt › Hình ảnh trên PC.",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "Đăng nhập trực tiếp vào Windows tại PC này (không qua Remote Desktop), rồi kiểm tra lại PC.",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "Đăng nhập vào màn hình đồ họa đã mở khóa trên PC này rồi kiểm tra lại Làm việc.",
+"Sign in to a graphical desktop on this PC and check Work again.": "Đăng nhập vào màn hình đồ họa trên PC này rồi kiểm tra lại Làm việc.",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "Hãy đăng nhập tài khoản này một lần trong Steam trên PC và bật “Ghi nhớ tôi”.",
 "Sign out": "Đăng xuất",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "Đăng xuất khi thiết bị cuối cùng đã ngắt kết nối và hết giờ. Kết nối lại sẽ dừng bộ đếm. Công việc chưa lưu có thể bị mất.",

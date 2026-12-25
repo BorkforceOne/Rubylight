@@ -4247,7 +4247,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "请在电脑上登录并解锁，然后重新连接。如果一直失败，请更新显卡驱动程序。",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "请在电脑上登录并解锁，然后重新连接。如果你串流的是物理显示器，请开启它，或在电脑的“设置 › 画面”的“物理显示器”中选择另一台。",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "请直接在此电脑的本地 Windows 会话中登录（不要通过远程桌面），然后重新检查电脑是否就绪。",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "请登录这台电脑的图形桌面并解锁，然后重新检查“工作”。",
+"Sign in to a graphical desktop on this PC and check Work again.": "请登录这台电脑的图形桌面，然后重新检查“工作”。",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "请在电脑上的 Steam 中登录此账户一次，并勾选“记住我”。",
 "Sign out": "退出登录",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "最后一台设备断开且计时结束后注销。重新连接会停止计时。未保存的工作可能会丢失。",

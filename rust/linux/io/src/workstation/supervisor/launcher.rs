@@ -80,29 +80,23 @@ impl Session {
     }
     /// The worker and owner pins are immutable once the link is published.
     /// Check both pidfds and the same login around each service exchange.
-    pub fn unlocked(&self, generation: u64, watched: bool) -> Result<bool> {
+    pub fn recheck(&self, generation: u64, watched: bool) -> Result<()> {
         ensure!(generation != 0 && self.generation() == generation);
         self.live()?;
-        let unlocked = self.login.unlocked(watched)?;
-        self.live()?;
-        Ok(unlocked)
+        self.login.recheck(watched)?;
+        self.live()
     }
-    fn account(&self, require_unlocked: bool) -> Result<AccountKey> {
-        let unlocked = self.unlocked(self.generation(), false)?;
-        ensure!(
-            !require_unlocked || unlocked,
-            "the graphical login is locked"
-        );
+    fn account(&self) -> Result<AccountKey> {
+        self.recheck(self.generation(), false)?;
         checked(AccountKey::from_unix_pair(self.login.uid, self.peer()?.uid))
     }
     pub fn evidence(&self) -> Result<SessionEvidence> {
-        checked(self.account(true)?.evidence(self.pair, self.stamp()?))
+        checked(self.account()?.evidence(self.pair, self.stamp()?))
     }
-    /// Observing isolation proves identity even while the desktop is locked.
-    /// It does not authorize a user action.
+    /// Observing isolation proves identity. It does not authorize a user action.
     pub fn verify(&self, s: &ProviderSession) -> Result<SessionEvidence> {
         ensure!(s.generation != 0 && self.generation() == s.generation);
-        let evidence = checked(self.account(false)?.evidence(self.pair, self.stamp()?))?;
+        let evidence = checked(self.account()?.evidence(self.pair, self.stamp()?))?;
         ensure!(evidence.target == s.identity);
         Ok(evidence)
     }
@@ -156,7 +150,7 @@ impl Private {
             child: owner.session,
         };
         checked(pair.validate())?;
-        login.recheck()?;
+        login.recheck(false)?;
         let (worker, peer) = Peer::channel()?;
         pipe.transfer(
             &(pair.parent, pair.child),
@@ -194,7 +188,7 @@ impl Private {
             .context("worker already in use")?;
         let pin = Peer::pin(&pipe, Some(&session.owner))?;
         ensure!(session.worker.set(pin).is_ok());
-        session.account(true)?;
+        session.account()?;
         let setup = Setup {
             parent: pair.parent,
             child: pair.child,
@@ -238,7 +232,7 @@ impl Handle {
                 },
             ) => {
                 ensure!(s.owner.alive() && s.pair.parent == parent && generation != 0);
-                s.login.recheck()?;
+                s.login.recheck(false)?;
                 ensure!(
                     s.generation
                         .compare_exchange(0, generation, Ordering::AcqRel, Ordering::Acquire)
@@ -356,7 +350,7 @@ impl Launcher for Private {
             && pair == s.pair
             && private(s.stamp())? == stamp
         {
-            private(s.account(false))
+            private(s.account())
         } else {
             Err(ProviderError::Unavailable)
         }

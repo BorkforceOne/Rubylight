@@ -212,7 +212,7 @@ impl RefusalReason {
     pub const fn text(self) -> &'static str {
         match self {
             Self::OwnerConsole | Self::OwnerSignIn => {
-                "Sign in to an unlocked graphical desktop on this PC and check Work again."
+                "Sign in to a graphical desktop on this PC and check Work again."
             }
             Self::OwnerControl => {
                 "Work could not start a private desktop. Check that Bubblewrap can create unprivileged user namespaces."

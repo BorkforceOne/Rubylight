@@ -4229,7 +4229,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "Ouvrez votre session sur le PC et déverrouillez-le, puis reconnectez-vous. Si l’échec persiste, mettez à jour le pilote graphique.",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "Ouvrez votre session sur le PC et déverrouillez-le, puis reconnectez-vous. Si vous diffusez un écran physique, allumez-le ou choisissez-en un autre sous « Écran physique » dans Paramètres, Image sur le PC.",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "Ouvrez votre session Windows directement sur ce PC (pas par le Bureau à distance), puis vérifiez à nouveau le PC.",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "Connectez-vous à un bureau graphique déverrouillé sur ce PC, puis vérifiez de nouveau Travail.",
+"Sign in to a graphical desktop on this PC and check Work again.": "Connectez-vous à un bureau graphique sur ce PC, puis vérifiez de nouveau Travail.",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "Connectez-vous une fois à ce compte dans Steam sur le PC, avec « Se souvenir de moi » activé.",
 "Sign out": "Déconnexion",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "Ferme la session à la fin du délai qui suit la déconnexion du dernier appareil. Une reconnexion arrête le compte à rebours. Le travail non enregistré peut être perdu.",

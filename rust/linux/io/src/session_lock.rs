@@ -1,5 +1,5 @@
-//! Work requires a lock watch on the same local login as the private worker.
-//! An available desktop screen saver can also hold the desktop locked.
+//! Tells Work when the local login is locked: by its LockedHint, or by the
+//! desktop's screen saver service.
 use crate::process::{SessionChange, SessionSignals};
 use anyhow::{Context, Result, ensure};
 use futures_lite::{Stream, StreamExt, future, stream};
@@ -9,6 +9,8 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
+
+mod idle;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lock {
@@ -23,11 +25,15 @@ pub enum By {
     Itself,
 }
 
-#[cfg(feature = "test-session-lock")]
+/// A lock so long after the last input is the desktop's own.
+const UNATTENDED: Duration = Duration::from_secs(10);
+
+/// Who locked it, from how long ago the PC last had input. A desktop that doesn't say counts as a
+/// person, which disconnects devices.
 fn changed(locked: bool, idle: Option<Duration>) -> Lock {
     if !locked {
         Lock::Unlocked
-    } else if idle.is_some_and(|time| time.as_secs() > 10) {
+    } else if idle.is_some_and(|time| time >= UNATTENDED) {
         Lock::Locked(By::Itself)
     } else {
         Lock::Locked(By::Person)
@@ -104,16 +110,24 @@ impl SessionLockWatch {
             .name("session-lock".into())
             .spawn(move || {
                 let send = |event| callback.lock().unwrap_or_else(|e| e.into_inner())(event);
-                // Private Work routes require an unlocked login, including after
-                // automatic screen locks. No idle-time query on this path.
-                let report = |locked| {
-                    send(if locked {
-                        Lock::Locked(By::Person)
-                    } else {
-                        Lock::Unlocked
-                    })
+                let mut compositor = idle::Idle::watch(UNATTENDED)
+                    .inspect_err(|error| tracing::debug!("{error:#}"))
+                    .ok();
+                let mut idle = || {
+                    if let Some(at) = crate::local_input::last_input() {
+                        return Some(at.elapsed());
+                    }
+                    if let Some(compositor) = &mut compositor {
+                        return compositor.now().ok()?.then_some(UNATTENDED);
+                    }
+                    let seconds = crate::wake::desktop_idle_seconds(desktop.as_ref()?).ok()?;
+                    Some(Duration::from_secs(seconds.into()))
                 };
-                report(locked || active);
+                send(if locked || active {
+                    Lock::Found
+                } else {
+                    Lock::Unlocked
+                });
                 let mut events = pin!(login.race(saver));
                 while let Some(update) = future::block_on(future::or(
                     async {
@@ -140,7 +154,9 @@ impl SessionLockWatch {
                     }
                     let now = locked || active;
                     if was != now && !stopped.is_closed() {
-                        report(now);
+                        let lock = changed(now, if now { idle() } else { None });
+                        tracing::info!(?lock, "the login's screen lock changed");
+                        send(lock);
                     }
                 }
             })?;

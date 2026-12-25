@@ -4250,7 +4250,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "請在電腦上登入並解除鎖定，然後重新連線。如果持續失敗，請更新顯示卡驅動程式。",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "請在電腦上登入並解除鎖定，然後重新連線。如果串流的是實體顯示器，請將其開啟，或在電腦的「設定」的「畫面」中，於「實體顯示器」選擇其他顯示器。",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "請直接在這部電腦的本機 Windows 工作階段登入（不要透過遠端桌面），然後重新檢查電腦是否就緒。",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "請登入這台電腦的圖形桌面並解鎖，然後重新檢查工作站。",
+"Sign in to a graphical desktop on this PC and check Work again.": "請登入這台電腦的圖形桌面，然後重新檢查工作站。",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "請在電腦上的 Steam 登入此帳戶一次，並勾選「記住我」。",
 "Sign out": "登出",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "最後一部裝置中斷連線且計時結束後登出。重新連線會停止計時。未儲存的工作可能會遺失。",

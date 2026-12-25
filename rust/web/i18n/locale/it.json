@@ -4212,7 +4212,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "Accedi al PC e sbloccalo, poi riconnettiti. Se continua a non funzionare, aggiorna il driver grafico.",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "Accedi al PC e sbloccalo, poi riconnettiti. Se trasmetti un monitor, accendilo o scegline un altro in «Schermo fisico» in «Impostazioni › Immagine» sul PC.",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "Accedi direttamente a Windows davanti a questo PC (non tramite Desktop remoto), poi ricontrolla il PC.",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "Accedi a un desktop grafico sbloccato su questo PC e verifica di nuovo Lavoro.",
+"Sign in to a graphical desktop on this PC and check Work again.": "Accedi a un desktop grafico su questo PC e verifica di nuovo Lavoro.",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "Accedi una volta a questo account in Steam sul PC, con «Ricordami» attivo.",
 "Sign out": "Esci",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "Disconnette l’utente quando l’ultimo dispositivo è uscito e il timer è scaduto. Se ti riconnetti, il timer si ferma. Il lavoro non salvato può andare perso.",

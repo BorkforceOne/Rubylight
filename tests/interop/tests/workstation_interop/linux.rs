@@ -65,9 +65,36 @@ async fn desktop() -> Result<()> {
         marker.is_file()
     })
     .await;
+
+    // Nobody uses the disposable desktop, so after ten seconds a lock is its own. It ends no
+    // visit, and a device that left can come back while the PC is locked.
+    let mut goes_on = async |seconds| {
+        let end = std::time::Instant::now() + Duration::from_secs(seconds);
+        until("time passes", Duration::from_secs(seconds + 5), || {
+            desktop.event();
+            std::time::Instant::now() > end
+        })
+        .await
+    };
+    goes_on(10).await;
+    let lock = "call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Session SetLockedHint b true";
+    let lock = std::process::Command::new("busctl")
+        .args(lock.split(' '))
+        .status()?;
+    assert!(lock.success());
+    goes_on(1).await;
+    assert_eq!(client.workstation_status()?.phase, WorkPhase::Active);
+    Work::request(&client, id + 1, SessionAction::Disconnect {}, Some(&ticket));
+    let SessionReply::Ticket { ticket, .. } =
+        Work::request(&client, id + 2, SessionAction::Resume {}, None)
+    else {
+        anyhow::bail!("the lock keeps the device out of Work");
+    };
+    let live = Connection::dial(&ticket, &config(&client, &ticket))?;
+    let _desktop = Windows::<1>::shown_on(live).await;
     Work::request(
         &client,
-        id + 1,
+        id + 3,
         SessionAction::End { confirm_end: true },
         Some(&ticket),
     );

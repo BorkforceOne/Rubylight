@@ -4245,7 +4245,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "PC でサインインしてロックを解除してから、接続し直してください。繰り返し失敗する場合は、グラフィックスドライバーを更新してください。",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "PC でサインインしてロックを解除してから、接続し直してください。モニターをストリーミングする場合は、モニターをオンにするか、PC の「設定」→「映像」の「物理ディスプレイ」で別のモニターを選んでください。",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "リモートデスクトップではなく、この PC の Windows に直接サインインしてから、PC の準備状況をもう一度確認してください。",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "この PC のグラフィカルデスクトップにサインインし、ロックを解除してからワークステーションをもう一度確認してください。",
+"Sign in to a graphical desktop on this PC and check Work again.": "この PC のグラフィカルデスクトップにサインインしてからワークステーションをもう一度確認してください。",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "PC の Steam で、サインイン情報を保存する設定にして、このアカウントに一度サインインしてください。",
 "Sign out": "サインアウト",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "最後のデバイスが切断し、設定した時間が過ぎるとサインアウトします。再接続するとタイマーは止まります。保存していない作業は失われる場合があります。",

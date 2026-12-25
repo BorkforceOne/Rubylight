@@ -19,6 +19,8 @@ properties = 'org.freedesktop.DBus.Properties'
 
 
 class Login(dbus.service.Object):
+    locked = False
+
     @dbus.service.method('org.freedesktop.login1.Manager', 's', 'o')
     def GetSession(self, name):
         return root
@@ -27,11 +29,20 @@ class Login(dbus.service.Object):
     def GetAll(self, interface):
         return dict(User=(dbus.UInt32(os.getuid()), root), Seat=('seat0', root),
                     Leader=dbus.UInt32(os.getpid()), TimestampMonotonic=dbus.UInt64(1),
-                    Active=True, Remote=False, LockedHint=False, Type='wayland')
+                    Active=True, Remote=False, LockedHint=self.locked, Type='wayland')
 
     @dbus.service.method(properties, 'ss', 'v')
     def Get(self, interface, name):
         return self.GetAll(interface)[name]
+
+    @dbus.service.method('org.freedesktop.login1.Session', 'b')
+    def SetLockedHint(self, locked):
+        self.locked = locked
+        self.PropertiesChanged('org.freedesktop.login1.Session', dict(LockedHint=locked), [])
+
+    @dbus.service.signal(properties, 'sa{sv}as')
+    def PropertiesChanged(self, interface, changed, invalidated):
+        pass
 
 
 login = Login(dbus.service.BusName('org.freedesktop.login1', bus=dbus.SessionBus()), root)

@@ -4313,7 +4313,7 @@
 "Sign in at the PC and unlock it, then reconnect. If it keeps failing, update the graphics driver.": "Увійдіть за самим ПК, розблокуйте його й підключіться знову. Якщо не допомагає, оновіть драйвер відеокарти.",
 "Sign in at the PC and unlock it, then reconnect. If you stream a monitor, turn it on or choose another one under Physical display in Settings, Picture on the PC.": "Увійдіть за самим ПК, розблокуйте його й підключіться знову. Якщо ви транслюєте монітор, увімкніть його або виберіть на ПК інший у «Фізичний дисплей» («Налаштування › Зображення»).",
 "Sign in directly at this PC’s local Windows console session (not over Remote Desktop), then re-check PC readiness.": "Увійдіть у Windows прямо за цим ПК (не через віддалений робочий стіл), а потім знову перевірте готовність ПК.",
-"Sign in to an unlocked graphical desktop on this PC and check Work again.": "Увійдіть у графічне середовище на цьому ПК, розблокуйте робочий стіл і ще раз перевірте «Роботу».",
+"Sign in to a graphical desktop on this PC and check Work again.": "Увійдіть у графічне середовище на цьому ПК і ще раз перевірте «Роботу».",
 "Sign in to this account once in Steam on the PC, with Remember me on.": "Увійдіть у цей обліковий запис один раз у Steam на ПК, увімкнувши «Запам’ятати мене».",
 "Sign out": "Вийти",
 "Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.": "Виконує вихід, коли останній пристрій відключився й минув заданий час. Повторне підключення зупиняє відлік. Незбережену роботу може бути втрачено.",
