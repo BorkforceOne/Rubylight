@@ -62,14 +62,14 @@ fn stream(fps: u32) -> Negotiated {
         ..Default::default()
     }
 }
-fn vrr(fps: u32) -> Negotiated {
+pub(super) fn vrr(fps: u32) -> Negotiated {
     Negotiated {
         vrr_low_latency: true,
         ..stream(fps)
     }
 }
 /// When pictures `intervals` (0.1 ms) apart are ready, in milliseconds.
-fn recorded(intervals: &[u16]) -> Vec<f64> {
+pub(super) fn recorded(intervals: &[u16]) -> Vec<f64> {
     let mut at = 0.;
     std::iter::once(0.)
         .chain(intervals.iter().map(|interval| {
@@ -120,6 +120,22 @@ pub(super) fn session_with(
     ready: &[f64],
     until: f64,
 ) -> Vec<(f64, Option<usize>)> {
+    session_captured(still, repeats, stream, pacing, ready, ready, 0., until)
+}
+/// `session_with` for pictures Windows put on the screen at `captured` and
+/// handed over at `ready`, and an encoder whose output, `output` ms after a
+/// claim, has the host decide again.
+#[expect(clippy::too_many_arguments, reason = "one recorded session")]
+pub(super) fn session_captured(
+    still: impl Fn(Instant) -> StillRefresh,
+    repeats: bool,
+    stream: &Negotiated,
+    pacing: Pacing,
+    captured: &[f64],
+    ready: &[f64],
+    output: f64,
+    until: f64,
+) -> Vec<(f64, Option<usize>)> {
     const WAKE: f64 = 0.1;
     const ENCODE: f64 = 0.3;
     let start = Instant::now();
@@ -140,7 +156,8 @@ pub(super) fn session_with(
     let (mut now, mut next, mut last, mut encodes) = (0., 0, None, vec![]);
     while now < until {
         while next < ready.len() && ready[next] <= now {
-            source.observe_capture(ns(ready[next]), 0, None, true);
+            let (shown, had) = (ns(captured[next]), ns(ready[next]));
+            source.observe_capture(shown, had - shown, None, true);
             next += 1;
         }
         let fresh = next.checked_sub(1).filter(|newest| last != Some(*newest));
@@ -152,7 +169,11 @@ pub(super) fn session_with(
                     nanos(source.picture_start()).map(|since| start + since),
                     nanos(source.late_picture_interval()),
                 );
-                pacer.decide(at(now), at(ready[newest]), nanos(source.picture_interval()))
+                pacer.decide(
+                    at(now),
+                    at(captured[newest]),
+                    nanos(source.picture_interval()),
+                )
             } else if at(now) >= grid.deadline() {
                 Pace::Claim
             } else {
@@ -169,7 +190,8 @@ pub(super) fn session_with(
                     last = fresh;
                     still.new_picture(at(now));
                     if arrival {
-                        pacer.claimed(at(now));
+                        let (shown, had) = (at(captured[newest]), at(ready[newest]));
+                        pacer.claimed_capture(at(now), shown, had, true);
                     } else {
                         grid.submitted_captured(at(now), at(ready[newest]));
                     }
@@ -181,7 +203,11 @@ pub(super) fn session_with(
             }
             Pace::WaitUntil(deadline) => {
                 let deadline = deadline.saturating_duration_since(start).as_secs_f64() * 1000.;
-                let wake = ready.get(next).map_or(deadline, |next| next.min(deadline));
+                let mut wake = ready.get(next).map_or(deadline, |next| next.min(deadline));
+                let done = encodes.last().map_or(0., |(claim, _)| claim + output);
+                if done > now {
+                    wake = wake.min(done);
+                }
                 now = wake.max(now) + WAKE;
             }
         }
