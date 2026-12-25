@@ -1443,7 +1443,7 @@
 "Display name": "表示名",
 "Display overrides": "ディスプレイの個別設定",
 "Display phase lock": "ディスプレイ位相ロック",
-"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.": "ディスプレイは {value} Hz、ストリームは {value2} fps です。ディスプレイのレートを超える新しい映像は届きません。このデスクトップでは、Rubylight のディスプレイドライバーがないと仮想ディスプレイは {value3} Hz で動作します。ドライバーをインストールするか、このレートに対応するモニターをストリーミングしてください。",
+"Display refresh is {value} Hz for a {value2} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {value3} Hz without Rubylight's display driver. Install the driver, or stream a monitor that can show the stream's rate.": "ディスプレイは {value} Hz、ストリームは {value2} fps です。ディスプレイのレートを超える新しい映像は届きません。このデスクトップでは、Rubylight のディスプレイドライバーがないと仮想ディスプレイは {value3} Hz で動作します。ドライバーをインストールするか、ストリームのレートに対応するモニターをストリーミングしてください。",
 "Display refresh is {value} Hz for a {value2} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.": "ディスプレイは {value} Hz、ストリームは {value2} fps です。要求されたリフレッシュレートに対応していないか、別のストリームが固定している可能性があります。ディスプレイのレートを超える新しい映像は届きません。対応するリフレッシュレートか仮想ディスプレイを選んでください。",
 "Display refresh rate": "ディスプレイのリフレッシュレート",
 "Display resolution": "ディスプレイの解像度",

@@ -207,7 +207,7 @@ fn report_mode_with(
     {
         let hertz = |rate: u32| f64::from(rate) / 1000.;
         if let Some(only) = only_virtual {
-            warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {:.0} Hz without Rubylight's display driver. Install the driver, or stream a monitor that has the rate.", hertz(actual.2), hertz(stream_rate), hertz(only)));
+            warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream. Fresh frames cannot exceed the display rate. On this desktop a virtual display runs at {:.0} Hz without Rubylight's display driver. Install the driver, or stream a monitor that can show the stream's rate.", hertz(actual.2), hertz(stream_rate), hertz(only)));
         } else {
             warnings.set("display_refresh", &format!("Display refresh is {:.3} Hz for a {:.3} fps stream; the requested rate may be unsupported or held by another stream. Fresh frames cannot exceed the display rate. Select a supported refresh or a virtual display.", hertz(actual.2), hertz(stream_rate)));
         }

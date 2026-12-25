@@ -159,21 +159,22 @@ impl SessionLockWatch {
                     let now = locked || active;
                     if was != now && !stopped.is_closed() {
                         let monitor = crate::local_input::last_input().map(|at| at.elapsed());
+                        let mut lost = compositor.is_none();
                         let idle = || match compositor.as_mut().map(idle::Idle::now) {
                             Some(Ok(idle)) => idle.then_some(UNATTENDED),
-                            // The compositor started again, or only came now. It can't say what
-                            // was before that.
-                            lost => {
-                                compositor = watch();
-                                if lost.is_some() || compositor.is_some() {
-                                    return None;
-                                }
-                                session()
+                            Some(Err(_)) => {
+                                lost = true;
+                                None
                             }
+                            None => session(),
                         };
                         let lock = changed(now, now.then(|| unused(monitor, idle)).flatten());
                         tracing::info!(?lock, "the login's screen lock changed");
                         send(lock);
+                        // The compositor started again, or only came now: it tells from here on.
+                        if lost {
+                            compositor = watch();
+                        }
                     }
                 }
             })?;

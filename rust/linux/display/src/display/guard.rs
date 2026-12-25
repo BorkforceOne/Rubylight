@@ -45,6 +45,15 @@ struct Changed {
 impl Changed {
     fn change(&mut self, change: Change, apply: impl FnOnce(&Change) -> Result<()>) -> Result<()> {
         let result = apply(&change);
+        if result.is_ok() {
+            // It shows this from here on. An older one found on it later is the user's.
+            for older in &mut self.asked {
+                older.mode = older.mode.filter(|_| change.mode.is_none());
+                older.transform = older.transform.filter(|_| change.transform.is_none());
+                older.scale = older.scale.filter(|_| change.scale.is_none());
+                older.hdr = older.hdr.filter(|_| change.hdr.is_none());
+            }
+        }
         if !self.asked.contains(&change) {
             self.asked.push(change);
         }
@@ -711,18 +720,20 @@ fn a_change_the_desktop_answered_too_late_is_undone() {
     assert_eq!(entry.undo(&before), Change::of("DP-1"));
     now.mode = mode(119_998);
     assert_eq!(entry.undo(&now), Change::of("DP-1"));
-    // HDR went on, and the way back to SDR was refused.
-    now = before.clone();
-    for hdr in [true, false] {
-        let change = Change {
-            hdr: Some(hdr),
-            ..Change::of("DP-1")
-        };
-        let _ = entry.change(change, |change| {
-            anyhow::ensure!(change.hdr == Some(true), "refused");
-            now.hdr = change.hdr;
-            Ok(())
-        });
-    }
+    // HDR goes on, and the way back to SDR is refused first.
+    let hdr = |on| Change {
+        hdr: Some(on),
+        ..Change::of("DP-1")
+    };
+    now = Head {
+        hdr: Some(true),
+        ..before.clone()
+    };
+    entry.change(hdr(true), |_| Ok(())).unwrap();
+    let refused = entry.change(hdr(false), |_| anyhow::bail!("refused"));
+    assert!(refused.is_err());
     assert_eq!(entry.undo(&now).hdr, Some(false));
+    // Once the stream is back in SDR, HDR is the user's.
+    entry.change(hdr(false), |_| Ok(())).unwrap();
+    assert_eq!(entry.undo(&now).hdr, None);
 }
