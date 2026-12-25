@@ -267,7 +267,11 @@ fn unicast_addresses() -> Result<Vec<IpAddr>> {
     #[cfg(target_os = "linux")]
     let addresses = [IpAddr::from([127, 0, 0, 1]), IpAddr::from([127, 0, 0, 2])]
         .into_iter()
-        .chain(addresses);
+        .chain(addresses)
+        // The list has them once another crate of the build turns on if-addrs' link-local addresses.
+        // Linux sends from one only with its interface, which a client on the same link names as its
+        // scope and this list leaves out.
+        .filter(|ip| !matches!(ip, IpAddr::V6(ip) if ip.is_unicast_link_local()));
     Ok(addresses.collect())
 }
 
