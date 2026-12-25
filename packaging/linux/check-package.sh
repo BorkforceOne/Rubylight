@@ -5,18 +5,31 @@
 #   docker run --rm -v "$PWD:/check:ro" debian:13 bash /check/packaging/linux/check-package.sh /check/<folder>
 set -euo pipefail
 packages=$1
+# A mirror that is away for a moment must not hold up a release.
+again() {
+	for pause in 10 30 60; do
+		"$@" && return
+		echo "trying again in $pause seconds: $*" >&2
+		sleep "$pause"
+	done
+	"$@"
+}
 [[ -e /.dockerenv ]] || { echo "Only in a container: this installs and removes packages." >&2; exit 64; }
 if command -v apt-get >/dev/null; then
 	export DEBIAN_FRONTEND=noninteractive
-	apt-get update -q
-	apt-get install -y -q --no-install-recommends curl "$packages"/*.deb
+	again apt-get update -q -o APT::Update::Error-Mode=any
+	again apt-get install -y -q --no-install-recommends curl "$packages"/*.deb
 	remove=(apt-get purge -y -q rubylight)
 elif command -v pacman >/dev/null; then
-	pacman -Syu --noconfirm --needed curl
-	pacman -U --noconfirm "$packages"/*.pkg.tar.zst
+	again pacman -Syu --noconfirm --needed curl
+	again pacman -U --noconfirm "$packages"/*.pkg.tar.zst
 	remove=(pacman -R --noconfirm rubylight)
+elif command -v zypper >/dev/null; then
+	again zypper --non-interactive refresh
+	again zypper --non-interactive install --no-recommends --allow-unsigned-rpm curl util-linux "$packages"/*.rpm
+	remove=(zypper --non-interactive remove rubylight)
 else
-	dnf install -y --setopt=install_weak_deps=False curl util-linux "$packages"/*.rpm
+	again dnf install -y --setopt=install_weak_deps=False curl util-linux "$packages"/*.rpm
 	remove=(dnf remove -y rubylight)
 fi
 rubylight --version
