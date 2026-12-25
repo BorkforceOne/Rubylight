@@ -247,12 +247,14 @@ function Enter-CheckPriority {
     if (-not $script:CheckLocks) { return $null }
     $start = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
     $text = "release check.ps1 $(Get-Date -Format o) pid=$PID start=$start"
-    while ($true) {
+    for ($try = 1; ; $try++) {
         $file = New-LockFile $script:CheckPriority
         if (-not $file) {
             $ticket = Read-Lock $script:CheckPriority
             if (Test-PriorityAlive $ticket) { return $null }
+            if ($try -ge 20) { throw "The priority ticket can't be written: $script:CheckPriority" }
             Remove-LockWritten $script:CheckPriority $ticket
+            if ($try -gt 1) { Start-Sleep -Milliseconds 50 }
             continue
         }
         try {
