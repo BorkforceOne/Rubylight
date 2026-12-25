@@ -292,6 +292,7 @@
         <activity android:name=".HelpTopicsActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".preferences.GpuDriverSettings" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".preferences.ColorLutSettings" android:exported="false" android:resizeableActivity="true" />
+        <activity android:name=".preferences.DeviceFramesSettings" android:exported="false" android:resizeableActivity="true" />
         <activity
             android:name=".preferences.HostStreamSettings"
             android:resizeableActivity="true"

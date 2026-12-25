@@ -96,6 +96,7 @@ final class MediaCodecVulkanHelper {
     // Once a second, from the latency thread, which runs whether or not frames arrive (a frozen
     // picture is exactly when the renderer has given up).
     void pollVulkan() {
+        r.deviceFrames.poll();
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         if (vulkan == null) return;
         String fatal = vulkan.getFatalReason();
@@ -274,7 +275,9 @@ final class MediaCodecVulkanHelper {
         UpscalingPolicy.Mode choiceUpscaling = effectiveUpscalingForChoice(
                 r.prefs.upscalingMode, r.initialWidth, r.initialHeight, r.renderWidth, r.renderHeight,
                 r.prefs.stretchVideo, hdrOrTenBit, pyroWave, r.packing != null, colorLutRequested);
-        VideoRendererChoice choice = VideoRendererChoice.choose(r.prefs.vulkanRender, pyroWave, Build.VERSION.SDK_INT,
+        // Frames made on this device need the Vulkan renderer as much as the setting that names it
+        boolean deviceFrames = r.deviceFrames.bringsVulkan();
+        VideoRendererChoice choice = VideoRendererChoice.choose(r.prefs.vulkanRender || deviceFrames, pyroWave, Build.VERSION.SDK_INT,
                 VulkanRendererBridge::isSupported, r.packing != null, choiceUpscaling, warpOffered,
                 hdrOrTenBit, colorLutRequested);
         if (choice.frameWarpReason == VideoRendererChoice.FrameWarpReason.HDR) {
@@ -532,6 +535,7 @@ final class MediaCodecVulkanHelper {
             LimeLog.info("Vulkan renderer: the stream is faster than the refresh rate this screen reports; " +
                     "pictures are shown as they arrive");
         }
+        r.deviceFrames.beforeCreate();
         VulkanRendererBridge renderer = VulkanRendererBridge.create(r.renderTarget,
                 r.initialWidth, r.initialHeight, r.refreshRate, pacing,
                 jitterBufferForFramePacing(pacing), 0, r.getPreferredColorSpace(),

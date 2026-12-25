@@ -19,7 +19,9 @@
 #include "../frame_warp_api.h"
 #include "../frame_warp_mask.h"
 #include "../lens_draw.h"
+#include "../lsfg/InBetween.h"
 #include "../window-dataspace/window_dataspace.h"
+#include "between_cadence.h"
 #include "decoder_fence.h"
 #include "fixed_rings.h"
 #include "frame_pacer.h"
@@ -59,11 +61,19 @@ struct RendererConfig {
     std::string customDriverName;
     // Frame Warp's table (frame_warp_api.h) when the stream draws it, else null
     const FrameWarpApi* frameWarp = nullptr;
+    // Frames made between the pictures: how the stream starts, which setBetween() changes. The
+    // files are the user's Lossless.dll for LSFG 3.1 and for LSFG 4, empty without one; the
+    // directory keeps what the driver compiled of them
+    BetweenChoice between;
+    std::string betweenDll3;
+    std::string betweenDll4;
+    std::string betweenCacheDir;
 };
 
 // Decoded frame held until it is replaced on screen and the GPU is done with it: an image from
 // the image reader
 class VulkanRenderer;
+namespace renderer_detail { struct PushConstants; }
 struct VideoFrame {
     VideoFrame(const NdkApi* ndk, AImage* image) : ndk(ndk), image(image) {}
     // Tells the renderer's present reports if the frame never reached the screen
@@ -251,6 +261,30 @@ public:
     static constexpr int64_t kNoScanout = -1;
     size_t takePresentReports(int64_t* out, size_t max);
 
+    // Frames made between the pictures (vulkan_renderer_between.cpp), changed while streaming.
+    void setBetween(const BetweenChoice& choice);
+    // What has become of them. Matches VulkanRendererBridge.BETWEEN_*.
+    enum class BetweenState : int {
+        Off = 0,
+        Preparing = 1,      // The passes are being compiled; the pictures show as they are meanwhile
+        Running = 2,
+        TooSlow = 3,        // Running, but the GPU does not get through them in time
+        NothingToFill = 4,  // The stream alone reaches the target or the screen's rate
+        Hdr = 5,            // Not drawn over these three
+        ColorLut = 6,
+        FrameWarp = 7,
+        FrontBuffer = 8,    // The stream has to start over without it
+        NoFile = 9,         // No Lossless.dll with this version
+        Unsupported = 10,   // The GPU driver lacks what they need
+        Failed = 11,
+    };
+    struct BetweenStatus {
+        BetweenState state = BetweenState::Off;
+        uint32_t pictures = 0;  // Shown in the last second
+        uint32_t made = 0;
+    };
+    BetweenStatus betweenStatus() const;
+
     // For VideoFrame: the frame with this host timestamp will not be shown
     void reportDropped(int64_t hostPtsNs);
 
@@ -308,6 +342,10 @@ private:
         std::vector<const char*> extensions;
         VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
         FrontBufferCompression compression;
+        // Only with frames in between
+        VkPhysicalDeviceFeatures core {};
+        VkPhysicalDeviceShaderFloat16Int8Features float16 {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+        VkPhysicalDeviceRobustness2FeaturesEXT robustness2 {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
         VkDeviceCreateInfo info {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         // Chained to `queue` when the queues are created at a higher global priority
         VkDeviceQueueGlobalPriorityCreateInfoKHR globalPriority {VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR};
@@ -407,7 +445,9 @@ private:
     bool ensureConversion(const ConversionKey& key);
     void destroyConversion();
     bool ensurePipeline();
-    bool createPipeline(VkPipelineLayout layout, VkShaderModule fragShader, VkPipeline* pipeline);
+    // For the swapchain's render pass unless given another
+    bool createPipeline(VkPipelineLayout layout, VkShaderModule fragShader, VkPipeline* pipeline,
+                        VkRenderPass renderPass = VK_NULL_HANDLE);
     void destroyPipelines();
     // Every use of the queue is under queueMutex_. Once stopping, bounded: it gives up on a GPU
     // that doesn't finish within a fraction of a second, and skips a lost device.
@@ -674,6 +714,82 @@ private:
     // Between pictures, at the vsync at vsyncNs: presents the one on screen again if its shift
     // moved; true if it did
     bool warpRefresh(int64_t vsyncNs);
+
+    // Frames made between the stream's pictures (vulkan_renderer_between.cpp). Nothing of this runs
+    // while they are turned off. Under renderMutex_ unless noted.
+    static constexpr int64_t kBetweenCountNs = 1'000'000'000;
+    static constexpr int kBetweenLogEvery = 5;  // Counts
+    static constexpr int kBetweenWorseCounts = 3;
+    static_assert(kFramesInFlight == lsfg::InBetween::kOutputs);
+    struct Between {
+        std::unique_ptr<lsfg::InBetween> maker;
+        VkRenderPass inputPass = VK_NULL_HANDLE;
+        VkFramebuffer inputs[2] {};
+        VkPipeline drawInput = VK_NULL_HANDLE;
+        VkPipeline drawMade = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+        VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkDescriptorPool pool = VK_NULL_HANDLE;
+        VkDescriptorSet sets[kFramesInFlight] {};
+        BetweenCadence cadence;
+        bool feeding = false;          // The picture about to be drawn goes to the maker
+        uint64_t number = 0;           // Of the last picture the maker was given
+        uint64_t fed = 0;              // How many it was given in a row
+        int64_t lastFed = 0;           // That picture's timestamp
+        int refreshes = 1;             // The picture on screen gets, the last its own
+        int frames = 1;                // Different ones to fill them with, itself among them
+        int step = 1;                  // The refresh being drawn, from 1
+        int madeIn = 0;                // The slot whose output has the last made frame
+        bool again = false;            // The refresh being drawn shows the last one's frame once more
+        bool madeReady = false;        // That frame was made: a refresh that failed left nothing to show again
+        bool recorded = false;         // The frame being drawn has work for the maker in its commands
+        bool redo = false;             // Such commands never ran, so the maker's history is not what it takes it for
+        int64_t countedSinceNs = 0;
+        uint32_t picturesShown = 0;
+        uint32_t madeShown = 0;
+        double due = 0;                // Frames there should have been, had the GPU kept up
+        int slowCounts = 0;            // In a row
+        int worseCounts = 0;           // In a row with worse than the stream alone
+        int counts = 0;
+    } between_;
+    BetweenChoice betweenChoice_;       // In force
+    bool betweenPaced_ = false;         // The pacer gives each picture an even turn for them
+    bool betweenTooSlow_ = false;       // Given up on until the user chooses something else
+    bool betweenFailed_ = false;        // As well
+    // Lets go of a maker no longer used, which can take a moment
+    struct RetiredBetween {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<RetiredBetween> betweenRetired_;
+    // Under mutex_
+    BetweenChoice betweenAsked_;
+    BetweenDemand betweenDemand_;
+    uint32_t betweenDecoded_ = 0;       // Pictures since the last count
+    // For betweenStatus(), any thread: the state, and what the last count found
+    std::atomic<int> betweenState_ {0};
+    std::atomic<uint32_t> betweenPictures_ {0};
+    std::atomic<uint32_t> betweenMade_ {0};
+    bool betweenSupported_ = false;     // The device was created with what the passes need
+    bool betweenHalfPrecision_ = false;
+    void startBetween();
+    bool dropBetween();
+    void retireBetween();
+    void applyBetween();
+    void updateBetween();
+    BetweenState betweenObstacle() const;
+    void setBetweenPaced(bool paced);
+    bool betweenReady();
+    bool createBetweenResources();
+    void destroyBetween();
+    void destroyBetweenPipelines();
+    void planBetween(const VideoFrame& frame);
+    bool nextBetween();
+    bool recordBetween(VkCommandBuffer cmd, int slot, const FramePtr& frame, VkDescriptorSet picture,
+                       const renderer_detail::PushConstants& drawn);
+    void countBetween(bool made);
+    void resetBetweenCount();
 
     // Client-side 3D color LUT (nightjar#356). Lazily created on the render thread under
     // renderMutex_ only when a LUT is uploaded; zero resources allocated when unused.

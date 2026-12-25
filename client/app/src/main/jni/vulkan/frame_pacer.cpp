@@ -1431,6 +1431,19 @@ size_t FramePacer::maxQueued() const {
     }
 }
 
+void FramePacer::setMode(PacingMode mode) {
+    if (mode == mode_) {
+        return;
+    }
+    mode_ = mode;
+    nextBalancedDueNs_ = 0;
+    balancedEarlyScore_ = 0;
+    earlySinceNs_ = 0;
+    ptsDeltas_.clear();
+    lastPtsNs_ = 0;
+    resetPhase();
+}
+
 void FramePacer::setJitterBuffer(JitterBuffer jitterBuffer) {
     if (jitterBuffer == timeline_.jitterBuffer()) {
         return;

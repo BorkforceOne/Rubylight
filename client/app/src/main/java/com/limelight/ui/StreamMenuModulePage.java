@@ -69,6 +69,8 @@ final class StreamMenuModulePage {
     private String dvrShown;
     // What Picture says about generated frames; null without them.
     private String frameGenerationShown;
+    // And about the ones this device makes.
+    private String deviceFramesShown;
     // Whether Controller has the row that switches the touch preset (#302).
     private boolean padPresetRowShown;
     private String padPresetNameShown;
@@ -98,7 +100,7 @@ final class StreamMenuModulePage {
         startBitrate = null;
         startBitrateText = null;
         streamMuteCard = privacyCurtainCard = null;
-        dvrShown = frameGenerationShown = null;
+        dvrShown = frameGenerationShown = deviceFramesShown = null;
         padPresetRowShown = false;
         padPresetNameShown = null;
         spatialSoundNote = null;
@@ -185,6 +187,7 @@ final class StreamMenuModulePage {
                 && coloursMatch(quick ? o.colours : java.util.Collections.emptyList())
                 && java.util.Objects.equals(dvr, dvrShown)
                 && java.util.Objects.equals(generated, frameGenerationShown)
+                && java.util.Objects.equals(deviceFrames(module, o), deviceFramesShown)
                 && java.util.Objects.equals(update, hostUpdateShown)
                 && padPreset == padPresetRowShown
                 && java.util.Objects.equals(padPresetName, padPresetNameShown)
@@ -200,6 +203,11 @@ final class StreamMenuModulePage {
     private static String frameGeneration(String module, Options o) {
         return ControlCenterModel.PICTURE.equals(module) && o.role == com.limelight.nvstream.http.NvApp.Role.STREAM
                 && o.frameGeneration != null ? o.frameGeneration.rowsKey() : null;
+    }
+
+    private static String deviceFrames(String module, Options o) {
+        return ControlCenterModel.PICTURE.equals(module) && o.role == com.limelight.nvstream.http.NvApp.Role.STREAM
+                && o.deviceFrames != null ? o.deviceFrames.rowsKey() : null;
     }
 
     // The same number of lines with a button under the same ones: showColours changes them in place.
@@ -409,6 +417,8 @@ final class StreamMenuModulePage {
         addStatus(page, o, offered, status, labels);
         frameGenerationShown = frameGeneration(page.module, o);
         if (frameGenerationShown != null) o.frameGeneration.addRows(view, host);
+        deviceFramesShown = deviceFrames(page.module, o);
+        if (deviceFramesShown != null) o.deviceFrames.addRows(view, host);
         if (ControlCenterModel.SPLIT.equals(page.module) && o.split != null) addSplit(o.split, capsShown);
         if (ControlCenterModel.PICTURE.equals(page.module) && o.encoderLoad != null) {
             encoderLoad = view.addNotice(R.drawable.ic_speed, activity.getString(R.string.hardware_gpu_encoder, o.encoderLoad));

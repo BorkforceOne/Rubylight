@@ -1,0 +1,39 @@
+Frames generated on this device (app/src/main/jni/lsfg)
+
+Adapted from ARMSX2, https://github.com/ARMSX2/ARMSX2/tree/c55d05dc8474b5ee339e4c67f7dc2db6c82dd528
+LSFG 3.1: Copyright 2026 Eden Emulator Project, Copyright 2025 lsfg-vk
+(https://github.com/PancakeTAS/lsfg-vk), GPL-3.0-or-later.
+LSFG 4: the ARMSX2 contributors, GPL-2.0-or-later.
+Both are distributed here under GPL-3.0, as is this Moonlight-derived application (see LICENSE.txt).
+Nightjar changes (2026-12-24): built on its own Vulkan renderer, SDR only, frames shown on the
+screen's refreshes between the stream's pictures.
+
+Lossless.dll is not part of this app. Each user adds their own copy from Lossless Scaling.
+
+Shader translation from DXVK, https://github.com/doitsujin/dxvk, as packed in
+https://github.com/PancakeTAS/dxbc
+
+                  Copyright (c) 2017 Philip Rebohle
+                  Copyright (c) 2019 Joshua Ashton
+                  Copyright (c) 2019 Robin Kertels
+                  Copyright (c) 2023 Jeffrey Ellison
+
+                          zlib/libpng license
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+– The origin of this software must not be misrepresented; you must not
+  claim that you wrote the original software. If you use this software
+  in a product, an acknowledgment in the product documentation would be
+  appreciated but is not required.
+
+– Altered source versions must be plainly marked as such, and must not
+  be misrepresented as being the original software.
+
+– This notice may not be removed or altered from any source distribution.

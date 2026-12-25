@@ -326,11 +326,67 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
         options.webUiAddress = true;
         options.gameControls = true;
         options.nativeHostControl = DemoConsole.hostControl;
+        options.deviceFrames = deviceFrames;
         options.connection = new com.limelight.console.ConnectionInfo(host.name, MoonBridge.VIDEO_FORMAT_H265_MAIN10,
                 SAMPLE_WIDTH, SAMPLE_HEIGHT, 120, 80_000, new com.limelight.utils.WifiFacts(com.limelight.utils.WifiFacts.Link.WIFI,
                         -45, 5745, 160, 1201, 1201, 1201, 6), 4);
         return options;
     }
+
+    // The frames made on this device: with a Lossless.dll added, its rows work, over a scripted state.
+    private final com.limelight.ui.StreamMenuDeviceFrames deviceFrames = new com.limelight.ui.StreamMenuDeviceFrames(this,
+            new com.limelight.ui.StreamMenuDeviceFrames.Host() {
+        private long appliedMs;
+
+        @Override public com.limelight.binding.video.DeviceFrames.Status status() {
+            com.limelight.binding.video.DeviceFrames.Choice choice =
+                    com.limelight.binding.video.DeviceFrames.choice(DemoGameActivity.this);
+            if (!choice.on) return com.limelight.binding.video.DeviceFrames.Status.OFF;
+            boolean ready = android.os.SystemClock.uptimeMillis() - appliedMs > 2000;
+            return new com.limelight.binding.video.DeviceFrames.Status(
+                    !ready ? com.limelight.binding.video.DeviceFrames.State.PREPARING
+                            : choice.version == com.limelight.binding.video.DeviceFrames.LSFG4 && choice.motion > 50
+                            ? com.limelight.binding.video.DeviceFrames.State.TOO_SLOW
+                            : com.limelight.binding.video.DeviceFrames.State.RUNNING, 58 + (int) (tick % 3), 59);
+        }
+
+        @Override public void apply() {
+            appliedMs = android.os.SystemClock.uptimeMillis();
+        }
+
+        @Override public float screenHz() {
+            return getWindowManager().getDefaultDisplay().getRefreshRate();
+        }
+
+        @Override public void later(Runnable task, long delayMs) {
+            handler.postDelayed(task, delayMs);
+        }
+
+        @Override public boolean menuOpen() {
+            return menu != null || secondScreen != null;
+        }
+
+        @Override public void refreshMenu() {
+            if (menu != null) menu.refresh();
+            if (secondMenu != null) secondMenu.refresh();
+        }
+
+        @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
+            com.limelight.ui.SecondScreenPanel panel = menu == null ? secondScreen : null;
+            android.app.Dialog dialog = new com.limelight.ui.NavigationDialogBuilder(panel == null ? DemoGameActivity.this
+                    : panel.viewContext()).setTitle(title).setSingleChoiceItems(names, current, (chosen, which) -> {
+                        chosen.dismiss();
+                        picked.accept(which);
+                    }).setNegativeButton(android.R.string.cancel, null).create();
+            if (panel == null) {
+                dialog.show();
+            } else {
+                dialog.setOnDismissListener(gone -> panel.setCovered(false));
+                panel.showOver(dialog);
+            }
+        }
+    });
+    private StreamMenu secondMenu;
 
     private int demoBitrate = 80_000;
     private android.graphics.Bitmap demoCoverArt;
@@ -361,7 +417,7 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
                 + " of " + com.limelight.BuiltInScreens.describe(this));
         if (display == null) return;
         com.limelight.ui.SecondScreenPanel panel = new com.limelight.ui.SecondScreenPanel(this, display, getString(StreamMenu.title(NvApp.Role.STREAM)));
-        StreamMenu.onSecondScreen(this, this::menuOptions, item -> {
+        secondMenu = StreamMenu.onSecondScreen(this, this::menuOptions, item -> {
             if (item == StreamMenu.Item.TOUCH_MODE) secondScreenChoice(panel);
             else onMenuItem(item);
         }, null, new StreamMenu.Shortcuts() {
@@ -384,7 +440,10 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
             return;
         }
         secondScreen = panel;
-        panel.setOnDismissListener(gone -> secondScreen = null);
+        panel.setOnDismissListener(gone -> {
+            secondScreen = null;
+            secondMenu = null;
+        });
         secondScreenStats(panel, 0);
         panel.showDevice(android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date()), "80%");
     }
@@ -443,6 +502,7 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
             case MICROPHONE:
                 microphoneMuted = !microphoneMuted;
                 return;
+            case DEVICE_FRAMES: deviceFrames.toggle(); return;
             default:
                 break;
         }
@@ -471,6 +531,9 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
                 break;
             case PICTURE_IN_PICTURE: enterPip(); break;
             case GAME_CONTROLS: gameControls.showMenu(); break;
+            case DEVICE_FRAMES_VERSION: deviceFrames.chooseVersion(); break;
+            case DEVICE_FRAMES_TARGET: deviceFrames.chooseTarget(); break;
+            case DEVICE_FRAMES_MOTION: deviceFrames.chooseMotion(); break;
             case NATIVE_RESUME: break;
             case DISCONNECT:
             case END_HOST_SESSION:

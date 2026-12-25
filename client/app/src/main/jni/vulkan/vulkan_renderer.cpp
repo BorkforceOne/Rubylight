@@ -178,6 +178,21 @@ VkResult VulkanRenderer::tryCreateDevice(bool highPriority, VkDevice& device) {
         setup.extensions.push_back(VK_EXT_IMAGE_COMPRESSION_CONTROL_SWAPCHAIN_EXTENSION_NAME);
         setup.ycbcr.pNext = setup.compression.chain(nullptr);
     }
+    setup.info.pEnabledFeatures = nullptr;
+    if (betweenSupported_) {
+        setup.core = {};
+        setup.core.shaderStorageImageExtendedFormats = VK_TRUE;
+        setup.core.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+        setup.info.pEnabledFeatures = &setup.core;
+        setup.extensions.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+        setup.robustness2.pNext = setup.ycbcr.pNext;
+        setup.ycbcr.pNext = &setup.robustness2;
+        if (betweenHalfPrecision_) {
+            setup.extensions.push_back(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+            setup.float16.pNext = setup.ycbcr.pNext;
+            setup.ycbcr.pNext = &setup.float16;
+        }
+    }
     setup.queue.pNext = nullptr;
     if (highPriority) {
         setup.globalPriority.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR;
@@ -366,6 +381,9 @@ bool VulkanRenderer::init(ANativeWindow* output) {
         ALOGI("Frame Warp: drawn by the Vulkan renderer");
     }
 
+    betweenAsked_ = config_.between;
+    betweenChoice_ = config_.between;
+
     // Performance hints for the render threads (PerfHint), set up before any of them start. On
     // unless turned off with adb shell setprop debug.moonlight.perf_hint 0; the target each
     // render's CPU time is held to can be changed with
@@ -534,6 +552,27 @@ bool VulkanRenderer::pickDevice() {
                               "the image reader thread waits for the decoder");
                     }
                 }
+                if (!config_.betweenDll3.empty() || !config_.betweenDll4.empty()) {
+                    // So they can be turned on while streaming, whether or not the stream starts with
+                    // them. What the passes use: an image slot left empty, and storage writes without a format
+                    auto& float16 = deviceSetup_.float16;
+                    auto& robustness2 = deviceSetup_.robustness2;
+                    const bool hasFloat16 = hasExtension(extensions, VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+                    const bool hasRobustness2 = hasExtension(extensions, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+                    VkPhysicalDeviceFeatures2 features {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+                    robustness2.pNext = nullptr;
+                    float16.pNext = hasRobustness2 ? &robustness2 : nullptr;
+                    features.pNext = hasFloat16 ? static_cast<void*>(&float16) : float16.pNext;
+                    vk_.vkGetPhysicalDeviceFeatures2(device, &features);
+                    betweenHalfPrecision_ = hasFloat16 && float16.shaderFloat16;
+                    betweenSupported_ = hasRobustness2 && robustness2.nullDescriptor &&
+                            features.features.shaderStorageImageExtendedFormats &&
+                            features.features.shaderStorageImageWriteWithoutFormat &&
+                            (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && lsfg::InBetween::supports(vk_, device);
+                    float16.shaderInt8 = VK_FALSE;
+                    robustness2.robustBufferAccess2 = VK_FALSE;
+                    robustness2.robustImageAccess2 = VK_FALSE;
+                }
                 globalPriorityExt_ = hasExtension(extensions, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME)
                         ? VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME
                         : hasExtension(extensions, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME)
@@ -593,6 +632,11 @@ bool VulkanRenderer::createDevice() {
         deviceSetup_.compression.enabled = false;
         result = createWithPriority();
     }
+    if (result != VK_SUCCESS && betweenSupported_) {
+        ALOGW("Device refused the features for frames in between (%d), retrying without them", result);
+        betweenSupported_ = false;
+        result = createWithPriority();
+    }
     if (highPriorityQueue_) {
         ALOGI("High priority GPU queue (%s)", globalPriorityExt_);
     }
@@ -624,6 +668,9 @@ bool VulkanRenderer::createDevice() {
     if (!vk_.vkGetPastPresentationTimingGOOGLE) {
         hasDisplayTimingExt_ = false;
     }
+    betweenSupported_ = betweenSupported_ && vk_.vkCreateComputePipelines && vk_.vkCmdDispatch &&
+            vk_.vkCmdClearColorImage && vk_.vkCreateBuffer && vk_.vkDestroyBuffer &&
+            vk_.vkGetBufferMemoryRequirements && vk_.vkBindBufferMemory && vk_.vkMapMemory;
     gpuDecodeWait_ = hasSyncFdImport_ && vk_.vkImportSemaphoreFdKHR;
     if (hasSyncFdImport_) {
         ALOGI("Decoder fence waited for by the %s", gpuDecodeWait_ ? "GPU when presenting on arrival" :

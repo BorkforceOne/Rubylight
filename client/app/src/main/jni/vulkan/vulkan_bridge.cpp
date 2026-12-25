@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/native_window_jni.h>
+#include <mutex>
 #include <vector>
 
 #include "output_format.h"
@@ -58,6 +59,67 @@ Java_com_limelight_binding_video_VulkanRendererBridge_nativeFatalReason(JNIEnv* 
     return env->NewStringUTF(renderer->fatalReason().c_str());
 }
 
+// What the next renderers start with (VulkanRendererBridge.startWithBetween())
+namespace {
+std::mutex betweenStartMutex;
+struct BetweenStart {
+    vkr::BetweenChoice choice;
+    std::string dll3;
+    std::string dll4;
+    std::string cacheDir;
+} betweenStart;
+
+vkr::BetweenChoice betweenChoice(jboolean enabled, jint generation, jint motionPercent, jint targetFps) {
+    vkr::BetweenChoice choice;
+    choice.enabled = enabled == JNI_TRUE;
+    choice.generation = generation == 4 ? 4 : 3;
+    choice.motionPercent = motionPercent;
+    choice.targetFps = targetFps;
+    return choice;
+}
+}  // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_limelight_binding_video_VulkanRendererBridge_nativeStartWithBetween(
+        JNIEnv* env, jclass, jstring dll3, jstring dll4, jstring cacheDir, jboolean enabled, jint generation,
+        jint motionPercent, jint targetFps) {
+    BetweenStart start {betweenChoice(enabled, generation, motionPercent, targetFps), toStdString(env, dll3),
+                        toStdString(env, dll4), toStdString(env, cacheDir)};
+    std::lock_guard<std::mutex> lock(betweenStartMutex);
+    betweenStart = std::move(start);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_limelight_binding_video_VulkanRendererBridge_nativeSetBetween(
+        JNIEnv*, jclass, jlong handle, jboolean enabled, jint generation, jint motionPercent, jint targetFps) {
+    VulkanRenderer* renderer = fromHandle(handle);
+    if (renderer) {
+        renderer->setBetween(betweenChoice(enabled, generation, motionPercent, targetFps));
+    }
+}
+
+// The state in the low 8 bits, then the pictures and the made frames of the last second, 16 bits each
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_limelight_binding_video_VulkanRendererBridge_nativeBetweenStatus(JNIEnv*, jclass, jlong handle) {
+    VulkanRenderer* renderer = fromHandle(handle);
+    if (!renderer) {
+        return 0;
+    }
+    const VulkanRenderer::BetweenStatus status = renderer->betweenStatus();
+    return static_cast<jlong>(status.state) | static_cast<jlong>(status.pictures & 0xffff) << 8 |
+            static_cast<jlong>(status.made & 0xffff) << 24;
+}
+
+// -1 if the file is no DLL, else 1 for LSFG 3.1, 2 if that is ready-made, 4 for LSFG 4, added up
+extern "C" JNIEXPORT jint JNICALL
+Java_com_limelight_binding_video_VulkanRendererBridge_nativeInspectLosslessDll(JNIEnv* env, jclass, jstring path) {
+    const lsfg::DllVersions versions = lsfg::inspectDll(toStdString(env, path));
+    if (!versions.isDll) {
+        return -1;
+    }
+    return (versions.lsfg3 ? 1 : 0) | (versions.lsfg3Ready ? 2 : 0) | (versions.lsfg4 ? 4 : 0);
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_limelight_binding_video_VulkanRendererBridge_nativeCreate(
         JNIEnv* env, jclass, jobject outputSurface, jint streamWidth, jint streamHeight, jint streamFps,
@@ -97,6 +159,16 @@ Java_com_limelight_binding_video_VulkanRendererBridge_nativeCreate(
     config.customDriverDir = toStdString(env, customDriverDir);
     config.customDriverName = toStdString(env, customDriverName);
 
+    {
+        std::lock_guard<std::mutex> lock(betweenStartMutex);
+        config.between = betweenStart.choice;
+        config.betweenDll3 = betweenStart.dll3;
+        config.betweenDll4 = betweenStart.dll4;
+        config.betweenCacheDir = betweenStart.cacheDir;
+    }
+    if (config.between.enabled && !(config.between.generation == 4 ? config.betweenDll4 : config.betweenDll3).empty()) {
+        config.frontBuffer = false;  // Drawn into on arrival, which leaves no refresh to fill
+    }
     std::unique_ptr<VulkanRenderer> renderer = VulkanRenderer::create(output, config);
 
     // The renderer holds its own reference

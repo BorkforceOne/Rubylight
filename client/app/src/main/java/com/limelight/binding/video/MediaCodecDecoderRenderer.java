@@ -70,8 +70,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     /** PyroWave follows the PC's frame times above the refresh rate Android reports (FramePacingPolicy.pyroWaveMode). */
     private volatile boolean pyroWaveOffRefresh;
     Thread rendererThread;
-    boolean adaptivePlayback, refFrameInvalidationHevc, refFrameInvalidationHevc10, refFrameInvalidationAv110, refFrameInvalidationActive, coveringRefused, wantVulkan, vulkanHdr10Plus, vulkanHandedBack, restartRecreates, refreshSlotsEnabled, sourceBeatEnabled, bunchesEnabled, directHdr10Plus, directHdr10PlusProfileSupported, directHdr10PlusParamRefused, hdr10PlusProfileRefused;
-    volatile boolean outputHasArrSupport, directHdr10PlusParamApplied, directHdr10PlusOutputConfirmed;
+    boolean adaptivePlayback, refFrameInvalidationHevc, refFrameInvalidationHevc10, refFrameInvalidationAv110, refFrameInvalidationActive, coveringRefused, vulkanHdr10Plus, restartRecreates, refreshSlotsEnabled, sourceBeatEnabled, bunchesEnabled, directHdr10Plus, directHdr10PlusProfileSupported, directHdr10PlusParamRefused, hdr10PlusProfileRefused;
+    volatile boolean wantVulkan, vulkanHandedBack, outputHasArrSupport, directHdr10PlusParamApplied, directHdr10PlusOutputConfirmed;
     int videoFormat, consecutiveCrashCount, codecRecoveryThreadQuiescedFlags, pyroWaveUnavailableReason, requiredInputBufferSize, heldIndex, lastFrameNumber, hdrStaticInfoOutputs, numSpsIn, numPpsIn, numVpsIn;
     volatile int initialWidth, initialHeight, renderWidth, renderHeight, codecRecoveryAttempts, hangResetGeneration;
     Packed444 packing;
@@ -171,6 +171,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     final CodecRecoverySteps.Codec recoveryCodec = recovery.createRecoveryCodec();
     final ScheduledRelease scheduledRelease = new ScheduledRelease(presentScheduler, inFlight, vsyncPacer.createReleasePort());
     final MediaCodecColorLut colorLut = new MediaCodecColorLut(this);
+    final MediaCodecDeviceFrames deviceFrames = new MediaCodecDeviceFrames(this);
     final StreamMagnifier magnifier = new StreamMagnifier(this);
 
     public MediaCodecDecoderRenderer(Activity activity, PreferenceConfiguration prefs,
@@ -288,6 +289,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public boolean canToggleColorLut() { return colorLut.canToggleInStream(); }
     public boolean isColorLutSessionEnabled() { return colorLut.isSessionEnabled(); }
     public boolean toggleColorLutSession() { return colorLut.toggleSessionEnabled(); }
+    /** The choice in {@link DeviceFrames} changed while streaming. */
+    public void applyDeviceFrames() { deviceFrames.apply(); }
+    public DeviceFrames.Status deviceFramesStatus() { return deviceFrames.status(); }
     public void setStreamBitrateKbps(int kbps) { streamBitrateKbps = kbps; }
     private void noteVideoReceiveBuffer(long info) { telemetry.noteVideoReceiveBuffer(info); }
     private String thermalStats() { return telemetry.thermalStats(); }

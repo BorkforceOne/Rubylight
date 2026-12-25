@@ -45,6 +45,11 @@
             android:exported="true"
             android:label="Nightjar overlay smoke test"
             android:theme="@style/StreamTheme" />
+        <activity android:name="com.limelight.binding.video.BetweenFramesActivity" android:launchMode="singleTop"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:theme="@style/StreamTheme" />
         <!-- tv-redesign-4 -->
         <activity android:name="com.limelight.demo.DemoAllGames" android:exported="false" />
         <activity android:name="com.limelight.binding.audio.EchoProbeActivity" android:exported="true" />

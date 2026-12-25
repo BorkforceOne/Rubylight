@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">在此设备上生成帧</string>
+    <string name="device_frames_summary">使用你自己的 Lossless Scaling 在本机生成帧，让高刷新率屏幕上的画面更流畅</string>
+    <string name="device_frames_about">在电脑传来的帧之间补帧，让 60 fps 的串流在 120 Hz 屏幕上像 120 fps 一样流畅。会增加约一帧的延迟（60 fps 时为 15 毫秒），耗电更多，小字和快速移动的边缘可能会模糊。对延迟敏感的游戏请保持关闭。</string>
+    <string name="device_frames_version">版本</string>
+    <string name="device_frames_target">目标帧率</string>
+    <string name="device_frames_target_screen">与屏幕一致</string>
+    <string name="device_frames_motion">运动细节</string>
+    <string name="device_frames_choice_help">LSFG 4 的运算量是 LSFG 3.1 的数倍，延迟也更高。如果画面不够平稳，请选择 LSFG 3.1 或降低运动细节。开启期间，串流使用 Vulkan 渲染器，且不进行超分辨率。串流时可在控制中心更改所有这些选项。</string>
+    <string name="device_frames_file_help">将电脑上 Lossless Scaling 文件夹中的 Lossless.dll 复制到此设备，然后在这里添加。最新版本包含两者，旧版本仅包含 LSFG 3.1。文件只保存在此设备上。</string>
+    <string name="device_frames_file_add">添加 Lossless.dll</string>
+    <string name="device_frames_file_added">已添加。请在上方开启。</string>
+    <string name="device_frames_file_wrong">这不是包含 LSFG 3.1 或 LSFG 4 的 Lossless.dll。</string>
+    <string name="device_frames_file_failed">无法添加该文件。</string>
+    <string name="device_frames_preparing">正在准备…</string>
+    <string name="device_frames_switching">正在切换到 Vulkan 渲染器…</string>
+    <string name="device_frames_running">电脑 %1$d fps，本机生成 %2$d</string>
+    <string name="device_frames_too_slow">此设备性能不足。请选择 LSFG 3.1 或降低运动细节。</string>
+    <string name="device_frames_nothing">无需补帧：串流已达到目标帧率。</string>
+    <string name="device_frames_not_with">无法与 %1$s 同时使用。</string>
+    <string name="device_frames_not_front_buffer">无法与前缓冲渲染同时使用。重新连接后即可使用。</string>
+    <string name="device_frames_no_file">请在设置中添加包含此版本的 Lossless.dll。</string>
+    <string name="device_frames_unsupported">此设备的 GPU 驱动无法运行该功能。</string>
+    <string name="device_frames_failed">无法在此设备上启动。</string>
+</resources>

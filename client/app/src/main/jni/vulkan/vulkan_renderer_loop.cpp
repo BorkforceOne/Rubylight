@@ -136,6 +136,11 @@ bool VulkanRenderer::enqueueFrame(FramePtr frame) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (closing_.load(std::memory_order_acquire)) return false;
         pacer_.onFrameArrived(frame->timing);
+        if (betweenAsked_.enabled) {
+            betweenDecoded_++;
+            betweenDemand_.onPicture(frame->timing.hostPtsNs, frame->timing.arrivalNs, pacer_.vsyncPeriodNs(),
+                                     betweenAsked_.targetFps, lsfg::InBetween::kMaxPerPicture + 1);
+        }
         trace_.frame(frame->timing, pending_.size() + 1, queueOverflowDrops_);
         pending_.push_back(std::move(frame));
         while (pending_.size() > pacer_.maxQueued()) {
@@ -288,6 +293,9 @@ void VulkanRenderer::onWake() {
             swapchainDirty_ = true;
         }
     }
+    if (flags & kWakeBetween) {
+        applyBetween();
+    }
     bool lutChanged = false;
     if (flags & kWakeLut) {
         lutChanged = applyPendingLut();
@@ -437,8 +445,19 @@ void VulkanRenderer::onVsync(int64_t frameTimeNanos) {
         pacer_.setPresentGuardNs(leadNs);
     }
 
+    updateBetween();
+
+    // Presenting waits for the last frame's GPU work (Android's buffer queue lets one unfinished frame
+    // wait, not two), which takes most of a refresh for a made one. Asking for the next vsync only
+    // after that lost it: LSFG 4 on an AYN Thor showed half of the 60 pictures a second.
+    const bool nextAsked = betweenPaced_ && nowNs() - lastNewFrameNs_ < kKeepAliveAfterNs;
+    if (nextAsked) {
+        ndk_->AChoreographer_postFrameCallback64(choreographer_, &VulkanRenderer::onVsyncThunk, this);
+    }
+
     FramePtr frame;
     uint64_t presentId = 0;
+    bool madeBetween = false;
     DeferredFrames skipped;
     if (!presentOnArrival_) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -472,9 +491,19 @@ void VulkanRenderer::onVsync(int64_t frameTimeNanos) {
             alignedDraws_.clear();
             setAlignedTimer();
         }
+        planBetween(*frame);
         if (renderFrame(frame, presentId)) {
             presentedFrames_++;
         }
+    }
+    else if (nextBetween()) {
+        // The next frame made between the last two pictures, or the later picture itself
+        if (hasDisplayTimingExt_) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            presentId = nextPresentId();
+            trace_.keepAlive(nowNs(), presentId);
+        }
+        madeBetween = renderFrame(current_, presentId);
     }
     else if (swapchainDirty_ && current_) {
         // Keep the picture up across a swapchain rebuild
@@ -483,10 +512,13 @@ void VulkanRenderer::onVsync(int64_t frameTimeNanos) {
     if (presentAhead_ && !presentOnArrival_) {
         presentAhead();
     }
-    if (!frame && !warpRefresh(frameTimeNanos) && !lensRefresh()) {
+    if (!frame && !madeBetween && !warpRefresh(frameTimeNanos) && !lensRefresh()) {
         keepAlive();
     }
     collectPresentTimings();
+    if (nextAsked) {
+        return;
+    }
 
     if (canParkVsync()) {
         // Nothing to show or report: no vsync callback until a frame arrives (enqueueFrame()) or

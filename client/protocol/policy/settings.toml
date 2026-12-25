@@ -2391,6 +2391,15 @@ scope = "global"
 advice = "Imports per-display Adobe .cube 3D LUT files (up to 65×65×65) with separate SDR and HDR10 slots for client-side color calibration. Applied once at the display output stage after upscaling, tone mapping, and Frame Warp without modifying overlays; Dolby Vision and HLG bypass automatically."
 
 [[android_setting]]
+key = "device_frames"
+search = ["frame generation", "frame interpolation", "lossless scaling", "lsfg", "smooth motion", "motion smoothing"]
+category = "category_basic_settings"
+tier = "more"
+kind = "action"
+scope = "global"
+advice = "Off by default. Makes frames between the PC's on this device with LSFG 3.1 or LSFG 4 from the user's own `Lossless.dll`, which is added on this page and stays in the app's private storage. Needs Android 10 and the Vulkan renderer, which a stream then uses whatever `checkbox_vulkan_render` says; SDR only, without upscaling, PyroWave, Frame Warp or a color LUT. Adds about one frame of the stream's delay. Version, target frame rate and motion detail also change during a stream in the Control Center under Picture."
+
+[[android_setting]]
 key = "checkbox_hdr_max_brightness"
 search = ["hdr too dark", "dim screen"]
 desktop_key = "hdr_max_brightness"

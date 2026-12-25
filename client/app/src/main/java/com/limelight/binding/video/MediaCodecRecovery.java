@@ -224,7 +224,8 @@ final class MediaCodecRecovery {
                                                 "the stream lost its Dolby Vision metadata", r.recoveryCodec) :
                                 dvRuntimeFallback ?
                                         CodecRecoverySteps.rebuild("the Dolby Vision decoder failed while streaming", r.recoveryCodec) :
-                                toVulkan ? CodecRecoverySteps.rebuild("full color range needs the Vulkan renderer", r.recoveryCodec) :
+                                toVulkan ? CodecRecoverySteps.rebuild(r.fullRangeVulkanPending ?
+                                        "full color range needs the Vulkan renderer" : r.restartReason, r.recoveryCodec) :
                                 CodecRecoverySteps.run(r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART,
                                         r.restartRecreates, r.restartReason, r.recoveryCodec);
                         if (toVulkan) r.rebuildForVulkan = false;

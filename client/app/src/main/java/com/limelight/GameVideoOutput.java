@@ -868,7 +868,8 @@ final class GameVideoOutput {
      * without it (60 Hz for 60 fps on a 90 Hz screen, DisplayModeChoice).
      */
     boolean mayReduceRefreshRate() {
-        return game.prefConfig.reduceRefreshRate;
+        // Frames made on this device need refreshes to go to, which a screen at the stream's own rate has not
+        return game.prefConfig.reduceRefreshRate && !com.limelight.binding.video.DeviceFrames.wanted(game);
     }
 
     boolean isTelevision() {
@@ -924,6 +925,14 @@ final class GameVideoOutput {
     }
 
     float prepareDisplayForRendering() { return refresh.prepareDisplayForRendering(); }
+
+    /** Frames made on this device changed: where the screen follows the stream's rate, it goes by them. */
+    void deviceFramesChanged() {
+        if (game.useArr) refresh.refreshSurfaceFrameRateVote();
+        if (!game.prefConfig.reduceRefreshRate || game.useArr || game.prefConfig.vrr) return;
+        refresh.prepareDisplayForRendering();
+        refresh.refreshSurfaceFrameRateVote();
+    }
     void logDisplayRefreshPolicy(Display display) { refresh.logDisplayRefreshPolicy(display); }
     void logDisplayRefreshPolicy(Display display, boolean arrSupported) { refresh.logDisplayRefreshPolicy(display, arrSupported); }
     void voteSurfaceFrameRate(Surface surface) { refresh.voteSurfaceFrameRate(surface); }

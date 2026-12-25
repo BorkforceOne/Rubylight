@@ -524,6 +524,10 @@ public class StreamMenuTest {
             withControl.partyAudioOffered = true;
             withControl.dvr = new StreamMenuDvrSection(null, (id, op, secs) -> true, text -> { }, () -> 0);
             withControl.frameGeneration = StreamMenuFrameGenerationTest.running();
+            withControl.deviceFrames = StreamMenuDeviceFramesTest.offered(org.robolectric.RuntimeEnvironment.getApplication());
+            // The Picture page draws what can be chosen for them as rows under its tiles (StreamMenuDeviceFramesTest).
+            reachable.addAll(EnumSet.of(StreamMenu.Item.DEVICE_FRAMES_VERSION, StreamMenu.Item.DEVICE_FRAMES_TARGET,
+                    StreamMenu.Item.DEVICE_FRAMES_MOTION));
             // The Picture page draws the game's own frame rate as a row under its tiles.
             reachable.add(withControl.frameGeneration.baseRow().item);
             reachable.addAll(items(StreamMenu.mainPage(withControl)));

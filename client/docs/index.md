@@ -65,6 +65,7 @@ The [quick start](quick-start.md) walks you through adding a PC, pairing and sta
 | Keep audio playing on the PC's speakers too for specific games | [Sound](video-and-latency.md#sound) · [Features](features.md#sound) |
 | Keep the picture clear of a camera cutout or curved edges | [Video scaling](video-and-latency.md#video-scaling) · [Picture position](video-and-latency.md#picture-position) |
 | Keep a VRR screen on the game's rhythm | [Real VRR](real-vrr.md) |
+| Fill a fast screen with frames made on this Android device | [Generate frames on this device](video-and-latency.md#generate-frames-on-this-device) |
 | See camera turns on the next refresh with Frame Warp 2 (3D projection) | [Frame Warp](video-and-latency.md#frame-warp) |
 | Let Nightjar pick resolution, frame rate and bitrate | [Recovery and automatic quality](recovery-and-quality.md) |
 | Find out why the stream stuttered | [Stream health](stream-health.md) |
@@ -145,6 +146,8 @@ The desktop Settings screen predicts the display mode Windows' Fullscreen takes 
 The [DualSense waveform extension](dualsense-haptics.md) uses the GPL-3.0-or-later protocol definition from [Nonary/moonlight-common-c](https://github.com/Nonary/moonlight-common-c) and interoperates with Nonary's Vibepollo hosts. DualSense HID report handling is adapted from SDL and retains its original notice in the source.
 
 The optional Vulkan renderer for MediaCodec streams (`app/src/main/jni/vulkan`) is adapted from [MoreOrLessSoftware/moonlight-android](https://github.com/MoreOrLessSoftware/moonlight-android) at commit [3e6665e](https://github.com/MoreOrLessSoftware/moonlight-android/tree/3e6665e7d192ac5e7f639f8f8172cda04701924e) (GPL-3.0).
+
+The frames generated on the device (`app/src/main/jni/lsfg`) are adapted from [ARMSX2](https://github.com/ARMSX2/ARMSX2) at commit `c55d05dc` with the Eden Emulator Project's and [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)'s LSFG 3.1 passes (GPL-3.0) and [DXVK](https://github.com/doitsujin/dxvk)'s shader translation (zlib). The [shipped notice](../app/src/main/assets/lsfg_notices.txt) has the details.
 
 The desktop client ports the keyboard table, controller mapping, special key combinations, FFmpeg decoder setup, D3D11VA surface handling and default bitrate curve from [moonlight-qt](https://github.com/moonlight-stream/moonlight-qt) by Cameron Gutman and contributors (GPL-3.0). Its VRR pacing, tearing presentation and D3D11VA rendering were checked against Nonary's (Chase Payne) moonlight-qt fork (GPL-3.0). Nightjar's controller button hints (`protocol/policy/src/input_glyphs.rs`, `protocol/desktop-ui/src/glyphs.rs`) and the desktop client's Windows D3D11 draw pass, AI enhancement, touchpad input, Linux USB forwarding, crash dumps and update check are ported from [Moonlight V+ PC](https://github.com/qiin2333/moonlight-qt) by qiin2333 and contributors (GPL-3.0). Both clients build on [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) (GPL-3.0). The [desktop credits](../protocol/desktop/README.md#credits) list the details and the Figtree font license (SIL OFL 1.1).
 

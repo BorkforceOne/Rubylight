@@ -1,5 +1,6 @@
 #pragma once
-// Moonlight-X (see SOURCE), modified 2026-12-21 for RamazanKara/Rubylight to track stable vsync runs.
+// Moonlight-X (see SOURCE), modified 2026-12-21 for RamazanKara/Rubylight to track stable vsync runs and
+// 2026-12-24 to change the mode mid-stream.
 
 #include <algorithm>
 #include <cstddef>
@@ -278,6 +279,9 @@ public:
     FramePacer(PacingMode mode, int streamFps, int64_t vsyncPeriodNs, JitterBuffer jitterBuffer);
 
     PacingMode mode() const { return mode_; }
+    // Another mode mid-stream: frames made in between need each picture to get an even turn
+    // (Balanced), whatever the stream was paced with before
+    void setMode(PacingMode mode);
 
     bool setVsyncPeriod(int64_t periodNs, bool authoritative = false);
     void setStreamFrameRateMilliHz(int fpsMilliHz);

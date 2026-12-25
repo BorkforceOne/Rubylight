@@ -63,6 +63,27 @@ VulkanRendererBridge.java (client/app/src/main/java/com/limelight/binding/video/
 as client/app/src/main/jni/vulkan/SOURCE records. The shipped notice is in
 client/app/src/main/assets/pyrowave_notices.txt.
 
+Frames generated on the device (Nightjar for Android)
+
+Added 2026-12-24 for RamazanKara/Rubylight, in client/app/src/main/jni/lsfg, as its SOURCE file
+records. The passes come from ARMSX2 (https://github.com/ARMSX2/ARMSX2) at commit
+c55d05dc8474b5ee339e4c67f7dc2db6c82dd528, pcsx2/GS/Renderers/Vulkan/FrameGen, and were changed for
+this renderer:
+- LSFG 3.1 (GPL-3.0-or-later): LsfgAlpha, LsfgBeta, LsfgGamma, LsfgDelta, LsfgGenerate,
+  LsfgMipmaps, LsfgChain, LsfgCommon, LsfgUtil, LsfgShaders, LsfgTranslate and LosslessDll (.cpp
+  and .h) and the shape of LsfgVkCompat.h. ARMSX2 ported them from Eden (eden-emu PR #4263,
+  Copyright 2026 Eden Emulator Project), and Eden from lsfg-vk
+  (https://github.com/PancakeTAS/lsfg-vk, Copyright 2025 lsfg-vk).
+- LSFG 4 (GPL-2.0-or-later, used here under GPL-3.0): Lsfg4Chain.cpp and .h and
+  third-party/dxbc/translate, by the ARMSX2 contributors.
+- third-party/dxbc/src and include (zlib): the shader translation of DXVK
+  (https://github.com/doitsujin/dxvk) as packed in https://github.com/PancakeTAS/dxbc at 78ab59a8.
+  Copyright (c) 2017 Philip Rebohle, 2019 Joshua Ashton, 2019 Robin Kertels, 2023 Jeffrey Ellison;
+  text in client/app/src/main/jni/lsfg/third-party/dxbc/LICENSE.md.
+Lossless.dll and its shaders belong to Lossless Scaling's author and are not part of Nightjar: each
+user adds their own copy on their device. The shipped notice is in
+client/app/src/main/assets/lsfg_notices.txt.
+
 KosmicKrisp and the Vulkan loader (Nightjar for macOS)
 
 Nightjar for macOS on Apple silicon bundles libvulkan_kosmickrisp.dylib, the

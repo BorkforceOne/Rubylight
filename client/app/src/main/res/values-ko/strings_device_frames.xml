@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">이 기기에서 프레임 생성</string>
+    <string name="device_frames_summary">내가 가진 Lossless Scaling으로 빠른 화면의 움직임을 이 기기에서 더 부드럽게 만듭니다</string>
+    <string name="device_frames_about">PC에서 온 프레임 사이를 채워 60fps 스트림이 120Hz 화면에서 120fps처럼 움직입니다. 약 한 프레임의 지연(60fps에서 15ms)이 늘고 배터리를 더 쓰며, 작은 글자와 빠른 윤곽이 번질 수 있습니다. 지연이 중요한 게임에서는 꺼 두세요.</string>
+    <string name="device_frames_version">버전</string>
+    <string name="device_frames_target">목표 프레임 속도</string>
+    <string name="device_frames_target_screen">화면에 맞춤</string>
+    <string name="device_frames_motion">움직임 세부 수준</string>
+    <string name="device_frames_choice_help">LSFG 4는 LSFG 3.1보다 몇 배 많은 연산이 필요하고 지연도 더 큽니다. 움직임이 고르지 않으면 LSFG 3.1을 선택하거나 움직임 세부 수준을 낮추세요. 켜져 있는 동안 스트림은 업스케일링 없이 Vulkan 렌더러를 사용합니다. 모두 스트리밍 중에 제어 센터에서 바꿀 수 있습니다.</string>
+    <string name="device_frames_file_help">PC의 Lossless Scaling 폴더에서 Lossless.dll을 이 기기로 복사한 다음 여기에서 추가하세요. 최신 버전에는 둘 다, 이전 버전에는 LSFG 3.1만 들어 있습니다. 파일은 이 기기에만 보관됩니다.</string>
+    <string name="device_frames_file_add">Lossless.dll 추가</string>
+    <string name="device_frames_file_added">추가했습니다. 위에서 켜세요.</string>
+    <string name="device_frames_file_wrong">LSFG 3.1이나 LSFG 4가 들어 있는 Lossless.dll이 아닙니다.</string>
+    <string name="device_frames_file_failed">파일을 추가할 수 없습니다.</string>
+    <string name="device_frames_preparing">준비 중…</string>
+    <string name="device_frames_switching">Vulkan 렌더러로 전환 중…</string>
+    <string name="device_frames_running">PC에서 %1$dfps, 여기서 생성 %2$d</string>
+    <string name="device_frames_too_slow">이 기기가 따라가지 못합니다. LSFG 3.1을 선택하거나 움직임 세부 수준을 낮추세요.</string>
+    <string name="device_frames_nothing">채울 프레임이 없습니다. 스트림이 이미 목표 프레임 속도에 도달했습니다.</string>
+    <string name="device_frames_not_with">%1$s 사용 중에는 쓸 수 없습니다.</string>
+    <string name="device_frames_not_front_buffer">프런트 버퍼 렌더링 중에는 쓸 수 없습니다. 사용하려면 다시 연결하세요.</string>
+    <string name="device_frames_no_file">설정에서 이 버전이 들어 있는 Lossless.dll을 추가하세요.</string>
+    <string name="device_frames_unsupported">이 기기의 GPU 드라이버에서 실행할 수 없습니다.</string>
+    <string name="device_frames_failed">이 기기에서 시작할 수 없습니다.</string>
+</resources>

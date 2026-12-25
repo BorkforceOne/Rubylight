@@ -635,6 +635,17 @@ final class StreamSettingsRowBindings {
                 return true;
             });
         }
+        // The Vulkan renderer makes them, which Android has from 10 on.
+        if (android.os.Build.VERSION.SDK_INT < com.limelight.binding.video.VideoRendererChoice.MIN_SDK) {
+            fragment.removeSetting(StreamSettings.DEVICE_FRAMES_KEY);
+        }
+        Preference deviceFrames = fragment.findPreference(StreamSettings.DEVICE_FRAMES_KEY);
+        if (deviceFrames != null) {
+            deviceFrames.setOnPreferenceClickListener(preference -> {
+                fragment.startActivity(new Intent(fragment.getActivity(), DeviceFramesSettings.class));
+                return true;
+            });
+        }
         // Set before the search descriptions are read: the tests' names find the row.
         Preference networkTests = fragment.findPreference(StreamSettings.NETWORK_TESTS_KEY);
         networkTests.setSummary(networkTestsSummary(activity));

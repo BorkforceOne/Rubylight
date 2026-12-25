@@ -215,6 +215,7 @@ final class MediaCodecSession {
         if (r.wantVulkan && r.vulkanRenderer == null) {
             VulkanRendererBridge created = r.vulkanHelper.createVulkanRenderer();
             r.reconfigure.publishVulkanRenderer(created);
+            r.deviceFrames.afterCreate();
             if (r.vulkanRenderer != null) {
                 if (r.fullRangeVulkanPending) {
                     r.fullRangeVulkanPending = false;

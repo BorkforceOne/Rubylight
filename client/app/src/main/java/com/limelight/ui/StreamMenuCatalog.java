@@ -172,6 +172,7 @@ final class StreamMenuCatalog {
                         R.drawable.ic_network, o.automaticBitrateOn));
             }
             StreamMenuFrameGeneration.addTo(entries, o);
+            StreamMenuDeviceFrames.addTo(entries, o);
         }
 
         // A native API host adds its own page: the session actions, the connection and the Radeon settings.

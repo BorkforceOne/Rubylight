@@ -391,6 +391,7 @@ public class SettingsCatalogGen {
             {"list_mobile_bitrate_kbps", "data usage", "5g", "lte", "cellular", "roaming"},
             {"video_format", "h265", "h264", "hevc", "av1", "pyrowave"},
             {"hdr_calibration", "hdr too dark", "washed out colors", "nits", "brightness", "tone mapping"},
+            {"device_frames", "frame generation", "frame interpolation", "lossless scaling", "lsfg", "smooth motion", "motion smoothing"},
             {"checkbox_hdr_max_brightness", "hdr too dark", "dim screen"},
             {"sharp_color", "blurry text", "chroma", "yuv444", "remote desktop", "text clarity"},
             {"checkbox_enable_sdr_10bit", "banding", "gradient", "stripes in the sky", "10 bit"},

@@ -78,6 +78,7 @@ A stream and the shared JSON models run on the Rust engine, `nightjar-core`, thr
 | Control Center | `ui/StreamMenu.java` (what it offers), `ui/ControlCenterDock.java` (window, keys), `ui/ControlCenterPage.java` | Tests `ControlCenter*Test`, `StreamMenu*Test`, `StreamDoctorControllerTest`. |
 | Control Center on a handheld's second screen | `GameSecondScreen.java` (when it shows, its dialogs and keyboard), `ui/SecondScreenPanel.java` (window, own tabs, burn-in), `ui/SecondScreenGraphs.java` and `ui/SecondScreenHistory.java` (statistics tab), `BuiltInScreens.java` (which display) | Tests `GameSecondScreenTest`, `BuiltInScreensTest`, `SecondScreenPanelTest`, `DualScreenTest`. |
 | Video | `binding/video/MediaCodecDecoderRenderer.java` | PyroWave: `binding/video/PyroWaveDecoderRenderer.java`; own GPU drivers: `binding/video/GpuDriverStore.java`. |
+| Frames made on this device | `binding/video/DeviceFrames.java` (choice, the user's `Lossless.dll`, state), `binding/video/MediaCodecDeviceFrames.java` (moves the stream to the Vulkan renderer), `ui/StreamMenuDeviceFrames.java`, `preferences/DeviceFramesSettings.java`; native `app/src/main/jni/vulkan/vulkan_renderer_between.cpp`, `app/src/main/jni/vulkan/between_cadence.h` and `app/src/main/jni/lsfg/` | Tests `DeviceFramesTest`, `MediaCodecDeviceFramesTest`, `StreamMenuDeviceFramesTest`, native `vulkan_between_cadence_test.cpp`; on a device `app/src/main/jni/lsfg/tests/run_on_device.sh` and the debug app's `BetweenFramesActivity`. |
 | Input, audio | `binding/input/ControllerHandler.java`, `binding/audio/AndroidAudioRenderer.java` | USB and Bluetooth controllers `binding/input/driver/`, on-screen controller `binding/input/pad/`, the touch zone that turns the gyro on `binding/input/TouchGyroSensor.java`, USB forwarding `binding/usb/`. |
 | Controller Studio | `ui/ControllerStudioCardView.java`, `preferences/ControllerTestActivity.java` | Tests `ControllerLiveTest`. |
 | Rumble over GameSir's second USB interface | `binding/input/haptics/GameSirHidRumbleSink.java`, `binding/input/haptics/GameSirRumbleChoice.java`, `preferences/ControllerRumbleTrial.java` | Tests `GameSirHidRumbleSinkTest`, `GameSirRumbleTrialTest`. |
@@ -91,7 +92,7 @@ A stream and the shared JSON models run on the Rust engine, `nightjar-core`, thr
 | PIN lock, updates, native API, files | `pin/`, `update/`, `nativeapi/`, `files/` | Thin layers over `nightjar_core` and `nightjar_policy`; their JNI side has the same names in `protocol/android/src/`. |
 | Workstation | `workstation/WorkSessionController.java`, `workstation/WorkHostState.java`, copied text `workstation/WorkClipboardLeftovers.java` | Rust side `protocol/android/src/work_session.rs`, `protocol/android/src/workspaces.rs`. |
 
-Native code beside the engines, in `app/src/main/jni/`: `pyrowave-renderer/`, `vulkan/`, `adrenotools/` (shared arm64 custom Vulkan loader for Adreno and Mali), `window-dataspace/`.
+Native code beside the engines, in `app/src/main/jni/`: `pyrowave-renderer/`, `vulkan/`, `lsfg/` (frames made between the stream's pictures), `adrenotools/` (shared arm64 custom Vulkan loader for Adreno and Mali), `window-dataspace/`.
 
 ## The webOS app
 

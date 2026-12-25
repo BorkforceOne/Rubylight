@@ -15,6 +15,7 @@ LOCAL_SRC_FILES := \
     vk_api.cpp \
     vulkan_bridge.cpp \
     vulkan_renderer.cpp \
+    vulkan_renderer_between.cpp \
     vulkan_renderer_frame.cpp \
     vulkan_renderer_lifecycle.cpp \
     vulkan_renderer_linear.cpp \
@@ -28,6 +29,8 @@ ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
 LOCAL_C_INCLUDES += $(LOCAL_PATH)/../adrenotools/include
 endif
 LOCAL_CPPFLAGS += -std=c++17 -Wall -DVKR_FRAME_PACER_SEPARATE_TUS -include $(LOCAL_PATH)/li_compat.h
+
+LOCAL_STATIC_LIBRARIES := lsfg
 
 # Vulkan and the API 26+ NDK libraries are loaded at runtime (see ndk_api.h and vk_api.h),
 # since the app's native code is built for API 25 and not every device has them

@@ -50,7 +50,7 @@ final class StreamSettingsChrome {
     // Kept by a reset: the language is applied by the OS, the others are actions
     private static final List<String> RESET_EXCLUDED_KEYS = Arrays.asList(
             PreferenceConfiguration.LANGUAGE_PREF_STRING, "export_latency_csv", "about_app", "check_updates_now",
-            "gpu_driver", StreamSettings.COLOR_LUT_KEY, StreamSettings.RESET_VENDOR_KEY_HANGS_KEY);
+            "gpu_driver", StreamSettings.COLOR_LUT_KEY, StreamSettings.DEVICE_FRAMES_KEY, StreamSettings.RESET_VENDOR_KEY_HANGS_KEY);
 
     /** Under a list's last row. */
     private static final int UNDER_LAST_DP = 24;
@@ -358,7 +358,7 @@ final class StreamSettingsChrome {
         String key = preference.getKey();
         return TouchMode.PREF.equals(key) || VideoScaling.PREF.equals(key)
                 || StreamSettings.CONTROLLERS_KEY.equals(key) || OverlayChoice.ENABLED_KEY.equals(key) || AppTheme.THEME.equals(key) || "gpu_driver".equals(key)
-                || StreamSettings.COLOR_LUT_KEY.equals(key)
+                || StreamSettings.COLOR_LUT_KEY.equals(key) || StreamSettings.DEVICE_FRAMES_KEY.equals(key)
                 || SwitchPairChoice.forKey(key) != null;
     }
 

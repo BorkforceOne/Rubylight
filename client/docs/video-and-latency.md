@@ -249,6 +249,24 @@ On Android it draws through Vulkan where the device has it (Android 10 and newer
 
 The protocol is described in [Frame Warp](protocol/frame-warp.md).
 
+## Generate frames on this device
+
+On Android 10 or newer, Nightjar can make frames between the PC's with your own copy of [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/), so a 60 fps stream fills a 120 Hz screen. It is off by default, and Nightjar doesn't include any part of Lossless Scaling.
+
+1. Copy `Lossless.dll` from Lossless Scaling's folder on your PC to the device.
+2. Open **Settings → Video → More → Generate frames on this device** and choose **Add Lossless.dll**. The newest version of the file has LSFG 3.1 and LSFG 4, older ones only LSFG 3.1. You can add both.
+3. Turn it on there, or in the Control Center's **Picture** section during a stream. The version, the target frame rate and the motion detail can be changed there too, and on a handheld's [second screen](split-screen.md) as well.
+
+| Choice | What it does |
+| --- | --- |
+| **Version** | LSFG 3.1 is light enough for most devices. LSFG 4 takes several times the work and adds more delay. |
+| **Target frame rate** | **Match screen** fills every refresh. A lower rate saves battery. |
+| **Motion detail** | The size motion is measured at. **Automatic** is 50% for LSFG 3.1 and 35% for LSFG 4. Lower is faster, higher finds smaller movements. |
+
+**What it costs.** A frame between two pictures can only be made once the second one is there, so each picture waits. Measured on an AYN Thor (Snapdragon 8 Gen 2) with a 1080p 60 fps video on its 120 Hz screen, from decoded to shown: 13 ms without it, 22 to 29 ms with LSFG 3.1 and 32 to 40 ms with LSFG 4. A 30 fps stream waits longer, 52 to 58 ms. LSFG 3.1 kept the GPU about 20% busy, LSFG 4 about 75%.
+
+While it is on, the stream uses the Vulkan renderer, whatever **Render through Vulkan** says. Turned off during a stream, the frames stop at once and the renderer stays until the stream ends. Upscaling is not used meanwhile. It works on SDR pictures from H.264, HEVC and AV1, and not together with HDR, PyroWave, 4:4:4, a 3D LUT, Frame Warp or the Vulkan front buffer. The Control Center says so when one of them is in the way. If the device can't keep up for three seconds, Nightjar stops making frames rather than losing the PC's, until you change a choice.
+
 ## Smooth over lost frames
 
 **Smooth over lost frames** (Video settings on Android and the desktop, off by default) is for a Wi-Fi, mobile or internet link that loses frames now and then. Without it, the last whole frame stands still until the stream recovers. With it, that frame goes on moving with the game's camera, as the PC measured it, until the next one arrives.

@@ -2,10 +2,12 @@ package com.limelight.ui;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckedTextView;
 import android.widget.ListView;
 
 import androidx.appcompat.app.AlertDialog;
@@ -58,6 +60,7 @@ public final class NavigationDialogBuilder extends MaterialAlertDialogBuilder {
         ListView list = dialog.getListView();
         if (list != null) {
             list.setSelector(R.drawable.dialog_row_focus);
+            markChoices(list);
             // The ring stands around a row: the first and the last one's was cut off at the list's edge (nightjar#445).
             int ring = PageMetrics.ringReach(getContext());
             list.setPadding(list.getPaddingLeft(), Math.max(list.getPaddingTop(), ring),
@@ -105,6 +108,29 @@ public final class NavigationDialogBuilder extends MaterialAlertDialogBuilder {
             return true;
         });
         return dialog;
+    }
+
+    /**
+     * Material's choice rows get their radio or check mark from AppCompat's own inflater, which the stream's screen, a plain
+     * Activity, does not have: its pickers did not show which choice is in force.
+     */
+    private void markChoices(ListView list) {
+        if (list.getChoiceMode() == ListView.CHOICE_MODE_NONE) return;
+        int mark = list.getChoiceMode() == ListView.CHOICE_MODE_SINGLE ? android.R.attr.listChoiceIndicatorSingle
+                : android.R.attr.listChoiceIndicatorMultiple;
+        list.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) {
+                if (!(child instanceof CheckedTextView)) return;
+                CheckedTextView row = (CheckedTextView) child;
+                if (row.getCheckMarkDrawable() != null || row.getCompoundDrawablesRelative()[0] != null
+                        || row.getCompoundDrawables()[0] != null) return;
+                TypedValue drawable = new TypedValue();
+                if (!row.getContext().getTheme().resolveAttribute(mark, drawable, true) || drawable.resourceId == 0) return;
+                row.setCompoundDrawablesRelativeWithIntrinsicBounds(drawable.resourceId, 0, 0, 0);
+            }
+
+            @Override public void onChildViewRemoved(View parent, View child) { }
+        });
     }
 
     private void styleButtons(AlertDialog dialog) {

@@ -52,6 +52,8 @@ final class GameHostActions {
     final com.limelight.ui.StreamMenuSuspendSection quickSuspend;
     // Generated frames on Picture, on a PC with Lossless Scaling.
     final com.limelight.ui.StreamMenuFrameGeneration frameGeneration;
+    // The ones this device makes, on Picture too, once a Lossless.dll was added.
+    final com.limelight.ui.StreamMenuDeviceFrames deviceFrames;
     // Open Couch Party Audio sheet while shown over the stream; UI thread.
     private com.limelight.ui.PartyAudioSheet partyAudioSheet;
     private com.limelight.nativeapi.NativePartyAudio.State lastPartyAudioState;
@@ -68,6 +70,56 @@ final class GameHostActions {
         this.menu = menu;
         this.quickSuspend = new com.limelight.ui.StreamMenuSuspendSection(game, new QuickSuspendHost());
         this.frameGeneration = new com.limelight.ui.StreamMenuFrameGeneration(game, new FrameGenerationHost());
+        this.deviceFrames = new com.limelight.ui.StreamMenuDeviceFrames(game, new DeviceFramesHost());
+    }
+
+    private final class DeviceFramesHost implements com.limelight.ui.StreamMenuDeviceFrames.Host {
+        @Override public com.limelight.binding.video.DeviceFrames.Status status() {
+            return game.decoderRenderer == null ? com.limelight.binding.video.DeviceFrames.Status.OFF
+                    : game.decoderRenderer.deviceFramesStatus();
+        }
+
+        @Override public void apply() {
+            // The screen's rate first: at the stream's own there would be no refresh to fill
+            game.videoOutput.deviceFramesChanged();
+            if (game.decoderRenderer != null) game.decoderRenderer.applyDeviceFrames();
+        }
+
+        @Override public float screenHz() {
+            android.view.Display display = game.videoOutput.getVideoDisplay();
+            return Math.max(display == null ? 0f : display.getRefreshRate(), game.panelMaxRefreshRate);
+        }
+
+        @Override public void later(Runnable task, long delayMs) {
+            game.bitrateHandler.postDelayed(() -> {
+                if (!game.isFinishing()) task.run();
+            }, delayMs);
+        }
+
+        @Override public boolean menuOpen() {
+            return menu.anyMenuOpen();
+        }
+
+        @Override public void refreshMenu() {
+            menu.refreshStreamMenu();
+        }
+
+        @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
+            GameHostActions.this.pick(title, names, current, picked);
+        }
+    }
+
+    // One of a few, over the stream.
+    private void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
+        if (!game.connected) return;
+        menu.showStreamDialog(menu.dialogBuilder()
+                .setTitle(title)
+                .setSingleChoiceItems(names, current, (dialog, which) -> {
+                    dialog.dismiss();
+                    picked.accept(which);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .create());
     }
 
     private final class FrameGenerationHost implements com.limelight.ui.StreamMenuFrameGeneration.Host {
@@ -105,15 +157,7 @@ final class GameHostActions {
         }
 
         @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
-            if (!game.connected) return;
-            menu.showStreamDialog(menu.dialogBuilder()
-                    .setTitle(title)
-                    .setSingleChoiceItems(names, current, (dialog, which) -> {
-                        dialog.dismiss();
-                        picked.accept(which);
-                    })
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .create());
+            GameHostActions.this.pick(title, names, current, picked);
         }
     }
 

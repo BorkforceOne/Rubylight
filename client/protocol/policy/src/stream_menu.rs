@@ -161,6 +161,7 @@ pub const TILES: &[Tile] = &[
     more("automatic_bitrate"),
     more("stream_size"),
     more("frame_generation"),
+    more("device_frames"),
     more("stream_health"),
     more("monitor_switch"),
     more("stream_volume"),

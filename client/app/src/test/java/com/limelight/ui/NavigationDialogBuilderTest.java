@@ -80,6 +80,34 @@ public class NavigationDialogBuilderTest {
         } finally { activity.destroy(); }
     }
 
+    /** Material's own rows leave the mark to AppCompat's inflater, which the stream's plain Activity does not have. */
+    @Test public void aPickerOverAPlainActivityShowsWhichChoiceIsInForce() {
+        ActivityController<android.app.Activity> activity = Robolectric.buildActivity(android.app.Activity.class);
+        activity.get().setTheme(com.limelight.R.style.StreamTheme);
+        activity.setup();
+        try {
+            for (boolean several : new boolean[] {false, true}) {
+                NavigationDialogBuilder builder = new NavigationDialogBuilder(activity.get());
+                String[] names = {"One", "Two"};
+                if (several) builder.setMultiChoiceItems(names, new boolean[] {false, true}, null);
+                else builder.setSingleChoiceItems(names, 1, null);
+                AlertDialog picker = builder.show();
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                android.widget.ListView list = picker.getListView();
+                list.measure(android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY));
+                list.layout(0, 0, 600, 600);
+                assertEquals(2, list.getChildCount());
+                for (int i = 0; i < 2; i++) {
+                    android.widget.CheckedTextView row = (android.widget.CheckedTextView) list.getChildAt(i);
+                    assertNotNull("no mark on " + row.getText(), row.getCompoundDrawablesRelative()[0]);
+                    assertEquals(i == 1, row.isChecked());
+                }
+                picker.dismiss();
+            }
+        } finally { activity.destroy(); }
+    }
+
     @Test public void nestedPickerBackReturnsToItsParentWithoutChoosingAnything() {
         ActivityController<UiNavigationTest.Screen> activity = Robolectric.buildActivity(UiNavigationTest.Screen.class).setup();
         AtomicInteger chosen = new AtomicInteger();

@@ -18,6 +18,7 @@
 #include <ctime>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/resource.h>
@@ -142,6 +143,7 @@ inline constexpr uint32_t kWakeHdr = 2;
 inline constexpr uint32_t kWakeQuit = 4;
 inline constexpr uint32_t kWakeVsync = 8;
 inline constexpr uint32_t kWakeLut = 16;
+inline constexpr uint32_t kWakeBetween = 32;
 
 inline constexpr int kLooperIdWake = 1;
 inline constexpr int kLooperIdAlignedTimer = 2;

@@ -230,6 +230,11 @@ final class GameMenuActions {
         return streamMenuSheet != null && streamMenuSheet.sheet().isShowing();
     }
 
+    /** The Control Center shows somewhere: over the stream or on the second screen. */
+    boolean anyMenuOpen() {
+        return streamMenuOpen() || game.secondScreen.menu() != null;
+    }
+
     /** The open menu is on the page that says what is wrong with the stream. */
     boolean streamMenuShowsProblems() {
         return streamMenuOpen() && streamMenuSheet.showsProblems();
@@ -397,6 +402,7 @@ final class GameMenuActions {
         hostActions.refreshSessionDisplays();
         hostActions.quickSuspend.refresh();
         hostActions.frameGeneration.refresh();
+        hostActions.deviceFrames.refresh();
         readOtherPcs();
         doctor.watchProblems();
     }
@@ -442,6 +448,7 @@ final class GameMenuActions {
         hostActions.refreshSessionDisplays();
         hostActions.quickSuspend.refresh();
         hostActions.frameGeneration.refresh();
+        hostActions.deviceFrames.refresh();
         readOtherPcs();
         return menu;
     }
@@ -648,6 +655,7 @@ final class GameMenuActions {
             options.streamMuteAvailable = true;
         }
         options.frameGeneration = hostActions.frameGeneration;
+        options.deviceFrames = hostActions.deviceFrames;
         if (hostActions.offersMonitorSwitch()) {
             options.monitorDisplays = hostActions.sessionDisplays();
         }
@@ -689,6 +697,7 @@ final class GameMenuActions {
             case PRIVACY_CURTAIN: hostActions.cyclePrivacyCurtain(); return true;
             case STREAM_MUTE: toggleLocalStreamMute(); return true;
             case FRAME_GENERATION: hostActions.frameGeneration.toggle(); return true;
+            case DEVICE_FRAMES: hostActions.deviceFrames.toggle(); return true;
             default: return false;
         }
     }
@@ -731,6 +740,9 @@ final class GameMenuActions {
             case BITRATE: action = game.adaptation::showBitrateDialog; break;
             case RATE_CHANGE: action = game.adaptation::showRateChangeDialog; break;
             case GAME_FRAME_RATE: action = hostActions.frameGeneration::chooseBase; break;
+            case DEVICE_FRAMES_VERSION: action = hostActions.deviceFrames::chooseVersion; break;
+            case DEVICE_FRAMES_TARGET: action = hostActions.deviceFrames::chooseTarget; break;
+            case DEVICE_FRAMES_MOTION: action = hostActions.deviceFrames::chooseMotion; break;
             case AUTOMATIC_QUALITY: action = game.adaptation::showAdaptiveQualityDialog; break;
             case AUTOMATIC_BITRATE: action = game.adaptation::toggleAdaptiveBitrateFromMenu; break;
             case SERVER_COMMANDS: action = () -> showServerCommands(details); break;

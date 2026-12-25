@@ -617,6 +617,40 @@ public class VulkanRendererBridge {
         }
     }
 
+    /**
+     * What the renderers created from now on start with. They can be told otherwise while they run
+     * ({@link #setDeviceFrames}), but only with these files.
+     */
+    static void startWithDeviceFrames(File lsfg3, File lsfg4, File cache, DeviceFrames.Choice choice) {
+        if (!isSupported()) return;
+        nativeStartWithBetween(lsfg3 == null ? null : lsfg3.getPath(), lsfg4 == null ? null : lsfg4.getPath(),
+                cache == null ? null : cache.getPath(), choice.on, choice.version, choice.motion, choice.targetFps);
+    }
+
+    /** What the file has, as DeviceFrames.HAS_* added up, or -1 for one that is no DLL. Not for the main thread. */
+    static int inspectLosslessDll(String path) {
+        nativeOps.loadLibrary();
+        return nativeInspectLosslessDll(path);
+    }
+
+    void setDeviceFrames(DeviceFrames.Choice choice) {
+        if (!gate.enter()) return;
+        try {
+            if (handle != 0) nativeSetBetween(handle, choice.on, choice.version, choice.motion, choice.targetFps);
+        } finally {
+            gate.exit();
+        }
+    }
+
+    DeviceFrames.Status getDeviceFrames() {
+        if (!gate.enter()) return DeviceFrames.Status.OFF;
+        try {
+            return handle == 0 ? DeviceFrames.Status.OFF : DeviceFrames.Status.unpack(nativeBetweenStatus(handle));
+        } finally {
+            gate.exit();
+        }
+    }
+
     public void setColorLutEnabled(boolean enabled) {
         if (!gate.enter()) return;
         try {
@@ -891,6 +925,12 @@ public class VulkanRendererBridge {
                                              float spotX, float spotY, float zoom);
     private static native void nativeSetColorLut(long handle, int size, float[] domainMin, float[] domainMax,
                                                  byte[] rgba16f, boolean forHdr, boolean enabled, long revision);
+    private static native void nativeStartWithBetween(String lsfg3, String lsfg4, String cache, boolean enabled,
+                                                      int generation, int motionPercent, int targetFps);
+    private static native void nativeSetBetween(long handle, boolean enabled, int generation, int motionPercent,
+                                                int targetFps);
+    private static native long nativeBetweenStatus(long handle);
+    private static native int nativeInspectLosslessDll(String path);
     private static native void nativeSetColorLutEnabled(long handle, boolean enabled);
     private static native void nativeClearColorLut(long handle, long revision);
     private static native long nativeColorLutStatusPacked(long handle);

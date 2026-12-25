@@ -1,6 +1,7 @@
 package com.limelight;
 
 import com.limelight.binding.video.Android15ArrCompat;
+import com.limelight.binding.video.DeviceFrames;
 import com.limelight.binding.video.DisplayFrameRatePolicy;
 import com.limelight.binding.video.DisplayModeChoice;
 import com.limelight.binding.video.DisplayRefreshDiagnostics;
@@ -174,8 +175,12 @@ final class GameVideoRefresh {
             // The stream rate, seamless only: ARR's steps are seamless, and a 0 vote would leave
             // the game at Android's 60 Hz default for games (see arrVote). arrHalfRate watches for it.
             int exactRate = game.decoderRenderer == null ? 0 : game.decoderRenderer.getStreamFrameRateMilliHz();
-            float vote = DisplayFrameRatePolicy.arrVote(
-                    exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps, game.panelMaxRefreshRate);
+            float streamRate = exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps;
+            // Frames made on this device need the refreshes they go to
+            if (DeviceFrames.wanted(game)) {
+                streamRate = DeviceFrames.choice(game).screenRate(streamRate, game.panelMaxRefreshRate);
+            }
+            float vote = DisplayFrameRatePolicy.arrVote(streamRate, game.panelMaxRefreshRate);
             DisplayFrameRatePolicy.applyWindowDisplayMode(output.getVideoWindow(), 0, 0f, false);
             stopRefreshHeartbeat();
             resetRefreshRecovery();
