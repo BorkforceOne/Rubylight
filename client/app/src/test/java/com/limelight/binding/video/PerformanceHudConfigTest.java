@@ -77,6 +77,26 @@ public class PerformanceHudConfigTest {
     }
 
     @Test
+    public void framesMadeOnThisDeviceStandBesideThePcs() {
+        DeviceFrames.Status frames = new DeviceFrames.Status(DeviceFrames.State.RUNNING, 60, 58, 21, 14.2f);
+        PerformanceHudConfig.Snapshot snap = new PerformanceHudConfig.Snapshot("1080p", 60, PerformanceOverlay.Health.GOOD, 60, 120,
+                42.5f, 45.1f, 0.2f, 9, 1, 3.2f, 4.1f, 2.4f, 1.1f, false, null, null, 0, frames, StreamLatency.NONE);
+        PerformanceHudConfig config = PerformanceHudConfig.defaults();
+        assertTrue(config.withStyle(PerformanceHudConfig.Style.MINI).format(context(), snap, null, null, null)
+                .toString().startsWith("● 60+58 FPS"));
+        assertTrue(config.format(context(), snap, null, null, null).toString().startsWith("● 60.0+58 FPS"));
+        assertTrue(config.withStyle(PerformanceHudConfig.Style.DETAILED).format(context(), snap, null, null, null)
+                .toString().contains("\nGenerated: 58 FPS · +14.2 ms · GPU 21%\n"));
+        assertEquals("● 60.0+58 FPS · 8 ms RTT", PerformanceOverlay.compactText(context(), 60, frames, 60, -1, 8, -1,
+                PerformanceOverlay.Health.GOOD).toString());
+        assertEquals("● 60+58 · 8ms", PerformanceOverlay.microText(context(), 60, frames, 8, -1,
+                PerformanceOverlay.Health.GOOD).toString());
+        assertEquals("Generated: 58 FPS · +— ms", PerformanceOverlay.deviceFramesText(context(),
+                new DeviceFrames.Status(DeviceFrames.State.TOO_SLOW, 60, 58)));
+        assertNull(PerformanceOverlay.deviceFramesText(context(), DeviceFrames.Status.OFF));
+    }
+
+    @Test
     public void fourStylesCycleAndRenderDistinctLayouts() {
         assertEquals(PerformanceHudConfig.Style.STANDARD, PerformanceHudConfig.Style.MINI.next());
         assertEquals(PerformanceHudConfig.Style.DETAILED, PerformanceHudConfig.Style.STANDARD.next());

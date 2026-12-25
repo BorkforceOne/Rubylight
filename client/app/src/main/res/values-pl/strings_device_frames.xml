@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Dodaj w ustawieniach Lossless.dll z tą wersją.</string>
     <string name="device_frames_unsupported">Sterownik GPU tego urządzenia tego nie obsługuje.</string>
     <string name="device_frames_failed">Nie udało się uruchomić na tym urządzeniu.</string>
+    <string name="device_frames_from_pc">Z komputera</string>
+    <string name="device_frames_generated">Wygenerowane</string>
+    <string name="device_frames_latency">Opóźnienie</string>
+    <string name="device_frames_stats">Wygenerowane: %1$s FPS · +%2$s ms</string>
 </resources>

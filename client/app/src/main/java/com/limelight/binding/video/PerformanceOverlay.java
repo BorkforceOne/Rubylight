@@ -81,6 +81,26 @@ public final class PerformanceOverlay {
         return summary[stage][0] > 0 && available(summary[stage][1]) ? (float) summary[stage][1] : -1;
     }
 
+    /** The PC's frames shown, and after a plus those made on this device: "60.0+60". */
+    static String frames(Locale locale, float shownFps, String format, DeviceFrames.Status made) {
+        return measurement(locale, shownFps, format) + (made.making() ? "+" + String.format(locale, "%d", made.made) : "");
+    }
+
+    /** "Generated: 60 FPS · +14.2 ms · GPU 21%", or null while this device makes no frames. */
+    @SuppressWarnings("deprecation")
+    static String deviceFramesText(Context context, DeviceFrames.Status frames) {
+        if (!frames.making()) return null;
+        Locale locale = context.getResources().getConfiguration().locale;
+        String text = context.getString(R.string.device_frames_stats, String.format(locale, "%d", frames.made),
+                measurement(locale, frames.addedMs, "%.1f"));
+        return frames.gpuPercent < 0 ? text : text + " · " + gpuShare(locale, frames);
+    }
+
+    /** "GPU 21%": how much of this device's GPU the made frames take. */
+    public static String gpuShare(Locale locale, DeviceFrames.Status frames) {
+        return String.format(locale, "GPU %d%%", frames.gpuPercent);
+    }
+
     static float videoMbps(long bytes, long elapsedNs) {
         return elapsedNs > 0 ? (float) (bytes * 8000.0 / elapsedNs) : -1;
     }
@@ -416,13 +436,19 @@ public final class PerformanceOverlay {
     }
 
     /** As above, behind a mark decided apart: the text says every loss, also one of too few frames to judge. */
-    @SuppressWarnings("deprecation")
     static CharSequence compactText(Context context, float shownFps, float receivedFps, float refreshHz,
                                     float networkMs, float frameLossPercent, Health health) {
+        return compactText(context, shownFps, DeviceFrames.Status.OFF, receivedFps, refreshHz, networkMs, frameLossPercent, health);
+    }
+
+    /** As above, with the frames made on this device beside the PC's. */
+    @SuppressWarnings("deprecation")
+    static CharSequence compactText(Context context, float shownFps, DeviceFrames.Status made, float receivedFps,
+                                    float refreshHz, float networkMs, float frameLossPercent, Health health) {
         Locale locale = context.getResources().getConfiguration().locale;
         ArrayList<String> values = new ArrayList<>();
         if (available(shownFps)) {
-            values.add(context.getString(R.string.overlay_compact_fps, measurement(locale, shownFps, "%.1f")));
+            values.add(context.getString(R.string.overlay_compact_fps, frames(locale, shownFps, "%.1f", made)));
             if (fasterThanScreen(receivedFps, refreshHz)) {
                 values.add(context.getString(R.string.overlay_compact_screen_hz, measurement(locale, refreshHz, "%.0f")));
             }
@@ -451,12 +477,18 @@ public final class PerformanceOverlay {
     }
 
     /** As above, behind a mark decided apart. */
-    @SuppressWarnings("deprecation")
     static CharSequence microText(Context context, float shownFps, float networkMs, float frameLossPercent,
                                   Health health) {
+        return microText(context, shownFps, DeviceFrames.Status.OFF, networkMs, frameLossPercent, health);
+    }
+
+    /** As above, with the frames made on this device beside the PC's. */
+    @SuppressWarnings("deprecation")
+    static CharSequence microText(Context context, float shownFps, DeviceFrames.Status made, float networkMs,
+                                  float frameLossPercent, Health health) {
         Locale locale = context.getResources().getConfiguration().locale;
         ArrayList<String> values = new ArrayList<>();
-        if (available(shownFps)) values.add(measurement(locale, shownFps, "%.0f"));
+        if (available(shownFps)) values.add(frames(locale, shownFps, "%.0f", made));
         if (available(networkMs)) {
             values.add(context.getString(R.string.overlay_micro_rtt, measurement(locale, networkMs, "%.0f")));
         }

@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Додайте в налаштуваннях Lossless.dll з цією версією.</string>
     <string name="device_frames_unsupported">Драйвер GPU цього пристрою це не підтримує.</string>
     <string name="device_frames_failed">Не вдалося запустити на цьому пристрої.</string>
+    <string name="device_frames_from_pc">З ПК</string>
+    <string name="device_frames_generated">Створені</string>
+    <string name="device_frames_latency">Затримка</string>
+    <string name="device_frames_stats">Створено: %1$s FPS · +%2$s мс</string>
 </resources>

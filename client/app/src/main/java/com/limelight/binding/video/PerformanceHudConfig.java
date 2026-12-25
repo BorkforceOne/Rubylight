@@ -101,12 +101,26 @@ public final class PerformanceHudConfig {
         public final String captureLatencyLine;
         public final String captureLatencyShort;
         public final int decoderDrops;
+        /** Frames made on this device, which {@link #shownFps} leaves out. */
+        public final DeviceFrames.Status deviceFrames;
+        public final StreamLatency latency;
 
         public Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
                         float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
                         float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
                         float decodeMs, float displayMs, boolean submissionOnly,
                         String captureLatencyLine, String captureLatencyShort, int decoderDrops) {
+            this(streamSummary, shownFps, health, receivedFps, panelHz, videoMbps, wireMbps, frameLossPercent, networkMs,
+                    varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, captureLatencyLine,
+                    captureLatencyShort, decoderDrops, DeviceFrames.Status.OFF, StreamLatency.NONE);
+        }
+
+        public Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
+                        float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
+                        float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
+                        float decodeMs, float displayMs, boolean submissionOnly,
+                        String captureLatencyLine, String captureLatencyShort, int decoderDrops,
+                        DeviceFrames.Status deviceFrames, StreamLatency latency) {
             this.streamSummary = streamSummary;
             this.shownFps = shownFps;
             this.health = health;
@@ -125,6 +139,8 @@ public final class PerformanceHudConfig {
             this.captureLatencyLine = captureLatencyLine;
             this.captureLatencyShort = captureLatencyShort;
             this.decoderDrops = decoderDrops;
+            this.deviceFrames = deviceFrames;
+            this.latency = latency;
         }
     }
 
@@ -286,10 +302,10 @@ public final class PerformanceHudConfig {
         List<String> parts = new ArrayList<>();
         if (hasMetric(METRIC_FPS) && available(s.shownFps)) {
             if (mini) {
-                parts.add(PerformanceOverlay.measurement(locale, s.shownFps, "%.0f") + " FPS");
+                parts.add(PerformanceOverlay.frames(locale, s.shownFps, "%.0f", s.deviceFrames) + " FPS");
             } else {
                 parts.add(context.getString(R.string.overlay_compact_fps,
-                        PerformanceOverlay.measurement(locale, s.shownFps, "%.1f")));
+                        PerformanceOverlay.frames(locale, s.shownFps, "%.1f", s.deviceFrames)));
                 if (PerformanceOverlay.fasterThanScreen(s.receivedFps, s.panelHz)) {
                     parts.add(context.getString(R.string.overlay_compact_screen_hz,
                             PerformanceOverlay.measurement(locale, s.panelHz, "%.0f")));
@@ -348,6 +364,8 @@ public final class PerformanceHudConfig {
             lines.add(context.getString(R.string.stats_frame_rates,
                     PerformanceOverlay.measurement(locale, s.shownFps, "%.1f"),
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
+            String made = PerformanceOverlay.deviceFramesText(context, s.deviceFrames);
+            if (made != null) lines.add(made);
         }
         if (hasMetric(METRIC_BITRATE)) {
             lines.add(PerformanceOverlay.videoText(context, s.videoMbps, s.wireMbps));
@@ -387,7 +405,7 @@ public final class PerformanceHudConfig {
         }
         if (hasMetric(METRIC_FPS)) {
             lines.add(String.format(locale, "FPS: %s (in %s)",
-                    PerformanceOverlay.measurement(locale, s.shownFps, "%.1f"),
+                    PerformanceOverlay.frames(locale, s.shownFps, "%.1f", s.deviceFrames),
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
         }
         if (hasMetric(METRIC_BITRATE)) {

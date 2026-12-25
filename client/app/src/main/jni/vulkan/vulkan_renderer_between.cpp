@@ -25,7 +25,8 @@ void VulkanRenderer::setBetween(const BetweenChoice& choice) {
 
 VulkanRenderer::BetweenStatus VulkanRenderer::betweenStatus() const {
     return {static_cast<BetweenState>(betweenState_.load(std::memory_order_relaxed)),
-            betweenPictures_.load(std::memory_order_relaxed), betweenMade_.load(std::memory_order_relaxed)};
+            betweenPictures_.load(std::memory_order_relaxed), betweenMade_.load(std::memory_order_relaxed),
+            betweenGpuPercent_.load(std::memory_order_relaxed), betweenAddedNs_.load(std::memory_order_relaxed)};
 }
 
 // Under renderMutex_, with a new choice
@@ -299,6 +300,15 @@ bool VulkanRenderer::createBetweenResources() {
         write.pImageInfo = &image;
         vk_.vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
     }
+    if (timestampValidBits_ > 0 && timestampPeriodNs_ > 0 && vk_.vkCreateQueryPool && vk_.vkDestroyQueryPool &&
+            vk_.vkGetQueryPoolResults && vk_.vkCmdResetQueryPool && vk_.vkCmdWriteTimestamp) {
+        VkQueryPoolCreateInfo queryInfo {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queryInfo.queryCount = 2 * kFramesInFlight;
+        if (vk_.vkCreateQueryPool(device_, &queryInfo, nullptr, &between_.gpuTimes) != VK_SUCCESS) {
+            between_.gpuTimes = VK_NULL_HANDLE;  // Only a number the user is shown
+        }
+    }
     return true;
 }
 
@@ -313,6 +323,7 @@ void VulkanRenderer::destroyBetween() {
     if (between_.layout) vk_.vkDestroyPipelineLayout(device_, between_.layout, nullptr);
     if (between_.setLayout) vk_.vkDestroyDescriptorSetLayout(device_, between_.setLayout, nullptr);
     if (between_.sampler) vk_.vkDestroySampler(device_, between_.sampler, nullptr);
+    if (between_.gpuTimes) vk_.vkDestroyQueryPool(device_, between_.gpuTimes, nullptr);
     between_ = Between {};
 }
 
@@ -329,6 +340,7 @@ void VulkanRenderer::destroyBetweenPipelines() {
 void VulkanRenderer::planBetween(const VideoFrame& frame) {
     between_.refreshes = between_.frames = between_.step = 1;
     between_.again = between_.madeReady = false;
+    between_.turnNs = currentVsyncNs_;
     if (!betweenPaced_) {
         return;
     }
@@ -386,6 +398,22 @@ bool VulkanRenderer::recordBetween(VkCommandBuffer cmd, int slot, const FramePtr
         between_.feeding = false;
         return false;
     }
+    const uint32_t firstTime = 2 * static_cast<uint32_t>(slot);
+    bool timed = false;
+    // Between the maker's own passes and whatever the queue did before, the wait for the screen's image included
+    const auto startTime = [&] {
+        if (timed || !between_.gpuTimes) return;
+        timed = true;
+        vk_.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, between_.gpuTimes, firstTime);
+    };
+    const auto endTime = [&] {
+        if (!timed) return;
+        vk_.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, between_.gpuTimes, firstTime + 1);
+        between_.gpuTimed[slot] = true;
+    };
+    if (between_.gpuTimes) {
+        vk_.vkCmdResetQueryPool(cmd, between_.gpuTimes, firstTime, 2);
+    }
     if (between_.lastFed != frame->timing.hostPtsNs) {
         between_.lastFed = frame->timing.hostPtsNs;
         between_.number++;
@@ -409,19 +437,58 @@ bool VulkanRenderer::recordBetween(VkCommandBuffer cmd, int slot, const FramePtr
                                sizeof(pc), &pc);
         vk_.vkCmdDraw(cmd, 3, 1, 0, 0);
         vk_.vkCmdEndRenderPass(cmd);
+        startTime();
         between_.maker->analyse(cmd, between_.number);
         between_.recorded = true;
     }
     const int index = betweenFrameAt(between_.step, between_.refreshes, between_.frames);
     if (index >= between_.frames) {
+        endTime();
         return false;  // The picture itself
     }
     if (!between_.madeReady) {
+        startTime();
         between_.maker->generate(cmd, between_.number, between_.frames - 1, index - 1, slot);
         between_.madeIn = slot;
         between_.madeReady = between_.recorded = true;
     }
+    endTime();
     return true;
+}
+
+// The slot's last commands have run
+void VulkanRenderer::readBetweenGpuTime(int slot) {
+    if (!std::exchange(between_.gpuTimed[slot], false)) {
+        return;
+    }
+    uint64_t ticks[2] = {};
+    if (vk_.vkGetQueryPoolResults(device_, between_.gpuTimes, 2 * static_cast<uint32_t>(slot), 2, sizeof(ticks), ticks,
+                                  sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+        return;
+    }
+    const uint64_t mask = timestampValidBits_ >= 64 ? ~0ULL : (1ULL << timestampValidBits_) - 1;
+    between_.gpuNs += static_cast<int64_t>(static_cast<double>((ticks[1] - ticks[0]) & mask) * timestampPeriodNs_);
+}
+
+// How long the picture being drawn waited for the frames shown before it
+int64_t VulkanRenderer::betweenHeldNs() const {
+    return !betweenPaced_ ? kNotHeld : between_.refreshes > 1 ? currentVsyncNs_ - between_.turnNs : kHeldUnknown;
+}
+
+// When the time that frames in between can change begins for a picture: at its turn, or where they also
+// change how the stream is paced (setBetweenPaced()) once it is decoded. The wait for its turn varies by
+// several milliseconds with how the stream's rate and the screen's drift against each other.
+int64_t VulkanRenderer::betweenStartNs(const VideoFrame& frame) const {
+    return static_cast<PacingMode>(config_.framePacing) == PacingMode::Balanced ? between_.turnNs : frame.timing.arrivalNs;
+}
+
+void VulkanRenderer::noteBetweenDelay(int64_t toScreenNs, int64_t heldNs) {
+    if (heldNs == kNotHeld) {
+        betweenDelay_.onAlone(toScreenNs);
+    }
+    else if (heldNs >= 0) {
+        betweenDelay_.onHeld(toScreenNs, heldNs);
+    }
 }
 
 // Once a second, what was shown, against what should have been
@@ -443,6 +510,11 @@ void VulkanRenderer::countBetween(bool made) {
     const double madeRate = between_.madeShown / seconds;
     betweenPictures_.store(static_cast<uint32_t>(pictures + 0.5), std::memory_order_relaxed);
     betweenMade_.store(static_cast<uint32_t>(madeRate + 0.5), std::memory_order_relaxed);
+    const int gpuPercent = between_.gpuTimes ? static_cast<int>(100.0 * between_.gpuNs / spanNs + 0.5) : -1;
+    const int64_t addedNs = betweenDelay_.take();
+    betweenGpuPercent_.store(std::min(gpuPercent, 100), std::memory_order_relaxed);
+    betweenAddedNs_.store(addedNs, std::memory_order_relaxed);
+    between_.gpuNs = 0;
     uint32_t decoded;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -461,8 +533,9 @@ void VulkanRenderer::countBetween(bool made) {
     const bool slow = between_.picturesShown + between_.madeShown < between_.due * 0.85;
     between_.slowCounts = slow ? between_.slowCounts + 1 : 0;
     if (between_.counts++ % kBetweenLogEvery == 0) {
-        ALOGI("Frames in between: %.1f pictures and %.1f made frames a second, %.1f due", pictures, madeRate,
-              between_.due / seconds);
+        ALOGI("Frames in between: %.1f pictures and %.1f made frames a second, %.1f due, %.1f ms later for them, "
+              "%d%% of the GPU's time", pictures, madeRate, between_.due / seconds, static_cast<double>(addedNs) / 1e6,
+              gpuPercent);
     }
     between_.countedSinceNs = now;
     between_.picturesShown = 0;
@@ -478,6 +551,10 @@ void VulkanRenderer::resetBetweenCount() {
     between_.slowCounts = 0;
     between_.counts = 0;
     between_.worseCounts = 0;
+    between_.gpuNs = 0;
+    betweenDelay_.restart();
+    betweenGpuPercent_.store(-1, std::memory_order_relaxed);
+    betweenAddedNs_.store(BetweenDelay::kUnknown, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         betweenDecoded_ = 0;

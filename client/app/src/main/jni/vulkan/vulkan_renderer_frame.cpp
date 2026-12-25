@@ -84,6 +84,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         }
     }
     slotPresentIds_[slot] = 0;
+    readBetweenGpuTime(slot);
 
     // Process pending LUT uploads/clears before acquiring a swapchain image or waiting on the
     // decoder semaphore so vkDeviceWaitIdle never runs with a live acquired image or pending WSI signal.
@@ -490,6 +491,8 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
             entry.originNs = frame->originNs;
             entry.originSynced = frame->originSynced;
             entry.hostPtsNs = frame->timing.hostPtsNs;
+            entry.startNs = betweenStartNs(*frame);
+            entry.heldNs = betweenHeldNs();
             frame->presentCounted = true;
         }
         pendingPresents_.put(presentId, entry);
@@ -540,6 +543,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         // later present of it is
         if (PendingPresent* failed = pendingPresents_.find(taggedPresentId)) {
             failed->originNs = 0;
+            failed->startNs = 0;
             failed->hostPtsNs = 0;
         }
         frame->presentCounted = false;
@@ -558,6 +562,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
                 countLatency(captureLatency_.presented, afterPresentNs - frame->originNs, frame->originSynced);
             }
             reportPresent(frame->timing.hostPtsNs, presentCallNs, kNoScanout);
+            noteBetweenDelay(afterPresentNs - betweenStartNs(*frame), betweenHeldNs());
         }
     }
     if (presentId != 0 && traceRecording_.load(std::memory_order_relaxed)) {
@@ -679,6 +684,9 @@ void VulkanRenderer::collectPresentTimings() {
             }
             reportPresent(pending->hostPtsNs, pending->queuedNs,
                           static_cast<int64_t>(t.actualPresentTime));
+            if (pending->startNs != 0) {
+                noteBetweenDelay(static_cast<int64_t>(t.actualPresentTime) - pending->startNs, pending->heldNs);
+            }
         }
         else {
             reportPresent(pending->hostPtsNs, 0, 0);

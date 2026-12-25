@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Ajoutez dans les paramètres un Lossless.dll avec cette version.</string>
     <string name="device_frames_unsupported">Le pilote GPU de cet appareil ne le prend pas en charge.</string>
     <string name="device_frames_failed">Démarrage impossible sur cet appareil.</string>
+    <string name="device_frames_from_pc">Du PC</string>
+    <string name="device_frames_generated">Générées</string>
+    <string name="device_frames_latency">Latence</string>
+    <string name="device_frames_stats">Générées : %1$s FPS · +%2$s ms</string>
 </resources>

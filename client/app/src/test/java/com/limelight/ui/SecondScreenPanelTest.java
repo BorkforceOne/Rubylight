@@ -20,9 +20,11 @@ import android.view.WindowManager;
 
 import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
+import com.limelight.binding.video.DeviceFrames;
 import com.limelight.binding.input.KeyboardShortcuts;
 import com.limelight.binding.video.PerformanceHudConfig;
 import com.limelight.binding.video.PerformanceOverlay;
+import com.limelight.binding.video.StreamLatencyTest;
 import com.limelight.nvstream.http.NvApp;
 
 import org.junit.After;
@@ -147,9 +149,73 @@ public class SecondScreenPanelTest {
         assertEquals("% loss", stats.unit(2).toString());
         assertEquals("2.1", stats.value(3).toString());
         panel.showDevice("14:32", "80%");
-        assertEquals("14:32", stats.value(5).toString());
-        assertEquals("80%", stats.unit(5).toString());
+        assertEquals("14:32", stats.value(SecondScreenStats.DEVICE).toString());
+        assertEquals("80%", stats.unit(SecondScreenStats.DEVICE).toString());
         assertEquals("the number may stand between the words", "RTT ms", SecondScreenStats.unit("RTT 8 ms", "8"));
+    }
+
+    private static PerformanceHudConfig.Snapshot generating(int made, float addedMs) {
+        DeviceFrames.Status frames = new DeviceFrames.Status(DeviceFrames.State.RUNNING, 60, made, 21, addedMs);
+        return new PerformanceHudConfig.Snapshot("", 60, PerformanceOverlay.Health.GOOD, 60, 120, 42.25f, -1, 0.1f,
+                8, 1, 3, 1, 2.5f, 5, false, null, null, 0, frames, StreamLatencyTest.latency(3, 8, 2.5f, 26, frames));
+    }
+
+    /** The colour of the text from a place on, or 0 for the view's own. */
+    private static int colorAt(CharSequence text, int at) {
+        if (!(text instanceof android.text.Spanned)) return 0;
+        android.text.style.ForegroundColorSpan[] spans = ((android.text.Spanned) text).getSpans(at, at + 1,
+                android.text.style.ForegroundColorSpan.class);
+        return spans.length == 0 ? 0 : spans[0].getForegroundColor();
+    }
+
+    @Test
+    public void framesMadeHereStandBesideThePcsInTheirOwnColour() {
+        menu(stream());
+        SecondScreenStats stats = panel.stats();
+        int generated = activity.getColor(R.color.chart_generated);
+        panel.showStats(second(60, 8));
+        assertEquals("60", stats.value(0).toString());
+        assertFalse(stats.shows(SecondScreenStats.GENERATED));
+        panel.showStats(generating(58, 14.2f));
+        assertEquals("60+58", stats.value(0).toString());
+        assertEquals("FPS", stats.unit(0).toString());
+        assertEquals("the PC's have the health's colour", 0, colorAt(stats.value(0), 0));
+        assertEquals(generated, colorAt(stats.value(0), 2));
+        assertTrue(stats.shows(SecondScreenStats.GENERATED));
+        assertEquals("+14", stats.value(SecondScreenStats.GENERATED).toString());
+        panel.showStats(generating(58, -1));
+        assertEquals("not known yet", "—", stats.value(SecondScreenStats.GENERATED).toString());
+        panel.showStats(second(60, 8));
+        assertEquals("60", stats.value(0).toString());
+        assertFalse(stats.shows(SecondScreenStats.GENERATED));
+    }
+
+    @Test
+    public void theGraphsStackFramesMadeHereAndTheStagesOfTheLatency() {
+        menu(stream());
+        panel.railEntry(SecondScreenPanel.STATISTICS).performClick();
+        SecondScreenGraphs graphs = panel.graphs();
+        panel.showStats(second(60, 8));
+        assertEquals("FPS", graphs.title(SecondScreenGraphs.FPS).toString());
+        assertEquals("—", graphs.value(SecondScreenGraphs.LATENCY).toString());
+        assertEquals("", graphs.stages().toString());
+        panel.showStats(generating(58, 14));
+        assertEquals("60 + 58", graphs.value(SecondScreenGraphs.FPS).toString());
+        String legend = graphs.title(SecondScreenGraphs.FPS).toString().replace('\u00a0', ' ');
+        assertTrue(legend, legend.contains("● From the PC") && legend.contains("● Generated"));
+        assertEquals("35.5 ms", graphs.value(SecondScreenGraphs.LATENCY).toString());
+        assertEquals("● Host 3.0   ● Network 4.0   ● Decode 2.5   ● Screen 12.0   ● Generated +14.0 (GPU 21%)",
+                graphs.stages().toString().replace('\u00a0', ' '));
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        for (int graph : new int[] {SecondScreenGraphs.FPS, SecondScreenGraphs.LATENCY}) {
+            View plot = graphs.plot(graph);
+            assertTrue("it has room", plot.getWidth() > 0 && plot.getHeight() > 0);
+            plot.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(plot.getWidth(), plot.getHeight(),
+                    android.graphics.Bitmap.Config.ARGB_8888)));
+        }
+        panel.showStats(second(60, 8));
+        assertEquals("60", graphs.value(SecondScreenGraphs.FPS).toString());
+        assertTrue("while there are any in the graph", graphs.title(SecondScreenGraphs.FPS).toString().contains("Generated"));
     }
 
     private static PerformanceHudConfig.Snapshot second(float fps, float rttMs) {
@@ -165,10 +231,10 @@ public class SecondScreenPanelTest {
         panel.showStats(second(60, 9));
         panel.railEntry(SecondScreenPanel.STATISTICS).performClick();
         assertEquals(View.VISIBLE, graphs.view().getVisibility());
-        assertEquals("what came before it was opened is there", "60", graphs.value(SecondScreenHistory.FPS).toString());
+        assertEquals("what came before it was opened is there", "60", graphs.value(SecondScreenGraphs.FPS).toString());
         panel.showStats(second(120, -1));
-        assertEquals("120", graphs.value(SecondScreenHistory.FPS).toString());
-        assertEquals("—", graphs.value(SecondScreenHistory.RTT).toString());
+        assertEquals("120", graphs.value(SecondScreenGraphs.FPS).toString());
+        assertEquals("—", graphs.value(SecondScreenGraphs.RTT).toString());
         menu.refresh();
         assertTrue("a refresh leaves it open", panel.railEntry(SecondScreenPanel.STATISTICS).isSelected());
         panel.railEntry(ControlCenterModel.QUICK).performClick();
@@ -185,18 +251,18 @@ public class SecondScreenPanelTest {
         panel.setHistory(history);
         panel.railEntry(SecondScreenPanel.STATISTICS).performClick();
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        View plot = panel.graphs().plot(SecondScreenHistory.FPS);
+        View plot = panel.graphs().plot(SecondScreenGraphs.FPS);
         assertTrue("it has room", plot.getWidth() > 0 && plot.getHeight() > 0);
         long now = SystemClock.uptimeMillis();
         MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 0, 5, 0);
         plot.dispatchTouchEvent(down);
         down.recycle();
-        assertEquals("0  −2:00", panel.graphs().value(SecondScreenHistory.FPS).toString());
-        assertEquals("200  −2:00", panel.graphs().value(SecondScreenHistory.RTT).toString());
+        assertEquals("0  −2:00", panel.graphs().value(SecondScreenGraphs.FPS).toString());
+        assertEquals("200  −2:00", panel.graphs().value(SecondScreenGraphs.RTT).toString());
         MotionEvent up = MotionEvent.obtain(now, now, MotionEvent.ACTION_UP, 0, 5, 0);
         plot.dispatchTouchEvent(up);
         up.recycle();
-        assertEquals("120", panel.graphs().value(SecondScreenHistory.FPS).toString());
+        assertEquals("120", panel.graphs().value(SecondScreenGraphs.FPS).toString());
         plot.draw(new android.graphics.Canvas(android.graphics.Bitmap.createBitmap(plot.getWidth(), plot.getHeight(),
                 android.graphics.Bitmap.Config.ARGB_8888)));
     }
@@ -210,8 +276,8 @@ public class SecondScreenPanelTest {
         assertEquals(299, history.value(SecondScreenHistory.FPS, history.size() - 1), 0);
         assertTrue("at least the two minutes shown", history.end() - history.time(0) >= SecondScreenHistory.SPAN_MS);
         assertEquals(250_000, history.time(history.nearest(250_400)));
-        assertEquals("a quiet number keeps a quiet scale", 10, history.top(SecondScreenHistory.RTT, 10), 0);
-        assertEquals(300, history.top(SecondScreenHistory.FPS, 30), 0);
+        assertEquals("a quiet number keeps a quiet scale", 10, history.top(10, SecondScreenHistory.RTT), 0);
+        assertEquals(300, history.top(30, SecondScreenHistory.FPS), 0);
         assertEquals(150, SecondScreenHistory.round(120), 0);
         assertEquals(1, SecondScreenHistory.round(1), .001f);
         assertEquals("−0:24", SecondScreenGraphs.ago(24_300));

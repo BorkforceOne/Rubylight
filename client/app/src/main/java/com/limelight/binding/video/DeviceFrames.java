@@ -94,22 +94,43 @@ public final class DeviceFrames {
 
     public static final class Status {
         public static final Status OFF = new Status(State.OFF, 0, 0);
+        private static final int GPU_UNKNOWN = 0xff, ADDED_UNKNOWN = 0x7fff;
         public final State state;
         /** In the last second, while {@link State#RUNNING} or {@link State#TOO_SLOW}. */
         public final int pictures, made;
+        /** The share of the GPU's time they took, or -1 where it cannot tell. */
+        public final int gpuPercent;
+        /**
+         * How much later the PC's pictures reach the screen for them, or -1 while that is not known: against how long
+         * they took in the same stream without any.
+         */
+        public final float addedMs;
 
         public Status(State state, int pictures, int made) {
+            this(state, pictures, made, -1, -1);
+        }
+
+        public Status(State state, int pictures, int made, int gpuPercent, float addedMs) {
             this.state = state;
             this.pictures = pictures;
             this.made = made;
+            this.gpuPercent = gpuPercent;
+            this.addedMs = addedMs;
+        }
+
+        /** Whether frames made here are on the screen. */
+        public boolean making() {
+            return made > 0 && (state == State.RUNNING || state == State.TOO_SLOW);
         }
 
         /** From VulkanRendererBridge's packed answer. */
         static Status unpack(long packed) {
             int state = (int) (packed & 0xff);
             State[] states = State.values();
+            int gpu = (int) (packed >> 32 & 0xff), added = (int) (packed >> 40 & 0x7fff);
             return new Status(state <= State.FAILED.ordinal() ? states[state] : State.OFF,
-                    (int) (packed >> 8 & 0xffff), (int) (packed >> 24 & 0xffff));
+                    (int) (packed >> 8 & 0xfff), (int) (packed >> 20 & 0xfff), gpu == GPU_UNKNOWN ? -1 : gpu,
+                    added == ADDED_UNKNOWN ? -1 : added / 10f);
         }
     }
 

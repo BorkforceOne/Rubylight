@@ -5,9 +5,15 @@
 package com.limelight.ui;
 
 import com.limelight.binding.video.PerformanceHudConfig;
+import com.limelight.binding.video.StreamLatency;
 
 public final class SecondScreenHistory {
-    static final int FPS = 0, BITRATE = 1, RTT = 2, LOSS = 3, DECODE = 4, HOST = 5, METRICS = 6;
+    /** Frames from the PC, and those made here, which come on top. */
+    static final int FPS = 0, GENERATED = 1;
+    static final int BITRATE = 2, RTT = 3, LOSS = 4, GPU = 5;
+    /** The first of {@link StreamLatency}'s stages, which follow each other. */
+    static final int LATENCY = 6;
+    static final int METRICS = LATENCY + StreamLatency.STAGES;
     static final long SPAN_MS = 120_000;
     /** Two samples further apart than this have a pause between them, not a line. */
     static final long PAUSE_MS = 3_500;
@@ -27,8 +33,12 @@ public final class SecondScreenHistory {
         values[BITRATE][at] = known(now.videoMbps);
         values[RTT][at] = known(now.networkMs);
         values[LOSS][at] = known(now.frameLossPercent);
-        values[DECODE][at] = known(now.decodeMs);
-        values[HOST][at] = known(now.hostMs);
+        boolean making = now.deviceFrames.making();
+        values[GENERATED][at] = making ? now.deviceFrames.made : -1;
+        values[GPU][at] = making ? now.deviceFrames.gpuPercent : -1;
+        for (int stage = 0; stage < StreamLatency.STAGES; stage++) {
+            values[LATENCY + stage][at] = known(now.latency.stage(stage));
+        }
     }
 
     private static float known(float value) {
@@ -49,6 +59,21 @@ public final class SecondScreenHistory {
         return values[metric][(first + index) % KEPT];
     }
 
+    /** Whether a sample is recent enough for the graphs. */
+    boolean shows(int index) {
+        return end() - time(index) <= SPAN_MS;
+    }
+
+    /** These values of a sample on top of each other, or -1 where the stream said none of them. */
+    float sum(int[] metrics, int index) {
+        float sum = -1;
+        for (int metric : metrics) {
+            float value = value(metric, index);
+            if (value >= 0) sum = Math.max(0, sum) + value;
+        }
+        return sum;
+    }
+
     /** The right edge of the graphs: the newest sample. */
     long end() {
         return count == 0 ? 0 : time(count - 1);
@@ -64,10 +89,10 @@ public final class SecondScreenHistory {
     }
 
     /** The top of a graph's scale: a round number no sample in view is above, and never less than {@code least}. */
-    float top(int metric, float least) {
+    float top(float least, int... metrics) {
         float max = least;
         for (int i = 0; i < count; i++) {
-            if (end() - time(i) <= SPAN_MS) max = Math.max(max, value(metric, i));
+            if (shows(i)) max = Math.max(max, sum(metrics, i));
         }
         return round(max);
     }

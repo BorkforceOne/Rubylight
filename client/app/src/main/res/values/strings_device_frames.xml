@@ -26,4 +26,8 @@
     <string name="device_frames_unsupported">This device\'s GPU driver can\'t run it.</string>
     <string name="device_frames_failed">It could not start on this device.</string>
     <string name="device_frames_not_with">Not available with %1$s.</string>
+    <string name="device_frames_from_pc">From the PC</string>
+    <string name="device_frames_generated">Generated</string>
+    <string name="device_frames_latency">Latency</string>
+    <string name="device_frames_stats">Generated: %1$s FPS · +%2$s ms</string>
 </resources>

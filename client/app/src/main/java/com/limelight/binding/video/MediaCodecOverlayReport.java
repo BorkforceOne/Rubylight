@@ -443,6 +443,8 @@ final class MediaCodecOverlayReport {
                 PerformanceOverlay.average(timings, FrameLatencyStats.HOST_SENT_STAGE), t.shownDecodeTimeMs,
                 PerformanceOverlay.average(timings, 2), !mediaCodec);
         statsText = PerformanceOverlay.withDecoderDrops(r.context, statsText, fps.decoderDrops);
+        DeviceFrames.Status made = r.deviceFramesStatus();
+        statsText = PerformanceOverlay.withLine(statsText, PerformanceOverlay.deviceFramesText(r.context, made));
         statsText = PerformanceOverlay.withLine(statsText, t.heatLine());
         statsText = PerformanceOverlay.withLine(statsText, t.batteryLine());
         float healthFps = PerformanceOverlay.healthFps(frameRates);
@@ -468,12 +470,16 @@ final class MediaCodecOverlayReport {
                 !mediaCodec,
                 captureLatencyHudLine,
                 captureLatencyShort,
-                fps.decoderDrops));
+                fps.decoderDrops,
+                made,
+                StreamLatency.of(t.shownHostProcessingMs, networkMs, PerformanceOverlay.average(timings, 0),
+                        t.shownDecodeTimeMs, PerformanceOverlay.average(timings, FrameLatencyStats.SCREEN_STAGE),
+                        PerformanceOverlay.average(timings, 2), made)));
         r.perfListener.onPerfUpdate(video.toString(), network, decode.toString(),
                 statsText,
-                PerformanceOverlay.compactText(r.context, PerformanceOverlay.renderedFps(frameRates),
+                PerformanceOverlay.compactText(r.context, PerformanceOverlay.renderedFps(frameRates), made,
                         frameRates[0], panelHz, networkMs, fps.lossPercent, health),
-                PerformanceOverlay.microText(r.context, PerformanceOverlay.renderedFps(frameRates),
+                PerformanceOverlay.microText(r.context, PerformanceOverlay.renderedFps(frameRates), made,
                         networkMs, fps.lossPercent, health));
     }
 

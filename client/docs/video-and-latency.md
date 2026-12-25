@@ -265,7 +265,23 @@ On Android 10 or newer, Nightjar can make frames between the PC's with your own 
 
 **What it costs.** A frame between two pictures can only be made once the second one is there, so each picture waits. Measured on an AYN Thor (Snapdragon 8 Gen 2) with a 1080p 60 fps video on its 120 Hz screen, from decoded to shown: 13 ms without it, 22 to 29 ms with LSFG 3.1 and 32 to 40 ms with LSFG 4. A 30 fps stream waits longer, 52 to 58 ms. LSFG 3.1 kept the GPU about 20% busy, LSFG 4 about 75%.
 
+**See it while you play.** The performance overlay writes the PC's frames and those made here apart, as in `60.0+58 FPS`. Statistics adds a line such as `Generated: 58 FPS · +9.7 ms · GPU 16%`: how much later the PC's pictures reach the screen because of the made ones, and the share of the GPU's time these take. On a handheld's [second screen](#latency-by-stage) both are in the line at the top, and the graphs show them in blue. The delay is measured against the same stream's pictures from before any were made, so it is an estimate: right after the start of a stream it can be a few milliseconds off. Turn the frames off and on again for a better one.
+
 While it is on, the stream uses the Vulkan renderer, whatever **Render through Vulkan** says. Turned off during a stream, the frames stop at once and the renderer stays until the stream ends. Upscaling is not used meanwhile. It works on SDR pictures from H.264, HEVC and AV1, and not together with HDR, PyroWave, 4:4:4, a 3D LUT, Frame Warp or the Vulkan front buffer. The Control Center says so when one of them is in the way. If the device can't keep up for three seconds, Nightjar stops making frames rather than losing the PC's, until you change a choice.
+
+### Latency by stage
+
+With **Control Center on the second screen**, the **Statistics** tab stacks up where a picture's time goes over the last two minutes. Touch a graph to see that moment's numbers.
+
+| Stage | What it is |
+| --- | --- |
+| **Host** | The PC's capture and encoding, as the PC reports it. |
+| **Network** | Half the round trip. The time a big frame's packets take to arrive one after the other is not in it. |
+| **Decode** | The wait for the decoder and decoding itself. |
+| **Screen** | From decoded to on the screen: the wait for the right refresh, drawing, Android's compositor. Where the device doesn't report when a frame was shown, it ends when Nightjar hands the frame over. |
+| **Generated** | What frames made on this device add. It is taken out of **Screen**, so the two together are the whole time. |
+
+A stage nobody measured is left out, and the total is the sum of the others. The game's own time from your input to its picture is in none of them.
 
 ## Smooth over lost frames
 

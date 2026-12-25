@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Ayarlardan bu sürümü içeren bir Lossless.dll ekleyin.</string>
     <string name="device_frames_unsupported">Bu cihazın GPU sürücüsü bunu çalıştıramıyor.</string>
     <string name="device_frames_failed">Bu cihazda başlatılamadı.</string>
+    <string name="device_frames_from_pc">PC\'den</string>
+    <string name="device_frames_generated">Üretilen</string>
+    <string name="device_frames_latency">Gecikme</string>
+    <string name="device_frames_stats">Üretilen: %1$s FPS · +%2$s ms</string>
 </resources>

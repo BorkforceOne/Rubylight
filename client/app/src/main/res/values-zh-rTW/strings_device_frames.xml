@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">請在設定中新增包含此版本的 Lossless.dll。</string>
     <string name="device_frames_unsupported">此裝置的 GPU 驅動程式無法執行此功能。</string>
     <string name="device_frames_failed">無法在此裝置上啟動。</string>
+    <string name="device_frames_from_pc">來自電腦</string>
+    <string name="device_frames_generated">生成</string>
+    <string name="device_frames_latency">延遲</string>
+    <string name="device_frames_stats">生成：%1$s FPS · +%2$s ms</string>
 </resources>

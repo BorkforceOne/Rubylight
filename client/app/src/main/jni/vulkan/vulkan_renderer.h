@@ -282,6 +282,8 @@ public:
         BetweenState state = BetweenState::Off;
         uint32_t pictures = 0;  // Shown in the last second
         uint32_t made = 0;
+        int gpuPercent = -1;    // Of the GPU's time they took, -1 if it cannot tell
+        int64_t addedNs = BetweenDelay::kUnknown;  // How much later the pictures are for them
     };
     BetweenStatus betweenStatus() const;
 
@@ -569,6 +571,8 @@ private:
         bool onArrival = false;  // Shown on arrival (mailbox), tagged only for its report
         int64_t hostPtsNs = 0;   // To tell Java when the frame reached the screen, if it's counted at this present
         int64_t queuedNs = 0;    // When vkQueuePresentKHR was called for it
+        int64_t startNs = 0;     // When its time to the screen begins for betweenDelay_, if it's counted at this present
+        int64_t heldNs = 0;      // How long made frames kept it (betweenHeldNs())
     };
 
     // Host frame timing with display timing: present frames as they arrive, asking for the
@@ -752,7 +756,13 @@ private:
         int slowCounts = 0;            // In a row
         int worseCounts = 0;           // In a row with worse than the stream alone
         int counts = 0;
+        int64_t turnNs = 0;            // The vsync the picture on screen got its turn at
+        VkQueryPool gpuTimes = VK_NULL_HANDLE;  // When the maker's work in each slot began and ended
+        bool gpuTimed[kFramesInFlight] {};
+        int64_t gpuNs = 0;             // Since the last count
     } between_;
+    BetweenDelay betweenDelay_;
+    static constexpr int64_t kNotHeld = -1, kHeldUnknown = -2;
     BetweenChoice betweenChoice_;       // In force
     bool betweenPaced_ = false;         // The pacer gives each picture an even turn for them
     bool betweenTooSlow_ = false;       // Given up on until the user chooses something else
@@ -771,6 +781,8 @@ private:
     std::atomic<int> betweenState_ {0};
     std::atomic<uint32_t> betweenPictures_ {0};
     std::atomic<uint32_t> betweenMade_ {0};
+    std::atomic<int> betweenGpuPercent_ {-1};
+    std::atomic<int64_t> betweenAddedNs_ {BetweenDelay::kUnknown};
     bool betweenSupported_ = false;     // The device was created with what the passes need
     bool betweenHalfPrecision_ = false;
     void startBetween();
@@ -789,6 +801,10 @@ private:
     bool recordBetween(VkCommandBuffer cmd, int slot, const FramePtr& frame, VkDescriptorSet picture,
                        const renderer_detail::PushConstants& drawn);
     void countBetween(bool made);
+    int64_t betweenHeldNs() const;
+    int64_t betweenStartNs(const VideoFrame& frame) const;
+    void noteBetweenDelay(int64_t toScreenNs, int64_t heldNs);
+    void readBetweenGpuTime(int slot);
     void resetBetweenCount();
 
     // Client-side 3D color LUT (nightjar#356). Lazily created on the render thread under

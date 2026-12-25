@@ -459,14 +459,25 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
         panel.showOver(dialog);
     }
 
-    /** Scripted numbers, one set a second, with a short dip twice a minute: something for the graphs to show. */
+    /**
+     * Scripted numbers, one set a second, with a short dip twice a minute: something for the graphs to show. "--ez generated
+     * true" is a 60 fps stream with frames made on this device between the PC's, which start after ten seconds.
+     */
     private void secondScreenStats(com.limelight.ui.SecondScreenPanel panel, int second) {
         if (secondScreen != panel) return;
         boolean dip = second % 30 > 26;
         float wave = (float) Math.sin(second / 4.0);
-        panel.showStats(new com.limelight.binding.video.PerformanceHudConfig.Snapshot("", dip ? 88 : 119.5f + wave / 2,
+        boolean generated = getIntent().getBooleanExtra("generated", false);
+        com.limelight.binding.video.DeviceFrames.Status frames = generated && second > 10 ?
+                new com.limelight.binding.video.DeviceFrames.Status(com.limelight.binding.video.DeviceFrames.State.RUNNING, 60,
+                        dip ? 48 : 60, 21, 14.2f + wave) : com.limelight.binding.video.DeviceFrames.Status.OFF;
+        float rtt = dip ? 21 : 8 + Math.round(wave), host = 3.1f + wave / 3, decode = 2.1f + wave / 5;
+        panel.showStats(new com.limelight.binding.video.PerformanceHudConfig.Snapshot("",
+                (dip ? 88 : 119.5f + wave / 2) / (generated ? 2 : 1),
                 dip ? PerformanceOverlay.Health.POOR : PerformanceOverlay.Health.GOOD, 120, 120, 42.3f + 6 * wave, 44,
-                dip ? 2.4f : 0, dip ? 21 : 8 + Math.round(wave), 1, 3.1f + wave / 3, 1, 2.1f + wave / 5, 5, false, null, null, 0));
+                dip ? 2.4f : 0, rtt, 1, host, 1, decode, 5, false, null, null, 0, frames,
+                com.limelight.binding.video.StreamLatency.of(host, rtt, .3f, decode, 12.4f - wave / 2 + Math.max(0, frames.addedMs),
+                        -1, frames)));
         panel.getWindow().getDecorView().postDelayed(() -> secondScreenStats(panel, second + 1), 1_000);
     }
 
