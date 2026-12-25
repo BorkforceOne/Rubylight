@@ -201,4 +201,76 @@ private:
     int64_t startedNs_ = 0;
 };
 
+// How much later a picture reaches the screen for the frames made before it: against how long the
+// stream's pictures took while there were none, so whatever the frames change is in it (the refreshes
+// they are shown for, the GPU's time for them, another pacing). The caller says from when a picture's
+// time to the screen counts, the same with and without them.
+class BetweenDelay {
+public:
+    static constexpr int64_t kUnknown = -1;
+
+    // A picture without any, shown toScreenNs after its time began
+    void onAlone(int64_t toScreenNs) {
+        if (skipped_ < kSettling) {
+            skipped_++;
+            return;
+        }
+        alone_.add(toScreenNs, 0);
+        if (alone_.count == kWindow) {
+            const int64_t now = alone_.average();
+            aloneNs_ = aloneNs_ == kUnknown ? now : (aloneNs_ + now) / 2;
+            alone_ = {};
+        }
+    }
+
+    // One that waited heldNs on the frames before it, from the refresh it would have gone up at
+    void onHeld(int64_t toScreenNs, int64_t heldNs) { held_.add(toScreenNs, heldNs); }
+
+    // The average since the last call and the one before it, or kUnknown
+    int64_t take() {
+        if (held_.count == 0) {
+            return lastNs_;
+        }
+        const int64_t alone = aloneNs_ != kUnknown ? aloneNs_ : alone_.count >= kFew ? alone_.average() : kUnknown;
+        const int64_t held = held_.heldNs / held_.count;
+        // Never less than the wait that was seen: the network's own unevenness is in the rest
+        const int64_t now = alone == kUnknown ? held : std::max(held, held_.average() - alone);
+        const int64_t shown = lastNs_ == kUnknown ? now : (lastNs_ + now) / 2;
+        lastNs_ = now;
+        held_ = {};
+        return shown;
+    }
+
+    // Other frames from here on. What the stream took without any stays known.
+    void restart() {
+        held_ = {};
+        lastNs_ = kUnknown;
+    }
+
+private:
+    static constexpr int kWindow = 30;
+    static constexpr int kFew = 10;
+    static constexpr int kSettling = 15;  // A stream's first pictures take longer than all others
+    struct Span {
+        int64_t toScreenNs = 0;
+        int64_t heldNs = 0;
+        int count = 0;
+        void add(int64_t toScreen, int64_t held) {
+            // Outside a second, the frame's timing must be wrong
+            if (toScreen < 0 || toScreen >= 1'000'000'000) {
+                return;
+            }
+            toScreenNs += toScreen;
+            heldNs += held;
+            count++;
+        }
+        int64_t average() const { return toScreenNs / count; }
+    };
+    Span alone_;
+    Span held_;
+    int skipped_ = 0;
+    int64_t aloneNs_ = kUnknown;
+    int64_t lastNs_ = kUnknown;
+};
+
 }  // namespace vkr

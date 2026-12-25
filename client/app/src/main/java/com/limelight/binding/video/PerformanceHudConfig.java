@@ -97,6 +97,9 @@ public final class PerformanceHudConfig {
         public final boolean submissionOnly;
         public final int decoderDrops;
         private final DisplayedIntervals.Reading displayedInterval;
+        /** Frames made on this device, which {@link #shownFps} leaves out. */
+        public final DeviceFrames.Status deviceFrames;
+        public final StreamLatency latency;
 
         public Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
                         float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
@@ -104,7 +107,19 @@ public final class PerformanceHudConfig {
                         float decodeMs, float displayMs, boolean submissionOnly,
                         int decoderDrops) {
             this(streamSummary, shownFps, health, receivedFps, panelHz, videoMbps, wireMbps, frameLossPercent,
-                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops, DisplayedIntervals.UNAVAILABLE);
+                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops,
+                    DisplayedIntervals.UNAVAILABLE, DeviceFrames.Status.OFF, StreamLatency.NONE);
+        }
+
+        public Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
+                        float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
+                        float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
+                        float decodeMs, float displayMs, boolean submissionOnly,
+                        int decoderDrops,
+                        DeviceFrames.Status deviceFrames, StreamLatency latency) {
+            this(streamSummary, shownFps, health, receivedFps, panelHz, videoMbps, wireMbps, frameLossPercent,
+                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops,
+                    DisplayedIntervals.UNAVAILABLE, deviceFrames, latency);
         }
 
         Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
@@ -112,6 +127,17 @@ public final class PerformanceHudConfig {
                  float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
                  float decodeMs, float displayMs, boolean submissionOnly,
                  int decoderDrops, DisplayedIntervals.Reading displayedInterval) {
+            this(streamSummary, shownFps, health, receivedFps, panelHz, videoMbps, wireMbps, frameLossPercent,
+                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops,
+                    displayedInterval, DeviceFrames.Status.OFF, StreamLatency.NONE);
+        }
+
+        Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
+                 float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
+                 float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
+                 float decodeMs, float displayMs, boolean submissionOnly,
+                 int decoderDrops, DisplayedIntervals.Reading displayedInterval,
+                 DeviceFrames.Status deviceFrames, StreamLatency latency) {
             this.streamSummary = streamSummary;
             this.shownFps = shownFps;
             this.health = health;
@@ -129,6 +155,8 @@ public final class PerformanceHudConfig {
             this.submissionOnly = submissionOnly;
             this.decoderDrops = decoderDrops;
             this.displayedInterval = displayedInterval;
+            this.deviceFrames = deviceFrames;
+            this.latency = latency;
         }
     }
 
@@ -280,10 +308,10 @@ public final class PerformanceHudConfig {
         List<String> parts = new ArrayList<>();
         if (hasMetric(METRIC_FPS) && available(s.shownFps)) {
             if (mini) {
-                parts.add(PerformanceOverlay.measurement(locale, s.shownFps, "%.0f") + " fps");
+                parts.add(PerformanceOverlay.frames(locale, s.shownFps, "%.0f", s.deviceFrames) + " fps");
             } else {
                 parts.add(context.getString(R.string.overlay_compact_fps,
-                        PerformanceOverlay.measurement(locale, s.shownFps, "%.1f")));
+                        PerformanceOverlay.frames(locale, s.shownFps, "%.1f", s.deviceFrames)));
                 if (PerformanceOverlay.fasterThanScreen(s.receivedFps, s.panelHz)) {
                     parts.add(context.getString(R.string.overlay_compact_screen_hz,
                             PerformanceOverlay.measurement(locale, s.panelHz, "%.0f")));
@@ -341,6 +369,8 @@ public final class PerformanceHudConfig {
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
             lines.add(context.getString(R.string.stats_displayed_interval_p99,
                     PerformanceOverlay.measurement(locale, s.displayedInterval.milliseconds(), "%.2f")));
+            String made = PerformanceOverlay.deviceFramesText(context, s.deviceFrames);
+            if (made != null) lines.add(made);
         }
         if (hasMetric(METRIC_BITRATE)) {
             lines.add(PerformanceOverlay.videoText(context, s.videoMbps, s.wireMbps));
@@ -377,7 +407,7 @@ public final class PerformanceHudConfig {
         }
         if (hasMetric(METRIC_FPS)) {
             lines.add(String.format(locale, "%s fps (in %s fps)",
-                    PerformanceOverlay.measurement(locale, s.shownFps, "%.1f"),
+                    PerformanceOverlay.frames(locale, s.shownFps, "%.1f", s.deviceFrames),
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
         }
         if (hasMetric(METRIC_BITRATE)) {

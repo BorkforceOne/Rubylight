@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">설정에서 이 버전이 들어 있는 Lossless.dll을 추가하세요.</string>
     <string name="device_frames_unsupported">이 기기의 GPU 드라이버에서 실행할 수 없습니다.</string>
     <string name="device_frames_failed">이 기기에서 시작할 수 없습니다.</string>
+    <string name="device_frames_from_pc">PC에서 받음</string>
+    <string name="device_frames_generated">생성됨</string>
+    <string name="device_frames_latency">지연 시간</string>
+    <string name="device_frames_stats">생성됨: %1$s FPS · +%2$s ms</string>
 </resources>

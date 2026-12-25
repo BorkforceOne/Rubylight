@@ -179,6 +179,33 @@ void demand() {
     assert(!d.wanted());
 }
 
+void delay() {
+    BetweenDelay d;
+    d.onHeld(27 * kMs, 8 * kMs);
+    assert(d.take() == 8 * kMs);    // Nothing to compare with: the wait that was seen
+    assert(d.take() == 8 * kMs);    // Nothing new
+    d.restart();
+    assert(d.take() == BetweenDelay::kUnknown);
+    for (int i = 0; i < 15; i++) d.onAlone(80 * kMs);  // The stream's start
+    for (int i = 0; i < 12; i++) d.onAlone(10 * kMs);
+    for (int i = 0; i < 60; i++) d.onHeld(27 * kMs, 8 * kMs);
+    assert(d.take() == 17 * kMs);
+    for (int i = 0; i < 60; i++) d.onHeld(31 * kMs, 8 * kMs);
+    assert(d.take() == 19 * kMs);   // With the second before
+    assert(d.take() == 21 * kMs);
+    d.restart();
+    d.onHeld(12 * kMs, 8 * kMs);
+    assert(d.take() == 8 * kMs);    // Never less than that wait
+    d.onHeld(-5 * kMs, 8 * kMs);
+    d.onHeld(1'500 * kMs, 8 * kMs);
+    assert(d.take() == 8 * kMs);    // Times that cannot be
+    for (int i = 0; i < 18; i++) d.onAlone(14 * kMs);  // Turned off for a moment, and slower
+    d.restart();
+    d.onHeld(30 * kMs, 8 * kMs);
+    const int64_t alone = (12 * 10 + 18 * 14) * kMs / 30;
+    assert(d.take() == 30 * kMs - alone);
+}
+
 }  // namespace
 
 int main() {
@@ -188,6 +215,7 @@ int main() {
     cadence();
     turns();
     demand();
+    delay();
     puts("vulkan_between_cadence_test: ok");
     return 0;
 }

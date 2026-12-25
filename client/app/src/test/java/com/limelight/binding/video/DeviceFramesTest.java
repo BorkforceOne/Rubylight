@@ -124,10 +124,17 @@ public class DeviceFramesTest {
 
     @Test
     public void theRenderersPackedAnswerIsRead() {
-        Status status = Status.unpack(State.RUNNING.ordinal() | 60L << 8 | 59L << 24);
+        Status status = Status.unpack(State.RUNNING.ordinal() | 60L << 8 | 59L << 20 | 21L << 32 | 142L << 40);
         assertEquals(State.RUNNING, status.state);
         assertEquals(60, status.pictures);
         assertEquals(59, status.made);
+        assertEquals(21, status.gpuPercent);
+        assertEquals(14.2f, status.addedMs, 0.001f);
+        assertTrue(status.making());
+        status = Status.unpack(State.RUNNING.ordinal() | 60L << 8 | 0xffL << 32 | 0x7fffL << 40);
+        assertEquals("not known", -1, status.gpuPercent);
+        assertEquals(-1, status.addedMs, 0);
+        assertFalse("none yet", status.making());
         assertEquals(State.FAILED, Status.unpack(11).state);
         assertEquals("a state of a later renderer", State.OFF, Status.unpack(200).state);
     }

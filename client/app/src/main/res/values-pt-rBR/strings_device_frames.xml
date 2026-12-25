@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Adicione nas configurações um Lossless.dll com esta versão.</string>
     <string name="device_frames_unsupported">O driver da GPU deste dispositivo não é compatível.</string>
     <string name="device_frames_failed">Não foi possível iniciar neste dispositivo.</string>
+    <string name="device_frames_from_pc">Do PC</string>
+    <string name="device_frames_generated">Gerados</string>
+    <string name="device_frames_latency">Latência</string>
+    <string name="device_frames_stats">Gerados: %1$s FPS · +%2$s ms</string>
 </resources>

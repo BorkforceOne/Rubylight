@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/native_window_jni.h>
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -98,7 +99,9 @@ Java_com_limelight_binding_video_VulkanRendererBridge_nativeSetBetween(
     }
 }
 
-// The state in the low 8 bits, then the pictures and the made frames of the last second, 16 bits each
+// The state in the low 8 bits, then the pictures and the made frames of the last second, 12 bits each, the
+// share of the GPU's time in percent (8 bits, all set for unknown) and the delay they add in tenths of a
+// millisecond (15 bits, likewise)
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_limelight_binding_video_VulkanRendererBridge_nativeBetweenStatus(JNIEnv*, jclass, jlong handle) {
     VulkanRenderer* renderer = fromHandle(handle);
@@ -106,8 +109,10 @@ Java_com_limelight_binding_video_VulkanRendererBridge_nativeBetweenStatus(JNIEnv
         return 0;
     }
     const VulkanRenderer::BetweenStatus status = renderer->betweenStatus();
-    return static_cast<jlong>(status.state) | static_cast<jlong>(status.pictures & 0xffff) << 8 |
-            static_cast<jlong>(status.made & 0xffff) << 24;
+    const jlong gpu = status.gpuPercent < 0 ? 0xff : status.gpuPercent;
+    const jlong added = status.addedNs < 0 ? 0x7fff : std::min<jlong>((status.addedNs + 50'000) / 100'000, 0x7ffe);
+    return static_cast<jlong>(status.state) | static_cast<jlong>(std::min(status.pictures, 0xfffu)) << 8 |
+            static_cast<jlong>(std::min(status.made, 0xfffu)) << 20 | gpu << 32 | added << 40;
 }
 
 // -1 if the file is no DLL, else 1 for LSFG 3.1, 2 if that is ready-made, 4 for LSFG 4, added up

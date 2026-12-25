@@ -250,8 +250,9 @@ final class GameMenuActions {
         return streamMenuOpen() && streamMenuSheet.showsProblems() || game.secondScreen.showsProblems();
     }
 
-    /** The second screen's Control Center came, or came back from black: what is wrong with the stream is read for it. */
+    /** The second screen's Control Center came, or came back from black: what it says is read again. */
     void secondScreenShows() {
+        hostActions.deviceFrames.resume();
         doctor.watchProblems();
     }
 

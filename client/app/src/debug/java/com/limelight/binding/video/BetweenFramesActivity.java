@@ -171,6 +171,9 @@ public class BetweenFramesActivity extends Activity implements SurfaceHolder.Cal
             output.join();
         } finally {
             this.renderer = null;
+            DeviceFrames.Status status = renderer.getDeviceFrames();
+            LimeLog.info("Between frames demo: " + status.state + ", " + status.pictures + " pictures and " + status.made
+                    + " made, " + status.addedMs + " ms later, GPU " + status.gpuPercent + "%");
             LimeLog.info("Between frames demo: " + renderer.getDiagnosticsText());
             decoder.stop();
             decoder.release();

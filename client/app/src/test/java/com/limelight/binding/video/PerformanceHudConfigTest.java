@@ -35,6 +35,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** Robolectric unit tests for 4-style Performance HUD and free-drag snapping math. */
@@ -79,6 +80,26 @@ public class PerformanceHudConfigTest {
         gpuMetrics.put("gpu_power_w", 215.0);
         HardwareMetrics.Gpu gpu = new HardwareMetrics.Gpu(0, "RX 7900 XTX", gpuMetrics);
         return new HardwareMetrics(1_700_000_000_000L, 1000, cpu, Collections.singletonList(gpu));
+    }
+
+    @Test
+    public void framesMadeOnThisDeviceStandBesideThePcs() {
+        DeviceFrames.Status frames = new DeviceFrames.Status(DeviceFrames.State.RUNNING, 60, 58, 21, 14.2f);
+        PerformanceHudConfig.Snapshot snap = new PerformanceHudConfig.Snapshot("1080p", 60, PerformanceOverlay.Health.GOOD, 60, 120,
+                42.5f, 45.1f, 0.2f, 9, 1, 3.2f, 4.1f, 2.4f, 1.1f, false, 0, frames, StreamLatency.NONE);
+        PerformanceHudConfig config = PerformanceHudConfig.defaults();
+        assertTrue(config.withStyle(PerformanceHudConfig.Style.MINI).format(context(), snap, null, null, null)
+                .toString().startsWith("● 60+58 fps"));
+        assertTrue(config.format(context(), snap, null, null, null).toString().startsWith("● 60.0+58 fps"));
+        assertTrue(config.withStyle(PerformanceHudConfig.Style.DETAILED).format(context(), snap, null, null, null)
+                .toString().contains("\nGenerated: 58 fps · +14.2 ms · GPU 21%\n"));
+        assertEquals("● 60.0+58 fps · 8 ms RTT", PerformanceOverlay.compactText(context(), 60, frames, 60, -1, 8, -1,
+                PerformanceOverlay.Health.GOOD).toString());
+        assertEquals("● 60+58 · 8ms", PerformanceOverlay.microText(context(), 60, frames, 8, -1,
+                PerformanceOverlay.Health.GOOD).toString());
+        assertEquals("Generated: 58 fps · +— ms", PerformanceOverlay.deviceFramesText(context(),
+                new DeviceFrames.Status(DeviceFrames.State.TOO_SLOW, 60, 58)));
+        assertNull(PerformanceOverlay.deviceFramesText(context(), DeviceFrames.Status.OFF));
     }
 
     @Test

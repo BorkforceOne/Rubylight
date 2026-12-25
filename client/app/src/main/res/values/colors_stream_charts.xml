@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the graphs on a handheld's second screen tell apart, always over black. The five stages of the latency stand
+     on each other in this order, in which neighbours stay apart for colour-blind eyes too. Frames made on this device
+     have one colour everywhere. -->
+<resources>
+    <color name="chart_latency_host">#9887EF</color>
+    <color name="chart_latency_network">#D28E05</color>
+    <color name="chart_latency_decode">#00A888</color>
+    <color name="chart_latency_screen">#E76624</color>
+    <color name="chart_generated">#338CED</color>
+</resources>

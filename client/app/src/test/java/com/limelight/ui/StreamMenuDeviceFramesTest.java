@@ -186,7 +186,23 @@ public class StreamMenuDeviceFramesTest {
             }
             menu.reveal(DEVICE_FRAMES_VERSION).performClick();
             assertEquals(Arrays.asList(DEVICE_FRAMES, DEVICE_FRAMES_VERSION), chosen);
+
+            // Black for a while on a second screen: the page stays, and its note goes on where it stopped
+            assertTrue(says(menu, "60 fps from the PC, 60 made here"));
+            host.open = false;
+            while (!host.later.isEmpty()) host.later.remove().run();
+            host.open = true;
+            host.status = new Status(State.RUNNING, 60, 45);
+            section.resume();
+            host.later.remove().run();
+            assertTrue(says(menu, "60 fps from the PC, 45 made here"));
             menu.sheet().dismiss();
         }
+    }
+
+    private static boolean says(StreamMenu menu, String words) {
+        ArrayList<android.view.View> found = new ArrayList<>();
+        menu.sheet().getWindow().getDecorView().findViewsWithText(found, words, android.view.View.FIND_VIEWS_WITH_TEXT);
+        return !found.isEmpty();
     }
 }

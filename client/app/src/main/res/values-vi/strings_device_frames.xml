@@ -23,4 +23,8 @@
     <string name="device_frames_no_file">Hãy thêm Lossless.dll có phiên bản này trong phần cài đặt.</string>
     <string name="device_frames_unsupported">Trình điều khiển GPU của thiết bị này không chạy được.</string>
     <string name="device_frames_failed">Không thể khởi động trên thiết bị này.</string>
+    <string name="device_frames_from_pc">Từ PC</string>
+    <string name="device_frames_generated">Được tạo</string>
+    <string name="device_frames_latency">Độ trễ</string>
+    <string name="device_frames_stats">Được tạo: %1$s FPS · +%2$s ms</string>
 </resources>

@@ -153,15 +153,19 @@ public final class StreamMenuDeviceFrames {
         look();
     }
 
+    /** The menu can be read again after a while in which it could not: what it says is caught up with. */
+    public void resume() {
+        if (choice().on) look();
+    }
+
     private void look() {
         if (looking) return;
         looking = true;
         host.later(() -> {
             looking = false;
-            if (!host.menuOpen()) {
-                counts.clear();
-                return;
-            }
+            counts.removeIf(shown -> shown.get() == null || !shown.get().isAttachedToWindow());
+            // Black, the second screen's menu keeps its rows, so their notes stay known
+            if (!host.menuOpen()) return;
             DeviceFrames.State before = status.state;
             status = host.status();
             if (status.state != before) {
@@ -169,7 +173,6 @@ public final class StreamMenuDeviceFrames {
                 host.refreshMenu();
             } else {
                 String words = words(context, status);
-                counts.removeIf(shown -> shown.get() == null || !shown.get().isAttachedToWindow());
                 for (WeakReference<TextView> shown : counts) {
                     TextView note = shown.get();
                     if (note != null && !words.contentEquals(note.getText())) note.setText(words);
