@@ -312,6 +312,20 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         warpMask = recordWarpMask(slot, cmd);
     }
 
+    // A frame made between the last two pictures in place of this one (vulkan_renderer_between.cpp)
+    // Not over a LUT or HDR, which can come on between the vsync that planned it and this
+    between_.recorded = false;
+    const bool made = !below && !draw.inPlace && !useLut && !hdrActive_ && !warpApi_ &&
+            recordBetween(cmd, slot, frame, imported->descriptorSet, pc);
+    if (made) {
+        const float halfX = 0.5f / static_cast<float>(config_.streamWidth);
+        const float halfY = 0.5f / static_cast<float>(config_.streamHeight);
+        const float whole[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+        const float inside[4] = {halfX, halfY, 1.0f - halfX, 1.0f - halfY};
+        memcpy(pc.uvRect, whole, sizeof(pc.uvRect));
+        memcpy(pc.uvClamp, inside, sizeof(pc.uvClamp));
+    }
+
     beginWholePass(cmd, linear ? linear_.renderPass : renderPass_,
                    linear ? linear_.framebuffer : framebuffers_[imageIndex]);
 
@@ -319,11 +333,11 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     VkRect2D scissor {{0, 0}, extent_};
     vk_.vkCmdSetViewport(cmd, 0, 1, &viewport);
     vk_.vkCmdSetScissor(cmd, 0, 1, &scissor);
-    const VkPipeline activePipeline = gen ? gen->pipeline : useLut ? lutPipeline_ : pipeline_;
-    const VkPipelineLayout activeLayout = gen ? gen->layout : useLut ? lutPipelineLayout_ : pipelineLayout_;
+    const VkPipeline activePipeline = made ? between_.drawMade : gen ? gen->pipeline : useLut ? lutPipeline_ : pipeline_;
+    const VkPipelineLayout activeLayout = made ? between_.layout : gen ? gen->layout : useLut ? lutPipelineLayout_ : pipelineLayout_;
     vk_.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activePipeline);
     vk_.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout, 0, 1,
-                                &imported->descriptorSet, 0, nullptr);
+                                made ? &between_.sets[between_.madeIn] : &imported->descriptorSet, 0, nullptr);
     if (warpApi_) {
         vk_.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout, 1, 1,
                                     &warpMasks_[slot].set, 0, nullptr);
@@ -414,6 +428,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     if (result != VK_SUCCESS) {
         // The image is acquired and its semaphore signalled; start the swapchain over
         ALOGE("vkEndCommandBuffer failed: %d", result);
+        between_.redo |= between_.recorded;
         swapchainDirty_ = true;
         decodeSemGuard.active = false;
         recreateSlotSync(slot);
@@ -450,6 +465,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     }
     if (result != VK_SUCCESS) {
         ALOGE("vkQueueSubmit failed: %d", result);
+        between_.redo |= between_.recorded;
         // The fence was reset and nothing will signal it, so the next render in this slot would
         // wait on it forever; the acquired image is given back by rebuilding the swapchain
         swapchainDirty_ = true;
@@ -508,7 +524,8 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
                               currentPeriodNs_, displayGen_};
         entry.onArrival = onArrival || fillNs != 0;
         taggedPresentId = presentId;
-        if (!frame->presentCounted) {
+        // A made frame stands for no picture of its own: only the picture's own present counts
+        if (!frame->presentCounted && !made) {
             countedAtTag = true;
             // Counted when the present is reported, at the time it reached the screen
             entry.originNs = frame->originNs;
@@ -577,7 +594,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
             p->queuedNs = presentCallNs;
         }
     }
-    if (firstPresent(shown, frame->presentQueued)) {
+    if (firstPresent(shown && !made, frame->presentQueued)) {
         presentedFrames_++;
         if (!frame->presentCounted) {
             frame->presentCounted = true;
@@ -592,6 +609,8 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         std::lock_guard<std::mutex> lock(mutex_);
         trace_.rendered(presentId, startNs, fencedNs, acquiredNs, afterPresentNs, imageIndex, fenceWaited, releasedNs);
     }
+
+    if (shown && !below) countBetween(made);
 
     slotFrames_[slot] = frame;
     lastPresentNs_ = afterPresentNs;

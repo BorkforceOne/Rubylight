@@ -179,6 +179,17 @@ public final class RowPage {
         return row;
     }
 
+    /** The row or button tagged with this R.id.focus_key, for a page that is filled again under the focus. */
+    static View withFocusKey(View view, String key) {
+        if (key.equals(view.getTag(R.id.focus_key))) return view;
+        if (!(view instanceof ViewGroup)) return null;
+        for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+            View found = withFocusKey(((ViewGroup) view).getChildAt(i), key);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     /** The chevron at the end of a row that leads further. */
     public View open(ViewGroup group) {
         return inflater.inflate(R.layout.settings_open, group, false);

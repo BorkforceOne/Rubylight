@@ -1,0 +1,31 @@
+Frames between the stream's pictures, made with the user's own Lossless.dll (Lossless Scaling by
+THS). Nothing of that file is in this repository or in the app: the user adds their copy on the
+device, and its shaders are read and translated there.
+
+Taken from ARMSX2 (https://github.com/ARMSX2/ARMSX2) at c55d05dc8474b5ee339e4c67f7dc2db6c82dd528,
+pcsx2/GS/Renderers/Vulkan/FrameGen, on 2026-12-24:
+- LSFG 3.1, GPL-3.0-or-later: LsfgAlpha, LsfgBeta, LsfgGamma, LsfgDelta, LsfgGenerate, LsfgMipmaps,
+  LsfgChain, LsfgCommon, LsfgUtil, LsfgShaders, LsfgTranslate and LosslessDll. ARMSX2 has them from
+  Eden (eden-emu PR #4263, Copyright 2026 Eden Emulator Project), which has them from lsfg-vk
+  (Copyright 2025 lsfg-vk, https://github.com/PancakeTAS/lsfg-vk).
+- LSFG 4, GPL-2.0-or-later: Lsfg4Chain, ARMSX2's own.
+- third-party/dxbc, zlib: the shader translation of DXVK (https://github.com/doitsujin/dxvk) as
+  packed in PancakeTAS/dxbc at 78ab59a8, see its LICENSE.md. translate/ is ARMSX2's.
+
+Written for Nightjar: InBetween, PipelineCacheFile, FrameGenTypes.h, LsfgVkCompat (in the shape of
+ARMSX2's, on this renderer's function table), Android.mk and tests/.
+
+Differences from ARMSX2, so a later sync is a diff against it rather than a copy:
+- The caller names the file, the version and the precision; there is no settings lookup, cache of
+  translated shaders or toast in here.
+- Only SDR pictures. The generated frame is an image a fragment shader reads, not the swapchain's,
+  and it may be drawn from for more than one refresh (LsfgGenerate.cpp, LsfgBarriers::Build).
+- One failed Vulkan call marks the whole Device failed, and the stream goes on without the frames.
+- The passes are compiled on several threads, and the driver's result is kept in a file. LSFG 3.1 has
+  one set of pipelines for all levels of its second and third network too, as for its first.
+- LSFG 4's steps that do not depend on each other share a barrier (SortIntoWaves), and the shaders that
+  lose nothing by it are marked for half precision (WorksInHalfPrecision).
+
+To check a change on a device: NDK=<ndk> tests/run_on_device.sh <Lossless.dll on the device> <3|4>.
+It compares the made frame with the true one and times the GPU. Keep the device's screen on: asleep,
+the GPU stops for half a second at a time.

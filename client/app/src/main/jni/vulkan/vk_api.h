@@ -122,7 +122,11 @@
     X(vkGetBufferMemoryRequirements) \
     X(vkBindBufferMemory) \
     X(vkCreateComputePipelines) \
+    X(vkCreatePipelineCache) \
+    X(vkDestroyPipelineCache) \
+    X(vkGetPipelineCacheData) \
     X(vkCmdDispatch) \
+    X(vkCmdClearColorImage) \
     X(vkMapMemory) \
     X(vkUnmapMemory) \
     X(vkCmdCopyBufferToImage)

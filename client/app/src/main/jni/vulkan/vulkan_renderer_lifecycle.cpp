@@ -264,6 +264,11 @@ VulkanRenderer::~VulkanRenderer() {
 
     if (leakDevice) {
         (void) frameGen_.release();
+        // Its passes may still be running: left as they are, like the device they belong to
+        (void) between_.maker.release();
+        for (RetiredBetween& retired : betweenRetired_) {
+            retired.thread.detach();
+        }
         // Nothing of the device, its instance or the surface is touched: they may still be in use
         instance_ = VK_NULL_HANDLE;
     }
@@ -272,6 +277,10 @@ VulkanRenderer::~VulkanRenderer() {
         releaseOutput();
         destroyConversion();
         frameGen_.reset();
+        destroyBetween();
+        for (RetiredBetween& retired : betweenRetired_) {
+            retired.thread.join();
+        }
         destroyWarpResources();
         destroyLutResources();
         for (int i = 0; i < framesInFlight_; i++) {

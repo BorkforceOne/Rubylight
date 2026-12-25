@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Tạo thêm khung hình trên thiết bị này</string>
+    <string name="device_frames_summary">Chuyển động mượt hơn trên màn hình nhanh, tạo ngay tại đây bằng bản Lossless Scaling của bạn</string>
+    <string name="device_frames_about">Chèn thêm khung hình giữa các khung hình từ PC, nên stream 60 fps chuyển động như 120 fps trên màn hình 120 Hz. Việc này thêm khoảng một khung hình độ trễ (15 ms ở 60 fps), tốn pin hơn và có thể làm nhòe chữ nhỏ và các cạnh chuyển động nhanh. Hãy để tắt với những trò chơi cần độ trễ thấp.</string>
+    <string name="device_frames_version">Phiên bản</string>
+    <string name="device_frames_target">Tốc độ khung hình mục tiêu</string>
+    <string name="device_frames_target_screen">Theo màn hình</string>
+    <string name="device_frames_motion">Độ chi tiết chuyển động</string>
+    <string name="device_frames_choice_help">LSFG 4 cần xử lý gấp nhiều lần LSFG 3.1 và thêm nhiều độ trễ hơn. Nếu chuyển động không đều, hãy chọn LSFG 3.1 hoặc độ chi tiết chuyển động thấp hơn. Khi bật, stream dùng trình kết xuất Vulkan và không nâng độ phân giải. Bạn có thể thay đổi tất cả trong Trung tâm điều khiển khi đang stream.</string>
+    <string name="device_frames_file_help">Sao chép Lossless.dll từ thư mục Lossless Scaling trên PC sang thiết bị này rồi thêm vào đây. Bản mới nhất có cả hai, các bản cũ chỉ có LSFG 3.1. Tệp chỉ nằm trên thiết bị này.</string>
+    <string name="device_frames_file_add">Thêm Lossless.dll</string>
+    <string name="device_frames_file_added">Đã thêm. Hãy bật ở trên.</string>
+    <string name="device_frames_file_wrong">Đây không phải là Lossless.dll có LSFG 3.1 hoặc LSFG 4.</string>
+    <string name="device_frames_file_failed">Không thể thêm tệp.</string>
+    <string name="device_frames_preparing">Đang chuẩn bị…</string>
+    <string name="device_frames_switching">Đang chuyển sang trình kết xuất Vulkan…</string>
+    <string name="device_frames_running">%1$d fps từ PC, %2$d tạo tại đây</string>
+    <string name="device_frames_too_slow">Thiết bị này không theo kịp. Hãy chọn LSFG 3.1 hoặc độ chi tiết chuyển động thấp hơn.</string>
+    <string name="device_frames_nothing">Không có gì để chèn thêm: stream đã đạt tốc độ khung hình mục tiêu.</string>
+    <string name="device_frames_not_with">Không dùng được với %1$s.</string>
+    <string name="device_frames_not_front_buffer">Không dùng được khi kết xuất vào bộ đệm trước. Hãy kết nối lại để dùng.</string>
+    <string name="device_frames_no_file">Hãy thêm Lossless.dll có phiên bản này trong phần cài đặt.</string>
+    <string name="device_frames_unsupported">Trình điều khiển GPU của thiết bị này không chạy được.</string>
+    <string name="device_frames_failed">Không thể khởi động trên thiết bị này.</string>
+</resources>

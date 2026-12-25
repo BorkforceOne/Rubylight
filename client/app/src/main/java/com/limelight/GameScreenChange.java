@@ -45,7 +45,7 @@ final class GameScreenChange {
                 || prefs.dualScreen || DualScreen.isSecond(game.getIntent())
                 || game.streamOrientation == StreamOrientation.ROTATE
                 // None of these changes its size while it runs, or tells when a picture is drawn.
-                || prefs.packed444 || prefs.vulkanRender || prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE
+                || prefs.packed444 || prefs.vulkanRender || com.limelight.binding.video.DeviceFrames.wanted(game) || prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE
                 || !game.getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) {
             return null;
         }

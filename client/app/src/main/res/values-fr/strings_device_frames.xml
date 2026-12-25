@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Générer des images sur cet appareil</string>
+    <string name="device_frames_summary">Des mouvements plus fluides sur un écran rapide, créés ici avec votre propre copie de Lossless Scaling</string>
+    <string name="device_frames_about">Ajoute des images entre celles du PC : un stream à 60 fps bouge comme à 120 fps sur un écran 120 Hz. Cela ajoute environ une image de délai (15 ms à 60 fps), consomme plus de batterie et peut brouiller les petits textes et les contours rapides. Laissez désactivé pour les jeux où le délai compte.</string>
+    <string name="device_frames_version">Version</string>
+    <string name="device_frames_target">Fréquence d\'images cible</string>
+    <string name="device_frames_target_screen">Comme l\'écran</string>
+    <string name="device_frames_motion">Détail du mouvement</string>
+    <string name="device_frames_choice_help">LSFG 4 demande plusieurs fois le travail de LSFG 3.1 et ajoute plus de délai. Si le mouvement devient irrégulier, choisissez LSFG 3.1 ou un détail du mouvement plus faible. Tant que c\'est activé, les streams utilisent le moteur de rendu Vulkan, sans mise à l\'échelle. Vous pouvez tout changer dans le Centre de contrôle pendant un stream.</string>
+    <string name="device_frames_file_help">Copiez Lossless.dll du dossier de Lossless Scaling de votre PC sur cet appareil et ajoutez-le ici. La dernière version contient les deux, les anciennes seulement LSFG 3.1. Le fichier reste sur cet appareil.</string>
+    <string name="device_frames_file_add">Ajouter Lossless.dll</string>
+    <string name="device_frames_file_added">Ajouté. Activez la fonction ci-dessus.</string>
+    <string name="device_frames_file_wrong">Ce n\'est pas un fichier Lossless.dll avec LSFG 3.1 ou LSFG 4.</string>
+    <string name="device_frames_file_failed">Impossible d\'ajouter le fichier.</string>
+    <string name="device_frames_preparing">Préparation…</string>
+    <string name="device_frames_switching">Passage au moteur de rendu Vulkan…</string>
+    <string name="device_frames_running">%1$d fps du PC, %2$d créées ici</string>
+    <string name="device_frames_too_slow">Cet appareil ne suit pas. Choisissez LSFG 3.1 ou un détail du mouvement plus faible.</string>
+    <string name="device_frames_nothing">Rien à compléter : le stream atteint déjà la fréquence d\'images cible.</string>
+    <string name="device_frames_not_with">Non disponible avec %1$s.</string>
+    <string name="device_frames_not_front_buffer">Non disponible avec le rendu en tampon avant. Reconnectez-vous pour l\'utiliser.</string>
+    <string name="device_frames_no_file">Ajoutez dans les paramètres un Lossless.dll avec cette version.</string>
+    <string name="device_frames_unsupported">Le pilote GPU de cet appareil ne le prend pas en charge.</string>
+    <string name="device_frames_failed">Démarrage impossible sur cet appareil.</string>
+</resources>

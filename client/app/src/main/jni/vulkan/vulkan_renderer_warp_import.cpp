@@ -273,6 +273,7 @@ bool VulkanRenderer::ensurePipeline() {
 
 void VulkanRenderer::destroyPipelines() {
     forgetGenPipelines(false);
+    destroyBetweenPipelines();
     if (lutPipeline_) {
         vk_.vkDestroyPipeline(device_, lutPipeline_, nullptr);
         lutPipeline_ = VK_NULL_HANDLE;
@@ -284,8 +285,11 @@ void VulkanRenderer::destroyPipelines() {
 }
 
 bool VulkanRenderer::createPipeline(VkPipelineLayout layout, VkShaderModule fragShader, VkPipeline* pipeline,
-                                    const VkSpecializationInfo* constants) {
-    if (!renderPass_ || !layout) {
+                                    const VkSpecializationInfo* constants, VkRenderPass renderPass) {
+    if (!renderPass) {
+        renderPass = renderPass_;
+    }
+    if (!renderPass || !layout) {
         return false;
     }
 
@@ -340,7 +344,7 @@ bool VulkanRenderer::createPipeline(VkPipelineLayout layout, VkShaderModule frag
     info.pColorBlendState = &blend;
     info.pDynamicState = &dynamic;
     info.layout = layout;
-    info.renderPass = renderPass_;
+    info.renderPass = renderPass;
     info.subpass = 0;
 
     VkResult result = vk_.vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, pipeline);

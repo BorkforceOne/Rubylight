@@ -179,6 +179,7 @@ final class StreamMenuCatalog {
                 entries.add(action(Section.QUALITY, Item.AUTOMATIC_QUALITY, R.string.title_adaptive_quality, R.drawable.ic_tune));
             }
             StreamMenuFrameGeneration.addTo(entries, o);
+            StreamMenuDeviceFrames.addTo(entries, o);
         }
 
         // A native API host adds its own page: the session actions, the connection and the Radeon settings.

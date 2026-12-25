@@ -42,6 +42,7 @@ final class PreferenceMigrations {
     static void resetStreamingSettings(Context context) {
         // The first thing this version does may be this reset: a missing pacing is still Low latency then.
         keepEarlierPacing(context);
+        com.limelight.binding.video.DeviceFrames.turnOffAfterCrash(context);
         String crashHostUuid = context.getSharedPreferences("DecoderTombstone", Context.MODE_PRIVATE)
                 .getString("CrashHostUuid", null);
         if (crashHostUuid != null) {

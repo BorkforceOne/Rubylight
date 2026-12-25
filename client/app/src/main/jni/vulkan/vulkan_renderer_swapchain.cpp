@@ -111,10 +111,11 @@ bool VulkanRenderer::createSwapchain(bool& triedShared) {
     }
 
     // Frames presented ahead wait in the swapchain until their vsync: up to the jitter buffer
-    // plus the present delay's worth of them at once. A shared image is the only one.
+    // plus the present delay's worth of them at once. A shared image is the only one. Frames made
+    // in between can take the GPU over a refresh, which a longer present delay rides out.
     // Predicted pictures come on top, so that a real one never waits for the image of one.
     const uint32_t predicted = frameGen_ ? 2 : 0;
-    uint32_t imageCount = std::max(caps.minImageCount, (wantPresentAhead ? 6u : 3u) + predicted);
+    uint32_t imageCount = std::max(caps.minImageCount, (wantPresentAhead ? 6u : betweenPaced_ ? 5u : 3u) + predicted);
     if (caps.maxImageCount != 0) {
         imageCount = std::min(imageCount, caps.maxImageCount);
     }
@@ -632,6 +633,7 @@ void VulkanRenderer::destroyConversion() {
     }
     imports_.clear();
 
+    destroyBetweenPipelines();
     if (lutPipeline_) vk_.vkDestroyPipeline(device_, lutPipeline_, nullptr);
     if (lutPipelineLayout_) vk_.vkDestroyPipelineLayout(device_, lutPipelineLayout_, nullptr);
     if (pipeline_) vk_.vkDestroyPipeline(device_, pipeline_, nullptr);

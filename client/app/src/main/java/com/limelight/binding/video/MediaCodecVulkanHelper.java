@@ -104,6 +104,7 @@ final class MediaCodecVulkanHelper {
     // Once a second, from the latency thread, which runs whether or not frames arrive (a frozen
     // picture is exactly when the renderer has given up).
     void pollVulkan() {
+        r.deviceFrames.poll();
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         if (vulkan == null) return;
         String fatal = vulkan.getFatalReason();
@@ -392,13 +393,15 @@ final class MediaCodecVulkanHelper {
         boolean generates = generatesFrames();
         setUpForFrameGeneration |= generates;
         declineUnlessGenerates();
-        VideoRendererChoice choice = VideoRendererChoice.choose(r.prefs.vulkanRender, pyroWave, Build.VERSION.SDK_INT,
+        // Frames made with Lossless Scaling need the Vulkan renderer as much as the setting that names it
+        boolean vulkanRender = r.prefs.vulkanRender || r.deviceFrames.bringsVulkan();
+        VideoRendererChoice choice = VideoRendererChoice.choose(vulkanRender, pyroWave, Build.VERSION.SDK_INT,
                 VulkanRendererBridge::isSupported, r.packing != null, choiceUpscaling,
                 warpOffered || generates && !pyroWave, hdrOrTenBit, colorLutRequested);
         if (generates && !pyroWave && choice.renderer != VideoRendererChoice.Renderer.VULKAN) {
             declineFrameGeneration(r.packing != null ? R.string.frame_warp_reason_full_chroma :
                     R.string.frame_warp_reason_renderer);
-            choice = VideoRendererChoice.choose(r.prefs.vulkanRender, false, Build.VERSION.SDK_INT,
+            choice = VideoRendererChoice.choose(vulkanRender, false, Build.VERSION.SDK_INT,
                     VulkanRendererBridge::isSupported, r.packing != null, choiceUpscaling, warpOffered, hdrOrTenBit,
                     colorLutRequested);
         }
@@ -664,6 +667,7 @@ final class MediaCodecVulkanHelper {
             LimeLog.info("Vulkan renderer: the stream is faster than the refresh rate this screen reports; " +
                     "pictures are shown as they arrive");
         }
+        r.deviceFrames.beforeCreate();
         VulkanRendererBridge renderer = VulkanRendererBridge.create(r.renderTarget,
                 r.initialWidth, r.initialHeight, r.refreshRate, pacing,
                 jitterBufferForFramePacing(pacing), 0, r.getPreferredColorSpace(),

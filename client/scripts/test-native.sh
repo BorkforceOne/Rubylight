@@ -62,7 +62,7 @@ printf '%s\n' vulkan_frame_pacer vulkan_present_scheduler pyrowave_schedule pyro
     pyrowave_direct_buffers \
     pyrowave_presentation pyrowave_frame_gen_fill pyrowave_device_path pyrowave_image_hold pyrowave_present_poll \
     vulkan_front_buffer vulkan_output_format vulkan_decoder_fence vulkan_hdr10plus vulkan_ycbcr_components \
-    window_dataspace written_time frame_warp_mask frame_gen_schedule frame_gen_search_plan frame_gen_spirv_groups frame_gen_vulkan lens_draw aaudio_queue dualsense_usb_audio aaudio_output |
+    window_dataspace written_time vulkan_between_cadence frame_warp_mask frame_gen_schedule frame_gen_search_plan frame_gen_spirv_groups frame_gen_vulkan lens_draw aaudio_queue dualsense_usb_audio aaudio_output |
     xargs -P "$TEST_NATIVE_JOBS" -n 1 bash scripts/test-native.sh --case
 
 if [ "${TEST_NATIVE_SKIP_WORKSPACE_TESTS:-0}" != "1" ]; then

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Genera fotogrammi su questo dispositivo</string>
+    <string name="device_frames_summary">Movimenti più fluidi su uno schermo veloce, creati qui con la tua copia di Lossless Scaling</string>
+    <string name="device_frames_about">Aggiunge fotogrammi tra quelli del PC, così uno stream a 60 fps si muove come a 120 fps su uno schermo a 120 Hz. Aggiunge circa un fotogramma di ritardo (15 ms a 60 fps), consuma più batteria e può sbavare i testi piccoli e i bordi veloci. Lascialo disattivato nei giochi in cui il ritardo conta.</string>
+    <string name="device_frames_version">Versione</string>
+    <string name="device_frames_target">Frequenza fotogrammi desiderata</string>
+    <string name="device_frames_target_screen">Come lo schermo</string>
+    <string name="device_frames_motion">Dettaglio del movimento</string>
+    <string name="device_frames_choice_help">LSFG 4 richiede molto più lavoro di LSFG 3.1 e aggiunge più ritardo. Se il movimento diventa irregolare, scegli LSFG 3.1 o un dettaglio del movimento più basso. Finché è attivo, gli stream usano il renderer Vulkan, senza upscaling. Puoi cambiare tutto questo nel Centro di controllo durante uno stream.</string>
+    <string name="device_frames_file_help">Copia Lossless.dll dalla cartella di Lossless Scaling sul PC a questo dispositivo e aggiungilo qui. La versione più recente contiene entrambe, le precedenti solo LSFG 3.1. Il file resta su questo dispositivo.</string>
+    <string name="device_frames_file_add">Aggiungi Lossless.dll</string>
+    <string name="device_frames_file_added">Aggiunto. Attivalo qui sopra.</string>
+    <string name="device_frames_file_wrong">Questo non è un Lossless.dll con LSFG 3.1 o LSFG 4.</string>
+    <string name="device_frames_file_failed">Impossibile aggiungere il file.</string>
+    <string name="device_frames_preparing">Preparazione…</string>
+    <string name="device_frames_switching">Passaggio al renderer Vulkan…</string>
+    <string name="device_frames_running">%1$d fps dal PC, %2$d creati qui</string>
+    <string name="device_frames_too_slow">Questo dispositivo non tiene il passo. Scegli LSFG 3.1 o un dettaglio del movimento più basso.</string>
+    <string name="device_frames_nothing">Niente da aggiungere: lo stream raggiunge già la frequenza desiderata.</string>
+    <string name="device_frames_not_with">Non disponibile con %1$s.</string>
+    <string name="device_frames_not_front_buffer">Non disponibile con il rendering nel front buffer. Riconnettiti per usarlo.</string>
+    <string name="device_frames_no_file">Aggiungi nelle impostazioni un Lossless.dll con questa versione.</string>
+    <string name="device_frames_unsupported">Il driver GPU di questo dispositivo non lo supporta.</string>
+    <string name="device_frames_failed">Impossibile avviarlo su questo dispositivo.</string>
+</resources>

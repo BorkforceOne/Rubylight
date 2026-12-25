@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Создавать кадры на этом устройстве</string>
+    <string name="device_frames_summary">Более плавное движение на быстром экране: кадры создаются здесь с помощью вашей копии Lossless Scaling</string>
+    <string name="device_frames_about">Добавляет кадры между кадрами с ПК, и трансляция 60 fps на экране 120 Гц движется как 120 fps. Это добавляет около одного кадра задержки (15 мс при 60 fps), сильнее расходует батарею и может размывать мелкий текст и быстрые контуры. Не включайте в играх, где важна задержка.</string>
+    <string name="device_frames_version">Версия</string>
+    <string name="device_frames_target">Целевая частота кадров</string>
+    <string name="device_frames_target_screen">Как у экрана</string>
+    <string name="device_frames_motion">Детализация движения</string>
+    <string name="device_frames_choice_help">LSFG 4 требует в несколько раз больше вычислений, чем LSFG 3.1, и добавляет больше задержки. Если движение стало неравномерным, выберите LSFG 3.1 или меньшую детализацию движения. Пока функция включена, трансляции используют рендерер Vulkan без апскейлинга. Всё это можно менять в Центре управления во время трансляции.</string>
+    <string name="device_frames_file_help">Скопируйте Lossless.dll из папки Lossless Scaling на ПК на это устройство и добавьте здесь. В новейшей версии есть обе, в старых только LSFG 3.1. Файл остаётся на этом устройстве.</string>
+    <string name="device_frames_file_add">Добавить Lossless.dll</string>
+    <string name="device_frames_file_added">Добавлено. Включите выше.</string>
+    <string name="device_frames_file_wrong">Это не Lossless.dll с LSFG 3.1 или LSFG 4.</string>
+    <string name="device_frames_file_failed">Не удалось добавить файл.</string>
+    <string name="device_frames_preparing">Подготовка…</string>
+    <string name="device_frames_switching">Переход на рендерер Vulkan…</string>
+    <string name="device_frames_running">%1$d fps с ПК, %2$d создано здесь</string>
+    <string name="device_frames_too_slow">Устройство не справляется. Выберите LSFG 3.1 или меньшую детализацию движения.</string>
+    <string name="device_frames_nothing">Добавлять нечего: трансляция уже достигает целевой частоты кадров.</string>
+    <string name="device_frames_not_with">Недоступно с %1$s.</string>
+    <string name="device_frames_not_front_buffer">Недоступно при рендеринге в передний буфер. Подключитесь заново, чтобы использовать.</string>
+    <string name="device_frames_no_file">Добавьте в настройках Lossless.dll с этой версией.</string>
+    <string name="device_frames_unsupported">Драйвер GPU этого устройства это не поддерживает.</string>
+    <string name="device_frames_failed">Не удалось запустить на этом устройстве.</string>
+</resources>

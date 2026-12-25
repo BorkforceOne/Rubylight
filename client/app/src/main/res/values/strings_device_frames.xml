@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Generate frames on this device</string>
+    <string name="device_frames_summary">Smoother motion on a fast screen, made here with your own copy of Lossless Scaling</string>
+    <string name="device_frames_about">Fills in frames between the PC\'s, so a 60 fps stream moves like 120 fps on a 120 Hz screen. It adds about one frame of delay (15 ms at 60 fps), uses more battery and can smear small text and fast edges. Leave it off for games where delay matters.</string>
+    <string name="device_frames_version">Version</string>
+    <string name="device_frames_lsfg3" translatable="false">LSFG 3.1</string>
+    <string name="device_frames_lsfg4" translatable="false">LSFG 4</string>
+    <string name="device_frames_target">Target frame rate</string>
+    <string name="device_frames_target_screen">Match screen</string>
+    <string name="device_frames_motion">Motion detail</string>
+    <string name="device_frames_choice_help">LSFG 4 takes several times the work of LSFG 3.1 and adds more delay. If motion gets uneven, choose LSFG 3.1 or a lower motion detail. Streams use the Vulkan renderer while this is on, without upscaling. You can change all of this in the Control Center during a stream.</string>
+    <string name="device_frames_file_title" translatable="false">Lossless.dll</string>
+    <string name="device_frames_file_help">Copy Lossless.dll from Lossless Scaling\'s folder on your PC to this device and add it here. The newest version has both, older ones only LSFG 3.1. The file stays on this device.</string>
+    <string name="device_frames_file_add">Add Lossless.dll</string>
+    <string name="device_frames_file_added">Added. Turn it on above.</string>
+    <string name="device_frames_file_wrong">This is not a Lossless.dll with LSFG 3.1 or LSFG 4.</string>
+    <string name="device_frames_file_failed">The file could not be added.</string>
+    <string name="device_frames_preparing">Getting ready…</string>
+    <string name="device_frames_switching">Changing to the Vulkan renderer…</string>
+    <string name="device_frames_running">%1$d fps from the PC, %2$d made here</string>
+    <string name="device_frames_too_slow">This device can\'t keep up. Choose LSFG 3.1 or a lower motion detail.</string>
+    <string name="device_frames_nothing">Nothing to fill in: the stream already reaches the target frame rate.</string>
+    <string name="device_frames_not_front_buffer">Not available with front-buffer rendering. Reconnect to use it.</string>
+    <string name="device_frames_no_file">Add a Lossless.dll with this version in the settings.</string>
+    <string name="device_frames_unsupported">This device\'s GPU driver can\'t run it.</string>
+    <string name="device_frames_failed">It could not start on this device.</string>
+    <string name="device_frames_not_with">Not available with %1$s.</string>
+</resources>

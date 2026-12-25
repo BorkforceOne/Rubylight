@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Generuj klatki na tym urządzeniu</string>
+    <string name="device_frames_summary">Płynniejszy ruch na szybkim ekranie, tworzony tutaj za pomocą własnej kopii Lossless Scaling</string>
+    <string name="device_frames_about">Dodaje klatki między klatkami z PC, więc strumień 60 fps porusza się na ekranie 120 Hz jak 120 fps. Dodaje około jednej klatki opóźnienia (15 ms przy 60 fps), zużywa więcej baterii i może rozmazywać mały tekst i szybkie krawędzie. Pozostaw wyłączone w grach, w których liczy się opóźnienie.</string>
+    <string name="device_frames_version">Wersja</string>
+    <string name="device_frames_target">Docelowa liczba klatek</string>
+    <string name="device_frames_target_screen">Jak ekran</string>
+    <string name="device_frames_motion">Szczegółowość ruchu</string>
+    <string name="device_frames_choice_help">LSFG 4 wymaga kilka razy więcej pracy niż LSFG 3.1 i dodaje więcej opóźnienia. Jeśli ruch staje się nierówny, wybierz LSFG 3.1 lub mniejszą szczegółowość ruchu. Gdy ta opcja jest włączona, strumienie używają renderera Vulkan, bez skalowania w górę. Wszystko to możesz zmienić podczas strumienia w Centrum sterowania.</string>
+    <string name="device_frames_file_help">Skopiuj Lossless.dll z folderu Lossless Scaling na PC na to urządzenie i dodaj go tutaj. Najnowsza wersja zawiera obie, starsze tylko LSFG 3.1. Plik pozostaje na tym urządzeniu.</string>
+    <string name="device_frames_file_add">Dodaj Lossless.dll</string>
+    <string name="device_frames_file_added">Dodano. Włącz powyżej.</string>
+    <string name="device_frames_file_wrong">To nie jest Lossless.dll z LSFG 3.1 ani LSFG 4.</string>
+    <string name="device_frames_file_failed">Nie udało się dodać pliku.</string>
+    <string name="device_frames_preparing">Przygotowywanie…</string>
+    <string name="device_frames_switching">Przełączanie na renderer Vulkan…</string>
+    <string name="device_frames_running">%1$d fps z PC, %2$d utworzonych tutaj</string>
+    <string name="device_frames_too_slow">To urządzenie nie nadąża. Wybierz LSFG 3.1 lub mniejszą szczegółowość ruchu.</string>
+    <string name="device_frames_nothing">Nie ma czego uzupełniać: strumień już osiąga docelową liczbę klatek.</string>
+    <string name="device_frames_not_with">Niedostępne z %1$s.</string>
+    <string name="device_frames_not_front_buffer">Niedostępne przy renderowaniu do bufora przedniego. Połącz się ponownie, aby użyć.</string>
+    <string name="device_frames_no_file">Dodaj w ustawieniach Lossless.dll z tą wersją.</string>
+    <string name="device_frames_unsupported">Sterownik GPU tego urządzenia tego nie obsługuje.</string>
+    <string name="device_frames_failed">Nie udało się uruchomić na tym urządzeniu.</string>
+</resources>

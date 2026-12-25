@@ -1,6 +1,7 @@
 package com.limelight;
 
 import com.limelight.binding.video.Android15ArrCompat;
+import com.limelight.binding.video.DeviceFrames;
 import com.limelight.binding.video.DisplayFrameRatePolicy;
 import com.limelight.binding.video.DisplayModeChoice;
 import com.limelight.binding.video.DisplayRefreshDiagnostics;
@@ -175,11 +176,17 @@ final class GameVideoRefresh {
             // the game at Android's 60 Hz default for games (see arrVote). arrHalfRate watches for it.
             int exactRate = game.decoderRenderer == null ? 0 : game.decoderRenderer.getStreamFrameRateMilliHz();
             float streamHz = exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps;
-            // Predicted frames take a refresh between two of the stream's
-            boolean pyroWave = game.decoderRenderer != null &&
-                    (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
-            boolean twice = game.prefConfig.generatesFrames(pyroWave) && 2f * streamHz <= game.panelMaxRefreshRate + 0.5f;
-            float vote = DisplayFrameRatePolicy.arrVote(twice ? 2f * streamHz : streamHz, game.panelMaxRefreshRate);
+            float screenHz = streamHz;
+            if (DeviceFrames.wanted(game)) {
+                // Frames made with Lossless Scaling need the refreshes they go to
+                screenHz = DeviceFrames.choice(game).screenRate(streamHz, game.panelMaxRefreshRate);
+            } else {
+                // Predicted frames take a refresh between two of the stream's
+                boolean pyroWave = game.decoderRenderer != null &&
+                        (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
+                if (game.prefConfig.generatesFrames(pyroWave) && 2f * streamHz <= game.panelMaxRefreshRate + 0.5f) screenHz = 2f * streamHz;
+            }
+            float vote = DisplayFrameRatePolicy.arrVote(screenHz, game.panelMaxRefreshRate);
             DisplayFrameRatePolicy.applyWindowDisplayMode(output.getVideoWindow(), 0, 0f, false);
             stopRefreshHeartbeat();
             resetRefreshRecovery();

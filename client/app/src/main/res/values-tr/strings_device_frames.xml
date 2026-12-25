@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">Bu cihazda kare oluştur</string>
+    <string name="device_frames_summary">Hızlı bir ekranda daha akıcı hareket; kareler kendi Lossless Scaling kopyanızla burada oluşturulur</string>
+    <string name="device_frames_about">PC\'den gelen karelerin arasını doldurur; 60 fps yayın 120 Hz ekranda 120 fps gibi hareket eder. Yaklaşık bir kare gecikme ekler (60 fps\'de 15 ms), daha çok pil harcar ve küçük yazılarla hızlı kenarları bulanıklaştırabilir. Gecikmenin önemli olduğu oyunlarda kapalı bırakın.</string>
+    <string name="device_frames_version">Sürüm</string>
+    <string name="device_frames_target">Hedef kare hızı</string>
+    <string name="device_frames_target_screen">Ekrana uy</string>
+    <string name="device_frames_motion">Hareket ayrıntısı</string>
+    <string name="device_frames_choice_help">LSFG 4, LSFG 3.1\'in birkaç katı işlem gerektirir ve daha çok gecikme ekler. Hareket düzensizleşirse LSFG 3.1\'i veya daha düşük bir hareket ayrıntısını seçin. Bu açıkken yayınlar Vulkan işleyiciyi kullanır ve ölçek büyütme yapılmaz. Bunların hepsini yayın sırasında Kontrol Merkezi\'nden değiştirebilirsiniz.</string>
+    <string name="device_frames_file_help">PC\'nizdeki Lossless Scaling klasöründen Lossless.dll dosyasını bu cihaza kopyalayıp buradan ekleyin. En yeni sürümde ikisi de, eskilerde yalnızca LSFG 3.1 vardır. Dosya bu cihazda kalır.</string>
+    <string name="device_frames_file_add">Lossless.dll ekle</string>
+    <string name="device_frames_file_added">Eklendi. Yukarıdan açın.</string>
+    <string name="device_frames_file_wrong">Bu, LSFG 3.1 veya LSFG 4 içeren bir Lossless.dll değil.</string>
+    <string name="device_frames_file_failed">Dosya eklenemedi.</string>
+    <string name="device_frames_preparing">Hazırlanıyor…</string>
+    <string name="device_frames_switching">Vulkan işleyiciye geçiliyor…</string>
+    <string name="device_frames_running">PC\'den %1$d fps, burada oluşturulan %2$d</string>
+    <string name="device_frames_too_slow">Bu cihaz yetişemiyor. LSFG 3.1\'i veya daha düşük bir hareket ayrıntısını seçin.</string>
+    <string name="device_frames_nothing">Doldurulacak kare yok: yayın hedef kare hızına zaten ulaşıyor.</string>
+    <string name="device_frames_not_with">%1$s ile kullanılamaz.</string>
+    <string name="device_frames_not_front_buffer">Ön arabelleğe işleme ile kullanılamaz. Kullanmak için yeniden bağlanın.</string>
+    <string name="device_frames_no_file">Ayarlardan bu sürümü içeren bir Lossless.dll ekleyin.</string>
+    <string name="device_frames_unsupported">Bu cihazın GPU sürücüsü bunu çalıştıramıyor.</string>
+    <string name="device_frames_failed">Bu cihazda başlatılamadı.</string>
+</resources>

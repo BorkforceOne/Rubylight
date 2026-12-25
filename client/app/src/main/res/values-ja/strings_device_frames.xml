@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_frames_title">このデバイスでフレームを生成</string>
+    <string name="device_frames_summary">お持ちの Lossless Scaling を使い、高速な画面での動きをこのデバイスで滑らかにします</string>
+    <string name="device_frames_about">PC から届くフレームの間を補うため、60 fps のストリームが 120 Hz の画面で 120 fps のように動きます。約 1 フレーム分の遅延 (60 fps で 15 ms) が加わり、バッテリー消費が増え、小さな文字や速く動く輪郭がにじむことがあります。遅延が気になるゲームではオフのままにしてください。</string>
+    <string name="device_frames_version">バージョン</string>
+    <string name="device_frames_target">目標フレームレート</string>
+    <string name="device_frames_target_screen">画面に合わせる</string>
+    <string name="device_frames_motion">動きの細かさ</string>
+    <string name="device_frames_choice_help">LSFG 4 は LSFG 3.1 の数倍の処理が必要で、遅延も大きくなります。動きが不均一になったら、LSFG 3.1 を選ぶか動きの細かさを下げてください。オンの間、ストリームは Vulkan レンダラーで描画され、アップスケーリングは使われません。どの設定もストリーム中にコントロールセンターで変更できます。</string>
+    <string name="device_frames_file_help">PC の Lossless Scaling のフォルダーから Lossless.dll をこのデバイスにコピーし、ここで追加してください。最新版には両方、古い版には LSFG 3.1 だけが含まれます。ファイルはこのデバイスの外に送信されません。</string>
+    <string name="device_frames_file_add">Lossless.dll を追加</string>
+    <string name="device_frames_file_added">追加しました。上のスイッチをオンにしてください。</string>
+    <string name="device_frames_file_wrong">LSFG 3.1 または LSFG 4 を含む Lossless.dll ではありません。</string>
+    <string name="device_frames_file_failed">ファイルを追加できませんでした。</string>
+    <string name="device_frames_preparing">準備中…</string>
+    <string name="device_frames_switching">Vulkan レンダラーに切り替え中…</string>
+    <string name="device_frames_running">PC から %1$d fps、ここで生成 %2$d</string>
+    <string name="device_frames_too_slow">このデバイスでは処理が追いつきません。LSFG 3.1 を選ぶか、動きの細かさを下げてください。</string>
+    <string name="device_frames_nothing">補うフレームはありません。ストリームはすでに目標フレームレートに達しています。</string>
+    <string name="device_frames_not_with">%1$s とは併用できません。</string>
+    <string name="device_frames_not_front_buffer">フロントバッファ描画とは併用できません。使うには再接続してください。</string>
+    <string name="device_frames_no_file">設定で、このバージョンを含む Lossless.dll を追加してください。</string>
+    <string name="device_frames_unsupported">このデバイスの GPU ドライバーでは動作しません。</string>
+    <string name="device_frames_failed">このデバイスでは開始できませんでした。</string>
+</resources>

@@ -2099,6 +2099,36 @@ int main() {
         assert(transitions == 1);
         assert(!pacer.setVsyncPeriod(std::llround(1e9 / 90.0), true));
     }
+    // Another mode mid-stream paces like a pacer that had it from the start, and the refresh rate stays
+    {
+        constexpr int64_t period = 1'000'000'000 / 120;
+        FramePacer changed(PacingMode::MinLatency, 60, period, JitterBuffer::Balanced);
+        FramePacer fresh(PacingMode::Balanced, 60, period, JitterBuffer::Balanced);
+        int64_t now = kStartNs;
+        int64_t pts = kStartNs;
+        const auto step = [&](FramePacer& pacer, bool arrives) {
+            FrameTiming frame {pts, now - 2 * kMs};
+            pacer.trackVsync(now);
+            if (arrives) pacer.onFrameArrived(frame);
+            return pacer.chooseFrame(&frame, arrives ? 1 : 0);
+        };
+        for (int i = 0; i < 240; i++, now += period) {
+            step(changed, i % 2 == 0);
+            if (i % 2 == 0) pts += k60FpsNs;
+        }
+        changed.setMode(PacingMode::Balanced);
+        assert(changed.mode() == PacingMode::Balanced && changed.vsyncPeriodNs() == period);
+        int shown = 0;
+        for (int i = 0; i < 240; i++, now += period) {
+            const int choice = step(changed, i % 2 == 0);
+            assert(choice == step(fresh, i % 2 == 0));
+            shown += choice >= 0 ? 1 : 0;
+            if (i % 2 == 0) pts += k60FpsNs;
+        }
+        assert(shown >= 110);
+        changed.setMode(PacingMode::MinLatency);
+        assert(changed.mode() == PacingMode::MinLatency);
+    }
 
     return 0;
 }
