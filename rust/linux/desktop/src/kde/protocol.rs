@@ -22,6 +22,16 @@ pub mod device {
     use self::__interfaces::*;
     wayland_scanner::generate_client_code!("./protocols/kde-output-device-v2.xml");
 }
+pub mod order {
+    use wayland_client;
+    use wayland_client::protocol::*;
+    pub mod __interfaces {
+        use wayland_client::protocol::__interfaces::*;
+        wayland_scanner::generate_interfaces!("./protocols/kde-output-order-v1.xml");
+    }
+    use self::__interfaces::*;
+    wayland_scanner::generate_client_code!("./protocols/kde-output-order-v1.xml");
+}
 pub mod management {
     use super::device::*;
     use wayland_client;

@@ -11,6 +11,7 @@ use super::protocol::{
         kde_output_configuration_v2::{self as configuration, KdeOutputConfigurationV2},
         kde_output_management_v2::KdeOutputManagementV2,
     },
+    order::kde_output_order_v1::{self as order, KdeOutputOrderV1},
 };
 use crate::heads::{APPLY, Change, Head, Mode, nearest};
 use anyhow::{Context, Result, bail, ensure};
@@ -21,8 +22,10 @@ use wayland_client::{
     protocol::wl_registry::{self, WlRegistry},
 };
 
-/// The first version with modes of one's own, and with the order of displays.
-const NEEDED: u32 = 18;
+/// The first version that takes an order of displays: Plasma 5.27's.
+const NEEDED: u32 = 3;
+/// The first version with modes of one's own, and where a display says its place in the order.
+const MODES: u32 = 18;
 const MANAGEMENT: u32 = 22;
 const DEVICE: u32 = 26;
 /// The first version that takes a mode's whole timing.
@@ -44,6 +47,9 @@ struct Outputs {
     /// Newer versions list the displays through this object, older ones as globals.
     registry: Option<KdeOutputDeviceRegistryV2>,
     globals: Vec<(u32, u32)>,
+    /// The displays' names in their order, which older versions send on their own; a later list
+    /// follows an earlier one.
+    order: Vec<String>,
     listed: Vec<(KdeOutputDeviceV2, Listed)>,
     result: Option<bool>,
     reason: String,
@@ -68,6 +74,10 @@ impl Outputs {
             .iter_mut()
             .flat_map(|(_, listed)| &mut listed.modes)
             .find(|(known, ..)| known == mode)
+    }
+    /// Which version of the protocol KWin speaks, 0 for none that is enough.
+    fn version(&self) -> u32 {
+        self.manager.as_ref().map_or(0, Proxy::version)
     }
     fn named(&self, name: &str) -> Result<&(KdeOutputDeviceV2, Listed)> {
         self.listed
@@ -97,8 +107,10 @@ impl Dispatch<WlRegistry, ()> for Outputs {
             state.manager = Some(registry.bind(name, version.min(MANAGEMENT), queue, ()));
         } else if interface == KdeOutputDeviceRegistryV2::interface().name {
             state.registry = Some(registry.bind(name, version.min(DEVICE), queue, ()));
-        } else if interface == KdeOutputDeviceV2::interface().name && version >= NEEDED {
+        } else if interface == KdeOutputDeviceV2::interface().name {
             state.globals.push((name, version.min(DEVICE)));
+        } else if interface == KdeOutputOrderV1::interface().name {
+            let _: KdeOutputOrderV1 = registry.bind(name, 1, queue, ());
         }
     }
 }
@@ -200,6 +212,20 @@ impl Dispatch<KdeOutputDeviceModeV2, ()> for Outputs {
         }
     }
 }
+impl Dispatch<KdeOutputOrderV1, ()> for Outputs {
+    fn event(
+        state: &mut Self,
+        _: &KdeOutputOrderV1,
+        event: order::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let order::Event::Output { output_name } = event {
+            state.order.push(output_name);
+        }
+    }
+}
 impl Dispatch<KdeOutputConfigurationV2, ()> for Outputs {
     fn event(
         state: &mut Self,
@@ -240,6 +266,13 @@ impl Session {
         // The displays' own events follow their announcement.
         events.roundtrip(&mut outputs)?;
         events.roundtrip(&mut outputs)?;
+        if outputs.version() < MODES {
+            for (_, listed) in &mut outputs.listed {
+                let named = |name: &String| *name == listed.head.name;
+                let place = outputs.order.iter().rposition(named);
+                listed.priority = place.map_or(u32::MAX, |place| place as u32);
+            }
+        }
         Ok(Self { outputs, events })
     }
     fn configure(
@@ -278,25 +311,32 @@ impl Session {
     }
 }
 
-pub(super) fn available() -> bool {
-    static NEW_ENOUGH: OnceLock<bool> = OnceLock::new();
+fn version() -> u32 {
+    static VERSION: OnceLock<u32> = OnceLock::new();
     if !crate::is_wayland() {
-        return false;
+        return 0;
     }
     // Not remembered while the compositor cannot be reached.
-    match NEW_ENOUGH.get() {
+    match VERSION.get() {
         Some(known) => *known,
-        None => Session::open()
-            .is_ok_and(|session| *NEW_ENOUGH.get_or_init(|| session.outputs.manager.is_some())),
+        None => Session::open().map_or(0, |session| {
+            *VERSION.get_or_init(|| session.outputs.version())
+        }),
     }
+}
+pub(super) fn available() -> bool {
+    version() >= NEEDED
+}
+pub(super) fn takes_modes() -> bool {
+    version() >= MODES
 }
 pub(super) fn heads() -> Result<Vec<Head>> {
     let listed = Session::open()?.outputs.listed;
-    let lowest = listed
+    let first = listed
         .iter()
         .filter(|(_, one)| one.head.enabled && !one.gone)
-        .map(|(_, one)| one.priority)
-        .min();
+        .min_by_key(|(_, one)| one.priority)
+        .map(|(_, one)| one.head.name.clone());
     Ok(listed
         .into_iter()
         .filter(|(_, one)| !one.gone)
@@ -311,7 +351,7 @@ pub(super) fn heads() -> Result<Vec<Head>> {
                 mode: one.current.as_ref().and_then(mode),
                 preferred: one.modes.iter().find(|(.., first)| *first).map(|m| m.1),
                 modes: one.modes.iter().map(|(_, mode, _)| *mode).collect(),
-                primary: one.head.enabled && Some(one.priority) == lowest,
+                primary: first.as_ref() == Some(&one.head.name),
                 hdr: one.head.hdr.filter(|_| one.hdr),
                 ..one.head
             }
@@ -357,24 +397,31 @@ pub(super) fn apply(changes: &[Change]) -> Result<()> {
                 configuration.set_high_dynamic_range(device, u32::from(hdr));
                 configuration.set_wide_color_gamut(device, u32::from(hdr));
             }
-            if change.primary == Some(true) {
-                first(outputs, configuration, device);
-            }
         }
+        order(outputs, configuration, changes);
         Ok(())
     })
 }
-/// Puts `device` first and keeps the order of the others.
-fn first(outputs: &Outputs, configuration: &KdeOutputConfigurationV2, device: &KdeOutputDeviceV2) {
-    let mut others: Vec<_> = outputs
-        .listed
-        .iter()
-        .filter(|(other, listed)| other != device && !listed.gone && listed.head.enabled)
-        .collect();
-    others.sort_by_key(|(_, listed)| listed.priority);
-    configuration.set_priority(device, 1);
-    for (place, (other, _)) in (2..).zip(others) {
-        configuration.set_priority(other, place);
+/// Puts the display that is to be primary first and keeps the order of the others. KWin before
+/// Plasma 6.6 tells the desktop's panels and wallpapers of displays that come and go only when a
+/// configuration brings an order, and takes one only with every display named and no gap among
+/// those that are on after the change: the others go last.
+fn order(outputs: &Outputs, configuration: &KdeOutputConfigurationV2, changes: &[Change]) {
+    let primary = changes.iter().find(|change| change.primary == Some(true));
+    if primary.is_none() && outputs.version() >= MODES {
+        return;
+    }
+    let off = |head: &Head| {
+        let change = changes.iter().find(|change| change.name == head.name);
+        !change.and_then(|c| c.enabled).unwrap_or(head.enabled)
+    };
+    let mut all: Vec<_> = outputs.listed.iter().filter(|(_, one)| !one.gone).collect();
+    all.sort_by_key(|(_, listed)| {
+        let first = primary.is_some_and(|change| change.name == listed.head.name);
+        (off(&listed.head), !first, listed.priority)
+    });
+    for (place, (device, _)) in (1..).zip(all) {
+        configuration.set_priority(device, place);
     }
 }
 pub(super) fn add_mode(name: &str, wanted: Mode) -> Result<()> {

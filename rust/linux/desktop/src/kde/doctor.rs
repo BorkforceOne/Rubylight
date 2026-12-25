@@ -1,5 +1,6 @@
-//! KWin's displays through `kscreen-doctor`, which makes the changes of one command line in one
-//! transaction and speaks whichever version of KWin's protocol is running.
+//! Plasma's displays on X11 through `kscreen-doctor`, which makes the changes of one command line
+//! in one transaction. On Wayland it now and then takes a display for off that is on, and writes
+//! that back.
 use crate::heads::{Change, Head, Mode};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;

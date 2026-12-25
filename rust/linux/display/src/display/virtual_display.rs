@@ -193,6 +193,8 @@ pub fn virtual_source(name: &str) -> Option<driver::Display> {
 const APPEAR: Duration = Duration::from_secs(5);
 /// How long it may leave the display off before it is asked to switch it on.
 const LEFT_OFF: Duration = Duration::from_millis(250);
+/// How long it may take to read a display's modes again. After that the display is plugged in anew.
+const READ: Duration = Duration::from_millis(500);
 
 fn config(
     identity: [u8; 16],
@@ -300,14 +302,27 @@ impl VirtualDisplay {
         }
         Ok(())
     }
-    /// Makes the desktop list `mode`. The driver's displays say their modes themselves.
+    /// Makes the desktop list `mode`. The driver's displays say their modes themselves, which the
+    /// desktop reads a moment after it is told.
     fn list(&self, mode: Mode) -> Result<()> {
-        let head = desktop::heads()?.into_iter().find(|h| h.name == self.name);
-        let listed = head.is_some_and(|head| head.modes.contains(&mode));
-        if matches!(self.source, Source::Kwin(_)) && !listed {
-            desktop::add_mode(&self.name, mode)?;
+        let timing = |mode: &Mode| (mode.width, mode.height, mode.refresh_mhz);
+        let end = Instant::now() + READ;
+        loop {
+            let head = desktop::heads()?.into_iter().find(|h| h.name == self.name);
+            if head.is_some_and(|head| {
+                let mut modes = head.modes.iter();
+                modes.any(|known| timing_matches_exact(timing(&mode), timing(known)))
+            }) {
+                return Ok(());
+            }
+            match self.source {
+                Source::Kwin(_) => return desktop::add_mode(&self.name, mode),
+                Source::Driver(_) if !compositor::makes_displays() && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                _ => return Ok(()),
+            }
         }
-        Ok(())
     }
     /// Waits until every reader of the desktop's outputs sees the display in this size.
     fn wait_size(&self, mode: Timing) -> Result<()> {

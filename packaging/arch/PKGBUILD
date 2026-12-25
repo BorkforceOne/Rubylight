@@ -26,7 +26,7 @@ optdepends=(
   'rubylight-vdisplay-dkms: kernel virtual displays'
   'intel-media-driver: hardware encoding on Intel graphics'
   'nvidia-utils: hardware encoding on NVIDIA graphics'
-  'libkscreen: display layout control on older Plasma desktops'
+  'libkscreen: display layout control on Plasma with X11'
   'xdg-desktop-portal: screen capture through the desktop permission prompt'
 )
 install=rubylight.install
