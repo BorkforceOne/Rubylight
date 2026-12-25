@@ -145,6 +145,12 @@ export interface StreamSession {
     /** Milliseconds since the last change, or 0 before the first. */
     last_change_ms_ago: number;
   };
+  /** What holds games to the stream's rate. Absent for a stream without a display of its own, and from older hosts. */
+  frame_limiter?: {
+    by: 'rtss' | 'nvidia' | 'layer' | 'none';
+    fps?: number;
+    why?: 'rtss_missing' | 'rtss_failed' | 'own_limit' | 'sign_in' | 'display' | 'driver_failed' | 'not_available';
+  };
   /** Error correction (%) for the next video frame; adaptive FEC moves it. Null for PyroWave. */
   fec_percent?: number | null;
   /** PyroWave streams: text and textures may lose detail below this bitrate. */

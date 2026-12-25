@@ -357,7 +357,9 @@ fn the_cap_is_half_of_what_runs_and_not_of_a_rate_the_stream_came_down_to() {
             &config,
             true,
         );
-        policy.unwrap().0.rate.0
+        let policy = policy.unwrap().0;
+        assert!(policy.multiplied, "never a limit for the graphics driver");
+        policy.rate.0
     };
     assert_eq!((cap(0), cap(120_000)), (30_000, 60_000));
 

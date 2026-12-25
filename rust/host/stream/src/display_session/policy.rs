@@ -7,7 +7,7 @@ use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     display_policy::{Arrangement, HostDisplay},
     display_session_machine as machine,
-    framegen::{Policy, Rate},
+    framegen::{Policy, Rate, driver_cap::nvidia_holds_games},
     rtsp::Negotiated,
 };
 use butterpollo_session::session::{Role, Transport};
@@ -686,8 +686,15 @@ pub(crate) fn frame_policy(
         framegen.rate = Rate(rate_millihz.min(1_000_000));
         framegen.enabled = true;
         framegen.follows_display = false;
+        framegen.multiplied = true;
     }
-    let provider = butterpollo_win_io::limiter::provider_usable(config);
+    let stream_card = framegen.enabled.then(|| stream_vendor(config)).flatten();
+    framegen = framegen.with_driver(nvidia_holds_games(
+        butterpollo_win_io::limiter::driver_usable(),
+        stream_card,
+    ));
+    let provider =
+        butterpollo_win_io::limiter::provider_usable(config) || framegen.driver_fps().is_some();
     if !provider
         && framegen.follows_display
         && framegen.provider != butterpollo_media_policy::framegen::Provider::Rtss
@@ -696,7 +703,8 @@ pub(crate) fn frame_policy(
     }
     framegen = framegen.with_provider_available(provider);
     if framegen.enabled {
-        framegen = framegen.for_gpu(streams_on_nvidia(config));
+        framegen = framegen
+            .for_gpu(stream_card.is_some_and(butterpollo_media_policy::encoder_gpu::is_nvidia));
     }
     Ok((framegen, device_mode))
 }
@@ -737,14 +745,13 @@ fn lossless_rate_millihz(
     }
 }
 
-/// Whether the GPU this host streams with is NVIDIA's, for RTSS's Reflex mode.
+/// The maker of the GPU this host streams with, for RTSS's Reflex mode and the driver's limit.
 #[cfg(not(any(test, feature = "test-support")))]
-fn streams_on_nvidia(config: &Config) -> bool {
+fn stream_vendor(config: &Config) -> Option<u32> {
     butterpollo_win_graphics::capture::stream_gpu_vendor(config)
-        .is_some_and(butterpollo_media_policy::encoder_gpu::is_nvidia)
 }
-/// Tests stream on no NVIDIA GPU.
+/// Tests stream on no known GPU.
 #[cfg(any(test, feature = "test-support"))]
-fn streams_on_nvidia(_: &Config) -> bool {
-    false
+fn stream_vendor(_: &Config) -> Option<u32> {
+    None
 }

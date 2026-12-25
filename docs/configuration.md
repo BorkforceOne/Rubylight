@@ -396,12 +396,27 @@ A disconnect leaves the app running but restores its displays by default: `dd_di
 
 Open **Settings → Picture** and expand **Frame limiter** or **RTSS**.
 
-- **Frame limiter** defaults to **Automatic (virtual displays)**. Use **Always (physical and virtual)** for a cap on every stream or **Off (never use RTSS)** to disable limiting. Leave **RTSS install folder** (`rtss_install_path`) empty to search Program Files.
+- **Frame limiter** defaults to **Automatic (virtual displays)**. Use **Always (physical and virtual)** for a cap on every stream or **Off (never limit games)** to disable limiting. Leave **RTSS install folder** (`rtss_install_path`) empty to search Program Files.
+- **Without RTSS**, or when RTSS does not take the limit, a host that streams with an NVIDIA GPU uses the NVIDIA driver's own **Max Frame Rate** for the length of the stream. [What it does differently](#the-nvidia-drivers-limit) is below. On an AMD or Intel GPU games then run without a limit and the console says so once: install RTSS, or set a limit in the game. AMD's Frame Rate Target Control is no help there: it does not limit games on a virtual display.
 - Rubylight starts RTSS when a limit is needed and restores the previous limit after disconnect. If RTSS requires administrator access, the installed service can use the signed-in administrator's token; otherwise start RTSS with the required access yourself.
 - **Custom FPS cap** (`frame_limiter_fps_limit`) defaults to `0`, meaning the stream rate. RTSS preserves fractional rates such as 59.94 FPS.
 - **Virtual display refresh rate** offers 2× (`legacy`, the default), 4× (`enabled`), 480 Hz (`480hz`), 1000 Hz (`vrr`) or Off (`disabled`). Off matches the stream rate and disables automatic capping for the virtual display. The 2× and 4× modes stop at 1000 Hz. At 2× or 4×, timing drift can put a game's frames in alternating refresh slots. At 1000 Hz a frame waits at most 1 ms for the next refresh ([measurements](../rust/PERFORMANCE.md#november-16-virtual-display-refresh-and-a-capped-games-frame-spacing)).
 - **RTSS sync mode** (`rtss_frame_limit_type`, default `auto`) offers Automatic, Asynchronous, Front edge sync, Back edge sync and NVIDIA Reflex. **Automatic** uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Choosing any explicit mode globally or in a device/game override takes precedence over automatic selection. On a GPU other than NVIDIA, NVIDIA Reflex limits with front edge sync and the log says so.
 - `frame_limiter_queue_clamp` (default `false`; host config file only) dynamically lowers a single-stream RTSS frame limit to 97% of rendered FPS (down to a 30 FPS floor) when the stream's GPU is at least 97% busy and rendered FPS dips below 96% of the nominal limit, draining the game's render queue during GPU-bound scenes, and restores the nominal limit once GPU utilization drops below 93% or rendered FPS reaches 97%. It stands down while multiple streams share RTSS or while a virtual display's slow-refresh stand-down is active.
+
+
+### The NVIDIA driver's limit
+
+RTSS stays the first choice, because it does more. The driver's limit differs in these points:
+
+- **Whole frames only**, up to 1023 FPS. The stream's rate is rounded to the nearest one: 59.94 becomes 60 and 120.04 becomes 120.
+- **It is one setting for the whole PC.** It is there for every program on the NVIDIA GPU during the stream. A limit in a program's own NVIDIA profile wins over it.
+- **A running game may not follow it.** Rubylight sets the limit before it starts the game. A game that was already open, or one whose stream changes its frame rate, may need a restart.
+- **It does not react.** It stays when a game switches the display to a slow mode, and `frame_limiter_queue_clamp` has no effect.
+- **Your own settings stay.** A lower limit of yours is kept, and so is one you change during the stream. V-Sync, Low Latency Mode, G-SYNC and Smooth Motion are not touched.
+- **Frame generation.** The limit is the stream's full rate, because it is meant for the frames a game shows, generated ones too. For Lossless Scaling, which needs the game at half the rate, Rubylight uses RTSS only.
+
+Rubylight notes your value before it changes it and puts it back about two seconds after the last stream, when the host stops, and after a crash. **Stream details** on the console's Overview says which limiter is set, to which rate and why. The NVIDIA driver only confirms that it stored the limit, not that a game keeps to it.
 
 ## Adaptive bitrate
 

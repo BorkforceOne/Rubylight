@@ -2,7 +2,7 @@
 use crate::rtss;
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::framegen::{Policy, Provider, Rate};
+use butterpollo_media_policy::framegen::{Policy, Provider, Rate, driver_cap::Standing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::{
@@ -11,11 +11,16 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+mod driver;
 mod follow;
 use butterpollo_session::state::recovery;
 pub(crate) mod rtss_processes;
 mod sign_in;
 
+pub use driver::{
+    Driver, driver_released, driver_usable, driver_wanted, held, report_driver, set_driver,
+    settle_driver,
+};
 use follow::{
     Follow, change_clamped, change_followed, next_follow, queue_clamp_enabled, sync_flags,
 };
@@ -144,6 +149,10 @@ struct State {
     retarget_busy: bool,
     /// RTSS cap deferred because the stream started before a Windows user signed in.
     pending_sign_in: Option<PendingSignIn>,
+    /// The cap the stream that opened the lease wants.
+    policy: Option<Policy>,
+    /// What the host reported of the driver's limit, and the limit it was asked for ([`driver`]).
+    driver: Option<(u32, Standing)>,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -490,7 +499,7 @@ pub fn warn_automatic_cap_needs_rtss_once(_config: &Config) {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         tracing::warn!(
-            "the virtual display's automatic frame limit needs RivaTuner Statistics Server (RTSS), which is not installed, so games on it run uncapped; install RTSS to cap them at the stream's frame rate"
+            "the virtual display's automatic frame limit needs RivaTuner Statistics Server (RTSS), which is not installed, and no graphics driver here can take its place, so games on it run uncapped; install RTSS to cap them at the stream's frame rate"
         );
     }
 }
@@ -551,13 +560,32 @@ fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<S
     if state.pending_sign_in.is_some() && state.message.is_empty() {
         return None;
     }
+    let explicit = policy.provider != Provider::None
+        && (explicit || !policy.follows_display || policy.provider == Provider::Rtss);
+    let own = policy.enabled.then_some(policy.rate);
+    if driver::wanted(state).is_some() {
+        return match driver::standing(state)? {
+            // The cap is the one of the stream that opened the lease.
+            Standing::Holds { .. } => {
+                let held = state.policy.as_ref().map(|owner| owner.rate);
+                limiter_warning(policy.enabled, explicit, "driver", "", (own, held))
+            }
+            Standing::Failed(error) => {
+                let error = [state.message.as_str(), error]
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                limiter_warning(policy.enabled, explicit, "none", &error, (own, None))
+            }
+        };
+    }
     limiter_warning(
         policy.enabled,
-        policy.provider != Provider::None
-            && (explicit || !policy.follows_display || policy.provider == Provider::Rtss),
+        explicit,
         &state.active,
         &state.message,
-        (policy.enabled.then_some(policy.rate), state.rate),
+        (own, state.rate),
     )
 }
 
@@ -612,6 +640,8 @@ impl Lease {
                     retarget_gen: state.retarget_gen,
                     retarget_busy: false,
                     pending_sign_in: None,
+                    policy: None,
+                    driver: None,
                 };
                 (
                     undo_stand_down,
@@ -622,6 +652,7 @@ impl Lease {
                 )
             } else {
                 state.directory = directory.into();
+                state.policy = Some(policy.clone());
                 state.active = "none".into();
                 state.rate = None;
                 state.message.clear();
@@ -757,7 +788,12 @@ impl Lease {
                 }
             }
         }
-        if active == "none" && policy.enabled && pending_sign_in.is_none() {
+        if active == "none"
+            && pending_sign_in.is_none()
+            && let Some(fps) = policy.driver_fps()
+        {
+            tracing::info!(fps, rtss_root = %root.display(), error = %message, "RTSS does not hold games to the stream's rate; the graphics driver is asked to");
+        } else if active == "none" && policy.enabled && pending_sign_in.is_none() {
             if missing_provider_is_a_fault(explicit, policy.provider, &message) {
                 // A user's cap that no provider can apply is a fault, but it is the same fault
                 // on every launch: say it once per host run, and keep the rest at DEBUG.
@@ -800,6 +836,7 @@ impl Drop for Lease {
             }
             state.follow = None;
             state.shared = false;
+            state.policy = None;
             state.pending_sign_in = None;
             state.lease_gen = state.lease_gen.wrapping_add(1);
             state.retarget_gen = state.retarget_gen.wrapping_add(1);
@@ -940,6 +977,8 @@ fn begin_retarget(
     if !movable(state) {
         return None;
     }
+    state.policy = Some(policy.clone());
+    sync_flags(state);
     if retarget_pending(state, root.to_path_buf(), policy, clamp_on, explicit, None) {
         return None;
     }
@@ -1358,9 +1397,13 @@ fn apply_cap(
     confirmed(&change.applied, &reply.values, true)
         .map_err(|_| anyhow::anyhow!("RTSS did not confirm the requested rational frame limit"))
 }
-/// The rate RTSS holds games to while a stream holds the frame limiter, if it limits.
+/// The rate RTSS or the graphics driver holds games to while a stream holds the frame limiter,
+/// if one of them limits.
 pub fn active_rate() -> Option<Rate> {
     let state = state().lock().unwrap();
+    if let Some(Standing::Holds { fps, .. }) = driver::standing(&state) {
+        return (*fps != 0).then(|| Rate(fps * 1000));
+    }
     (state.users > 0
         && state.active == "rtss"
         && !state.follow.as_ref().is_some_and(|f| f.standing_down))
@@ -1379,7 +1422,11 @@ pub fn status(config: &Config) -> Json {
     let (active, message, waiting_for_sign_in) = {
         let state = state().lock().unwrap();
         (
-            state.active.clone(),
+            if driver::holds(&state) {
+                "nvidia".into()
+            } else {
+                state.active.clone()
+            },
             state.message.clone(),
             state.pending_sign_in.is_some(),
         )

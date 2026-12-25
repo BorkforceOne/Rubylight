@@ -109,6 +109,41 @@ pub(crate) fn capture_env() -> CaptureEnv {
     }
 }
 
+/// How long the crash watcher waits for the graphics driver.
+#[cfg(windows)]
+const DRIVER_WAIT: Duration = Duration::from_secs(5);
+
+/// For the crash watcher: waits for the host `pid` to end and puts back what it left. The displays,
+/// the sound and RTSS come first. Only then, without the display journal's lock and for at most
+/// [`DRIVER_WAIT`], comes the graphics driver's frame limit: a driver that hangs may be what brought
+/// the host down, and must not keep the user before black monitors.
+#[cfg(windows)]
+pub fn recover_after_crash(pid: u32, directory: &Path) -> Result<()> {
+    let profile = directory.to_path_buf();
+    recover_after_crash_with(pid, directory, DRIVER_WAIT, move || {
+        butterpollo_win_graphics::nvidia_settings::recover_frame_limit(&profile)
+    })
+}
+#[cfg(windows)]
+fn recover_after_crash_with(
+    pid: u32,
+    directory: &Path,
+    wait: Duration,
+    driver: impl FnOnce() -> Result<()> + Send + 'static,
+) -> Result<()> {
+    let first = display_recovery::wait_and_recover_with(pid, directory, recovery_hooks());
+    let driver = butterpollo_win_graphics::nvidia_settings::within(wait, driver);
+    match (first, driver) {
+        (Err(first), Err(driver)) => Err(first.context(format!("{driver:#}"))),
+        (first, driver) => first.and(driver),
+    }
+}
+/// For the crash watcher: waits for the host `pid` to end and puts back what it left.
+#[cfg(not(windows))]
+pub fn recover_after_crash(pid: u32, directory: &Path) -> Result<()> {
+    display_recovery::wait_and_recover_with(pid, directory, recovery_hooks())
+}
+
 pub fn recovery_hooks() -> RecoveryHooks {
     RecoveryHooks {
         limiter: limiter::recover,
@@ -319,4 +354,54 @@ pub(crate) fn new_encoder_gpu(
 ) -> Result<Encoder> {
     let sink: Arc<dyn WarningSink> = warnings.clone();
     Encoder::new_gpu_reported_with_compute(stream, image, config, &sink, allow_compute)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, time::Instant};
+
+    /// The host died with a frame limit in a driver that no longer answers: what the user sees and
+    /// hears is back before anybody asks the driver, and the crash watcher does not wait for it.
+    #[test]
+    fn a_driver_that_hangs_comes_last_and_holds_nothing_up() {
+        let directory =
+            std::env::temp_dir().join(format!("rubylight-watch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join("display-recovery.json");
+        let mut host = std::process::Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+            .unwrap();
+        let pid = host.id();
+        host.wait().unwrap();
+        let journal = serde_json::json!({"pid": pid, "started": 1, "entries": {
+            "driver-frame-limit": {"output": "", "external": true},
+            "external-limiter": {"output": "", "external": true},
+        }});
+        std::fs::write(&file, journal.to_string()).unwrap();
+        let (tell, told) = mpsc::channel();
+        let (release, hangs) = mpsc::channel::<()>();
+        let theirs = directory.clone();
+        let result =
+            recover_after_crash_with(pid, &directory, Duration::from_millis(100), move || {
+                let asked = Instant::now();
+                let left = std::fs::read_to_string(theirs.join("display-recovery.json"));
+                // Takes the display journal's lock: another thread would keep it for 30 seconds.
+                let free = display_recovery::wait_and_recover(pid, &theirs);
+                let _ = tell.send((asked, left, free));
+                let _ = hangs.recv();
+                Ok(())
+            });
+        let returned = Instant::now();
+        let (asked, left, free) = told.recv_timeout(Duration::from_secs(40)).unwrap();
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(returned.saturating_duration_since(asked) < Duration::from_secs(5));
+        free.unwrap();
+        let left: serde_json::Value = serde_json::from_str(&left.unwrap()).unwrap();
+        assert_eq!(left["entries"], serde_json::json!({}));
+        drop(release);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

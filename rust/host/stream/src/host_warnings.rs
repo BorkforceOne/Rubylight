@@ -4,6 +4,7 @@
 //! them; a dismissed warning stays hidden until its text changes.
 use crate::state::encoder_starts::{CODEC_LEFT_OUT, FOCUS_LEFT_OUT};
 use anyhow::{Context, Result, ensure};
+use butterpollo_media_policy::framegen::Policy;
 use butterpollo_session::session::{Warning, Warnings};
 use butterpollo_win_io::tray::{PAGE_HOME, PAGE_UPDATES};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ pub const NETWORK_COVER: &str = "network_cover";
 pub const CRASHED: &str = "host_crashed";
 /// Graphics card on Automatic streams on a GPU Windows does not list first.
 pub const AUTOMATIC_GPU: &str = "automatic_gpu";
+
+/// Nothing on this PC can hold games on the virtual display to the stream's rate.
+pub const GAMES_UNCAPPED: &str = "games_uncapped";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {
@@ -240,6 +244,21 @@ fn show_automatic_gpu(
     }
 }
 
+/// Says that games on the virtual display run faster than the stream, where neither RTSS nor the
+/// graphics driver can hold them ([`Policy::uncapped`]), and takes it back once a stream has a
+/// limiter. A plain warning: dismissed once, it never shows again.
+pub fn games_uncapped(warnings: &Warnings, policy: &Policy) {
+    // On Linux Rubylight brings its own limiter, and the Troubleshoot page says if it is gone.
+    if policy.uncapped && cfg!(windows) {
+        warnings.set(
+            GAMES_UNCAPPED,
+            "This PC has no frame limiter Rubylight can use, so games on the virtual display may draw more pictures than the stream shows. That can make motion less even. Install RivaTuner Statistics Server (RTSS), or set a frame limit in the game.",
+        );
+    } else if policy.enabled {
+        warnings.clear(GAMES_UNCAPPED);
+    }
+}
+
 /// The current warnings without those the console dismissed at this text.
 pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
     let dismissed = load_cached(directory)
@@ -269,7 +288,7 @@ pub fn visible(directory: &Path, warnings: &Warnings) -> Vec<Warning> {
 
 /// Warnings that report a change Rubylight made or what the graphics card can do. The console
 /// lists them; with nothing broken, the tray stays "Ready".
-const FOR_INFORMATION: [&str; 9] = [
+const FOR_INFORMATION: [&str; 10] = [
     CRASHED,
     FOCUS_LEFT_OUT,
     CODEC_LEFT_OUT,
@@ -279,6 +298,7 @@ const FOR_INFORMATION: [&str; 9] = [
     "codec_support",
     "pyrowave_check",
     AUTOMATIC_GPU,
+    GAMES_UNCAPPED,
 ];
 
 /// What the tray says instead of "Ready", and the console page that helps.
@@ -830,5 +850,25 @@ mod tests {
             Some("AV1 missing")
         );
         Ok(())
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn uncapped_games_are_told_once_and_forgotten_with_a_limiter() {
+        use butterpollo_media_policy::framegen::Rate;
+        let directory = tempdir().unwrap();
+        let warnings = Warnings::default();
+        let config = butterpollo_config::config::Config::default();
+        let stream = |limiter: bool| {
+            let policy = Policy::resolve(&config, Rate(60_000), true, "none", false).unwrap();
+            games_uncapped(&warnings, &policy.with_provider_available(limiter));
+            visible(directory.path(), &warnings).len()
+        };
+        assert_eq!((stream(true), stream(false), stream(false)), (0, 1, 1));
+        // It is about a missing program, not about something broken.
+        assert_eq!(problem(directory.path(), &warnings), None);
+        dismiss(directory.path(), &warnings, GAMES_UNCAPPED).unwrap();
+        assert_eq!(stream(false), 0, "a dismissed one stays away");
+        assert_eq!((stream(true), stream(false)), (0, 0));
     }
 }

@@ -7,6 +7,9 @@ struct Fake {
     stored: HashMap<u32, u32>,
     driver: Option<u32>,
     saves: usize,
+    /// Another program has the settings open. The driver refuses only the save, and the next
+    /// session then reads the old values: here nothing changes to begin with.
+    locked: bool,
 }
 
 impl Store for Fake {
@@ -14,10 +17,12 @@ impl Store for Fake {
         Ok(self.stored.get(&id).copied())
     }
     fn set(&mut self, id: u32, value: u32) -> Result<()> {
+        anyhow::ensure!(!self.locked, "the driver settings are locked");
         self.stored.insert(id, value);
         Ok(())
     }
     fn delete(&mut self, id: u32) -> Result<()> {
+        anyhow::ensure!(!self.locked, "the driver settings are locked");
         self.stored.remove(&id);
         Ok(())
     }
@@ -27,6 +32,34 @@ impl Store for Fake {
     }
     fn driver(&mut self) -> Option<u32> {
         self.driver
+    }
+}
+
+/// The controller's way to a [`Fake`] the test also sees.
+struct Backend(std::sync::Arc<std::sync::Mutex<Fake>>);
+impl RadeonBackend for Backend {
+    fn read(&mut self, _: i32) -> Result<Vec<Setting>, BackendError> {
+        read(&mut *self.0.lock().unwrap()).map_err(|e| BackendError(e.to_string()))
+    }
+    fn write(&mut self, _: i32, id: &str, value: &Value) -> Result<(), BackendError> {
+        write(&mut *self.0.lock().unwrap(), id, value)
+    }
+    fn snapshot_keys(
+        &mut self,
+        _: i32,
+        id: &str,
+    ) -> Result<Option<Vec<(u32, Option<u32>)>>, BackendError> {
+        snapshot_keys(&mut *self.0.lock().unwrap(), id)
+    }
+    fn restore_raw(&mut self, entry: &Entry) -> Result<bool, BackendError> {
+        restore_raw_keys(&mut *self.0.lock().unwrap(), entry)
+    }
+    fn gpus(&mut self) -> Result<Vec<GpuInfo>, BackendError> {
+        Ok(vec![GpuInfo {
+            id: 0,
+            name: "NVIDIA GeForce RTX 5070".into(),
+            driver: "581.02".into(),
+        }])
     }
 }
 
@@ -230,32 +263,6 @@ fn values_the_setting_does_not_take_are_refused_before_anything_is_written() {
 #[test]
 fn the_controller_journals_and_restores_nvidia_settings() {
     use crate::radeon::{Change, Controller, Scope};
-    struct Backend(std::sync::Arc<std::sync::Mutex<Fake>>);
-    impl RadeonBackend for Backend {
-        fn read(&mut self, _: i32) -> Result<Vec<Setting>, BackendError> {
-            read(&mut *self.0.lock().unwrap()).map_err(|e| BackendError(e.to_string()))
-        }
-        fn write(&mut self, _: i32, id: &str, value: &Value) -> Result<(), BackendError> {
-            write(&mut *self.0.lock().unwrap(), id, value)
-        }
-        fn snapshot_keys(
-            &mut self,
-            _: i32,
-            id: &str,
-        ) -> Result<Option<Vec<(u32, Option<u32>)>>, BackendError> {
-            snapshot_keys(&mut *self.0.lock().unwrap(), id)
-        }
-        fn restore_raw(&mut self, entry: &Entry) -> Result<bool, BackendError> {
-            restore_raw_keys(&mut *self.0.lock().unwrap(), entry)
-        }
-        fn gpus(&mut self) -> Result<Vec<GpuInfo>, BackendError> {
-            Ok(vec![GpuInfo {
-                id: 0,
-                name: "NVIDIA GeForce RTX 5070".into(),
-                driver: "581.02".into(),
-            }])
-        }
-    }
     let dir = tempfile::tempdir().unwrap();
     let mut store = Fake::default();
     store.stored.insert(FRL_FPS, 90);
@@ -306,32 +313,6 @@ fn restore_deletes_absent_keys_and_preserves_companions_raw_frl_and_machine_scop
         // Original frame rate cap above UI 0x3FF ceiling, plus absent Smooth Motion &
         // Anisotropic Filtering keys.
         s.stored.insert(FRL_FPS, 1200);
-    }
-    struct Backend(std::sync::Arc<std::sync::Mutex<Fake>>);
-    impl RadeonBackend for Backend {
-        fn read(&mut self, _: i32) -> Result<Vec<Setting>, BackendError> {
-            read(&mut *self.0.lock().unwrap()).map_err(|e| BackendError(e.to_string()))
-        }
-        fn write(&mut self, _: i32, id: &str, value: &Value) -> Result<(), BackendError> {
-            write(&mut *self.0.lock().unwrap(), id, value)
-        }
-        fn snapshot_keys(
-            &mut self,
-            _: i32,
-            id: &str,
-        ) -> Result<Option<Vec<(u32, Option<u32>)>>, BackendError> {
-            snapshot_keys(&mut *self.0.lock().unwrap(), id)
-        }
-        fn restore_raw(&mut self, entry: &Entry) -> Result<bool, BackendError> {
-            restore_raw_keys(&mut *self.0.lock().unwrap(), entry)
-        }
-        fn gpus(&mut self) -> Result<Vec<GpuInfo>, BackendError> {
-            Ok(vec![GpuInfo {
-                id: 0,
-                name: "NVIDIA GeForce RTX 5070".into(),
-                driver: "581.02".into(),
-            }])
-        }
     }
 
     // Machine-scoped controller applies & restores even when nobody is signed in.
@@ -404,4 +385,158 @@ fn restore_deletes_absent_keys_and_preserves_companions_raw_frl_and_machine_scop
         store.lock().unwrap().stored.get(&FRL_FPS).copied(),
         Some(1440)
     );
+}
+
+/// What a stream's frame limit leaves behind when its host dies, and what the crash watcher or
+/// the next host's start makes of it.
+#[test]
+fn a_streams_frame_limit_goes_back_after_a_crash() {
+    use super::frame_limit::put_back;
+    use crate::radeon::{Change, Controller, Journal};
+    let change = |id: &str, fps| Change {
+        id: id.into(),
+        value: Value::Int(fps),
+    };
+    // The user's value, what the driver holds when the watcher comes, what it holds afterwards.
+    for (user, found, after) in [
+        (None, Some(60), None),
+        (Some(144), Some(60), Some(144)),
+        // Kept as the driver had it, also above what the control panel offers.
+        (Some(5000), Some(60), Some(5000)),
+        // Changed on the PC since: that wins.
+        (Some(144), Some(90), Some(90)),
+        // The driver was installed anew meanwhile, which forgets every setting.
+        (Some(144), None, None),
+        // The crash came between the journal and the write.
+        (Some(144), Some(144), Some(144)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join(JOURNAL_FILE);
+        let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+        store
+            .lock()
+            .unwrap()
+            .stored
+            .extend(user.map(|fps| (FRL_FPS, fps)));
+        let mut host =
+            Controller::new(Backend(store.clone()), journal.clone()).with_machine_scope(true);
+        host.apply(FRAME_LIMIT_SESSION, 0, &[change(FRAME_LIMIT, 60)])
+            .unwrap();
+        // A device's own choice of another setting is the worker's to put back.
+        let ultra = Change {
+            id: "nvidia_low_latency.mode".into(),
+            value: Value::Choice("ultra".into()),
+        };
+        host.apply("tablet", 0, &[ultra]).unwrap();
+        drop(host);
+        {
+            let mut store = store.lock().unwrap();
+            store.stored.remove(&FRL_FPS);
+            store.stored.extend(found.map(|fps| (FRL_FPS, fps)));
+        }
+        put_back(Backend(store.clone()), &journal).unwrap();
+        let case = format!("{user:?} {found:?}");
+        assert_eq!(
+            store.lock().unwrap().stored.get(&FRL_FPS).copied(),
+            after,
+            "{case}"
+        );
+        let left = Journal::load(&journal).unwrap().entries;
+        assert_eq!(left.len(), 1, "{case}");
+        assert_eq!(left[0].session, "tablet");
+        assert_eq!(store.lock().unwrap().stored[&ULL_ENABLED], 1);
+        // Again, as the next host's start does: nothing is left to do.
+        put_back(Backend(store.clone()), &journal).unwrap();
+        assert_eq!(
+            store.lock().unwrap().stored.get(&FRL_FPS).copied(),
+            after,
+            "{case}"
+        );
+    }
+}
+
+/// A profile that refuses the original keeps the journal, and the caller hears of it.
+#[test]
+fn a_frame_limit_that_cannot_go_back_stays_journaled() {
+    use super::frame_limit::put_back;
+    use crate::radeon::{Change, Controller, Journal};
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(JOURNAL_FILE);
+    let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+    let mut host =
+        Controller::new(Backend(store.clone()), journal.clone()).with_machine_scope(true);
+    let limit = Change {
+        id: FRAME_LIMIT.into(),
+        value: Value::Int(60),
+    };
+    host.apply(FRAME_LIMIT_SESSION, 0, &[limit]).unwrap();
+    store.lock().unwrap().locked = true;
+    assert!(put_back(Backend(store.clone()), &journal).is_err());
+    assert_eq!(Journal::load(&journal).unwrap().entries.len(), 1);
+    store.lock().unwrap().locked = false;
+    put_back(Backend(store.clone()), &journal).unwrap();
+    assert!(Journal::load(&journal).unwrap().entries.is_empty());
+    assert!(!store.lock().unwrap().stored.contains_key(&FRL_FPS));
+}
+
+/// A driver that never answers keeps nobody waiting, and the next start finds the journal.
+#[test]
+fn a_driver_that_hangs_keeps_only_its_own_thread() {
+    use super::frame_limit::put_back;
+    use crate::radeon::{Change, Controller, Journal};
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(JOURNAL_FILE);
+    let store = std::sync::Arc::new(std::sync::Mutex::new(Fake::default()));
+    let mut host =
+        Controller::new(Backend(store.clone()), journal.clone()).with_machine_scope(true);
+    let limit = Change {
+        id: FRAME_LIMIT.into(),
+        value: Value::Int(60),
+    };
+    host.apply(FRAME_LIMIT_SESSION, 0, &[limit]).unwrap();
+    // While this is held every call into the driver waits.
+    let hangs = store.lock().unwrap();
+    let (theirs, file) = (store.clone(), journal.clone());
+    let (gone, over) = std::sync::mpsc::channel();
+    let before = Instant::now();
+    let error = within(Duration::from_millis(50), move || {
+        let result = put_back(Backend(theirs), &file);
+        let _ = gone.send(());
+        result
+    })
+    .unwrap_err();
+    assert!(before.elapsed() < Duration::from_secs(5));
+    assert!(format!("{error:#}").contains("did not answer"), "{error:#}");
+    assert_eq!(hangs.stored[&FRL_FPS], 60);
+    assert_eq!(Journal::load(&journal).unwrap().entries.len(), 1);
+    // The driver comes round.
+    drop(hangs);
+    over.recv_timeout(Duration::from_secs(30)).unwrap();
+    put_back(Backend(store.clone()), &journal).unwrap();
+    assert!(!store.lock().unwrap().stored.contains_key(&FRL_FPS));
+    assert!(Journal::load(&journal).unwrap().entries.is_empty());
+}
+
+/// Without a journal of a stream's limit nothing asks for the driver, which most PCs lack.
+#[test]
+fn recovery_leaves_other_journals_and_the_hosts_own_limit_alone() {
+    use crate::radeon::Journal;
+    let dir = tempfile::tempdir().unwrap();
+    recover_frame_limit(dir.path()).unwrap();
+    assert!(!dir.path().join(JOURNAL_FILE).exists());
+    let entry = |session: &str| {
+        serde_json::json!({"gpu": 0, "id": FRAME_LIMIT, "session": session, "user": "machine",
+            "original": 0, "written": 60})
+    };
+    for session in ["tablet", FRAME_LIMIT_SESSION] {
+        let journal: Journal =
+            serde_json::from_value(serde_json::json!({"version": 1, "entries": [entry(session)]}))
+                .unwrap();
+        // Saved by this process, which is alive and still holds it.
+        journal.save(&dir.path().join(JOURNAL_FILE)).unwrap();
+        recover_frame_limit(dir.path()).unwrap();
+        let left = Journal::load(&dir.path().join(JOURNAL_FILE)).unwrap();
+        assert_eq!(left.entries.len(), 1, "{session}");
+    }
 }

@@ -23,11 +23,11 @@ const APPLICATION: u32 = 0x6092_5292;
 const WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Default)]
-struct Profile {
-    values: Arc<Mutex<BTreeMap<u32, u32>>>,
+pub(in crate::radeon_session) struct Profile {
+    pub(in crate::radeon_session) values: Arc<Mutex<BTreeMap<u32, u32>>>,
     missing: Arc<AtomicBool>,
     /// Writes fail, as a restore that cannot be put back.
-    read_only: Arc<AtomicBool>,
+    pub(in crate::radeon_session) read_only: Arc<AtomicBool>,
 }
 impl Profile {
     fn vsync(&self) -> u32 {
@@ -95,7 +95,11 @@ impl RadeonBackend for Profile {
 }
 
 /// An NVIDIA worker for `radeon` that writes to `profile`.
-fn attach(radeon: &Radeon, profile: &Profile, directory: &std::path::Path) {
+pub(in crate::radeon_session) fn attach(
+    radeon: &Radeon,
+    profile: &Profile,
+    directory: &std::path::Path,
+) {
     radeon.driver.set(Driver::Nvidia).unwrap();
     let worker = Worker::start_machine(
         profile.clone(),

@@ -94,6 +94,9 @@ pub struct Reading {
     pub revision: u64,
 }
 
+mod frame_limit;
+#[cfg(windows)]
+pub use frame_limit::follow as follow_frame_limit;
 mod release;
 pub use release::{VSYNC_SESSION, VsyncHold, wants_vsync};
 
@@ -135,6 +138,8 @@ pub struct Inner {
     pub profiles: Mutex<()>,
     /// FIFO queue and actually-applied profile tracker for `radeon_profile`.
     pub(crate) profile_queue: Mutex<crate::radeon_profile::ProfileQueue>,
+    /// The thread that holds the NVIDIA driver's frame limit for streams without RTSS.
+    frame_limit: OnceLock<frame_limit::FrameLimit>,
 }
 
 #[derive(Default)]
@@ -233,7 +238,14 @@ impl Inner {
             self.note_written(device, &ids);
             worker.queue_apply(device, gpu, changes)
         };
-        ticket?.wait()
+        let written = ticket?.wait();
+        // A limit the device chose takes the place of the stream's.
+        if ids.iter().any(|id| id == frame_limit::SETTING)
+            && let Some(limit) = self.frame_limit.get()
+        {
+            limit.look_again();
+        }
+        written
     }
     /// Forget what the panel showed, after a write or a restore.
     pub fn forget(&self) {

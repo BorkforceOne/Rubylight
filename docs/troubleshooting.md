@@ -403,9 +403,9 @@ Set **Log level** to **Debug** before reproducing so the log includes `Playnite 
 
 ## RTSS does not start, or the game ignores the cap
 
-Open **Settings → Picture → Integrations → Frame limiter** during the affected stream. Record **Configured**, **Active now**, the RTSS detection and running state, and **RTSS folder**. A missing tray icon alone does not show whether the limiter is active.
+Open **Settings → Picture → Integrations → Frame limiter** during the affected stream. Record **Configured**, **Active now**, the RTSS detection and running state, and **RTSS folder**. A missing tray icon alone does not show whether the limiter is active. **Active now** says **NVIDIA driver** where RTSS is missing and Rubylight has set the driver's frame limit instead ([its limits](configuration.md#the-nvidia-drivers-limit)). Restart a game that was already open when the stream began. If the game still ignores the limit, install RTSS or set one in the game.
 
-In **Settings → Picture → Frame limiter**, check **Frame limiter**, **Custom FPS cap** and **Virtual display refresh rate**. Choose **Always (physical and virtual)** for a cap on every stream, or **Off (never use RTSS)** to disable it. A custom cap of `0` follows the stream rate, including fractional values such as 59.94.
+In **Settings → Picture → Frame limiter**, check **Frame limiter**, **Custom FPS cap** and **Virtual display refresh rate**. Choose **Always (physical and virtual)** for a cap on every stream, or **Off (never limit games)** to disable it. A custom cap of `0` follows the stream rate, including fractional values such as 59.94.
 
 If RTSS shows the requested limit but the game still runs faster, compare the game's FPS with the cap. A verified profile write tells you which settings RTSS accepted. Only the game’s frame rate shows whether the cap took effect. If Automatic selected NVIDIA Reflex, try **Settings → Picture → RTSS → RTSS sync mode → Asynchronous**, save and reconnect to the same game. Setting it in Rubylight keeps your choice across streams. Check for game and device overrides if the mode changes again. Select **Automatic** to undo the test.
 

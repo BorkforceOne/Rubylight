@@ -534,6 +534,9 @@ async fn run_logged(
             "the driver settings worker could not start; settings from an interrupted session stay in the journal"
         );
     }
+    // Where RTSS is missing, the NVIDIA driver holds games to the stream's rate instead.
+    #[cfg(windows)]
+    radeon_session::follow_frame_limit(&h);
     // The restore thread for keys in games' settings files starts, and puts back those a crashed
     // run left changed, as the Windows user once someone is signed in. A stream that writes one
     // of them first puts the PC's own value back itself.

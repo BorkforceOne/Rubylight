@@ -11,9 +11,15 @@ use super::{Inner, Message, READ_WAIT, locked};
 use butterpollo_media_policy::radeon_profile;
 use butterpollo_session::state::App;
 use butterpollo_win_graphics::radeon::{
-    Change, Driver, RestoreReport, control::RestoreResult, model,
+    Change, Driver, RestoreReport,
+    control::{Outcome, RestoreResult},
+    model,
 };
-use std::{collections::BTreeSet, sync::mpsc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// The journal's session id of the forced Vertical sync; no device has it.
 pub const VSYNC_SESSION: &str = "virtual-display-vsync";
@@ -217,6 +223,15 @@ impl Inner {
     /// of the force and streams still hold it, force again, unless that value was set on the PC
     /// while the force was held.
     pub(super) fn after_restore(&self, device: &str, result: &anyhow::Result<RestoreReport>) {
+        // The same for a frame limit the device had chosen, where the stream needs its own.
+        if let Some(limit) = self.frame_limit.get()
+            && result.as_ref().is_ok_and(|report| {
+                let limits = |outcome: &Outcome| outcome.id == super::frame_limit::SETTING;
+                report.outcomes.iter().any(limits)
+            })
+        {
+            limit.look_again();
+        }
         let restored = device != VSYNC_SESSION
             && result.as_ref().is_ok_and(|report| {
                 report.outcomes.iter().any(|outcome| {
@@ -334,7 +349,10 @@ impl Inner {
     }
     /// A clean shutdown: put back everything this run changed and wait for it, at most `wait`.
     pub fn shutdown(&self, wait: Duration) {
+        let until = Instant::now() + wait;
         self.release_all();
+        self.stop_frame_limit(wait);
+        let wait = until.saturating_duration_since(Instant::now());
         let Some(restorer) = self.restorer.get() else {
             return;
         };
@@ -384,4 +402,4 @@ impl crate::state::Host {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
