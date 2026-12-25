@@ -50,8 +50,6 @@ sudo mokutil --trust-mok                      # let the kernel trust such keys f
 Restart, choose "Enroll MOK" in the blue screen and enter the password. A key made with
 `sbctl` lets the firmware start a kernel; it does not make the kernel accept a module.
 
-This was not tried here: the test machine has no Secure Boot.
-
 ## Update
 
 `pacman -U` or `makepkg -si` with the new version builds it for all kernels. The running
