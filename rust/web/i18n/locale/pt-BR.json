@@ -5894,7 +5894,6 @@
 "Work recovery journal too large": "Diário de recuperação do Trabalho grande demais",
 "Work recovery needs local repair": "A recuperação do Trabalho precisa de reparo local",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "O registro do Trabalho falhou. Verifique a identidade TLS, a política local e o diário de recuperação.",
-"Work requires a screen lock watch": "O Trabalho precisa detectar o bloqueio da tela",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "O Trabalho requer uma edição Windows Pro, Education ou Enterprise verificada.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Trabalho usa sua conta do Linux. Autorize apenas dispositivos de confiança. Salvar as permissões não inicia uma sessão.",
 "Work runs under your Linux account. Review the access this device will have.": "Trabalho usa sua conta do Linux. Revise as permissões que este dispositivo terá.",

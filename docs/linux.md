@@ -86,8 +86,9 @@ gives the device no access to Work.
 Locking the PC disconnects devices from Work, and the apps keep running. A
 permitted device can open Work again at once, also while the PC is still locked.
 Only a device that needs approval at the PC waits for the unlock. A lock that the
-desktop starts by itself after a while without input disconnects nobody. To stay
-connected in either case, turn off **Disconnect on PC lock** under **Idle policy**.
+desktop starts by itself after a while without input disconnects nobody, and neither
+does a lock from afar when the PC had no input in the 10 seconds before. To stay
+connected in any case, turn off **Disconnect on PC lock** under **Idle policy**.
 
 Rubylight learns of a lock from the desktop's screen saver service or the login's
 `LockedHint`, which KDE Plasma and GNOME set. Lockers such as swaylock set neither.
@@ -99,7 +100,7 @@ busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto \
   org.freedesktop.login1.Session SetLockedHint b true
 ```
 
-If a desktop on X11 doesn't report how long the PC was unused, every lock counts as yours.
+If a desktop doesn't report how long the PC was unused, every lock counts as yours.
 
 A clipboard upload goes to Work Documents. Copying a file back requires permission
 to read both files and the clipboard, and an approved shared folder covering the file.

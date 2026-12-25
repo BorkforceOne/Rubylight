@@ -5888,7 +5888,6 @@
 "Work recovery journal too large": "Journal de récupération de Travail trop grand",
 "Work recovery needs local repair": "La récupération de Travail nécessite une réparation sur place",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Échec de l’enregistrement de Travail. Vérifiez l’identité TLS, les règles locales et le journal de récupération.",
-"Work requires a screen lock watch": "Travail doit pouvoir détecter le verrouillage de l’écran",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Travail nécessite une édition vérifiée de Windows : Professionnel, Éducation ou Entreprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Travail utilise votre compte Linux. N’autorisez que les appareils de confiance. Enregistrer les droits ne démarre pas de session.",
 "Work runs under your Linux account. Review the access this device will have.": "Travail utilise votre compte Linux. Vérifiez les droits accordés à cet appareil.",

@@ -5912,7 +5912,6 @@
 "Work recovery journal too large": "工作恢复日志过大",
 "Work recovery needs local repair": "“工作”恢复需要在本地修复",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "“工作”注册失败。请检查 TLS 身份、本地策略和恢复日志。",
-"Work requires a screen lock watch": "“工作”需要能够检测屏幕锁定",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "“工作”需要经过验证的 Windows 专业版、教育版或企业版。",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "“工作”以你的 Linux 账户运行。请仅允许你信任的设备访问。保存权限不会启动会话。",
 "Work runs under your Linux account. Review the access this device will have.": "“工作”以你的 Linux 账户运行。请查看此设备将获得的权限。",

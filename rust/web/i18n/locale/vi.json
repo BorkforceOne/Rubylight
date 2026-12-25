@@ -5899,7 +5899,6 @@
 "Work recovery journal too large": "Nhật ký khôi phục của máy trạm quá lớn",
 "Work recovery needs local repair": "Khôi phục máy trạm cần được sửa tại PC",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Không đăng ký được Máy trạm. Hãy kiểm tra danh tính TLS, chính sách trên PC và nhật ký khôi phục.",
-"Work requires a screen lock watch": "Làm việc cần phát hiện được khi màn hình bị khóa",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Máy trạm cần Windows bản Pro, Education hoặc Enterprise đã được xác minh.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Làm việc chạy bằng tài khoản Linux của bạn. Chỉ cho phép các thiết bị bạn tin cậy. Lưu quyền sẽ không bắt đầu phiên.",
 "Work runs under your Linux account. Review the access this device will have.": "Làm việc chạy bằng tài khoản Linux của bạn. Xem các quyền thiết bị này sẽ được cấp.",

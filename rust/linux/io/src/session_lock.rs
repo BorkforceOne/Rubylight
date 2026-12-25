@@ -1,7 +1,7 @@
 //! Tells Work when the local login is locked: by its LockedHint, or by the
 //! desktop's screen saver service.
 use crate::process::{SessionChange, SessionSignals};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use futures_lite::{Stream, StreamExt, future, stream};
 use std::{
     pin::pin,
@@ -40,6 +40,15 @@ fn changed(locked: bool, idle: Option<Duration>) -> Lock {
     }
 }
 
+/// How long ago the PC had input. The host's own monitor sees neither what comes from a stream nor
+/// a key on a device of its own: it can tell that somebody is there, but not that nobody is.
+fn unused(
+    monitor: Option<Duration>,
+    desktop: impl FnOnce() -> Option<Duration>,
+) -> Option<Duration> {
+    monitor.filter(|time| *time < UNATTENDED).or_else(desktop)
+}
+
 const LOCKED: &str = "LockedHint";
 
 enum Update {
@@ -76,6 +85,7 @@ pub struct SessionLockWatch {
 impl SessionLockWatch {
     pub fn start(tell: impl FnMut(Lock) + Send + 'static) -> Result<Self> {
         let mut login = SessionSignals::login().context("Work requires login1 lock events")?;
+        // A change from here on waits in the subscription.
         let mut locked = future::block_on(login.read(LOCKED))
             .context("Work requires the current login lock state")?;
         let desktop = zbus::blocking::connection::Builder::session()
@@ -89,18 +99,8 @@ impl SessionLockWatch {
                 "this desktop has no screen saver service: Work only notices a lock that sets the login's LockedHint"
             );
         }
-        let (mut saver, active) = saver.unzip();
+        let (saver, active) = saver.unzip();
         let mut active = active.unwrap_or(false);
-        // GetActive can block while the login locks or ends. Recheck the
-        // pinned subscription before publishing an initial unlocked state.
-        if !login.unchanged()? {
-            locked = future::block_on(login.read(LOCKED))?;
-            // If that read raced another desktop change, neither snapshot
-            // can authorize Work. Never switch to a new owner during setup.
-            if let Some(saver) = &mut saver {
-                ensure!(saver.unchanged()?, "screen lock changed during setup");
-            }
-        }
         let login = changes(Some(login), Update::Login);
         let saver = changes(saver, Update::Saver);
         let tell = Arc::new(Mutex::new(tell));
@@ -110,16 +110,13 @@ impl SessionLockWatch {
             .name("session-lock".into())
             .spawn(move || {
                 let send = |event| callback.lock().unwrap_or_else(|e| e.into_inner())(event);
-                let mut compositor = idle::Idle::watch(UNATTENDED)
-                    .inspect_err(|error| tracing::debug!("{error:#}"))
-                    .ok();
-                let mut idle = || {
-                    if let Some(at) = crate::local_input::last_input() {
-                        return Some(at.elapsed());
-                    }
-                    if let Some(compositor) = &mut compositor {
-                        return compositor.now().ok()?.then_some(UNATTENDED);
-                    }
+                let watch = || {
+                    idle::Idle::watch(UNATTENDED)
+                        .inspect_err(|error| tracing::debug!("{error:#}"))
+                        .ok()
+                };
+                let mut compositor = watch();
+                let session = || {
                     let seconds = crate::wake::desktop_idle_seconds(desktop.as_ref()?).ok()?;
                     Some(Duration::from_secs(seconds.into()))
                 };
@@ -134,14 +131,21 @@ impl SessionLockWatch {
                         let _ = stopped.recv().await;
                         None
                     },
-                    events.next(),
+                    future::or(events.next(), async {
+                        if let Some(compositor) = &mut compositor {
+                            compositor.follow().await;
+                        }
+                        future::pending().await
+                    }),
                 )) {
                     let was = locked || active;
                     match update {
                         Update::Login(Ok(value)) => locked = value,
                         Update::Saver(Ok(value)) => active = value,
-                        Update::Saver(Err(error)) if !active => {
+                        // Unless only the desktop knew of a lock, whose end login1 can't tell.
+                        Update::Saver(Err(error)) if locked || !active => {
                             tracing::debug!(%error, "only login1 still reports screen locks");
+                            active = false;
                             continue;
                         }
                         Update::Login(Err(error)) | Update::Saver(Err(error)) => {
@@ -154,7 +158,20 @@ impl SessionLockWatch {
                     }
                     let now = locked || active;
                     if was != now && !stopped.is_closed() {
-                        let lock = changed(now, if now { idle() } else { None });
+                        let monitor = crate::local_input::last_input().map(|at| at.elapsed());
+                        let idle = || match compositor.as_mut().map(idle::Idle::now) {
+                            Some(Ok(idle)) => idle.then_some(UNATTENDED),
+                            // The compositor started again, or only came now. It can't say what
+                            // was before that.
+                            lost => {
+                                compositor = watch();
+                                if lost.is_some() || compositor.is_some() {
+                                    return None;
+                                }
+                                session()
+                            }
+                        };
+                        let lock = changed(now, now.then(|| unused(monitor, idle)).flatten());
                         tracing::info!(?lock, "the login's screen lock changed");
                         send(lock);
                     }
@@ -195,4 +212,17 @@ impl Drop for SessionLockWatch {
             let _ = worker.join();
         }
     }
+}
+
+#[test]
+fn a_lock_is_the_desktops_own_only_when_nothing_was_used() {
+    let ago = |seconds| Some(Duration::from_secs(seconds));
+    let lock = |monitor, desktop| changed(true, unused(monitor, || desktop));
+    assert_eq!(lock(ago(60), ago(60)), Lock::Locked(By::Itself));
+    assert_eq!(lock(None, ago(60)), Lock::Locked(By::Itself));
+    assert_eq!(lock(ago(1), ago(60)), Lock::Locked(By::Person));
+    // Somebody locks it through a stream: the PC's own keyboard was not used.
+    assert_eq!(lock(ago(60), ago(1)), Lock::Locked(By::Person));
+    // The desktop doesn't say.
+    assert_eq!(lock(ago(60), None), Lock::Locked(By::Person));
 }

@@ -5915,7 +5915,6 @@
 "Work recovery journal too large": "ワークステーションの復旧記録が大きすぎます",
 "Work recovery needs local repair": "ワークステーションの復旧には、この PC での修復が必要です",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "ワークステーションの登録に失敗しました。TLS の ID、ローカルポリシー、復旧記録を確認してください。",
-"Work requires a screen lock watch": "ワークステーションには画面ロックの検出が必要です",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "ワークステーションには、検証済みの Windows Pro、Education、Enterprise のいずれかのエディションが必要です。",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "ワークステーションはお使いの Linux アカウントで実行されます。信頼できるデバイスだけを許可してください。権限を保存してもセッションは始まりません。",
 "Work runs under your Linux account. Review the access this device will have.": "ワークステーションはお使いの Linux アカウントで実行されます。このデバイスに付与する権限を確認してください。",

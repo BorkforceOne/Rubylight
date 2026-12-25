@@ -5994,7 +5994,6 @@
 "Work recovery journal too large": "Журнал відновлення «Робота» завеликий",
 "Work recovery needs local repair": "Відновлення «Робота» потребує виправлення на цьому ПК",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Не вдалося зареєструвати «Роботу». Перевірте сертифікат TLS, локальні правила та журнал відновлення.",
-"Work requires a screen lock watch": "Для «Роботи» потрібно відстежувати блокування екрана",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Для розділу «Робота» потрібен перевірений випуск Windows Pro, Education або Enterprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "«Робота» запускається під вашим обліковим записом Linux. Дозволяйте доступ лише довіреним пристроям. Збереження дозволів не запускає сеанс.",
 "Work runs under your Linux account. Review the access this device will have.": "«Робота» запускається під вашим обліковим записом Linux. Перевірте, які права отримає цей пристрій.",

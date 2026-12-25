@@ -5923,7 +5923,6 @@
 "Work recovery journal too large": "Работа: журнал восстановления слишком большой",
 "Work recovery needs local repair": "Для восстановления «Работа» нужно исправление на этом ПК",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Не удалось зарегистрировать «Работа». Проверьте сертификат TLS, локальные правила и журнал восстановления.",
-"Work requires a screen lock watch": "Для «Работы» нужно отслеживать блокировку экрана",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Для «Работа» нужна проверенная редакция Windows Pro, Education или Enterprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "«Работа» запускается от имени вашей учётной записи Linux. Разрешайте доступ только доверенным устройствам. Сохранение разрешений не запускает сеанс.",
 "Work runs under your Linux account. Review the access this device will have.": "«Работа» запускается от имени вашей учётной записи Linux. Проверьте права, которые получит это устройство.",

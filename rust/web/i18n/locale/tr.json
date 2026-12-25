@@ -5993,7 +5993,6 @@
 "Work recovery journal too large": "İş istasyonu kurtarma kaydı çok büyük",
 "Work recovery needs local repair": "İş istasyonu kurtarma işlemi bu bilgisayarda onarım gerektiriyor",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "İş istasyonu kaydedilemedi. TLS kimliğini, yerel ilkeyi ve kurtarma kaydını kontrol edin.",
-"Work requires a screen lock watch": "İş istasyonu ekran kilidini algılayabilmelidir",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "İş istasyonu, doğrulanmış bir Windows Pro, Education veya Enterprise sürümü gerektirir.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "İş istasyonu Linux hesabınızla çalışır. Yalnızca güvendiğiniz cihazlara izin verin. İzinleri kaydetmek oturum başlatmaz.",
 "Work runs under your Linux account. Review the access this device will have.": "İş istasyonu Linux hesabınızla çalışır. Bu cihazın alacağı izinleri inceleyin.",

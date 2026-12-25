@@ -76,7 +76,7 @@ struct Hooks<D: ChildDesktop> {
     serve: Serve<D>,
     start_browser: StartBrowser<D>,
     launch_app: LaunchApp<D>,
-    watch_lock: fn(&Arc<WorkstationRuntime>, &Shared) -> AnyResult<()>,
+    watch_lock: fn(&Arc<WorkstationRuntime>, &Shared),
     #[cfg(target_os = "linux")]
     browser_control_supported: bool,
 }
@@ -658,7 +658,6 @@ impl WorkstationRuntime {
                 watch_lock: |work, h| {
                     let watch = SessionLockWatch::fixture(work.lock_handler(h));
                     *work.lock.lock().unwrap() = Some(watch);
-                    Ok(())
                 },
                 #[cfg(not(target_os = "linux"))]
                 watch_lock: Self::watch_lock,
@@ -766,9 +765,7 @@ impl WorkstationRuntime {
         });
         let (start, handle) = listener::prepare(h, socket, &instance)?;
         *instance.listener.lock().unwrap() = Some(handle);
-        // Keep the listener parked and the catalog unpublished until Work
-        // can observe the login. A failed setup must be safe to repeat.
-        watch_lock(&instance, h)?;
+        watch_lock(&instance, h);
         h.workspaces
             .set(endpoint)
             .map_err(|_| anyhow::anyhow!("Work catalog busy"))?;
@@ -797,14 +794,15 @@ impl WorkstationRuntime {
             }
         }
     }
-    fn watch_lock(self: &Arc<Self>, h: &Shared) -> AnyResult<()> {
+    /// From now on a lock of this PC reaches Work. Without the watch Work goes on, as with
+    /// the setting off.
+    fn watch_lock(self: &Arc<Self>, h: &Shared) {
         match SessionLockWatch::start(self.lock_handler(h)) {
             Ok(watch) => *self.lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(watch),
             Err(error) => tracing::warn!(
                 "Screen lock notifications are unavailable. Work cannot disconnect on lock: {error:#}"
             ),
         }
-        Ok(())
     }
     /// Send the watch what Windows sends it when `session` is locked or unlocked. `idle` is how
     /// long ago the last input was then, or `None` if Windows doesn't say.

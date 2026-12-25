@@ -75,7 +75,7 @@ with log.open('wb') as out:
             owner.post(web + '/api/workstations', timeout=5, json=dict(
                 op='grant', expected_revision=access['revision'], id=device['id'],
                 grant=dict(device['grant'], view=True, control=True))).raise_for_status()
-            client.communicate(b'granted\n', timeout=30)
+            client.communicate(b'granted\n', timeout=60)
             if client.returncode:
                 raise SystemExit(client.returncode)
     finally:

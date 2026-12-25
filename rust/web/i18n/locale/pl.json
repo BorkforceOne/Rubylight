@@ -5899,7 +5899,6 @@
 "Work recovery journal too large": "Dziennik odzyskiwania stacji roboczej jest za duży",
 "Work recovery needs local repair": "Odzyskiwanie stacji roboczej wymaga lokalnej naprawy",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Rejestracja stacji roboczej nie powiodła się. Sprawdź tożsamość TLS, zasady lokalne i dziennik odzyskiwania.",
-"Work requires a screen lock watch": "Stacja robocza musi wykrywać blokadę ekranu",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Stacja robocza wymaga sprawdzonej edycji Windows Pro, Education lub Enterprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Stacja robocza działa na Twoim koncie Linux. Zezwalaj na dostęp tylko zaufanym urządzeniom. Zapisanie uprawnień nie rozpoczyna sesji.",
 "Work runs under your Linux account. Review the access this device will have.": "Stacja robocza działa na Twoim koncie Linux. Sprawdź, jakie uprawnienia otrzyma to urządzenie.",

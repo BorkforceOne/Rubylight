@@ -5875,7 +5875,6 @@
 "Work recovery journal too large": "Wiederherstellungsjournal der Arbeitsstation zu groß",
 "Work recovery needs local repair": "Die Wiederherstellung der Arbeitsstation braucht eine Reparatur am PC",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Die Arbeitsstation konnte nicht registriert werden. Prüfe TLS-Identität, lokale Richtlinie und Wiederherstellungsjournal.",
-"Work requires a screen lock watch": "Die Arbeitsstation muss erkennen können, ob der Bildschirm gesperrt ist",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Die Arbeitsstation braucht eine geprüfte Edition: Windows Pro, Education oder Enterprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Die Arbeitsstation läuft unter deinem Linux-Konto. Erlaube nur Geräten, denen du vertraust, den Zugriff. Beim Speichern startet keine Sitzung.",
 "Work runs under your Linux account. Review the access this device will have.": "Die Arbeitsstation läuft unter deinem Linux-Konto. Prüfe, welche Rechte dieses Gerät erhält.",

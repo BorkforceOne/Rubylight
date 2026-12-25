@@ -5905,7 +5905,6 @@
 "Work recovery journal too large": "업무 복구 저널이 너무 큼",
 "Work recovery needs local repair": "업무 복구에 이 PC에서의 조치가 필요함",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "업무를 등록하지 못했습니다. TLS ID, 로컬 정책, 복구 저널을 확인하세요.",
-"Work requires a screen lock watch": "업무에는 화면 잠금 감지가 필요합니다",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "업무에는 확인된 Windows Pro, Education 또는 Enterprise 에디션이 필요합니다.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "업무는 사용자의 Linux 계정으로 실행됩니다. 신뢰하는 기기만 허용하세요. 권한을 저장해도 세션은 시작되지 않습니다.",
 "Work runs under your Linux account. Review the access this device will have.": "업무는 사용자의 Linux 계정으로 실행됩니다. 이 기기에 부여할 권한을 확인하세요.",

@@ -5873,7 +5873,6 @@
 "Work recovery journal too large": "Registro di ripristino di Lavoro troppo grande",
 "Work recovery needs local repair": "Il ripristino di Lavoro richiede una riparazione sul PC",
 "Work registration failed. Check the TLS identity, local policy and recovery journal.": "Registrazione di Lavoro non riuscita. Controlla l’identità TLS, i criteri locali e il registro di ripristino.",
-"Work requires a screen lock watch": "Lavoro deve poter rilevare il blocco dello schermo",
 "Work requires a verified Windows Pro, Education, or Enterprise edition.": "Lavoro richiede un’edizione verificata di Windows Pro, Education o Enterprise.",
 "Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.": "Lavoro usa il tuo account Linux. Consenti l’accesso solo ai dispositivi di cui ti fidi. Salvare i permessi non avvia una sessione.",
 "Work runs under your Linux account. Review the access this device will have.": "Lavoro usa il tuo account Linux. Controlla i permessi che avrà questo dispositivo.",
