@@ -200,8 +200,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Smooth beside a heavy game', de: 'Flüssig neben einem hungrigen Spiel' },
     text: {
-      en: 'The game may use all of your Radeon RX 7000: the stream has a lane of its own on the card, and its pictures no longer wait behind the game.',
-      de: 'Das Spiel darf deine Radeon RX 7000 ganz auslasten: Der Stream hat auf der Karte eine eigene Spur, und seine Bilder warten nicht mehr hinter dem Spiel.',
+      en: 'The game may use all of your NVIDIA or Radeon graphics card: the stream has a lane of its own on it, and its pictures no longer wait behind the game.',
+      de: 'Das Spiel darf deine Grafikkarte von NVIDIA oder Radeon ganz auslasten: Der Stream hat auf ihr eine eigene Spur, und seine Bilder warten nicht mehr hinter dem Spiel.',
     },
     on: 'any',
     guide: 'configuration/#graphics-card-and-capture-method',
