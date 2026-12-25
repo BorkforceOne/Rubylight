@@ -44,11 +44,14 @@ def extract_rust_line(lines, index):
         return stripped
     if m_test := re.match(r'^test\s+(\S+)\s+\.\.\.\s+FAILED$', stripped):
         return f'FAILED test {m_test.group(1)}'
-    if m_panic := re.match(r"^thread '[^']+' panicked at ((?:[A-Za-z]:)?[^:]+:\d+:\d+):$", stripped):
+    if m_panic := re.match(r"^thread '[^']+'(?: \(\d+\))? panicked at ((?:[A-Za-z]:)?[^:]+:\d+:\d+):$", stripped):
         detail = lines[index + 1].strip() if index + 1 < len(lines) else ''
         return f'{m_panic.group(1)}: panicked: {detail}' if detail else f'{m_panic.group(1)}: panicked'
     if m_old_panic := re.match(r"^thread '[^']+' panicked at '(.+?)',\s*((?:[A-Za-z]:)?[^:]+:\d+:\d+)$", stripped):
         return f'{m_old_panic.group(2)}: panicked: {m_old_panic.group(1)}'
+    if re.match(r"^Error: \S", stripped):
+        # What a test or program that returns an error prints instead of panicking.
+        return stripped
     if any(tok in stripped for tok in _LINKER_TOKENS):
         return stripped
     return None

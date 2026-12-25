@@ -1080,6 +1080,9 @@ class Execution(unittest.TestCase):
         host_log = (
             "thread 'suite::panic_test_2' panicked at C:\\src\\rubylight-sprint\\rust\\core\\src\\abs.rs:44:5:\n"
             "assertion failed: x == y\n"
+            "thread 'suite::numbered_panic' (1140106) panicked at rust/core/src/abs.rs:47:8:\n"
+            "assertion `left == right` failed\n"
+            "Error: Resource temporarily unavailable (os error 11)\n"
             "thread 'suite::old_panic' panicked at 'explicit boom', C:\\src\\rubylight-sprint\\rust\\core\\src\\abs.rs:45:6\n"
             "error[E0308]: mismatched types\n"
             "  --> C:\\src\\rubylight-sprint\\rust\\core\\src\\abs.rs:46:7\n"
@@ -1087,6 +1090,8 @@ class Execution(unittest.TestCase):
         host_extracted = dev.extract_failure_lines('host', host_log)
         self.assertIn(r'C:\src\rubylight-sprint\rust\core\src\abs.rs:44:5: panicked: assertion failed: x == y', host_extracted)
         self.assertIn(r'C:\src\rubylight-sprint\rust\core\src\abs.rs:45:6: panicked: explicit boom', host_extracted)
+        self.assertIn('rust/core/src/abs.rs:47:8: panicked: assertion `left == right` failed', host_extracted)
+        self.assertIn('Error: Resource temporarily unavailable (os error 11)', host_extracted)
         self.assertIn(r'C:\src\rubylight-sprint\rust\core\src\abs.rs:46:7: error[E0308]: mismatched types', host_extracted)
         for kind in ('python', 'tools', 'arch', 'code_map', 'generated'):
             extracted = dev.extract_failure_lines(kind, r'C:\src\rubylight-sprint\tools\foo.py:12:3: error')
