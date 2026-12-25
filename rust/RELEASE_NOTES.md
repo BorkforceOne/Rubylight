@@ -1,4 +1,4 @@
-# Rubylight 8.1.3 for Windows
+# Rubylight 8.1.3 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
@@ -8,21 +8,47 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 8.1.3
 
-**A still desktop gets its fresh picture sooner, PyroWave holds up better through a tunnel, and on Automatic a stream no longer sets off the Windows crash in the VirtualBox Guest Additions mouse driver.** Update both Rubylight and Nightjar.
+**Rubylight lands on Linux, SteamOS included! One command turns your Linux PC into a streaming host. Give games a screen of their own with Gamescope, and on most distributions open a private desktop from Nightjar. And on Windows 11 24H2 or later, virtual displays get their own fast lane through the graphics card, on NVIDIA and on every Radeon card.** Update Rubylight and Nightjar together and enjoy it all.
+
+#### What's new
+
+- **Rubylight for Linux is here.** Paste one line, and your Linux PC streams to your phone, your TV and every other screen you own:
+  `curl -fsSL https://rubylight.de/install.sh | sh`
+  It finds the right package for Ubuntu 24.04, Debian 13 and Fedora 40 or newer, openSUSE Tumbleweed and Arch, on 64-bit Intel and AMD processors, and opens the console. New versions come through the console or Nightjar, or by themselves with **Install automatically** once the PC is idle. [Get started](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md).
+  - **Your games, your desktop, any device.** Pair Moonlight or Nightjar, pick a game and play. Radeon, GeForce and Intel graphics do the encoding. On Fedora and openSUSE, Radeon cards need [another Mesa package](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md) for H.264 and HEVC. Thanks to **Joar Fogler** (@JorreFog, #337).
+  - **SteamOS 3.8 or newer? Same line, no password.** Rubylight moves into your home folder and streams Game Mode and Desktop Mode. A SteamOS update leaves it alone, and one command takes you back to the version before. Game Mode streams at the display's own resolution, in SDR and without a mouse pointer. [How it works](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md#steamos).
+  - **Give a game its own screen.** Install Gamescope, switch on **Run in a private Gamescope display** for the game, and it runs at exactly the size and frame rate of the device in your hands, with its own sound, while your monitors stay yours. Thanks to **ouryuk** (@ouryuk, #366).
+  - **It picks itself up.** Rubylight clears away game sessions that got stuck, and a busy network no longer costs you the picture right away. Thanks to **ouryuk** (@ouryuk, #365).
+  - **Your own Linux desktop, from Nightjar.** Work opens a private desktop on your PC with its own apps, keyboard, mouse, clipboard and sound, while somebody else uses the PC. One device at a time is in control. Disconnect, come back later, and everything is still open. It runs offline at 720p30, and what you save in Documents is there next time. It needs [a few extra packages](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md#optional-features), which SteamOS doesn't have. On KDE Plasma and GNOME, locking the PC disconnects the devices; with lockers such as swaylock, [one command](https://github.com/RamazanKara/Rubylight/blob/main/docs/linux.md#work) does it.
+- **A fast lane for your stream, now on NVIDIA and every Radeon graphics card.** Turn the game's graphics all the way up: on Windows 11 24H2 or later, the picture of a virtual display takes the card's copy engine, beside the game instead of behind it. Until now only the Radeon RX 7000 had that. It is on by itself, and if a display stays black or its picture stops with it, Rubylight switches back on its own and tells you. On an RX 7000 a picture takes up to half a millisecond longer in light games, in 4K HDR about one. If 4K HDR feels slower, as it did on an RX 9070 XT in earlier versions ([#256](https://github.com/RamazanKara/Rubylight/issues/256)), set **D3D12 copy queue for virtual displays** to **Off**.
+- **First in line on NVIDIA, too.** Rubylight's display driver now copies your picture at the highest GPU priority, as it always has on AMD. A game that fills the card can lose some frames to it, so that your stream keeps moving. **High GPU priority for capture** turns it off.
+- **Frame limits on NVIDIA, now without RTSS.** Is RTSS missing? No problem: Rubylight sets the NVIDIA driver's own limit to your stream's frame rate and puts yours back afterwards, even after a crash. A game that was already open may need a restart.
+- **See what limits your game.** Stream details name the limiter, its rate and the reason. If nothing on the PC can limit games, the console tells you how to fix it.
+- **RTX Video shows its price.** Stream details name the delay RTX Video enhancement and RTX HDR add to every picture, and the stream tells you when RTX Video takes too much of a picture's time.
+
+#### Different after updating
+
+- **Work asks a person, never an assistant.** While an assistant controls the PC, has paused or is waiting for control, Rubylight doesn't ask whether a device may open Work. End the assistant's control first.
 
 #### Fixes
 
-- **PyroWave over Internet Play.** When a tunnel needs smaller packets, Rubylight now packs the picture to match. Error correction then keeps protecting the most important parts of the picture. Before, a tunnel with small packets could leave them without it.
-- **Hi-Res audio.** Rubylight now preserves the samples from the sound device when Windows delivers several audio packets at once.
-- **Picture recovery on a still screen.** A finished keyframe could wait up to one extra frame before it was sent. Rubylight now keeps listening for the encoder to finish after handling a recovery request.
-- **Windows crash when a stream ends.** On physical PCs with the affected VirtualBox mouse driver, **Automatic** skips the virtual mouse, touchpad and Steam controller. The stream card explains which software to remove to use those devices again ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).
+- **Smoother 120 fps on displays with variable refresh rate.** Under heavy load, pictures could go out half a frame late for seconds at a time. Rubylight now picks a better moment for each one: late pictures nearly halved in our test streams on a Radeon RX 7900 XT, from 197 to 103. The gain varies from stream to stream, and when Windows hands pictures over unevenly, one can wait about 1 ms longer, at worst 3.
+- **Rubylight no longer starts RTSS just to put your frame limit back** ([#361](https://github.com/RamazanKara/Rubylight/issues/361)), and your own limit comes back even when you open RTSS again during a stream.
+- **PyroWave holds up over Internet Play.** Rubylight now fits its packets to the tunnel, so error correction protects the most important parts of the picture there, too.
+- **Hi-Res audio keeps every sample,** also when Windows delivers several packets at once.
+- **A still screen recovers up to a frame sooner** when a device asks for a fresh picture.
+- **No more Windows crash at the end of a stream** on PCs with VirtualBox's mouse driver: with **Mouse driver mode** on **Automatic**, Rubylight leaves out the virtual mouse, touchpad and Steam controller there, and the stream card says what to remove to get them back ([#362](https://github.com/RamazanKara/Rubylight/issues/362)).
 
 <details><summary>Under the hood</summary>
 
+- The log names every step between the start of a stream and its first picture, and how long the display driver's copy takes.
+- If the graphics card is ever reset with the new GPU priority, or the encoder keeps stopping, Rubylight goes back to normal priority by itself and says so on the stream card.
+- If a display stays black with the copy engine, its picture stops, or the graphics card is reset twice, Rubylight goes back to D3D11. Radeon graphics built into the processor stay on D3D11.
 - On Radeon, common 4:2:0 and PyroWave streams convert colors with a smaller shader that takes less time on the graphics card. The stream starts with the general shader and switches once the driver has the smaller one ready.
 - On Radeon, the host reuses the converted picture while both the desktop and the on-screen menu stay still.
 - The host skips unnecessary capture timing calculations and sender wakeups. Quick Sync submits color conversion and the graphics card copy together.
 - Collecting input statistics releases the input lock before sorting. Hi-Res PCM skips the extra audio conversion when controller haptics and speaker mirroring are off.
+- On Linux, a Work picture and a microphone block that are ready together: the picture gets up to 0.25 ms to finish first.
 
 </details>
 
