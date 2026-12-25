@@ -205,6 +205,10 @@ public class SecondScreenPanelTest {
     public void theHistoryKeepsTheNewestAndItsScalesAreRound() {
         SecondScreenHistory history = new SecondScreenHistory();
         assertEquals(-1, history.nearest(5));
+        history.add(0, second(60, 8));
+        history.add(130_000, second(60, 8));
+        assertEquals("a finger finds nothing left of the graph", 130_000, history.time(history.nearest(10_000)));
+        history = new SecondScreenHistory();
         for (int i = 0; i < 300; i++) history.add(i * 1_000L, second(i, 8));
         assertEquals(299_000, history.end());
         assertEquals(299, history.value(SecondScreenHistory.FPS, history.size() - 1), 0);
@@ -255,14 +259,21 @@ public class SecondScreenPanelTest {
     @Test
     public void switchedToBlackItStaysSoUntilATouchWhichChoosesNothing() {
         menu(stream());
+        List<Boolean> black = new ArrayList<>();
+        panel.setOnBlack(black::add);
         View decor = panel.getWindow().getDecorView();
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         panel.blackButton().performClick();
         assertEquals("nothing is lit", View.INVISIBLE, panel.panel().getVisibility());
         assertTrue(panel.isDimmed());
+        assertEquals(Collections.singletonList(true), black);
         panel.showStats(second(60, 9));
+        assertEquals("nothing is written for nobody", "—", panel.stats().value(0).toString());
+        float x0 = panel.panel().getTranslationX(), y0 = panel.panel().getTranslationY();
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMinutes(5));
         assertEquals("only a touch brings it back", View.INVISIBLE, panel.panel().getVisibility());
+        assertEquals("and nothing moves", x0, panel.panel().getTranslationX(), 0);
+        assertEquals(y0, panel.panel().getTranslationY(), 0);
 
         int[] at = new int[2];
         View exit = panel.exits().getChildAt(0);
@@ -271,6 +282,8 @@ public class SecondScreenPanelTest {
         assertTrue("laid out", exit.getWidth() > 0 && decor.getHeight() > y);
         touch(MotionEvent.ACTION_DOWN, x, y);
         assertEquals("back at once", View.VISIBLE, panel.panel().getVisibility());
+        assertEquals("with the last second's numbers", "60", panel.stats().value(0).toString());
+        assertEquals(java.util.Arrays.asList(true, false), black);
         touch(MotionEvent.ACTION_UP, x, y);
         assertTrue("what lies under the finger is not chosen", chosen.isEmpty());
         assertFalse(panel.isDimmed());

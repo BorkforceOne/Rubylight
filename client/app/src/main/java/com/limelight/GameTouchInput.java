@@ -479,7 +479,7 @@ final class GameTouchInput {
         game.ensureOnscreenControllers();
         if (game.modernController == null) return;
         androidx.appcompat.app.AlertDialog dialog =
-                com.limelight.binding.input.pad.PadPresetDialog.createQuickSwitchDialog(game, game.modernController);
+                com.limelight.binding.input.pad.PadPresetDialog.createQuickSwitchDialog(game.menuActions.dialogContext(), game.modernController);
         if (dialog != null) game.menuActions.showStreamDialog(dialog);
     }
 

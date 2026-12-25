@@ -152,6 +152,8 @@ final class SecondScreenGraphs {
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG), grid = new Paint(), label = new Paint(Paint.ANTI_ALIAS_FLAG),
                 dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
+        /** Room for the scale's numbers, left of the lines. */
+        private final float left;
 
         Plot(Context context, int metric) {
             super(context);
@@ -166,12 +168,8 @@ final class SecondScreenGraphs {
             grid.setStrokeWidth(Math.max(1, density / 2));
             label.setColor(ContextCompat.getColor(context, R.color.nj_color_offline));
             label.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10, getResources().getDisplayMetrics()));
+            left = label.measureText("0000") + 4 * density;
             setMinimumHeight(dp(24));
-        }
-
-        /** Room for the scale's numbers, left of the lines. */
-        private float left() {
-            return label.measureText("0000") + 4 * density;
         }
 
         private float right() {
@@ -179,18 +177,18 @@ final class SecondScreenGraphs {
         }
 
         private float x(long time) {
-            return right() - (history.end() - time) * (right() - left()) / SecondScreenHistory.SPAN_MS;
+            return right() - (history.end() - time) * (right() - left) / SecondScreenHistory.SPAN_MS;
         }
 
         @Override protected void onDraw(Canvas canvas) {
             float text = label.getTextSize(), high = text / 2 + density, low = getHeight() - text / 2 - 2 * density;
             if (low <= high) return;
             float top = history.top(metric, LEAST[metric]);
-            canvas.drawLine(left(), high, right(), high, grid);
-            canvas.drawLine(left(), low, right(), low, grid);
+            canvas.drawLine(left, high, right(), high, grid);
+            canvas.drawLine(left, low, right(), low, grid);
             label.setTextAlign(Paint.Align.RIGHT);
-            canvas.drawText(top == (int) top ? String.valueOf((int) top) : String.valueOf(top), left() - 4 * density, high + text * .36f, label);
-            canvas.drawText("0", left() - 4 * density, low + text * .36f, label);
+            canvas.drawText(top == (int) top ? String.valueOf((int) top) : String.valueOf(top), left - 4 * density, high + text * .36f, label);
+            canvas.drawText("0", left - 4 * density, low + text * .36f, label);
             path.rewind();
             int before = -1, last = -1;
             for (int i = 0; i < history.size(); i++) {
@@ -213,9 +211,11 @@ final class SecondScreenGraphs {
         @Override public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
-                if (history.size() == 0 || right() <= left()) return true;
-                float back = Math.max(0, Math.min(1, (right() - event.getX()) / (right() - left())));
+                if (history.size() == 0 || right() <= left) return true;
+                float back = Math.max(0, Math.min(1, (right() - event.getX()) / (right() - left)));
+                int before = touched < 0 ? -1 : history.nearest(touched);
                 touched = Math.max(0, history.end() - (long) (back * SecondScreenHistory.SPAN_MS));
+                if (history.nearest(touched) == before) return true;
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 touched = -1;
             }

@@ -916,6 +916,8 @@ final class GameHostActions {
     void runLatencyTest() {
         if (latencyTestRunning || !game.connected) return;
         latencyTestRunning = true;
+        // It can take longer than the second screen remembers what was asked for there.
+        boolean onSecondScreen = game.secondScreen.askedHere();
         game.messages.alert(R.string.latency_test_running, Toast.LENGTH_LONG);
         LatencyProbe probe = game.decoderRenderer.getLatencyProbe();
         NvConnection connection = game.conn;
@@ -947,6 +949,7 @@ final class GameHostActions {
                 String message = result == null || measured < 5 ? game.getString(R.string.latency_test_failed) :
                         game.getString(R.string.latency_test_result, result[1], result[0], result[2], measured);
                 LimeLog.info("Latency test: " + message);
+                if (onSecondScreen) game.secondScreen.asked();
                 menu.showStreamDialog(menu.dialogBuilder().setTitle(R.string.latency_test)
                         .setMessage(message).setPositiveButton(android.R.string.ok, null).create());
             });

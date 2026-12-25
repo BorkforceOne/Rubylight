@@ -13,6 +13,7 @@ public final class SecondScreenHistory {
     static final long PAUSE_MS = 3_500;
     /** One a second, with room for a few that come early. */
     private static final int KEPT = 140;
+    private static final double[] STEPS = {1, 1.5, 2, 3, 4, 5, 6, 8};
 
     private final long[] times = new long[KEPT];
     private final float[][] values = new float[METRICS][KEPT];
@@ -54,10 +55,12 @@ public final class SecondScreenHistory {
         return count == 0 ? 0 : time(count - 1);
     }
 
-    /** The sample nearest to this time, or -1 without any. */
+    /** The sample in view nearest to this time, or -1 without any. */
     int nearest(long timeMs) {
         int best = -1;
         for (int i = 0; i < count; i++) {
+            // Kept from before a pause, but left of the graphs' edge by now.
+            if (end() - time(i) > SPAN_MS) continue;
             if (best < 0 || Math.abs(time(i) - timeMs) < Math.abs(time(best) - timeMs)) best = i;
         }
         return best;
@@ -74,7 +77,7 @@ public final class SecondScreenHistory {
 
     static float round(float value) {
         double unit = Math.pow(10, Math.floor(Math.log10(value)));
-        for (double step : new double[] {1, 1.5, 2, 3, 4, 5, 6, 8}) {
+        for (double step : STEPS) {
             if (value <= step * unit * 1.0001) return (float) (step * unit);
         }
         return (float) (10 * unit);

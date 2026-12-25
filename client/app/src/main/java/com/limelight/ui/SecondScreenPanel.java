@@ -99,6 +99,9 @@ public final class SecondScreenPanel extends Presentation implements ControlCent
     private final Runnable uncover = () -> covered = false;
     /** Switched to black by hand until it is touched; that touch wakes it and chooses nothing. */
     private boolean black, waking;
+    private Consumer<Boolean> onBlack;
+    /** The stream's last second, for when it comes back from black. */
+    private PerformanceHudConfig.Snapshot latest;
     private final Runnable dim = () -> fade(DIMMED);
     private final Runnable move = this::moveOn;
 
@@ -202,10 +205,27 @@ public final class SecondScreenPanel extends Presentation implements ControlCent
     private void goBlack() {
         black = true;
         root.removeCallbacks(dim);
+        root.removeCallbacks(move);
         column.setVisibility(View.INVISIBLE);
         // With a screen reader the whole screen is the button that brings it back.
         root.setOnClickListener(pressed -> wake());
         root.setContentDescription(header.heading.getText());
+        if (onBlack != null) onBlack.accept(true);
+    }
+
+    /** Whether it was switched to black: nothing on it is seen until the next touch. */
+    public boolean isBlack() {
+        return black;
+    }
+
+    /** Runs when it was switched to black (true) and when a touch brought it back. */
+    public void setOnBlack(Consumer<Boolean> onBlack) {
+        this.onBlack = onBlack;
+    }
+
+    /** Whether the menu's page shows, and none of the panel's own modules. */
+    public boolean showsMenu() {
+        return own == null;
     }
 
     private static LinearLayout.LayoutParams part(int top) {
@@ -215,10 +235,15 @@ public final class SecondScreenPanel extends Presentation implements ControlCent
         return params;
     }
 
-    /** The stream's last second. UI thread. */
+    /** The stream's last second. While the panel is black it is only kept, so that the graphs have no gap. UI thread. */
     public void showStats(PerformanceHudConfig.Snapshot snapshot) {
-        stats.show(snapshot);
+        latest = snapshot;
         history.add(SystemClock.elapsedRealtime(), snapshot);
+        if (!black) showLatest();
+    }
+
+    private void showLatest() {
+        if (latest != null) stats.show(latest);
         if (showsGraphs()) graphs.refresh();
     }
 
@@ -340,6 +365,9 @@ public final class SecondScreenPanel extends Presentation implements ControlCent
             root.setOnClickListener(null);
             root.setClickable(false);
             root.setContentDescription(null);
+            root.postDelayed(move, MOVE_EVERY_MS);
+            showLatest();
+            if (onBlack != null) onBlack.accept(false);
         }
         root.removeCallbacks(dim);
         root.postDelayed(dim, DIM_AFTER_MS);

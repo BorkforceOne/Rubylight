@@ -54,7 +54,12 @@ final class GameSecondScreen {
 
         @Override public void onDisplayRemoved(int displayId) { update(); }
 
-        @Override public void onDisplayChanged(int displayId) { }
+        // The screen was switched off or on again. The stream's own changes far more often, and never for this.
+        @Override public void onDisplayChanged(int displayId) {
+            if (displayId == game.getWindowManager().getDefaultDisplay().getDisplayId()) return;
+            if (panel == null) refused = 0;
+            update();
+        }
     };
 
     GameSecondScreen(Game game) {
@@ -80,7 +85,7 @@ final class GameSecondScreen {
             LimeLog.info("Second screen: " + (display == null ? "none" : "display " + display.getDisplayId())
                     + " of " + BuiltInScreens.describe(game));
         }
-        if (display == null || game.externalPresentation != null
+        if (display == null || display.getState() == Display.STATE_OFF || game.externalPresentation != null
                 && game.externalPresentation.getDisplay().getDisplayId() == display.getDisplayId()) {
             hide();
             return;
@@ -120,8 +125,10 @@ final class GameSecondScreen {
             forget();
             main.postDelayed(retry, RETRY_MS);
         });
+        next.setOnBlack(this::black);
         showDevice();
         main.postDelayed(look, LOOK_MS);
+        game.menuActions.secondScreenShows();
         LimeLog.info("Second screen: the Control Center is on display " + display.getDisplayId() + " after "
                 + (SystemClock.elapsedRealtime() - started) + " ms");
     }
@@ -145,7 +152,13 @@ final class GameSecondScreen {
     private void hide() {
         SecondScreenPanel closing = panel;
         forget();
-        if (closing != null) closing.dismiss();
+        if (closing == null) return;
+        try {
+            closing.dismiss();
+        } catch (IllegalArgumentException e) {
+            // Its window went with its display. What is left to end with the stream must still end.
+            LimeLog.info("Second screen: the panel was gone already");
+        }
     }
 
     /** The panel's Control Center was asked for something: what that opens belongs on the same screen. */
@@ -158,11 +171,15 @@ final class GameSecondScreen {
         askedAt = -ASKED_MS;
     }
 
+    /** Whether what opens now was asked for on the panel. Who answers late asks before the wait, and says {@link #asked} after it. */
+    boolean askedHere() {
+        return dialog != null || SystemClock.elapsedRealtime() - askedAt < ASKED_MS;
+    }
+
     /** The context for a dialog: the panel's when it was asked for there, else the stream's. */
     Context dialogContext() {
         SecondScreenPanel shown = panel;
-        boolean here = dialog != null || SystemClock.elapsedRealtime() - askedAt < ASKED_MS;
-        return shown != null && shown.isShowing() && here ? shown.viewContext() : game;
+        return shown != null && shown.isShowing() && askedHere() ? shown.viewContext() : game;
     }
 
     /** Whether the dialog was made for the panel. */
@@ -235,11 +252,36 @@ final class GameSecondScreen {
     private void look() {
         update();
         if (menu == null) return;
+        main.removeCallbacks(look);
+        // Nobody sees what is new: it is read when the panel comes back.
+        if (panel.isBlack()) return;
         panel.offerKeyboard(game.conn != null && game.conn.canSendInput());
         menu.refresh();
         showDevice();
-        main.removeCallbacks(look);
         main.postDelayed(look, panel.isDimmed() ? LOOK_DIMMED_MS : LOOK_MS);
+    }
+
+    /** The panel was switched to black, or touched awake again. */
+    private void black(boolean now) {
+        if (menu == null) return;
+        menu.setSeen(!now);
+        look();
+        if (!now) game.menuActions.secondScreenShows();
+    }
+
+    /** Whether the panel is there to be read: not while it is black. */
+    boolean seen() {
+        return menu != null && !panel.isBlack();
+    }
+
+    /** Whether the panel shows the page that says what is wrong with the stream. */
+    boolean showsProblems() {
+        return seen() && panel.showsMenu() && menu.showsProblems();
+    }
+
+    /** Whether nobody has touched the panel for a while: what it asks the PC for can wait longer. */
+    boolean dimmed() {
+        return panel != null && panel.isDimmed();
     }
 
     private void showDevice() {

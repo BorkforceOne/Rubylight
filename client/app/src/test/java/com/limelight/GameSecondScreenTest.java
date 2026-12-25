@@ -153,6 +153,183 @@ public class GameSecondScreenTest {
         }
     }
 
+    /** A monitor or input session has a way out of its own, which ends it on the PC. */
+    @Test
+    public void endingAnInputSessionAsksOnThePanelFirst() {
+        com.limelight.nvstream.http.NvApp input = new com.limelight.nvstream.http.NvApp("Remote Input", 73, false);
+        input.setAppUuid("8CB5C136-DA67-4F99-B4A1-F9CD35005CF4");
+        ReflectionHelpers.setField(game, "app", input);
+        assertEquals(com.limelight.nvstream.http.NvApp.Role.INPUT_ONLY, input.getRole());
+        game.secondScreen.update();
+        game.secondScreen.menu().reveal(StreamMenu.Item.END_SESSION).performClick();
+        idle();
+        assertFalse("nothing is on its way to the PC", game.hostExitRequested);
+        androidx.appcompat.app.AlertDialog ask = ReflectionHelpers.getField(game.secondScreen, "dialog");
+        assertNotNull(ask);
+        assertTrue(ask.isShowing());
+        ask.cancel();
+        idle();
+        assertFalse(game.hostExitRequested);
+        game.secondScreen.menu().reveal(StreamMenu.Item.END_SESSION).performClick();
+        idle();
+        ask = ReflectionHelpers.getField(game.secondScreen, "dialog");
+        ask.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        idle();
+        assertTrue(game.hostExitRequested);
+    }
+
+    @Test
+    public void switchedOffTheScreenHasNoPanelAndOnAgainItIsBack() {
+        game.secondScreen.update();
+        SecondScreenPanel shown = panel();
+        Display display = shown.getDisplay();
+        DisplayManager.DisplayListener displays = ReflectionHelpers.getField(game.secondScreen, "displays");
+        Shadows.shadowOf(display).setState(Display.STATE_OFF);
+        displays.onDisplayChanged(displayId);
+        assertFalse(shown.isShowing());
+        assertNull(panel());
+        assertFalse("the decoder gathers nothing for it", game.wantsSnapshots());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20));
+        assertNull("it waits for the screen", panel());
+
+        // A screen that refused its windows before is asked again.
+        ReflectionHelpers.setField(game.secondScreen, "refused", 100);
+        Shadows.shadowOf(display).setState(Display.STATE_ON);
+        displays.onDisplayChanged(Display.DEFAULT_DISPLAY);
+        assertNull("the stream's own screen says nothing about it", panel());
+        displays.onDisplayChanged(displayId);
+        assertNotNull(panel());
+        assertTrue(panel().isShowing());
+        assertEquals(0, (int) ReflectionHelpers.getField(game.secondScreen, "refused"));
+        SecondScreenPanel back = panel();
+        displays.onDisplayChanged(displayId);
+        assertSame("any other change leaves it", back, panel());
+    }
+
+    /** Android may resume the stream while it still calls its window a small one; only the configuration says it is big again. */
+    @Test
+    public void outOfPictureInPictureThePanelIsBack() {
+        Shadows.shadowOf(game.getApplication()).declareComponentUnbindable(
+                new android.content.ComponentName("com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
+        game.notificationOverlayView = new android.widget.TextView(game);
+        game.controllerHandler = new com.limelight.binding.input.ControllerHandler(game, game.conn, null, prefs);
+        try {
+            game.secondScreen.update();
+            SecondScreenPanel before = panel();
+            game.enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().build());
+            game.lifecycle.onConfigurationChanged(game.getResources().getConfiguration());
+            assertFalse("not beside the small window", before.isShowing());
+            game.secondScreen.update();
+            assertNull("nor for the resume that comes too early", panel());
+            ReflectionHelpers.setField(Shadows.shadowOf(game), "isInPictureInPictureMode", false);
+            game.lifecycle.onConfigurationChanged(game.getResources().getConfiguration());
+            assertNotNull(panel());
+            assertTrue(panel().isShowing());
+        } finally {
+            game.controllerHandler.destroy();
+        }
+    }
+
+    @Test
+    public void inBlackItLooksAtNothingAndAskedNothingOfThePc() {
+        game.secondScreen.update();
+        assertTrue(game.menuActions.anyMenuOpen());
+        assertTrue("its first page says what is wrong", game.menuActions.anyMenuShowsProblems());
+        assertFalse("over the game nothing is open", game.menuActions.streamMenuOpen());
+        ReflectionHelpers.callInstanceMethod(panel(), "goBlack");
+        assertFalse(game.menuActions.anyMenuOpen());
+        assertFalse(game.menuActions.anyMenuShowsProblems());
+        assertTrue("the graphs go on without a gap", game.wantsSnapshots());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertTrue("no timer runs for it", Shadows.shadowOf(Looper.getMainLooper()).isIdle());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(5));
+        assertTrue(panel().isBlack());
+
+        ReflectionHelpers.callInstanceMethod(panel(), "wake");
+        assertTrue(game.menuActions.anyMenuShowsProblems());
+        assertTrue(panel().isShowing());
+    }
+
+    @Test
+    public void thePcIsAskedWhatIsWrongOnlyWhileThePanelSaysIt() throws InterruptedException {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        com.limelight.nvstream.http.ComputerDetails host = game.conn.getHostDetails();
+        host.uuid = "studio";
+        host.caps = com.limelight.nativeapi.NativeApiFixtures.NATIVE_CAPS;
+        com.limelight.nvstream.NvConnection pc = new com.limelight.nvstream.NvConnection(null,
+                new com.limelight.nvstream.http.ComputerDetails.AddressTuple("192.0.2.1", 47989), 47984, "test",
+                new com.limelight.nvstream.StreamConfiguration.Builder().setApp(game.app).build(), null, null) {
+            @Override public void stop() { }
+            // Only the doctor's own reads: the menu's other parts want this client too.
+            @Override public com.limelight.nativeapi.NativeApiClient nativeApiClient() {
+                for (StackTraceElement at : new Throwable().getStackTrace()) {
+                    if (at.getClassName().startsWith(GameStreamDoctor.class.getName())) {
+                        asked.incrementAndGet();
+                        break;
+                    }
+                }
+                return null;
+            }
+        };
+        ReflectionHelpers.setField(pc, "hostDetails", host);
+        ReflectionHelpers.setField(game, "conn", pc);
+        ReflectionHelpers.callStaticMethod(com.limelight.nativeapi.KnownCapabilities.class, "record",
+                ReflectionHelpers.ClassParameter.from(String.class, host.uuid),
+                ReflectionHelpers.ClassParameter.from(String.class, "{\"api_version\":1,\"host\":{\"name\":\"Studio PC\",\"version\":\"8.1.3\","
+                        + "\"unique_id\":\"studio\"},\"features\":[\"stream.doctor_v2\"],"
+                        + "\"permissions\":{\"list\":true,\"view\":true,\"launch\":true,\"host_control\":false}}"));
+        try {
+            game.secondScreen.update();
+            int first = after(asked, 10);
+            assertTrue("asked while its first page shows: " + first, first >= 2);
+            open("statistics");
+            int graphs = after(asked, 1);
+            assertEquals("not beside the graphs", graphs, after(asked, 20));
+            open("quick");
+            ReflectionHelpers.callInstanceMethod(panel(), "goBlack");
+            int black = after(asked, 1);
+            assertEquals("not in black", black, after(asked, 60));
+            ReflectionHelpers.callInstanceMethod(panel(), "wake");
+            assertTrue("at once when it is back", after(asked, 1) > black);
+        } finally {
+            com.limelight.nativeapi.KnownCapabilities.clear();
+            if (game.nativeMenuThread != null) game.nativeMenuThread.shutdownNow();
+        }
+    }
+
+    private void open(String module) {
+        android.view.View entry = ReflectionHelpers.callInstanceMethod(panel(), "railEntry",
+                ReflectionHelpers.ClassParameter.from(String.class, module));
+        entry.performClick();
+    }
+
+    /** How often the PC was asked once these seconds are over; its answers come from a thread of their own. */
+    private static int after(java.util.concurrent.atomic.AtomicInteger asked, int seconds) throws InterruptedException {
+        for (int i = 0; i < seconds; i++) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            Thread.sleep(20);
+        }
+        idle();
+        return asked.get();
+    }
+
+    /** A list read for longer than an answer from the PC may take still leads on to its question on the same screen. */
+    @Test
+    public void whatADialogLeadsToStaysOnThePanelHoweverLongItStood() {
+        game.secondScreen.update();
+        game.secondScreen.menu().reveal(StreamMenu.Item.TOUCH_MODE).performClick();
+        idle();
+        android.app.Dialog dialog = ReflectionHelpers.getField(game.secondScreen, "dialog");
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1));
+        dialog.dismiss();
+        assertNotSame("asked right after", game, game.secondScreen.dialogContext());
+        idle();
+        assertFalse(game.secondScreen.askedHere());
+        assertSame("asked by nobody here", game, game.secondScreen.dialogContext());
+        game.secondScreen.asked();
+        assertNotSame("an answer that took its time", game, game.secondScreen.dialogContext());
+    }
+
     @Test
     public void aConfirmedDisconnectLeavesAndAPauseTakesTheQuestionAway() {
         game.secondScreen.update();

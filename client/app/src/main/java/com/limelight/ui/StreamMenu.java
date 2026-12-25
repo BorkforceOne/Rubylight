@@ -543,6 +543,13 @@ public final class StreamMenu {
         if (radeon != null) radeon.stop();
     }
 
+    /** Whether anybody can see the menu while it stays open, as on a second screen switched to black: the host is not polled for nobody. */
+    public void setSeen(boolean seen) {
+        if (radeonView == null) return;
+        if (seen) radeon.start(radeonView::show);
+        else radeon.stop();
+    }
+
     // The module and the card the focus is on, for the next opening in this stream. It never opens on a way out.
     private void remember() {
         if (session == null) return;

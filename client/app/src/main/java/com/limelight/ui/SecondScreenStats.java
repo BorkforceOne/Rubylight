@@ -19,9 +19,11 @@ import com.limelight.binding.video.PerformanceHudConfig;
 import com.limelight.binding.video.PerformanceOverlay;
 
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class SecondScreenStats {
     private static final String NONE = "—";
+    private static final Pattern SPACES = Pattern.compile("[\\s\\u00a0\\u202f]+");
     private static final int CELLS = 6, DEVICE = CELLS - 1;
 
     private final Context context;
@@ -95,7 +97,7 @@ final class SecondScreenStats {
 
     /** What is left of a measurement's words without its number. */
     static String unit(String words, String number) {
-        return words.replace(number, " ").replaceAll("[\\s\\u00a0\\u202f]+", " ").trim();
+        return SPACES.matcher(words.replace(number, " ")).replaceAll(" ").trim();
     }
 
     private void put(int at, String value, String unit) {

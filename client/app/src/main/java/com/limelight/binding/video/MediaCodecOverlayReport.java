@@ -318,6 +318,63 @@ final class MediaCodecOverlayReport {
         return sb.toString();
     }
 
+    /** The numbers alone, for who reads them with the overlay off: none of its text is written then. */
+    static void updateNumbers(MediaCodecDecoderRenderer r) {
+        if (r.perfListener == null || r.telemetry.overlayFps == null) return;
+        r.perfListener.onPerfSnapshot(snapshot(r, r.frameLatencyStats.getFrameRates(System.nanoTime()), streamLine(r), panelHz(r)));
+    }
+
+    private static String streamLine(MediaCodecDecoderRenderer r) {
+        String codec = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ? "PyroWave" :
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 ? "AV1" :
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 ? "HEVC" : "H.264";
+        boolean hdr10PlusActive = r.vulkanHelper.vulkanPassesHdr10Plus() || r.vulkanHelper.packedPassesHdr10Plus() ||
+                MediaCodecHdrControl.directPassesHdr10Plus(r);
+        String color = Boolean.TRUE.equals(r.currentHdrMode) ?
+                HdrFormatPolicy.overlayWord(r.announcedHdrFormat, r.dolbyVisionActive, hdr10PlusActive) :
+                Sdr10Policy.overlayColor((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0, r.codecSelector.sdr10, r.currentHdrMode);
+        return r.reconfigure.streamWidth + " × " + r.reconfigure.streamHeight + " · " + codec + " · " + color;
+    }
+
+    private static long vsyncNs(MediaCodecDecoderRenderer r) {
+        synchronized (r.vsyncMonitor) {
+            return r.vsyncIntervalNs;
+        }
+    }
+
+    private static float panelHz(MediaCodecDecoderRenderer r) {
+        return PerformanceOverlay.panelHz(vsyncNs(r), r.outputDisplay == null ? -1 : r.outputDisplay.getMode().getRefreshRate());
+    }
+
+    /** The stream's last second in numbers; once a second, as it counts the seconds whose frames went unshown. */
+    private static PerformanceHudConfig.Snapshot snapshot(MediaCodecDecoderRenderer r, float[] frameRates, String stream, float panelHz) {
+        MediaCodecTelemetry t = r.telemetry;
+        VideoStatsFps fps = t.overlayFps;
+        long rttInfo = MoonBridge.getEstimatedRttInfo();
+        float networkMs = rttInfo == -1 ? -1 : (int) (rttInfo >> 32);
+        float healthFps = PerformanceOverlay.healthFps(frameRates);
+        t.unshownTicks = NightjarPolicyJni.overlayUnshownTicks(t.unshownTicks, healthFps, frameRates[0]);
+        return new PerformanceHudConfig.Snapshot(
+                stream,
+                PerformanceOverlay.renderedFps(frameRates),
+                PerformanceOverlay.health(healthFps, frameRates[0], panelHz, networkMs, fps.judgedLossPercent,
+                        t.shownDecodeTimeMs, t.unshownTicks),
+                frameRates[0],
+                panelHz,
+                t.receivedVideoMbps,
+                t.wireMbps,
+                fps.lossPercent,
+                networkMs,
+                rttInfo == -1 ? -1 : (int) rttInfo,
+                t.shownHostProcessingMs,
+                PerformanceOverlay.average(t.recentLatencySummary, FrameLatencyStats.HOST_SENT_STAGE),
+                t.shownDecodeTimeMs,
+                PerformanceOverlay.average(t.recentLatencySummary, 2),
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0,
+                fps.decoderDrops,
+                r.frameLatencyStats.displayedInterval(System.nanoTime()));
+    }
+
     static void updatePerformanceOverlay(MediaCodecDecoderRenderer r) {
         MediaCodecTelemetry t = r.telemetry;
         VideoStatsFps fps = t.overlayFps;
@@ -331,15 +388,7 @@ final class MediaCodecOverlayReport {
         long rttInfo = MoonBridge.getEstimatedRttInfo();
         float networkMs = rttInfo == -1 ? -1 : (int) (rttInfo >> 32);
         float varianceMs = rttInfo == -1 ? -1 : (int) rttInfo;
-        String codec = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ? "PyroWave" :
-                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 ? "AV1" :
-                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 ? "HEVC" : "H.264";
-        boolean hdr10PlusActive = r.vulkanHelper.vulkanPassesHdr10Plus() || r.vulkanHelper.packedPassesHdr10Plus() ||
-                MediaCodecHdrControl.directPassesHdr10Plus(r);
-        String color = Boolean.TRUE.equals(r.currentHdrMode) ?
-                HdrFormatPolicy.overlayWord(r.announcedHdrFormat, r.dolbyVisionActive, hdr10PlusActive) :
-                Sdr10Policy.overlayColor((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0, r.codecSelector.sdr10, r.currentHdrMode);
-        String stream = r.reconfigure.streamWidth + " × " + r.reconfigure.streamHeight + " · " + codec + " · " + color;
+        String stream = streamLine(r);
         StringBuilder video = new StringBuilder();
         video.append(stream).append('\n');
         video.append(r.context.getString(R.string.perf_overlay_resolution_source, r.context.getString(
@@ -361,11 +410,7 @@ final class MediaCodecOverlayReport {
                     MediaCodecTelemetry.metric(frameRates[2], " fps"))).append('\n');
         }
         video.append(PerformanceOverlay.displayDropsText(r.context, displayDropPercent)).append('\n');
-        long vsyncNs;
-        synchronized (r.vsyncMonitor) {
-            vsyncNs = r.vsyncIntervalNs;
-        }
-        String pacing = PerformanceOverlay.presentJitterText(r.context, r.frameLatencyStats.presentJitter(vsyncNs),
+        String pacing = PerformanceOverlay.presentJitterText(r.context, r.frameLatencyStats.presentJitter(vsyncNs(r)),
                 frameRates[0]);
         if (pacing != null) video.append(pacing).append('\n');
         // Packed full chroma travels as a 4:2:0 stream twice as tall, but the picture shown is 4:4:4.
@@ -436,8 +481,7 @@ final class MediaCodecOverlayReport {
         }
         decode.append('\n').append(t.latencyOverlay);
         double[][] timings = t.recentLatencySummary;
-        float panelHz = PerformanceOverlay.panelHz(vsyncNs, r.outputDisplay == null ? -1 :
-                r.outputDisplay.getMode().getRefreshRate());
+        float panelHz = panelHz(r);
         CharSequence statsText = PerformanceOverlay.statisticsText(r.context, stream, PerformanceOverlay.renderedFps(frameRates),
                 frameRates[0], t.receivedVideoMbps, t.wireMbps, fps.lossPercent,
                 networkMs, varianceMs, t.shownHostProcessingMs,
@@ -448,29 +492,9 @@ final class MediaCodecOverlayReport {
         statsText = PerformanceOverlay.withLine(statsText, generationLine);
         statsText = PerformanceOverlay.withLine(statsText, t.heatLine());
         statsText = PerformanceOverlay.withLine(statsText, t.batteryLine());
-        float healthFps = PerformanceOverlay.healthFps(frameRates);
-        t.unshownTicks = NightjarPolicyJni.overlayUnshownTicks(t.unshownTicks, healthFps, frameRates[0]);
-        PerformanceOverlay.Health health = PerformanceOverlay.health(healthFps, frameRates[0], panelHz, networkMs,
-                fps.judgedLossPercent, t.getDecodeTimeMs(), t.unshownTicks);
-        r.perfListener.onPerfSnapshot(new PerformanceHudConfig.Snapshot(
-                stream,
-                PerformanceOverlay.renderedFps(frameRates),
-                PerformanceOverlay.health(healthFps, frameRates[0], panelHz, networkMs, fps.judgedLossPercent,
-                        t.shownDecodeTimeMs, t.unshownTicks),
-                frameRates[0],
-                panelHz,
-                t.receivedVideoMbps,
-                t.wireMbps,
-                fps.lossPercent,
-                networkMs,
-                varianceMs,
-                t.shownHostProcessingMs,
-                PerformanceOverlay.average(timings, FrameLatencyStats.HOST_SENT_STAGE),
-                t.shownDecodeTimeMs,
-                PerformanceOverlay.average(timings, 2),
-                !mediaCodec,
-                fps.decoderDrops,
-                r.frameLatencyStats.displayedInterval(System.nanoTime())));
+        r.perfListener.onPerfSnapshot(snapshot(r, frameRates, stream, panelHz));
+        PerformanceOverlay.Health health = PerformanceOverlay.health(PerformanceOverlay.healthFps(frameRates), frameRates[0], panelHz,
+                networkMs, fps.judgedLossPercent, t.getDecodeTimeMs(), t.unshownTicks);
         r.perfListener.onPerfUpdate(video.toString(), network, decode.toString(),
                 statsText,
                 PerformanceOverlay.compactText(r.context, PerformanceOverlay.renderedFps(frameRates),

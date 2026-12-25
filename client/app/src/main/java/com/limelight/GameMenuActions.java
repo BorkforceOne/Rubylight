@@ -240,9 +240,19 @@ final class GameMenuActions {
         return streamMenuSheet != null && streamMenuSheet.sheet().isShowing();
     }
 
-    /** The open menu is on the page that says what is wrong with the stream. */
-    boolean streamMenuShowsProblems() {
-        return streamMenuOpen() && streamMenuSheet.showsProblems();
+    /** The Control Center shows somewhere: over the stream or on the second screen, where it is black at times. */
+    boolean anyMenuOpen() {
+        return streamMenuOpen() || game.secondScreen.seen();
+    }
+
+    /** An open menu is on the page that says what is wrong with the stream. */
+    boolean anyMenuShowsProblems() {
+        return streamMenuOpen() && streamMenuSheet.showsProblems() || game.secondScreen.showsProblems();
+    }
+
+    /** The second screen's Control Center came, or came back from black: what is wrong with the stream is read for it. */
+    void secondScreenShows() {
+        doctor.watchProblems();
     }
 
     /**
@@ -448,6 +458,7 @@ final class GameMenuActions {
 
     /** The Control Center for the second screen: the same offers, each run at once while the panel stays. */
     com.limelight.ui.StreamMenu secondScreenMenu(com.limelight.ui.SecondScreenPanel panel, com.limelight.ui.StreamMenu.Session session) {
+        if (!streamMenuOpen()) doctor.forgetProblems();
         com.limelight.ui.StreamMenu.Shortcuts shortcuts = new com.limelight.ui.StreamMenu.Shortcuts() {
             @Override public java.util.List<com.limelight.binding.input.KeyboardShortcuts.Shortcut> saved() {
                 return menuShortcuts.saved();
@@ -494,7 +505,7 @@ final class GameMenuActions {
         com.limelight.ui.StreamMenu.Item asked = item == com.limelight.ui.StreamMenu.Item.DISCONNECT
                 ? com.limelight.ui.StreamMenu.Item.CONFIRM_DISCONNECT : item;
         systemKeyboardAtMenu = game.keyboardInput.isSystemKeyboardVisible();
-        Runnable action = menuAction(asked);
+        Runnable action = asked == com.limelight.ui.StreamMenu.Item.END_SESSION ? this::confirmEndRemoteSession : menuAction(asked);
         com.limelight.ui.StreamMenu menu = game.secondScreen.menu();
         if (action != null) runFromSecondScreen(action);
         if (menu == null || game.secondScreen.menu() != menu) return;
@@ -1273,6 +1284,14 @@ final class GameMenuActions {
                 game.finish();
             });
         }, "Quit on leave").start();
+    }
+
+    private void confirmEndRemoteSession() {
+        int title = game.app.getRole() == com.limelight.nvstream.http.NvApp.Role.REMOTE_MONITOR ? R.string.stream_end_monitor : R.string.stream_end_input;
+        AlertDialog dialog = dialogBuilder().startOnCancel().setTitle(title).setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(title, (prompt, which) -> game.streamMenuAction = this::endRemoteSession).create();
+        com.limelight.utils.UiHelper.markDestructive(dialog);
+        showStreamDialog(dialog);
     }
 
     private void endRemoteSession() {

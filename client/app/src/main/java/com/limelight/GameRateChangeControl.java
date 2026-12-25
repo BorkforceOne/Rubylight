@@ -244,7 +244,7 @@ final class GameRateChangeControl {
             // A clamp, a refusal or a frame rate is news the open menu's slider cannot show; a plain applied bitrate is on it.
             boolean onSlider = result.bitrateStatus == RateChangeResult.STATUS_APPLIED
                     && result.fpsStatus == RateChangeResult.STATUS_UNCHANGED;
-            if (!onSlider || !game.menuActions.streamMenuOpen()) {
+            if (!onSlider || !game.menuActions.anyMenuOpen()) {
                 RateChangeResult said = outcome.overtaken ? result.overtakenBy(game.currentBitrate) : result;
                 game.messages.alert(Game.rateChangeText(game, said), Toast.LENGTH_LONG);
             }

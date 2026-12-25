@@ -339,6 +339,11 @@ public class MediaCodecDiagnosticsTest {
             renderer.telemetry.updateLatencyCsvAndOverlay();
             assertEquals(1, overlay.snapshots);
             assertEquals("the timing block is the overlay's", "", renderer.telemetry.latencyOverlay);
+            assertEquals("and so is all its text", 0, overlay.texts);
+            prefs.enablePerfOverlay = true;
+            renderer.telemetry.updateLatencyCsvAndOverlay();
+            assertEquals(2, overlay.snapshots);
+            assertEquals(1, overlay.texts);
             assertNull(renderer.latencyCsv);
         }
     }
@@ -346,7 +351,7 @@ public class MediaCodecDiagnosticsTest {
     /** The overlay on the stream's screen. */
     private static final class Overlay implements PerfOverlayListener {
         boolean debug, wanted;
-        int snapshots;
+        int snapshots, texts;
 
         @Override public void onPerfSnapshot(PerformanceHudConfig.Snapshot snapshot) {
             snapshots++;
@@ -357,7 +362,9 @@ public class MediaCodecDiagnosticsTest {
         }
 
         @Override public void onPerfUpdate(String video, String network, String decode, CharSequence statisticsText,
-                                           CharSequence compactText, CharSequence microText) {}
+                                           CharSequence compactText, CharSequence microText) {
+            texts++;
+        }
 
         @Override public boolean isDebugOverlay() {
             return debug;
