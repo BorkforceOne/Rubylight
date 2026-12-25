@@ -216,9 +216,15 @@ pub(super) fn replace_stale_keyboard(limit: Instant) -> Option<Keyboard> {
 /// else was in front (it serves the sign-in screen only in part, without the gamepad PIN numpad,
 /// for its whole life), or one at another scale that could not be replaced then. The controllers'
 /// thread replaces it ([`take_due`]).
+#[cfg(not(test))]
 static DUE: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+crate::per_test::per_test!(DUE: AtomicBool);
 /// A thread watches for the sign-in screen to come to the front.
+#[cfg(not(test))]
 static WATCHING: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+crate::per_test::per_test!(WATCHING: AtomicBool);
 /// How often that thread looks.
 const WATCH_EVERY: Duration = Duration::from_millis(300);
 /// After its first two minutes: a PC can stay locked all night.

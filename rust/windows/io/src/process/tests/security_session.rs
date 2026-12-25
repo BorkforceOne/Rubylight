@@ -566,7 +566,7 @@ fn logs_at(level: tracing::Level, check: impl FnOnce()) -> String {
         .with_max_level(level)
         .with_writer(move || file.try_clone().unwrap())
         .finish();
-    tracing::subscriber::with_default(subscriber, check);
+    crate::per_test::heard_by(subscriber, check);
     std::fs::read_to_string(path).unwrap()
 }
 

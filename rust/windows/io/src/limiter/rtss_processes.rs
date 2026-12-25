@@ -357,9 +357,7 @@ mod tests {
                     .with_ansi(false)
                     .with_writer(move || writer.clone())
                     .finish();
-                tracing::subscriber::with_default(subscriber, || {
-                    watch(&stop, [name, "rl-never-runs.exe"])
-                });
+                crate::per_test::heard_by(subscriber, || watch(&stop, [name, "rl-never-runs.exe"]));
             });
             log.wait_for("stream start");
             first.kill().unwrap();

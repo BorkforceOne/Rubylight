@@ -14,7 +14,7 @@ fn feedback_failures_warn_per_pad_without_hiding_healthy_reports_or_flooding_log
         .with_max_level(tracing::Level::WARN)
         .with_writer(move || file.try_clone().unwrap())
         .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    crate::per_test::heard_by(subscriber, || {
         let active = BTreeMap::from([(0, 2), (1, 5)]);
         let mut last = BTreeMap::new();
         let mut failures = BTreeMap::new();
@@ -483,7 +483,6 @@ fn vhf_steam_requests_250_hz_motion_and_logs_12_byte_feedback_summary_on_unplug(
 
     assert_eq!(std::mem::size_of::<SlotFeedbackCounters>(), 12);
 
-    let _stranded = stranded_slots();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("unplug-feedback.log");
     let file = std::fs::File::create(&path).unwrap();
@@ -495,7 +494,7 @@ fn vhf_steam_requests_250_hz_motion_and_logs_12_byte_feedback_summary_on_unplug(
         .with_writer(move || file.try_clone().unwrap())
         .finish();
 
-    tracing::subscriber::with_default(subscriber, || {
+    crate::per_test::heard_by(subscriber, || {
         let mut pads = scripted_pads();
         pads.profile = VHF_STEAM_CONTROLLER;
         pads.available |= 1 << (VHF_STEAM_CONTROLLER - 1);
@@ -609,7 +608,6 @@ fn vhf_steam_attributes_handle_reconnect_replacement_preplugged_and_empty_probe(
         LI_SCATTR_FIRMWARE_BUILD_TIME, LI_SCATTR_TRANSPORT_USB, SteamAttributes,
     };
 
-    let _slots = stranded_slots();
     let steam_caps =
         LI_CCAP_STEAM_HAPTIC | LI_CCAP_STEAM_SETTINGS | LI_CCAP_STEAM_ATTRIBUTES | 0x30;
     let mut pads = scripted_pads();

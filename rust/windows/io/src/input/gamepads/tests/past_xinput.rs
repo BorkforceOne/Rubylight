@@ -42,7 +42,6 @@ fn notice(pads: &Gamepads) -> Option<String> {
 
 #[test]
 fn the_fifth_xbox_pad_is_a_dualshock_4_and_the_first_four_stay() {
-    let _stranded = stranded_slots();
     for configured in [0, VHF_XBOX_SERIES] {
         let mut pads = stream(configured, players());
         for id in 0..4 {
@@ -80,7 +79,6 @@ fn the_fifth_xbox_pad_is_a_dualshock_4_and_the_first_four_stay() {
 
 #[test]
 fn a_freed_place_goes_to_the_next_arrival_and_changes_no_pad_in_play() {
-    let _stranded = stranded_slots();
     let mut pads = stream(0, players());
     for id in 0..5 {
         arrive(&mut pads, id, 1);
@@ -99,7 +97,6 @@ fn a_freed_place_goes_to_the_next_arrival_and_changes_no_pad_in_play() {
 
 #[test]
 fn the_places_are_the_whole_pcs() {
-    let _stranded = stranded_slots();
     let xinput = players();
     let mut first = stream(0, xinput);
     let mut second = stream(0, xinput);
@@ -122,7 +119,6 @@ fn the_places_are_the_whole_pcs() {
 
 #[test]
 fn a_type_chosen_by_hand_and_an_older_driver_keep_xbox() {
-    let _stranded = stranded_slots();
     let xinput = players();
     let mut chosen = stream(VHF_XBOX_SERIES, xinput);
     chosen.policy.stand_in_past_xinput = false;
@@ -150,7 +146,6 @@ fn a_type_chosen_by_hand_and_an_older_driver_keep_xbox() {
 
 #[test]
 fn other_controllers_take_no_place() {
-    let _stranded = stranded_slots();
     let mut pads = stream(0, players());
     for id in 0..4 {
         arrive(&mut pads, id, 2);
@@ -170,7 +165,6 @@ fn other_controllers_take_no_place() {
 /// order the arrivals are replayed in, and a stream that takes them over is told again.
 #[test]
 fn a_driver_loss_or_a_new_stream_keeps_the_types_and_the_notice() {
-    let _stranded = stranded_slots();
     let xinput = players();
     let mut before = stream(0, xinput);
     for id in 0..5 {
@@ -193,7 +187,6 @@ fn a_driver_loss_or_a_new_stream_keeps_the_types_and_the_notice() {
 /// it, so past the fourth it is refused with the reason instead of being there unseen.
 #[test]
 fn a_pad_that_works_without_focus_takes_a_place_and_is_never_replaced() {
-    let _stranded = stranded_slots();
     let xinput = players();
     let mut unfocused = stream(XINPUT_X360, xinput);
     arrive(&mut unfocused, 0, 1);
@@ -221,7 +214,6 @@ fn a_pad_that_works_without_focus_takes_a_place_and_is_never_replaced() {
 /// Batch 1 keeps each controller's battery for pads made later: this one has a battery too.
 #[test]
 fn a_pad_that_works_without_focus_shows_the_battery() {
-    let _stranded = stranded_slots();
     let mut pads = stream(XINPUT_X360, players());
     pads.apply(&Event::Battery {
         id: 0,

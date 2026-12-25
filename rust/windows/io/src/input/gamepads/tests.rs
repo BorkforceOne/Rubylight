@@ -35,15 +35,6 @@ fn touch(id: u8, touchpad: u8, event: u8, pointer: u32) -> Event {
     }
 }
 
-/// Held by the tests that check a slot stays stranded, and by those whose driver unplugs any
-/// slot: their `ensure` reclaims every stranded slot, another test's too.
-static STRANDED_SLOTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-pub(super) fn stranded_slots() -> std::sync::MutexGuard<'static, ()> {
-    STRANDED_SLOTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 #[test]
 fn release_skips_a_pad_that_holds_nothing_and_stays_loud_for_one_that_does() {
     // A backend without a driver handle: every report to it fails.
@@ -197,7 +188,6 @@ fn a_feedback_poll_refused_the_handle_marks_the_pads_lost() {
 /// their slots are free for the pads opened next rather than stranded.
 #[test]
 fn lost_pads_free_their_slots_without_unplugging() {
-    let _stranded = stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     std::mem::forget(slot);
@@ -345,7 +335,6 @@ fn a_feedback_poll_that_finds_the_device_gone_creates_the_pad_again() {
 /// unplug finish instead.
 #[test]
 fn a_feedback_poll_never_brings_back_a_pad_the_client_removed() {
-    let _stranded = stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     std::mem::forget(slot);
@@ -384,7 +373,6 @@ fn a_feedback_poll_never_brings_back_a_pad_the_client_removed() {
 
 #[test]
 fn unchanged_controller_mask_retries_unplug_and_cleans_late_state() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
@@ -670,7 +658,6 @@ fn state(id: u16, active: u16) -> Event {
 #[test]
 fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
     use butterpollo_input_policy::input_policy::VHF_DUALSENSE;
-    let _stranded = stranded_slots();
     let pads = GamepadThread::spawn_reported(
         || {
             let mut pads = scripted_pads();
@@ -767,7 +754,6 @@ fn forced_dualsense_still_reports_a_failed_attach() {
 
 #[test]
 fn retire_vhf_for_usbip_preserves_held_controls_and_guide_for_usb_pad_seeding() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = 0;
     // Temporary VHF pad receives held controls while USB/IP DualSense / Switch 2 attaches.
@@ -808,7 +794,6 @@ fn retire_vhf_for_usbip_preserves_held_controls_and_guide_for_usb_pad_seeding() 
 
 #[test]
 fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = 0;
     let held = Event::Controller {
@@ -853,7 +838,6 @@ fn finish_attaches_deck_handoff_retires_vhf_and_preserves_held_state() {
 #[test]
 fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = 0;
     let asked = std::sync::Arc::new(AtomicUsize::new(0));
@@ -939,7 +923,6 @@ fn a_usb_pad_that_lost_its_connection_is_attached_again_and_then_replaced() {
 #[test]
 fn a_lost_usb_pad_is_replaced_without_waiting_for_its_detach() {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = 0;
     pads.test_attach_hook = Some(std::sync::Arc::new(|_, _| {
@@ -978,7 +961,6 @@ fn a_lost_usb_pad_is_replaced_without_waiting_for_its_detach() {
 #[test]
 fn a_pad_made_later_shows_the_battery_the_client_reported() {
     use butterpollo_input_policy::input_policy::VHF_DS4;
-    let _stranded = stranded_slots();
     let ds4_pads = || {
         let mut pads = scripted_pads();
         pads.profile = VHF_DS4;
@@ -1069,7 +1051,6 @@ fn profile_switch_unplug_failure_keeps_profiles_synced_with_active() {
 
 #[test]
 fn usbip_disconnect_clears_guide_override() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = 0;
     let slot = Slot::reserve().unwrap();

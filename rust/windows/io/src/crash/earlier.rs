@@ -173,7 +173,7 @@ mod tests {
                 file.try_clone().unwrap()
             })
             .finish();
-        let crash = tracing::subscriber::with_default(subscriber, || log_new(crashes));
+        let crash = crate::per_test::heard_by(subscriber, || log_new(crashes));
         let log = std::fs::read_to_string(path).unwrap();
         let lines = log.lines().map(|line| line.trim().to_owned()).collect();
         (lines, crash)

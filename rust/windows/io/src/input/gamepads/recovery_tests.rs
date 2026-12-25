@@ -53,7 +53,6 @@ fn plug_in_free_slot_bails_immediately_on_driver_lost() {
 
 #[test]
 fn reclaim_until_lost_stops_on_first_driver_lost() {
-    let _stranded = super::tests::stranded_slots();
     let s1 = Slot::reserve().unwrap();
     let s2 = Slot::reserve().unwrap();
     let g1 = s1.id();
@@ -88,7 +87,6 @@ fn reclaim_until_lost_stops_on_first_driver_lost() {
 
 #[test]
 fn controller_disconnect_unplug_refusal_marks_pads_lost_instead_of_swallowing() {
-    let _stranded = super::tests::stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     std::mem::forget(slot);
@@ -129,7 +127,6 @@ fn controller_disconnect_unplug_refusal_marks_pads_lost_instead_of_swallowing() 
 
 #[test]
 fn feedback_marks_pads_lost_when_deferred_unplug_or_recreate_fails_with_driver_lost() {
-    let _stranded = super::tests::stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     std::mem::forget(slot);
@@ -178,7 +175,6 @@ fn feedback_marks_pads_lost_when_deferred_unplug_or_recreate_fails_with_driver_l
 
 #[test]
 fn drop_frees_slots_without_stranding_when_unplug_hits_driver_lost() {
-    let _stranded = super::tests::stranded_slots();
     let s1 = Slot::reserve().unwrap();
     let s2 = Slot::reserve().unwrap();
     let g1 = s1.id();
@@ -206,7 +202,6 @@ fn drop_frees_slots_without_stranding_when_unplug_hits_driver_lost() {
 
 #[test]
 fn reclaim_until_lost_releases_slots_and_stranded_locks_during_unplug() {
-    let _stranded = super::tests::stranded_slots();
     let s1 = Slot::reserve().unwrap();
     let s2 = Slot::reserve().unwrap();
     let g1 = s1.id();

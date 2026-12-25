@@ -320,6 +320,15 @@ mod tests {
         // SAFETY: 0 is the calling thread.
         unsafe { libc::sched_getscheduler(0) }
     }
+    /// How often the calling thread has gone to sleep.
+    fn pauses() -> i64 {
+        // SAFETY: the structure is live and all zeroes are valid.
+        unsafe {
+            let mut usage: libc::rusage = std::mem::zeroed();
+            assert_eq!(libc::getrusage(libc::RUSAGE_THREAD, &mut usage), 0);
+            usage.ru_nvcsw
+        }
+    }
     /// Skips, saying so, where neither the kernel nor rtkit grants realtime priority.
     #[test]
     fn a_busy_realtime_thread_is_demoted_and_the_process_lives() {
@@ -332,9 +341,18 @@ mod tests {
                     return None;
                 }
                 assert_eq!(policy() & !RESET_ON_FORK, libc::SCHED_RR);
-                let start = Instant::now();
-                while start.elapsed() < Duration::from_millis(600) {
-                    std::hint::black_box(0);
+                // Another test that starts a program write-protects this process's memory, and a
+                // page fault that waits for it is a pause: the kernel counts from 0 again.
+                let end = Instant::now() + Duration::from_secs(20);
+                let (mut start, mut paused) = (Instant::now(), pauses());
+                while start.elapsed() < Duration::from_millis(600) && Instant::now() < end {
+                    let spin = Instant::now();
+                    while spin.elapsed() < Duration::from_millis(10) {
+                        std::hint::black_box(0);
+                    }
+                    if paused != pauses() {
+                        (start, paused) = (Instant::now(), pauses());
+                    }
                 }
                 Some(policy() & !RESET_ON_FORK)
             })

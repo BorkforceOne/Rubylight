@@ -30,6 +30,9 @@ pub mod nucleus;
 pub mod os;
 pub mod os_helpers;
 pub mod pairing_popup;
+#[cfg(test)]
+#[path = "../../../windows/io/src/per_test.rs"]
+mod per_test;
 pub mod playnite;
 pub mod power;
 pub mod process;

@@ -61,6 +61,8 @@ pub(crate) mod os_helpers;
 pub use std::os::windows as os;
 #[cfg(windows)]
 pub mod pairing_popup;
+#[cfg(all(windows, test))]
+mod per_test;
 #[cfg(windows)]
 pub mod playnite;
 #[cfg(windows)]

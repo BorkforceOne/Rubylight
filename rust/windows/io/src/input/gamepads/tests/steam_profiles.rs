@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn a_pad_that_will_not_unplug_at_session_end_keeps_its_slot_until_it_does() {
-    let _stranded = stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     // The pad owns the slot now, as `ensure` leaves it.
@@ -153,7 +152,6 @@ fn a_plug_keeps_the_slots_free_and_stops_where_the_driver_says_so() {
 #[cfg(windows)]
 #[test]
 fn a_vigem_pad_that_will_not_unplug_frees_its_slot_with_its_client() {
-    let _stranded = stranded_slots();
     let slot = Slot::reserve().unwrap();
     let global = slot.id();
     std::mem::forget(slot);
@@ -230,7 +228,6 @@ fn steam_controls_keep_the_pad_steam_gave_them_until_they_arrive_again() {
         RUNNING.load(Ordering::SeqCst)
     }
     // Its pads plug through `ensure`, whose reclaim would free another test's stranded slot.
-    let _stranded = stranded_slots();
     let mut pads = steam_controls_pads(true, running);
     let arrival = steam_controls_arrival;
     pads.apply(&arrival(0, 0x600)).unwrap();
@@ -290,7 +287,6 @@ fn a_replayed_arrival_keeps_the_steam_answer_of_the_refused_pads() {
         ASKED.fetch_add(1, Ordering::SeqCst);
         RUNNING.load(Ordering::SeqCst)
     }
-    let _stranded = stranded_slots();
     let mut before = steam_controls_pads(true, running);
     before.apply(&steam_controls_arrival(0, 0x600)).unwrap();
     assert_eq!(before.profiles[&0], VHF_XBOX_SERIES);
@@ -321,7 +317,6 @@ fn a_steam_controls_warning_from_refused_pads_clears_when_its_controller_leaves(
     fn not_running() -> bool {
         false
     }
-    let _stranded = stranded_slots();
     let mut before = steam_controls_pads(true, not_running);
     before.apply(&steam_controls_arrival(0, 0x600)).unwrap();
     assert_eq!(before.warnings.snapshot()[0].code, "input_steam_controls");
@@ -342,7 +337,6 @@ fn memory_keeps_carried_steam_answers_not_yet_replayed() {
     fn running() -> bool {
         true
     }
-    let _stranded = stranded_slots();
     let mut pads = steam_controls_pads(true, running);
     pads.remember(PadMemory {
         steam_at_arrival: [(0, false)].into(),
@@ -370,7 +364,6 @@ fn steam_controls_outside_a_steam_app_keep_an_xbox_pad() {
         ASKED.fetch_add(1, Ordering::SeqCst);
         true
     }
-    let _stranded = stranded_slots();
     let mut pads = steam_controls_pads(false, running);
     pads.apply(&steam_controls_arrival(0, 0x600)).unwrap();
     pads.apply(&steam_controls_arrival(1, 0x608)).unwrap();
@@ -385,7 +378,6 @@ fn steam_controls_outside_a_steam_app_keep_an_xbox_pad() {
 /// and the last one leaving clears it too.
 #[test]
 fn the_steam_controls_warning_lasts_while_a_controller_has_it() {
-    let _stranded = stranded_slots();
     let mut pads = steam_controls_pads(true, || false);
     let warned = |pads: &Gamepads| {
         pads.warnings
@@ -463,7 +455,6 @@ fn steam_controls_say_why_they_got_no_steam_controller() {
 
 #[test]
 fn a_failed_plug_reports_the_drivers_error_not_full_slots() {
-    let _stranded = stranded_slots();
     let mut pads = broken_pads();
     pads.available = !0;
     let error = format!("{:#}", pads.ensure(0).unwrap_err());
@@ -480,7 +471,6 @@ fn usbip_attach_offloads_off_calling_thread_and_strands_unpluggable_temporary_pa
         atomic::{AtomicBool, Ordering},
     };
 
-    let _stranded = stranded_slots();
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let woke = Arc::new(AtomicBool::new(false));
 
@@ -637,7 +627,6 @@ fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_des
         RUNNING.load(Ordering::SeqCst)
     }
 
-    let _stranded = stranded_slots();
     // Desktop stream (`steam_app = false`), Automatic profile, Steam Deck Auto mode.
     let mut pads = steam_controls_pads(false, running);
     pads.available |= 1 << (VHF_DUALSENSE - 1);
@@ -832,7 +821,6 @@ fn physical_steam_controller_2026_selects_vhf_steam_instead_of_steam_deck_on_des
 fn vhf_steam_controller_suppresses_unchanged_controller_submits_during_trackpad_use() {
     use butterpollo_input_policy::input_policy::{CTYPE_STEAM, VHF_STEAM_CONTROLLER};
 
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.profile = VHF_STEAM_CONTROLLER;
     pads.available |= 1 << (VHF_STEAM_CONTROLLER - 1);
@@ -917,7 +905,6 @@ fn vhf_steam_controller_suppresses_unchanged_controller_submits_during_trackpad_
 
 #[test]
 fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
-    let _stranded = stranded_slots();
     use butterpollo_input_policy::input_policy::{
         GripTarget, PADDLES, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT,
     };

@@ -22,7 +22,6 @@ fn asked_of_the_driver(pads: &mut Gamepads, slot: u16) -> Vec<String> {
 
 #[test]
 fn the_first_controller_asks_for_the_sign_in_screen_before_it_plugs_in() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     assert_eq!(asked(), 0);
     pads.apply(&state(0, 1)).unwrap();
@@ -37,7 +36,6 @@ fn the_first_controller_asks_for_the_sign_in_screen_before_it_plugs_in() {
 
 #[test]
 fn it_is_asked_for_again_only_once_every_controller_has_left() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.apply(&state(0, 1)).unwrap();
     pads.apply(&state(1, 3)).unwrap();
@@ -80,7 +78,6 @@ fn the_input_of_a_dualsense_over_usbip_never_asks_again() {
 /// unplugged, no thread starts, and the PC's processes are not even listed.
 #[test]
 fn on_an_unlocked_pc_nothing_is_done_for_the_sign_in_screens_keyboard() {
-    let _stranded = stranded_slots();
     for in_front in [false, true] {
         pc(|pc| *pc = Pc::with_a_stale_keyboard(false, in_front));
         let mut pads = scripted_pads();
@@ -99,7 +96,6 @@ fn on_an_unlocked_pc_nothing_is_done_for_the_sign_in_screens_keyboard() {
 
 #[test]
 fn at_the_sign_in_screen_a_keyboard_of_another_scale_is_ended_before_the_first_controller() {
-    let _stranded = stranded_slots();
     pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
     let mut pads = scripted_pads();
     pads.apply(&state(0, 1)).unwrap();
@@ -117,7 +113,6 @@ fn at_the_sign_in_screen_a_keyboard_of_another_scale_is_ended_before_the_first_c
 /// With pads kept from an earlier stream, all of them go before the first one comes back.
 #[test]
 fn kept_controllers_are_plugged_in_again_for_a_fresh_keyboard() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.apply(&state(0, 1)).unwrap();
     pads.apply(&state(1, 3)).unwrap();
@@ -141,7 +136,6 @@ fn kept_controllers_are_plugged_in_again_for_a_fresh_keyboard() {
 /// would come in place of the one that was ended.
 #[test]
 fn a_keyboard_stays_while_another_controller_stays_plugged_in() {
-    let _stranded = stranded_slots();
     let stale = || pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
     let ended = || pc(|pc| pc.keyboards.is_empty()).unwrap();
     // Another device's pad, before this one's first.
@@ -181,7 +175,6 @@ fn a_keyboard_stays_while_another_controller_stays_plugged_in() {
 /// A pad that did not come back stayed listed without existing, and no later input plugged it in.
 #[test]
 fn a_controller_that_did_not_come_back_is_plugged_in_at_its_next_input() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.apply(&state(0, 1)).unwrap();
     pads.apply(&state(1, 3)).unwrap();
@@ -208,7 +201,6 @@ fn a_controller_that_did_not_come_back_is_plugged_in_at_its_next_input() {
 /// One the driver would not unplug is still there: nothing is plugged in over it.
 #[test]
 fn a_controller_that_would_not_go_is_left_as_it_is() {
-    let _stranded = stranded_slots();
     let mut pads = scripted_pads();
     pads.apply(&state(0, 1)).unwrap();
     let slot = pads.active[&0];
@@ -225,7 +217,6 @@ fn a_controller_that_would_not_go_is_left_as_it_is() {
 /// controller starts one, without the gamepad PIN numpad, so the sign-in screen is waited for.
 #[test]
 fn the_first_controller_behind_the_lock_picture_has_its_keyboard_replaced_later() {
-    let _stranded = stranded_slots();
     for (in_front, watches) in [(false, 1), (true, 0)] {
         pc(|pc| {
             *pc = Pc::with_a_stale_keyboard(true, in_front);
@@ -270,7 +261,6 @@ fn both_again(pads: &Gamepads) -> [String; 4] {
 
 #[test]
 fn once_the_sign_in_screen_shows_the_controllers_are_plugged_in_again_for_its_keyboard() {
-    let _stranded = stranded_slots();
     let mut pads = two_pads_and_a_keyboard_from_behind_the_picture();
     let again = both_again(&pads);
     // It left the front before the controllers' thread came to it: waited for once more.
@@ -304,7 +294,6 @@ fn once_the_sign_in_screen_shows_the_controllers_are_plugged_in_again_for_its_ke
 /// gamepad PIN numpad stayed away until the next first controller.
 #[test]
 fn a_due_replacement_waits_until_another_controller_has_gone() {
-    let _stranded = stranded_slots();
     let mut pads = two_pads_and_a_keyboard_from_behind_the_picture();
     let again = both_again(&pads);
     let other = Slot::reserve().unwrap();

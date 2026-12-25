@@ -86,14 +86,20 @@ pub(in crate::input) fn request(size: u32, id: Option<u32>) -> Vec<u8> {
     b
 }
 
+#[cfg(not(test))]
 pub(super) static SLOTS: std::sync::Mutex<[bool; 16]> = std::sync::Mutex::new([false; 16]);
+#[cfg(test)]
+crate::per_test::per_test!(pub(super) SLOTS: std::sync::Mutex<[bool; 16]>);
 /// Reserve a host-wide identity until its USB attachment is fully detached.
 pub(in crate::input) struct Slot(u16);
 /// Driver slots whose pad would not unplug when its session's gamepads closed. They stay
 /// reserved in [`SLOTS`], so no other pad is plugged over one the driver may still hold,
 /// until a later unplug of them succeeds.
+#[cfg(not(test))]
 pub(super) static STRANDED: std::sync::Mutex<BTreeSet<u16>> =
     std::sync::Mutex::new(BTreeSet::new());
+#[cfg(test)]
+crate::per_test::per_test!(pub(super) STRANDED: std::sync::Mutex<BTreeSet<u16>>);
 
 /// Unplugs stranded slots without holding [`SLOTS`] or [`STRANDED`] across driver calls,
 /// stopping on the first refused handle and returning any still-stranded slots to [`STRANDED`].
