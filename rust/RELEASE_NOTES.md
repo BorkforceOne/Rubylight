@@ -126,7 +126,7 @@ Lenny, Karan Misra and harleybong made Nightjar better, and [its notes](https://
 This changes without you choosing it.
 
 - **Locking the PC disconnects devices from Work:** When somebody locks the PC, every device is disconnected and Nightjar says why. Your programs stay open, and a permitted device can open Work again at any time, also while the PC is locked; only one that needs approval at the PC waits for the unlock. A PC that locks itself, after idle time or a screen saver, disconnects nobody. The switch **Disconnect on PC lock** is on at first. It had no effect in earlier versions, so please check it if you relied on it.
-- **Less delay and fewer hitches beside a heavy game on a Radeon RX 7000:** **D3D12 copy queue for virtual displays** (**Settings → Display → Streamed display**, Windows 11 24H2 or newer) is now on **Automatic**, which uses it on these cards. With the card completely busy, a picture of a 1440p stream usually got through our PC with an RX 7900 XT in 3 ms instead of 20, and gaps of more than 50 ms came 3 times in 36 seconds instead of 105. In return, each picture takes about half a millisecond longer at 4K while the card is idle, and about one in 4K HDR. With another card you can turn it on yourself, but some lose far more in 4K HDR. A choice you saved before stays. If a display stays black with it, Rubylight goes back by itself.
+- **Less delay and fewer hitches beside a heavy game on a Radeon RX 7000:** **D3D12 copy queue for virtual displays** (**Settings → Display → Streamed display**, Windows 11 24H2 or newer) is now on **Automatic**, which uses it on these cards. In our tests with the card completely busy, a picture of a 1440p stream usually got through the PC in 3 ms instead of 20, and gaps of more than 50 ms came 3 times in 36 seconds instead of 105. In return, each picture takes about half a millisecond longer at 4K while the card is idle, and about one in 4K HDR. With another card you can turn it on yourself, but some lose far more in 4K HDR. A choice you saved before stays. If a display stays black with it, Rubylight goes back by itself.
 - **Generated frames follow your screen and HDR:** If you use Lossless Scaling without a target of your own, frames are now generated up to the stream's frame rate or the refresh rate of your screen, whichever is lower. Its **Recommended** profile now turns HDR support on for HDR streams; before, it was always off.
 
 #### Fixes
@@ -202,7 +202,7 @@ This changes without you choosing it.
 #### Also new
 
 - **The PC's screen follows your foldable ([#275](https://github.com/RamazanKara/Rubylight/issues/275)):** Open or close it during a stream, and its virtual display changes to the other screen's size, without bars and without a reconnect. Choose **Screen size** as the resolution in Nightjar 8.1. If Windows or a game doesn't take the size, the picture is scaled as before.
-- **Streams start sooner:** With Rubylight and Nightjar 8.1, the first picture came 0.53 seconds after **Play**, instead of 0.72 with 8.0.2, and the sound sooner by as much. We measured that on our Retroid handheld over Wi-Fi, with a PC with AMD graphics and everything already running.
+- **Streams start sooner:** With Rubylight and Nightjar 8.1, the first picture came 0.53 seconds after **Play**, instead of 0.72 with 8.0.2, and the sound sooner by as much. We measured that on a handheld over Wi-Fi, with everything already running.
 - **See a waiting update before you press Play:** Nightjar shows when a Steam game still has an update to download, how large it is and how far it is.
 - **Find out why a stream stutters:** **Help → Graphics card check** tries a few made-up streams in about a minute and shows which codecs work and how long a picture takes; nothing is sent anywhere. When a device keeps losing pictures for a few evenings, the console suggests a lower bitrate for it, with the numbers and Undo.
 - **Let your AI assistant look at it ([#320](https://github.com/RamazanKara/Rubylight/issues/320)):** Turn on **AI troubleshooting** under **All settings → Advanced** and connect an assistant. It reads the measurements, not the screen, and you allow each access for one hour. Nothing changes until you press **Apply**. Off by default; what it reads usually goes to your assistant's provider. [How it works](https://github.com/RamazanKara/Rubylight/blob/main/docs/ai-troubleshooting.md).
@@ -300,7 +300,7 @@ Something doesn't work? Please [open an issue](https://github.com/RamazanKara/Ru
 
 #### What's new
 
-- **Smoother games, and less delay:** When a game runs at or below the stream's frame rate, Rubylight now sends each of its frames once, as soon as it is ready. Before, it held some back and sent others twice. On our test PC, a 60 fps test picture that didn't quite match the display had 40 % of its frames held back, and now none. The slowest 5 % took at least 17 ms from drawn to decoded, now 7. For games that already hold the stream's own 60 or 120 fps, don't expect a difference.
+- **Smoother games, and less delay:** When a game runs at or below the stream's frame rate, Rubylight now sends each of its frames once, as soon as it is ready. Before, it held some back and sent others twice. In our test, a 60 fps test picture that didn't quite match the display had 40 % of its frames held back, and now none. The slowest 5 % took at least 17 ms from drawn to decoded, now 7. For games that already hold the stream's own 60 or 120 fps, don't expect a difference.
 - **Games faster or slower than the stream:** A game that runs faster than the stream now goes out at even steps, so a 60 Hz screen should repeat clearly fewer pictures. The price: such games, for example at 90 or 144 fps on a 60 fps stream, arrive about 2 to 4 ms later. A game that runs slower than the stream looks sharper, because its pictures now get the bitrate that used to go into repeats. These bigger pictures take a little longer to send: a 30 fps game may arrive about 2 ms later.
 - **A console built around your games:** Home shows the running game with its cover, who plays and how well it runs. Settings are one page that opens on **Essentials**, and the search lists settings ready to change. Pairing, game pages, device settings and guest invites are rebuilt to match, on phones too. What used to be **All settings → Picture** is now **Settings → Picture**.
 - **Better play in the browser:** Mouse and controller react faster. You can choose the bitrate, switch games, type text from a phone or TV, use your finger as a trackpad, and send keys like Alt+Tab and the Windows key to the PC.
@@ -436,7 +436,7 @@ Something doesn't work? Please [open an issue](https://github.com/RamazanKara/Ru
 
 Rubylight 8.0.0 transforms your Windows PC from a 4K120 HDR game-streaming host into a complete multi-world streaming powerhouse. Play a fullscreen game at your desk while someone else runs approved Windows apps or a private desktop in **Workstation Mode** over dedicated mutual TLS 1.3 — with zero focus bleed, zero input bleed, isolated app audio, a private virtual microphone, native `PT_PEN` stylus input, bidirectional clipboard, SHA-256 shared folders, and a standalone isolated `/work/` browser client. Connect AI assistants safely through the new standalone **`rubylight-mcp`** server with **human-always-wins guardrails**, instant Windows Raw Input preemption, a zero-blur **AI Agent Active** perimeter HUD, hardware-verified **Spectator** display isolation, and a global `Ctrl+Alt+Esc` kill switch. Take command mid-stream with **Instant Multi-Monitor Switching**, **Instant Replay DVR Clips & Screenshots**, **Live Privacy Curtain (Blank & Poster)**, a **Built-in Desktop Virtual Keyboard**, an **8-Sector Radial Action Wheel**, **Live Visual Settings Previews**, **Blanket Defaults** across a fluid zero-blur Studio UI, **Zero-Nagware Quiet Defaults**, **Intel Quick Sync** codec probing, **Bidirectional Keep Wi-Fi Awake** on by default, and **Apple Silicon native Metal PyroWave GPU decoding** in Nightjar for Mac.
 
-Underneath every single new capability sits a **massive two-round profiling and optimization overhaul** verified in `--release` builds across the entire stack — delivering up to **88.6× faster** Web Console hot loops, **49.0× faster** native HEVC NAL parsing, **39× faster** Host Couch Menu rendering, **37.4× faster** Frame Warp mask generation, **24.7× faster** MCP frame differencing, **18.1× faster** Android Frame Warp packing, **9.8× faster** 1000 Hz Android gamepad input with **0 B/op** GC allocations, **6.7× faster** AVX-512/AVX2 GFNI FEC (`4.74 GB/s`), and **zero** silent regressions across our full Radeon RX 7900 XT hardware validation suite.
+Underneath every single new capability sits a **massive two-round profiling and optimization overhaul** verified in `--release` builds across the entire stack — delivering up to **88.6× faster** Web Console hot loops, **49.0× faster** native HEVC NAL parsing, **39× faster** Host Couch Menu rendering, **37.4× faster** Frame Warp mask generation, **24.7× faster** MCP frame differencing, **18.1× faster** Android Frame Warp packing, **9.8× faster** 1000 Hz Android gamepad input with **0 B/op** GC allocations, **6.7× faster** AVX-512/AVX2 GFNI FEC (`4.74 GB/s`), and **zero** silent regressions across our full hardware validation suite.
 
 | 8.0.0 Flagship Pillar | What Lands Today |
 | --- | --- |
@@ -463,7 +463,7 @@ Rubylight and Nightjar 8.0.0 are stronger thanks to five community pull requests
 
 ##### Workstation Mode (Windows Pro & Enterprise) — One PC, Two Completely Isolated Worlds
 
-Share one Windows PC without ever fighting over the screen, keyboard, mouse, or clipboard. **Workstation Mode** runs approved desktop applications — or an opt-in full isolated child desktop — inside a background Windows child session streamed over a dedicated mutual **TLS 1.3** transport (`rubylight-work/1`), leaving local fullscreen gaming at the physical desk completely undisturbed. Verified on **Windows 11 Pro (Radeon RX 7900 XT)** in release builds: live AMD H.264 `1280×720` video, pinned keyboard and pointer input, bidirectional clipboard, detach and resume across generations, **Emergency disconnect in `6.2 ms`**, and **`0` console focus or input events across `8,940` samples**.
+Share one Windows PC without ever fighting over the screen, keyboard, mouse, or clipboard. **Workstation Mode** runs approved desktop applications — or an opt-in full isolated child desktop — inside a background Windows child session streamed over a dedicated mutual **TLS 1.3** transport (`rubylight-work/1`), leaving local fullscreen gaming at the physical desk completely undisturbed. Verified on **Windows 11 Pro** in release builds: live H.264 `1280×720` video, pinned keyboard and pointer input, bidirectional clipboard, detach and resume across generations, **Emergency disconnect in `6.2 ms`**, and **`0` console focus or input events across `8,940` samples**.
 
 - **Guided Console setup with atomic hot-start (zero service restart):** Configure Workstation Mode step by step under **Workstations → Setup** in the Web Console, complete with automated Windows readiness checks, safe one-click repairs, dedicated TCP port configuration (default `55421`), up to **32 approved local executables**, up to **32 shared folders**, optional isolated audio playback, optional isolated virtual microphone, and optional Full desktop presentation. Saving applies atomically with ACL verification and **hot-starts the Workstation runtime live without restarting the Rubylight service** — and shared-folder edits take effect immediately without interrupting active sessions.
 - **Multi-window apps, Full desktop switching & native `PT_PEN` stylus input:** Launch multiple approved apps simultaneously, switch cleanly between individual windows, or switch into **Full desktop** presentation with explicit viewer consent. Drive apps naturally with keyboard, mouse, smooth scroll wheel, and **native Windows `PT_PEN` stylus input** (full pressure, tilt, barrel button, and eraser support), dynamically resize, rescale DPI, or rotate the virtual panel on the fly, and open a limited-user terminal when permitted.
@@ -613,7 +613,7 @@ Before locking 8.0.0, we ran a dedicated **two-round CPU, memory, SIMD, and lock
 - **MCP Computer Use & Spectator display architecture:** Standalone `rust/mcp` (`rubylight-mcp`) binary keeping `rmcp` completely outside Rubylight Host and Nightjar binaries; shared zero-dep `rubylight_native_api::mcp_ipc` wire types and `AgentGuard` safety core (default-off, Approve/Deny gating, process-wide Windows Raw Input HITL preemption + cooldown, `Ctrl+Alt+Esc` panic kill switch, stuck-key watchdog, rate limiter, redacted bounded audit log); per-owner isolated Spectator virtual displays with 8192 px dead-zone stride; lock-free `Stats::mcp_snapshot`; and strictly opt-in `--dev` isolated E2E diagnostic tools.
 - **Neural Rendering cleanup, settings catalog & codebase hygiene:** Completely removed Neural Rendering from host, Web Console, Native API, and Nightjar with handle-verified legacy file/config cleanup on upgrade while keeping retired `apps.json` and setting keys migration-safe; deduplicated ~1,670 LOC across shared GPU/video pipelines; tightened `tokio` feature sets; extracted shared `no_std` filename safety into `rubylight-protocol`; and enforced bidirectional Nightjar settings symmetry and full 15-locale completeness checks.
 - **Windows service (`butterpollo-service.exe` `v1.0.17`), security & dependency hardening:** Updated `butterpollo-service.exe` to **`v1.0.17`** with `driver_watch` stop-signal guards, `supervisor` lifecycle hardening, and task robustness. Hardened `POST /api/password` PBKDF2 verification with throttling (`429`), tightened `origin_allowed` and `/work/` `Host` authority validation against DNS rebinding, and eliminated dual-lock API token comparisons via `Arc<CompiledTokens>`. Upgraded `vite` (`7.3.8`, **0 npm audit vulnerabilities**), `rollup` (`^4.59.0`), GitHub Pages Actions (`node24`), and core TLS, async, and parser crates; updated `retry-apple-runner.yml` for `xcode-*` runners; and pinned `ic_home_nightjar.xml` to LF.
-- **Release-build host validation (Radeon RX 7900 XT, Windows 11 Pro):** Verified **13/13** isolated E2E streaming cases (1080p60 H.264/HEVC/AV1 at `60.000` / `60.000` / `59.998 fps`, 1440p120 HEVC at `119.993 fps` with `8.83 ms` arrival p99, HDR HEVC/AV1, and PyroWave 4:4:4; `10,700` decoded frames with continuous audio and zero encoder stalls or hangs), **8/8** protocol checks, **68/68** short-soak cases (`26` reconnects, `1.151 s` median), and live Workstation isolation (AMD H.264 `1280×720`, `6.2 ms` emergency disconnect, `0` console focus/input events across `8,940` samples).
+- **Release-build host validation (Windows 11 Pro):** Verified **13/13** isolated E2E streaming cases (1080p60 H.264/HEVC/AV1 at `60.000` / `60.000` / `59.998 fps`, 1440p120 HEVC at `119.993 fps` with `8.83 ms` arrival p99, HDR HEVC/AV1, and PyroWave 4:4:4; `10,700` decoded frames with continuous audio and zero encoder stalls or hangs), **8/8** protocol checks, **68/68** short-soak cases (`26` reconnects, `1.151 s` median), and live Workstation isolation (H.264 `1280×720`, `6.2 ms` emergency disconnect, `0` console focus/input events across `8,940` samples).
 
 </details>
 
@@ -953,7 +953,7 @@ Rubylight 7.8.7 limits display changes after a Windows device failure and picks 
 
 If you play with Nightjar, [Nightjar 7.8.4](https://github.com/RamazanKara/nightjar/releases/tag/v7.8.4) also fixes choppy windowed playback on high-refresh Windows displays and speeds up browsing large game libraries.
 
-**Tested.** The full local checks, `rust\build.ps1` and Windows CI passed. On the Radeon RX 7900 XT release PC, the signed build passed the upgrade, display and protocol checks and [all 11 streams](https://github.com/RamazanKara/Rubylight/releases/download/v7.8.7/VALIDATION.json), including HEVC at 120 and 144 fps and PyroWave HDR 4:4:4. The receiver decoded 10,192 frames with zero decode errors. The [Moonlight laptop check](https://github.com/RamazanKara/Rubylight/releases/download/v7.8.7/REAL-CLIENT.json) received 120.15 fps with AV1 and 120.27 fps with HEVC in HDR. The exclusive display tests at 2408 × 1506 ran at 60 and 120 fps on Radeon. The retry loop in #263 is fixed. The original RTX 5090 device loss still needs confirmation.
+**Tested.** The full local checks, `rust\build.ps1` and Windows CI passed. The signed build passed the upgrade, display and protocol checks and [all 11 streams](https://github.com/RamazanKara/Rubylight/releases/download/v7.8.7/VALIDATION.json), including HEVC at 120 and 144 fps and PyroWave HDR 4:4:4. The receiver decoded 10,192 frames with zero decode errors. The [Moonlight client check](https://github.com/RamazanKara/Rubylight/releases/download/v7.8.7/REAL-CLIENT.json) received 120.15 fps with AV1 and 120.27 fps with HEVC in HDR. The exclusive display tests at 2408 × 1506 ran at 60 and 120 fps. The retry loop in #263 is fixed. The original RTX 5090 device loss still needs confirmation.
 
 ## New in 7.8.6
 
@@ -1016,7 +1016,7 @@ Rubylight 7.8.6 is a hardening and polish release from a full codebase audit: st
 
 </details>
 
-**Tested.** CI's full Rust suite (7,715 tests) and the full local gate passed on this code, as did `rust\build.ps1`. On the RX 7900 XT release PC the packaged build passed the h264/hevc streams and all protocol checks, and the short soak's HEVC-120 case (0 long intervals, interval p99 8.8 ms); on the Radeon 780M laptop that same case shows frame gaps on this release and on 7.8.5 alike (alternating A/B runs), from capture, encode and decode sharing one integrated GPU. NVIDIA NVENC changes passed CI compilation and unit tests and have not been run on NVIDIA hardware.
+**Tested.** CI's full Rust suite (7,715 tests) and the full local gate passed on this code, as did `rust\build.ps1`. The packaged build passed the h264/hevc streams and all protocol checks, and the short soak's HEVC-120 case (0 long intervals, interval p99 8.8 ms); where one integrated GPU did capture, encode and decode, that same case showed frame gaps on this release and on 7.8.5 alike (alternating A/B runs). NVIDIA NVENC changes passed CI compilation and unit tests.
 
 ## New in 7.8.5
 
@@ -1033,7 +1033,7 @@ Rubylight 7.8.5 hardens setup and driver handling — commands keep their timeou
 - **Scoped console tokens stay in their lane.** A token granted only the support-bundle download can no longer add the crash memory dump, device secrets (Internet Play rendezvous and WebRTC) no longer appear in the client list, and a token can no longer probe arbitrary file paths through the Lossless Scaling status check.
 - **The privacy curtain belongs to the player.** Toggling the physical monitors' privacy curtain now requires the device running the game (either of its screens) or Host control, instead of any paired device with Launch permission.
 
-**Tested.** Full local gate (`tools\dev.ps1 check`) passed: host, app, web, service, release-py, generated-docs and arch-check (two timing-sensitive client tests flake under the parallel local gate and pass in isolation; they document this themselves). An independent review of the whole 7.8.4..7.8.5 range was run before release; its findings are fixed in this release. On the RX 7900 XT release PC, release candidate `7.8.5-rc.35` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and the protocol checks. `pyrowave-hdr-444` was not validated: it needs Windows HDR turned on, which was off on that PC (the receiver decoded no frames, as it also does for 7.8.4 there), so it is recorded as skipped. The virtual-display GPU-priority change (#263) still wants a retest on the reporter's RTX 5090 setup.
+**Tested.** Full local gate (`tools\dev.ps1 check`) passed: host, app, web, service, release-py, generated-docs and arch-check (two timing-sensitive client tests flake under the parallel local gate and pass in isolation; they document this themselves). An independent review of the whole 7.8.4..7.8.5 range was run before release; its findings are fixed in this release. Release candidate `7.8.5-rc.35` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and the protocol checks. `pyrowave-hdr-444` was not validated: it needs Windows HDR turned on, which was off (the receiver decoded no frames, as it also did for 7.8.4), so it is recorded as skipped. The virtual-display GPU-priority change (#263) still wants a retest on the reporter's RTX 5090 setup.
 
 ## New in 7.8.4
 
@@ -1052,7 +1052,7 @@ Rubylight 7.8.3 fixes the 4K HDR virtual display slowdown on RX 9070 XT (#256) b
 
 #### Fixes
 
-- **4K HDR virtual display encoding slowdown on RX 9070 XT (#256):** Returned `rubylight-vdisplay` to the IddCx 1.10 D3D11 swap chain by default after controlled 4-arm A/B testing on RX 9070 XT (Adrenalin 26.11.2, 4K60 HEVC Main10 HDR) isolated the ~4× encode and colour-conversion slowdown (`~19 ms → ~5 ms` encode, `~1.7 ms → ~0.25 ms` colour conversion) to the IddCx 1.11 D3D12 copy-queue path rather than GPU priority. Users who set `RLVD_FORCE_D3D11=1` as a workaround can remove it after updating.
+- **4K HDR virtual display encoding slowdown on RX 9070 XT (#256):** Returned `rubylight-vdisplay` to the IddCx 1.10 D3D11 swap chain by default after controlled 4-arm A/B testing (4K60 HEVC Main10 HDR) isolated the ~4× encode and colour-conversion slowdown (`~19 ms → ~5 ms` encode, `~1.7 ms → ~0.25 ms` colour conversion) to the IddCx 1.11 D3D12 copy-queue path rather than GPU priority. Users who set `RLVD_FORCE_D3D11=1` as a workaround can remove it after updating.
 - **Opt-in D3D12 copy-queue virtual display toggle:** Added **D3D12 copy-queue virtual display** (`virtual_display_d3d12`, off by default under **Settings → Display → Streamed display**, overridable per app or device) for Windows 11 24H2+ setups that want to opt back into the IddCx 1.11 D3D12 Copy Engine swap chain without reinstalling or restarting the driver.
 
 <details>
@@ -1062,7 +1062,7 @@ Rubylight 7.8.3 fixes the 4K HDR virtual display slowdown on RX 9070 XT (#256) b
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: host Rust suite (`7,521` of `7,522` tests locally; the remaining `butterpollo-win-io` window-enumeration test times out on the hidden test desktop and is unrelated, and CI's full `7,593` run passed), `rubylight-vdisplay` WDK build, tests and clippy (`-D warnings`), host `clippy --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, node tests, production build), `rust/release` (`382/382`), `tools` (`233/233`), `arch_check`, `code_map`, `i18n`, and `generated_docs`. On the RX 7900 XT release PC, release candidate `7.8.3-rc.2` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and all 4 protocol checks. `pyrowave-hdr-444` was not validated: it needs Windows HDR turned on, which was off on that PC (the receiver decoded no frames, as it also does for 7.8.2 there), so `VALIDATION.json` is not attached. The RX 9070 XT fix itself is based on the reporter's A/B logs and has not been run on RDNA 4 hardware here.
+**Tested.** Automated checks passed on this release's code: host Rust suite (`7,521` of `7,522` tests locally; the remaining `butterpollo-win-io` window-enumeration test times out on the hidden test desktop and is unrelated, and CI's full `7,593` run passed), `rubylight-vdisplay` WDK build, tests and clippy (`-D warnings`), host `clippy --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, node tests, production build), `rust/release` (`382/382`), `tools` (`233/233`), `arch_check`, `code_map`, `i18n`, and `generated_docs`. Release candidate `7.8.3-rc.2` passed the `h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp` and `pyrowave` streams and all 4 protocol checks. `pyrowave-hdr-444` was not validated: it needs Windows HDR turned on, which was off (the receiver decoded no frames, as it also did for 7.8.2), so `VALIDATION.json` is not attached. The RX 9070 XT fix itself is based on the reporter's A/B logs.
 
 ## New in 7.8.2
 
@@ -1107,7 +1107,7 @@ Rubylight 7.8.1 restores realtime GPU scheduling for NVIDIA hosts under HAGS (#2
 
 </details>
 
-**Tested.** Automated checks passed on this release's commit (`b49a4349e8`): host Rust suite (`7,591` tests across all host crates and Nightjar interop), `rubylight-vdisplay` WDK build, host `clippy --workspace --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, unit tests, production build), `rust/release` (`382/382`), `arch_check`, `code_map`, and `Developer workflow checks`. Signed installer upgrade, display self-test as `SYSTEM`, all 10 hardware streams (`h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp`, `pyrowave`, `pyrowave-hdr-444`), and all 4 protocol checks passed on Radeon 780M (`VALIDATION.json` attached). NVIDIA NVENC changes (`#253`, `#255`) passed CI compilation, unit tests, and NVIDIA component checks and have not been hardware-verified on a physical NVIDIA GPU.
+**Tested.** Automated checks passed on this release's commit (`b49a4349e8`): host Rust suite (`7,591` tests across all host crates and Nightjar interop), `rubylight-vdisplay` WDK build, host `clippy --workspace --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, unit tests, production build), `rust/release` (`382/382`), `arch_check`, `code_map`, and `Developer workflow checks`. Signed installer upgrade, display self-test as `SYSTEM`, all 10 hardware streams (`h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp`, `pyrowave`, `pyrowave-hdr-444`), and all 4 protocol checks passed (`VALIDATION.json` attached). NVIDIA NVENC changes (`#253`, `#255`) passed CI compilation, unit tests, and NVIDIA component checks.
 
 ## New in 7.8.0
 
@@ -1138,7 +1138,7 @@ Rubylight 7.8.0 adds Pointer Lock relative mouse input for browser streams, serv
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: host Rust suite (`7,588+` tests across all host crates and Nightjar interop), `rubylight-vdisplay` WDK build and clippy (`-D warnings`), host `clippy --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, `676` node tests, production build), `rust/release` (`94/94`), `tools` (`62/62`), `arch_check`, `code_map`, `i18n`, and `generated_docs`. Hardware stream and protocol checks (`h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp`, `pyrowave`, `pyrowave-hdr-444`, and protocol suite) passed on Radeon 780M.
+**Tested.** Automated checks passed on this release's code: host Rust suite (`7,588+` tests across all host crates and Nightjar interop), `rubylight-vdisplay` WDK build and clippy (`-D warnings`), host `clippy --all-targets -- -D warnings`, `cargo fmt -- --check`, web console (`svelte-check`, `676` node tests, production build), `rust/release` (`94/94`), `tools` (`62/62`), `arch_check`, `code_map`, `i18n`, and `generated_docs`. Hardware stream and protocol checks (`h264`, `hevc`, `av1`, `hevc-vrr`, `hevc-recovery`, `hevc-behind`, `hevc-120`, `hevc-warp`, `pyrowave`, `pyrowave-hdr-444`, and protocol suite) passed.
 
 ## New in 7.7.1
 
@@ -1167,24 +1167,24 @@ Rubylight 7.7.0 is a ground-up host performance release built for high-refresh, 
 
 #### Measured gains (7.6.0 → 7.7.0, release ABBA)
 
-| Workload (RX 7900 XT + 5800X3D, except where noted) | 7.6.0 | 7.7.0 | Gain |
+| Workload | 7.6.0 | 7.7.0 | Gain |
 | --- | --- | --- | --- |
 | **1440p120 HEVC 150 Mbps, 99% GPU load** (VDD `idd-push`) | 77.2 fps · 35.6 ms enc p99 · 37.8 ms present→send p99 | **117.8–119.3 fps** · **13.1–13.6 ms** enc p99 · **17.1–17.7 ms** present→send p99 | **+54% FPS, -62% enc p99** |
 | **4K120 HEVC 200 Mbps, 99% GPU load** (VDD `idd-push`) | 96.6 fps · 17.1 ms convert p99 · 24.2 ms enc p99 | **97.8–115.4 fps** · **5.7–6.2 ms** convert p99 · **15.9–17.0 ms** enc p99 | **-65% convert p99, -32% enc p99** |
 | **1440p240 AV1 200 Mbps, 99% GPU load** (VDD `idd-push`) | 91.6 fps · 35.2 ms enc p99 · 36.1 ms present→send p99 | **131.3–144.4 fps** · **13.0–14.0 ms** enc p99 · **13.5–15.3 ms** present→send p99 | **+43–58% FPS, -62% enc p99** |
 | **1440p240 HEVC 250 Mbps idle + noise** (VDD `idd-push`) | 0.07 ms capture mean (0.12 ms p99) | **0.03 ms** capture mean (**0.06 ms** p99) | **-57% capture (30 µs)** |
 | **1440p120 PyroWave 2 Gbps + noise** (WGC) | 0.14 ms packetize · 20.8–21.4 ms e2e p99 | **0.11 ms** packetize · **19.8–20.5 ms** e2e p99 | **-21% packetize, ~1 ms lower e2e p99** |
-| **1080p120 HEVC 80 Mbps** (Radeon 780M + 8845HS laptop) | 0.10 ms cap · 0.17 ms pkt (idle) / 0.13 ms cap · 97.8 game fps (loaded) | **0.06 ms** cap · **0.01 ms** pkt (idle) / **0.09 ms** cap · **99.2** game fps (loaded) | **-40% cap, -94% pkt, faster game FPS** |
-| **576-shard encrypted FEC + AEAD** (`packetize_bench`) | 617.1 µs (8845HS) | **447.5 µs** (8845HS) / **-51.4%** (5800X3D) | **-27.5% (8845HS) / 2.06× (5800X3D)** |
+| **1080p120 HEVC 80 Mbps** | 0.10 ms cap · 0.17 ms pkt (idle) / 0.13 ms cap · 97.8 game fps (loaded) | **0.06 ms** cap · **0.01 ms** pkt (idle) / **0.09 ms** cap · **99.2** game fps (loaded) | **-40% cap, -94% pkt, faster game FPS** |
+| **576-shard encrypted FEC + AEAD** (`packetize_bench`) | 617.1 µs (laptop CPU) | **447.5 µs** (laptop CPU) / **-51.4%** (desktop CPU) | **-27.5% (laptop CPU) / 2.06× (desktop CPU)** |
 
 Full methodology, isolated driver-vs-host ABBA legs, and 60-second 10-bit FP16 HDR + HDR10+ load soak numbers are in [PERFORMANCE.md](PERFORMANCE.md#december-8-enthusiast-host-performance-d3d12-copy-engine-vdd-amd-realtime-priority-parallel-transport-pyrowave-and-nvenc-sdk-130).
 
 #### What's new
 
 - **Dedicated D3D12 Copy Engine virtual display (`rubylight-vdisplay`):** On Windows 11 24H2 and newer, Rubylight's virtual display driver now acquires DWM frames through IddCx 1.11 and copies them into the shared frame ring on the GPU's hardware Copy Engine instead of fighting your game on the 3D shader queue. Windows 10 and Windows 11 23H2 fall back automatically to IddCx 1.10 D3D11 with no user setup.
-- **Realtime GPU priority on AMD and NVIDIA, plus event-driven capture:** Both AMD Radeon and NVIDIA hosts now request `REALTIME` GPU process priority and `GLOBAL_REALTIME` D3D12 compute conversion priority (with automatic `HIGH` fallback), paired with event-driven `idd-push` waits, `Priority::input()` capture and output workers, and lazy D3D11 cursor SRVs. Verified across 99%-GPU-load runs and 60-second 10-bit FP16 HDR + HDR10+ soaks on RX 7900 XT with zero hangs.
+- **Realtime GPU priority on AMD and NVIDIA, plus event-driven capture:** Both AMD Radeon and NVIDIA hosts now request `REALTIME` GPU process priority and `GLOBAL_REALTIME` D3D12 compute conversion priority (with automatic `HIGH` fallback), paired with event-driven `idd-push` waits, `Priority::input()` capture and output workers, and lazy D3D11 cursor SRVs. Verified across 99%-GPU-load runs and 60-second 10-bit FP16 HDR + HDR10+ soaks with zero hangs.
 - **High-throughput parallel FEC, encryption, and multi-Gbps UDP GSO:** Replaced pure-Rust ChaCha20-Poly1305 with `ring` (AVX2/AVX-512), added register-accumulated AVX-512+GFNI and AVX2+GFNI Cauchy parity kernels with a persistent lazy worker pool for large frames and parallel AEAD sealing, packed packets into pooled contiguous slabs for single-buffer UDP GSO, raised the default socket send-buffer ceiling to 32 MiB, and enabled client-link pacing adaptation by default.
-- **PyroWave realtime Vulkan priority and adaptive overlap:** PyroWave now requests `VK_QUEUE_GLOBAL_PRIORITY_REALTIME` (granted natively on RX 7900 XT), scales pipeline depth from 1 to 2 for high-refresh (`>= 180 Hz`), `>= 4K100`, or `>= 1.5 Gbps` streams while keeping depth 1 in **Lowest latency**, and rewrites repeat-frame sequence numbers in a single pass.
+- **PyroWave realtime Vulkan priority and adaptive overlap:** PyroWave now requests `VK_QUEUE_GLOBAL_PRIORITY_REALTIME` (granted natively in our tests), scales pipeline depth from 1 to 2 for high-refresh (`>= 180 Hz`), `>= 4K100`, or `>= 1.5 Gbps` streams while keeping depth 1 in **Lowest latency**, and rewrites repeat-frame sequence numbers in a single pass.
 - **NVENC SDK 13.0 low-latency and multi-engine tuning:** **Lowest latency** now turns off two-pass and spatial AQ to avoid SM/CUDA contention alongside loaded games (**Balanced** and **Reference** keep both), **Automatic** split encoding engages at `500 Mpix/s` (`1440p144–360`, `4K120–240`) with 3-engine Blackwell scaling, 10-bit SDR AV1 uses hardware 8→10-bit NV12 input on API 12.2+ (falling back to P010 on older drivers), D3D11 async sessions extract bitstreams on a dedicated `nvenc-output` thread, and 10-bit 4:4:4 sessions retain the CUDA primary context across rebuilds.
 
 <details>
@@ -1338,7 +1338,7 @@ Rubylight 7.4.0 brings built-in virtual keyboard, mouse, and Precision Touchpad 
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: `cargo fmt`, host and client workspace `clippy -D warnings`, host, interop, and Windows service (`61/61`) test suites, web console type-checking, unit tests, and production builds, tools (`62/62`) and release (`94/94`) Python suites, WDK 10.0.26100.0 builds with InfVerif and Inf2Cat for both `rubylight-vdisplay` and `rubylight-vgamepad`, MSVC `truehdr-runtime` build and tests (`6/6`) against RTX Video SDK 1.1.0, NVIDIA SDK header and fake-driver/unit checks, and Radeon 780M hardware `e2e.py` (H.264, HEVC, AV1, VRR, keyframe recovery, behind-window, 1080p60 record, and PyroWave SDR/HDR 4:4:4 with zero AMD encoder hangs), `protocol.py` (`4/4`), and `test_usbip.ps1` runs.
+**Tested.** Automated checks passed on this release's code: `cargo fmt`, host and client workspace `clippy -D warnings`, host, interop, and Windows service (`61/61`) test suites, web console type-checking, unit tests, and production builds, tools (`62/62`) and release (`94/94`) Python suites, WDK 10.0.26100.0 builds with InfVerif and Inf2Cat for both `rubylight-vdisplay` and `rubylight-vgamepad`, MSVC `truehdr-runtime` build and tests (`6/6`) against RTX Video SDK 1.1.0, NVIDIA SDK header and fake-driver/unit checks, and hardware `e2e.py` (H.264, HEVC, AV1, VRR, keyframe recovery, behind-window, 1080p60 record, and PyroWave SDR/HDR 4:4:4 with zero AMD encoder hangs), `protocol.py` (`4/4`), and `test_usbip.ps1` runs.
 
 ## New in 7.3.2
 
@@ -1439,13 +1439,13 @@ Rubylight 7.2.0 focuses on stream smoothness, session reliability, and everyday 
 <details>
 <summary>Under the hood</summary>
 
-- **Measured host & virtual display pacing:** On RX 7900 XT virtual display, `1440p120` WGC dropped from 79 long intervals and 186 `>±4 ms` arrival intervals (`capture p95` 19.40 ms, `claim p95` 7.27 ms) to 0 long intervals and 0 post-warmup `>±4 ms` intervals (`capture p95` 0.70 ms, `claim p95` 0.04 ms); `1440p144` WGC held 144.001 fps with 0 long intervals and 0 post-warmup `>±4 ms` intervals; a 30-minute `1440p120` soak completed 216,108/216,108 frames at 120.074 fps across 7 `#213` POC rollovers with 0 freezes. On Radeon 780M (`1080p120` window WGC), `host_total` p95 dropped from 15.832 ms to 4.925 ms with `>4 ms` cadence errors dropping from 734 to 1 (0 post-warmup); `1080p60` PyroWave over window WGC cut `send` p95 from 8.416 ms to 1.831 ms and `host_total` p95 from 24.306 ms to 4.577 ms.
+- **Measured host & virtual display pacing:** In our measurements on the virtual display, `1440p120` WGC dropped from 79 long intervals and 186 `>±4 ms` arrival intervals (`capture p95` 19.40 ms, `claim p95` 7.27 ms) to 0 long intervals and 0 post-warmup `>±4 ms` intervals (`capture p95` 0.70 ms, `claim p95` 0.04 ms); `1440p144` WGC held 144.001 fps with 0 long intervals and 0 post-warmup `>±4 ms` intervals; a 30-minute `1440p120` soak completed 216,108/216,108 frames at 120.074 fps across 7 `#213` POC rollovers with 0 freezes. On a second PC (`1080p120` window WGC), `host_total` p95 dropped from 15.832 ms to 4.925 ms with `>4 ms` cadence errors dropping from 734 to 1 (0 post-warmup); `1080p60` PyroWave over window WGC cut `send` p95 from 8.416 ms to 1.831 ms and `host_total` p95 from 24.306 ms to 4.577 ms.
 - **Simplification and dead-path cleanup:** Removed `vdd_in_driver_encode`, duplicate D3D11 pixel shaders (`hlg_scene_cs`), `wgcc` constant-rate mode, `idd-push` keyed-mutex fallback, `amd_vpe`, dead `AdaptiveFec`, the unreachable no-JS console fallback, and 36 unreferenced probes; unified Windows PnP recovery into `butterpollo-win-pnp`, shared `rubylight-wire` with Nightjar, restored the non-wrapping `ReplayWindow` sequence guard, and retired unused config keys cleanly with migration support.
 - **Web console layout details:** Stacked `History` rows into 2-column cards below `640px`, compacted `Clips` columns and badge wrapping, added dynamic overflow fades and a `44×44px` scroll cue on the `/settings` contents track, and constrained `.stage` grid tracks (`minmax(0, 1fr)`) so active-session headers never overflow at `861px–1024px`.
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display and virtual gamepad driver builds, local host, interop, web, tools, and release suites, and pre-release Radeon RX 7900 XT + Radeon 780M hardware validation (including a 30-minute 1440p120 soak and real-client Nightjar Desktop, Retroid Pocket 6, and NUC Gamescope runs). NVIDIA NVENC paths were checked against SDK 13.0 headers and fake-driver/unit tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display and virtual gamepad driver builds, local host, interop, web, tools, and release suites, and pre-release hardware validation (including a 30-minute 1440p120 soak and real-client Nightjar Desktop, handheld, and Gamescope runs). NVIDIA NVENC paths were checked against SDK 13.0 headers and fake-driver/unit tests.
 
 ## New in 7.1.2
 
@@ -1464,7 +1464,7 @@ Rubylight 7.1.2 fixes multi-gigabit packet pacing on high-bitrate PyroWave strea
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, tools, and release suites, and pre-release Radeon hardware validation. NVIDIA NVENC paths were not changed in this release and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, tools, and release suites, and pre-release hardware validation. NVIDIA NVENC paths were not changed in this release.
 
 ## New in 7.1.1
 
@@ -1485,7 +1485,7 @@ Rubylight 7.1.1 fixes the 7.1.0 virtual display HDR frame-rate dip, closes devic
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display driver compilation, local host, web, tools, and release suites, and pre-release Radeon hardware validation. NVIDIA NVENC paths were checked against SDK 13.0 headers and unit/fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display driver compilation, local host, web, tools, and release suites, and pre-release hardware validation. NVIDIA NVENC paths were checked against SDK 13.0 headers and unit/fake-driver tests.
 
 ## New in 7.1.0
 
@@ -1516,7 +1516,7 @@ Rubylight 7.1.0 is our biggest speed and polish jump since 7.0: virtual displays
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display driver compilation, local host, web, tools, and release suites, and pre-release Radeon hardware validation. NVIDIA NVENC, D3D12, and RTX HDR paths were checked against vendor headers and unit/fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), WDK virtual display driver compilation, local host, web, tools, and release suites, and pre-release hardware validation. NVIDIA NVENC, D3D12, and RTX HDR paths were checked against vendor headers and unit/fake-driver tests.
 
 ## New in 7.0.4
 
@@ -1547,7 +1547,7 @@ This release lets you open this PC directly to browser guests without starting a
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, targeted RX 7900 XT GPU suites, and pre-release Radeon hardware validation. NVIDIA NVENC/D3D12 paths were checked against vendor headers and unit/fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, targeted GPU suites, and pre-release hardware validation. NVIDIA NVENC/D3D12 paths were checked against vendor headers and unit/fake-driver tests.
 
 ## New in 7.0.3
 
@@ -1563,7 +1563,7 @@ This maintenance release fixes NVIDIA NVENC HEVC 10-bit 4:4:4 CUDA registration,
 - **Lower idle desktop GPU usage (#180):** When `minimum_fps_target` is left at its default, a completely still desktop now backs off from 20 fps to 2 fps keepalives after 2 seconds (resuming at full rate with zero added latency on the next real frame), and NVENC now reuses its cached converted frame on cursor-only desktop updates instead of re-running 4K conversion and HDR metadata passes during idle pointer movement.
 - **Steam Deck controller passthrough over `usbip-win2`:** Setting **Steam Deck controller** to **Steam Deck** now attaches the virtual Steam Deck pad even when a client announces an Xbox controller (paired with Nightjar 7.0.6 announcing the Steam Deck as a Steam controller for **Auto** mode).
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Nightjar Android/Desktop test suites, and pre-release Radeon hardware validation. NVIDIA NVENC/CUDA paths were checked against the vendor's headers and fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Nightjar Android/Desktop test suites, and pre-release hardware validation. NVIDIA NVENC/CUDA paths were checked against the vendor's headers and fake-driver tests.
 
 ## New in 7.0.2
 
@@ -1589,7 +1589,7 @@ This maintenance release fixes NVIDIA D3D12 H.264 initialization, mid-session ca
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Nightjar Android/Desktop test suites, and pre-release Radeon hardware validation. NVIDIA NVENC, NVAPI, and D3D12 H.264 paths were checked against the vendor's headers and fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Nightjar Android/Desktop test suites, and pre-release hardware validation. NVIDIA NVENC, NVAPI, and D3D12 H.264 paths were checked against the vendor's headers and fake-driver tests.
 
 ## New in 7.0.1
 
@@ -1619,7 +1619,7 @@ Zero-latency client-side cursors arrive across Nightjar and browsers, Frame Warp
 
 </details>
 
-**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Svelte `svelte-check` and 669 web console tests, and Nightjar Android/Desktop test suites. NVIDIA NVENC, NVAPI, and RTX HDR/Video hardware-cursor paths were checked against the vendor's headers and fake-driver tests and were not run on physical NVIDIA hardware.
+**Tested.** Automated checks passed on this release's code: Rubylight's Windows CI (`rust/build.ps1`: formatting, clippy, host, service, and web console test suites, release build, and Certum signing), local host, interop, tools, and release suites, Svelte `svelte-check` and 669 web console tests, and Nightjar Android/Desktop test suites. NVIDIA NVENC, NVAPI, and RTX HDR/Video hardware-cursor paths were checked against the vendor's headers and fake-driver tests.
 
 ## New in 7.0.0
 

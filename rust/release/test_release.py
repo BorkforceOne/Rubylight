@@ -56,7 +56,7 @@ class ReleaseVersions(unittest.TestCase):
     def test_a_stable_version_thanks_people_and_does_not_name_our_test_hardware(self):
         cargo, notes, out = self.root / 'Cargo.toml', self.root / 'rust/RELEASE_NOTES.md', self.root / 'body.md'
         text = cargo.read_text(encoding='utf-8')
-        thanks = '#### Thank you!\n\n- **Alex** (@alex) fixed it.\n\n'
+        thanks = '#### Thank you!\n\n- **Alex** (@alex) fixed it.\n\n#### Fixes\n\n'
         for version, section, problem in (
                 ('8.7.0', thanks + 'Half as many late pictures in our test streams.', ''),
                 ('8.7.0', 'Half as many late pictures.', 'no `Thank you!` section'),
