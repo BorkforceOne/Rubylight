@@ -515,7 +515,41 @@ mod tests {
         }
     }
 
-    /// The same with one that does nothing else, until it ends by itself after a while.
+    /// One that never shows an environment is waited for once, not on every look.
+    #[test]
+    fn a_program_without_an_environment_holds_nobody_up() {
+        struct Bare(Vec<std::process::Child>);
+        impl Drop for Bare {
+            fn drop(&mut self) {
+                for child in &mut self.0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let bare = Bare(
+            (0..8)
+                .map(|_| {
+                    let mut sleep = std::process::Command::new("sleep");
+                    sleep.arg("45").env_clear().spawn().unwrap()
+                })
+                .collect(),
+        );
+        let process = Process::shell("sleep 46", None, false, &none()).unwrap();
+        let ids = || process.process_ids().unwrap();
+        assert!(ids().contains(&process.pid));
+        let start = Instant::now();
+        for _ in 0..20 {
+            let ids = ids();
+            assert!(ids.contains(&process.pid));
+            assert!(bare.0.iter().all(|child| !ids.contains(&child.id())));
+        }
+        // 20 looks at 50 ms would be a second, and eight times that one after another.
+        let taken = start.elapsed();
+        assert!(taken < Duration::from_millis(900), "{taken:?}");
+    }
+
+    /// A process that does nothing but start programs, until it ends by itself after a while.
     #[test]
     #[ignore = "keeps a processor busy; run after a change to how members are found"]
     fn a_process_between_two_programs_still_belongs_to_its_command() {

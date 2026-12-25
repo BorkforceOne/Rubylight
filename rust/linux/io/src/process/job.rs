@@ -2,6 +2,7 @@
 use super::inspect::{creation_time, environment, pidfd, pids, signal, stat, wait_fd};
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{Read, Seek, Write},
     os::{
@@ -10,7 +11,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -65,11 +66,7 @@ impl Group {
         if let Some(cgroup) = &self.cgroup {
             collect(cgroup, &mut found);
         } else {
-            found = pids()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|pid| self.contains(*pid))
-                .collect();
+            found = self.marked(pids().unwrap_or_default());
         }
         found.retain(|pid| stat(*pid).is_some_and(|s| !matches!(s.state, 'Z' | 'X')));
         found
@@ -82,11 +79,13 @@ impl Group {
             collect(group, &mut ids);
             return ids;
         }
-        processes
-            .iter()
-            .filter(|p| p.started >= self.since && self.contains(p.pid))
-            .map(|p| p.pid)
-            .collect()
+        self.marked(
+            processes
+                .iter()
+                .filter(|p| p.started >= self.since)
+                .map(|p| p.pid)
+                .collect(),
+        )
     }
 
     /// Verify membership *after* obtaining a pidfd. The process read during enumeration
@@ -104,38 +103,79 @@ impl Group {
                     })
             });
         }
-        // During exec /proc can briefly expose no environment. A launcher may also
-        // discard it entirely. The original pidfd still identifies that one process.
-        self.leader
-            .as_ref()
-            .is_some_and(|(id, fd)| *id == pid && super::inspect::alive(fd))
-            || self.marked(pid)
+        !self.marked(vec![pid]).is_empty()
     }
 
-    /// Whether `pid` has the command's marker. While a process starts another program its
-    /// environment is empty or denied for a moment, and it is asked again: missed there, the last
-    /// one of a command would outlive its session.
-    fn marked(&self, pid: u32) -> bool {
-        const LOOKS: u32 = 50;
-        for look in 1..=LOOKS {
-            if let Some(raw) = environment(pid).filter(|raw| !raw.is_empty()) {
-                return has_marker(&raw, &self.marker);
-            }
-            // Nobody else's process is the command's, nor an older one. An ended one has no time.
-            if look == LOOKS || !ours(pid) || creation_time(pid) < self.since.max(1) {
+    /// Those of `pids` that are the command's, by its marker. While a process starts another
+    /// program its environment is empty or denied for a moment, and it is asked again: missed
+    /// there, the last one of a command would outlive its session.
+    fn marked(&self, pids: Vec<u32>) -> Vec<u32> {
+        const PATIENCE: Duration = Duration::from_millis(50);
+        /// Processes that showed none for that long, and when they started. Some never do: they
+        /// are looked at on every pass, but waited for only once.
+        static SILENT: Mutex<BTreeSet<(u32, u64)>> = Mutex::new(BTreeSet::new());
+        let silent = || SILENT.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut looks: Vec<_> = pids.iter().map(|pid| self.look(*pid)).collect();
+        // One that shows its environment again is waited for the next time it doesn't.
+        silent().retain(|(pid, _)| {
+            let at = pids.iter().position(|id| id == pid);
+            at.is_none_or(|at| looks[at].is_none())
+        });
+        // Nobody else's process is the command's, nor an older one. An ended one has no time.
+        let mut open: Vec<_> = (0..pids.len())
+            .filter(|at| looks[*at].is_none() && ours(pids[*at]))
+            .map(|at| (at, creation_time(pids[at])))
+            .filter(|(at, started)| {
+                *started >= self.since.max(1) && !silent().contains(&(pids[*at], *started))
+            })
+            .collect();
+        let end = Instant::now() + PATIENCE;
+        while !open.is_empty() {
+            if Instant::now() >= end {
+                let mut silent = silent();
+                if silent.len() > 1024 {
+                    silent.clear();
+                }
+                silent.extend(open.iter().map(|(at, started)| (pids[*at], *started)));
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
+            open.retain(|(at, started)| {
+                looks[*at] = self.look(pids[*at]);
+                looks[*at].is_none() && creation_time(pids[*at]) == *started
+            });
         }
-        false
+        pids.into_iter()
+            .zip(looks)
+            .filter_map(|(pid, look)| (look == Some(true)).then_some(pid))
+            .collect()
+    }
+
+    /// Whether `pid` is the command's, or None while it shows no environment.
+    fn look(&self, pid: u32) -> Option<bool> {
+        // A launcher may discard its environment entirely. The original pidfd still identifies
+        // that one process.
+        if self
+            .leader
+            .as_ref()
+            .is_some_and(|(id, fd)| *id == pid && super::inspect::alive(fd))
+        {
+            return Some(true);
+        }
+        environment(pid)
+            .filter(|raw| !raw.is_empty())
+            .map(|raw| has_marker(&raw, &self.marker))
     }
 }
 
 /// Whether an environment names the command `marker`. A shell reading its variables ends each name
-/// where its `=` was, for a moment.
+/// where its `=` was, for a moment. An entry cut off by the read limit doesn't count.
 fn has_marker(raw: &[u8], marker: &str) -> bool {
     let mut named = false;
-    raw.split(|b| *b == 0).any(|entry| {
+    raw.split_inclusive(|b| *b == 0).any(|entry| {
+        let Some(entry) = entry.strip_suffix(&[0]) else {
+            return false;
+        };
         if std::mem::replace(&mut named, entry == MARKER.as_bytes()) && entry == marker.as_bytes() {
             return true;
         }
@@ -344,6 +384,8 @@ mod tests {
             (&b"A=1\0RUBYLIGHT_JOB=7.a.1\0B=2\0"[..], true),
             (b"A\x001\0RUBYLIGHT_JOB\x007.a.1\0B=2\0", true),
             (b"RUBYLIGHT_JOB=7.a.12\0", false),
+            (b"A=1\0RUBYLIGHT_JOB=7.a.1", false),
+            (b"RUBYLIGHT_JOB\x007.a.1", false),
             (b"RUBYLIGHT_JOB\x007.a.12\0", false),
             (b"RUBYLIGHT_JOB\0A=1\x007.a.1\0", false),
             (b"MY_RUBYLIGHT_JOB=7.a.1\0OTHER=7.a.1\x007.a.1\0", false),
