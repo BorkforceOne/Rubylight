@@ -513,6 +513,22 @@ fn steady_slower_source_scales_budget_within_60hz_burst_cap_without_pause_bursts
     }
 }
 #[test]
+fn first_fit_skips_four_byte_tails_and_reuses_the_next_same_size_record() {
+    // The first packet has 496 bytes free. Skip the 492, take the earliest
+    // fits (including both 124s in order) before the later exact 496.
+    let sizes = [492, 120, 124, 128, 124, 16, 8, 8, 496];
+    let input = frame(&(0..).zip(sizes).collect::<Vec<_>>());
+    let packed = record_frame(&input, 512, 4096).unwrap();
+    let placed = records(&packed).unwrap();
+    // In the next packet the 492 leaves 20 bytes. Only one 8 fits before
+    // 12 bytes of padding, then the second 8 follows the deferred 16.
+    let order: Vec<_> = placed.iter().map(|r| r.index).collect();
+    assert_eq!(order, [1, 2, 3, 4, 0, 6, 5, 7, 8]);
+    let offsets: Vec<_> = placed.iter().map(|r| r.offset).collect();
+    assert_eq!(offsets, [8, 128, 252, 380, 504, 996, 1016, 1032, 1528]);
+}
+
+#[test]
 fn aligned_records_keep_coarse_first_and_restart_after_loss() {
     let original = frame(&[(24, 40), (0, 16), (1, 60), (27, 100), (26, 12)]);
     let packed = record_frame(&original, 64, 10000).unwrap();

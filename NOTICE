@@ -10,6 +10,10 @@ client/protocol/client/src/session/net.rs, net/batch.rs, net/mmsg.rs and
 net/tests/batch.rs.
 The moonlight-common-c attribution below applies.
 
+Rubylight also sped up the search for PyroWave records that fit each packet
+in rust/core/media-policy/src/pyrowave/pack.rs, with corresponding changes
+in encode.rs and tests.rs. The PyroWave protocol attribution below applies.
+
 Modifications to ported code on 2026-12-24
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
