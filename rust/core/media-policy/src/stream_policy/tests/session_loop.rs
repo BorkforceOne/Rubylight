@@ -592,17 +592,19 @@ fn a_chat_that_repaints_beside_a_game_costs_it_no_frame() {
     assert!(late <= 3, "{late}");
 }
 #[test]
-fn slower_chat_repaints_do_not_restart_the_slots_on_the_wrong_window() {
-    // At 50 Hz a repaint can be far enough from the previous claim to go
-    // out on arrival. It is not a change from a faster game to a slower one.
+fn chat_bursts_do_not_restart_the_slots_on_the_wrong_window() {
+    // A repaint can be far enough from the previous claim to go out on
+    // arrival. It is not a change from a faster game to a slower one.
     let game: Vec<_> = (0..1_350)
         .map(|i| f64::from(i) * 1000. / 60. + 0.4 * noise(i as usize, 5))
         .collect();
-    let chat: Vec<_> = (0..13 * 16)
-        .map(|i| 1_500. * f64::from(i / 16 + 1) + 15. + f64::from(i % 16) * 20.)
-        .collect();
-    let late = late_beside(&game, &chat, 1_000.);
-    assert!(late <= 21, "{late}");
+    for (offset, interval, limit) in [(15., 20., 21), (0., 8., 22)] {
+        let chat: Vec<_> = (0..13 * 16)
+            .map(|i| 1_500. * f64::from(i / 16 + 1) + offset + f64::from(i % 16) * interval)
+            .collect();
+        let late = late_beside(&game, &chat, 1_000.);
+        assert!(late <= limit, "{interval} ms repaints: {late} late frames");
+    }
 }
 
 #[test]

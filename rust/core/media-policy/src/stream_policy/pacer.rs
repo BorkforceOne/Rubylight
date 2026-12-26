@@ -1099,8 +1099,7 @@ impl Pacer {
             // can otherwise put the slots on the chat's beat.
             let slowed = self
                 .sustained
-                .zip(self.source_rate)
-                .is_some_and(|(old, recent)| old < recent.mul_f64(Self::SURPLUS));
+                .is_some_and(|interval| interval < self.period - self.period / 8);
             if self.fixed_refresh
                 && (!place || slowed)
                 && was_arriving
