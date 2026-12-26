@@ -13,6 +13,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.AudioDeviceInfoBuilder;
 import org.robolectric.util.ReflectionHelpers;
@@ -310,12 +311,12 @@ public class AndroidAudioOutputTest {
         }
 
         @Override AudioDeviceInfo preferredOutputDevice() {
-            return output;
+            return output != null ? output : super.preferredOutputDevice();
         }
 
         @Override int[][] attachedOutputs() {
             if (attached != null) return attached;
-            return output == null ? new int[0][] : new int[][] {{output.getId(), output.getType()}};
+            return output == null ? super.attachedOutputs() : new int[][] {{output.getId(), output.getType()}};
         }
 
         void playSecond() {
@@ -357,6 +358,7 @@ public class AndroidAudioOutputTest {
     private static AudioDeviceInfo output(int type, int id) {
         AudioDeviceInfo device = AudioDeviceInfoBuilder.newBuilder().setType(type).build();
         Object port = ReflectionHelpers.getField(device, "mPort");
+        ReflectionHelpers.setField(port, "mName", "Test output");
         ReflectionHelpers.setField(ReflectionHelpers.getField(port, "mHandle"), "mId", id);
         ReflectionHelpers.setField(port, "mChannelMasks", new int[]{AudioFormat.CHANNEL_OUT_5POINT1});
         ReflectionHelpers.setField(port, "mChannelIndexMasks", new int[0]);
@@ -416,35 +418,56 @@ public class AndroidAudioOutputTest {
         renderer.cleanup();
     }
 
-    @Test public void automaticKeepsTheControllerExceptionAndRetriesOnlyTheChosenHdmi() {
-        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
+    @Test public void automaticLeavesTheControllerAndRetriesOnlyTheChosenHdmi() {
+        checkControllerRoute(true);
+    }
+
+    @Test public void automaticKeepsTheControllerExceptionOnStaleHdmi() {
+        checkControllerRoute(false);
+    }
+
+    private void checkControllerRoute(boolean controllerTookOver) {
+        Context app = RuntimeEnvironment.getApplication();
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(app);
+        AudioDeviceInfo first = output(AudioDeviceInfo.TYPE_HDMI, 12);
+        AudioDeviceInfo controller = output(AudioDeviceInfo.TYPE_USB_DEVICE, 18);
+        ReflectionHelpers.setField(ReflectionHelpers.getField(controller, "mPort"), "mName", "DualSense Wireless Controller");
+        var manager = Shadows.shadowOf(app.getSystemService(AudioManager.class));
+        manager.setOutputDevices(List.of(first, controller));
         assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
         RecordingTrack track = renderer.createdTracks.get(0);
-        track.routed = output(AudioDeviceInfo.TYPE_HDMI, 12);
+        track.routed = first;
         renderer.playSecond();
-        // Automatic selects ARC over HDMI when a controller would otherwise take over the sound.
-        renderer.output = output(AudioDeviceInfo.TYPE_HDMI_ARC, 16);
-        renderer.attached = new int[][] {{16, AudioDeviceInfo.TYPE_HDMI_ARC},
-                {17, AudioDeviceInfo.TYPE_HDMI}, {18, AudioDeviceInfo.TYPE_USB_DEVICE}};
+        assertEquals(List.of(first), track.requests);
+        // Automatic prefers ARC to HDMI whether Android already switched to USB or still reports the old sink.
+        AudioDeviceInfo arc = output(AudioDeviceInfo.TYPE_HDMI_ARC, 16);
+        manager.setOutputDevices(List.of(arc, output(AudioDeviceInfo.TYPE_HDMI, 17), controller));
+        if (controllerTookOver) track.routed = controller;
         renderer.playSecond();
-        renderer.attached = new int[][] {{16, AudioDeviceInfo.TYPE_HDMI_ARC}, {18, AudioDeviceInfo.TYPE_USB_DEVICE}};
+        manager.setOutputDevices(List.of(arc, controller));
         renderer.playSecond();
-        assertEquals(List.of(renderer.output), track.requests);
+        assertEquals(List.of(first, arc), track.requests);
         renderer.cleanup();
     }
 
     @Test public void automaticDoesNotPinTheTrackToHdmiOrDisplaceHeadphones() {
-        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
-        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
-        RecordingTrack track = renderer.createdTracks.get(0);
-        track.routed = output(AudioDeviceInfo.TYPE_HDMI, 12);
-        renderer.playSecond();
-        renderer.attached = new int[][] {{17, AudioDeviceInfo.TYPE_HDMI}};
-        track.routed = output(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 18);
-        renderer.playSecond();
-        assertTrue(track.requests.isEmpty());
-        assertTrue(audioReport(), audioReport().contains("route=bluetooth-a2dp"));
-        renderer.cleanup();
+        for (int type : new int[]{AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE}) {
+            Context app = RuntimeEnvironment.getApplication();
+            MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(app);
+            assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+            RecordingTrack track = renderer.createdTracks.get(0);
+            track.routed = output(AudioDeviceInfo.TYPE_HDMI, 12);
+            renderer.playSecond();
+            track.routed = output(type, 18);
+            ReflectionHelpers.setField(ReflectionHelpers.getField(track.routed, "mPort"), "mName", "USB headphones");
+            Shadows.shadowOf(app.getSystemService(AudioManager.class)).setOutputDevices(
+                    List.of(output(AudioDeviceInfo.TYPE_HDMI, 17), track.routed));
+            renderer.playSecond();
+            assertTrue(track.requests.isEmpty());
+            assertTrue(audioReport(), audioReport().contains("route=" + AudioDiagnostics.typeName(type)));
+            renderer.cleanup();
+        }
     }
 
     @Test public void multichannelTrackNeverRequestsLowLatencyNeverInflatesAndNeverShrinks() {

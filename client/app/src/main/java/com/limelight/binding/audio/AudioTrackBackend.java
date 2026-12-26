@@ -83,7 +83,11 @@ final class AudioTrackBackend {
         int type = routed == null ? -1 : routed.getType();
         if (routeChecks == 0) return type;
         int previous = lastHdmi;
-        if (routed != null) lastHdmi = AudioOutputSupport.isHdmi(type) ? routed.getId() : 0;
+        if (routed != null) {
+            if (AudioOutputSupport.isHdmi(type)) lastHdmi = routed.getId();
+            else if (lastHdmi != 0 && (!AudioOutputSupport.OUTPUT_AUTO.equals(preference)
+                    || !AudioOutputSupport.routedToController(context, routed))) lastHdmi = 0;
+        }
         int maximum = 0;
         try {
             // Android can include Dolby in these counts. They describe the sink, not the wire format.

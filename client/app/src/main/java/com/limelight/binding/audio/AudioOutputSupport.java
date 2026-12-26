@@ -84,6 +84,34 @@ final class AudioOutputSupport {
         }
     }
 
+    private static OutputDevice[] describeOutputs(AudioDeviceInfo[] devices) {
+        OutputDevice[] snapshots = new OutputDevice[devices.length];
+        for (int i = 0; i < devices.length; i++) {
+            CharSequence product = devices[i].getProductName();
+            snapshots[i] = new OutputDevice(devices[i].getId(), devices[i].getType(),
+                    product != null ? product.toString() : null);
+        }
+        return snapshots;
+    }
+
+    /** Apply Automatic's controller exception to the device Android actually picked during HDMI re-lock. */
+    static boolean routedToController(Context context, AudioDeviceInfo routed) {
+        if (!isUsbOutputType(routed.getType()) || context == null) return false;
+        try {
+            AudioManager manager = context.getSystemService(AudioManager.class);
+            if (manager == null) return false;
+            OutputDevice[] outputs = describeOutputs(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
+            SonyControllerUsbInfo usb = sonyControllerUsbInfo(context);
+            boolean generic = shouldUseGenericControllerHeuristic(outputs, usb.attached, usb.productNames);
+            for (OutputDevice output : outputs) {
+                if (output.id == routed.getId()) return isControllerUsbAudio(output, generic, usb.productNames);
+            }
+        } catch (RuntimeException unavailable) {
+            // An unrecognized USB device might be headphones. Leave it alone.
+        }
+        return false;
+    }
+
     /** Resolves the preferred Android {@link AudioDeviceInfo} for playback, or {@code null} for system default. */
     static AudioDeviceInfo findPreferredOutputDevice(Context context, String preference) {
         if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
@@ -94,12 +122,7 @@ final class AudioOutputSupport {
             if (manager == null) return null;
             AudioDeviceInfo[] devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
             if (devices == null || devices.length == 0) return null;
-            OutputDevice[] snapshots = new OutputDevice[devices.length];
-            for (int i = 0; i < devices.length; i++) {
-                CharSequence product = devices[i].getProductName();
-                snapshots[i] = new OutputDevice(devices[i].getId(), devices[i].getType(),
-                        product != null ? product.toString() : null);
-            }
+            OutputDevice[] snapshots = describeOutputs(devices);
             PackageManager pm = context.getPackageManager();
             boolean isTv = pm != null && (pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
                     || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK));
