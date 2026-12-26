@@ -1332,7 +1332,7 @@ fn a_row_set_back_to_its_default_stays_while_its_field_has_focus() {
         .expect("AccessKit is on")
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == Role::TextInput && n.label() == Some(label))
+        .find(|(_, n)| n.role() == Role::PasswordInput && n.label() == Some(label))
         .map(|(_, n)| n.bounds().expect("laid out"))
         .expect("the secret's field");
     f.click_at(

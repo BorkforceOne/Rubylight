@@ -2479,11 +2479,12 @@ fn customized_only_keeps_one_control_center_button_after_reset() {
 fn customized_only_includes_configured_artwork_sources() {
     let mut f = fresh_settings(1280.0);
     f.l.settings = Settings::default();
-    f.l.game_info_keys.steamgriddb = "key".into();
+    f.l.game_info_keys.steamgriddb = "sample-artwork-key".into();
     f.l.game_info_keys.igdb_client_id = "id".into();
     f.settle();
     click_customized(&mut f);
     assert!(shows(&f, "SteamGridDB API key"));
+    assert!(!shows(&f, "sample-artwork-key"));
     assert!(shows(&f, "IGDB client ID"));
     assert!(!shows(&f, "IGDB client secret"));
 }

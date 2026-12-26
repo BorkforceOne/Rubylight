@@ -1,5 +1,5 @@
 ## en
-- Settings has a "Customized settings" page: every setting you changed from its default, from all sections, in one list.
+- Open **Customized settings** to see what you changed and jump to each setting. Thanks to **Jason Tsorlinis** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 
 ## desktop
-- "Customized only" under Settings' search field shows just the settings you changed from their defaults, from all sections.
+- Turn on **Customized only** under the search field to see just the settings you changed. Thanks to **Jason Tsorlinis** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).

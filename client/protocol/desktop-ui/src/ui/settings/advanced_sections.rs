@@ -221,13 +221,14 @@ pub(super) fn draw_advanced_sections(
     if !layered {
         rows.group(en("Artwork and game info"));
         let mut left = false;
-        let mut key_field = |ui: &mut Ui, value: &mut String| {
+        let mut key_field = |ui: &mut Ui, value: &mut String, secret: bool| {
             let response = ui
                 .scope(|ui| {
                     ui.visuals_mut().widgets.inactive.bg_stroke =
                         Stroke::new(1.0, *OUTLINE_VARIANT);
                     ui.add(
                         egui::TextEdit::singleline(value)
+                            .password(secret)
                             .desired_width(280.0)
                             .char_limit(200)
                             .font(regular(text::BODY))
@@ -248,7 +249,7 @@ pub(super) fn draw_advanced_sections(
             "SteamGridDB API key",
             "Fetch missing cover art from SteamGridDB (sends game names). Leave empty to use only covers from your PC.",
             |ui, _| {
-                let field = key_field(ui, &mut game_info_keys.steamgriddb);
+                let field = key_field(ui, &mut game_info_keys.steamgriddb, true);
                 links.push((COVER_KEY_LINK, field.clone()));
                 field
             },
@@ -262,7 +263,7 @@ pub(super) fn draw_advanced_sections(
             &[],
             "IGDB client ID",
             "Fetch genres, themes, and playtimes from IGDB using a Twitch developer app (sends game names).",
-            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_id),
+            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_id, false),
         );
         rows.action("igdb_client_secret");
         // Game facts need both: the secret does nothing until the client ID is set.
@@ -277,7 +278,7 @@ pub(super) fn draw_advanced_sections(
             &[],
             "IGDB client secret",
             "Client secret paired with your IGDB client ID above.",
-            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_secret),
+            |ui, _| key_field(ui, &mut game_info_keys.igdb_client_secret, true),
         );
         if left {
             let trimmed = nightjar_policy::game_info::job::Keys {
