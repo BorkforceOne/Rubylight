@@ -50,6 +50,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **Picture and sound**
 
+- On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
 - A receiver could stay in stereo when Android reconnected HDMI as a stream started. Nightjar now checks the surround output again during startup and follows the selected output if it changes.
 - On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
@@ -58,7 +59,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 Nightjar skips extra work when packets arrive in order or a PyroWave block is already complete. In our measurements, this step cut processing time by 8.8% for a 30-packet HEVC picture and by 12.3% for early delivery of a PyroWave picture. These figures cover packet handling alone.
 
-On Android, Nightjar can match timing reports that arrive before the picture without searching the entire frame history.
+On Android, launching a game no longer builds a second copy of the whole game list in Java. Nightjar can match timing reports that arrive before the picture without searching the entire frame history.
 
 </details>
 
