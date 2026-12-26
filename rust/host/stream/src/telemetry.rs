@@ -92,23 +92,22 @@ fn gpu_usage_for_adapter(value: &Value, adapter_name: &str) -> Option<u8> {
     let pct_of = |gpu: &Value| {
         gpu["metrics"]["gpu_usage_percent"]
             .as_f64()
-            .filter(|pct| pct.is_finite() && *pct >= 0.0)
-            .map(|pct| pct.round().clamp(0.0, 100.0) as u8)
+            .filter(|pct| (0.0..=100.0).contains(pct))
+            .map(|pct| pct.round() as u8)
     };
     let target = adapter_name.trim();
     if !target.is_empty() {
-        let matched = gpus
-            .iter()
-            .filter(|gpu| {
-                gpu["name"]
-                    .as_str()
-                    .is_some_and(|name| name.trim().eq_ignore_ascii_case(target))
-            })
-            .filter_map(pct_of)
-            .max();
-        if matched.is_some() || gpus.iter().any(|gpu| gpu["name"].as_str().is_some()) {
-            return matched;
+        let mut matched = gpus.iter().filter(|gpu| {
+            gpu["name"]
+                .as_str()
+                .is_some_and(|name| name.trim().eq_ignore_ascii_case(target))
+        });
+        let gpu = matched.next()?;
+        // A model name alone cannot tell which of two identical cards drives the stream.
+        if matched.next().is_some() {
+            return None;
         }
+        return pct_of(gpu);
     }
     gpus.iter().filter_map(pct_of).max()
 }
@@ -160,6 +159,18 @@ fn store_gpu_busy(adapter: &str, unix_ms: u64, pct: u8) {
     GPU_BUSY_PACKED.store(0, Ordering::Release);
     GPU_BUSY_ADAPTER_HASH.store(gpu_busy_adapter_hash(adapter), Ordering::Release);
     GPU_BUSY_PACKED.store(pack_gpu_busy(unix_ms, pct), Ordering::Release);
+}
+
+fn refresh_gpu_busy(value: &Value, adapter: Option<&str>) {
+    if let Some(adapter) = adapter
+        && let Some(at) = value["sampled_at_unix_ms"].as_u64()
+        && let Some(busy) = gpu_usage_for_adapter(value, adapter)
+    {
+        store_gpu_busy(adapter, at, busy);
+    } else {
+        // A failed sample supersedes the last good one even before its age limit.
+        clear_gpu_busy();
+    }
 }
 
 fn read_gpu_busy_for(adapter: &str, now_ms: u64) -> (Option<u8>, bool) {
@@ -511,41 +522,27 @@ fn run(host: Weak<Host>, requests: mpsc::Receiver<Request>) {
             selected = collector_metrics;
             cached = None;
         }
-        if cached
+        let resample = cached
             .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() >= sample_interval)
-        {
+            .is_none_or(|(at, _)| at.elapsed() >= sample_interval);
+        if resample {
             let sample = collector.as_mut().unwrap().sample();
             let now_ms = unix_ms_now();
             let mut value = serde_json::to_value(sample).unwrap();
             value["version"] = json!(1);
             value["sampled_at_unix_ms"] = json!(now_ms);
-            if clamping {
-                if let Some(adapter) =
-                    target_adapter.active(|client| active_video_stream(&h, client))
-                {
-                    if let Some(busy) = gpu_usage_for_adapter(&value, adapter) {
-                        store_gpu_busy(adapter, now_ms, busy);
-                    }
-                } else {
-                    clear_gpu_busy();
-                }
-            }
             cached = Some((Instant::now(), value));
-        } else if clamping
-            && adapter_changed
-            && let Some((_, value)) = cached.as_ref()
-            && let Some(adapter) = target_adapter.active(|client| active_video_stream(&h, client))
-            && let Some(busy) = gpu_usage_for_adapter(value, adapter)
-        {
-            let at_ms = value["sampled_at_unix_ms"]
-                .as_u64()
-                .unwrap_or_else(unix_ms_now);
-            store_gpu_busy(adapter, at_ms, busy);
+        }
+        let value = &cached.as_ref().unwrap().1;
+        if clamping && (resample || adapter_changed) {
+            let adapter = target_adapter.active(|client| active_video_stream(&h, client));
+            #[cfg(windows)]
+            let adapter =
+                adapter.filter(|name| collector.as_ref().unwrap().can_match_adapter(name));
+            refresh_gpu_busy(value, adapter);
         }
         if let Some(reply) = request.reply {
-            let mut value =
-                filter_client_metrics(cached.as_ref().unwrap().1.clone(), &client_selected);
+            let mut value = filter_client_metrics(value.clone(), &client_selected);
             value["interval_ms"] = json!(client_interval.as_millis() as u64);
             let _ = reply.send(Ok(value));
         }
@@ -585,6 +582,11 @@ mod tests {
         );
         assert_eq!(gpu_usage_for_adapter(&val, "Unknown Adapter"), None);
         assert_eq!(gpu_usage_for_adapter(&val, ""), Some(99));
+        let duplicate = json!({"gpus": [
+            {"name": "Radeon", "metrics": {"gpu_usage_percent": 100}},
+            {"name": " radeon ", "metrics": {}}
+        ]});
+        assert_eq!(gpu_usage_for_adapter(&duplicate, "Radeon"), None);
 
         // Strips unrequested `gpu_usage_percent` from external API responses.
         let cpu_only = filter_client_metrics(val.clone(), &["cpu_usage_percent".into()]);
@@ -709,7 +711,11 @@ mod tests {
             (None, false)
         );
 
-        store_gpu_busy("  AMD Radeon RX 7900 XT ", 10_000, 77);
+        let mut sample = json!({
+            "sampled_at_unix_ms": 10_000,
+            "gpus": [{"name": "AMD Radeon RX 7900 XT", "metrics": {"gpu_usage_percent": 77}}]
+        });
+        refresh_gpu_busy(&sample, Some("  AMD Radeon RX 7900 XT "));
         assert_eq!(
             read_gpu_busy_for("amd radeon rx 7900 xt", 10_500),
             (Some(77), true)
@@ -722,10 +728,14 @@ mod tests {
             read_gpu_busy_for("NVIDIA GeForce RTX 4090", 10_500),
             (None, false)
         );
-        clear_gpu_busy();
-        assert_eq!(
-            read_gpu_busy_for("amd radeon rx 7900 xt", 10_500),
-            (None, false)
-        );
+        for invalid in [json!(null), json!(-1), json!(101)] {
+            store_gpu_busy("AMD Radeon RX 7900 XT", 10_000, 99);
+            sample["gpus"][0]["metrics"]["gpu_usage_percent"] = invalid;
+            refresh_gpu_busy(&sample, Some("AMD Radeon RX 7900 XT"));
+            assert_eq!(
+                read_gpu_busy_for("amd radeon rx 7900 xt", 10_500),
+                (None, false)
+            );
+        }
     }
 }

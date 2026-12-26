@@ -211,6 +211,10 @@ pub fn cap_suits_display(cap: Rate, display: Rate) -> bool {
 /// Minimum dynamic queue-clamp cap in millihertz (30 fps).
 pub const QUEUE_CLAMP_MIN_MHZ: u32 = 30_000;
 
+fn with_headroom(rate: Rate) -> Rate {
+    Rate(((u64::from(rate.0) * 97 / 100) as u32).max(QUEUE_CLAMP_MIN_MHZ))
+}
+
 /// Dynamic RTSS frame-rate cap while a game is GPU-bound (`gpu_busy_percent >= Some(97)`)
 /// and rendering sustainably below `nominal` (`30_000..=nominal * 96 / 100`), returning
 /// `97%` of `rendered_fps_milli` (clamped to `>= 30_000` millihz) so RTSS drains the
@@ -229,8 +233,7 @@ pub fn queue_clamp_rate(
     if u64::from(rendered_fps_milli) > engage_ceiling {
         return None;
     }
-    let clamped = (u64::from(rendered_fps_milli) * 97 / 100).max(u64::from(QUEUE_CLAMP_MIN_MHZ));
-    Some(Rate(clamped.min(u64::from(nominal.0)) as u32))
+    Some(with_headroom(Rate(rendered_fps_milli)))
 }
 
 /// Stateful step for the dynamic queue-clamp limiter (`frame_limiter_queue_clamp`).
@@ -265,7 +268,7 @@ pub fn queue_clamp_step(
 /// A full card can still present at the limit while Windows spends several milliseconds
 /// waiting to draw each picture. Only the sustained drawing measurement on a virtual display
 /// can request headroom there. Keep the limit tied to the nominal rate so observing our own
-/// cap never moves it lower. An ordinary dip can only set a lower cap (97% of at most 96%).
+/// cap never moves it lower. A dip can only set a lower cap.
 pub fn queue_clamp_with_drawing(
     nominal: Rate,
     current_clamp: Option<Rate>,
@@ -274,7 +277,17 @@ pub fn queue_clamp_with_drawing(
     card_full: bool,
 ) -> Option<Rate> {
     let busy = gpu_busy_percent?;
-    let target = Rate(((u64::from(nominal.0) * 97 / 100) as u32).max(QUEUE_CLAMP_MIN_MHZ));
+    let target = with_headroom(nominal);
+    // At 96–97% of nominal the ordinary dip rule waits for stronger evidence.
+    // Sustained drawing delays supply it. Start below the observed rate here,
+    // then let the ordinary dip hysteresis hold it without chasing our own cap.
+    if card_full
+        && current_clamp.is_none()
+        && busy >= 97
+        && (QUEUE_CLAMP_MIN_MHZ..target.0).contains(&rendered_fps_milli)
+    {
+        return Some(with_headroom(Rate(rendered_fps_milli)));
+    }
     let holding = current_clamp == Some(target);
     let rendered = u64::from(rendered_fps_milli);
     let floor = if holding {

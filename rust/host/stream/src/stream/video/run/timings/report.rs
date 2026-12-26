@@ -273,6 +273,13 @@ impl Follower {
                     .as_ref()
                     .and_then(|w| w.counts.drawing)
                     .is_some_and(|d| d.card_full);
+            tracing::debug!(
+                target: "pacing",
+                source_mhz,
+                gpu_busy_percent = gpu_busy,
+                card_full,
+                "checking RTSS queue clamp"
+            );
             butterpollo_win_io::limiter::follow_queue_clamp(source_mhz, gpu_busy, card_full);
         }
         Followed {

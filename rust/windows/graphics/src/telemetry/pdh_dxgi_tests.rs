@@ -76,6 +76,7 @@ fn adapters_are_never_summed_together_and_processes_add_up_per_engine() {
         engine(1, A, 0, "3D", 70.),
         engine(2, A, 0, "3D", 50.),
         engine(1, B, 0, "3D", f64::NAN),
+        engine(1, B, 0, "3D", 101.),
         engine(1, B, 1, "VideoDecode", 99.),
         ("_Total".into(), 100.),
     ];
@@ -162,6 +163,66 @@ fn merge_attaches_to_adlx_and_synthesizes_other_adapters() {
     let mut selected = vec![];
     merge(&mut selected, &adapters[1..], &loads, &[ENCODER.into()]);
     assert_eq!(selected[0].metrics, BTreeMap::from([(ENCODER.into(), 20.)]));
+}
+
+#[test]
+fn usage_falls_back_only_for_a_missing_requested_and_unambiguous_adlx_reading() {
+    let selected = [USAGE.into()];
+    let temp = ["gpu_temperature_c".into()];
+    let adapters = [
+        adapter(0xD1A4, "Radeon"),
+        adapter((1 << 32) | 0x13F22, "Other"),
+    ];
+    let mut gpus = vec![GpuSample {
+        name: " radeon ".into(),
+        ..Default::default()
+    }];
+    let loads = aggregate(
+        &[engine(1, A, 0, "3D", 98.), engine(1, B, 0, "3D", 15.)],
+        &[],
+    );
+    assert!(!needed(&adapters, &gpus, &temp));
+    assert!(needed(&adapters[..1], &gpus, &selected));
+    merge(&mut gpus, &adapters[..1], &loads, &temp);
+    assert!(gpus[0].metrics.is_empty());
+    merge(&mut gpus, &adapters, &loads, &selected);
+    assert_eq!(gpus[0].metrics[USAGE], 98.);
+    assert_eq!(gpus[1].metrics[USAGE], 15.);
+    gpus.truncate(1);
+    gpus[0].metrics.insert(USAGE.into(), 0.);
+    assert!(!needed(&adapters[..1], &gpus, &selected));
+    merge(&mut gpus, &adapters[..1], &loads, &selected);
+    assert_eq!(gpus[0].metrics[USAGE], 0.);
+
+    gpus[0].metrics.clear();
+    let twins = adapters.map(|a| adapter(a.luid, "Radeon"));
+    gpus.push(gpus[0].clone());
+    assert!(!needed(&twins, &gpus, &selected));
+    merge(&mut gpus, &twins, &loads, &[]);
+    assert!(gpus.iter().all(|gpu| !gpu.metrics.contains_key(USAGE)));
+}
+
+#[test]
+fn intermittent_adlx_usage_keeps_a_rate_baseline_until_two_good_samples() {
+    let mut previous = false;
+    let polls = [false, true, false, true, false, false, false]
+        .map(|needed| keep_sampling(needed, &mut previous));
+    assert_eq!(polls, [false, true, true, true, true, false, false]);
+}
+
+#[test]
+fn one_live_reading_does_not_disambiguate_identical_dxgi_cards() {
+    let adapters = [adapter(0xD1A4, "Radeon"), adapter(2, " radeon ")];
+    let loads = aggregate(&[engine(1, A, 0, "3D", 99.)], &[]);
+    let mut gpus = vec![];
+    merge(&mut gpus, &adapters, &loads, &[USAGE.into()]);
+    assert_eq!(gpus.len(), 1);
+    assert_eq!(gpus[0].metrics[USAGE], 99.);
+    assert!(!unique_adapter(&adapters, &gpus[0].name));
+    assert!(!unique_adapter(&adapters, ""));
+    assert!(!unique_adapter(&[], "Radeon"));
+    assert!(!unique_adapter(&[], ""));
+    assert!(unique_adapter(&adapters[..1], &gpus[0].name));
 }
 
 #[test]

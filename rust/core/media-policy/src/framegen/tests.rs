@@ -503,6 +503,22 @@ mod queue_clamp_tests {
     }
 
     #[test]
+    fn persistent_drawing_pressure_covers_the_gap_between_dip_and_nominal() {
+        let step = |current, fps, busy, full| {
+            queue_clamp_with_drawing(Rate(60_000), current, fps, Some(busy), full)
+        };
+        assert_eq!(step(None, 57_900, 99, false), None);
+        assert_eq!(step(None, 57_900, 96, true), None);
+        let dip = Some(Rate(56_163));
+        assert_eq!(step(None, 57_900, 97, true), dip);
+        assert_eq!(step(dip, 56_163, 99, true), dip);
+        assert_eq!(step(dip, 57_900, 93, true), dip);
+        assert_eq!(step(dip, 56_163, 92, true), None);
+        assert_eq!(step(None, 58_200, 97, true), Some(Rate(58_200)));
+        assert_eq!(step(None, 29_999, 100, true), None);
+    }
+
+    #[test]
     fn late_drawing_at_the_cap_needs_both_signals_and_holds_a_fixed_limit() {
         let step = |current, fps, busy, full| {
             queue_clamp_with_drawing(Rate(60_000), current, fps, busy, full)

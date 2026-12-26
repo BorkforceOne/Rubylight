@@ -1,5 +1,5 @@
 //! Per-adapter GPU engine load from Windows performance counters (PDH), matched to DXGI adapters
-//! by LUID. Adds `gpu_encoder_percent` to ADLX's AMD samples and builds whole samples for
+//! by LUID. Adds encoder load and missing GPU usage to AMD samples and builds whole samples for
 //! adapters ADLX does not cover (NVIDIA, Intel). Runs only on the host's telemetry worker.
 //!
 //! Counters (English names through `PdhAddEnglishCounterW`, so any Windows display language works):
@@ -24,6 +24,7 @@ use windows::{
     core::{PCWSTR, w},
 };
 
+pub(crate) const USAGE: &str = "gpu_usage_percent";
 pub(crate) const ENCODER: &str = "gpu_encoder_percent";
 const MICROSOFT: u32 = 0x1414;
 
@@ -148,7 +149,7 @@ pub(crate) fn aggregate(
         let Some(kind) = kind(instance.engine_type) else {
             continue;
         };
-        if !value.is_finite() || *value < 0. {
+        if !value.is_finite() || *value < 0. || (kind == Kind::Render && *value > 100.) {
             continue;
         }
         let key = (
@@ -186,6 +187,10 @@ pub(crate) fn synthetic_id(luid: u64) -> i32 {
     i32::MIN | ((luid as u32 ^ (luid >> 32) as u32) & 0x7FFF_FFFF) as i32
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
 /// Pairs each adapter with the ADLX sample of the same name, in order, so two identical cards
 /// pair up one to one. Returns, per adapter, the index of its ADLX sample.
 pub(crate) fn pair(adapters: &[Adapter], names: &[&str]) -> Vec<Option<usize>> {
@@ -193,14 +198,58 @@ pub(crate) fn pair(adapters: &[Adapter], names: &[&str]) -> Vec<Option<usize>> {
     adapters
         .iter()
         .map(|adapter| {
-            let index = (0..names.len()).find(|&i| !taken[i] && names[i] == adapter.name)?;
+            let index =
+                (0..names.len()).find(|&i| !taken[i] && same_name(names[i], &adapter.name))?;
             taken[index] = true;
             Some(index)
         })
         .collect()
 }
 
-/// Adds the encoder load to ADLX samples and appends samples for adapters ADLX did not report.
+pub(super) fn memory_wanted(selected: &[String]) -> bool {
+    wanted(selected, "gpu_vram_used_mb") || wanted(selected, "gpu_vram_usage_percent")
+}
+
+pub(super) fn unique_adapter(adapters: &[Adapter], name: &str) -> bool {
+    if name.trim().is_empty() {
+        return adapters.len() == 1;
+    }
+    adapters.iter().filter(|a| same_name(name, &a.name)).count() == 1
+}
+
+// Enumeration order alone cannot identify which of two identical Radeons lacks a reading.
+fn missing_usage(index: usize, adapters: &[Adapter], gpus: &[GpuSample]) -> bool {
+    let name = &gpus[index].name;
+    !gpus[index].metrics.contains_key(USAGE)
+        && !name.trim().is_empty()
+        && unique_adapter(adapters, name)
+        && gpus.iter().filter(|g| same_name(name, &g.name)).count() == 1
+}
+
+pub(super) fn needed(adapters: &[Adapter], gpus: &[GpuSample], selected: &[String]) -> bool {
+    if adapters.is_empty() {
+        return false;
+    }
+    if wanted(selected, ENCODER) {
+        return true;
+    }
+    let usage = wanted(selected, USAGE);
+    if !usage && !memory_wanted(selected) {
+        return false;
+    }
+    let names: Vec<_> = gpus.iter().map(|gpu| gpu.name.as_str()).collect();
+    pair(adapters, &names)
+        .into_iter()
+        .any(|index| index.is_none_or(|i| usage && missing_usage(i, adapters, gpus)))
+}
+
+/// Keep a fresh rate baseline through one successful ADLX poll in case usage is intermittent.
+pub(super) fn keep_sampling(needed: bool, was_needed: &mut bool) -> bool {
+    let previous = std::mem::replace(was_needed, needed);
+    needed || previous
+}
+
+/// Adds encoder load and missing usage to ADLX samples and appends samples for other adapters.
 /// An adapter without any engine reading (an indirect display, say) gets no sample.
 pub(crate) fn merge(
     gpus: &mut Vec<GpuSample>,
@@ -220,6 +269,12 @@ pub(crate) fn merge(
             {
                 gpus[index].metrics.insert(ENCODER.into(), value);
             }
+            if wanted(selected, USAGE)
+                && let Some(value) = percent(load.render_percent).filter(|v| *v <= 100.)
+                && missing_usage(index, adapters, gpus)
+            {
+                gpus[index].metrics.insert(USAGE.into(), value);
+            }
             continue;
         }
         if load.encoder_percent.is_none() && load.render_percent.is_none() {
@@ -237,7 +292,7 @@ pub(crate) fn merge(
                 sample.metrics.insert(name.into(), value);
             }
         };
-        add("gpu_usage_percent", load.render_percent);
+        add(USAGE, load.render_percent);
         add(ENCODER, load.encoder_percent);
         if let Some(bytes) = load.dedicated_bytes {
             add("gpu_vram_used_mb", Some(bytes / (1024. * 1024.)));
@@ -254,7 +309,7 @@ pub(crate) fn merge(
 
 /// Total and used memory of every graphics card that Windows counts, in bytes. One reading.
 pub fn card_memory() -> Vec<(u64, u64)> {
-    let loads = Pdh::open()
+    let loads = Pdh::open(true)
         .and_then(|mut pdh| pdh.sample())
         .unwrap_or_default();
     memory_in_use(&adapters(), &loads)
@@ -274,7 +329,7 @@ pub(crate) fn memory_in_use(adapters: &[Adapter], loads: &BTreeMap<u64, Load>) -
 pub(crate) struct Pdh {
     query: PDH_HQUERY,
     engines: PDH_HCOUNTER,
-    memory: PDH_HCOUNTER,
+    memory: Option<PDH_HCOUNTER>,
     primed: bool,
 }
 
@@ -283,7 +338,7 @@ pub(crate) struct Pdh {
 unsafe impl Send for Pdh {}
 
 impl Pdh {
-    pub(crate) fn open() -> Option<Self> {
+    pub(crate) fn open(memory: bool) -> Option<Self> {
         let mut query = PDH_HQUERY::default();
         // SAFETY: A null data source selects live data; the output is a live handle slot.
         if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } != 0 {
@@ -292,7 +347,7 @@ impl Pdh {
         let mut pdh = Self {
             query,
             engines: PDH_HCOUNTER::default(),
-            memory: PDH_HCOUNTER::default(),
+            memory: None,
             primed: false,
         };
         // SAFETY: The query is open, the paths are static UTF-16 strings and the outputs are live.
@@ -303,16 +358,25 @@ impl Pdh {
                 0,
                 &mut pdh.engines,
             ) == 0
-                && PdhAddEnglishCounterW(
-                    pdh.query,
-                    w!("\\GPU Adapter Memory(*)\\Dedicated Usage"),
-                    0,
-                    &mut pdh.memory,
-                ) == 0
         };
         if !added {
             tracing::debug!("GPU performance counters unavailable");
             return None;
+        }
+        if memory {
+            let mut counter = PDH_HCOUNTER::default();
+            // SAFETY: As above. A missing memory counter does not invalidate engine readings.
+            if unsafe {
+                PdhAddEnglishCounterW(
+                    pdh.query,
+                    w!("\\GPU Adapter Memory(*)\\Dedicated Usage"),
+                    0,
+                    &mut counter,
+                )
+            } == 0
+            {
+                pdh.memory = Some(counter);
+            }
         }
         Some(pdh)
     }
@@ -322,6 +386,7 @@ impl Pdh {
     pub(crate) fn sample(&mut self) -> Option<BTreeMap<u64, Load>> {
         // SAFETY: The query is open and owned by this collector.
         if unsafe { PdhCollectQueryData(self.query) } != 0 {
+            self.primed = false;
             return None;
         }
         let engines = if self.primed {
@@ -330,7 +395,8 @@ impl Pdh {
             vec![]
         };
         self.primed = true;
-        Some(aggregate(&engines, &values(self.memory)))
+        let memory = self.memory.map(values).unwrap_or_default();
+        Some(aggregate(&engines, &memory))
     }
 }
 
