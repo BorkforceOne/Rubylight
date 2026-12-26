@@ -102,6 +102,9 @@ export function availableFilters(apps: App[]): LibraryFilterOption[] {
   return options;
 }
 
+// Resolve the browser's locale and numeric title ordering once per sort.
+const gameNameOrder = () => new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+
 /** Filters and sorts a library list without mutating the input array. */
 export function filterApps(
   apps: App[],
@@ -124,7 +127,8 @@ export function filterApps(
     list = list.filter((app) => app.name.toLowerCase().includes(needle));
   }
   if (sort === 'name') {
-    return [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    const compare = gameNameOrder();
+    return [...list].sort((a, b) => compare(a.name, b.name));
   }
   if (sort === 'recent') {
     return [...list].sort((a, b) => lastPlayedAt(b) - lastPlayedAt(a));
@@ -233,6 +237,7 @@ export interface RemovedGame {
  * the launchers no longer have, or a Playnite game, is named by its launcher.
  */
 export function removedGames(keys: string[], installed: DiscoveredGame[]): RemovedGame[] {
+  const compare = gameNameOrder();
   const names = new Map(installed.map((game) => [`${game.source}:${game.id}`, game.name]));
   return keys
     .map((key) => {
@@ -241,5 +246,5 @@ export function removedGames(keys: string[], installed: DiscoveredGame[]): Remov
       const name = names.get(key) || (source === 'playnite' ? 'A Playnite game' : `A game no longer installed (${key.slice(source.length + 1)})`);
       return { key, launcher, name };
     })
-    .sort((a, b) => a.launcher.localeCompare(b.launcher) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+    .sort((a, b) => a.launcher.localeCompare(b.launcher) || compare(a.name, b.name));
 }
