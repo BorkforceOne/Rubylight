@@ -803,16 +803,25 @@ fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
     assert!(page.bottom() < f.size.y, "the hints have their room");
     let at = rect_of(&f, focused(&f).expect("a focus"));
     assert!(at.bottom() <= page.bottom(), "{at:?} {page:?}");
-    let drawn = f.shapes.iter().any(|clipped| {
-        let seen = clipped.shape.visual_bounding_rect();
-        clipped.clip_rect.bottom() >= f.size.y
-            && seen.top() > at.bottom()
-            && seen.top() < page.bottom()
-            && seen.bottom() > f.size.y
-            && seen.width() < at.width() * 1.5
-    });
-    assert!(drawn, "no cover reaches the screen's bottom");
-    let pointer = pos2(at.center().x, f.size.y - frame::hints_at(&f.ctx).unwrap());
+    let under = f
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            let seen = clipped.shape.visual_bounding_rect();
+            (clipped.clip_rect.bottom() >= f.size.y
+                && seen.top() > at.bottom()
+                && seen.top() < page.bottom()
+                && seen.bottom() > f.size.y
+                && seen.width() < at.width() * 1.5
+                && seen.width() > at.width() * 0.8)
+                .then_some(seen)
+        })
+        .expect("a cover reaches the screen's bottom");
+    let pointer = pos2(
+        under.center().x,
+        f.size.y - frame::hints_at(&f.ctx).unwrap(),
+    );
+    assert!(under.contains(pointer));
     f.click_at(pointer, egui::PointerButton::Primary);
     assert_eq!(
         f.l.screen,

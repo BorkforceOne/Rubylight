@@ -669,7 +669,7 @@ fn hints_shade<R>(ui: &Ui, list: &egui::scroll_area::ScrollAreaOutput<R>, canvas
     // order and catch pointer presses before they reach a cover underneath.
     ui.interact(
         window.with_min_y(line),
-        ui.id().with("hint-footer"),
+        ui.scope_id().with("hint-footer"),
         Sense::CLICK | Sense::DRAG,
     );
     let mut mesh = egui::Mesh::default();
