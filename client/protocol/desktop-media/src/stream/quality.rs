@@ -90,6 +90,15 @@ impl Quality {
         Ok(Self { policy, ceiling })
     }
 
+    pub fn mode(&self) -> QualityMode {
+        match self.policy.mode() {
+            Mode::Off => QualityMode::Off,
+            Mode::Motion => QualityMode::Motion,
+            Mode::Detail => QualityMode::Detail,
+            Mode::Battery => QualityMode::Battery,
+        }
+    }
+
     fn request(&self, rung: Target) -> Option<Reconfigure> {
         let fps_millihz = if rung.fps == hz(self.ceiling.fps_millihz) {
             self.ceiling.fps_millihz
@@ -217,6 +226,7 @@ mod tests {
             QualityMode::Battery,
         ] {
             let mut q = Quality::new(quality, top, 720, 30, 0).unwrap();
+            assert_eq!(q.mode(), quality);
             let seen = levels(&mut q);
             assert!(seen.len() > 3, "{quality:?}: {seen:?}");
             for t in &seen {

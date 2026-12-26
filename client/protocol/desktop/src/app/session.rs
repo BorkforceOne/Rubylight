@@ -283,7 +283,7 @@ impl App {
             manual_bitrate,
             settings.lower_bitrate.keeps(),
             settings.lower_bitrate.busy_controller(),
-            streaming.quality_mode != config::QualityMode::Off,
+            streaming.quality_mode() != config::QualityMode::Off,
             streaming.facts.link_notice,
         ) {
             streaming.enable_adaptive_bitrate(true);

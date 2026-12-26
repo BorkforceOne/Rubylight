@@ -124,20 +124,19 @@ impl Streaming {
             height: facts.height as u16,
             fps_millihz: facts.fps as u32 * 1000,
         };
-        let (quality_mode, quality_policy, quality_failed) = match initial_quality(
+        let (quality_policy, quality_failed) = match initial_quality(
             facts.reconfigure,
             &settings,
             mode,
             connecting.plan.resume_quality,
         ) {
-            Ok(Some(policy)) => (settings.adaptive_quality, Some(policy), false),
-            Ok(None) => (QualityMode::Off, None, false),
+            Ok(policy) => (policy, false),
             Err(error) => {
                 eprintln!(
                     "nightjar: automatic quality off for {}x{}@{}: {error}",
                     facts.width, facts.height, facts.fps
                 );
-                (QualityMode::Off, None, true)
+                (None, true)
             }
         };
         let rate_change = facts.rate_change.then(|| {
@@ -535,7 +534,6 @@ impl Streaming {
             rate_change,
             dvr,
             party_audio,
-            quality_mode,
             quality_policy,
             quality_ceiling: mode,
             decode_window_us: session::now_us(),

@@ -461,9 +461,7 @@ impl Streaming {
                 );
                 self.stream_rate_changed(before.fps_millihz);
             }
-            let quality_on = self.quality_mode != QualityMode::Off;
-            self.quality_policy = None;
-            self.quality_mode = QualityMode::Off;
+            let quality_on = self.quality_policy.take().is_some();
             self.show_toast(unconfirmed_mode_toast(quality_on));
         }
         if self.facts.clock_sync && self.last_probe.elapsed() >= Duration::from_millis(250) {
