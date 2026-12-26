@@ -359,15 +359,15 @@ pub fn reconcile(
     mode: SyncMode,
     dismissed: &[String],
 ) -> bool {
-    let original_len = apps.len();
-    if mode == SyncMode::Full {
-        let mut seen = HashSet::new();
-        apps.retain(|app| {
-            let id = field(app, "playnite-id");
-            !owned(app) || id.is_empty() || seen.insert(key(id))
-        });
+    let mut changed = false;
+    // Keep edits even when an unchanged copy has the same Playnite ID.
+    for app in apps.iter_mut() {
+        let name_baseline = field(app, PLAYNITE_NAME);
+        if owned(app) && !name_baseline.is_empty() && field(app, "name") != name_baseline {
+            library::hand_over(app, "playnite");
+            changed = true;
+        }
     }
-    let mut changed = apps.len() != original_len;
     let installed: Vec<&Game> = games.iter().filter(|g| g.installed).collect();
     let uninstalled: HashSet<String> = games
         .iter()
@@ -471,20 +471,16 @@ pub fn reconcile(
                 .or_insert(Some(*game));
         }
     }
-    // Hand over any owned app renamed outside the console before uninstalled/recent pruning
-    // drops it.
-    for app in apps.iter_mut() {
-        let name_baseline = field(app, PLAYNITE_NAME);
-        if owned(app) && !name_baseline.is_empty() && field(app, "name") != name_baseline {
-            library::hand_over(app, "playnite");
-            changed = true;
-        }
-    }
-    if mode == SyncMode::Full && settings.remove_uninstalled {
+    if mode == SyncMode::Full {
         let before = apps.len();
+        let mut seen = HashSet::new();
         apps.retain(|app| {
             let id = field(app, "playnite-id");
-            !owned(app) || id.is_empty() || by_id.contains_key(&key(id))
+            if !owned(app) || id.is_empty() {
+                return true;
+            }
+            let id = key(id);
+            (!settings.remove_uninstalled || by_id.contains_key(&id)) && seen.insert(id)
         });
         changed |= before != apps.len();
     }
