@@ -927,13 +927,20 @@ struct PictureReports {
 #[derive(Default)]
 struct LegacyState {
     initialized: bool,
-    video_open: bool,
+    picture: Option<LegacyPicture>,
     /// Monotonic token for the currently open legacy stream so a stale worker's
     /// cleanup or frame submission cannot interfere with a newer stream's video plane.
     owner: Option<u64>,
     next_owner: u64,
     /// This stream's pictures are played with [`PictureReports`].
     reporting: bool,
+}
+
+#[derive(Clone, Copy)]
+struct LegacyPicture {
+    width: i32,
+    height: i32,
+    area: (i32, i32, i32, i32),
 }
 
 #[repr(C)]
@@ -952,12 +959,13 @@ extern "C" fn resource_released(_: *const c_char) {
     RESOURCE_RELEASED.store(true, Ordering::Release);
 }
 
-/// The last stream (its ownership token) the TV reported a picture of. Only the number's lower half
-/// counts, as in SS4S's callback.
-static SHOWN_OWNER: AtomicU32 = AtomicU32::new(0);
+/// The open plane awaiting its first picture, or zero once shown. A callback can outlive
+/// its plane. Only the lower half of its token is reliable, as in SS4S's callback.
+static AWAITING_PICTURE: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn picture_shown(owner: u64) {
-    SHOWN_OWNER.store(owner as u32, Ordering::Release);
+    let _ =
+        AWAITING_PICTURE.compare_exchange(owner as u32, 0, Ordering::Release, Ordering::Relaxed);
 }
 
 impl LegacyNdl {
@@ -1026,8 +1034,9 @@ impl LegacyNdl {
     /// Whether the TV has reported a picture of `owner`'s stream; `None` if the stream was opened
     /// without `report` or the TV refused to report.
     pub fn shows_pictures(&self, owner: u64) -> Option<bool> {
-        let reporting = self.lock().reporting;
-        reporting.then(|| SHOWN_OWNER.load(Ordering::Acquire) == owner as u32)
+        let state = self.lock();
+        (state.owner == Some(owner) && state.reporting)
+            .then(|| AWAITING_PICTURE.load(Ordering::Acquire) == 0)
     }
 
     /// Whether the TV opens a 1080p picture. Asked after it refused a larger one: if it opens
@@ -1050,8 +1059,37 @@ impl LegacyNdl {
         area: (i32, i32, i32, i32),
         report: bool,
     ) -> Result<u64, String> {
+        let picture = LegacyPicture {
+            width,
+            height,
+            area,
+        };
+        self.open_locked(&mut self.lock(), app_id, picture, report)
+    }
+
+    /// Keep ownership checks and the entire restart under one lock. A late decoder worker
+    /// must never close a newer plane or take back one the TV has reclaimed.
+    pub fn reopen_video(&self, owner: u64, app_id: &str) -> Result<Option<u64>, String> {
         let mut state = self.lock();
-        self.close_locked(&mut state);
+        let Some(picture) = state.picture.filter(|_| state.owner == Some(owner)) else {
+            return Ok(None);
+        };
+        if RESOURCE_RELEASED.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        // After plain play has stalled, prefer the callback feed SS4S uses even at 1080p.
+        self.open_locked(&mut state, app_id, picture, true)
+            .map(Some)
+    }
+
+    fn open_locked(
+        &self,
+        state: &mut LegacyState,
+        app_id: &str,
+        picture: LegacyPicture,
+        report: bool,
+    ) -> Result<u64, String> {
+        self.close_locked(state);
         RESOURCE_RELEASED.store(false, Ordering::Release);
         let id = std::env::var("APPID").unwrap_or_else(|_| app_id.to_owned());
         let id = CString::new(id).unwrap_or_default();
@@ -1065,22 +1103,26 @@ impl LegacyNdl {
             unsafe { set_state(0) };
         }
         let mut info = LegacyVideoInfo {
-            width,
-            height,
+            width: picture.width,
+            height: picture.height,
             source: 1,
         };
         // SAFETY: `info` is a complete v1 VideoInfo.
         if unsafe { (self.video_open)(&mut info) } != 0 {
             let message = format!("The TV's decoder refused the stream: {}", self.error());
-            self.close_locked(&mut state);
+            self.close_locked(state);
             return Err(message);
         }
-        state.video_open = true;
-        state.next_owner = state.next_owner.wrapping_add(1).max(1);
+        state.picture = Some(picture);
+        state.next_owner = state.next_owner.wrapping_add(1);
+        if state.next_owner as u32 == 0 {
+            state.next_owner += 1;
+        }
         let owner = state.next_owner;
         state.owner = Some(owner);
         state.reporting = false;
         if let Some(reports) = self.reports.filter(|_| report) {
+            AWAITING_PICTURE.store(owner as u32, Ordering::Release);
             // SAFETY: a plain callback that only stores a number; NDL v1 wants it after the open.
             state.reporting = unsafe { (reports.set_callback)(Some(picture_shown)) } == 0;
             if !state.reporting {
@@ -1090,7 +1132,7 @@ impl LegacyNdl {
                 );
             }
         }
-        let (x, y, w, h) = area;
+        let (x, y, w, h) = picture.area;
         // SAFETY: plain call with the area on the 1080p plane.
         if unsafe { (self.video_set_area)(x, y, w, h) } != 0 {
             logf!("ndl v1: DirectVideoSetArea: {}", self.error());
@@ -1103,7 +1145,7 @@ impl LegacyNdl {
     /// plane down mid-frame.
     pub fn play_video(&self, owner: u64, data: &[u8]) -> Result<(), String> {
         let state = self.lock();
-        if !state.video_open || state.owner != Some(owner) {
+        if state.owner != Some(owner) {
             return Err("not open".into());
         }
         let (picture, size) = (data.as_ptr(), data.len() as u32);
@@ -1136,10 +1178,9 @@ impl LegacyNdl {
 
     fn close_locked(&self, state: &mut LegacyState) {
         state.owner = None;
-        if state.video_open {
+        if state.picture.take().is_some() {
             // SAFETY: plain call; the plane was opened by `open_video`.
             unsafe { (self.video_close)() };
-            state.video_open = false;
         }
         if state.initialized {
             // SAFETY: plain call, once per init.
@@ -1816,6 +1857,7 @@ mod tests {
 
         // Stale owner cannot submit frames or close the newer stream's video plane.
         assert!(legacy.play_video(first, &[1, 2, 3]).is_err());
+        assert_eq!(legacy.reopen_video(first, "app"), Ok(None));
         assert_eq!(PLAY_CALLS.load(Ordering::SeqCst), 0);
         legacy.close_video_if_owner(first);
         assert_eq!(CLOSE_CALLS.load(Ordering::SeqCst), 1);
@@ -1828,6 +1870,7 @@ mod tests {
         assert!(!legacy.resource_lost(second));
         resource_released(std::ptr::null());
         assert!(legacy.resource_lost(second));
+        assert_eq!(legacy.reopen_video(second, "app"), Ok(None));
         assert!(!legacy.resource_lost(first));
 
         // Active owner closes cleanly; repeated close is a no-op.
@@ -1850,8 +1893,13 @@ mod tests {
             .open_video("app", 3840, 2160, (0, 0, 1920, 1080), true)
             .unwrap();
         assert_eq!(legacy.shows_pictures(fourth), Some(false));
+        picture_shown(third);
+        assert_eq!(legacy.shows_pictures(fourth), Some(false));
         // Only the lower half of the number that comes back counts.
         picture_shown(0xFFFF_FFFF_0000_0000 | fourth);
+        assert_eq!(legacy.shows_pictures(fourth), Some(true));
+        // A late completion from the closed plane cannot erase the new plane's report.
+        picture_shown(third);
         assert_eq!(legacy.shows_pictures(fourth), Some(true));
 
         // A TV that refuses the callback can't say what it shows, and plays the picture plainly.
@@ -1862,6 +1910,10 @@ mod tests {
         assert_eq!(legacy.shows_pictures(fifth), None);
         assert!(legacy.play_video(fifth, &[1]).is_ok());
         assert_eq!(PLAY_CALLS.load(Ordering::SeqCst), 2);
+        let next = legacy.reopen_video(fifth, "app").unwrap().unwrap();
+        assert_eq!(legacy.shows_pictures(next), None);
+        assert!(legacy.play_video(next, &[1]).is_ok());
+        assert_eq!(PLAY_CALLS.load(Ordering::SeqCst), 3);
         legacy.close_video();
     }
 }
