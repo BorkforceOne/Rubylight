@@ -38,10 +38,12 @@ impl Pictures {
         let Some(gpu) = self.gpu.as_ref().filter(|gpu| gpu.follows.get().is_some()) else {
             return;
         };
-        self.nvenc = nvenc;
-        if new {
+        // The probe can attach after the only change on a still desktop.
+        // Start its observation window even when it first sees a repeat.
+        if new || (nvenc && !self.nvenc) {
             self.pace.new_picture(now);
         }
+        self.nvenc = nvenc;
         gpu.submitted.store(now, Ordering::Relaxed);
     }
     /// The encoder has given a picture back.
@@ -128,6 +130,25 @@ mod tests {
             probe.collected.load(Ordering::Relaxed),
             ms(1 + 199 * 16 + 5)
         );
+    }
+
+    #[test]
+    fn a_late_probe_and_a_rebuilt_encoder_can_start_with_only_repeats() {
+        let probe = Arc::new(Signals::default());
+        let mut pictures = Pictures::new(probe.clone());
+        pictures.submitted_at(1, true, true);
+        probe.follows.set(thread::current()).unwrap();
+        for start in [10, 2_000_000_010] {
+            let previous = probe.collected.load(Ordering::Relaxed);
+            pictures.submitted_at(start, false, true);
+            pictures.collected_at(start + 1);
+            assert_eq!(probe.collected.load(Ordering::Relaxed), previous);
+            let later = start + 1_100_000_000;
+            pictures.submitted_at(later, false, true);
+            pictures.collected_at(later + 1);
+            assert_eq!(probe.collected.load(Ordering::Relaxed), later + 1);
+            pictures = Pictures::new(probe.clone());
+        }
     }
 
     #[test]
