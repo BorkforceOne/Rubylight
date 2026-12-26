@@ -3,6 +3,7 @@
 mod primary;
 
 use primary::Primary;
+pub use primary::hold_main_display;
 
 use crate::display::{Monitor, Snapshot, Topology};
 use anyhow::Result;
@@ -68,7 +69,7 @@ impl Lease {
         arrangement: Arrangement,
         _retained: &[String],
         _virtual_target: bool,
-        original: Option<Snapshot>,
+        _original: Option<Snapshot>,
         _device: &str,
     ) -> Result<Self> {
         // A Mac can't switch its other displays off, so exclusive makes the stream's the main one.
@@ -76,7 +77,7 @@ impl Lease {
         let primary = if arrangement.keeps_primary() {
             None
         } else {
-            Primary::acquire(output, original)?
+            Primary::acquire(output)?
         };
         Ok(Self { primary })
     }

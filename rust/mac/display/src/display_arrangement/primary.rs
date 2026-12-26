@@ -1,14 +1,22 @@
 //! A stream may choose the main display while keeping the desktop's relative placement.
+//!
+//! A process that changes the arrangement never again sees displays come and go: macOS then shows it
+//! a snapshot from each change it makes. The host has to see its virtual displays, so a helper
+//! process (`--hold-main-display ID`) makes the change. macOS undoes it when the helper ends, and
+//! the helper ends with the host, even after a crash.
 
-use crate::display::{self, Monitor, Snapshot};
+use crate::display;
 use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::topology::Position;
 use objc2_core_graphics::{
     CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
-    CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayConfigRef, CGDisplayMirrorsDisplay,
-    CGError, CGMainDisplayID,
+    CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayBounds, CGDisplayConfigRef,
+    CGDisplayMirrorsDisplay, CGError, CGMainDisplayID,
 };
 use std::{
+    io::Read,
+    os::fd::AsRawFd,
+    process::{Child, Command, Stdio},
     ptr,
     sync::{
         Mutex,
@@ -21,13 +29,81 @@ use std::{
 const WATCH: Duration = Duration::from_millis(250);
 /// How long after a login or the stream's start macOS may still put its own arrangement back.
 const SETTLE: Duration = Duration::from_secs(10);
+const HELPER_BUDGET: Duration = Duration::from_secs(2);
 
 struct Active {
     target: String,
-    previous: Option<String>,
+    /// None when the stream's display was the main one already.
+    helper: Option<Helper>,
     users: usize,
     /// Dropping it ends the watch.
     _watch: mpsc::Sender<()>,
+}
+
+/// Holds a display as the main one until it is dropped.
+struct Helper(Child);
+
+impl Helper {
+    fn start(display: u32) -> Result<Self> {
+        let mut helper = Self(
+            Command::new(std::env::current_exe()?)
+                .args(["--hold-main-display", &display.to_string()])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .context("could not start the main display helper")?,
+        );
+        let mut answers = helper.0.stdout.take().context("the helper has no output")?;
+        let mut wait = libc::pollfd {
+            fd: answers.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `wait` is one live pollfd and its descriptor is open through the call.
+        let ready = unsafe { libc::poll(&mut wait, 1, HELPER_BUDGET.as_millis() as i32) };
+        ensure!(ready > 0, "the main display helper did not answer in time");
+        let mut answer = [0; 256];
+        let length = answers.read(&mut answer)?;
+        let answer = String::from_utf8_lossy(&answer[..length]);
+        ensure!(
+            answer.trim() == DONE,
+            "macOS could not change the main display: {}",
+            answer.trim()
+        );
+        let until = Instant::now() + HELPER_BUDGET;
+        while CGMainDisplayID() != display {
+            if Instant::now() >= until {
+                // Another program holds the main display, or macOS is slow. The stream starts all
+                // the same, and the watch tries again.
+                tracing::warn!("macOS has not made the stream's display the main one yet");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(helper)
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const DONE: &str = "done";
+
+/// The helper process: makes `display` the main one until the host closes its standard input.
+#[allow(clippy::print_stdout)]
+pub fn hold_main_display(display: u32) -> Result<()> {
+    let made = make_main(display);
+    if let Err(error) = made {
+        println!("{error:#}");
+        return Err(error);
+    }
+    println!("{DONE}");
+    std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
+    Ok(())
 }
 
 /// When a changed main display is macOS's doing. Logging in brings back the arrangement of the
@@ -81,27 +157,31 @@ fn watch(target: String) -> mpsc::Sender<()> {
 }
 
 fn take_back(target: &str) -> Result<bool> {
-    // The stream may have ended since the watch last looked.
-    if !crate::lock(&PRIMARY)
-        .as_ref()
-        .is_some_and(|active| active.target == target)
-    {
-        return Ok(false);
+    match crate::lock(&PRIMARY).as_mut() {
+        Some(active) if active.target == target => active.make_main(),
+        // The stream may have ended since the watch last looked.
+        _ => Ok(false),
     }
-    make_target_main(target)
 }
 
-fn make_target_main(target: &str) -> Result<bool> {
-    look_again();
-    let monitors = display::monitors()?;
-    let target = monitors
-        .iter()
-        .find(|monitor| monitor.device_id == target)
-        .context("the stream's display is not on")?;
-    make_main(&monitors, target)
+impl Active {
+    fn make_main(&mut self) -> Result<bool> {
+        let id = display::monitors()?
+            .iter()
+            .find(|monitor| monitor.device_id == self.target)
+            .context("the stream's display is not on")?
+            .core_graphics_id();
+        if CGMainDisplayID() == id {
+            return Ok(false);
+        }
+        // What an earlier one did is undone already.
+        self.helper = None;
+        self.helper = Some(Helper::start(id)?);
+        Ok(true)
+    }
 }
 
-// All mutations run on the display owner, along with virtual display creation and removal.
+// All changes run on the display owner, along with virtual display creation and removal.
 static PRIMARY: Mutex<Option<Active>> = Mutex::new(None);
 static HELD: AtomicBool = AtomicBool::new(false);
 
@@ -114,47 +194,33 @@ pub(super) struct Primary {
 }
 
 impl Primary {
-    pub fn acquire(output: &str, original: Option<Snapshot>) -> Result<Option<Self>> {
+    pub fn acquire(output: &str) -> Result<Option<Self>> {
         let output = output.to_owned();
         display::on_owner(move || {
-            look_again();
-            let monitors = display::monitors()?;
-            let target = monitors
-                .iter()
+            let target = display::monitors()?
+                .into_iter()
                 .find(|m| m.matches(&output))
-                .context("the stream's display is not on")?;
+                .context("the stream's display is not on")?
+                .device_id;
             let mut state = crate::lock(&PRIMARY);
             if let Some(active) = state.as_mut() {
-                if active.target != target.device_id {
+                if active.target != target {
                     return Ok(None);
                 }
                 active.users += 1;
             } else {
-                let mut previous = monitors
-                    .iter()
-                    .find(|m| m.primary)
-                    .map(|m| m.device_id.clone());
-                if previous.as_ref() == Some(&target.device_id) {
-                    previous = original.and_then(|snapshot| {
-                        snapshot
-                            .nodes
-                            .into_iter()
-                            .find(|node| node.active && node.primary)
-                            .filter(|node| node.device_id != target.device_id)
-                            .map(|node| node.device_id)
-                    });
-                }
-                make_main(&monitors, target)?;
-                *state = Some(Active {
-                    target: target.device_id.clone(),
-                    previous,
+                let mut active = Active {
+                    target: target.clone(),
+                    helper: None,
                     users: 1,
-                    _watch: watch(target.device_id.clone()),
-                });
+                    _watch: watch(target.clone()),
+                };
+                active.make_main()?;
+                *state = Some(active);
                 HELD.store(true, Ordering::Release);
             }
             Ok(Some(Self {
-                target: Some(target.device_id.clone()),
+                target: Some(target),
             }))
         })
     }
@@ -163,7 +229,7 @@ impl Primary {
         let Some(target) = self.target.clone() else {
             return Ok(false);
         };
-        display::on_owner(move || make_target_main(&target))
+        display::on_owner(move || take_back(&target))
     }
 
     pub fn end(mut self, remains: impl Send + 'static) {
@@ -173,10 +239,8 @@ impl Primary {
     fn release(&mut self, remains: impl Send + 'static) {
         if let Some(target) = self.target.take() {
             display::post_on_owner(move || {
-                if let Err(error) = restore(&target) {
-                    tracing::warn!(%error, "macOS could not restore the previous main display");
-                }
-                // If this is the last lease of a virtual display, remove it after the transaction.
+                restore(&target);
+                // If this is the last lease of a virtual display, remove it after the change.
                 drop(remains);
             });
         }
@@ -189,28 +253,18 @@ impl Drop for Primary {
     }
 }
 
-fn restore(target: &str) -> Result<()> {
+/// Ends the last user's helper. macOS brings the previous main display back, or keeps the one the
+/// user chose meanwhile.
+fn restore(target: &str) {
     let mut state = crate::lock(&PRIMARY);
     let Some(active) = state.as_mut().filter(|active| active.target == target) else {
-        return Ok(());
+        return;
     };
     active.users -= 1;
-    if active.users > 0 {
-        return Ok(());
+    if active.users == 0 {
+        *state = None;
+        HELD.store(false, Ordering::Release);
     }
-    let previous = state.take().and_then(|active| active.previous);
-    HELD.store(false, Ordering::Release);
-    if let Some(previous) = previous {
-        look_again();
-        let monitors = display::monitors()?;
-        // Respect a main-display change the user made after the stream's last transaction.
-        if monitors.iter().any(|m| m.primary && m.device_id == target)
-            && let Some(previous) = monitors.iter().find(|m| m.device_id == previous)
-        {
-            make_main(&monitors, previous)?;
-        }
-    }
-    Ok(())
 }
 
 fn relative_to(origin: Position, main: Position) -> Result<Position> {
@@ -226,38 +280,27 @@ fn relative_to(origin: Position, main: Position) -> Result<Position> {
     })
 }
 
-fn make_main(monitors: &[Monitor], main: &Monitor) -> Result<bool> {
-    let id = main.core_graphics_id();
-    if CGMainDisplayID() == id {
-        return Ok(false);
-    }
+/// Works on every display macOS has on: this runs in the helper, which owns no virtual display.
+fn make_main(main: u32) -> Result<()> {
+    let displays = crate::cg::display_ids(false)?;
+    ensure!(displays.contains(&main), "the display is not on");
     ensure!(
-        CGDisplayMirrorsDisplay(id) == 0,
+        CGDisplayMirrorsDisplay(main) == 0,
         "A mirrored display cannot be made the main display"
     );
-    let (x, y) = main.position();
-    let main = Position { x, y };
-    let positions = monitors
-        .iter()
-        .map(|monitor| (monitor.core_graphics_id(), monitor.position()))
-        .filter(|&(display, _)| CGDisplayMirrorsDisplay(display) == 0)
-        .map(|(display, (x, y))| Ok((display, relative_to(Position { x, y }, main)?)))
-        .collect::<Result<Vec<_>>>()?;
-    let transaction = begin()?;
-    for (display, position) in positions {
-        // SAFETY: The transaction is valid and the coordinates are in CoreGraphics display space.
-        let set = unsafe { CGConfigureDisplayOrigin(transaction, display, position.x, position.y) };
-        if set != CGError::Success {
-            // SAFETY: The pending transaction has not yet been completed or cancelled.
-            unsafe { CGCancelDisplayConfiguration(transaction) };
-            anyhow::bail!("macOS could not set the display origin ({})", set.0);
+    let position = |display| {
+        let origin = CGDisplayBounds(display).origin;
+        Position {
+            x: origin.x as i32,
+            y: origin.y as i32,
         }
-    }
-    complete(transaction)?;
-    Ok(true)
-}
-
-fn begin() -> Result<CGDisplayConfigRef> {
+    };
+    let origin = position(main);
+    let positions = displays
+        .into_iter()
+        .filter(|&display| CGDisplayMirrorsDisplay(display) == 0)
+        .map(|display| Ok((display, relative_to(position(display), origin)?)))
+        .collect::<Result<Vec<_>>>()?;
     let mut transaction: CGDisplayConfigRef = ptr::null_mut();
     // SAFETY: A writable out pointer is provided. CoreGraphics owns the transaction until
     // it is passed to Complete or Cancel exactly once.
@@ -267,11 +310,15 @@ fn begin() -> Result<CGDisplayConfigRef> {
         "macOS could not start the display configuration ({})",
         begin.0
     );
-    Ok(transaction)
-}
-
-/// Applies a transaction from [`begin`]. macOS undoes it when this process ends, even by a crash.
-fn complete(transaction: CGDisplayConfigRef) -> Result<()> {
+    for (display, position) in positions {
+        // SAFETY: The transaction is valid and the coordinates are in CoreGraphics display space.
+        let set = unsafe { CGConfigureDisplayOrigin(transaction, display, position.x, position.y) };
+        if set != CGError::Success {
+            // SAFETY: The pending transaction has not yet been completed or cancelled.
+            unsafe { CGCancelDisplayConfiguration(transaction) };
+            anyhow::bail!("macOS could not set the display origin ({})", set.0);
+        }
+    }
     // SAFETY: This is the live transaction. Complete consumes it even when the request fails.
     let completed =
         unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForAppOnly) };
@@ -281,17 +328,6 @@ fn complete(transaction: CGDisplayConfigRef) -> Result<()> {
         completed.0
     );
     Ok(())
-}
-
-/// Makes this process see the arrangement as it is. After it changed something itself, macOS
-/// goes on showing it that until its next transaction, which may be empty.
-fn look_again() {
-    if let Err(error) = begin().and_then(complete) {
-        tracing::debug!(
-            error = format!("{error:#}"),
-            "the display arrangement may be an older one"
-        );
-    }
 }
 
 #[cfg(test)]

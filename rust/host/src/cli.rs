@@ -57,6 +57,10 @@ pub struct Args {
     #[cfg(target_os = "linux")]
     #[arg(long, hide = true, exclusive = true)]
     pairing_popup: bool,
+    /// Keeps this display the main one until standard input closes. The host runs it for a stream.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, value_name = "ID")]
+    hold_main_display: Option<u32>,
     /// The NVIDIA component's check of NGX, in a process of its own; the
     /// value is the profile folder, for the component and its crash report.
     #[arg(long, hide = true, value_name = "PROFILE")]
@@ -156,6 +160,10 @@ pub fn run() -> Result<()> {
     if args.pairing_popup {
         // The helper uses its own main thread for SDL. It never loads a profile.
         std::process::exit(butterpollo_win_io::pairing_popup::run_helper());
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(display) = args.hold_main_display {
+        return butterpollo_win_display::display_arrangement::hold_main_display(display);
     }
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();

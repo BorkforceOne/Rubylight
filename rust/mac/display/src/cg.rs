@@ -215,7 +215,7 @@ pub(crate) struct DisplayInfo {
     pub rotation: u16,
 }
 
-fn display_ids(online: bool) -> Result<Vec<CGDirectDisplayID>> {
+pub(crate) fn display_ids(online: bool) -> Result<Vec<CGDirectDisplayID>> {
     let mut count = 0u32;
     // SAFETY: passing null fills `count` with the current number of displays.
     let err = unsafe {

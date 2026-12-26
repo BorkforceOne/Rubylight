@@ -1,5 +1,5 @@
-// A window that changes with every refresh of the display it is on, for stream.py. It follows the newest display, so
-// it is on the one a stream just made, and never takes the keyboard.
+// A window that changes with every refresh of the display it is on, for stream.py. It goes to a stream's virtual
+// display once there is one, and never takes the keyboard.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -14,6 +14,8 @@
 - (void)place {
     [_link invalidate];
     NSScreen *screen = NSScreen.screens.lastObject;
+    for (NSScreen *each in NSScreen.screens)
+        if ([each.localizedName isEqualToString:@"Rubylight"]) screen = each;
     if (!screen) return;
     if (!_window) {
         _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 360) styleMask:NSWindowStyleMaskBorderless

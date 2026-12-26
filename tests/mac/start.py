@@ -7,7 +7,7 @@ Needs requests and cryptography, and the console built with `RUBYLIGHT_TARGET=ma
 It binds to loopback, writes only to a temporary folder, and stops the one process it started. It starts no
 stream, so it needs no permission and leaves the screen asleep; stream.py does that.
 """
-import argparse, hashlib, json, os, pathlib, signal, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, pathlib, signal, subprocess, sys, tempfile, time, uuid
 import requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -19,10 +19,14 @@ USER, PASSWORD = 'test', 'rust-smoke-only'
 
 def write_profile(folder, port):
     folder.mkdir(mode=0o700)
-    (folder / 'sunshine.conf').write_text(f'port = {port}\nupnp = false\nenable_discovery = false\nupdates = off\n')
+    (folder / 'sunshine.conf').write_text(f'port = {port}\nupnp = false\nenable_discovery = false\nupdates = off\n'
+                                         'virtual_display_mode = shared\n')
     salt = os.urandom(8).hex()
     digest = hashlib.sha256((PASSWORD + salt).encode()).digest()[::-1].hex().upper()
-    (folder / 'sunshine_state.json').write_text(json.dumps({'username': USER, 'salt': salt, 'password': digest}))
+    # macOS remembers every virtual display it has seen, so all runs show it the same one.
+    display = str(uuid.uuid5(uuid.NAMESPACE_DNS, f'rubylight-test-{port}'))
+    (folder / 'sunshine_state.json').write_text(json.dumps({'username': USER, 'salt': salt, 'password': digest,
+                                                            'root': {'shared_virtual_display_guid': display}}))
 
 
 def start(exe, profile, port, log):
