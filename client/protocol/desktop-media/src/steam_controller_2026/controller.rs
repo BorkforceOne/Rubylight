@@ -624,7 +624,7 @@ impl Sc26Controller {
     }
 
     /// The launch description must use the upcoming stream's remaps, even while another is playing.
-    pub(super) fn arrival_with(
+    pub(crate) fn arrival_with(
         mapping: &Mapping,
         settings: PadSettings,
         forced: u8,

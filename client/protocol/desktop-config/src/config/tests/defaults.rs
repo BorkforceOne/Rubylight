@@ -1102,6 +1102,14 @@ fn a_games_controller_remaps_are_kept_beside_its_settings() {
     assert_eq!(host.own_settings(), (true, 2));
 
     let host: HostRecord = serde_json::from_value(serde_json::to_value(&host).unwrap()).unwrap();
+    let mut launch = host.clone();
+    assert!(std::sync::Arc::ptr_eq(
+        &host.controller_maps,
+        &launch.controller_maps
+    ));
+    launch.save_game_maps("a", 1, ScopeMaps::new());
+    assert!(launch.game_maps("a", 1).is_none());
+    assert!(host.game_maps("a", 1).is_some());
     let paddle1 = |uuid: &str, id| host.mapping_layers(uuid, id).resolve(KEY, None).buttons[16];
     assert_eq!(paddle1("a", 1), None, "Default button in the game");
     assert_eq!(

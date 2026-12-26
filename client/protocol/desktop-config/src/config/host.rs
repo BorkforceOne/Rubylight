@@ -1,6 +1,7 @@
 //! Persisted paired host records, pace calibrations, layer source resolution, and address parsing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -59,8 +60,9 @@ pub struct HostRecord {
     pub app_settings: BTreeMap<String, Overrides>,
     /// The PC's own controller remaps under `pc` and its games' under `app_settings`' keys, over
     /// the main ones ([`crate::controller_layers`]).
+    /// Share a snapshot with pending launches and reconnects. Only user edits copy the tree.
     #[serde(deserialize_with = "lenient_maps")]
-    pub controller_maps: BTreeMap<String, ScopeMaps>,
+    pub controller_maps: Arc<BTreeMap<String, ScopeMaps>>,
     /// The games whose stream quits them on the PC when the player leaves it, kept as Android's
     /// `AppQuitOnLeave` does: under `uuid:<uuid>` and `id:<id>`.
     pub quit_on_leave: BTreeSet<String>,
@@ -189,7 +191,7 @@ impl HostRecord {
     pub fn clear_own_settings(&mut self) {
         self.settings = None;
         self.app_settings.clear();
-        self.controller_maps.clear();
+        self.controller_maps = Arc::default();
     }
 
     /// The PC's own controller remaps, None without any.
@@ -223,31 +225,16 @@ impl HostRecord {
         self.mapping_layers(uuid, id)
     }
 
-    /// Every other set of remaps a stream of `app` may turn out to play with, once the PC says anew
-    /// what it runs. A numeric shortcut can gain a UUID, a tile with a UUID plays only itself.
-    pub fn possible_layers(&self, app: &App) -> Vec<MappingLayers> {
-        if !app.stands_in() && !app.number_only() {
-            return Vec::new();
-        }
-        let id = app_key("", app.id);
-        let games = self.controller_maps.iter().filter(|(scope, _)| {
-            *scope != PC_SCOPE && (app.stands_in() || **scope == id || scope.starts_with("uuid:"))
-        });
-        let mut possible = vec![ScopeMaps::new()];
-        for (_, maps) in games {
-            if !possible.contains(maps) {
-                possible.push(maps.clone());
+    /// Keep a second record's remaps wherever this one has none.
+    pub fn merge_controller_maps(&mut self, other: Arc<BTreeMap<String, ScopeMaps>>) {
+        if self.controller_maps.is_empty() {
+            self.controller_maps = other;
+        } else if !other.is_empty() {
+            let saved = Arc::make_mut(&mut self.controller_maps);
+            for (key, maps) in Arc::unwrap_or_clone(other) {
+                saved.entry(key).or_insert(maps);
             }
         }
-        if possible.len() == 1 {
-            return Vec::new();
-        }
-        let pc = self.pc_maps().cloned().unwrap_or_default();
-        let layers = |game| MappingLayers {
-            pc: pc.clone(),
-            game,
-        };
-        possible.into_iter().map(layers).collect()
     }
 
     pub fn save_pc_maps(&mut self, maps: ScopeMaps) {
@@ -260,11 +247,12 @@ impl HostRecord {
 
     fn save_maps(&mut self, keys: Vec<String>, maps: ScopeMaps) {
         let maps = without_empty(maps);
+        let saved = Arc::make_mut(&mut self.controller_maps);
         for key in keys {
             if maps.is_empty() {
-                self.controller_maps.remove(&key);
+                saved.remove(&key);
             } else {
-                self.controller_maps.insert(key, maps.clone());
+                saved.insert(key, maps.clone());
             }
         }
     }

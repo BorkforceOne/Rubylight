@@ -31,6 +31,7 @@ mod steam_deck_imu;
 pub(crate) mod trigger_modes;
 
 pub use pad::Pad;
+pub use protocol::LaunchControllers;
 
 #[cfg(test)]
 use pad::GUIDE_TAP;

@@ -1802,10 +1802,15 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
     let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state)));
     assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
 
+    let entries = |mgr: &Sc26Manager, settings: &Settings| {
+        let mut snapshot = crate::gamepad::LaunchControllers::default();
+        snapshot.add_steam(mgr, settings, 0, &Default::default());
+        let list = snapshot.list(settings, &Default::default());
+        list.split(',').map(str::to_owned).collect::<Vec<_>>()
+    };
     // Under "auto", SC26 keeps LI_CTYPE_STEAM and Steam attributes/capabilities.
     let auto = Settings::default();
-    let mut listed = 0u16;
-    let auto_entries = mgr.launch_controllers(&auto, &mut listed, |_| Default::default());
+    let auto_entries = entries(&mgr, &auto);
     assert_eq!(auto_entries.len(), 1);
     assert_eq!(auto_entries[0].split(':').nth(1).unwrap(), "4");
     assert_eq!(mgr.launch_playstation_mask(&auto), 0);
@@ -1815,8 +1820,7 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         emulated_controller: "vhf_xbox_one".into(),
         ..Settings::default()
     };
-    let mut listed = 0u16;
-    let xbox_entries = mgr.launch_controllers(&xbox, &mut listed, |_| Default::default());
+    let xbox_entries = entries(&mgr, &xbox);
     let xbox_parts: Vec<&str> = xbox_entries[0].split(':').collect();
     assert_eq!(xbox_parts[1], "1");
     let xbox_caps: u16 = xbox_parts[2].parse().unwrap();
@@ -1855,8 +1859,7 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
         emulated_controller: "vhf_ds4".into(),
         ..Settings::default()
     };
-    let mut listed = 0u16;
-    let ps_entries = mgr.launch_controllers(&ps, &mut listed, |_| Default::default());
+    let ps_entries = entries(&mgr, &ps);
     let ps_parts: Vec<&str> = ps_entries[0].split(':').collect();
     assert_eq!(ps_parts[1], "2");
     let ps_caps: u16 = ps_parts[2].parse().unwrap();

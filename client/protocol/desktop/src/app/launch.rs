@@ -211,7 +211,7 @@ impl App {
             );
         }
         plan.gamepad_mask = mask;
-        plan.prepare_controllers(pads);
+        plan.launch_controllers = pads.launch_snapshot(&plan.settings);
     }
 
     /// The PC refused `plan` until the user confirms closing the app it runs: ask, and name the
@@ -935,7 +935,6 @@ impl App {
         if let Some(overrides) = host.record.app_settings(&app.uuid, app.id) {
             settings = overrides.apply(&settings);
         }
-        let controller_layers = host.record.stream_layers(&app, host.info.as_ref());
         // moonlight-qt's stream options from the command line, for this run's streams from its PC.
         let cli_options = self
             .cli
@@ -1493,7 +1492,7 @@ impl App {
                 .kind(&self.launcher.profiles.home_wifi),
             &settings,
         );
-        let mut plan = LaunchPlan {
+        let plan = LaunchPlan {
             host_id,
             record: host.connect_record(),
             host_name: host.display_name().to_owned(),
@@ -1527,10 +1526,7 @@ impl App {
             pacing,
             vrr,
             gamepad_mask: pads.launch_mask(&settings),
-            playstation_mask: 0,
-            prepared_controllers: String::new(),
-            prepared_for_games: Vec::new(),
-            controller_layers,
+            launch_controllers: pads.launch_snapshot(&settings),
             controllers_from,
             network: self.launcher.network.clone(),
             pace: host.record.pace.clone(),
@@ -1558,7 +1554,6 @@ impl App {
             resume_bitrate_kbps: None,
             resume_quality: None,
         };
-        plan.prepare_controllers(pads);
         let names = pads.connected_names();
         eprintln!(
             "nightjar: {}",

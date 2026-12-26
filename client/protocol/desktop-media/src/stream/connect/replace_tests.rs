@@ -49,10 +49,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         pacing: PacingMode::Immediate,
         vrr: false,
         gamepad_mask: 0,
-        playstation_mask: 0,
-        prepared_controllers: String::new(),
-        prepared_for_games: Vec::new(),
-        controller_layers: Default::default(),
+        launch_controllers: Default::default(),
         controllers_from: Default::default(),
         microphone_muted: false,
         bitrate_limit_kbps: 0,
@@ -89,16 +86,14 @@ fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
         plan.record.save_game_maps("", game, maps);
     }
     plan.app.control = nightjar_core::http::AppControl::Resume;
-    let possible = plan.record.possible_layers(&plan.app);
-    assert_eq!(possible.len(), 3, "no game, 7 and 9");
-    plan.prepared_for_games = (0..)
-        .zip(possible)
-        .map(|(mask, layers)| crate::stream::types::PreparedControllers {
-            layers,
-            playstation_mask: mask,
-            list: format!("list {mask}"),
-        })
-        .collect();
+    // Thousands of unrelated game maps never enter the launch metadata. Even a One player
+    // stream can start without a pad, then get the right mappings when one connects.
+    for game in 100..2100 {
+        let layer: ControlLayer =
+            serde_json::from_value(serde_json::json!({ "b16": game })).expect("a layer");
+        plan.record
+            .save_game_maps("", game, ScopeMaps::from([("another".to_owned(), layer)]));
+    }
     let described = |plan: &LaunchPlan, role| {
         let mut request = LaunchRequest::default();
         run::describe_controllers(&mut request, plan, role);
@@ -106,11 +101,20 @@ fn the_launch_describes_the_controllers_of_the_game_the_pc_runs() {
     };
     let without = plan.info.clone();
     plan.info = ServerInfo::parse(xml, 47989).expect("the answer parses");
-    for (running, mask) in [(7, 1), (9, 2), (8, 0)] {
+    assert_eq!(described(&plan, AppRole::Stream), (0, String::new()));
+    plan.settings.controllers = false;
+    assert!(plan.controller_layers().is_empty());
+    plan.settings.controllers = true;
+    assert!(!plan.controller_layers().is_empty(), "a pad can join later");
+    plan.launch_controllers = crate::gamepad::LaunchControllers::for_test("usb:1532:0717", 1 << 16);
+    for (running, buttons) in [
+        (7, 0x1000),
+        (9, 0x2000),
+        (8, nightjar_core::input::packets::button::PADDLE1),
+    ] {
         plan.info.current_game = running;
-        plan.follow_running_game();
-        let list = format!("list {mask}");
-        assert_eq!(described(&plan, AppRole::Stream), (mask, list), "{running}");
+        let list = format!("0:2:0:{buttons}");
+        assert_eq!(described(&plan, AppRole::Stream), (1, list), "{running}");
     }
     assert_eq!(described(&plan, AppRole::RemoteMonitor).1, "");
     plan.info = without;
@@ -1082,7 +1086,9 @@ fn a_reconnect_with_another_shape_leaves_the_old_ones_bitrate_behind() {
 fn pyrowave_fallback_is_told_once_per_launch_across_reconnects() {
     use crate::config::CodecPreference;
     let mut launch = launch_plan();
-    launch.record.claim_notice(crate::config::NOTICE_PYROWAVE_FALLBACK);
+    launch
+        .record
+        .claim_notice(crate::config::NOTICE_PYROWAVE_FALLBACK);
     for codec in [CodecPreference::Auto, CodecPreference::Hevc] {
         launch.settings.codec = codec;
         assert_eq!(launch.pyrowave_notice(Some("HEVC")), None);

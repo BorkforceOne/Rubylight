@@ -963,9 +963,7 @@ impl Hosts {
         for (key, settings) in before.app_settings {
             now.app_settings.entry(key).or_insert(settings);
         }
-        for (key, maps) in before.controller_maps {
-            now.controller_maps.entry(key).or_insert(maps);
-        }
+        now.merge_controller_maps(before.controller_maps);
         now.quit_on_leave.extend(before.quit_on_leave);
         if now.own_wake_macs.is_empty() {
             now.own_wake_macs = before.own_wake_macs;

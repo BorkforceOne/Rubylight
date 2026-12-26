@@ -315,10 +315,7 @@ mod tests {
             packed_modes: 0,
             without_444: None,
             gamepad_mask: 0,
-            playstation_mask: 0,
-            prepared_controllers: String::new(),
-            prepared_for_games: Vec::new(),
-            controller_layers: Default::default(),
+            launch_controllers: Default::default(),
             resume: false,
             reconnecting: false,
             pyrowave_fallback_shown: false,
@@ -397,18 +394,8 @@ mod tests {
         };
         let rejoined = again(&plan);
         assert_eq!(rejoined.app.id, 7);
-        assert_eq!(rejoined.controller_layers.game, maps(0x1000));
-        assert_eq!(again(&rejoined).controller_layers.game, maps(0x1000));
-
-        // Only a Resume tile can use another game's numeric ID. A tile with a UUID is unambiguous.
-        let possible = plan.record.possible_layers(&plan.app);
-        let games: Vec<_> = possible.iter().map(|layers| layers.game.clone()).collect();
-        assert_eq!(games, [ScopeMaps::new(), maps(0x1000), maps(0x2000)]);
-        let numeric = plan.record.possible_layers(&rejoined.app);
-        assert!(numeric.iter().all(|p| p.game != maps(0x2000)));
-        let mut named = rejoined.app;
-        named.uuid = "game-seven".to_owned();
-        assert!(plan.record.possible_layers(&named).is_empty());
+        assert_eq!(rejoined.controller_layers().game, maps(0x1000));
+        assert_eq!(again(&rejoined).controller_layers().game, maps(0x1000));
     }
 
     /// Tier 1.5: `Teardown::join_until` waits for a teardown worker and preserves the handle on

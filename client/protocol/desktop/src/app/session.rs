@@ -114,8 +114,7 @@ impl App {
             cli.streaming_began();
         }
         let settings = connecting.settings.clone();
-        self.pads
-            .set_layers(connecting.plan().controller_layers.clone());
+        self.pads.set_layers(connecting.plan().controller_layers());
         self.pads.configure(&settings);
         self.pads.set_shortcuts(self.launcher.combo_shortcuts());
         let display = display_of(self.window);

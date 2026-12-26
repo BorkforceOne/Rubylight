@@ -95,12 +95,8 @@ pub struct LaunchPlan {
     pub vrr: bool,
     pub gamepad_mask: u32,
     /// The PlayStation controllers among the gamepads (`psmap`).
-    pub playstation_mask: u32,
-    pub prepared_controllers: String,
-    /// The two above for the other games this start may lead to, from [`Self::prepare_controllers`].
-    pub prepared_for_games: Vec<PreparedControllers>,
-    /// The PC's and the game's controller remaps, as they were saved when this start was asked for.
-    pub controller_layers: crate::controller_layers::MappingLayers,
+    /// Controller hardware at launch, without any SDL or HID handles.
+    pub launch_controllers: crate::gamepad::LaunchControllers,
     /// The settings layer that made the "Controllers" choice, for the start's notice when it is Off.
     pub controllers_from: crate::app_types::ControllersFrom,
     pub microphone_muted: bool,
@@ -153,14 +149,6 @@ pub enum StartBitrate {
     Kept(u32),
 }
 
-/// What a launch tells the PC about the controllers when they play with `layers`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PreparedControllers {
-    pub layers: crate::controller_layers::MappingLayers,
-    pub playstation_mask: u32,
-    pub list: String,
-}
-
 /// The direction of a pictureless, audio-only session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioOnly {
@@ -195,32 +183,13 @@ impl LaunchPlan {
         Some(text)
     }
 
-    /// Describes the controllers for the launch, on the thread that has them. The PC may say only
-    /// later, on the connecting thread, which game a "Resume" tile goes back to, so each game's
-    /// remaps are ready.
-    pub fn prepare_controllers(&mut self, pads: &crate::gamepad::Gamepads) {
-        let settings = &self.settings;
-        let of = |layers| PreparedControllers {
-            playstation_mask: pads.launch_playstation_mask(settings, &layers),
-            list: pads.launch_controllers(settings, &layers),
-            layers,
-        };
-        let possible = self.record.possible_layers(&self.app);
-        self.prepared_for_games = possible.into_iter().map(of).collect();
-        let now = of(self.controller_layers.clone());
-        self.playstation_mask = now.playstation_mask;
-        self.prepared_controllers = now.list;
-    }
-
-    /// Takes the controller remaps of the game the stream now leads to: after `app` changed, and after
-    /// the PC said again what it runs, which is what a "Resume" tile goes back to.
-    pub(super) fn follow_running_game(&mut self) {
-        self.controller_layers = self.record.stream_layers(&self.app, Some(&self.info));
-        let layers = &self.controller_layers;
-        if let Some(now) = self.prepared_for_games.iter().find(|p| p.layers == *layers) {
-            self.playstation_mask = now.playstation_mask;
-            self.prepared_controllers.clone_from(&now.list);
+    /// Resolve only the game now identified by the PC. A Resume may learn it on the connecting
+    /// thread, and a controller plugged in later still needs this game's remaps.
+    pub fn controller_layers(&self) -> crate::controller_layers::MappingLayers {
+        if !self.settings.controllers {
+            return Default::default();
         }
+        self.record.stream_layers(&self.app, Some(&self.info))
     }
 
     /// The HTTP port the PC names itself, which its stream's ports are counted from: a router may

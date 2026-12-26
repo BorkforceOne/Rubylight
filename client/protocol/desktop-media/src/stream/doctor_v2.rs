@@ -198,6 +198,7 @@ impl Streaming {
         self.settings.controllers = true;
         self.plan.settings.controllers = true;
         // As at a stream's start.
+        pads.set_layers(self.plan.controller_layers());
         pads.configure(&self.settings);
         pads.prepare_audio(self.controller_audio_available());
         pads.set_limit(self.facts.controller_limit);

@@ -465,38 +465,12 @@ impl Sc26Manager {
             .fold(0, |m, c| m | (1 << c.index))
     }
 
-    pub fn launch_controllers(
-        &self,
-        settings: &crate::config::Settings,
-        listed: &mut u16,
-        mapping: impl Fn(&str) -> crate::gamepad_types::Mapping,
-    ) -> Vec<String> {
-        let players = nightjar_policy::controllers::Controllers::from_saved(
-            settings.controllers,
-            settings.multi_controller,
-        );
-        let (_, forced_ctype) = nightjar_policy::controller::resolve_emulated_controller(
-            &settings.emulated_controller,
-            false,
-        );
+    /// The physical controllers a launch can send. No HID handles leave the owning thread.
+    pub(crate) fn launch_slots(&self) -> impl Iterator<Item = (u8, String)> + '_ {
         self.controllers
             .iter()
             .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
-            .filter_map(|c| {
-                let sent = players.sent_index(c.index)?;
-                if *listed & (1 << sent) != 0 {
-                    return None;
-                }
-                *listed |= 1 << sent;
-                let (kind, caps, supported_buttons) = Sc26Controller::arrival_with(
-                    &mapping(&c.key()),
-                    settings.into(),
-                    forced_ctype,
-                    settings.controller_motion,
-                );
-                Some(format!("{sent}:{kind}:{caps}:{supported_buttons}"))
-            })
-            .collect()
+            .map(|c| (c.index, c.key()))
     }
 
     /// PlayStation bitmask contribution for linked SC26 controllers when `emulated_controller`

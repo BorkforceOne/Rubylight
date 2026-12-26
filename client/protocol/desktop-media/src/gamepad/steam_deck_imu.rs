@@ -880,7 +880,15 @@ impl DeckImu {
     /// The grips that go to the PC with `mapping`: all of them, or only the remapped ones where
     /// nothing else is read from the Deck.
     pub(super) fn grips(&self, mapping: &Mapping) -> u32 {
-        if self.shared.allows_input(mapping) {
+        Self::grip_buttons(self.all_grips(mapping), mapping)
+    }
+
+    pub(super) fn all_grips(&self, mapping: &Mapping) -> bool {
+        self.shared.allows_input(mapping)
+    }
+
+    pub(super) fn grip_buttons(all: bool, mapping: &Mapping) -> u32 {
+        if all {
             button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::PADDLE4
         } else {
             remapped_grips(mapping)

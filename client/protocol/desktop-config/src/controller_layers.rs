@@ -4,6 +4,7 @@
 //! as, dead zones, the gyroscope) stays the main mapping's.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use nightjar_policy::controller::map_layers::{Layer, Target, resolve};
 use serde::{Deserialize, Serialize};
@@ -162,9 +163,9 @@ pub fn without_empty(mut maps: ScopeMaps) -> ScopeMaps {
 /// others nor the PC.
 pub(crate) fn lenient_maps<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<BTreeMap<String, ScopeMaps>, D::Error> {
+) -> Result<Arc<BTreeMap<String, ScopeMaps>>, D::Error> {
     let Value::Object(scopes) = Value::deserialize(deserializer)? else {
-        return Ok(BTreeMap::new());
+        return Ok(Arc::default());
     };
     let read = |scope: Value| -> Option<ScopeMaps> {
         let Value::Object(models) = scope else {
@@ -178,9 +179,11 @@ pub(crate) fn lenient_maps<'de, D: serde::Deserializer<'de>>(
         )
     };
     let scopes = scopes.into_iter();
-    Ok(scopes
-        .filter_map(|(key, scope)| Some((key, read(scope)?)))
-        .collect())
+    Ok(Arc::new(
+        scopes
+            .filter_map(|(key, scope)| Some((key, read(scope)?)))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

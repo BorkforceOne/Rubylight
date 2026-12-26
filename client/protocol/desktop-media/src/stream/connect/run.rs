@@ -78,14 +78,15 @@ pub(super) fn read_the_list(
 /// Tells the PC about the controllers as they will play, once it is known which game that is.
 pub(super) fn describe_controllers(request: &mut LaunchRequest, plan: &LaunchPlan, role: AppRole) {
     let capabilities = &plan.info.capabilities;
-    request.playstation_mask = plan.playstation_mask;
-    if role != AppRole::RemoteMonitor
+    request.playstation_mask = plan.launch_controllers.playstation_mask;
+    if !plan.launch_controllers.is_empty()
+        && role != AppRole::RemoteMonitor
         && capabilities.has(Feature::ControllerPreparation)
         && capabilities.has_permission(nightjar_core::http::PERMISSION_CONTROLLER)
     {
-        request
-            .prepared_controllers
-            .clone_from(&plan.prepared_controllers);
+        request.prepared_controllers = plan
+            .launch_controllers
+            .list(&plan.settings, &plan.controller_layers());
     }
 }
 
@@ -209,10 +210,8 @@ pub(crate) fn connect(
         }
         plan.info = info;
         crate::hosts_types::merge_native(&mut plan.info, plan.native.as_ref());
-        plan.follow_running_game();
     }
     describe_controllers(&mut request, plan, role);
-    let settings = &plan.settings;
     if plan.start_or_resume {
         plan.resume = plan.app.matches_running_app(
             plan.info.current_game,

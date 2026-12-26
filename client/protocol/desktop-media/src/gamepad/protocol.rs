@@ -47,6 +47,130 @@ fn with_device_motion(kind: u8, caps: u16, connect_as: u8) -> (u8, u16) {
     (kind, caps | capability::ACCEL | capability::GYRO)
 }
 
+/// Only hardware facts and the main mappings of connected pads cross to the connecting thread.
+/// No SDL handles, per-game maps, or access to a controller that's playing another stream.
+#[derive(Clone, Default)]
+pub struct LaunchControllers {
+    pub(crate) playstation_mask: u32,
+    pads: Vec<LaunchPad>,
+}
+
+#[derive(Clone)]
+struct LaunchPad {
+    sent: u8,
+    key: String,
+    main: Mapping,
+    /// Direct Steam Controllers derive their capabilities from their protocol instead of SDL.
+    sdl: Option<SdlDescription>,
+}
+
+#[derive(Clone, Copy)]
+struct SdlDescription {
+    kind: u8,
+    caps: u16,
+    physical: u32,
+    deck_grips: Option<bool>,
+    deck_touchpads: bool,
+}
+
+impl SdlDescription {
+    fn buttons(self, mapping: &Mapping, swap: bool) -> u32 {
+        let mut supported = mapping.map_buttons(self.physical, swap);
+        if let Some(all) = self.deck_grips {
+            let grips = super::steam_deck_imu::DeckImu::grip_buttons(all, mapping);
+            let click = if self.deck_touchpads {
+                button::TOUCHPAD
+            } else {
+                0
+            };
+            supported |= mapping.map_buttons(moonlight_buttons_to_sdl_mask(grips | click), false);
+        }
+        supported
+    }
+}
+
+impl LaunchControllers {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pads.is_empty()
+    }
+
+    pub(crate) fn add_steam(
+        &mut self,
+        sc26: &Sc26Manager,
+        settings: &crate::config::Settings,
+        mut listed: u16,
+        mappings: &std::collections::BTreeMap<String, Mapping>,
+    ) {
+        let players = Controllers::from_saved(settings.controllers, settings.multi_controller);
+        self.playstation_mask |= sc26.launch_playstation_mask(settings);
+        for (index, key) in sc26.launch_slots() {
+            let Some(sent) = players.sent_index(index) else {
+                continue;
+            };
+            if listed & (1 << sent) == 0 {
+                listed |= 1 << sent;
+                self.pads.push(LaunchPad {
+                    sent,
+                    main: mappings.get(&key).cloned().unwrap_or_default(),
+                    key,
+                    sdl: None,
+                });
+            }
+        }
+    }
+
+    pub(crate) fn list(
+        &self,
+        settings: &crate::config::Settings,
+        layers: &MappingLayers,
+    ) -> String {
+        let (_, forced) = nightjar_policy::controller::resolve_emulated_controller(
+            &settings.emulated_controller,
+            false,
+        );
+        self.pads
+            .iter()
+            .map(|pad| {
+                let mapping = layers.resolve(&pad.key, Some(&pad.main));
+                let (kind, caps, buttons) = match pad.sdl {
+                    Some(sdl) => (
+                        sdl.kind,
+                        sdl.caps,
+                        sdl.buttons(&mapping, settings.swap_face_buttons),
+                    ),
+                    None => crate::steam_controller_2026::Sc26Controller::arrival_with(
+                        &mapping,
+                        settings.into(),
+                        forced,
+                        settings.controller_motion,
+                    ),
+                };
+                format!("{}:{kind}:{caps}:{buttons}", pad.sent)
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(key: &str, physical: u32) -> Self {
+        Self {
+            playstation_mask: 1,
+            pads: vec![LaunchPad {
+                sent: 0,
+                key: key.to_owned(),
+                main: Mapping::default(),
+                sdl: Some(SdlDescription {
+                    kind: CTYPE_PS,
+                    caps: 0,
+                    physical,
+                    deck_grips: None,
+                    deck_touchpads: false,
+                }),
+            }],
+        }
+    }
+}
+
 impl Gamepads {
     /// Whether any controller has a gyro of its own; the device's then stays out of the stream.
     pub fn has_gyro(&self) -> bool {
@@ -74,84 +198,58 @@ impl Gamepads {
         let _ = queue.send_controller_arrival(0, self.active_mask() | 1, kind, buttons, caps);
     }
 
-    /// Rubylight's prepared controller list for a launch with `settings` and the PC's and game's
-    /// remaps in `layers`: empty with "Controllers" Off, with One player the first controller as
-    /// player 1 alone. The controllers may still play another stream, with its own remaps.
-    pub fn launch_controllers(
-        &self,
-        settings: &crate::config::Settings,
-        layers: &MappingLayers,
-    ) -> String {
+    /// Capture hardware once, even if a Resume only learns its game's identity after serverinfo.
+    /// Scoped remaps affect the supported buttons, never Connect as or the PlayStation mask.
+    pub fn launch_snapshot(&self, settings: &crate::config::Settings) -> LaunchControllers {
+        let mut snapshot = LaunchControllers::default();
+        if !settings.controllers {
+            return snapshot;
+        }
         let players = Controllers::from_saved(settings.controllers, settings.multi_controller);
-        let (_, forced_ctype) = nightjar_policy::controller::resolve_emulated_controller(
+        let (_, forced) = nightjar_policy::controller::resolve_emulated_controller(
             &settings.emulated_controller,
             false,
         );
         let device_motion = device_motion(settings) && !self.has_gyro();
         let mut listed = 0u16;
-        let mut entries: Vec<String> = self
-            .pads
-            .iter()
-            .filter_map(|pad| {
-                let sent = players.sent_index(pad.index)?;
-                if listed & (1 << sent) != 0 {
-                    return None;
-                }
+        for pad in &self.pads {
+            let Some(sent) = players.sent_index(pad.index).filter(|sent| *sent < 16) else {
+                continue;
+            };
+            let main = self.mappings.get(&pad.key).cloned().unwrap_or_default();
+            let mut sdl = sdl_description(pad, &main, forced);
+            if !settings.controller_motion {
+                sdl.caps &= !(capability::ACCEL | capability::GYRO);
+            }
+            if device_motion && sent == 0 {
+                (sdl.kind, sdl.caps) =
+                    with_device_motion(sdl.kind, sdl.caps, main.effective_connect_as(forced));
+            }
+            if sdl.kind == CTYPE_UNKNOWN {
+                sdl.kind = CTYPE_XBOX;
+            }
+            snapshot.playstation_mask |= u32::from(sdl.kind == CTYPE_PS) << sent;
+            if listed & (1 << sent) == 0 {
                 listed |= 1 << sent;
-                let mapping = layers.resolve(&pad.key, self.mappings.get(&pad.key));
-                let (mut kind, buttons, mut caps) =
-                    describe_with(pad, &mapping, settings.swap_face_buttons, forced_ctype);
-                if !settings.controller_motion {
-                    caps &= !(capability::ACCEL | capability::GYRO);
-                }
-                if device_motion && sent == 0 {
-                    let connect_as = mapping.effective_connect_as(forced_ctype);
-                    (kind, caps) = with_device_motion(kind, caps, connect_as);
-                }
-                let kind = if kind == CTYPE_UNKNOWN {
-                    CTYPE_XBOX
-                } else {
-                    kind
-                };
-                Some(format!("{sent}:{kind}:{caps}:{buttons}"))
-            })
-            .collect();
-        entries.extend(self.sc26.launch_controllers(settings, &mut listed, |key| {
-            layers.resolve(key, self.mappings.get(key))
-        }));
-        entries.join(",")
+                snapshot.pads.push(LaunchPad {
+                    sent,
+                    key: pad.key.clone(),
+                    main,
+                    sdl: Some(sdl),
+                });
+            }
+        }
+        snapshot.add_steam(&self.sc26, settings, listed, &self.mappings);
+        snapshot
     }
 
-    /// The gamepad slots a launch sends as PlayStation controllers (`psmap`), as
-    /// [`Self::launch_controllers`] numbers them; the launch masks it by the gamepad mask.
-    pub fn launch_playstation_mask(
+    #[cfg(test)]
+    pub(crate) fn launch_controllers(
         &self,
         settings: &crate::config::Settings,
         layers: &MappingLayers,
-    ) -> u32 {
-        let players = Controllers::from_saved(settings.controllers, settings.multi_controller);
-        let (_, forced_ctype) = nightjar_policy::controller::resolve_emulated_controller(
-            &settings.emulated_controller,
-            false,
-        );
-        let device_motion = device_motion(settings) && !self.has_gyro();
-        let sdl_mask = self
-            .pads
-            .iter()
-            .fold(0, |mask, pad| match players.sent_index(pad.index) {
-                Some(sent) if sent < 16 => {
-                    let mapping = layers.resolve(&pad.key, self.mappings.get(&pad.key));
-                    let (mut kind, _, caps) =
-                        describe_with(pad, &mapping, settings.swap_face_buttons, forced_ctype);
-                    if device_motion && sent == 0 {
-                        let connect_as = mapping.effective_connect_as(forced_ctype);
-                        kind = with_device_motion(kind, caps, connect_as).0;
-                    }
-                    mask | (u32::from(kind == CTYPE_PS) << sent)
-                }
-                _ => mask,
-            });
-        sdl_mask | self.sc26.launch_playstation_mask(settings)
+    ) -> String {
+        self.launch_snapshot(settings).list(settings, layers)
     }
 
     /// Scans and probes physical SC26 devices outside the `InputQueue` mutex before stream start
@@ -1272,6 +1370,11 @@ pub(super) fn describe_with(
     swap: bool,
     forced_ctype: u8,
 ) -> (u8, u32, u16) {
+    let sdl = sdl_description(pad, mapping, forced_ctype);
+    (sdl.kind, sdl.buttons(mapping, swap), sdl.caps)
+}
+
+fn sdl_description(pad: &Pad, mapping: &Mapping, forced_ctype: u8) -> SdlDescription {
     // SAFETY: an open gamepad; read-only queries.
     unsafe {
         let detected = if super::steam_deck_imu::is_steam_deck_pad(pad.usb_id, &pad.name) {
@@ -1293,7 +1396,6 @@ pub(super) fn describe_with(
         let physical = (0..BUTTON_MAP.len())
             .filter(has_button)
             .fold(0, |all, i| all | 1 << i);
-        let mut supported = mapping.map_buttons(physical, swap);
         let props = SDL_GetGamepadProperties(pad.handle);
         let has = |name: *const std::ffi::c_char| SDL_GetBooleanProperty(props, name, false);
         let mut caps = 0u16;
@@ -1316,12 +1418,7 @@ pub(super) fn describe_with(
         }
         let touchpads = SDL_GetNumGamepadTouchpads(pad.handle);
         let deck_touchpads = pad.has_deck_imu() && matches!(effective, CTYPE_PS | CTYPE_STEAM);
-        if let Some(imu) = &pad.deck_imu {
-            // Read from the Deck itself: Steam's gamepad has neither.
-            let grips = imu.grips(mapping);
-            let click = if deck_touchpads { button::TOUCHPAD } else { 0 };
-            supported |= mapping.map_buttons(moonlight_buttons_to_sdl_mask(grips | click), false);
-        }
+        let deck_grips = pad.deck_imu.as_ref().map(|imu| imu.all_grips(mapping));
         if touchpads > 0 || deck_touchpads {
             caps |= capability::TOUCHPAD;
         }
@@ -1344,7 +1441,13 @@ pub(super) fn describe_with(
         {
             caps |= capability::BATTERY_STATE;
         }
-        (kind, supported, arrival_capabilities_for(caps, effective))
+        SdlDescription {
+            kind,
+            caps: arrival_capabilities_for(caps, effective),
+            physical,
+            deck_grips,
+            deck_touchpads,
+        }
     }
 }
 
@@ -1895,10 +1998,7 @@ mod tests {
             let auto_settings = Settings::default();
             let listed_auto = pads.launch_controllers(&auto_settings, &Default::default());
             assert_eq!(listed_auto.split(':').nth(1).unwrap(), "2", "{listed_auto}");
-            assert_eq!(
-                pads.launch_playstation_mask(&auto_settings, &Default::default()),
-                1
-            );
+            assert_eq!(pads.launch_snapshot(&auto_settings).playstation_mask, 1);
             assert_eq!(arrival_of(&mut pads).0, CTYPE_PS);
 
             // Stream emulated_controller = "steam" overrides per-controller Connect as to Steam Controller.
@@ -1912,10 +2012,7 @@ mod tests {
                 "4",
                 "{listed_steam}"
             );
-            assert_eq!(
-                pads.launch_playstation_mask(&steam_settings, &Default::default()),
-                0
-            );
+            assert_eq!(pads.launch_snapshot(&steam_settings).playstation_mask, 0);
             pads.configure(&steam_settings);
             let (steam_kind, steam_caps) = arrival_of(&mut pads);
             assert_eq!(steam_kind, CTYPE_STEAM);
