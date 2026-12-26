@@ -86,6 +86,7 @@ fn take_back(target: &str) -> Result<bool> {
     {
         return Ok(false);
     }
+    look_again()?;
     let monitors = display::monitors()?;
     let target = monitors
         .iter()
@@ -202,6 +203,7 @@ fn restore(target: &str) -> Result<()> {
     let previous = state.take().and_then(|active| active.previous);
     HELD.store(false, Ordering::Release);
     if let Some(previous) = previous {
+        look_again()?;
         let monitors = display::monitors()?;
         // Respect a main-display change the user made after the stream's last transaction.
         if monitors.iter().any(|m| m.primary && m.device_id == target)
@@ -243,15 +245,7 @@ fn make_main(monitors: &[Monitor], main: &Monitor) -> Result<bool> {
         .filter(|&(display, _)| CGDisplayMirrorsDisplay(display) == 0)
         .map(|(display, (x, y))| Ok((display, relative_to(Position { x, y }, main)?)))
         .collect::<Result<Vec<_>>>()?;
-    let mut transaction: CGDisplayConfigRef = ptr::null_mut();
-    // SAFETY: A writable out pointer is provided. CoreGraphics owns the transaction until
-    // it is passed to Complete or Cancel exactly once.
-    let begin = unsafe { CGBeginDisplayConfiguration(&mut transaction) };
-    ensure!(
-        begin == CGError::Success && !transaction.is_null(),
-        "macOS could not start the display configuration ({})",
-        begin.0
-    );
+    let transaction = begin()?;
     for (display, position) in positions {
         // SAFETY: The transaction is valid and the coordinates are in CoreGraphics display space.
         let set = unsafe { CGConfigureDisplayOrigin(transaction, display, position.x, position.y) };
@@ -261,15 +255,42 @@ fn make_main(monitors: &[Monitor], main: &Monitor) -> Result<bool> {
             anyhow::bail!("macOS could not set the display origin ({})", set.0);
         }
     }
+    complete(transaction)?;
+    Ok(true)
+}
+
+fn begin() -> Result<CGDisplayConfigRef> {
+    let mut transaction: CGDisplayConfigRef = ptr::null_mut();
+    // SAFETY: A writable out pointer is provided. CoreGraphics owns the transaction until
+    // it is passed to Complete or Cancel exactly once.
+    let begin = unsafe { CGBeginDisplayConfiguration(&mut transaction) };
+    ensure!(
+        begin == CGError::Success && !transaction.is_null(),
+        "macOS could not start the display configuration ({})",
+        begin.0
+    );
+    Ok(transaction)
+}
+
+/// Applies a transaction from [`begin`] for the login session. Nothing outlives a crash: an
+/// arrangement belongs to a set of displays, and the stream's leaves with the host. `ForAppOnly`
+/// would show this process its own arrangement for good, whatever a login or the user made of it.
+fn complete(transaction: CGDisplayConfigRef) -> Result<()> {
     // SAFETY: This is the live transaction. Complete consumes it even when the request fails.
     let completed =
-        unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForAppOnly) };
+        unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForSession) };
     ensure!(
         completed == CGError::Success,
         "macOS could not change the main display ({})",
         completed.0
     );
-    Ok(true)
+    Ok(())
+}
+
+/// Makes this process see the arrangement as it is. After it changed something itself, macOS
+/// goes on showing it that until its next transaction, which may be empty.
+fn look_again() -> Result<()> {
+    complete(begin()?)
 }
 
 #[cfg(test)]
