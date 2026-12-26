@@ -179,7 +179,7 @@ impl Connecting {
                 &plan.app,
                 plan.small_stream_input_only,
                 plan.settings.microphone,
-                plan.mic_only,
+                plan.mic_only(),
                 plan.microphone_muted,
             );
             crate::ios_bridge::configure_audio_session(with_mic, plan.settings.mic_allow_bluetooth);

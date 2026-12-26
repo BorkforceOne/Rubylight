@@ -210,7 +210,7 @@ impl Streaming {
     /// it only while the page that shows it is drawn: it reads the PC every [`PROBLEMS_EVERY`].
     pub fn pc_problems(&mut self, pads: &Gamepads) -> Page {
         let offered =
-            !self.plan.mic_only && self.plan.info.capabilities.has(Feature::StreamDoctorV2);
+            !self.audio_only() && self.plan.info.capabilities.has(Feature::StreamDoctorV2);
         self.read_doctor(PROBLEMS_EVERY, offered);
         if !offered {
             return Page::default();

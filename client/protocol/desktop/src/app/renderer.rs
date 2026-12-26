@@ -1880,7 +1880,7 @@ pub(crate) fn release_pending_replace(
     if let Some(lost) = lost_devices {
         lost.push(plan.device.clone());
     }
-    let kind = LaunchKind::of_plan(plan.join, plan.small_stream_input_only, plan.mic_only);
+    let kind = LaunchKind::of_plan(plan.join, plan.small_stream_input_only, plan.audio_only);
     Some((
         (plan.host_id, plan.app.id, plan.resume, kind),
         plan.app.name,
@@ -1920,7 +1920,7 @@ mod device_loss_tests {
             join: false,
             joined: false,
             small_stream_input_only: false,
-            mic_only: false,
+            audio_only: None,
             settings,
             identity: Arc::new(ClientIdentity::generate().expect("identity")),
             display: Display {

@@ -376,6 +376,9 @@ fn every_option_is_reachable_with_the_keyboard() {
                 HostOption::Remove => matches!(f.l.dialog, Dialog::ConfirmRemove { .. }),
                 HostOption::PairOtp => matches!(f.l.dialog, Dialog::Otp { .. }),
                 HostOption::QuitApp => matches!(f.l.dialog, Dialog::ConfirmQuit { .. }),
+                HostOption::SpeakersOnly => {
+                    said(|c| matches!(c, Command::SpeakersOnly { .. })) && f.no_dialog()
+                }
                 HostOption::MicOnly => {
                     said(|c| matches!(c, Command::MicOnly { .. })) && f.no_dialog()
                 }
@@ -406,6 +409,7 @@ fn every_option_is_reachable_with_the_keyboard() {
         CheckAgain,
         Remove,
         MicOnly,
+        SpeakersOnly,
         Manage,
         Power,
         Back,
@@ -416,6 +420,40 @@ fn every_option_is_reachable_with_the_keyboard() {
             option.label()
         );
     }
+}
+
+#[test]
+fn speakers_only_needs_pairing_both_permissions_and_its_own_capability() {
+    let offered = |paired, reach, info| {
+        let f = Frames::with(record("PC", paired, false), reach, Some(info), Vec::new());
+        host_options(&f.hosts.list[0]).contains(&HostOption::SpeakersOnly)
+    };
+    assert!(offered(
+        true,
+        Reach::Online,
+        speakers_only_answer(true, true)
+    ));
+    assert!(!offered(
+        false,
+        Reach::Online,
+        speakers_only_answer(true, true)
+    ));
+    assert!(!offered(
+        true,
+        Reach::Offline,
+        speakers_only_answer(true, true)
+    ));
+    assert!(!offered(
+        true,
+        Reach::Online,
+        speakers_only_answer(false, true)
+    ));
+    assert!(!offered(
+        true,
+        Reach::Online,
+        speakers_only_answer(true, false)
+    ));
+    assert!(!offered(true, Reach::Online, mic_only_answer(true)));
 }
 
 #[test]

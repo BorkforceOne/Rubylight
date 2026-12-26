@@ -382,7 +382,7 @@ impl Host<'_> {
             // The Control Center closes first, so the picture is the game alone.
             Module::Quick
                 if s.facts.role != nightjar_core::http::AppRole::InputOnly
-                    && !s.mic_only()
+                    && !s.audio_only()
                     && nightjar_desktop_ui::device::HAS_FILES =>
             {
                 vec![screenshot_tile()]

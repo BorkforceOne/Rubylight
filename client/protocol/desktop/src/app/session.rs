@@ -533,7 +533,7 @@ impl App {
         let Some((streaming, _)) = &self.streaming else {
             return;
         };
-        if streaming.mic_only() || streaming.facts.role != nightjar_core::http::AppRole::Stream {
+        if streaming.audio_only() || streaming.facts.role != nightjar_core::http::AppRole::Stream {
             return;
         }
         let Some(host) = self.hosts.get(streaming.host_id) else {
@@ -741,7 +741,7 @@ impl App {
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.
         let reconnect = if matches!(exit, Exit::Reconnect)
-            || exit.retryable(streaming.video_started() || streaming.mic_only())
+            || exit.retryable(streaming.video_started() || streaming.audio_only())
         {
             // SAFETY: the window lives as long as the app.
             let away = unsafe {
@@ -1167,7 +1167,7 @@ impl App {
         let has_os_osk = unsafe { SDL_HasScreenKeyboardSupport() };
         let kb_suppressed = streaming.menu_visible
             || streaming.curtain_down()
-            || streaming.mic_only()
+            || streaming.audio_only()
             || streaming.facts.role == nightjar_core::http::AppRole::RemoteMonitor;
         let kb_field_focused = streaming.text_field_focused();
         let kb_follow_enabled = streaming.settings.keyboard_follows_text_fields;
@@ -2688,7 +2688,7 @@ impl App {
                     | SDL_EVENT_WINDOW_MOUSE_LEAVE
             );
         if curtain
-            || (streaming.mic_only()
+            || (streaming.audio_only()
                 && !matches!(
                     kind,
                     SDL_EVENT_QUIT
@@ -2751,7 +2751,7 @@ impl App {
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
-        if streaming.mic_only()
+        if streaming.audio_only()
             || streaming.facts.role == nightjar_core::http::AppRole::RemoteMonitor
         {
             return;
@@ -2807,7 +2807,7 @@ impl App {
             && !streaming.menu_visible
             && !streaming.curtain_down()
             && !self.overlay.pc_keyboard.visible
-            && !streaming.mic_only()
+            && !streaming.audio_only()
             && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor
             && streaming.settings.gamepad_radial_wheel
     }
@@ -3651,7 +3651,7 @@ impl App {
             focused,
             has_sc26: self.pads.has_sc26(),
             sends_controllers: streaming.sends_controllers(),
-            mic_only: streaming.mic_only(),
+            audio_only: streaming.audio_only(),
             menu_visible: streaming.menu_visible,
             curtain_takes_pointer: streaming.curtain_takes_pointer(),
             pc_keyboard_visible: self.overlay.pc_keyboard.visible,
@@ -3902,7 +3902,7 @@ struct Sc26StreamPointerGate {
     focused: bool,
     has_sc26: bool,
     sends_controllers: bool,
-    mic_only: bool,
+    audio_only: bool,
     menu_visible: bool,
     curtain_takes_pointer: bool,
     pc_keyboard_visible: bool,
@@ -3916,7 +3916,7 @@ impl Sc26StreamPointerGate {
             && self.focused
             && self.has_sc26
             && self.sends_controllers
-            && !self.mic_only
+            && !self.audio_only
             && sc26_stream_pointer_local_active(
                 self.menu_visible,
                 self.curtain_takes_pointer,
@@ -7101,9 +7101,9 @@ mod pc_keyboard_routing_tests {
         let background_controllers = true;
         let focused = false;
         let sends_controllers = true;
-        let mic_only = false;
+        let audio_only = false;
         // Background controller permission would allow gameplay controllers when unfocused...
-        assert!(sends_controllers && !mic_only && (focused || background_controllers));
+        assert!(sends_controllers && !audio_only && (focused || background_controllers));
 
         // ...but local SC26 pointer routing MUST require actual SDL input focus across every
         // local overlay surface (Control Center, Launch Curtain, PC keyboard, Radial Wheel).
@@ -7119,7 +7119,7 @@ mod pc_keyboard_routing_tests {
                 focused,
                 has_sc26: true,
                 sends_controllers,
-                mic_only,
+                audio_only,
                 menu_visible: menu,
                 curtain_takes_pointer: curtain,
                 pc_keyboard_visible: kb,
@@ -7151,7 +7151,7 @@ mod pc_keyboard_routing_tests {
             focused: false,
             has_sc26: true,
             sends_controllers: true,
-            mic_only: false,
+            audio_only: false,
             menu_visible: true,
             curtain_takes_pointer: false,
             pc_keyboard_visible: false,
@@ -7395,7 +7395,7 @@ mod pc_keyboard_routing_tests {
             focused: true,
             has_sc26: false,
             sends_controllers: true,
-            mic_only: false,
+            audio_only: false,
             menu_visible: true,
             curtain_takes_pointer: false,
             pc_keyboard_visible: false,

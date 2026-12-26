@@ -202,7 +202,7 @@ fn available_now(
     // The touch screen's own tiles: iPhone and iPad, not an Apple TV.
     let is_ios = cfg!(target_os = "ios");
     let accepts_keyboard =
-        s.facts.role != nightjar_core::http::AppRole::RemoteMonitor && !s.mic_only();
+        s.facts.role != nightjar_core::http::AppRole::RemoteMonitor && !s.audio_only();
     stream_menu::Available {
         keyboard: is_ios,
         pc_keyboard: accepts_keyboard || overlay.pc_keyboard.visible,
@@ -212,7 +212,7 @@ fn available_now(
         // Nothing points at a TV's picture, or at one on a connected monitor.
         magnifier: (s.facts.role != nightjar_core::http::AppRole::InputOnly
             && !s.on_monitor()
-            && !s.mic_only()
+            && !s.audio_only()
             && !cfg!(target_os = "tvos"))
         .then_some(overlay.magnifier.is_open()),
         onscreen_controls: is_ios.then_some(s.settings.show_onscreen_controls),

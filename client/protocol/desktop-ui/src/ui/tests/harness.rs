@@ -466,6 +466,13 @@ pub(super) fn every_state() -> Vec<State> {
             Some(files::tests::native_answer()),
             Vec::new(),
         ),
+        state(
+            "speakers only",
+            record("Speakers", true, false),
+            Reach::Online,
+            Some(speakers_only_answer(true, true)),
+            Vec::new(),
+        ),
         // Has Microphone only.
         state(
             "microphone only",
@@ -561,6 +568,15 @@ pub(super) fn mic_only_answer(launch: bool) -> nightjar_policy::http::ServerInfo
     let mut info = files::tests::native_answer();
     let mut native = files::tests::native("\"session.mic_only\"", false, false);
     native.capabilities.permissions.launch = launch;
+    crate::hosts::merge_native(&mut info, Some(&native));
+    info
+}
+
+pub(super) fn speakers_only_answer(launch: bool, view: bool) -> nightjar_policy::http::ServerInfo {
+    let mut info = files::tests::native_answer();
+    let mut native = files::tests::native("\"session.speakers_only\"", false, false);
+    native.capabilities.permissions.launch = launch;
+    native.capabilities.permissions.view = view;
     crate::hosts::merge_native(&mut info, Some(&native));
     info
 }

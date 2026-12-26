@@ -89,11 +89,7 @@ pub(crate) fn connect(
             .check_server_id(&native.capabilities.host.unique_id)?;
     }
     let settings = &plan.settings;
-    let role = if plan.mic_only {
-        AppRole::InputOnly
-    } else {
-        plan.app.role(plan.small_stream_input_only)
-    };
+    let role = plan.role();
     let (width, height, fps, _) = stream_mode(settings, plan.display);
     if plan.record.server_certificate.is_none() {
         return Err(not_paired_text().into());
@@ -164,7 +160,8 @@ pub(crate) fn connect(
         host_display: settings.host_display.into(),
         fec: Some(settings.error_correction.into()),
         small_stream_input_only: plan.small_stream_input_only,
-        mic_only: plan.mic_only,
+        mic_only: plan.mic_only(),
+        speakers_only: plan.speakers_only(),
         rate_change: rate_change::asked_at_launch(role),
         clipboard_sync: settings.clipboard_sync && role != AppRole::RemoteMonitor,
         display_luminance: plan.display_luminance,
@@ -172,14 +169,16 @@ pub(crate) fn connect(
         rtx_hdr: settings.rtx_hdr,
         rtx_video: settings.rtx_video,
         hdr_static_only: settings.hdr_format.static_metadata_only(),
-        gamepad: (settings.controllers && !plan.mic_only && role != AppRole::RemoteMonitor)
+        gamepad: (settings.controllers
+            && plan.audio_only.is_none()
+            && role != AppRole::RemoteMonitor)
             .then_some(rl_gamepad)
             .flatten()
             .map(str::to_owned),
         // Asked only of a host that follows a game's start, for a stream with a picture; its own
         // setting decides whether the stream's DESCRIBE offers the curtain. Dual screen's second
         // screen shows the same start without one: the curtain is the main screen's.
-        launch_curtain: !crate::second_screen::this_process(),
+        launch_curtain: plan.audio_only.is_none() && !crate::second_screen::this_process(),
         party_audio: role == AppRole::Stream && plan.info.capabilities.party_audio_control(),
         motion_cover: settings.motion_cover,
         headphone_surround: spatial_sound.plan.headphone_surround,
@@ -234,7 +233,7 @@ pub(crate) fn connect(
             plan.info.capabilities.has(Feature::GamepadOverride),
         );
         request.gamepad =
-            (settings.controllers && !plan.mic_only && role != AppRole::RemoteMonitor)
+            (settings.controllers && plan.audio_only.is_none() && role != AppRole::RemoteMonitor)
                 .then_some(rl_gamepad)
                 .flatten()
                 .map(str::to_owned);
@@ -536,7 +535,7 @@ pub(crate) fn connect(
         } else {
             COLOR_RANGE_LIMITED
         },
-        microphone: settings.microphone && role != AppRole::RemoteMonitor,
+        microphone: !plan.speakers_only() && settings.microphone && role != AppRole::RemoteMonitor,
         audio_passthrough: pipeline::passthrough_codecs(
             settings.audio_passthrough && !spatial_sound.placed(),
             settings.mute_audio,
@@ -619,6 +618,7 @@ pub(crate) fn connect(
         location,
         watch.is_some() && settings.client_roaming,
     );
+    config.speakers_only = plan.speakers_only();
     config.frame_warp = frame_warp.clone();
     config.cursor_shape_large = plan.info.capabilities.cursor_shape_large();
     config.cursor_state = plan.info.capabilities.cursor_state();
@@ -922,7 +922,7 @@ pub(crate) fn connect(
 pub(crate) fn recent_game(plan: &LaunchPlan) -> Option<config::Recent> {
     let record = &plan.record;
     if record.unique_id.is_empty()
-        || plan.mic_only
+        || plan.audio_only.is_some()
         || !plan.listed
         || plan.app.id < 0
         || plan.app.control != nightjar_core::http::AppControl::None

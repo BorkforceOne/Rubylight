@@ -311,6 +311,38 @@ fn a_session_nobody_sees_needs_no_gpu_renderer() {
 }
 
 #[test]
+fn speakers_only_plays_in_the_background_without_microphone_input_or_display_changes() {
+    let direction = super::stream::AudioOnly::Speakers;
+    let mut settings = config::Settings {
+        microphone: true,
+        mute_audio: true,
+        mute_on_focus_loss: true,
+        controllers: true,
+        clipboard_sync: true,
+        usb_forwarding: true,
+        virtual_display: true,
+        vrr: true,
+        host_display: config::HostDisplay::Exclusive,
+        audio_output_device: "Headphones".into(),
+        ..Default::default()
+    };
+    super::audio_only_settings(&mut settings, direction);
+    assert!(!settings.microphone && !settings.mute_audio && !settings.mute_on_focus_loss);
+    assert!(!settings.controllers && !settings.clipboard_sync && !settings.usb_forwarding);
+    assert!(!settings.virtual_display && !settings.vrr);
+    assert_eq!(settings.host_display, config::HostDisplay::HostDefault);
+    assert!(settings.play_audio_on_host);
+    assert_eq!(settings.audio_output_device, "Headphones");
+    let app = super::audio_only_app(direction);
+    assert_eq!(app.id, 0);
+    assert!(!app.is_control_action());
+    assert_eq!(
+        super::LaunchKind::of_plan(false, false, Some(direction)),
+        super::LaunchKind::AudioOnly(direction)
+    );
+}
+
+#[test]
 fn microphone_only_sends_the_microphone_and_names_no_app() {
     let mut settings = config::Settings {
         microphone: false,
@@ -318,37 +350,40 @@ fn microphone_only_sends_the_microphone_and_names_no_app() {
         clipboard_sync: true,
         ..Default::default()
     };
-    super::mic_only_settings(&mut settings);
+    super::audio_only_settings(&mut settings, super::stream::AudioOnly::Microphone);
     assert!(
         settings.microphone,
         "the microphone goes, whatever the stream setting says"
     );
     assert!(!settings.controllers && !settings.clipboard_sync && !settings.usb_forwarding);
     assert!(settings.play_audio_on_host, "the PC keeps its sound");
-    let app = super::mic_only_app();
-    assert_eq!(app.id, super::MIC_ONLY_APP_ID);
+    let app = super::audio_only_app(super::stream::AudioOnly::Microphone);
+    assert_eq!(app.id, super::AUDIO_ONLY_APP_ID);
     assert!(!app.is_control_action());
-    assert_eq!(super::LaunchKind::MicOnly.log_suffix(), ", microphone only");
+    assert_eq!(
+        super::LaunchKind::AudioOnly(super::stream::AudioOnly::Microphone).log_suffix(),
+        ", microphone only"
+    );
     assert_eq!(
         super::LaunchKind::JoinRunning.log_suffix(),
         ", joining the running game"
     );
     // A start made again (full chroma refused after its launch) keeps its kind.
     assert_eq!(
-        super::LaunchKind::of_plan(false, false, false),
+        super::LaunchKind::of_plan(false, false, None),
         super::LaunchKind::Stream
     );
     assert_eq!(
-        super::LaunchKind::of_plan(true, false, false),
+        super::LaunchKind::of_plan(true, false, None),
         super::LaunchKind::JoinRunning
     );
     assert_eq!(
-        super::LaunchKind::of_plan(false, true, false),
+        super::LaunchKind::of_plan(false, true, None),
         super::LaunchKind::SmallInputOnly
     );
     assert_eq!(
-        super::LaunchKind::of_plan(false, false, true),
-        super::LaunchKind::MicOnly
+        super::LaunchKind::of_plan(false, false, Some(super::stream::AudioOnly::Microphone)),
+        super::LaunchKind::AudioOnly(super::stream::AudioOnly::Microphone)
     );
     assert_eq!(super::mic_only_title(false, false, false), "Microphone on");
     assert_eq!(

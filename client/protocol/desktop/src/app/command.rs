@@ -157,9 +157,16 @@ impl App {
             ),
             Command::MicOnly { host } => self.launch(
                 host,
-                MIC_ONLY_APP_ID,
+                AUDIO_ONLY_APP_ID,
                 false,
-                LaunchKind::MicOnly,
+                LaunchKind::AudioOnly(stream::AudioOnly::Microphone),
+                LaunchFrom::Launcher,
+            ),
+            Command::SpeakersOnly { host } => self.launch(
+                host,
+                AUDIO_ONLY_APP_ID,
+                false,
+                LaunchKind::AudioOnly(stream::AudioOnly::Speakers),
                 LaunchFrom::Launcher,
             ),
             Command::ToggleFavourite(entry) => {

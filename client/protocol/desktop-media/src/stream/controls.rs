@@ -279,7 +279,9 @@ impl Streaming {
     }
 
     pub(super) fn route_microphones(&mut self, pads: &mut Gamepads) {
-        let permitted = self.settings.microphone && self.facts.role != AppRole::RemoteMonitor;
+        let permitted = !self.plan.speakers_only()
+            && self.settings.microphone
+            && self.facts.role != AppRole::RemoteMonitor;
         let mut controller_route = false;
         for pad in &mut pads.pads {
             let Some(audio) = &mut pad.audio else {
@@ -333,7 +335,7 @@ impl Streaming {
         } else if self.microphone.is_none() && self.session.microphone_available() {
             match microphone::Microphone::open(
                 self.shared.clone(),
-                microphone::echo_for(self.plan.mic_only, self.settings.mic_echo_cancel),
+                microphone::echo_for(self.plan.mic_only(), self.settings.mic_echo_cancel),
                 self.settings.mic_gain,
                 mic_dsp::Choice::of(&self.settings),
                 &self.settings.mic_input_device,
@@ -344,7 +346,7 @@ impl Streaming {
                 }
                 Err(error) => {
                     self.microphone_muted = true;
-                    self.microphone_unavailable = self.plan.mic_only;
+                    self.microphone_unavailable = self.plan.mic_only();
                     self.show_toast(error);
                 }
             }
@@ -454,7 +456,7 @@ impl Streaming {
             focused,
             grab,
             self.menu_visible,
-            self.plan.mic_only,
+            self.audio_only(),
         );
         self.direct_motion.tab_guard(window, on);
     }
@@ -536,7 +538,7 @@ impl Streaming {
     /// Whether this stream captures the mouse and keyboard: not a view-only remote monitor, and
     /// not Microphone only, which sends nothing but the microphone.
     pub(super) fn takes_input(&self) -> bool {
-        self.facts.role != AppRole::RemoteMonitor && !self.plan.mic_only
+        self.facts.role != AppRole::RemoteMonitor && !self.audio_only()
     }
 
     /// What the cursor request (`0x5540`) depends on now.
@@ -1750,15 +1752,15 @@ impl Streaming {
         self.plan.small_stream_input_only
     }
 
-    /// Only this device's microphone goes to the PC.
-    pub fn mic_only(&self) -> bool {
-        self.plan.mic_only
+    /// Input stays local in both one-way audio modes.
+    pub fn audio_only(&self) -> bool {
+        self.plan.audio_only.is_some()
     }
 
     /// Microphone only: starts asking the PC every few seconds whether another device's
     /// microphone plays (`GET /session`); `wake` redraws when that changes.
     pub fn watch_microphone_busy(&mut self, wake: Waker) {
-        if !self.plan.mic_only || !self.plan.info.capabilities.has(Feature::MicOnly) {
+        if !self.plan.mic_only() || !self.plan.info.capabilities.has(Feature::MicOnly) {
             return;
         }
         let identity = self.plan.identity.clone();

@@ -110,10 +110,10 @@ pub(super) fn mouse_button_code(button: u8, nav_buttons: bool) -> Option<u8> {
 /// Whether pointer motion and the wheel go to the PC: captured and in front. A stream that opened
 /// behind another window is captured before it is focused (`capture_on_focus`), and a pointer
 /// passing over it then must not move or scroll the PC.
-/// The events a microphone-only session acts on: closing the window ends it, and the window's
+/// The events an audio-only session acts on: closing the window ends it, and the window's
 /// focus and the audio devices (a headset's microphone) still count. Keys, pointers and
 /// controllers stay on this device.
-pub(super) fn mic_only_handles(kind: SDL_EventType) -> bool {
+pub(super) fn audio_only_handles(kind: SDL_EventType) -> bool {
     matches!(
         kind,
         SDL_EVENT_QUIT
@@ -125,15 +125,15 @@ pub(super) fn mic_only_handles(kind: SDL_EventType) -> bool {
             | SDL_EVENT_AUDIO_DEVICE_ADDED
             | SDL_EVENT_AUDIO_DEVICE_REMOVED
             | SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED
-            // For Nightjar's own chords only (mic_only_chord); no key goes to the PC.
+            // For Nightjar's own chords only (audio_only_chord); no key goes to the PC.
             | SDL_EVENT_KEY_DOWN
             | SDL_EVENT_KEY_UP
     )
 }
 
-/// The chords Microphone only keeps: disconnect, full screen and minimize. The rest are about
+/// The chords an audio-only session keeps: disconnect, full screen and minimize. The rest are about
 /// input, the picture or the clipboard, which it does not have.
-pub(super) fn mic_only_chord(action: Option<crate::shortcuts::Action>) -> bool {
+pub(super) fn audio_only_chord(action: Option<crate::shortcuts::Action>) -> bool {
     use crate::shortcuts::Action;
     matches!(
         action,
@@ -231,7 +231,7 @@ impl Streaming {
             && self.focused
             && !self.menu_visible
             && !held
-            && !self.plan.mic_only
+            && !self.audio_only()
             && !self.agent_approval_holds_cursor;
         direct_motion::Rules {
             keys: ours.then_some(direct_motion::KeyRules {
@@ -261,7 +261,7 @@ impl Streaming {
                 && !self.curtain_down()
                 && self.facts.role != AppRole::RemoteMonitor
                 && self.settings.controllers
-                && !self.plan.mic_only
+                && !self.audio_only()
                 && (pads_focused || self.settings.background_controllers),
             pads_local_actions: local_controller_action_allowed(pads_focused),
             stick_points: self.stick_may_point(),
@@ -378,25 +378,25 @@ impl Streaming {
             if self.touchpad_swallows(event) {
                 return;
             }
-            // macOS: hiding or minimizing gives the Mac's shortcuts back even when Microphone
-            // only drops the event below.
+            // macOS: hiding or minimizing gives the Mac's shortcuts back even when an audio-only
+            // session drops the event below.
             #[cfg(target_os = "macos")]
-            if self.plan.mic_only
+            if self.audio_only()
                 && matches!(kind, SDL_EVENT_WINDOW_MINIMIZED | SDL_EVENT_WINDOW_HIDDEN)
             {
                 self.direct_motion.set_mac_system_keys(window, false);
             }
-            if self.plan.mic_only && !mic_only_handles(kind) {
+            if self.audio_only() && !audio_only_handles(kind) {
                 return;
             }
             match kind {
-                // Closing Microphone only's window goes back to the PCs; quitting still quits.
-                SDL_EVENT_WINDOW_CLOSE_REQUESTED if self.plan.mic_only => {
+                // Closing an audio-only window goes back to the PCs; quitting still quits.
+                SDL_EVENT_WINDOW_CLOSE_REQUESTED if self.audio_only() => {
                     #[cfg(target_os = "macos")]
                     self.direct_motion.set_mac_system_keys(window, false);
                     self.exit = Some(Exit::User);
                 }
-                SDL_EVENT_QUIT if self.plan.mic_only => {
+                SDL_EVENT_QUIT if self.audio_only() => {
                     #[cfg(target_os = "macos")]
                     self.direct_motion.set_mac_system_keys(window, false);
                     self.exit.get_or_insert(Exit::CloseWindow);
@@ -644,7 +644,7 @@ impl Streaming {
                 | SDL_EVENT_FINGER_CANCELED => {
                     // A tap opens the Control Center also where nothing goes to the PC.
                     let goes_out = self.captured || self.touches_beside_keyboard();
-                    if !self.focused || self.plan.mic_only || !(goes_out || finger_taps::OFFERED) {
+                    if !self.focused || self.audio_only() || !(goes_out || finger_taps::OFFERED) {
                         return;
                     }
                     let f = event.tfinger;
@@ -1278,9 +1278,9 @@ impl Streaming {
             }
             return;
         }
-        if self.plan.mic_only
+        if self.audio_only()
             && !(k.down
-                && mic_only_chord(crate::shortcuts_runtime::key_action(
+                && audio_only_chord(crate::shortcuts_runtime::key_action(
                     crate::shortcuts::Scope::Stream,
                     k.scancode,
                     k.r#mod,
@@ -1545,10 +1545,10 @@ mod mic_only_tests {
     use nightjar_core::input::packets::KEYPAD_ENTER;
 
     #[test]
-    fn microphone_only_keeps_only_the_chords_that_are_not_about_input() {
+    fn audio_only_keeps_only_the_chords_that_are_not_about_input() {
         use crate::shortcuts::Action;
         for kept in [Action::Disconnect, Action::Fullscreen, Action::Minimize] {
-            assert!(mic_only_chord(Some(kept)), "{kept:?}");
+            assert!(audio_only_chord(Some(kept)), "{kept:?}");
         }
         for dropped in [
             Action::Capture,
@@ -1557,10 +1557,12 @@ mod mic_only_tests {
             Action::SendClipboard,
             Action::StreamControls,
         ] {
-            assert!(!mic_only_chord(Some(dropped)), "{dropped:?}");
+            assert!(!audio_only_chord(Some(dropped)), "{dropped:?}");
         }
-        assert!(!mic_only_chord(None), "an ordinary key never goes");
-        assert!(mic_only_handles(SDL_EVENT_KEY_DOWN) && !mic_only_handles(SDL_EVENT_MOUSE_MOTION));
+        assert!(!audio_only_chord(None), "an ordinary key never goes");
+        assert!(
+            audio_only_handles(SDL_EVENT_KEY_DOWN) && !audio_only_handles(SDL_EVENT_MOUSE_MOTION)
+        );
     }
 
     #[test]

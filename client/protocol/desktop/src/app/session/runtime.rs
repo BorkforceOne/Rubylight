@@ -62,7 +62,7 @@ impl StreamAgain {
             return None;
         }
         let plan = streaming.reconnect_plan(false, false)?;
-        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.mic_only);
+        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.audio_only);
         Some(Self {
             launch: (plan.host_id, plan.app.id, plan.resume, kind),
             app: streaming.facts.app_name.clone(),
