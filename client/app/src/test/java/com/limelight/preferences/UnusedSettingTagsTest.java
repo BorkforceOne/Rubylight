@@ -319,6 +319,14 @@ public class UnusedSettingTagsTest {
             assertNull(reason(SettingRules.FRACTIONAL_VSYNC));
             assertNull(reason(SettingRules.PHASE_LOCK));
 
+            // A 60 Hz screen switches to 120 Hz for this stream. Android decides the rate
+            // itself with Reduce refresh rate, so Settings cannot promise a mismatch then.
+            screenAt(60f, 120f);
+            assertEquals("Needs matching stream and display rate", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, true).commit();
+            assertNull(reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, false).commit();
+
             // At 1:1 (60 fps on 60 Hz), Fast V-Sync is active and disables Phase Lock.
             screenAt(60f);
             assertNull(reason(key));

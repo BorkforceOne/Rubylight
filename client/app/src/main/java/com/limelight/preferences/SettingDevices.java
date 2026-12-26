@@ -11,7 +11,7 @@ import com.limelight.binding.audio.MicRoute;
 
 /**
  * What this device has that some settings act on, for the rows Settings shows only where they can do something
- * (SettingRules.whenApplies). Asked each time the rows are placed: an attached mouse or keyboard shows its rows at once.
+ * (SettingRules.idle). Asked each time the rows are placed: an attached mouse or keyboard shows its rows at once.
  * Where Android cannot tell, the answer is yes, so a row stays rather than hiding on a guess.
  */
 interface SettingDevices {

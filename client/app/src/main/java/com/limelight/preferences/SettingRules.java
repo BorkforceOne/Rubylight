@@ -97,7 +97,7 @@ final class SettingRules {
             case HdrFormatChoice.PREF_KEY:
             case PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING:
                 return prefs.getBoolean("checkbox_enable_hdr", false) ? null :
-                        context.getString(R.string.tag_unused_without, context.getString(R.string.title_enable_hdr));
+                        unusedWithout(context, R.string.title_enable_hdr);
             case "adaptive_quality_mode":
                 // GameAdaptation.supportsAdaptiveQuality: PyroWave streams have no automatic quality.
                 return pyroWaveChosen(prefs) && !"off".equals(prefs.getString(key, "off")) ?
@@ -116,10 +116,10 @@ final class SettingRules {
                     return context.getString(R.string.vulkan_reason_api);
                 }
                 if (!pyroWaveChosen(prefs) && !prefs.getBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, false)) {
-                    return context.getString(R.string.tag_unused_without, context.getString(R.string.title_vulkan_render));
+                    return unusedWithout(context, R.string.title_vulkan_render);
                 }
                 if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
-                return showsAsTheyCome(prefs) ? null : context.getString(R.string.tag_unused_without, context.getString(R.string.pacing_latency));
+                return showsAsTheyCome(prefs) ? null : unusedWithout(context, R.string.pacing_latency);
             case FRACTIONAL_VSYNC:
                 // Adaptive refresh and the pacings that place frames themselves hold nothing
                 // (fractionalVsyncApplies); with VRR off, ARR panels pin a fixed mode (nightjar#382).
@@ -138,9 +138,9 @@ final class SettingRules {
                     return unusedWith(context, releaseModeTitleRes(activeRelease));
                 }
                 if (!prefs.getBoolean(PHASE_LOCK, PreferenceConfiguration.DEFAULT_PHASE_LOCK)) {
-                    return context.getString(R.string.tag_unused_without, context.getString(R.string.title_phase_lock));
+                    return unusedWithout(context, R.string.title_phase_lock);
                 }
-                return fractionalVsyncRefreshReason(context, prefs);
+                return vsyncRefreshReason(context, prefs, key);
             case PHASE_LOCK: {
                 if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
                 int phaseVulkan = vulkanPathTitle(context, prefs);
@@ -167,7 +167,7 @@ final class SettingRules {
                     return unusedWith(context, R.string.title_upscaling);
                 }
                 if (!showsAsTheyCome(prefs)) {
-                    return context.getString(R.string.tag_unused_without, context.getString(R.string.pacing_latency));
+                    return unusedWithout(context, R.string.pacing_latency);
                 }
                 // The other two make frames wait (PreferenceConfiguration.releaseMode).
                 if (mode != PreferenceConfiguration.LOW_LATENCY_RELEASE_IMMEDIATE &&
@@ -179,7 +179,7 @@ final class SettingRules {
                     return unusedWith(context, R.string.title_unlock_fps);
                 }
                 if (mode == PreferenceConfiguration.LOW_LATENCY_RELEASE_FAST_VSYNC) {
-                    return fastVsyncRefreshReason(context, prefs);
+                    return vsyncRefreshReason(context, prefs, key);
                 }
                 return null;
             }
@@ -190,6 +190,10 @@ final class SettingRules {
 
     static String unusedWith(Context context, int title) {
         return context.getString(R.string.tag_unused_with, context.getString(title));
+    }
+
+    private static String unusedWithout(Context context, int title) {
+        return context.getString(R.string.tag_unused_without, context.getString(title));
     }
 
     /** Low latency and Ultra low latency: frames go to the screen as they come. */
@@ -210,15 +214,10 @@ final class SettingRules {
     }
 
     /**
-     * Why fractional V-Sync holds nothing at the refresh the stream will run at, or null: it has to be
-     * 2 to 4 times the frame rate (FramePacingPolicy.refreshesPerFrame). The stream switches the screen
-     * to the mode DisplayModeChoice picks (GameVideoOutput.prepareDisplayForRendering), so the tag names
-     * that mode's refresh. Null where the settings can't know it: before Android 6, with "Reduce refresh
-     * rate" (the stream asks Android for the frame rate, or the game's content rate, and Android picks
-     * the refresh: GameVideoOutput.baseSurfaceFrameRate), and where no mode reaches the frame rate (the
-     * same). VRR, adaptive refresh and the pacings that take over return before this.
+     * Both V-Sync tags refer to the mode the stream would choose, even if it differs from the current
+     * refresh. With Reduce refresh rate, Android chooses the mode and Settings cannot predict it.
      */
-    static String fractionalVsyncRefreshReason(Context context, SharedPreferences prefs) {
+    private static String vsyncRefreshReason(Context context, SharedPreferences prefs, String key) {
         if (prefs.getBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, false)) return null;
         android.view.Display display = PreferenceConfiguration.activeDisplay(context);
         if (display == null) return null;
@@ -243,6 +242,13 @@ final class SettingRules {
                         current.getRefreshRate()), candidates, width, height, fps, false,
                 PreferenceConfiguration.isNativeResolution(width, height), false);
         float refreshHz = chosen < 0 ? current.getRefreshRate() : supported[chosen].getRefreshRate();
+        if (LOW_LATENCY_RELEASE_MODE.equals(key)) {
+            // Fast V-Sync needs a 1:1 match.
+            if (!(refreshHz > 0f) || NanoPacer.matchesOneToOneRate(fps, refreshHz)) return null;
+            return context.getString(R.string.tag_unused_fast_vsync_rate);
+        }
+        // Fractional V-Sync needs two to four refreshes per frame. Below the requested
+        // frame rate Android chooses the refresh, so leave the tag off.
         if (!(refreshHz >= fps)) return null;
         if (FramePacingPolicy.refreshesPerFrame(refreshHz, fps, false, true) > 1) return null;
         boolean switched = Math.abs(refreshHz - current.getRefreshRate()) > 0.01f;
@@ -294,39 +300,6 @@ final class SettingRules {
                 DisplayFrameRatePolicy.maxRefreshRate(display, width, height),
                 display.getRefreshRate());
         return DisplayFrameRatePolicy.unlockedExceedsDisplayRefresh(true, fps * 1000, reportedMaxHz);
-    }
-
-    /**
-     * Fast V-Sync only paces 1:1 streams matching the display refresh rate. When the screen's
-     * chosen mode is known and differs from the requested FPS, say so inline.
-     */
-    private static String fastVsyncRefreshReason(Context context, SharedPreferences prefs) {
-        if (prefs.getBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, false)) return null;
-        android.view.Display display = PreferenceConfiguration.activeDisplay(context);
-        if (display == null) return null;
-        int fps, width, height;
-        try {
-            fps = Integer.parseInt(prefs.getString(PreferenceConfiguration.FPS_PREF_STRING, PreferenceConfiguration.DEFAULT_FPS));
-            String resolution = PreferenceConfiguration.streamResolution(context, prefs);
-            width = PreferenceConfiguration.getWidthFromResolutionString(resolution);
-            height = PreferenceConfiguration.getHeightFromResolutionString(resolution);
-        } catch (RuntimeException e) {
-            return null;
-        }
-        if (fps <= 0) return null;
-        android.view.Display.Mode current = display.getMode();
-        android.view.Display.Mode[] supported = display.getSupportedModes();
-        DisplayModeChoice.Mode[] candidates = new DisplayModeChoice.Mode[supported.length];
-        for (int i = 0; i < supported.length; i++) {
-            candidates[i] = new DisplayModeChoice.Mode(supported[i].getPhysicalWidth(), supported[i].getPhysicalHeight(),
-                    supported[i].getRefreshRate());
-        }
-        int chosen = DisplayModeChoice.choose(new DisplayModeChoice.Mode(current.getPhysicalWidth(), current.getPhysicalHeight(),
-                        current.getRefreshRate()), candidates, width, height, fps, false,
-                PreferenceConfiguration.isNativeResolution(width, height), false);
-        float refreshHz = chosen < 0 ? current.getRefreshRate() : supported[chosen].getRefreshRate();
-        if (!(refreshHz > 0f) || NanoPacer.matchesOneToOneRate(fps, refreshHz)) return null;
-        return context.getString(R.string.tag_unused_fast_vsync_rate);
     }
 
     /**
@@ -490,7 +463,7 @@ final class SettingRules {
     static final String TRACKPAD_SPEED = "seekbar_trackpad_speed";
     static final String LOCAL_CURSOR_SPEED = "seekbar_local_cursor_speed";
     static final String TRACKPAD_AREA = "list_trackpad_area";
-    /** Acceleration strength and Glide length: shown while their switch is on, and left out with it (whenApplies). */
+    /** Acceleration strength and Glide length: shown while their switch is on, and left out with it (idle). */
     static final String ACCELERATION_CURVE = "list_trackpad_acceleration_curve";
     static final String MOMENTUM_GLIDE = "list_trackpad_momentum_glide";
     static final String FINGER_TAPS = "checkbox_multi_touch_finger_taps";
@@ -517,7 +490,7 @@ final class SettingRules {
 
     /**
      * The rows shown only while this device has what they act on, or the main setting they belong to is on
-     * (whenApplies). One whose stored value is not its default stays, saying why it does nothing now (whenReason);
+     * (idle). One whose stored value is not its default stays, saying why it does nothing now (whenReason);
      * search finds the others with that reason, and opening the result shows the row, for a PC or one stream whose own
      * choice makes it act. Settings never reads a PC's, game's or profile's stored values to decide what it shows.
      * Thermal protection, which a PC's or one stream's Automatic bitrate lets act, is always shown with its own tag.
@@ -560,7 +533,7 @@ final class SettingRules {
     static boolean idle(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
         // Beside a chosen FSR or SGSR it stays and says why, as Upscaling does (upscalingShown).
         if (PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING.equals(key)) return !sharpeningChosen(prefs);
-        if (WHEN_ROWS.contains(key)) return !whenApplies(context, key, prefs, devices);
+        if (WHEN_ROWS.contains(key)) return missing(context, key, prefs, devices) != null;
         if (!TAGGED_ROWS.contains(key)) return false;
         return unusedReason(context, key, prefs) != null;
     }
@@ -577,25 +550,27 @@ final class SettingRules {
                 .getString(com.limelight.console.GameInfo.KEY_IGDB_ID, "").trim().isEmpty();
     }
 
-    /**
-     * Whether a row of {@link #WHEN_ROWS} can do something now, or a row of {@link #NOTE_ROWS} with the main settings
-     * alone; true for every other row.
-     */
-    static boolean whenApplies(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
+    /** Delay loading localized text until a row is shown or found in search. */
+    private interface Reason {
+        String text(Context context);
+    }
+
+    /** The same rule decides whether a row can leave the list and what its explanation says. */
+    private static Reason missing(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
         switch (key) {
             case ADAPTIVE_QUALITY_MIN_RESOLUTION:
             case ADAPTIVE_QUALITY_MIN_FPS:
-                return qualityLimitsApply(prefs);
-            case PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING:
-                return upscalingUsesSharpness(context, prefs);
+                return qualityLimitsApply(prefs) ? null : c -> unusedWithout(c, R.string.title_adaptive_quality_setting);
             case VIBRATE_STRENGTH:
-                return prefs.getBoolean("checkbox_vibrate_fallback", false);
+                return prefs.getBoolean("checkbox_vibrate_fallback", false) ? null
+                        : c -> unusedWithout(c, R.string.title_checkbox_vibrate_fallback);
             case MOUSE_SPEED:
             case LOCAL_MOUSE_CURSOR:
                 // A physical touchpad's pointer moves at the mouse speed and local cursor too (TrackpadContext).
-                return devices.mouse() || devices.touchpad();
+                return devices.mouse() || devices.touchpad() ? null
+                        : c -> c.getString(R.string.tag_unused_no_mouse_or_touchpad);
             case MOUSE_NAV_BUTTONS:
-                return devices.mouse();
+                return devices.mouse() ? null : c -> c.getString(R.string.tag_unused_no_mouse);
             case TRACKPAD_SPEED:
             case LOCAL_CURSOR_SPEED:
             case ACCELERATION_CURVE:
@@ -609,109 +584,60 @@ final class SettingRules {
                 // (GameVideoOutput), the stream menu shows the on-screen controller (whose modern style has a pointer
                 // touchpad) without saving it, and the second screen picks its touch mode for its own stream. Only a
                 // device without a touch screen has nothing these act on.
-                return devices.touchscreen();
+                return devices.touchscreen() ? null : c -> c.getString(R.string.tag_unused_no_touchscreen);
             case FINGER_TAP_ON_CANCEL:
-                return devices.touchscreen() && fingerTapChosen(prefs);
+                if (!devices.touchscreen()) return c -> c.getString(R.string.tag_unused_no_touchscreen);
+                return fingerTapChosen(prefs) ? null : c -> c.getString(R.string.tag_unused_without_any,
+                        c.getString(R.string.title_three_finger_tap), c.getString(R.string.title_four_finger_tap));
             case PreferenceConfiguration.TRACKPAD_SCROLL_SPEED_PREF_STRING:
-                return devices.touchscreen() || devices.touchpad();
+                return devices.touchscreen() || devices.touchpad() ? null
+                        : c -> c.getString(R.string.tag_unused_no_touchscreen);
             case TRACKPAD_SENSITIVITY_X:
             case TRACKPAD_SENSITIVITY_Y:
             case TRACKPAD_SWAP_AXIS:
             case NATIVE_TOUCHPAD:
-                return devices.touchpad();
+                return devices.touchpad() ? null : c -> c.getString(R.string.tag_unused_no_touchpad);
             case STYLUS_BUTTON_PRIMARY:
             case STYLUS_BUTTON_SECONDARY:
             case STYLUS_BUTTON_TERTIARY:
             case STYLUS_BUTTON_TAIL:
-                return devices.stylus();
+                return devices.stylus() ? null : c -> c.getString(R.string.tag_unused_no_stylus);
             case BACK_AS_META:
             case PreferenceConfiguration.RIGHT_ALT_AS_META_PREF_STRING:
-                return devices.keyboard();
+                return devices.keyboard() ? null : c -> c.getString(R.string.tag_unused_no_keyboard);
             case PreferenceConfiguration.SOUND_AS_MEDIA_PREF_STRING:
-                return devices.leAudioEarbuds();
+                return devices.leAudioEarbuds() ? null : c -> c.getString(R.string.tag_unused_no_le_earbuds);
             case OVERLAY_POSITION:
             case OVERLAY_SIZE:
             case OVERLAY_OPACITY:
             case PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING:
                 // The second screen's stream menu shows its overlay without saving it (DualScreen.saveSettings).
-                return overlayOn(prefs) || prefs.getBoolean("checkbox_dual_screen", false);
+                return overlayOn(prefs) || prefs.getBoolean("checkbox_dual_screen", false) ? null
+                        : c -> unusedWithout(c, R.string.title_performance_overlay);
             case SCREEN2_RESOLUTION:
-                return prefs.getBoolean("checkbox_dual_screen", false);
+                return prefs.getBoolean("checkbox_dual_screen", false) ? null
+                        : c -> unusedWithout(c, R.string.title_checkbox_dual_screen);
             case IGDB_SECRET:
-                return igdbClientIdSet(context);
-            default:
-                return true;
-        }
-    }
-
-    /**
-     * Why a row that leaves while it is idle ({@link #leavesWhenIdle}), or one of {@link #NOTE_ROWS}, does nothing now,
-     * in one short line; null while it applies.
-     */
-    static String whenReason(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
-        if (TAGGED_ROWS.contains(key)) return unusedReason(context, key, prefs);
-        if (whenApplies(context, key, prefs, devices)) return null;
-        switch (key) {
-            case ADAPTIVE_QUALITY_MIN_RESOLUTION:
-            case ADAPTIVE_QUALITY_MIN_FPS:
-                return context.getString(R.string.tag_unused_without, context.getString(R.string.title_adaptive_quality_setting));
-            case PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING: {
-                int vulkan = vulkanPathTitle(context, prefs);
-                if (!upscalingApplies(context, prefs)) return unusedWith(context, vulkan != 0 ? vulkan : R.string.title_vulkan_render);
-                String mode = prefs.getString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off");
-                if ("off".equals(mode)) return context.getString(R.string.tag_unused_without, context.getString(R.string.title_upscaling));
-                return context.getString(R.string.tag_unused_with,
-                        StreamSettings.entryFor(context, R.array.upscaling_names, R.array.upscaling_values, mode));
-            }
-            case VIBRATE_STRENGTH:
-                return context.getString(R.string.tag_unused_without, context.getString(R.string.title_checkbox_vibrate_fallback));
-            case MOUSE_SPEED:
-            case LOCAL_MOUSE_CURSOR:
-                return context.getString(R.string.tag_unused_no_mouse_or_touchpad);
-            case MOUSE_NAV_BUTTONS:
-                return context.getString(R.string.tag_unused_no_mouse);
-            case TRACKPAD_SPEED:
-            case LOCAL_CURSOR_SPEED:
-            case ACCELERATION_CURVE:
-            case MOMENTUM_GLIDE:
-            case TRACKPAD_AREA:
-            case FINGER_TAPS:
-            case PINCH_TO_ZOOM:
-            case PreferenceConfiguration.THREE_FINGER_TAP_PREF_STRING:
-            case PreferenceConfiguration.FOUR_FINGER_TAP_PREF_STRING:
-            case PreferenceConfiguration.TRACKPAD_SCROLL_SPEED_PREF_STRING:
-                return context.getString(R.string.tag_unused_no_touchscreen);
-            case FINGER_TAP_ON_CANCEL:
-                return devices.touchscreen() ? context.getString(R.string.tag_unused_without_any,
-                        context.getString(R.string.title_three_finger_tap), context.getString(R.string.title_four_finger_tap))
-                        : context.getString(R.string.tag_unused_no_touchscreen);
-            case TRACKPAD_SENSITIVITY_X:
-            case TRACKPAD_SENSITIVITY_Y:
-            case TRACKPAD_SWAP_AXIS:
-            case NATIVE_TOUCHPAD:
-                return context.getString(R.string.tag_unused_no_touchpad);
-            case STYLUS_BUTTON_PRIMARY:
-            case STYLUS_BUTTON_SECONDARY:
-            case STYLUS_BUTTON_TERTIARY:
-            case STYLUS_BUTTON_TAIL:
-                return context.getString(R.string.tag_unused_no_stylus);
-            case BACK_AS_META:
-            case PreferenceConfiguration.RIGHT_ALT_AS_META_PREF_STRING:
-                return context.getString(R.string.tag_unused_no_keyboard);
-            case PreferenceConfiguration.SOUND_AS_MEDIA_PREF_STRING:
-                return context.getString(R.string.tag_unused_no_le_earbuds);
-            case OVERLAY_POSITION:
-            case OVERLAY_SIZE:
-            case OVERLAY_OPACITY:
-            case PreferenceConfiguration.COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING:
-                return context.getString(R.string.tag_unused_without, context.getString(R.string.title_performance_overlay));
-            case SCREEN2_RESOLUTION:
-                return context.getString(R.string.tag_unused_without, context.getString(R.string.title_checkbox_dual_screen));
-            case IGDB_SECRET:
-                return context.getString(R.string.tag_unused_without, context.getString(R.string.game_info_igdb_id_title));
+                return igdbClientIdSet(context) ? null : c -> unusedWithout(c, R.string.game_info_igdb_id_title);
             default:
                 return null;
         }
+    }
+
+    /** Null while the row applies. Sharpness can stay visible even when its renderer is inactive. */
+    static String whenReason(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
+        if (TAGGED_ROWS.contains(key)) return unusedReason(context, key, prefs);
+        if (PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING.equals(key)) {
+            if (upscalingUsesSharpness(context, prefs)) return null;
+            int vulkan = vulkanPathTitle(context, prefs);
+            if (!upscalingApplies(context, prefs)) return unusedWith(context, vulkan != 0 ? vulkan : R.string.title_vulkan_render);
+            String mode = prefs.getString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off");
+            if ("off".equals(mode)) return unusedWithout(context, R.string.title_upscaling);
+            return context.getString(R.string.tag_unused_with,
+                    StreamSettings.entryFor(context, R.array.upscaling_names, R.array.upscaling_values, mode));
+        }
+        Reason reason = missing(context, key, prefs, devices);
+        return reason == null ? null : reason.text(context);
     }
 
     /**

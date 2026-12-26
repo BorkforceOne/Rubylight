@@ -317,7 +317,7 @@ public class StreamSettings extends NightjarActivity {
         return "debug".equals(section) || SettingRules.debugShown(this, PreferenceManager.getDefaultSharedPreferences(this));
     }
 
-    /** What this device has that rows act on (SettingRules.whenApplies). */
+    /** What this device has that rows act on (SettingRules.idle). */
     SettingDevices devices() {
         if (devices == null) devices = SettingDevices.of(this);
         return devices;
