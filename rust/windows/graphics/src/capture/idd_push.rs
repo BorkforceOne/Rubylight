@@ -32,7 +32,7 @@ use rubylight_vdisplay_proto::ring::{self, Consumer, Counters, Kind, Layout, Slo
 use std::os::windows::io::AsRawHandle;
 #[cfg(test)]
 use std::os::windows::io::OwnedHandle;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::HANDLE;
 
@@ -503,17 +503,7 @@ impl Session {
         }
         let slot = &self.ring.slots[index];
         if self.zero_copy {
-            let compute_read = Arc::new(AtomicBool::new(false));
-            let lent = Lent {
-                fences: fences.clone(),
-                slot: index,
-                seq,
-                d3d11: Mutex::new(false),
-                compute_read: compute_read.clone(),
-            };
-            let ready =
-                crate::compute::Ready::on(&fences.compute, fences.written.clone(), u64::from(seq))
-                    .with_compute_read(compute_read);
+            let (lent, ready) = Lent::new(fences, index, seq);
             let mut image = lend_fenced_slot(&self.gpu, slot, index, lent, ready);
             image.detected = detected;
             image.drawn = drawn;

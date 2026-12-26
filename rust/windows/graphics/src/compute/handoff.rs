@@ -222,6 +222,16 @@ impl Compute {
     pub(crate) fn wait_ready(&self, ready: &Ready) -> Result<()> {
         ready.mark_compute_read();
         if ready.device == self.device.as_raw() as usize {
+            if matches!(ready.compute_read, Some(ComputeRead::Ring(_))) {
+                // The driver publishes increasing sequences on one written fence. A
+                // finished copy needs no GPU wait packet, even on a busy queue.
+                // SAFETY: ready owns the shared fence. Device loss is not completion.
+                let done = completed_value(unsafe { ready.fence.GetCompletedValue() })
+                    .inspect_err(|_| self.retire())?;
+                if done >= ready.value {
+                    return Ok(());
+                }
+            }
             // SAFETY: The guard checked that `ready.fence` belongs to this queue's device, and
             // `ready` holds it for the call.
             unsafe {
@@ -234,6 +244,30 @@ impl Compute {
         }
         Ok(())
     }
+}
+
+/// A ring slot can have several concurrent conversions. Only a submitted read
+/// with a known completion value can stop protecting the slot on the queue.
+#[derive(Default)]
+pub(crate) struct RingReads {
+    pending: AtomicU64,
+    through: AtomicU64,
+}
+
+impl RingReads {
+    pub(crate) fn needs_signal(&self, compute: &Compute) -> bool {
+        if self.pending.load(Ordering::Acquire) != 0 {
+            return true;
+        }
+        let last = self.through.load(Ordering::Acquire);
+        last != 0 && (compute.is_stuck() || !compute.completed(last))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum ComputeRead {
+    Keyed(Arc<AtomicBool>),
+    Ring(Arc<RingReads>),
 }
 
 /// When a copied frame is complete: the copy queue's fence reaching `value`.
@@ -249,7 +283,7 @@ pub struct Ready {
     pub(super) reader_fence: Option<ID3D12Fence>,
     /// Marked before any D3D12 compute read of a lent capture texture is
     /// queued, so dropping an unread frame skips the compute release Signal.
-    pub(crate) compute_read: Option<Arc<AtomicBool>>,
+    pub(crate) compute_read: Option<ComputeRead>,
 }
 // Fences are free-threaded.
 // SAFETY: `fence` is a free-threaded ID3D12Fence, and `device` is an address compared, never
@@ -269,25 +303,42 @@ impl Ready {
             compute_read: None,
         }
     }
-    /// Attach a flag shared with a capture lease to record whether the compute
-    /// queue ever read this texture.
-    pub(crate) fn with_compute_read(mut self, read: Arc<AtomicBool>) -> Self {
-        self.compute_read = Some(read);
+    /// Track reads on the exact queue that releases this ring to the driver.
+    pub(crate) fn with_ring_reads(mut self, compute: &Compute, reads: Arc<RingReads>) -> Self {
+        self.reader_fence = Some(compute.fence.clone());
+        self.compute_read = Some(ComputeRead::Ring(reads));
         self
     }
     /// Record that a D3D12 compute reader is about to read this texture.
     pub(crate) fn mark_compute_read(&self) {
-        if let Some(read) = &self.compute_read {
-            read.store(true, Ordering::Release);
+        match &self.compute_read {
+            Some(ComputeRead::Keyed(read)) => read.store(true, Ordering::Release),
+            Some(ComputeRead::Ring(reads)) => {
+                reads.pending.fetch_add(1, Ordering::Relaxed);
+            }
+            None => {}
         }
     }
     /// Block until the copy is done.
     pub fn wait(&self) -> Result<()> {
         wait_fence(&self.fence, self.value)
     }
+    /// Optional passes must never need the cross-queue CPU wait in `read_by`.
+    pub(super) fn accepts_reader(&self, compute: &Compute) -> bool {
+        self.reader_fence
+            .as_ref()
+            .is_none_or(|fence| fence == &compute.fence)
+    }
     pub(super) fn read_by(&self, compute: &Compute, value: u64) -> Result<()> {
-        self.mark_compute_read();
-        if let Some(readers) = &self.readers {
+        let readers = match &self.compute_read {
+            Some(ComputeRead::Ring(reads)) => Some(&reads.through),
+            Some(ComputeRead::Keyed(read)) => {
+                read.store(true, Ordering::Release);
+                None
+            }
+            None => self.readers.as_deref(),
+        };
+        if let Some(readers) = readers {
             if self.reader_fence.as_ref() == Some(&compute.fence) {
                 readers.fetch_max(value, Ordering::Release);
             } else {
@@ -296,6 +347,9 @@ impl Ready {
                 // handing ownership back instead of publishing a false value.
                 compute.wait(value)?;
             }
+        }
+        if let Some(ComputeRead::Ring(reads)) = &self.compute_read {
+            reads.pending.fetch_sub(1, Ordering::Release);
         }
         Ok(())
     }
@@ -416,7 +470,7 @@ impl Returns {
                 device: self.compute.device.as_raw() as usize,
                 readers: None,
                 reader_fence: None,
-                compute_read: Some(compute_read.clone()),
+                compute_read: Some(ComputeRead::Keyed(compute_read.clone())),
             },
             compute_read,
         ))

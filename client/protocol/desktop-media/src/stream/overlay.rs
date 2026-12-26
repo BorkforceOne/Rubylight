@@ -1,5 +1,5 @@
 //! The performance overlay's text in its three modes, as Android's `PerformanceOverlay`: Compact's
-//! one line behind a health mark, Statistics' six lines, and Debug's every measurement, each with
+//! one line behind a health mark, Statistics' stage timings, and Debug's every measurement, each with
 //! the host's hardware readings when it sends them. Compact and Statistics speak the chosen
 //! language. Debug's lines are the ones copied into diagnostics and reports and stay English.
 
@@ -332,6 +332,13 @@ pub(super) fn device_line(say: Wording, battery: Option<String>, heat: Heat) -> 
         (Some(battery), None) => Some(battery),
         (None, heat) => heat.map(str::to_owned),
     }
+}
+
+/// Submission alone cannot support a capture-to-display measurement in Statistics.
+pub(super) fn capture_display(latency: CaptureLatencyStats) -> Option<(String, String)> {
+    latency
+        .display_confirmed
+        .then(|| (tr("Capture to display").to_owned(), latency.format_interval()))
 }
 
 /// Keep the capture interval, clock uncertainty and p95 together in Debug and copied diagnostics.
@@ -683,11 +690,16 @@ mod tests {
                 "14.3 ms (±1.1 ms) · p95 16.8 ms capture to display".to_owned()
             )
         );
+        assert_eq!(
+            capture_display(stats),
+            Some(("Capture to display".into(), "14.3 ms (±1.1 ms)".into()))
+        );
         let submit = CaptureLatencyStats {
             display_confirmed: false,
             displayed: 0,
             ..stats
         };
+        assert_eq!(capture_display(submit), None);
         assert_eq!(
             debug_capture_latency(submit),
             (

@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [For developers](README.md#for-developers) · [Control messages](control-messages.md) · [HTTP API](api.md)
 
-Rubylight can send host CPU usage and AMD GPU readings to a streaming client for its own overlay. This page describes version 1 of the client protocol. The client draws the overlay; the host's video is unchanged. Use capability discovery rather than the host's version string to detect support.
+Rubylight can send host CPU usage and GPU readings to a streaming client for its own overlay. This page describes version 1 of the client protocol. The client draws the overlay; the host's video is unchanged. Use capability discovery rather than the host's version string to detect support.
 
 ## Enable on the host
 
@@ -73,8 +73,8 @@ HTTP `200`, `Content-Type: application/json`, `Cache-Control: no-store`. For exa
 | `sampled_at_unix_ms` | Unsigned 64-bit integer | Host wall-clock time at sample completion, in milliseconds since the Unix epoch. Cached responses retain this timestamp. |
 | `interval_ms` | Integer | Current host sampling interval in milliseconds. |
 | `cpu` | Object of numbers | Available, selected CPU readings. May be `{}`. |
-| `gpus` | Array | AMD GPUs for which a sample could be obtained. May be `[]`. |
-| `gpus[].id` | Signed 32-bit integer | ADLX GPU identifier; not a display index or an indication that this GPU encodes the stream. Do not rely on array order or persistence across host restarts. |
+| `gpus` | Array | GPUs with samples from ADLX or Windows performance counters. May be `[]`. |
+| `gpus[].id` | Signed 32-bit integer | ADLX GPU identifier or a negative ID derived from the DXGI adapter for a counters-only sample. A Radeon may switch IDs if its ADLX sample disappears. Do not infer the display or encoder from the ID or rely on array order or persistent IDs. |
 | `gpus[].name` | String | Driver-provided GPU name; may be empty. |
 | `gpus[].metrics` | Object of numbers | Available, selected readings for this GPU. May be `{}`. |
 
@@ -89,7 +89,7 @@ Only `cpu_usage_percent` appears in `cpu`; every `gpu_` metric appears in each G
 | Identifier | Unit | Reading |
 | --- | --- | --- |
 | `cpu_usage_percent` | Percent | Windows CPU busy time over the interval between CPU samples. |
-| `gpu_usage_percent` | Percent | GPU utilization reported by ADLX; on other GPUs, the busiest 3D engine from Windows' GPU performance counters. |
+| `gpu_usage_percent` | Percent | GPU utilization from ADLX when available. Otherwise the host uses the busiest 3D engine on that GPU from Windows performance counters. Rates need two samples. The host skips this fallback for an AMD reading it cannot match to a unique adapter. |
 | `gpu_encoder_percent` | Percent | Video encoder engine load from Windows' GPU performance counters, for each GPU separately. On GPUs whose driver reports one combined video codec engine (such as recent AMD GPUs), it includes any video decoding on the host. Omitted where the driver reports no encode engine (such as Intel GPUs that report their media engines as video decode), and in the first sample after a stream starts. |
 | `gpu_clock_mhz` | MHz | GPU clock. |
 | `gpu_memory_clock_mhz` | MHz | GPU memory clock as reported by the driver. |

@@ -23,6 +23,7 @@ fn recovery_keyframes_count_the_ones_past_fec() {
         fec_limited,
         wire_bytes: 1_960_000,
         pace_bps: 800_000_000,
+        receiver_limited: false,
         elapsed: Duration::from_millis(20),
         lost: false,
     };
@@ -553,8 +554,9 @@ fn bigger_pictures_follow_the_pace_the_sender_uses() {
             peer,
             route,
         );
-        let expected = network_pacing::raised_kbps(40_000, sent.needed, sent.bps, period);
-        assert_eq!(kbps, expected, "at {} bps", sent.bps);
+        let bps = sent.fixed_cap_bps.unwrap_or(sent.bps);
+        let expected = network_pacing::raised_kbps(40_000, sent.needed, bps, period);
+        assert_eq!(kbps, expected, "at {bps} bps");
         kbps
     };
     let plain = "wireless_adaptive_pacing=false";
@@ -584,7 +586,13 @@ fn bigger_pictures_follow_the_pace_the_sender_uses() {
         .store(40_000, std::sync::atomic::Ordering::Release);
     let config = Config::parse(plain).unwrap();
     small.configure_keyframe_loss(configure(&small, &config));
-    assert!(raised(&small, &config) < on_wifi);
+    let capped = raised(&small, &config);
+    assert!(capped < on_wifi);
+    // A picture enlarged beyond the burst allowance gets the same 98.304
+    // Mbps as Automatic, even with a 200 Mbps fixed limit.
+    let fixed = Config::parse("packet_pacing=200000").unwrap();
+    small.configure_keyframe_loss(configure(&small, &fixed));
+    assert_eq!(raised(&small, &fixed), capped);
 }
 
 #[test]
@@ -827,6 +835,7 @@ fn wired_auto_configures_loss_handoff_and_reports_adaptive_loss_reason() {
             fec_limited: false,
             wire_bytes: 120_000,
             pace_bps: 80_000_000,
+            receiver_limited: false,
             elapsed: Duration::from_millis(2),
             lost: false,
         },
@@ -1131,7 +1140,11 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
         false,
         butterpollo_media_policy::pyrowave::BASE_FRAME_HEADER_BYTES,
     );
-    let (bps, capped) = picture_pace(
+    let PicturePace {
+        bps,
+        capped_bps: capped,
+        ..
+    } = picture_pace(
         &session,
         chosen,
         chosen.burst_bps,
@@ -1148,7 +1161,11 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
     assert!(pacer.due() < now + at_the_cap / 2);
 
     // A recovery picture keeps the cap and starts where it did before bursts.
-    let (bps, capped) = picture_pace(
+    let PicturePace {
+        bps,
+        capped_bps: capped,
+        ..
+    } = picture_pace(
         &session,
         chosen,
         None,
@@ -1172,7 +1189,7 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
         &mut recv_burst,
         &mut pacer,
     );
-    assert_eq!(unknown.1, None);
+    assert_eq!(unknown.capped_bps, None);
 }
 
 /// A 40 Mbps conventional stream whose services see an internet play tunnel's inner
@@ -1553,4 +1570,5 @@ fn tunnelled_wire_demand_adds_exactly_40_bytes_per_packet_for_both_fec_layouts()
     }
 }
 
+mod fixed_receive;
 mod route_unavailable;

@@ -25,4 +25,5 @@
     <string name="stats_video">Vidéo : %1$s Mbit/s</string>
     <string name="stats_video_wire">Vidéo : %1$s Mbit/s · %2$s sur le réseau</string>
     <string name="stats_host_send">Hôte : %1$s ms · %2$s avec envoi</string>
+    <string name="stats_capture_to_display">De la capture à l’affichage : %1$s ms (±%2$s ms)</string>
 </resources>

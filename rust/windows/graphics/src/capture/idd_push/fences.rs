@@ -117,24 +117,22 @@ impl Fences {
 
     /// Free `slot`, claimed for frame `seq`, behind every read of it submitted so far: on the
     /// compute queue for a ring read in place (and on the D3D11 device too when `d3d11_read`),
-    /// else on the D3D11 device. When `on_compute` and neither queue read the slot, release it
-    /// immediately with fence value `0` without touching any GPU queue.
+    /// else on the D3D11 device. No signal is needed for an unread slot or one
+    /// whose only readers have already finished on the compute queue.
     pub(super) fn free(
         &self,
         slot: usize,
         seq: u32,
         d3d11_read: bool,
-        compute_read: bool,
+        compute_pending: bool,
     ) -> Result<()> {
         let mut values = self.values.lock().unwrap();
         anyhow::ensure!(
             !self.failed.load(Ordering::Acquire),
             "frame ring ordering failed"
         );
-        let release = if self.on_compute && !compute_read && !d3d11_read {
-            // Never read by either GPU queue: the driver's `claim_fenced` treats
-            // `release == 0` as already completed (`0 <= released`), avoiding a
-            // compute-queue Signal per discarded high-refresh frame.
+        let release = if self.on_compute && !compute_pending && !d3d11_read {
+            // The driver's `claim_fenced` treats release 0 as already complete.
             0
         } else {
             values.0 += 1;
@@ -323,11 +321,29 @@ pub(crate) struct Lent {
     pub(super) seq: u32,
     /// Whether a D3D11 reader waited for the driver's copy.
     pub(super) d3d11: Mutex<bool>,
-    /// Shared with the image's `Ready`: true once any D3D12 compute reader queued a read.
-    pub(super) compute_read: Arc<AtomicBool>,
+    reads: Arc<crate::compute::RingReads>,
 }
 
 impl Lent {
+    pub(super) fn new(
+        fences: &Arc<Fences>,
+        slot: usize,
+        seq: u32,
+    ) -> (Self, crate::compute::Ready) {
+        let reads = Arc::default();
+        let ready =
+            crate::compute::Ready::on(&fences.compute, fences.written.clone(), u64::from(seq))
+                .with_ring_reads(&fences.compute, Arc::clone(&reads));
+        let lent = Self {
+            fences: fences.clone(),
+            slot,
+            seq,
+            d3d11: Mutex::new(false),
+            reads,
+        };
+        (lent, ready)
+    }
+
     /// A bounded reader wait failed. Retain this slot and let capture reopen on the
     /// standard transport without treating the unrelated compute queue as broken.
     pub(crate) fn reject(&self) {
@@ -349,7 +365,7 @@ impl Lent {
 impl Drop for Lent {
     fn drop(&mut self) {
         let d3d11 = *self.d3d11.lock().unwrap();
-        let compute = self.compute_read.load(Ordering::Acquire);
+        let compute = !d3d11 && self.reads.needs_signal(&self.fences.compute);
         if let Err(error) = self.fences.free(self.slot, self.seq, d3d11, compute) {
             tracing::debug!(error = %format!("{error:#}"), slot = self.slot, "Rubylight frame ring slot retained after a GPU ordering error");
         }

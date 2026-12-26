@@ -163,7 +163,7 @@ const S_FRAME_NUMBER: usize = 4;
 /// A fence ring's [`SlotState`], packed; unused in a keyed-mutex ring.
 const S_STATE: usize = 5;
 
-/// The driver's copies: which queue does them and how long the newest finished one ran, a packed
+/// The driver's copies: which queue does them and how long the newest finished sample ran, a packed
 /// [`CopyRun`]. Behind the slots, where drivers and hosts before it neither read nor write: `0`
 /// from such a driver, from D3D11, and before the first copy ended.
 pub const W_COPY_RUN: usize = W_SLOTS + MAX_SLOTS * SLOT_WORDS;
@@ -261,12 +261,12 @@ pub enum CopyQueue {
     Compute,
 }
 
-/// How long the graphics card itself worked on the newest finished copy, by its own clock: not how
+/// How long the graphics card itself worked on the newest finished sample, by its own clock: not how
 /// long the copy waited for its turn. Packed `count << 32 | queue << 30 | micros`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyRun {
     pub queue: CopyQueue,
-    /// Copies timed so far, wrapping: a new number is a new copy.
+    /// Ordinal of the sampled copy, including copies between samples. Wraps.
     pub count: u32,
     pub micros: u32,
 }
@@ -532,7 +532,7 @@ impl<'a> Header<'a> {
         self.get(W_STREAM_RATE_MHZ) as u32
     }
 
-    /// The driver's newest finished copy.
+    /// The driver's newest finished sample.
     #[must_use]
     pub fn copy_run(&self) -> Option<CopyRun> {
         CopyRun::unpack(self.get(W_COPY_RUN))

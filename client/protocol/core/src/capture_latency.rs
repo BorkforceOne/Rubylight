@@ -451,9 +451,8 @@ impl CaptureLatencyStats {
         "Latency"
     }
 
-    /// Formats the median latency and conservative bound for HUD display, e.g.
-    /// `"12.4 ms (±0.4 ms)"` (or with p95 when `include_p95` is true).
-    pub fn format_hud(&self, include_p95: bool) -> alloc::string::String {
+    /// Median and conservative bound for a HUD row whose label names the endpoint.
+    pub fn format_interval(&self) -> alloc::string::String {
         use core::fmt::Write;
         let mut out = alloc::string::String::new();
         let med_tenths = (self.median_us + 50) / 100;
@@ -466,6 +465,13 @@ impl CaptureLatencyStats {
             bound_tenths / 10,
             bound_tenths % 10
         );
+        out
+    }
+
+    /// English diagnostic text with the endpoint and optional p95.
+    pub fn format_hud(&self, include_p95: bool) -> alloc::string::String {
+        use core::fmt::Write;
+        let mut out = self.format_interval();
         if include_p95 {
             let p95_tenths = (self.p95_us + 50) / 100;
             let _ = write!(out, " · p95 {}.{} ms", p95_tenths / 10, p95_tenths % 10);

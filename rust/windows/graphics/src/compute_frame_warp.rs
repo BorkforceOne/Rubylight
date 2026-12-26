@@ -228,11 +228,10 @@ impl FrameWarpGpu {
     pub fn can_read(&self, image: &GpuImage) -> bool {
         let device = self.compute.device.as_raw() as usize;
         shareable(&image.texture)
-            && image.ready.as_ref().is_none_or(|ready| {
-                ready.device == device
-                    && (ready.readers.is_none()
-                        || ready.reader_fence.as_ref() == Some(&self.compute.fence))
-            })
+            && image
+                .ready
+                .as_ref()
+                .is_none_or(|ready| ready.device == device && ready.accepts_reader(&self.compute))
     }
 
     /// Run `pass` over `image` once its capture copy is done; its thumbnail

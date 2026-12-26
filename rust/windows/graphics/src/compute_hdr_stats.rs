@@ -435,9 +435,7 @@ impl Converter {
             .capture
             .as_ref()
             .and_then(|capture| capture.ready.as_ref())
-            .is_some_and(|ready| {
-                ready.readers.is_some() && ready.reader_fence.as_ref() != Some(&self.compute.fence)
-            });
+            .is_some_and(|ready| !ready.accepts_reader(&self.compute));
         // cbuffer Config: hdr=5.
         if self.values[5] == 0 || foreign || stats.stopped {
             if self.values[5] == 0 || foreign {
@@ -494,16 +492,21 @@ impl Converter {
                 stats.record(list, &self.heap, views, config, grid, readback);
                 list.Close()?;
             }
-            self.slots[slot].stats = u64::MAX;
-            let result = self.compute.execute(list);
-            let fence = executed(&mut self.slots[slot].stats, result, self.compute.is_stuck())?;
-            stats.slots[slot].measured = Some((conversion, u64::from(grid.0) * u64::from(grid.1)));
-            // The capture's pool copy must not overwrite the source before the pass has read it.
-            if let Some(ready) = self.slots[slot]
+            let conversion_slot = &mut self.slots[slot];
+            conversion_slot.stats = u64::MAX;
+            // This pass reuses the conversion's wait, but is a separate GPU read.
+            let ready = conversion_slot
                 .capture
                 .as_ref()
-                .and_then(|capture| capture.ready.as_ref())
-            {
+                .and_then(|capture| capture.ready.as_ref());
+            if let Some(ready) = ready {
+                ready.mark_compute_read();
+            }
+            let result = self.compute.execute(list);
+            let fence = executed(&mut conversion_slot.stats, result, self.compute.is_stuck())?;
+            stats.slots[slot].measured = Some((conversion, u64::from(grid.0) * u64::from(grid.1)));
+            // The capture's pool copy must not overwrite the source before the pass has read it.
+            if let Some(ready) = ready {
                 ready.read_by(&self.compute, fence)?;
             }
         }

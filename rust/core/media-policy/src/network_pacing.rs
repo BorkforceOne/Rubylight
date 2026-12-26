@@ -856,7 +856,8 @@ pub fn recovery_frame_cap(
 /// Like [`recovery_frame_cap`], but also fit a recovery picture into one
 /// receive burst when the client reports a small buffer. Two stream periods
 /// can span several socket drain windows (#291). Keep the two-frame quality
-/// floor even when that leaves a longer send. Pass zero for manual pacing.
+/// floor even when that leaves a longer send. A fixed packet rate also uses
+/// this target to reduce recovery bursts.
 pub fn recovery_frame_cap_for_receiver(
     pace_bps: u64,
     bitrate_kbps: u32,

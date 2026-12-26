@@ -6,8 +6,7 @@ use std::mem::ManuallyDrop;
 /// How a picture gets into the host's texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
-    /// As the display driver does it: `CopyResource` at high priority into a render target that
-    /// allows simultaneous access.
+    /// Copy at high priority into a render target that allows simultaneous access.
     Driver,
     NormalPriority,
     /// Global realtime priority, which Windows gives to few programs.
@@ -15,7 +14,9 @@ pub enum Variant {
     /// Into a texture without simultaneous access, which the graphics driver may keep compressed.
     /// Needs a barrier.
     OneAtATime,
-    /// The same at normal priority. Only in `--cost`.
+    /// The same copy between GPU clock samples. Only wall time and the following read are timed.
+    BetweenSamples,
+    /// `OneAtATime` at normal priority. Only in `--cost`.
     OneAtATimeNormal,
     /// `CopyResource` into a texture a compute shader may write.
     Writable,
@@ -23,18 +24,19 @@ pub enum Variant {
     Shader,
 }
 impl Variant {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Driver,
         Self::NormalPriority,
         Self::Realtime,
         Self::OneAtATime,
+        Self::BetweenSamples,
         Self::Writable,
         Self::Shader,
     ];
     fn flags(self) -> D3D12_RESOURCE_FLAGS {
         let target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         match self {
-            Self::OneAtATime | Self::OneAtATimeNormal => target,
+            Self::OneAtATime | Self::OneAtATimeNormal | Self::BetweenSamples => target,
             Self::Writable | Self::Shader => {
                 target
                     | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
@@ -229,6 +231,9 @@ impl Study {
         let Ok(mut copier) = Twelve::at(&bench.device, compute, priority) else {
             return Ok(None);
         };
+        if variant == Variant::BetweenSamples {
+            copier.clock = None;
+        }
         let mut reader = Twelve::at(&bench.device, compute, high)?;
         let (width, height, _) = size.picture();
         let luma = bench.texture(

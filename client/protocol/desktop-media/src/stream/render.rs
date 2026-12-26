@@ -49,6 +49,7 @@ fn unconfirmed_mode_toast(quality_on: bool) -> &'static str {
 
 /// A present of the texture: when the call was issued and returned (us), and the beam around it.
 struct Flipped {
+    kms_displayed: bool,
     issued_us: u64,
     returned_us: u64,
     scan: Option<race_probe::ScanReport>,
@@ -69,7 +70,7 @@ pub(super) struct Shown {
     pub(super) flip: crate::timing_csv::Flip,
     pub(super) glass: crate::timing_csv::Glass,
     pub(super) to_glass: bool,
-    pub(super) by_kms: bool,
+    pub(super) kms_displayed: bool,
 }
 
 impl Streaming {
@@ -826,6 +827,7 @@ impl Streaming {
             }
             let now = session::now_us();
             return Flipped {
+                kms_displayed: false,
                 issued_us: now,
                 returned_us: now,
                 scan: None,
@@ -967,6 +969,7 @@ impl Streaming {
                 probe.report(beam_before)
             });
         Flipped {
+            kms_displayed: false,
             issued_us,
             returned_us,
             scan,
@@ -1174,7 +1177,7 @@ impl Streaming {
                 let id = u64::from(p.decoded.number);
                 self.capture_latency
                     .record_submit(Some(id), presented, host_capture_us, estimate);
-                if at.by_kms {
+                if at.kms_displayed {
                     self.capture_latency.record_display(id, presented, 0);
                 }
             }
@@ -1840,7 +1843,7 @@ impl Streaming {
                     flip,
                     glass: glass_row,
                     to_glass,
-                    by_kms,
+                    kms_displayed: flipped.kms_displayed,
                 },
             );
         }
@@ -1951,7 +1954,7 @@ impl Streaming {
         let committed = self
             .kms
             .as_mut()
-            .map_or(Ok(()), kms_scanout::Scanout::commit);
+            .map_or(Ok(false), kms_scanout::Scanout::commit);
         let returned_us = session::now_us();
         if lends {
             self.direct_motion.presenting(None);
@@ -1963,6 +1966,7 @@ impl Streaming {
             return None;
         }
         Some(Flipped {
+            kms_displayed: committed == Ok(true),
             issued_us,
             returned_us,
             scan: None,

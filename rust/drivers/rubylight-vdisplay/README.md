@@ -141,8 +141,11 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   instead of 5 with D3D11 (#256), and copies of 28 to 59 ms (#370);
   `RLVD_COPY_QUEUE=copy` (machine environment variable, then restarting `Root\RubylightVDisplay`)
   brings it back for a comparison.
-- **How long the card works on a copy:** timestamps at both ends of every D3D12 copy, in the ring's
-  `W_COPY_RUN`. The host logs them with its copy times and sends a display whose card copies far too
+- **How long the card works on a copy:** the driver samples D3D12 copies every 100 ms and
+  times every copy while the queue backs up or the last sample took at least 4 ms. This keeps
+  timestamp readback off most frames. The ring's `W_COPY_RUN` carries a sample's duration and
+  its position among all copies, so the host can still estimate how busy the card was.
+  The host logs the samples and sends a display whose card copies far too
   slowly back to D3D11 (`rust/core/media-policy/src/display_copy_times.rs`).
 
 In both modes, the host creates D3D12-owned shared textures (default 8 slots) and two shared

@@ -830,8 +830,8 @@ fn small_receive_buffer_bounds_the_whole_paced_keyframe_not_just_its_rate() {
     scale.observe(166_057, target, written);
     assert_eq!(scale.apply(target, floor), written);
 
-    // The existing quality floor wins on a high-bitrate stream. Manual
-    // pacing, unknown and healthy buffers keep the original two periods.
+    // The existing quality floor wins on a high-bitrate stream.
+    // Unknown and healthy buffers keep the original two periods.
     assert_eq!(cap(256, 100_000, period), two_frames(100_000, period));
     for kib in [0, 1024, 5632] {
         assert_eq!(cap(kib, bitrate, period), old);

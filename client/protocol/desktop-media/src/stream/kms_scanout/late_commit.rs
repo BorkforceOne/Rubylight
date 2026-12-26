@@ -26,6 +26,13 @@ pub(crate) enum CommitOutcome {
     Blocking,
 }
 
+impl CommitOutcome {
+    /// Only a synchronous plane flip returns at a known display refresh.
+    pub(super) fn confirms_display(self) -> bool {
+        self == Self::Blocking
+    }
+}
+
 /// Predicted timing for the next late commit on a fixed-refresh blocking KMS plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommitPlan {
@@ -255,6 +262,15 @@ impl LateCommit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_blocking_flip_confirms_display_time() {
+        use CommitOutcome::*;
+        assert!(Blocking.confirms_display());
+        for outcome in [Async, NoOp, Modeset] {
+            assert!(!outcome.confirms_display());
+        }
+    }
 
     const PERIOD_60: u64 = 16_667;
     const PERIOD_120: u64 = 8_333;

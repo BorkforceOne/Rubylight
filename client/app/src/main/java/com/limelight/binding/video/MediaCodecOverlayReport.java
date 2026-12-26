@@ -423,7 +423,11 @@ final class MediaCodecOverlayReport {
         decode.append('\n').append(t.thermalStats());
         MoonBridge.tickCaptureClockProbe();
         long[] captureLatencyBuf = new long[4];
+        String displayLatency = null;
         if (MoonBridge.captureLatencyStats(captureLatencyBuf)) {
+            displayLatency = PerformanceOverlay.captureDisplayLine(r.context,
+                    captureLatencyBuf[0] != 0 && r.frameLatencyStats.displayTimesUsable(),
+                    captureLatencyBuf[1], captureLatencyBuf[3]);
             String captureLatencyDebugLine = PerformanceOverlay.captureLatencyLine(
                     captureLatencyBuf[0] != 0, captureLatencyBuf[1], captureLatencyBuf[2], captureLatencyBuf[3]);
             if (captureLatencyDebugLine != null) {
@@ -439,6 +443,7 @@ final class MediaCodecOverlayReport {
                 networkMs, varianceMs, t.shownHostProcessingMs,
                 PerformanceOverlay.average(timings, FrameLatencyStats.HOST_SENT_STAGE), t.shownDecodeTimeMs,
                 PerformanceOverlay.average(timings, 2), !mediaCodec);
+        statsText = PerformanceOverlay.withLine(statsText, displayLatency);
         statsText = PerformanceOverlay.withDecoderDrops(r.context, statsText, fps.decoderDrops);
         statsText = PerformanceOverlay.withLine(statsText, generationLine);
         statsText = PerformanceOverlay.withLine(statsText, t.heatLine());

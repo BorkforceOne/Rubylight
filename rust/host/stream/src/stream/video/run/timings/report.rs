@@ -263,7 +263,20 @@ impl Follower {
         if let Some(source_mhz) = pipeline.as_ref().and_then(|r| r.source_mhz)
             && butterpollo_win_io::limiter::queue_clamping()
         {
-            butterpollo_win_io::limiter::follow_queue_clamp(source_mhz, gpu_busy);
+            let card_full = tick.backend == "idd-push"
+                && tick
+                    .window
+                    .as_ref()
+                    .and_then(|w| w.counts.drawing)
+                    .is_some_and(|d| d.card_full);
+            tracing::debug!(
+                target: "pacing",
+                source_mhz,
+                gpu_busy_percent = gpu_busy,
+                card_full,
+                "checking RTSS queue clamp"
+            );
+            butterpollo_win_io::limiter::follow_queue_clamp(source_mhz, gpu_busy, card_full);
         }
         Followed {
             display_mhz,

@@ -18,7 +18,7 @@
 //! simultaneous access, gets a barrier on a compute queue ([`needs_barrier`]). That one is on the
 //! list of the copy, so before the fence that hands the ring texture to the host.
 //!
-//! Each command list is timed by the card's own clock ([`Clock`]), so the host can tell a card that
+//! Copies are sampled by the card's own clock ([`Clock`]), so the host can tell a card that
 //! copies slowly from one that is only busy (`rubylight_vdisplay_proto::ring::CopyRun`).
 //!
 //! Command lists come from a small ring of allocators. One still on the GPU is never waited
@@ -145,13 +145,21 @@ unsafe fn back_to_common(list: &ID3D12GraphicsCommandList, texture: &ID3D12Resou
     }
 }
 
-/// The card's own times at the start and the end of each command list.
+/// The card's own times at the start and the end of a sampled command list.
 struct Clock {
     heap: ID3D12QueryHeap,
     /// Two `u64` ticks a list, mapped for as long as this lives.
     ticks: ID3D12Resource,
     mapped: *const u64,
     frequency: u64,
+    next_sample: Instant,
+}
+
+/// The host reads the latest result every 250 ms. Leave most lists free of GPU queries and
+/// readback, but time every copy while the queue is backed up or the last sample approached
+/// the host's 8 ms slow-copy threshold. This also times the first batch before any result.
+fn sample_due(now: Instant, next: Instant, last_us: u32, pending: bool) -> bool {
+    pending || last_us >= 4_000 || now >= next
 }
 
 // SAFETY: D3D12 objects are free-threaded, and the mapping belongs to `ticks`, which moves along.
@@ -235,6 +243,7 @@ impl Clock {
                 ticks,
                 mapped: mapped.cast(),
                 frequency: queue.GetTimestampFrequency()?.max(1),
+                next_sample: Instant::now(),
             }))
         }
     }
@@ -278,7 +287,7 @@ pub struct Copier {
     kind: CopyQueue,
     queue: ID3D12CommandQueue,
     clock: Option<Clock>,
-    /// The newest finished copy; its `count` is `0` before the first.
+    /// The newest finished sample; its `count` is `0` before the first.
     run: CopyRun,
     fence: ID3D12Fence,
     drain_event: OwnedHandle,
@@ -398,7 +407,7 @@ impl Copier {
         &self.queue
     }
 
-    /// The newest copy that ended, by the card's own clock.
+    /// The newest timed copy that ended, by the card's own clock.
     pub fn run(&self) -> Option<CopyRun> {
         (self.run.count != 0).then_some(self.run)
     }
@@ -415,7 +424,9 @@ impl Copier {
             if list.timed && completed >= list.done {
                 list.timed = false;
                 if let Some(micros) = clock.micros(index) {
-                    self.run.count = self.run.count.wrapping_add(1).max(1);
+                    // The private fence advances once per copy. The host estimates busy time
+                    // from the difference, which must include the intervening untimed copies.
+                    self.run.count = (list.done as u32).max(1);
                     self.run.micros = micros;
                 }
             }
@@ -459,6 +470,15 @@ impl Copier {
         if completed < entry.done {
             return Err(CopyError::Busy);
         }
+        let now = Instant::now();
+        let clock = self.clock.as_mut().filter(|clock| {
+            sample_due(
+                now,
+                clock.next_sample,
+                self.run.micros,
+                completed < self.value,
+            )
+        });
         // SAFETY: the allocator's last submission finished (checked above), and only this
         // worker records on it. Every resource is live for the call and in the common state, where
         // each destination is again at the end (module docs). The queries and the buffer they go
@@ -466,7 +486,7 @@ impl Copier {
         unsafe {
             entry.allocator.Reset()?;
             entry.list.Reset(&entry.allocator, None)?;
-            if let Some(clock) = &self.clock {
+            if let Some(clock) = &clock {
                 entry
                     .list
                     .EndQuery(&clock.heap, D3D12_QUERY_TYPE_TIMESTAMP, first);
@@ -481,7 +501,7 @@ impl Copier {
                     back_to_common(&entry.list, destination);
                 }
             }
-            if let Some(clock) = &self.clock {
+            if let Some(clock) = &clock {
                 let kind = D3D12_QUERY_TYPE_TIMESTAMP;
                 entry.list.EndQuery(&clock.heap, kind, first + 1);
                 let at = u64::from(first) * 8;
@@ -498,7 +518,10 @@ impl Copier {
             entry.retained.push(ID3D12Resource::clone(destination));
             entry.retained.push(ID3D12Resource::clone(source));
         }
-        entry.timed = self.clock.is_some();
+        entry.timed = clock.is_some();
+        if let Some(clock) = clock {
+            clock.next_sample = now + Duration::from_millis(100);
+        }
         entry.retained_fence = signal.map(|(fence, _)| ID3D12Fence::clone(fence));
         // Always signal our own fence even if the external ring fence fails, so `entry.done`
         // and `drain_gpu()` never stall waiting on an unsignaled fence value.

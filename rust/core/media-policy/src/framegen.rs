@@ -211,6 +211,10 @@ pub fn cap_suits_display(cap: Rate, display: Rate) -> bool {
 /// Minimum dynamic queue-clamp cap in millihertz (30 fps).
 pub const QUEUE_CLAMP_MIN_MHZ: u32 = 30_000;
 
+fn with_headroom(rate: Rate) -> Rate {
+    Rate(((u64::from(rate.0) * 97 / 100) as u32).max(QUEUE_CLAMP_MIN_MHZ))
+}
+
 /// Dynamic RTSS frame-rate cap while a game is GPU-bound (`gpu_busy_percent >= Some(97)`)
 /// and rendering sustainably below `nominal` (`30_000..=nominal * 96 / 100`), returning
 /// `97%` of `rendered_fps_milli` (clamped to `>= 30_000` millihz) so RTSS drains the
@@ -229,8 +233,7 @@ pub fn queue_clamp_rate(
     if u64::from(rendered_fps_milli) > engage_ceiling {
         return None;
     }
-    let clamped = (u64::from(rendered_fps_milli) * 97 / 100).max(u64::from(QUEUE_CLAMP_MIN_MHZ));
-    Some(Rate(clamped.min(u64::from(nominal.0)) as u32))
+    Some(with_headroom(Rate(rendered_fps_milli)))
 }
 
 /// Stateful step for the dynamic queue-clamp limiter (`frame_limiter_queue_clamp`).
@@ -261,6 +264,53 @@ pub fn queue_clamp_step(
     }
     Some(active)
 }
+
+/// A full card can still present at the limit while Windows spends several milliseconds
+/// waiting to draw each picture. Only the sustained drawing measurement on a virtual display
+/// can request headroom there. Keep the limit tied to the nominal rate so observing our own
+/// cap never moves it lower. A dip can only set a lower cap.
+pub fn queue_clamp_with_drawing(
+    nominal: Rate,
+    current_clamp: Option<Rate>,
+    rendered_fps_milli: u32,
+    gpu_busy_percent: Option<u8>,
+    card_full: bool,
+) -> Option<Rate> {
+    let busy = gpu_busy_percent?;
+    let target = with_headroom(nominal);
+    // At 96–97% of nominal the ordinary dip rule waits for stronger evidence.
+    // Sustained drawing delays supply it. Start below the observed rate here,
+    // then let the ordinary dip hysteresis hold it without chasing our own cap.
+    if card_full
+        && current_clamp.is_none()
+        && busy >= 97
+        && (QUEUE_CLAMP_MIN_MHZ..target.0).contains(&rendered_fps_milli)
+    {
+        return Some(with_headroom(Rate(rendered_fps_milli)));
+    }
+    let holding = current_clamp == Some(target);
+    let rendered = u64::from(rendered_fps_milli);
+    let floor = if holding {
+        u64::from(target.0) * 96 / 100
+    } else {
+        u64::from(target.0)
+    };
+    // Allow the same 4% variation around a cap as for a dip. A source well above
+    // the cap (for instance another window repainting) says little about the game.
+    if card_full
+        && target.0 < nominal.0
+        && rendered_fps_milli >= QUEUE_CLAMP_MIN_MHZ
+        && rendered <= u64::from(nominal.0) * 104 / 100
+        && rendered >= floor
+    {
+        let minimum_busy = if holding { 93 } else { 97 };
+        return (busy >= minimum_busy).then_some(target);
+    }
+    // A deeper dip must qualify on its own before inheriting the cap's hysteresis.
+    let dip = current_clamp.filter(|rate| *rate != target);
+    queue_clamp_step(nominal, dip, rendered_fps_milli, Some(busy))
+}
+
 pub fn generation_provider(value: &str) -> &'static str {
     match normalize(value).as_str() {
         "game" | "gameprovided" | "gameprovider" => "game-provided",

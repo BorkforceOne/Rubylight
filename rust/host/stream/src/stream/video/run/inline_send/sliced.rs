@@ -82,7 +82,7 @@ impl InlineSender {
             self.abandoned_in_block = 0;
             // Slices are a 4K stream's, whose pictures do not fit a small receive buffer, and
             // the size is unknown when the first block leaves: these keep the cap.
-            let (bps, ..) = self.select_route_and_pace(
+            let (picture, _) = self.select_route_and_pace(
                 ctx,
                 peer,
                 wire_frame,
@@ -140,7 +140,7 @@ impl InlineSender {
                     last_polled: polled,
                     payload_bytes: 0,
                     processing,
-                    bps,
+                    bps: picture.bps,
                     sent: slices::Sent::new(self.batch.drops()),
                     failed: false,
                 }),
@@ -291,6 +291,7 @@ impl InlineSender {
                 fec_limited,
                 wire_bytes,
                 pace_bps: bps,
+                receiver_limited: false,
                 elapsed: finished.saturating_duration_since(started),
                 lost: unrecoverable,
             },

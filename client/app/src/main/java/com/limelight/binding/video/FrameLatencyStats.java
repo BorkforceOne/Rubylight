@@ -84,6 +84,8 @@ class FrameLatencyStats {
     // Keep counting submissions and callback delivery, but treat the decoder's display
     // times as unavailable until its next reset.
     private boolean echoesDisplayTime;
+    private long timedReleaseNs;
+    private long timedRenderNs;
     // Present intervals for the overlay's frame pacing lines; records only while the overlay is on.
     private final PresentJitter presentJitter = new PresentJitter();
     // The whole stream's, for its row in the problem report.
@@ -701,6 +703,12 @@ class FrameLatencyStats {
 
     synchronized void setCompositorWatch(CompositorWatch watch) { compositorWatch = watch; }
 
+    synchronized boolean displayTimesUsable() { return !echoesDisplayTime; }
+
+    static boolean confirmedScreenTime(long outputNs, long screenNs, long callbackReceivedNs) {
+        return outputNs > 0 && screenNs >= outputNs && (callbackReceivedNs <= 0 || screenNs <= callbackReceivedNs);
+    }
+
     // screenNs: when the frame reached the screen, 0 when unknown.
     // Performs watcher JNI calls and logging OUTSIDE synchronized (this) to prevent priority
     // inversion against VideoRecv / Video - Renderer.
@@ -733,10 +741,23 @@ class FrameLatencyStats {
             presentJitter.clear();
             presentJitter.record(frame.releaseNs, true);
         }
-        if (valid && echoesDisplayTime) {
-            // Same fallback as a codec without display timestamps. Preserve both raw clocks
-            // in the CSV, and keep the callback watchdog alive without inventing a cadence.
-            latencyProbe.onFrameRendered(frame.receiveNs, frame.releaseNs);
+        // The Shield can report an earlier screen time for a later buffer in the
+        // same callback batch. Compare release order, not callback order. A delayed
+        // report for an older buffer is still valid and must not move this pair back.
+        boolean confirmed = confirmedScreenTime(frame.outputNs, screenNs, callbackReceivedNs);
+        boolean reversed = false;
+        if (valid && !echoesDisplayTime && frame.handoffNs != 0 && screenNs == renderNs
+                && confirmed && frame.releaseNs > timedReleaseNs) {
+            reversed = renderNs < timedRenderNs;
+            if (!reversed) {
+                timedReleaseNs = frame.releaseNs;
+                timedRenderNs = renderNs;
+            }
+        }
+        if (valid && (echoesDisplayTime || reversed || (screenNs == renderNs && !confirmed))) {
+            // Preserve the raw clocks and keep the watchdog alive. Only a codec
+            // that cannot measure display time uses release time for the probe.
+            if (echoesDisplayTime) latencyProbe.onFrameRendered(frame.receiveNs, frame.releaseNs);
             out.cw = compositorWatch;
             out.handoffNs = frame.releaseNs;
             finish(frame, "render_time_unverified");
@@ -744,7 +765,7 @@ class FrameLatencyStats {
         }
         if (valid) {
             // Presented FPS and present-interval jitter use scanoutNs when known (Vulkan passes queuedNs as renderNs).
-            long presentedNs = screenNs > 0 && screenNs >= frame.outputNs ? screenNs : renderNs;
+            long presentedNs = confirmed ? screenNs : renderNs;
             metrics.onFramePresented(presentedNs);
             screenTimes.record(frame.releaseTimestampNs, presentedNs);
             if (frame.handoffNs == 0) {
@@ -753,7 +774,9 @@ class FrameLatencyStats {
             }
             latencyProbe.onFrameRendered(frame.receiveNs, renderNs);
             presentJitter.record(presentedNs);
-            out.frameNumber = frame.number;
+            // Vulkan can report only a queue time. It keeps FPS and the watchdog
+            // running, but does not confirm display to the capture latency tracker.
+            if (confirmed) out.frameNumber = frame.number;
             out.presentedNs = presentedNs;
             out.handoffNs = frame.handoffNs;
             out.plannedNs = frame.releaseTimestampNs;
@@ -761,7 +784,7 @@ class FrameLatencyStats {
             out.cw = compositorWatch;
             out.watch = (frame.handoffNs != 0 && renderNs >= frame.handoffNs) ? displayQueueWatch : null;
         }
-        if (screenNs > 0 && frame.outputNs > 0 && screenNs >= frame.outputNs) {
+        if (confirmed) {
             metrics.recordScanout(screenNs - frame.outputNs, screenNs);
         }
         finish(frame, valid ? "rendered" : "invalid_render_time");
@@ -830,6 +853,7 @@ class FrameLatencyStats {
             finish(pending.oldest, reason);
         }
         lastOutputNs = lastReleaseNs = 0;
+        timedReleaseNs = timedRenderNs = 0;
         echoesDisplayTime = false;
         metrics.onDiscardPending();
         screenTimes.pause();

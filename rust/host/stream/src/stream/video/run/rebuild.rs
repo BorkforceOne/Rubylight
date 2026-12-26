@@ -661,48 +661,15 @@ pub(super) fn apply_frame_cap(
     // Budget for the parity a recovery picture uses,
     // even while ordinary frames use adaptive FEC.
     recovery_packetizer.fec_percent = s.recovery_fec_percent();
-    let pace = crate::video_send::recovery::preview_pace_with(
+    let cap = crate::video_send::recovery::recovery_target(
         s,
         pacing_config,
         recovery_packetizer,
         period,
         peer,
         encode_route,
-    );
-    let recovery_bps = butterpollo_media_policy::network_pacing::recovery_pace_bps(
-        pace.bps,
-        pace.safe,
-        pacing_config.manual_pacing_kbps,
-        encode_route.wireless,
-        s.client_wireless(),
-        s.remote_unknown_link(),
-    );
-    let cap = butterpollo_media_policy::network_pacing::recovery_frame_cap_for_receiver(
-        recovery_bps,
         bitrate,
-        period,
-        recovery_packetizer.fec_percent,
-        recovery_packetizer.packet_size,
-        peer.ip().to_canonical().is_ipv6(),
-        if pacing_config.manual_pacing_kbps > 0 {
-            0
-        } else {
-            s.config.client_recv_buf_kib
-        },
     );
-    let cap = if pacing_config.manual_pacing_kbps <= 0 && s.send_refusal.recent(now) {
-        butterpollo_media_policy::network_pacing::recovery_cap_after_refusal(
-            cap,
-            recovery_bps,
-            bitrate,
-            period,
-            recovery_packetizer.fec_percent,
-            recovery_packetizer.packet_size,
-            peer.ip().to_canonical().is_ipv6(),
-        )
-    } else {
-        cap
-    };
     let (cap, cut_limit) = if s.config.fec_gf16 {
         resolve_frame_cap(
             cap,

@@ -52,11 +52,13 @@ pub struct Collector {
     amd: Option<Adlx>,
     adapters: Vec<pdh_dxgi::Adapter>,
     pdh: Option<pdh_dxgi::Pdh>,
+    pdh_was_needed: bool,
 }
 impl Collector {
     /// Construct, sample and drop on the host's single telemetry worker.
     pub fn new(selected: &[String]) -> Self {
-        let amd = if selected.is_empty() || selected.iter().any(|s| s.starts_with("gpu_")) {
+        let gpu = selected.is_empty() || selected.iter().any(|s| s.starts_with("gpu_"));
+        let amd = if gpu {
             match Adlx::open() {
                 Ok(amd) => Some(amd),
                 Err(error) => {
@@ -67,17 +69,23 @@ impl Collector {
         } else {
             None
         };
-        let (adapters, pdh) = engine_counters(selected, amd.as_ref());
         Self {
             selected: selected.to_vec(),
             cpu: wanted(selected, "cpu_usage_percent")
                 .then(cpu_times)
                 .flatten(),
             amd,
-            adapters,
-            pdh,
+            adapters: if gpu { pdh_dxgi::adapters() } else { vec![] },
+            pdh: None,
+            pdh_was_needed: false,
         }
     }
+    /// A failed reading can hide one of two identical cards from the current sample.
+    /// Only adjust a game cap when DXGI identifies a single matching adapter.
+    pub fn can_match_adapter(&self, name: &str) -> bool {
+        pdh_dxgi::unique_adapter(&self.adapters, name)
+    }
+
     pub fn sample(&mut self) -> Sample {
         let mut sample = Sample::default();
         if wanted(&self.selected, "cpu_usage_percent") {
@@ -94,38 +102,19 @@ impl Collector {
         if let Some(amd) = &self.amd {
             sample.gpus = amd.sample(&self.selected);
         }
-        if let Some(loads) = self.pdh.as_mut().and_then(pdh_dxgi::Pdh::sample) {
-            pdh_dxgi::merge(&mut sample.gpus, &self.adapters, &loads, &self.selected);
+        let needed = pdh_dxgi::needed(&self.adapters, &sample.gpus, &self.selected);
+        if needed && self.pdh.is_none() {
+            self.pdh = pdh_dxgi::Pdh::open(pdh_dxgi::memory_wanted(&self.selected));
+        }
+        if pdh_dxgi::keep_sampling(needed, &mut self.pdh_was_needed) {
+            if let Some(loads) = self.pdh.as_mut().and_then(pdh_dxgi::Pdh::sample) {
+                pdh_dxgi::merge(&mut sample.gpus, &self.adapters, &loads, &self.selected);
+            }
+        } else {
+            self.pdh = None;
         }
         sample
     }
-}
-/// Opens the GPU performance counters only when a reading needs them: the encoder load, or
-/// usage and memory for an adapter ADLX does not cover. PDH runs on this worker, at the
-/// client's request cadence, never on a stream thread.
-fn engine_counters(
-    selected: &[String],
-    amd: Option<&Adlx>,
-) -> (Vec<pdh_dxgi::Adapter>, Option<pdh_dxgi::Pdh>) {
-    if !(selected.is_empty() || selected.iter().any(|s| s.starts_with("gpu_"))) {
-        return (vec![], None);
-    }
-    let adapters = pdh_dxgi::adapters();
-    let names: Vec<&str> = amd
-        .map(|amd| amd.gpus.iter().map(|gpu| gpu.name.as_str()).collect())
-        .unwrap_or_default();
-    let uncovered = pdh_dxgi::pair(&adapters, &names).contains(&None);
-    let needed = wanted(selected, pdh_dxgi::ENCODER)
-        || (uncovered
-            && [
-                "gpu_usage_percent",
-                "gpu_vram_used_mb",
-                "gpu_vram_usage_percent",
-            ]
-            .iter()
-            .any(|metric| wanted(selected, metric)));
-    let pdh = needed.then(pdh_dxgi::Pdh::open).flatten();
-    (adapters, pdh)
 }
 fn wanted(selected: &[String], metric: &str) -> bool {
     selected.is_empty() || selected.iter().any(|name| name == metric)
@@ -420,6 +409,7 @@ fn gpu_sample(gpu: &Gpu, metrics: &Interface, selected: &[String]) -> GpuSample 
     let mut add = |name: &str, value: Option<f64>| {
         if wanted(selected, name)
             && let Some(value) = value.filter(|v| v.is_finite() && *v >= 0.)
+            && (name != pdh_dxgi::USAGE || value <= 100.)
         {
             sample.metrics.insert(name.into(), value);
         }
@@ -429,7 +419,7 @@ fn gpu_sample(gpu: &Gpu, metrics: &Interface, selected: &[String]) -> GpuSample 
     unsafe {
         let table = metrics.vtable::<MetricsVtable>();
         for (index, name, get) in [
-            (0, "gpu_usage_percent", table.usage),
+            (0, pdh_dxgi::USAGE, table.usage),
             (3, "gpu_temperature_c", table.temperature),
             (4, "gpu_hotspot_temperature_c", table.hotspot),
             (5, "gpu_power_w", table.power),

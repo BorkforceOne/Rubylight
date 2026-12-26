@@ -722,6 +722,18 @@ public class PerformanceOverlayTest {
     }
 
     @Test
+    public void statisticsRequiresConfirmedDisplayAndRoundsTheBoundUp() {
+        Context us = context(Locale.US);
+        assertEquals("Capture to display: 14.3 ms (±1.1 ms)",
+                PerformanceOverlay.captureDisplayLine(us, true, 14_250, 1_001));
+        assertNull(PerformanceOverlay.captureDisplayLine(us, false, 14_250, 1_001));
+        assertNull(PerformanceOverlay.captureDisplayLine(us, true, -1, 0));
+        assertNull(PerformanceOverlay.captureDisplayLine(us, true, 0, -1));
+        assertEquals("Aufnahme bis Anzeige: 14,3 ms (±1,1 ms)",
+                PerformanceOverlay.captureDisplayLine(context(Locale.GERMANY), true, 14_250, 1_001));
+    }
+
+    @Test
     public void captureLatencyLineShowsConservativeUncertaintyAndIdentifiesTheEndpoint() {
         assertEquals("Latency: 14.2 ms (±1.4 ms) · p95 18.6 ms capture to display",
                 PerformanceOverlay.captureLatencyLine(true, 14_240L, 18_610L, 1_320L));
