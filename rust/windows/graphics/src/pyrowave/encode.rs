@@ -118,10 +118,15 @@ impl Encoder {
     /// flight, waiting for each.
     fn collect(&mut self, block: bool) -> Result<Vec<Encoded>> {
         let mut frames = Vec::new();
+        self.collect_into(&mut frames, block)?;
+        Ok(frames)
+    }
+    /// Drain into the same batch across slot changes, repeats and the final submission.
+    fn collect_into(&mut self, frames: &mut Vec<Encoded>, block: bool) -> Result<()> {
         while let Some(frame) = self.complete(block)? {
             frames.extend(frame);
         }
-        Ok(frames)
+        Ok(())
     }
     /// The oldest frame in flight, read out once Vulkan confirms it complete:
     /// `None` while it is not (or nothing is in flight), `Some(None)` when it
@@ -197,7 +202,7 @@ impl Encoder {
             // Only the D3D11 fallback converter depends on source format/size;
             // keep Vulkan PlaneImages and D3D12 ComputeTargets intact.
             if self.slots.iter().any(|slot| slot.converter.is_some()) {
-                frames.extend(self.collect(true)?);
+                self.collect_into(&mut frames, true)?;
                 for slot in &mut self.slots {
                     slot.converter = None;
                 }
@@ -222,7 +227,7 @@ impl Encoder {
             self.config.fec_scheme(),
         );
         if budget < 16 {
-            frames.extend(self.collect(false)?);
+            self.collect_into(&mut frames, false)?;
             // Deliberate drop, consumed: stamp it like an acceptance and
             // flag it, so the host counts it dropped (never re-offered)
             // rather than refused-and-retried. An instant retry would call
@@ -274,7 +279,7 @@ impl Encoder {
             if !self.flights.is_empty()
                 && (pending_match || self.repeat_cache.matches(&candidate, limit))
             {
-                frames.extend(self.collect(true)?);
+                self.collect_into(&mut frames, true)?;
             }
             if let Some(bytes) = self.repeat_cache.try_hit(&candidate, limit) {
                 self.submitted = Some(Instant::now());
@@ -339,7 +344,7 @@ impl Encoder {
             cache_repeat,
         });
         // One frame in flight waits for it here, as the encode always did.
-        frames.extend(self.collect(self.depth == 1)?);
+        self.collect_into(&mut frames, self.depth == 1)?;
         Ok(frames)
     }
     /// Converts `image` into `slot`'s planes and submits their encode;
