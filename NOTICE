@@ -492,6 +492,11 @@ the keep-alive over USB and the wireless puck, and Android's dropping of the con
 keyboard and mouse events while its USB driver holds it, follow jlobue10/moonlight-android
 (SteamControllerBle.java, SteamControllerUsb.java, Game.java and docs/STEAM_CONTROLLER.md,
 GPL-3.0).
+That a controller counts as connected from its first state report on, and is released after three
+seconds without one until its next (state_silence_step in client/protocol/policy/src/sc26_hid.rs,
+the desktop driver, and the puck in SteamController2026Driver.java), follows jlobue10/moonlight-qt
+(steamcontrollerlink.cpp, GPL-3.0) and jlobue10/moonlight-android (SteamControllerUsb.java,
+GPL-3.0).
 
 DualShock 4 on ViGEmBus
 

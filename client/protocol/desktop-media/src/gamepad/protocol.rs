@@ -1839,7 +1839,9 @@ mod tests {
                 }
             }
             fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-                Ok(Box::new(Dev(Arc::clone(&self.0))))
+                Ok(crate::steam_controller_2026::reporting_for_test(Dev(
+                    Arc::clone(&self.0),
+                )))
             }
         }
 
@@ -2149,7 +2151,9 @@ mod tests {
                 }]
             }
             fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
-                Ok(Box::new(Dev(Arc::clone(&self.0))))
+                Ok(crate::steam_controller_2026::reporting_for_test(Dev(
+                    Arc::clone(&self.0),
+                )))
             }
         }
         let make_report = |seq: u8, buttons: u32| {
