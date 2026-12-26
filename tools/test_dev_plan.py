@@ -122,6 +122,16 @@ class Repository(unittest.TestCase):
         self.assertIn('cargo --client -- test --locked -p nightjar-desktop-media', result['required']['first_command'])
         self.assertTrue(any('isolated-e2e' in row['path'] for row in result['skills']))
 
+    def test_linux_desktop_setup_names_a_missing_sdl_checkout_only_when_needed(self):
+        check = dev.Check('client-protocol', 'client', ['nightjar-policy'], check_only=['nightjar-desktop-media'])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            sdl = root / 'client/protocol/vendor/sdl3-src/SDL'
+            sdl.mkdir(parents=True)
+            self.assertIn('git submodule update --init', ' '.join(dev_plan.prerequisites([check], '', root)))
+            (sdl / 'CMakeLists.txt').touch()
+            self.assertNotIn('git submodule', ' '.join(dev_plan.prerequisites([check], '', root)))
+
     def test_broad_release_selection_never_points_to_an_unrelated_first_suite(self):
         result = cli('--paths', '.github/workflows/rust-windows.yml', '--json')['required']
         self.assertIn('test-suite tools --pattern test_ci.py', result['first_command'])

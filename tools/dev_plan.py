@@ -128,15 +128,20 @@ def first_check(path, checks, root):
     return '', ''
 
 
-def prerequisites(checks, first):
+def prerequisites(checks, first, root):
     kinds = {c.kind for c in checks}
     needs = ['Python 3.11+ and Git']
     if kinds & {'tools', 'python'}:
         needs.append('tools/requirements-test.txt')
     if kinds & {'host', 'service', 'interop', 'client', 'gradle'}:
         needs.append('Rust via rustup (rust-toolchain.toml)')
-    if any(crate.startswith('nightjar-desktop') for c in checks for crate in c.items + c.check_only):
+    crates = {crate for c in checks if c.kind == 'client' for crate in c.items + c.check_only}
+    if any(crate.startswith('nightjar-desktop') for crate in crates):
         needs.append('desktop dependencies (client/protocol/desktop/README.md)')
+    if sys.platform.startswith('linux') and crates & {'nightjar-desktop', 'nightjar-desktop-media'}:
+        sdl = 'client/protocol/vendor/sdl3-src/SDL'
+        if not (root / sdl / 'CMakeLists.txt').is_file():
+            needs.append(f'Linux desktop checks need SDL. Run git submodule update --init --depth 1 {sdl}')
     if ' wincheck ' in first:
         needs.append('libclang for wincheck')
     if 'gradle' in kinds:
@@ -160,7 +165,7 @@ def scope(paths, reason, root):
     return dict(paths=paths, reason=reason, first_command=first, first_reason=why,
                 local=[dataclasses.asdict(c) for c in checks if not c.skip],
                 skipped=[dataclasses.asdict(c) for c in checks if c.skip],
-                unchecked=unchecked, prerequisites=prerequisites(checks, first) if checks else [])
+                unchecked=unchecked, prerequisites=prerequisites(checks, first, root) if checks else [])
 
 
 def plan(topic, base, paths, root):
