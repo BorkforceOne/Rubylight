@@ -620,25 +620,38 @@ impl Sc26Controller {
     }
 
     pub(super) fn arrival_spec(&self, forced: u8, motion: bool) -> (u8, u16, u32) {
-        let (kind, caps, buttons) =
-            sc26_arrival_spec(self.mapping.effective_connect_as(forced), motion);
+        Self::arrival_with(&self.mapping, self.settings, forced, motion)
+    }
+
+    /// The launch description must use the upcoming stream's remaps, even while another is playing.
+    pub(super) fn arrival_with(
+        mapping: &Mapping,
+        settings: PadSettings,
+        forced: u8,
+        motion: bool,
+    ) -> (u8, u16, u32) {
+        let (kind, caps, buttons) = sc26_arrival_spec(mapping.effective_connect_as(forced), motion);
         let mut supported = InputReport {
             buttons,
             ..Default::default()
         };
-        self.map_input(&mut supported);
+        Self::map_with(mapping, settings, &mut supported);
         (kind, caps, supported.buttons)
     }
 
     /// Local chords operate on physical buttons. Apply the profile only to the outgoing state.
     pub(crate) fn map_input(&self, input: &mut InputReport) {
+        Self::map_with(&self.mapping, self.settings, input);
+    }
+
+    fn map_with(mapping: &Mapping, settings: PadSettings, input: &mut InputReport) {
         let raw = moonlight_buttons_to_sdl_mask(input.buttons);
-        let mapped = self.mapping.apply(raw, Self::axes(input), self.settings);
+        let mapped = mapping.apply(raw, Self::axes(input), settings);
         // Steam reports the final click separately from trigger travel. Move both together.
         let clicks = [LEFT_TRIGGER_CLICK_FLAG, RIGHT_TRIGGER_CLICK_FLAG];
         let mut extra = input.buttons & !BUTTON_MAP.iter().fold(0, |mask, flag| mask | flag);
         extra &= !(LEFT_TRIGGER_CLICK_FLAG | RIGHT_TRIGGER_CLICK_FLAG);
-        for (target, source) in clicks.into_iter().zip(&self.mapping.axes[4..]) {
+        for (target, source) in clicks.into_iter().zip(&mapping.axes[4..]) {
             if (5..=6).contains(source) && input.buttons & clicks[*source as usize - 5] != 0 {
                 extra |= target;
             }
@@ -648,7 +661,7 @@ impl Sc26Controller {
         input.right_trigger = mapped.rt;
         input.left_stick = mapped.ls;
         input.right_stick = mapped.rs;
-        input.gyro_dps = self.mapping.map_gyro(input.gyro_dps);
+        input.gyro_dps = mapping.map_gyro(input.gyro_dps);
     }
 
     fn axes(r: &InputReport) -> [i16; 6] {

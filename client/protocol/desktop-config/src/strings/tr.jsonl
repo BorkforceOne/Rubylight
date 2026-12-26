@@ -3455,3 +3455,7 @@
 ["Settings you change from their defaults appear here.", "Varsayılanından farklı yaptığınız ayarlar burada görünür."]
 ["Settings you change here appear in this list.", "Burada değiştirdiğiniz ayarlar bu listede görünür."]
 ["Shows every setting you changed, from all sections.", "Tüm bölümlerde değiştirdiğiniz ayarların hepsini gösterir."]
+["Default button", "Varsayılan düğme"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Bir kumandanın düğmelerini, arka tuşlarını, çubuklarını ve tetiklerini yalnızca burada yeniden eşler. Geri kalanı ana ayarları izler. Değişiklikler sonraki yayın başladığında uygulanır."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Satırına gitmek için kumandadaki bir arka tuşa, Paylaş düğmesine veya dokunmatik yüzeye basın."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "Bağlantı türü, ölü bölgeler ve hareket ana ayarları izler. Oyunların burada gördüğü kumanda türünü değiştirmek için Öykünülen kumanda ayarını kullanın."]

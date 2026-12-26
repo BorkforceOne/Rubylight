@@ -88,6 +88,27 @@ impl App {
             _ => running_id != 0 && self.id == running_id,
         }
     }
+
+    /// The ID and UUID of the game a stream of this tile plays. "Resume" and "Running Game" stand for
+    /// the game the host reports running; a monitor or input-only tile stands for itself.
+    pub fn played<'a>(&'a self, running_id: i32, running_uuid: Option<&'a str>) -> (i32, &'a str) {
+        // A numeric shortcut can outlive a reassigned app ID. Prefer the PC's current UUID
+        // only if this is the same app, as Android's ControllerMapLayers.Scope.played does.
+        if running_id != 0 && (self.stands_in() || self.number_only() && self.id == running_id) {
+            return (running_id, running_uuid.unwrap_or_default());
+        }
+        (self.id, &self.uuid)
+    }
+
+    pub fn number_only(&self) -> bool {
+        self.control == AppControl::None && self.uuid.is_empty()
+    }
+
+    /// Whether a stream of this tile plays whichever game the host runs.
+    pub fn stands_in(&self) -> bool {
+        matches!(self.control, AppControl::Resume | AppControl::RunningGame)
+            && self.role(false) == AppRole::Stream
+    }
 }
 
 /// Reserved identities mean something only on hosts that give them that meaning.

@@ -8,6 +8,7 @@
 //! combos and the stream menu's controller mouse switch are ported from Moonlight V+ PC
 //! (qiin2333/moonlight-qt).
 
+use crate::controller_layers::MappingLayers;
 use crate::pads_view::{PadEntry, PadsView};
 use crate::strings::{en, trf};
 use nightjar_core::input::InputQueue;
@@ -77,7 +78,10 @@ pub struct Gamepads {
     /// iPhone and iPad: the device's own gyro stands in for player one's ("Use device motion
     /// sensors" with Motion controls).
     device_motion: bool,
+    /// The main mappings, by controller model. A stream's own are over them in `layers`.
     pub mappings: std::collections::BTreeMap<String, Mapping>,
+    /// The PC's and the game's remaps of the stream these controllers play ([`Self::set_layers`]).
+    layers: MappingLayers,
     back_opens_menu: bool,
     quit_combo: crate::config::GamepadQuitCombo,
     /// The settings' "Buttons to show/hide the Control Center" (Start+Back unless chosen otherwise).
@@ -392,9 +396,27 @@ impl Gamepads {
         self.sc26_elsewhere = elsewhere;
     }
 
-    /// A set of controllers for split screen's second side, none in it yet. This set keeps the
-    /// Steam Controllers (2026). The sides change places, so the new set can be the app's own once
-    /// split screen is over: it gets the waker that lets those controllers wake the launcher too.
+    /// The PC's and the game's remaps, over the main mappings from here on, for the controllers
+    /// connected and those that come. Set as a stream begins; empty when it is over, so none of
+    /// them reaches the launcher or the next game.
+    pub fn set_layers(&mut self, layers: MappingLayers) {
+        if self.layers == layers {
+            return;
+        }
+        self.layers = layers;
+        for pad in &mut self.pads {
+            pad.mapping = self.layers.resolve(&pad.key, self.mappings.get(&pad.key));
+        }
+        self.refresh_sc26_mappings();
+        // The Steam Deck's own reader has a copy of the mapping, and may be needed only now.
+        self.deck_imu_probe.reset();
+        self.refresh_deck_imu();
+    }
+
+    /// A set of controllers for split screen's second side, none in it yet and without remaps of its
+    /// own until its stream begins. This set keeps the Steam Controllers (2026). The sides change
+    /// places, so the new set can be the app's own once split screen is over: it gets the waker that
+    /// lets those controllers wake the launcher too.
     pub fn for_second_side(&self, settings: &crate::config::Settings) -> Self {
         let mut pads = Self {
             mappings: self.mappings.clone(),
@@ -644,7 +666,7 @@ impl Gamepads {
             format!("name:{}", sdl_name.as_deref().unwrap_or(UNNAMED))
         };
         let name = sdl_name.unwrap_or_else(|| crate::strings::tr(UNNAMED).to_owned());
-        let mapping = self.mappings.get(&key).cloned().unwrap_or_default();
+        let mapping = self.layers.resolve(&key, self.mappings.get(&key));
         // SAFETY: the gamepad opened above; read-only queries.
         let has_touchpad_click = unsafe {
             matches!(
@@ -771,6 +793,15 @@ impl Gamepads {
             .is_none_or(|p| p.raw_buttons == 0 && !p.back_waiting && matches!(p.guide, Guide::Up))
     }
 
+    fn refresh_sc26_mappings(&mut self) {
+        let settings = self.pad_settings();
+        for sc in self.sc26.controllers_mut() {
+            let key = sc.key();
+            sc.mapping = self.layers.resolve(&key, self.mappings.get(&key));
+            sc.settings = settings;
+        }
+    }
+
     /// The gamepad slots this host takes: [`Self::limit`], or every one before a stream.
     pub fn controller_limit(&self) -> u8 {
         self.limit.unwrap_or(MAX_PADS as u8)
@@ -780,11 +811,7 @@ impl Gamepads {
     /// host has no slot for it. A refused pad moves into the first slot an in-limit controller
     /// leaves, so unplugging one starts a controller the host refused for the rest of the stream.
     fn assign_slots(&mut self) {
-        let settings = self.pad_settings();
-        for sc in self.sc26.controllers_mut() {
-            sc.mapping = self.mappings.get(&sc.key()).cloned().unwrap_or_default();
-            sc.settings = settings;
-        }
+        self.refresh_sc26_mappings();
         #[cfg(test)]
         {
             self.assign_slots_calls += 1;

@@ -3455,3 +3455,7 @@
 ["Settings you change from their defaults appear here.", "Тут з’являються налаштування, які ви змінили."]
 ["Settings you change here appear in this list.", "Змінені тут налаштування з’являються в цьому списку."]
 ["Shows every setting you changed, from all sections.", "Показує всі змінені налаштування з усіх розділів."]
+["Default button", "Стандартна кнопка"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Перепризначає кнопки, задні кнопки, стіки й тригери контролера лише тут. Решта береться з основних налаштувань. Зміни застосуються під час запуску наступного стриму."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Натисніть задню кнопку, Share або тачпад на контролері, щоб перейти до відповідного рядка."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "«Підключати як», мертві зони й рух беруться з основних налаштувань. Щоб змінити тут тип контролера, який бачать ігри, скористайтеся параметром «Емульований контролер»."]

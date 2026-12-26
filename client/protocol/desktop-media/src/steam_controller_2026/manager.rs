@@ -469,6 +469,7 @@ impl Sc26Manager {
         &self,
         settings: &crate::config::Settings,
         listed: &mut u16,
+        mapping: impl Fn(&str) -> crate::gamepad_types::Mapping,
     ) -> Vec<String> {
         let players = nightjar_policy::controllers::Controllers::from_saved(
             settings.controllers,
@@ -487,8 +488,12 @@ impl Sc26Manager {
                     return None;
                 }
                 *listed |= 1 << sent;
-                let (kind, caps, supported_buttons) =
-                    c.arrival_spec(forced_ctype, settings.controller_motion);
+                let (kind, caps, supported_buttons) = Sc26Controller::arrival_with(
+                    &mapping(&c.key()),
+                    settings.into(),
+                    forced_ctype,
+                    settings.controller_motion,
+                );
                 Some(format!("{sent}:{kind}:{caps}:{supported_buttons}"))
             })
             .collect()

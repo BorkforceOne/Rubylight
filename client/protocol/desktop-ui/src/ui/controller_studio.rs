@@ -359,21 +359,21 @@ pub(in crate::ui) fn show(
     test: &mut ControllerTest,
     pad_rumble_support: &std::collections::BTreeMap<String, bool>,
     layered: bool,
+    layers: &crate::controller_layers::MappingLayers,
     labels: &Labels<'_>,
 ) -> Option<Option<String>> {
     let pad = test.shown(pads).map(|pad| test.as_read(pad));
     let pad = pad.as_ref();
-    let default = Mapping::default();
-    let map = pad
-        .and_then(|p| pads.mappings.get(&p.key))
-        .unwrap_or(&default);
+    let map = pad.map_or_else(Mapping::default, |p| {
+        layers.resolve(&p.key, pads.mappings.get(&p.key))
+    });
     let layout = StudioLayout::detect(pad, style);
     let rumble_supported = pad.map(|p| pad_rumble_support.get(&p.key).copied().unwrap_or(true));
     studio(
         ui,
         s,
         pad,
-        map,
+        &map,
         layout,
         rumble_supported,
         layered,
@@ -2002,6 +2002,7 @@ mod tests {
                         &mut ControllerTest::default(),
                         &support,
                         false,
+                        &Default::default(),
                         &labels,
                     );
                 },
@@ -2041,6 +2042,7 @@ mod tests {
                             &mut ControllerTest::default(),
                             &support,
                             false,
+                            &Default::default(),
                             &labels,
                         ) {
                             req = Some(r);
@@ -2101,6 +2103,7 @@ mod tests {
                                 &mut ControllerTest::default(),
                                 &std::collections::BTreeMap::new(),
                                 false,
+                                &Default::default(),
                                 &test_labels(),
                             );
                             next = ui.label("the next row").rect;
@@ -2147,6 +2150,7 @@ mod tests {
                         &mut ControllerTest::default(),
                         &std::collections::BTreeMap::new(),
                         false,
+                        &Default::default(),
                         &labels,
                     );
                 });
@@ -2267,6 +2271,7 @@ mod tests {
                                     &mut test,
                                     &std::collections::BTreeMap::new(),
                                     false,
+                                    &Default::default(),
                                     &labels,
                                 );
                             });

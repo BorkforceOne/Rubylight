@@ -211,8 +211,7 @@ impl App {
             );
         }
         plan.gamepad_mask = mask;
-        plan.playstation_mask = pads.launch_playstation_mask(&plan.settings);
-        plan.prepared_controllers = pads.launch_controllers(&plan.settings);
+        plan.prepare_controllers(pads);
     }
 
     /// The PC refused `plan` until the user confirms closing the app it runs: ask, and name the
@@ -936,6 +935,7 @@ impl App {
         if let Some(overrides) = host.record.app_settings(&app.uuid, app.id) {
             settings = overrides.apply(&settings);
         }
+        let controller_layers = host.record.stream_layers(&app, host.info.as_ref());
         // moonlight-qt's stream options from the command line, for this run's streams from its PC.
         let cli_options = self
             .cli
@@ -1493,7 +1493,7 @@ impl App {
                 .kind(&self.launcher.profiles.home_wifi),
             &settings,
         );
-        let plan = LaunchPlan {
+        let mut plan = LaunchPlan {
             host_id,
             record: host.connect_record(),
             host_name: host.display_name().to_owned(),
@@ -1527,8 +1527,10 @@ impl App {
             pacing,
             vrr,
             gamepad_mask: pads.launch_mask(&settings),
-            playstation_mask: pads.launch_playstation_mask(&settings),
-            prepared_controllers: pads.launch_controllers(&settings),
+            playstation_mask: 0,
+            prepared_controllers: String::new(),
+            prepared_for_games: Vec::new(),
+            controller_layers,
             controllers_from,
             network: self.launcher.network.clone(),
             pace: host.record.pace.clone(),
@@ -1556,6 +1558,7 @@ impl App {
             resume_bitrate_kbps: None,
             resume_quality: None,
         };
+        plan.prepare_controllers(pads);
         let names = pads.connected_names();
         eprintln!(
             "nightjar: {}",
@@ -1608,8 +1611,10 @@ pub(crate) fn join_running_target(
         .as_ref()
         .and_then(|i| i.current_game_uuid.as_ref());
     if running_uuid.is_none()
-        && let Some(uuid) =
-            cli_app.filter(|candidate| host.record.app_settings(candidate, app_id).is_some())
+        && let Some(uuid) = cli_app.filter(|candidate| {
+            host.record.app_settings(candidate, app_id).is_some()
+                || host.record.game_maps(candidate, app_id).is_some()
+        })
     {
         app.uuid = uuid.to_owned();
     }

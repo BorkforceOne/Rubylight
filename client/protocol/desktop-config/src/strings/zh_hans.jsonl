@@ -3455,3 +3455,7 @@
 ["Settings you change from their defaults appear here.", "你更改过默认值的设置会显示在这里。"]
 ["Settings you change here appear in this list.", "在此更改的设置会显示在此列表中。"]
 ["Shows every setting you changed, from all sections.", "显示所有分区中你更改过的全部设置。"]
+["Default button", "默认按键"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "仅在此处重映射手柄的按键、背键、摇杆和扳机。其余设置沿用主设置。更改将在下次串流开始时生效。"]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "按下手柄上的背键、Share 或触摸板，即可跳转到对应的行。"]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "“连接为”、死区和体感沿用主设置。要更改游戏在此处看到的手柄类型，请使用“模拟的手柄”。"]

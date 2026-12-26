@@ -3455,3 +3455,7 @@
 ["Settings you change from their defaults appear here.", "Các cài đặt bạn đổi khác mặc định sẽ hiện ở đây."]
 ["Settings you change here appear in this list.", "Những cài đặt bạn thay đổi ở đây sẽ hiện trong danh sách này."]
 ["Shows every setting you changed, from all sections.", "Hiện mọi cài đặt bạn đã thay đổi, từ tất cả các mục."]
+["Default button", "Nút mặc định"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Chỉ gán lại các nút, nút lưng, cần analog và cò của tay cầm tại đây. Phần còn lại theo cài đặt chính. Thay đổi có hiệu lực khi bắt đầu lần phát trực tuyến tiếp theo."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Nhấn một nút lưng, Share hoặc bàn di chuột trên tay cầm để chuyển đến hàng của nút đó."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "Kết nối dưới dạng, vùng chết và chuyển động theo cài đặt chính. Để đổi loại tay cầm mà trò chơi nhận thấy tại đây, hãy dùng Tay cầm mô phỏng."]

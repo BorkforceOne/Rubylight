@@ -3455,3 +3455,7 @@
 ["Settings you change from their defaults appear here.", "As configurações que você muda do padrão aparecem aqui."]
 ["Settings you change here appear in this list.", "As configurações alteradas aqui aparecem nesta lista."]
 ["Shows every setting you changed, from all sections.", "Mostra todas as configurações que você alterou, de todas as seções."]
+["Default button", "Botão padrão"]
+["Remap the buttons, back paddles, sticks and triggers of a controller here only. The rest follows the main settings. Changes apply when the next stream starts.", "Remapeia os botões, botões traseiros, analógicos e gatilhos de um controle somente aqui. O restante segue as configurações principais. As mudanças valem a partir do início da próxima transmissão."]
+["Press a back paddle, Share or the touchpad on the controller to jump to its row.", "Pressione um botão traseiro, Compartilhar ou o touchpad do controle para ir até a linha dele."]
+["Connect as, dead zones and motion follow the main settings. To change the controller type games see here, use Emulated controller.", "“Conectar como”, as zonas mortas e o movimento seguem as configurações principais. Para mudar o tipo de controle que os jogos veem aqui, use “Controle emulado”."]

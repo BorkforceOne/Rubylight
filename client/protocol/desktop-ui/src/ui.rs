@@ -6,6 +6,7 @@ mod chrome;
 mod color_lut;
 pub mod control_center;
 pub mod control_center_cards;
+mod controller_remaps;
 mod controller_studio;
 mod covers;
 #[cfg(any(feature = "demo-library", test))]
@@ -116,9 +117,9 @@ pub mod tv_stream {
 pub(crate) use icons::Icon;
 use navigation::page_area;
 pub use types::{
-    AssistClick, AssistView, Command, ConnectingView, Dialog, GUIDES, HubConflictChoice,
-    McpBridgeStatus, Screen, UpdateCheckStatus, View, WakeAvailability, WakeRelayView, WakingView,
-    assist_refusal,
+    AssistClick, AssistView, Command, ConnectingView, ControllerScope, Dialog, GUIDES,
+    HubConflictChoice, McpBridgeStatus, Screen, UpdateCheckStatus, View, WakeAvailability,
+    WakeRelayView, WakingView, assist_refusal,
 };
 
 pub struct Launcher {
@@ -174,6 +175,18 @@ pub struct Launcher {
     pub controller_mapping: crate::gamepad_types::Mapping,
     /// While it runs, controllers only show in the Controller Studio (`Self::controllers_captured`).
     controller_test: controller_studio::ControllerTest,
+    /// Whose remaps the controller page edits: the main ones (`controller_mapping`), or the PC's or
+    /// game's in `edit_maps`.
+    pub controller_scope: ControllerScope,
+    /// The controller remaps of the PC or game whose settings are open, saved with them.
+    pub edit_maps: crate::controller_layers::ScopeMaps,
+    /// Those of the PC under the game's.
+    pub inherited_maps: crate::controller_layers::ScopeMaps,
+    /// The buttons each controller (by its index) held when the controller page was last drawn, to tell
+    /// a new press.
+    controller_held: std::collections::BTreeMap<u8, u32>,
+    /// The button pressed on a controller the page is yet to show, and that controller's key.
+    controller_find: Option<(String, usize)>,
     /// The device in the hand: what the button hints name.
     pub input_source: crate::input_source::InputSource,
     /// A controller's button went down since the last frame, whatever it does here.
@@ -474,6 +487,11 @@ impl Launcher {
             ios: cfg!(target_os = "ios"),
             controller_mapping: crate::gamepad_types::Mapping::default(),
             controller_test: Default::default(),
+            controller_scope: ControllerScope::Main,
+            edit_maps: Default::default(),
+            inherited_maps: Default::default(),
+            controller_held: Default::default(),
+            controller_find: None,
             input_source: crate::input_source::InputSource::None,
             pad_pressed: false,
             shortcuts,

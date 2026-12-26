@@ -489,7 +489,15 @@ impl<'a> App<'a> {
                                 f == nightjar_core::http::native_api::feature::LAUNCH_CURTAIN
                             })
                         });
+                // The PC may have changed games since the launcher last read its app list.
+                let (id, uuid) = &running.controller_game;
+                let layers = self
+                    .model
+                    .get(connecting.launch.host)
+                    .map(|host| host.record.mapping_layers(uuid, *id))
+                    .unwrap_or_default();
                 let pads = &mut self.pads;
+                pads.set_layers(layers);
                 running.session.input(|q| {
                     // Every stream starts with the controllers playing, not as a mouse.
                     pads.mouse_off(q);

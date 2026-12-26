@@ -466,6 +466,8 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) taps_kept: bool,
     pub(super) wayland: bool,
     pub(super) layered: bool,
+    /// The controller remaps of the PC or game the page is for.
+    pub(super) layers: &'a crate::controller_layers::MappingLayers,
     pub(super) open: &'static str,
     pub(super) vrr_offered: bool,
     pub(super) vrr_capable: bool,
@@ -1238,6 +1240,7 @@ impl Launcher {
         let (searching, listing) = (self.settings_view.searching(), self.settings_view.listing());
         let open = self.settings_view.section;
         let mut links: Vec<(&str, Response)> = Vec::new();
+        let layers = self.edit_layers();
         let inherited = &self.inherited_settings;
         let overrides = &mut self.edit_overrides;
         let own = match self.screen {
@@ -1396,6 +1399,7 @@ impl Launcher {
                 taps_kept,
                 wayland,
                 layered,
+                layers: &layers,
                 open,
                 vrr_offered,
                 vrr_capable,
@@ -1559,6 +1563,11 @@ impl Launcher {
             self.settings.settings_more_sections = self.settings_view.remembered_sections();
             commands.push(Command::SaveSettings);
         }
+        let link = open_controllers.map(|test| match test {
+            true => "controller-test-link",
+            false => "controllers-link",
+        });
+        let link = link.filter(|link| links.iter().any(|(key, _)| key == link));
         for (key, response) in links {
             self.focus_item(&response, key, false);
         }
@@ -1568,7 +1577,21 @@ impl Launcher {
             } else {
                 self.controller_test.finish();
             }
-            commands.push(Command::ControllerSettings);
+            // Back returns to the row, also when a pointer opened it and the focus was elsewhere.
+            if let Some(link) = link {
+                self.focused_key = Some(link.to_owned());
+            }
+            let scope = match self.screen {
+                Screen::HostSettings(id) => ControllerScope::Pc(id),
+                Screen::AppSettings(id) => ControllerScope::Game(id),
+                _ => ControllerScope::Main,
+            };
+            if scope == ControllerScope::Main {
+                commands.push(Command::ControllerSettings);
+            } else {
+                commands.extend(self.screen.save_command());
+                self.open_controllers(scope, view.pads);
+            }
         }
         if open_help {
             commands.push(Command::SaveSettings);

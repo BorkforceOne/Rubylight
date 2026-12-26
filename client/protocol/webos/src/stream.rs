@@ -191,6 +191,8 @@ pub struct Running {
     pub uuid: String,
     pub app_name: String,
     pub app_uuid: String,
+    /// The actual game behind a Resume tile, from the PC's answer during connection.
+    pub controller_game: (i32, String),
     /// What this session shows and sends: a remote monitor and an input-only one leave parts out.
     pub role: AppRole,
     pub width: u32,
@@ -1232,6 +1234,9 @@ fn connect(
     let runtime_bitrate =
         role != AppRole::InputOnly && info.capabilities.has(Feature::RuntimeBitrate);
     let one_byte_commands = info.capabilities.one_byte_server_commands();
+    let (game_id, game_uuid) = request
+        .app
+        .played(info.current_game, info.current_game_uuid.as_deref());
     Ok(Running {
         session_id,
         steam_account_kept: launched
@@ -1244,6 +1249,7 @@ fn connect(
         uuid: request.uuid.clone(),
         app_name: request.app.name.clone(),
         app_uuid: request.app.uuid.clone(),
+        controller_game: (game_id, game_uuid.to_owned()),
         role,
         width,
         height,
