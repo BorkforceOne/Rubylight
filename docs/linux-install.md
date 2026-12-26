@@ -85,7 +85,7 @@ installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup er
 
 ## Private games before sign-in
 
-On a PC with the Linux package, first sign in normally, set a console password, pair the
+With systemd 249 or newer, first sign in normally, set a console password, pair the
 device and try a [private Gamescope game](linux.md#gamescope). For the same Linux user,
 enable the optional target and let systemd start that user's services at boot. This affects
 all enabled user services and keeps them available after logout. Your home, graphics render
@@ -103,7 +103,9 @@ to the whole input group. Signing in leaves the game running. When the game and 
 end, the host restarts to pick up that user's desktop. A standalone compositor needs to
 [import its display environment](linux.md#first-start) first.
 
-To undo this, run `systemctl --user disable rubylight-boot.target`. If you enabled lingering
+The target starts a fresh private host after logout and after manual service stops. To
+stop this behavior, run `systemctl --user disable --now rubylight-boot.target`. This leaves
+the current host running until you stop the service or log out. If you enabled lingering
 only for Rubylight and no other service needs it, also run `loginctl disable-linger`.
 
 ## Optional features

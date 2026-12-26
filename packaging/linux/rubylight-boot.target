@@ -2,7 +2,11 @@
 Description=Start Rubylight for private Gamescope games before sign-in
 Documentation=https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md
 ConditionUser=!root
-Wants=pipewire.service wireplumber.service pipewire-pulse.service rubylight.service
+Wants=pipewire.service wireplumber.service pipewire-pulse.service
+# PartOf=graphical-session.target stops the desktop host at logout. Start a
+# fresh instance with no desktop access while the user manager lingers.
+Upholds=rubylight.service
+Before=rubylight.service
 
 [Install]
 WantedBy=default.target

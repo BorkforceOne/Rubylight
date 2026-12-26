@@ -669,13 +669,13 @@ async fn run_logged(
         }
     };
     #[cfg(target_os = "linux")]
-    let _seat = if supervised && butterpollo_win_io::process::boot::before_login() {
+    let _seat = if butterpollo_win_io::process::boot::private_only() {
         tracing::info!("waiting for the desktop, only private Gamescope games are available");
         wait_for_desktop(&h)?;
         None
     } else {
         let host = Arc::downgrade(&h);
-        butterpollo_win_io::process::SeatWatch::start(move || {
+        let watch = butterpollo_win_io::process::SeatWatch::start(move || {
             butterpollo_win_io::input::UsbipDriver::revoke();
             if let Some(host) = host.upgrade() {
                 let canceled = host
@@ -686,11 +686,14 @@ async fn run_logged(
                 drop(canceled);
                 tracing::info!("the graphical login became inactive, stopping its streams");
             }
-        })
-        .inspect_err(|error| {
-            tracing::warn!(%error, "no active seat monitor. Input is restricted to the compositor");
-        })
-        .ok()
+        });
+        if butterpollo_win_io::process::boot::needs_seat() {
+            Some(watch.context("The boot service requires an active local desktop")?)
+        } else {
+            watch.inspect_err(|error| {
+                tracing::warn!(%error, "no active seat monitor. Input is restricted to the compositor");
+            }).ok()
+        }
     };
     let media = stream::Media::new(h.clone(), bind)?;
     #[cfg(windows)]

@@ -275,6 +275,10 @@ pub fn run() -> Result<()> {
         );
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    if args.service_stop_source.as_deref() == Some("systemd") {
+        butterpollo_win_io::process::boot::initialize()?;
+    }
     let assets = args.assets.clone().unwrap_or_else(|| {
         let exe = std::env::current_exe().unwrap();
         let package = exe.parent().unwrap();

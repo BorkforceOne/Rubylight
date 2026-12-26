@@ -287,6 +287,12 @@ impl SeatWatch {
             COMPOSITOR_ONLY
         };
         let active = future::block_on(signals.read("Active"))?;
+        if super::boot::needs_seat() {
+            ensure!(
+                here == PRIMARY && active && !signals.proxy.get_property::<bool>("Remote")?,
+                "no active local graphical session"
+            );
+        }
         let update = move |active| {
             let state = if active { here } else { AWAY };
             let previous = SEAT.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
