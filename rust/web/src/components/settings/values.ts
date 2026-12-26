@@ -124,6 +124,10 @@ export function textError(setting: Setting, text: string): string {
       ? ''
       : `“${clip(text.trim(), 20)}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.`;
   }
+  if (setting.key === 'gamescope_steam_profile') {
+    return /^[a-zA-Z0-9_-]{1,64}$/.test(text) && !['__proto__', 'prototype', 'constructor'].includes(text)
+      ? '' : 'Use a profile name with up to 64 letters, numbers, underscores or hyphens.';
+  }
   if (setting.key !== 'dd_manual_resolution') return '';
   const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(text);
   if (!match) return 'Enter WIDTHxHEIGHT, for example 2560x1440.';

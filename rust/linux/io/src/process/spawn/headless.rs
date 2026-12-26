@@ -127,7 +127,11 @@ impl Steam {
 
 /// A desktop URI handler would start the game on the user's display. Start the actual
 /// launcher inside gamescope instead, and refuse a handoff to an existing store client.
-fn game(line: &str, action: Option<&Launch>) -> Result<(PathBuf, Vec<String>, Option<Steam>)> {
+fn game(
+    line: &str,
+    action: Option<&Launch>,
+    profile: bool,
+) -> Result<(PathBuf, Vec<String>, Option<Steam>)> {
     let line = windows_start(line).unwrap_or(line);
     let target = command_target(line);
     let uri = target.contains("://") || target.starts_with("lutris:");
@@ -156,7 +160,12 @@ fn game(line: &str, action: Option<&Launch>) -> Result<(PathBuf, Vec<String>, Op
         "Gamescope needs a direct game command"
     );
     let store = crate::library::store(binary, arguments);
-    if let Some(name) = store {
+    if profile {
+        ensure!(
+            store == Some("steam") && direct != "flatpak",
+            "A separate Steam profile needs native Steam"
+        );
+    } else if let Some(name) = store {
         ensure!(
             !crate::process::session_processes()?
                 .iter()
@@ -216,7 +225,11 @@ impl Process {
         let refresh = if fps <= 60 { fps * 2 } else { fps };
         let (width, height, fps) = (width.to_string(), height.to_string(), fps.to_string());
         let job = Job::gamescope()?;
-        let (program, args, steam) = game(&app.cmd, action)?;
+        let profile = app
+            .extra
+            .get("gamescope-steam-profile")
+            .and_then(serde_json::Value::as_str);
+        let (program, args, steam) = game(&app.cmd, action, profile.is_some())?;
         let mut command = Command::new(gamescope);
         command
             .args(["--backend", "headless", "--expose-wayland"])
@@ -241,6 +254,9 @@ impl Process {
             .arg("/usr/bin/env")
             .arg(format!("PULSE_SINK={sink}"))
             .arg(format!("PIPEWIRE_NODE={sink}"));
+        if let Some(name) = profile {
+            super::steam_profile::wrap(&mut command, name)?;
+        }
         command.arg(program).args(args);
         for key in ["DXVK_FRAME_RATE", "VKD3D_FRAME_RATE"] {
             if !environment.contains_key(key) && std::env::var_os(key).is_none() {

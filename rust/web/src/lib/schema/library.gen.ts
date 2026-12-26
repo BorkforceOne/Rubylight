@@ -78,6 +78,15 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'gamescope_steam_profile',
+    label: 'Steam profile for Gamescope',
+    description: 'Give private Steam games their own sign-in and downloads, separate from the desktop. Enter a profile name to use native Steam with Bubblewrap, or leave blank for the desktop account.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'text' },
+    default: '',
+  },
+  {
     key: 'steam_big_picture',
     label: 'Open Steam Big Picture for Steam games',
     description: 'Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam.',

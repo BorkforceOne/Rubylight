@@ -51,6 +51,13 @@ pub(crate) fn prepare(app: &mut App, config: &Config) {
             .retain(|p| !p.r#do.is_empty() || p.undo != CLOSE_URI);
     }
     app.extra.insert("gamescope".into(), enabled.into());
+    // Never trust a similarly named field in an imported game or a launch query.
+    app.extra.remove("gamescope-steam-profile");
+    let profile = config.get("gamescope_steam_profile", "");
+    if enabled && !profile.is_empty() && butterpollo_win_io::process::steam_command(&app.cmd) {
+        app.extra
+            .insert("gamescope-steam-profile".into(), profile.into());
+    }
 }
 
 /// Validate before saving an edited entry and before preparing the stream.
@@ -59,6 +66,24 @@ pub(crate) fn prepare(app: &mut App, config: &Config) {
 pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()> {
     use crate::process::app_bool;
     use anyhow::ensure;
+    if let Some(profile) = app
+        .extra
+        .get("gamescope-steam-profile")
+        .and_then(serde_json::Value::as_str)
+    {
+        ensure!(
+            butterpollo_config::config::valid_folder_id(profile),
+            "Invalid Steam profile name"
+        );
+        ensure!(
+            !["game-files", "game-settings-files"].iter().any(|key| app
+                .extra
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|files| !files.is_empty())),
+            "Turn off desktop game file changes for a separate Steam profile"
+        );
+    }
     let controller = big_picture(app);
     ensure!(
         controller || !app.cmd.trim().is_empty(),
@@ -234,6 +259,27 @@ mod tests {
         app.extra.remove("config-overrides");
         app.extra.insert("gamescope".into(), false.into());
         assert!(!resolve(&app, None));
+    }
+
+    #[test]
+    fn gamescope_steam_profile_is_scoped_to_private_steam_and_rejects_desktop_writes() {
+        let config =
+            Config::parse("gamescope = true\ngamescope_steam_profile = Handheld\n").unwrap();
+        let mut game = App::desktop();
+        let key = "gamescope-steam-profile";
+        game.extra.insert(key.into(), "FromImport".into());
+        game.cmd = "game".into();
+        prepare(&mut game, &config);
+        assert!(!game.extra.contains_key(key));
+        game.cmd = "steam://rungameid/570".into();
+        prepare(&mut game, &config);
+        assert_eq!(game.extra[key], "Handheld");
+        assert!(validate_app(&game).is_ok());
+        game.extra
+            .insert("game-files".into(), json!([{"path":"game.ini"}]));
+        assert!(validate_app(&game).is_err());
+        prepare(&mut game, &Config::default());
+        assert!(!game.extra.contains_key(key));
     }
 
     #[test]

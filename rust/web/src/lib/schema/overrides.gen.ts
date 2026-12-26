@@ -142,6 +142,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'privacy_curtain_mode',
   'privacy_curtain_image',
   'gamescope',
+  'gamescope_steam_profile',
   'steam_big_picture',
   'steam_account',
 ];

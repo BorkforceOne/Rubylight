@@ -61,6 +61,15 @@ The picture is black until the first window opens. Without the controller interf
 that opens later comes to the front, so close a chat or news window of Steam to get back to the
 game.
 
+For two Steam accounts at once, install native Steam, Bubblewrap and `dbus-run-session`.
+Set **Steam profile for Gamescope** on the device or game, then open Steam Big Picture with
+that profile to sign in and install games. Only private Steam launches use the profile.
+Each name gets its own home under `~/.rubylight-steam-profiles/`. Use different names to keep
+logins and saves separate. Anyone allowed to start that profile can use its saved login.
+The desktop's Steam stays open even if automatic closing is on. Flatpak Steam and sharing
+the desktop library or its game file overrides are unsupported. Profiles separate data for
+the same Linux user, who can still access every profile.
+
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses
 the existing screen and game audio. Changing the guest's speaker preference leaves

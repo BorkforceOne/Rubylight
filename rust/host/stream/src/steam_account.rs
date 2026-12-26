@@ -501,6 +501,13 @@ fn before_launch_on<P: Pc>(
     // the private compositor exists. Never start the game in another device's account.
     #[cfg(target_os = "linux")]
     if crate::process::app_bool(app, "gamescope", false) {
+        if app.extra.contains_key("gamescope-steam-profile") {
+            anyhow::ensure!(
+                wanted.is_none(),
+                "Choose either a separate Steam profile or a Steam account for this device"
+            );
+            return Ok(());
+        }
         let direct = butterpollo_win_io::process::steam_command(&app.cmd);
         if (wanted.is_some() || changed)
             && (direct || steam::launched_through_steam(&serde_json::to_value(app)?))
@@ -907,6 +914,29 @@ mod tests {
     fn steam_game() -> App {
         serde_json::from_value(json!({"name": "Game", "cmd": "steam://rungameid/570"})).unwrap()
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gamescope_profile_never_asks_the_desktop_client_to_exit() {
+        let f = Fixture::new();
+        let mut game = steam_game();
+        let config = Config::parse(
+            "gamescope = true\ngamescope_steam_profile = Family\ngamescope_close_steam = true\n",
+        )
+        .unwrap();
+        crate::gamescope::prepare(&mut game, &config);
+        before_launch_on(
+            &f.host,
+            &game,
+            &HashMap::new(),
+            &config,
+            false,
+            |_| -> Option<On<'_>> {
+                panic!("must not inspect or close Steam on the desktop");
+            },
+        )
+        .unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn gamescope_closes_steam_only_when_asked_and_without_an_account_switch() {
