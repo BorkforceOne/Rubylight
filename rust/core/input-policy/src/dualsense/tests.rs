@@ -577,3 +577,46 @@ fn sensor_timestamp_advances_at_3_mhz() {
         elapsed_us
     );
 }
+
+#[test]
+fn hid_only_is_one_low_power_interface_without_audio() {
+    let mut pad = DualSense::new(0, 0);
+    pad.hid_only();
+    assert_eq!(pad.describe().interfaces, [(3, 0, 0)]);
+    for kind in [2, 7] {
+        let config = pad
+            .control(&request(0x80, 6, kind << 8, 0, 255), &[])
+            .unwrap();
+        assert_eq!(config.len(), 41);
+        assert_eq!(config[..9], [9, kind as u8, 41, 0, 1, 1, 0, 0xc0, 50]);
+        // Interface 0 is HID with both interrupt endpoints.
+        assert_eq!(config[9..18], [9, 4, 0, 0, 2, 3, 0, 0, 0]);
+        assert_eq!((config[29], config[36]), (0x84, 0x03));
+    }
+    assert!(!pad.enumerated());
+    let report = pad.control(&request(0x81, 6, 0x2200, 0, 272), &[]);
+    assert_eq!(report.unwrap().len(), 272);
+    assert!(pad.enumerated());
+    assert_eq!(
+        pad.control(&request(0xa1, 1, 0x0309, 0, 20), &[])
+            .unwrap()
+            .len(),
+        20
+    );
+    // Nothing answers for the audio interfaces, their units or their endpoints.
+    assert_eq!(pad.control(&request(0x81, 6, 0x2200, 3, 272), &[]), None);
+    assert_eq!(
+        pad.control(&request(0xa1, 0x81, 0x0100, 0x0200, 1), &[]),
+        None
+    );
+    assert_eq!(pad.control(&request(0xa2, 0x81, 0x0100, 1, 3), &[]), None);
+    assert_eq!(pad.control(&request(1, 11, 1, 1, 0), &[]), None);
+    // Rumble still arrives on the interrupt OUT endpoint.
+    let mut out = [0u8; 48];
+    out[0] = 2;
+    out[1] = 3;
+    out[3] = 9;
+    out[4] = 7;
+    assert!(pad.output(3, &out));
+    assert!(pad.take_feedback().iter().any(|(kind, _)| *kind == 0x010b));
+}

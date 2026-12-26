@@ -11,6 +11,7 @@ pub mod audio_party_route;
 pub mod audio_route;
 pub mod background_write;
 pub mod clipboard;
+mod core_audio;
 pub mod crash;
 pub mod files;
 pub mod firewall;

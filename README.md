@@ -300,6 +300,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
 | **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. |
+| **Mac** | [Build the host yourself](docs/macos.md) and stream from a Mac. There is no package yet. |
 | **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
 

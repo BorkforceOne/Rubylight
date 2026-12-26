@@ -52,7 +52,9 @@ pub trait Vhci: Send + Sync {
 struct Usbip;
 impl Vhci for Usbip {
     fn ready(&self) -> bool {
-        butterpollo_win_io::input::UsbipDriver::find().is_some()
+        // A Mac attaches Rubylight's own controllers through the helper app. A client's devices
+        // are not forwarded there yet: nothing has tried one.
+        cfg!(not(target_os = "macos")) && butterpollo_win_io::input::UsbipDriver::find().is_some()
     }
     fn is_driver(&self, peer: SocketAddr, relay: SocketAddr) -> Result<bool> {
         butterpollo_win_io::input::UsbipDriver::connected(peer, relay)

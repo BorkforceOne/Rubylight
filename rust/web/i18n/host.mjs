@@ -54,6 +54,7 @@ const WARNINGS = [
   'host/stream/src/stream/hdr.rs', 'host/stream/src/stream/hdr_picture.rs', 'host/stream/src/stream/keyboard_layout.rs',
   'host/stream/src/stream/video.rs', 'host/stream/src/stream/video/run/encode.rs', 'host/stream/src/stream/video/setup.rs',
   'host/webrtc/src/input.rs', 'host/webrtc/src/input/sink.rs', 'host/webrtc/src/server.rs',
+  'mac/io/src/audio_route.rs', 'mac/io/src/input/gamepads.rs',
   'windows/io/src/input/administrator.rs', 'windows/io/src/input/gamepads/attach.rs', 'windows/io/src/input/mouse_removal.rs', 'windows/io/src/input/virtual_route.rs', 'windows/io/src/nucleus/pads.rs',
 ];
 /** Details of drivers and protocols stay in English: whoever acts on them searches for these words. */

@@ -34,9 +34,9 @@ The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.co
 ## macOS host
 
 `rust/mac/` is the third platform implementation behind the same interfaces. The host streams
-H.264 and 8-bit HEVC with keyboard and mouse: ScreenCaptureKit captures, VideoToolbox encodes, and
-CoreGraphics events carry the input. Sound, controllers, HDR, Work, clips, streams to a browser,
-power controls and updates report that they aren't available; a stream is silent and says so.
+H.264 and 8-bit HEVC with sound, keyboard and mouse: ScreenCaptureKit captures, VideoToolbox encodes, and
+CoreGraphics events carry the input. HDR, Work, clips, streams to a browser, USB forwarding,
+power controls and updates report that they aren't available.
 
 The host runs as the signed-in user, never as root. macOS has to allow it to record the screen and
 to control the Mac. It asks when a stream starts, never at startup, and a stream wakes the screen.
@@ -45,6 +45,28 @@ Virtual displays use CoreGraphics' private `CGVirtualDisplay`, resolved when nee
 without it streams the Mac's own screen. One thread owns them all. macOS removes one only while the
 screen output is awake, so the owner holds it awake until the removal is seen. From 3840 pixels in
 width a virtual display is at double density, because macOS halves it otherwise.
+
+Sound is everything the Mac plays, in stereo, on whichever output: ScreenCaptureKit takes it before
+the output's volume and mute, under the permission the picture has already, and delivers 20 ms at a
+time. The host therefore keeps the Mac quiet by muting its default output. A screen or TV has no
+mute, so the Mac's own speakers, muted, become the default for the stream. `audio-recovery.json`
+notes both before they happen, and the end of the stream, the next start or the device's return puts
+them back. A paused game gets its sound back too, unlike on Windows and Linux.
+
+Every controller of a client is a USB DualSense: the shared USB/IP DualSense without its audio
+interfaces, asking for 100 mA, because macOS never configures a virtual port's 500 mA device and
+makes a controller's microphone the default input. Buttons, sticks, triggers, gyro, touchpad,
+rumble, light and trigger effects pass; sound through the controller does not. macOS has no USB/IP
+client, so the separately installed app MacUSBIP attaches each export. Rubylight never ships or
+installs it: it looks beside the host, in `~/Applications` and in `/Applications`, checks the
+bundle identifier and the Developer ID team of the signature, and runs one helper process per
+controller. Without it a stream has keyboard and mouse and says what to install. The device exists
+exactly as long as its helper. A shell around each helper ends it when the host's pipe closes, so
+a crashed host takes its controllers with it, and a record per helper lets the next start end one
+that outlived both, never another host's. The export accepts only the connection the kernel says
+that helper's process holds. Attaching and removing run off the controllers' thread, and a pad
+macOS dropped (a killed helper, a sleep) is attached again. A controller's input counts as the
+person's activity, so attaching one wakes the screen, as the stream does.
 
 ## Linux frame and session ownership
 

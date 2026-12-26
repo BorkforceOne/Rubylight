@@ -229,6 +229,8 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
     ) -> Result<Self> {
         let mut device = DualSense::new(slot.id() as u8, client);
         device.capabilities(caps);
+        #[cfg(target_os = "macos")]
+        device.hid_only();
         if let Some(wake) = wake {
             device.set_audio_wake(wake);
         }
@@ -244,7 +246,13 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
                 anyhow::bail!("DualSense USB attachment cancelled before enumeration finished");
             }
             if std::time::Instant::now() >= deadline {
-                let system = if cfg!(windows) { "Windows" } else { "Linux" };
+                let system = if cfg!(windows) {
+                    "Windows"
+                } else if cfg!(target_os = "macos") {
+                    "macOS"
+                } else {
+                    "Linux"
+                };
                 anyhow::bail!(
                     "{system} has not finished enumerating the DualSense HID/audio interfaces"
                 );

@@ -469,8 +469,6 @@ fn metadata(
     let game_mode = butterpollo_win_io::game_mode::active();
     #[cfg(not(target_os = "linux"))]
     let game_mode = false;
-    // macOS has no sound capture and no HDR encoding yet.
-    let sound_and_hdr = !cfg!(target_os = "macos");
     #[cfg(target_os = "macos")]
     let permission = butterpollo_win_io::permission::missing();
     #[cfg(not(target_os = "macos"))]
@@ -560,10 +558,11 @@ fn metadata(
         "gpu_error": inventory["gpu_error"],
         "audio_sinks": inventory["audio_sinks"],
         "audio_error": inventory["audio_error"],
-        "audio_enabled": sound_and_hdr && config.boolean("stream_audio", true),
+        "audio_enabled": config.boolean("stream_audio", true),
         "features": {
             "rust_host": true,
-            "hdr": sound_and_hdr,
+            // macOS has no HDR encoding yet.
+            "hdr": !cfg!(target_os = "macos"),
             "pyrowave": codecs & 0x800000 != 0,
             "virtual_display": capable,
             "virtual_display_os": virtual_display_os,

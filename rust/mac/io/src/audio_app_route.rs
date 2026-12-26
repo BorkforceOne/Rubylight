@@ -58,15 +58,14 @@ impl AppRoute {
         bail!("Application sound routing isn't available on macOS yet")
     }
 }
-pub struct Closing(std::convert::Infallible);
+pub struct Closing(());
 // Its owner ends it by dropping it, as on the other systems.
 impl Drop for Closing {
-    fn drop(&mut self) {
-        match self.0 {}
-    }
+    fn drop(&mut self) {}
 }
+/// No program was moved, so none has to go back before it stops.
 pub fn put_back(_directory: &Path, _pids: impl FnOnce() -> Result<Vec<u32>>) -> Result<Closing> {
-    bail!("Application sound routing isn't available on macOS yet")
+    Ok(Closing(()))
 }
 pub fn recover(_directory: &Path) -> Result<()> {
     // No route can have been installed by this backend.

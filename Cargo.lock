@@ -2735,10 +2735,13 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
 dependencies = [
+ "block2",
  "dispatch2",
+ "libc",
  "objc2",
  "objc2-core-audio-types",
  "objc2-core-foundation",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -3924,14 +3927,22 @@ name = "rubylight-mac-io"
 version = "8.1.4"
 dependencies = [
  "anyhow",
+ "block2",
  "butterpollo-config",
  "butterpollo-input-policy",
  "butterpollo-media-policy",
  "butterpollo-session",
+ "dispatch2",
  "libc",
  "libloading",
+ "objc2",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-foundation",
+ "objc2-screen-capture-kit",
  "rubylight-mac-display",
  "rubylight-transport",
  "rustix",

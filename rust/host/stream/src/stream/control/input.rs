@@ -636,11 +636,7 @@ pub(in crate::stream) fn queue_input(inputs: &mut Vec<input::Input>, event: inpu
 }
 
 /// How often an injector made without the controllers tries for them again.
-#[cfg(any(test, not(target_os = "macos")))]
 const PADS_RETRY: Duration = Duration::from_millis(25);
-/// A Mac has none to wait for yet. Tests keep the shared interval.
-#[cfg(all(target_os = "macos", not(test)))]
-const PADS_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The controllers could not be had (the previous stream's are still closing): the stream's
 /// card says keyboard and mouse work meanwhile.
@@ -648,11 +644,7 @@ pub fn controllers_wait(s: &Session, error: &anyhow::Error) {
     tracing::warn!(client = %s.launch.client.name, error = %format!("{error:#}"), "the controllers are not ready yet; keyboard and mouse work meanwhile, and they are tried again");
     s.launch.warnings.set(
         "input_initialization",
-        if cfg!(target_os = "macos") {
-            "Virtual controllers aren't available on macOS yet."
-        } else {
-            "Controllers reconnect in a moment; keyboard and mouse work now."
-        },
+        "Controllers reconnect in a moment; keyboard and mouse work now.",
     );
 }
 
@@ -709,9 +701,6 @@ impl PadsWait {
     pub fn hold(&mut self, inputs: &mut Vec<input::Input>) {
         if self.waiting || self.retry.is_some() {
             hold_pad_input(inputs, &mut self.held);
-            // Nothing takes it on a Mac, where it would pile up for the whole stream.
-            #[cfg(all(target_os = "macos", not(test)))]
-            self.held.clear();
         }
     }
     /// Tries for them when it is time at `now`: `attach` gets and gives them to the

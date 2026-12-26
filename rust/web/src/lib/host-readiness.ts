@@ -1,4 +1,4 @@
-import { linuxHost, windowsHost, macHost, posixHost, MAC_UNAVAILABLE } from './platform';
+import { linuxHost, windowsHost, macHost, posixHost } from './platform';
 import type { Metadata, PowerStatus } from './api';
 
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger';
@@ -293,10 +293,7 @@ export const warningKey = (warning: { code: string; message: string }) => `${war
 
 /** The checks; with the wake status, also whether devices can wake this PC. */
 export function hostChecks(metadata: Metadata, power?: PowerStatus | null): Check[] {
-  if (macHost) {
-    const sound: Check = { id: 'audio', title: 'Audio', tone: 'neutral', state: 'Unavailable', headline: 'No sound on streams', text: MAC_UNAVAILABLE.audio };
-    return [encoder(metadata), virtualDisplay(metadata), sound, capture(metadata)];
-  }
+  if (macHost) return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata)];
   const wake = power ? wakeCheck(power) : null;
   return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata), ...(wake ? [wake] : [])];
 }

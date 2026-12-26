@@ -199,7 +199,9 @@ mod tests {
             let host = &fixture.host;
             let pc = Arc::new(FakePc::default());
             host.lost_connections.use_pc(pc.clone());
-            *host.config.write().unwrap() = Config::parse(settings).unwrap();
+            // The default everywhere but on a Mac (`holds_sink_while_paused`).
+            let settings = format!("hold_sink_while_paused=true\n{settings}");
+            *host.config.write().unwrap() = Config::parse(&settings).unwrap();
             let desktop = crate::process::RunningApp::with_environment(
                 &butterpollo_session::state::App::desktop(),
                 Default::default(),

@@ -423,9 +423,12 @@
       <TristateField
         label="Keep PC audio playing"
         id="{uid}-play-audio-on-pc"
-        hint="Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."
+        hint={macHost
+          ? "Keep audio playing on this Mac's speakers while streaming to this device instead of muting them."
+          : "Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."}
         bind:value={draft.audio.play_audio_on_pc}
       />
+      {#if !macHost}
       <Field
         label="Audio output device"
         id="{uid}-audio-sink"
@@ -442,18 +445,21 @@
           {/each}
         </select>
       </Field>
+      {/if}
       <TristateField
         label="Night mode"
         id="{uid}-night"
         hint="Reduces loud spikes and boosts quiet dialogue for this device."
         bind:value={draft.audio.audio_night_mode}
       />
+      {#if !macHost}
       <TristateField
         label="Headphone surround"
         id="{uid}-surround"
         hint="Converts PC surround sound into directional stereo audio for headphones on this device. Turn off for speakers."
         bind:value={draft.audio.audio_headphone_surround}
       />
+      {/if}
     </div>
   </section>
   </details>

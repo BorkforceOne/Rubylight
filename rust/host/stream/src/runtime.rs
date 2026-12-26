@@ -726,8 +726,8 @@ pub async fn maintain(
     let _resume_watch = wake_on_resume(wake.clone());
     // Event-driven retry for audio defaults whose previous endpoint (e.g. an HDMI TV)
     // was powered off at stream end (issue #200). Idle when nothing is pending.
-    let _audio_restore_watch = (!cfg!(target_os = "macos"))
-        .then(|| butterpollo_win_io::audio_route::PendingRestoreWatch::start(h.directory.clone()));
+    let _audio_restore_watch =
+        butterpollo_win_io::audio_route::PendingRestoreWatch::start(h.directory.clone());
     let actions = actions.map(|actions| forward_actions(actions, wake.clone(), &h));
     while !h.stop.load(Ordering::Acquire) {
         if stop_signal.requested() {

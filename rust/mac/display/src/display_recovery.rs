@@ -1,7 +1,8 @@
 //! Display recovery on macOS.
 //!
 //! Virtual displays belong to WindowServer and temporary main-display changes revert on exit.
-//! An unplug queued while the output is asleep is processed at the next wake.
+//! An unplug queued while the output is asleep is processed at the next wake. Only the sound output
+//! a stream muted outlives the host; its own journal says which (`audio_route` in the I/O crate).
 
 use anyhow::Result;
 use butterpollo_media_policy::topology::Position;
@@ -14,9 +15,9 @@ pub struct RecoveryHooks {
     pub microphone: fn(&Path) -> Result<()>,
 }
 
-/// WindowServer handles recovery of process-owned display changes.
-pub fn initialize_with(_directory: &Path, _hooks: RecoveryHooks) -> Result<Option<anyhow::Error>> {
-    Ok(None)
+/// Puts back what an earlier host left; what fails is answered, and tried again later.
+pub fn initialize_with(directory: &Path, hooks: RecoveryHooks) -> Result<Option<anyhow::Error>> {
+    Ok((hooks.audio)(directory).err())
 }
 
 pub fn has_pending() -> bool {

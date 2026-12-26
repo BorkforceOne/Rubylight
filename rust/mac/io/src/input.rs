@@ -9,7 +9,6 @@ use butterpollo_input_policy::{
 };
 use butterpollo_session::input_dispatch::{self, Dispatch, Record, Rect, State};
 use std::{
-    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -23,26 +22,45 @@ mod display_rect;
 mod gamepads;
 mod keymap;
 mod sink;
+mod usb_helper;
 
 pub use butterpollo_session::gamepad_thread::PadReport;
 pub use desktop::*;
 pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, set_rect_hooks};
 pub use gamepads::{GamepadThread, Gamepads};
+pub use usb_helper::{UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache};
 
 use backend::Backend;
 use display_rect::{DisplayEnumerator, Lookup};
 use sink::{CgEventSink, EventSink, system_double_click_interval};
 
-pub fn remove_virtual_devices_at_host_end(_: Duration) {}
+/// Removes every virtual controller and forwarded USB device, waiting at most `within` for
+/// the ones already leaving.
+pub fn remove_virtual_devices_at_host_end(within: Duration) {
+    usb_helper::remove_all(within);
+}
 
+/// Whether controllers can work, without attaching one: the helper app is installed and is the
+/// one its author signed. Every `gamepad` choice is a DualSense on a Mac.
 pub fn check_controller(_pad: &str) -> Result<()> {
-    bail!("Controller input isn't available on macOS yet")
+    anyhow::ensure!(UsbipDriver::find().is_some(), gamepads::MISSING);
+    Ok(())
 }
 
 /// Advertised input capability bits: macOS delivers mouse and keyboard via `CGEvent`, with no
-/// native pen/touch, native touchpad, or controller motion yet.
-pub fn capabilities(_config: &butterpollo_config::config::Config) -> u32 {
-    0
+/// native pen/touch or native touchpad. Controllers carry motion and their touchpad when the
+/// helper app is there to make them.
+pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
+    capabilities_with(config, UsbipDriver::find().is_some())
+}
+
+fn capabilities_with(config: &butterpollo_config::config::Config, helper: bool) -> u32 {
+    // Stock Moonlight sends controller touch and motion only with this bit.
+    if helper && config.boolean("controller", true) {
+        2
+    } else {
+        0
+    }
 }
 
 /// Explanation shown when native touch, pen, or touchpad capabilities are absent.
@@ -243,31 +261,6 @@ impl Drop for Injector {
         }
     }
 }
-
-pub struct UsbipDriver(std::convert::Infallible);
-impl UsbipDriver {
-    pub fn find() -> Option<Self> {
-        None
-    }
-    pub fn connected(_peer: SocketAddr, _server: SocketAddr) -> Result<bool> {
-        bail!("USB/IP attachment isn't available on macOS yet")
-    }
-    pub fn attach(&self, _tcp_port: u16, _busid: &str) -> Result<u32> {
-        bail!("USB/IP attachment isn't available on macOS yet")
-    }
-    pub fn detach(&self, _port: u32, _tcp_port: u16, _busid: &str) -> Result<()> {
-        bail!("USB/IP attachment isn't available on macOS yet")
-    }
-    pub fn stop(&self, _tcp_port: u16, _busid: &str) -> Result<()> {
-        bail!("USB/IP attachment isn't available on macOS yet")
-    }
-    pub fn revoke() {}
-    pub fn close_owned(_tcp_port: u16, _busid: &str, _expected: Option<u32>) -> Result<()> {
-        bail!("USB/IP attachment isn't available on macOS yet")
-    }
-}
-
-pub fn invalidate_usbip_cache() {}
 
 #[cfg(test)]
 mod tests;

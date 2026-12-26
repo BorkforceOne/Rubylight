@@ -1,6 +1,7 @@
 // Home guides the person at this PC. Only a paired device can start its own stream.
 import { PERM, type App, type Client } from '../../lib/api';
 import type { Check } from '../../lib/host-readiness';
+import { macHost } from '../../lib/platform';
 import { settingLink } from '../../lib/quick-switch';
 
 const settings: Readonly<Record<string, string>> = {
@@ -11,6 +12,8 @@ const settings: Readonly<Record<string, string>> = {
 
 /** Open the affected setting directly. Some checks point at a whole panel. */
 export function checkLink(check: Check): string | undefined {
+  // A Mac streams what plays on any output: there is none to choose.
+  if (check.id === 'audio' && macHost && check.state !== 'Off') return check.href;
   const key = check.id === 'audio' ? (check.state === 'Off' ? 'stream_audio' : 'audio_sink') : settings[check.id];
   return key ? settingLink(key) : check.href;
 }

@@ -17,8 +17,6 @@ export const MAC_UNAVAILABLE = {
   clips: "Clips aren't available on macOS yet.",
   updates: "Updates aren't available on macOS yet.",
   work: "Work isn't available on macOS yet.",
-  controllers: "Virtual controllers aren't available on macOS yet.",
-  audio: "Sound isn't available on macOS yet; the stream is silent.",
   power: "Power controls aren't available on macOS yet.",
   usb: "USB devices aren't available on macOS yet.",
 } as const;

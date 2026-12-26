@@ -1,6 +1,5 @@
 <script lang="ts">
   import FailureText from '../components/FailureText.svelte';
-  import Unavailable from '../components/Unavailable.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Disclosure from '../components/Disclosure.svelte';
@@ -56,7 +55,7 @@
   import { DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } from '../lib/schema/main';
   import { on as flagOn } from '../lib/schema/rules.gen';
   import { GAMES_PAGE_KEY_SET } from '../lib/schema/tiers';
-  import { linuxHost, windowsHost, macHost, MAC_UNAVAILABLE } from '../lib/platform';
+  import { linuxHost, windowsHost, macHost } from '../lib/platform';
   import { SETTING as PRESET, covered, presetById, presetId, presetNotice, withPreset } from '../lib/stream-presets';
   import type { Setting } from '../lib/settings-types';
 
@@ -799,13 +798,10 @@
             <Panel title="Language" level={3} flush><LanguageRow /></Panel>
             <UpdatesPanel id={groupAnchor('Updates')} />
             <PowerPanel id={groupAnchor('Sleep and wake')} />
-          {:else if active.id === 'sound'}
-            <Unavailable title="Audio" text={MAC_UNAVAILABLE.audio} />
-            <Unavailable title="Controllers" text={MAC_UNAVAILABLE.controllers} />
           {/if}
         {/if}
 
-        {#if tabEmpty && !(macHost && active.id === 'sound')}
+        {#if tabEmpty}
           <Panel><p class="muted">None of these settings apply with the current choices.</p></Panel>
         {/if}
         {#each runs as run, index (index)}

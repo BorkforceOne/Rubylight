@@ -8,7 +8,9 @@ const offered = new Set([
   'port', 'address_family', 'bind_address', 'enable_discovery', 'upnp',
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',
   'virtual_display_mode', 'output_name', 'hevc_mode', 'max_bitrate', 'bitrate_adaptation', 'fec_percentage',
+  'stream_audio', 'play_audio_on_pc', 'audio_night_mode',
   'keyboard', 'mouse', 'high_resolution_scrolling',
+  'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord',
   'file_transfer', 'file_transfer_dir', 'file_transfer_max_mb', 'shared_folders',
   'origin_web_ui_allowed', 'csrf_allowed_origins', 'session_token_ttl_seconds', 'remember_me_refresh_token_ttl_seconds',
   'global_prep_cmd', 'exit_timeout', 'game_exit_grace_secs', 'steam_big_picture',
@@ -35,6 +37,17 @@ function adapt(setting: Setting): Setting {
         defaultText: 'One for each device',
       };
     }
+    case 'play_audio_on_pc':
+      return {
+        ...setting,
+        description: "Keep audio playing on this Mac's speakers while streaming instead of muting them.",
+        details: undefined,
+      };
+    case 'controller':
+      return {
+        ...setting,
+        description: 'Let connected devices play with their controllers on this Mac. Games see each one as a DualSense. Needs the free app MacUSBIP (USBIP Client) in Applications.',
+      };
     case 'output_name':
       return { ...setting, details: 'Streams fail to start if the selected monitor is unplugged.' };
     default:

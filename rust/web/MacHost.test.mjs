@@ -60,17 +60,16 @@ test('the update and power panels show the host’s own words', async () => {
   }
 });
 
-test('Home checks picture and display on a Mac and says that streams are silent', async () => {
+test('Home checks picture, display and sound on a Mac', async () => {
   const { hostChecks, isProblem } = await load('/src/lib/host-readiness.ts');
   const checks = hostChecks({
     encoder_status: { state: 'ready', h264: true, hevc: true, av1: false, pyrowave: false, yuv444: [] },
     virtual_display: { capable: true, ready: true, reason: '' },
     capture_status: { configured_backend: 'auto', virtual_display_configured: true, displays: [], error: '', game_mode: false },
-    audio_enabled: false,
+    audio_enabled: true, audio_error: null, audio_sinks: [{ id: 'a', name: 'Mac mini Speakers', default: true, virtual_sink: false }],
   });
   assert.deepEqual(checks.slice(0, 3).map((check) => [check.id, check.state]),
-    [['encoder', 'Ready'], ['virtual-display', 'Ready'], ['audio', 'Unavailable']]);
-  assert.equal(checks[2].text, platform.MAC_UNAVAILABLE.audio);
+    [['encoder', 'Ready'], ['virtual-display', 'Ready'], ['audio', 'Ready']]);
   assert.ok(!checks.slice(0, 3).some(isProblem));
   for (const { text } of checks) assert.doesNotMatch(text, otherSystems);
   const refused = hostChecks({
@@ -80,15 +79,19 @@ test('Home checks picture and display on a Mac and says that streams are silent'
   assert.deepEqual([refused.id, refused.blocking, refused.text], ['capture', true, 'Allow it.']);
 });
 
-test('Mac settings offer picture and input, but no sound, controller or Windows setting', async () => {
+test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
-  for (const key of ['encoder', 'virtual_display_layout', 'stream_audio', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'audio_capture_mode', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
     'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }
-  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard']) assert.ok(keys.has(key), key);
+  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
+    'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
+  // Every controller is a DualSense on a Mac, and the setting says which app makes it one.
+  assert.match(schema.settings.find((setting) => setting.key === 'controller').description, /DualSense.*MacUSBIP/);
+  assert.equal(platform.MAC_UNAVAILABLE.controllers, undefined);
   for (const { key, label, description, details } of schema.settings) {
     assert.doesNotMatch(`${label} ${description ?? ''} ${details ?? ''}`, otherSystems, key);
   }

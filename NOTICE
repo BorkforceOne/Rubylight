@@ -752,6 +752,14 @@ Vadym Hrynchyshyn. BSD 2-Clause; the full notice is included in
 licenses/usbip-win2.txt and drivers/usbip/LICENSE.txt.
 https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1
 
+MacUSBIP
+
+On macOS, controllers are attached by MacUSBIP (USBIP Client.app), which the user
+installs separately. Rubylight does not bundle, download, modify or link it, and
+copies no code from it: the host runs the installed app's command line
+(rust/mac/io/src/input/usb_helper.rs). Copyright (c) 2026 Tarek Wasfy. BSD 2-Clause.
+https://github.com/tarekwasfy01/MacUSBIP
+
 Rubylight virtual display driver
 
 The Rubylight virtual display driver (rust/drivers/rubylight-vdisplay), its protocol
@@ -1225,6 +1233,12 @@ and punktfunk-host/src/gamestream/stream.rs), and Linux UDP segmentation and soc
 in Moonshine (Hans Gaiser, BSD-2-Clause, 4a62a26b, src/session/stream/video/gso_socket.rs).
 https://github.com/punktfunk/punktfunk
 https://github.com/hgaiser/moonshine
+For macOS' private virtual display classes (rust/mac/display/, 2026-12-26): Chromium's
+ui/display/mac/test/virtual_display_util_mac.mm (The Chromium Authors, BSD-3-Clause), libvirtualdisplay's
+macOS driver (LizardByte and contributors, MIT) and the notes in BetterDisplay's public discussions.
+https://chromium.googlesource.com/chromium/src
+https://github.com/LizardByte/libvirtualdisplay
+https://github.com/waydabber/BetterDisplay
 
 The binding to NVIDIA's optical flow library in
 client/protocol/desktop-media/src/motion_search/nvof.rs (2026-12-25) declares the types and

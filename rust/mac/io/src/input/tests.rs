@@ -2,7 +2,7 @@
 //! ignored live pointer round-trip test for the coordinator.
 
 use super::{
-    Injector, capabilities,
+    Injector, capabilities_with,
     display_rect::{OutputInfo, parse_display_id, resolve_output_geometry},
     keymap::{
         KVK_ANSI_0, KVK_ANSI_A, KVK_ANSI_KEYPAD_5, KVK_ANSI_KEYPAD_CLEAR, KVK_ANSI_KEYPAD_ENTER,
@@ -236,7 +236,11 @@ fn opening_without_permission_fails_with_one_plain_sentence_and_never_opens_sink
 #[test]
 fn capabilities_and_pointing_fallback_tell_the_truth() {
     let config = Config::parse("mouse=true\nnative_pen_touch=true\nnative_touchpad=true").unwrap();
-    assert_eq!(capabilities(&config), 0);
+    // Nothing native for touch, pen or touchpad; controller motion and touch with the helper.
+    assert_eq!(capabilities_with(&config, false), 0);
+    assert_eq!(capabilities_with(&config, true), 2);
+    let off = Config::parse("controller=false").unwrap();
+    assert_eq!(capabilities_with(&off, true), 0);
     let fallback = pointing_fallback();
     assert!(fallback.contains("mouse mode"));
     assert!(!fallback.contains("Experimental"));

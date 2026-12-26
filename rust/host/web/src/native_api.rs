@@ -668,9 +668,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             beyond_picture_and_input
                 || !matches!(
                     *name,
-                    feature::AUDIO_NIGHT_MODE
-                        | feature::AUDIO_HEADPHONE_SURROUND
-                        | feature::MIC_ONLY
+                    // Its sound is stereo to begin with.
+                    feature::AUDIO_HEADPHONE_SURROUND | feature::MIC_ONLY
                 )
         })
         .filter(|name| {

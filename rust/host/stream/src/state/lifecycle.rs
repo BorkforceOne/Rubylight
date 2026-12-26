@@ -41,6 +41,12 @@ struct LegacyCleanupRetryGuard {
     recheck_on_drop: bool,
 }
 
+/// A Mac's programs stay on the output they had, which the stream only mutes. Unmuting it costs a
+/// paused game nothing, and somebody at the Mac hears it again.
+fn holds_sink_while_paused(config: &butterpollo_config::config::Config) -> bool {
+    config.boolean("hold_sink_while_paused", !cfg!(target_os = "macos"))
+}
+
 impl Drop for LegacyCleanupRetryGuard {
     fn drop(&mut self) {
         self.running
@@ -422,7 +428,7 @@ impl Host {
         let (hold, revert_delay) = {
             let config = self.config.read().unwrap();
             (
-                config.boolean("hold_sink_while_paused", true),
+                holds_sink_while_paused(&config),
                 config.dd_config_revert_delay(),
             )
         };
@@ -509,7 +515,7 @@ impl Host {
     ) {
         let delay = {
             let config = self.config.read().unwrap();
-            if !config.boolean("hold_sink_while_paused", true) {
+            if !holds_sink_while_paused(&config) {
                 return;
             }
             config.dd_config_revert_delay()

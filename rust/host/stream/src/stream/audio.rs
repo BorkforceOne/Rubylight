@@ -330,16 +330,8 @@ impl Media {
             matches!(capture_mode, "system" | "game" | "display"),
             "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
-        // The stream keeps its sound track, silent: clients expect one beside the picture.
-        let uncaptured = cfg!(target_os = "macos");
-        if uncaptured {
-            s.launch.warnings.set(
-                "audio_capture",
-                "Sound isn't available on macOS yet; the stream is silent.",
-            );
-        }
-        let muted = uncaptured
-            || !super::config::audio_stream_enabled(&config)
+        // A muted stream keeps its sound track: clients expect one beside the picture.
+        let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
                 && super::config::remote_monitor_audio_muted(&config));
         // A GameStream client may pick PCM, AC3 or E-AC3 in its ANNOUNCE; WebRTC is Opus.
@@ -682,13 +674,22 @@ impl Media {
                                 // Loopback maps whatever its mix format has to it.
                                 let device =
                                     opened.as_ref().map_or(applied, |value| value.source().0);
-                                match surround_shortfall(
+                                let shortfall = surround_shortfall(
                                     capture_channels,
                                     device,
                                     client_channels,
                                     private_game,
                                     s.launch.guest().is_some(),
-                                ) {
+                                )
+                                .map(|message| {
+                                    // No other device would change what macOS gives a capture.
+                                    if cfg!(target_os = "macos") {
+                                        "A Mac streams its sound in stereo.".to_owned()
+                                    } else {
+                                        message
+                                    }
+                                });
+                                match shortfall {
                                     Some(message) => {
                                         s.launch.warnings.set("audio_surround", message)
                                     }
@@ -704,7 +705,13 @@ impl Media {
                                     source_channels = value.source().0,
                                     source_mask = %format_args!("{:#x}", value.source().1),
                                     event_driven = value.event_driven(),
-                                    backend = if cfg!(windows) { "WASAPI" } else { "PipeWire" },
+                                    backend = if cfg!(windows) {
+                                        "WASAPI"
+                                    } else if cfg!(target_os = "macos") {
+                                        "ScreenCaptureKit"
+                                    } else {
+                                        "PipeWire"
+                                    },
                                     "audio capture started"
                                 );
                                 capture = Some(value);
