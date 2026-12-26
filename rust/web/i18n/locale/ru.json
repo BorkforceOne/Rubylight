@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "Игра по запросу «{searchedFor}» не найдена.",
 "No game is running.": "Игра не запущена.",
 "No game on this PC has “{query}” in its name.": "Ни у одной игры на этом ПК нет «{query}» в названии.",
+"No game program is among the first {limit} files in {value}.": "Среди первых {limit} файлов в папке {value} не найден исполняемый файл игры.",
 "No games installed": "Нет установленных игр",
 "No games match “{query}”.": "Игры по запросу «{query}» не найдены.",
 "No games or apps": "Нет игр и приложений",

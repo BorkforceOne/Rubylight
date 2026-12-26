@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "「{searchedFor}」に一致するゲームは見つかりませんでした。",
 "No game is running.": "実行中のゲームはありません。",
 "No game on this PC has “{query}” in its name.": "この PC には、名前に「{query}」を含むゲームはありません。",
+"No game program is among the first {limit} files in {value}.": "{value} の先頭 {limit} ファイルにゲームの実行ファイルが見つかりませんでした。",
 "No games installed": "インストール済みのゲームなし",
 "No games match “{query}”.": "「{query}」に一致するゲームはありません。",
 "No games or apps": "ゲームもアプリもありません",
