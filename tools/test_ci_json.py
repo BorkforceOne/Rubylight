@@ -268,6 +268,18 @@ class CiJsonAndDigest(unittest.TestCase):
         old = dict(rerun, databaseId=10, createdAt='2026-11-30T00:00:00Z', startedAt='2026-12-01T10:06:00Z')
         self.assertEqual(self.snapshot(old, green, files=['tools/dev.py'])['readiness'], 'failed')
 
+    def test_a_reverted_file_can_trigger_more_required_checks_than_the_diff_predicts(self):
+        tools = _run_item(1, 'Developer workflow checks')
+        host = _run_item(2, 'Rubylight Windows')
+        for state, result, why in [('completed', 'failure', 'failed'), ('queued', '', 'in_progress'),
+                                   ('completed', 'success', 'missing')]:
+            data = self.snapshot(tools, dict(host, status=state, conclusion=result),
+                                 files=['tools/dev.py'], jobs_by_id={1: TOOLS})
+            self.assertIn('Rubylight Windows', data['expected'])
+            self.assertEqual(data['readiness'], why)
+        code, out, _ = self._invoke(['--json'], runs_seq=[json.dumps([tools])], jobs_by_id={1: TOOLS}, files=None)
+        self.assertEqual((code, json.loads(out)['status']), (2, 'unknown_scope'))
+
     def test_docs_require_website_and_client_docs_also_require_the_main_mirror(self):
         website = _run_item(1, 'Website')
         mirror = _run_item(2, 'Nightjar mirror', event='workflow_run')
@@ -278,6 +290,8 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertFalse(self.snapshot(website, mirror, branch='main', **args)['ready'])
         jobs[2][0]['steps'] = _jobs('Run actions/create-github-app-token@abc', 'Run auth=...')
         self.assertTrue(self.snapshot(website, mirror, branch='main', **args)['ready'])
+        unrelated = dict(mirror, databaseId=3, conclusion='skipped')
+        self.assertTrue(self.snapshot(website, mirror, unrelated, branch='main', **args)['ready'])
 
     def test_arm_compile_is_optional_and_dispatch_is_not_a_batch_verdict(self):
         tools = _run_item(1, 'Developer workflow checks')

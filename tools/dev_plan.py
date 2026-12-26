@@ -39,9 +39,17 @@ def search(topic, root):
     if not shortlist:
         return []
     ranked = [path for _, path in code_map.find(topic, shortlist, root)[:20]]
-    # Keep a complete path phrase ahead of matches that scatter the same words.
-    asked = code_map.words(topic)
-    phrase = ' '.join(asked)
+    # Break close matches using the path and header ranking. A multi-word
+    # name in the question ("focus ring") is a better lead than a single
+    # incidental word ("direct" in a question about direct audio).
+    ranked[:3] = sorted(ranked[:3], key=lambda p: p not in shortlist[:2])
+    phrase = ' '.join(code_map.words(topic))
+
+    def named(path):
+        words = code_map.words(pathlib.PurePosixPath(path).stem)
+        return len(words) >= 2 and f" {' '.join(words)} " in f' {phrase} '
+
+    ranked.sort(key=lambda path: not named(path))
     ranked.sort(key=lambda path: phrase not in ' '.join(code_map.words(path)))
     # Platform names in a question can refer to a tree, not just its comments.
     words = set(re.findall('[a-z]+', topic.lower()))
@@ -49,8 +57,6 @@ def search(topic, root):
                          ('windows', 'rust/windows/'), ('android', 'client/app/')]:
         if name in words:
             ranked.sort(key=lambda path: not path.startswith(prefix))
-    # Prefer names among close matches, e.g. "cover glide" -> CoverGlide.java.
-    ranked[:3] = sorted(ranked[:3], key=lambda p: not set(code_map.words(pathlib.PurePosixPath(p).stem)).issubset(asked))
     matches = ranked[:5]
     test = next((p for p in ranked[:10] if code_map.TEST_FILE.search(p)), None)
     if test and test not in matches:
@@ -111,12 +117,9 @@ def first_check(path, checks, root):
         if check.kind in ('tools', 'python') and not check.skip:
             folder = 'tools' if check.kind == 'tools' else 'rust/release'
             suites = dev.tool_suites(root) if check.items == ['tools/test_*.py'] else check.items
-            preferred = f'test_{pathlib.PurePosixPath(path).stem}.py'
-            suite = preferred if preferred in suites else check.items[0]
-            if '*' in suite:
-                # Shared tooling requires the whole suite. Suggest a co-edited test first.
-                peers = (pathlib.PurePosixPath(p['path']).name for p in related(path, (), root))
-                suite = next((p for p in peers if p in suites), None)
+            source = pathlib.PurePosixPath(path)
+            preferred = source.name if source.name.startswith('test_') else f'test_{source.stem}.py'
+            suite = preferred if preferred in suites else suites[0] if len(suites) == 1 else None
             if suite:
                 return command('tools/dev.py', 'test-suite', folder, '--pattern', suite), f'{check.name} for {path}'
     if any(not c.skip or c.name == 'app' for c in checks):

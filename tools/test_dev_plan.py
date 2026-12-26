@@ -122,6 +122,12 @@ class Repository(unittest.TestCase):
         self.assertIn('cargo --client -- test --locked -p nightjar-desktop-media', result['required']['first_command'])
         self.assertTrue(any('isolated-e2e' in row['path'] for row in result['skills']))
 
+    def test_broad_release_selection_never_points_to_an_unrelated_first_suite(self):
+        result = cli('--paths', '.github/workflows/rust-windows.yml', '--json')['required']
+        self.assertIn('test-suite tools --pattern test_ci.py', result['first_command'])
+        result = cli('--paths', 'rust/release/e2e.py', '--json')['required']
+        self.assertIn('check --local --paths rust/release/e2e.py', result['first_command'])
+
     def test_missing_android_sdk_preserves_the_test_filter_and_skip(self):
         path = 'client/app/src/main/java/com/limelight/ui/LegacyKeyboardInsets.java'
         with mock.patch.object(dev, 'android_sdk_dir', return_value=None):

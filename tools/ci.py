@@ -218,7 +218,10 @@ def runs_for(branch, sha):
         data = json.loads(gh(*query) or '[]')
     return [r for r in data if r['headSha'] == sha and (
         r['event'] in ('push', 'workflow_dispatch') or
-        (r['event'] == 'workflow_run' and r['workflowName'] == WORKFLOW_NAMES['mirror']))]
+        # A non-push upstream run triggers a skipped mirror. It says nothing
+        # about the real mirror push for this commit.
+        (r['event'] == 'workflow_run' and r['workflowName'] == WORKFLOW_NAMES['mirror']
+         and r.get('conclusion') != 'skipped'))]
 
 
 def run_order(r):
@@ -664,6 +667,10 @@ def main(argv=None):
     keys = {v: k for k, v in WORKFLOW_NAMES.items()}
     if not wanted:
         optional.update(n for n in latest if keys.get(n) in OPTIONAL)
+        # A later push may revert a file and still trigger its tests. The
+        # merge-base diff alone would omit these observed runs.
+        want_names.update(n for n in latest if n in keys and n not in optional)
+        expected_names = sorted(want_names)
 
     def inspect_run(name):
         r = latest[name]
@@ -720,7 +727,7 @@ def main(argv=None):
         exit_code, overall = 0, 'in_progress'
     elif bad:
         exit_code, overall = 1, 'failed'
-    elif readiness in ('missing', 'stale', 'failed'):
+    elif readiness in ('missing', 'stale', 'failed', 'unknown_scope'):
         exit_code, overall = (0 if args.no_wait else 2), readiness
     else:
         exit_code, overall = 0, 'passed'
