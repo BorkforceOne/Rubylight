@@ -386,6 +386,7 @@ pub use apps::{
 pub use registry::Registry;
 pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
+pub(crate) use apps::command;
 use apps::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use on_pc::OnPc;

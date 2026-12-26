@@ -12,7 +12,7 @@ pub fn configured(config: &Config) -> String {
 
 /// The command line that starts an app's program: its command, else its
 /// first detached command.
-pub(super) fn command(app: &App) -> Option<&str> {
+pub(crate) fn command(app: &App) -> Option<&str> {
     let detached = app
         .extra
         .get("detached")

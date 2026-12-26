@@ -1,0 +1,1 @@
+- **Games in the background.** Workstation can now find a game’s own program in a Steam or Playnite entry. The game must run without a launcher, extra options or anti-cheat. If Rubylight can’t verify the program, it tells you where to add it by hand.

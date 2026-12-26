@@ -25,7 +25,9 @@ pub fn game_executable(appid: u32, roots: &[PathBuf]) -> Result<Launch, String> 
         .iter()
         .find_map(|steamapps| {
             let manifest = steamapps.join(format!("appmanifest_{appid}.acf"));
-            installed(steamapps, &manifest).map(|(_, _, folder)| folder)
+            installed(steamapps, &manifest)
+                .filter(|(id, _, _)| *id == appid)
+                .map(|(_, _, folder)| folder)
         })
         .ok_or_else(|| format!("Steam app {appid} is not installed"))?;
     let info = cached_app(appid, roots)?;

@@ -35,11 +35,16 @@ impl Test {
         let world = World::default();
         let (plays, port) = world.plays();
         let files = world.clone();
-        let vet: Vet = Box::new(move |_, exe| {
-            assert_eq!(exe, r"C:\Games\Duck\Duck.exe");
+        let vet: Vet = Box::new(move |app, target| {
+            let exe = r"C:\Games\Duck\Duck.exe";
+            if app.cmd == butterpollo_session::steam::launch_command(42) {
+                assert_eq!(target, &Target::Steam(42));
+            } else {
+                assert_eq!(target, &Target::Direct(exe.into()));
+            }
             let mut pc = files.pc();
             pc.vetted += 1;
-            pc.vet.map_or(Ok(()), Err)
+            pc.vet.map_or(Ok(exe.to_owned()), Err)
         });
         Self {
             games: Adapter::new(plays, port, vet),
@@ -200,11 +205,14 @@ fn a_device_plays_leaves_and_returns_to_the_same_game() {
     stream.over(host).unwrap();
     assert_eq!(test.games.status().map(|now| now.step), Some(Step::Paused));
 
+    // A changed library entry cannot change the image of the open game.
+    test.fixture.host.apps.write().unwrap()[0].cmd = r"C:\Games\Other.exe".into();
     let second = test.open(test.launch()).unwrap();
     let stream = test.connect(&second);
     stream.plays();
     let pc = test.world.pc();
     assert_eq!((pc.vetted, pc.opened, pc.started, pc.closed), (1, 1, 1, 0));
+    assert_eq!(pc.order.as_ref().unwrap().exe, r"C:\Games\Duck\Duck.exe");
     drop(pc);
     assert!(!test.games.quit("someone else"));
     assert!(test.games.quit(&test.client.uuid));
@@ -780,4 +788,22 @@ fn a_late_picture_waits_for_the_last_packet_without_polling_the_game() {
     assert_eq!(outbox.next_due(|| panic!("still sending")), Some(last));
     outbox.send(last, |_| {});
     assert_eq!(outbox.next_due(|| Some(now)), Some(now));
+}
+
+#[test]
+fn an_imported_game_is_resolved_before_the_worker_opens() {
+    let test = Test::new();
+    let mut launch = test.launch();
+    {
+        let mut apps = test.fixture.host.apps.write().unwrap();
+        apps[0].cmd = butterpollo_session::steam::launch_command(42);
+        launch.app_id = apps[0].id();
+    }
+    test.open(launch).unwrap();
+    {
+        let pc = test.world.pc();
+        assert_eq!((pc.vetted, pc.opened), (1, 1));
+        assert_eq!(pc.order.as_ref().unwrap().exe, r"C:\Games\Duck\Duck.exe");
+    }
+    test.games.stop(End::Interrupted);
 }

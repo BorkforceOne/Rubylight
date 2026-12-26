@@ -233,6 +233,16 @@ fn a_steam_game_starts_the_exe_of_its_windows_launch_option() {
     );
 }
 #[test]
+fn the_manifest_must_install_the_requested_game() {
+    let steam = steam_with_launch_options(&[option("0", r"bin\AC4BFSP.exe", "default", &[])]);
+    let path = steam.path().join("steamapps/appmanifest_242050.acf");
+    let wrong = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("242050", "7");
+    std::fs::write(path, wrong).unwrap();
+    assert!(game_executable(242050, &[steam.path().to_path_buf()]).is_err());
+}
+#[test]
 fn a_steam_launch_options_arguments_come_with_its_exe() {
     // Portal starts hl2.exe -game portal: without them it is Half-Life 2.
     let mut launch = option("0", r"bin\AC4BFSP.exe", "default", &[]);

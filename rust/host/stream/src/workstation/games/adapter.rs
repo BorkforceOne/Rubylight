@@ -18,7 +18,7 @@ use butterpollo_session::{
     workstation::game::{
         Game,
         desk::Reel,
-        fit::{CardMemory, Entry, room},
+        fit::{self, CardMemory, Entry, Target, room},
         pad::Port,
         play::{Desk, Ended, Gate, Pads, Pass, Plays, Since, Sound, Stage, Status, Want},
         refusal::End,
@@ -65,7 +65,7 @@ pub trait Screen: Desk + Send {
 }
 
 /// Reads the game's files, as the signed-in user and never as SYSTEM.
-pub type Vet = Box<dyn Fn(&App, &str) -> Result<(), Refusal> + Send + Sync>;
+pub type Vet = Box<dyn Fn(&App, &Target) -> Result<String, Refusal> + Send + Sync>;
 
 pub struct Adapter<D, S, P> {
     me: Weak<Self>,
@@ -86,6 +86,8 @@ struct Player {
     device: String,
     /// Names this one game to the console. A device that comes back to it keeps it.
     play: String,
+    /// A reconnect keeps the program already pinned, even after a library sync.
+    exe: String,
 }
 
 struct Starting {
@@ -123,33 +125,77 @@ pub(super) fn permitted(h: &Shared, client: &Client) -> bool {
         })
 }
 
-fn entry(app: &App) -> Result<String, Refusal> {
-    let command = app.cmd.trim();
-    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+fn windows_folder() -> String {
+    std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
+}
+
+fn entry(app: &App) -> Result<Target, Refusal> {
+    if let Some(target) = fit::imported(app) {
+        return Ok(target);
+    }
+    let command = crate::nucleus::command(app).unwrap_or_default();
     Entry {
         exe: crate::nucleus::executable(app),
         arguments: butterpollo_win_io::process::command_arguments(command),
-        windows: &windows,
+        windows: &windows_folder(),
     }
     .game()
+    .map(Target::Direct)
+}
+
+/// Read the user's launcher metadata only when actually starting a game.
+/// Never ask the launcher to start anything or guess from nearby files.
+fn resolve(target: &Target, roots: &[std::path::PathBuf]) -> Result<String, Refusal> {
+    match target {
+        Target::Direct(exe) => Ok(exe.clone()),
+        Target::Playnite(id) => crate::playnite::background_game(id, &windows_folder()),
+        Target::Steam(id) => {
+            let launch = butterpollo_session::steam::game_executable(*id, roots)
+                .map_err(|_| Refusal::NoExecutable)?;
+            fit::steam_game(&launch, &windows_folder())
+        }
+    }
 }
 
 /// The checks of [`Vet`] on this PC.
-pub fn vet(app: &App, exe: &str) -> Result<(), Refusal> {
-    let (found, anti_cheat) = butterpollo_win_io::user_folder::as_user(|| {
-        (
-            std::path::Path::new(exe).is_file(),
-            generic::anti_cheat(&generic::Setup::new(exe, &app.name, None)).is_some(),
-        )
+pub fn vet(app: &App, target: &Target) -> Result<String, Refusal> {
+    // Discover the signed-in user's Steam installation before impersonation,
+    // just as for co-op. Only read manifests and game files as that user.
+    let roots = match target {
+        Target::Direct(_) => Vec::new(),
+        _ => butterpollo_win_io::steam::roots(),
+    };
+    let exe = butterpollo_win_io::user_folder::as_user(|| {
+        let exe = resolve(target, &roots)?;
+        let path = std::path::Path::new(&exe);
+        if !path.is_file() {
+            return Err(Refusal::NoExecutable);
+        }
+        // A shared Steam folder may also contain an anti-cheat game.
+        let steam = if matches!(target, Target::Direct(_)) {
+            None
+        } else {
+            butterpollo_session::steam::library_app(path, "", &roots)
+                .map_err(|_| Refusal::NoExecutable)?
+        };
+        if steam.as_ref().is_some_and(|game| game.vac) {
+            return Err(Refusal::AntiCheat);
+        }
+        if let Target::Steam(id) = target
+            && steam.as_ref().is_none_or(|game| game.appid != *id)
+        {
+            return Err(Refusal::NoExecutable);
+        }
+        let folder = steam
+            .as_ref()
+            .and_then(|game| Some((game.appid, game.install_dir.to_str()?)));
+        if generic::anti_cheat(&generic::Setup::new(&exe, &app.name, folder)).is_some() {
+            return Err(Refusal::AntiCheat);
+        }
+        Ok(exe)
     })
-    .map_err(|_| Refusal::Session)?;
-    if !found {
-        return Err(Refusal::NoExecutable);
-    }
-    if anti_cheat {
-        return Err(Refusal::AntiCheat);
-    }
-    let name = crate::nucleus::file_name(exe);
+    .map_err(|_| Refusal::Session)??;
+    let name = crate::nucleus::file_name(&exe);
     let open = crate::process::session_processes().map_err(|_| Refusal::Session)?;
     if open.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
         return Err(Refusal::AlreadyOpen);
@@ -159,7 +205,8 @@ pub fn vet(app: &App, exe: &str) -> Result<(), Refusal> {
         .into_iter()
         .map(|(total, used)| CardMemory { total, used })
         .collect();
-    room(&cards)
+    room(&cards)?;
+    Ok(exe)
 }
 
 impl<D, S, P> Adapter<D, S, P>
@@ -472,7 +519,7 @@ where
             bail!(Refusal::Surround);
         }
         let app = Self::app(h, game.id())?;
-        let exe = entry(&app)?;
+        let target = entry(&app)?;
         let want = Want {
             device: device_uuid(&launch.client.uuid).to_owned(),
             app: game.id(),
@@ -507,13 +554,22 @@ where
                 *self.player() = Player {
                     device: want.device.clone(),
                     play: uuid::Uuid::new_v4().to_string(),
+                    exe: String::new(),
                 };
             }
             plays.busy()
         };
-        if !returning {
-            (self.vet)(&app, &exe)?;
-        }
+        let vet = || {
+            if matches!(target, Target::Playnite(_)) && !config.boolean("playnite_enabled", true) {
+                return Err(Refusal::NoExecutable);
+            }
+            (self.vet)(&app, &target)
+        };
+        let mut exe = if returning {
+            self.player().exe.clone()
+        } else {
+            vet()?
+        };
         // This device's previous stream gives way, and has to be gone before
         // its worker can open the window again.
         let (canceled, ending) = {
@@ -554,9 +610,10 @@ where
             plays.tick();
             if returning && !plays.busy() {
                 // The game exited meanwhile, so this is a start like any other.
-                (self.vet)(&app, &exe)?;
+                exe = vet()?;
                 self.player().play = uuid::Uuid::new_v4().to_string();
             }
+            self.player().exe.clone_from(&exe);
             plays.desk().order(Order { exe, size, config });
             let started = plays.begin(want, &launch.id, &|| stands() && permitted(h, &client));
             // Also after a failure: somebody has to ask again until Windows

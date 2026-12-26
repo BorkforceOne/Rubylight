@@ -40,6 +40,79 @@ impl Entry<'_> {
     }
 }
 
+/// A background start never runs a launcher, shell command or launch options.
+/// The host can check the library entry without opening the user's files. Only
+/// a fresh start needs to look up an imported game's executable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Direct(String),
+    Steam(u32),
+    Playnite(String),
+}
+
+/// Recognize only the commands Rubylight imports. A Steam ID alone can
+/// survive an edit to the command, and a shortcut ID need not be a game.
+pub fn imported(app: &crate::state::App) -> Option<Target> {
+    let cmd = app.cmd.trim();
+    if cmd.is_empty() {
+        let id = app.extra.get("playnite-id")?.as_str()?.trim();
+        return (!id.is_empty()).then(|| Target::Playnite(id.to_owned()));
+    }
+    if !cmd.to_ascii_lowercase().contains("steam://") {
+        return None;
+    }
+    let value = serde_json::to_value(app).ok()?;
+    let id = crate::steam::game_of(&value)?;
+    (id != 0
+        && !crate::steam::is_shortcut_app(&value)
+        && cmd.eq_ignore_ascii_case(&crate::steam::launch_command(id)))
+    .then_some(Target::Steam(id))
+}
+
+/// Playnite may also report a store client or an emulator outside the
+/// game's folder. Only a single installed game with its own image fits.
+pub fn playnite_game(
+    id: &str,
+    games: &[crate::playnite::Game],
+    windows: &str,
+) -> Result<String, Refusal> {
+    let mut matches = games.iter().filter(|game| game.id.eq_ignore_ascii_case(id));
+    let game = matches.next().ok_or(Refusal::NoExecutable)?;
+    if matches.next().is_some() || !game.installed {
+        return Err(Refusal::NoExecutable);
+    }
+    let exe = Entry {
+        exe: Some(&game.exe),
+        arguments: &game.args,
+        windows,
+    }
+    .game()?;
+    let folder = on_this_pc(&game.install_dir).ok_or(Refusal::NoExecutable)?;
+    let folder = folder.trim_end_matches('\\');
+    if !folder.contains('\\')
+        || !exe
+            .get(..folder.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(folder))
+        || exe.as_bytes().get(folder.len()) != Some(&b'\\')
+    {
+        return Err(Refusal::NoExecutable);
+    }
+    Ok(exe)
+}
+
+/// Never drop arguments such as `-game portal` or run the launcher itself.
+pub fn steam_game(launch: &crate::steam::Launch, windows: &str) -> Result<String, Refusal> {
+    if launch.vac {
+        return Err(Refusal::AntiCheat);
+    }
+    Entry {
+        exe: launch.exe.to_str(),
+        arguments: &launch.arguments,
+        windows,
+    }
+    .game()
+}
+
 /// The memory of one graphics card, in bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct CardMemory {
@@ -122,5 +195,90 @@ mod tests {
             game(Some(r"D:\Games\Tunic\Tunic.exe"), "-dedicated"),
             Err(Refusal::Options)
         );
+    }
+
+    #[test]
+    fn only_a_matching_imported_steam_command_names_a_game() {
+        let mut app: crate::state::App = serde_json::from_value(serde_json::json!({
+            "name": "Duck", "steam-id": "42", "cmd": crate::steam::launch_command(42)
+        }))
+        .unwrap();
+        assert_eq!(imported(&app), Some(Target::Steam(42)));
+        for command in [
+            crate::steam::launch_command(43),
+            format!("{} -server", crate::steam::launch_command(42)),
+            format!(
+                "cmd /c start \"\" steam://rungameid/{}",
+                crate::steam::shortcut_rungameid(42)
+            ),
+            r"C:\Games\Duck.exe".into(),
+            String::new(),
+        ] {
+            app.cmd = command;
+            assert_eq!(imported(&app), None);
+        }
+        app.extra.insert("playnite-id".into(), "duck".into());
+        assert_eq!(imported(&app), Some(Target::Playnite("duck".into())));
+    }
+
+    #[test]
+    fn imported_steam_games_keep_the_direct_start_checks_and_vac() {
+        let windows = r"C:\Windows";
+        let mut launch = crate::steam::Launch {
+            exe: r"D:\Games\Duck\Duck.exe".into(),
+            install_dir: r"D:\Games\Duck".into(),
+            arguments: String::new(),
+            vac: false,
+        };
+        assert_eq!(
+            steam_game(&launch, windows).unwrap(),
+            r"D:\Games\Duck\Duck.exe"
+        );
+        launch.vac = true;
+        assert_eq!(steam_game(&launch, windows), Err(Refusal::AntiCheat));
+        launch.vac = false;
+        launch.arguments = "-server".into();
+        assert_eq!(steam_game(&launch, windows), Err(Refusal::Options));
+        launch.arguments.clear();
+        launch.exe = r"D:\Games\Duck\DuckLauncher.exe".into();
+        assert_eq!(steam_game(&launch, windows), Err(Refusal::Launcher));
+    }
+
+    #[test]
+    fn playnite_must_name_one_installed_game_inside_its_own_folder() {
+        let mut game = crate::playnite::Game {
+            id: "DUCK".into(),
+            installed: true,
+            install_dir: "d:/games/duck/".into(),
+            exe: r"D:\Games\Duck\bin\Duck.exe".into(),
+            ..Default::default()
+        };
+        let resolve = |games: &[_]| playnite_game("duck", games, r"C:\Windows");
+        assert_eq!(resolve(std::slice::from_ref(&game)).unwrap(), game.exe);
+        assert_eq!(resolve(&[]), Err(Refusal::NoExecutable));
+        assert_eq!(
+            resolve(&[game.clone(), game.clone()]),
+            Err(Refusal::NoExecutable)
+        );
+        game.installed = false;
+        assert_eq!(
+            resolve(std::slice::from_ref(&game)),
+            Err(Refusal::NoExecutable)
+        );
+        game.installed = true;
+        game.args = "-server".into();
+        assert_eq!(resolve(std::slice::from_ref(&game)), Err(Refusal::Options));
+        game.args.clear();
+        for path in [
+            r"D:\Games\Duckling\Duck.exe",
+            r"D:\Games\Duck\..\Other.exe",
+            r"\\server\Duck.exe",
+        ] {
+            game.exe = path.into();
+            assert_eq!(
+                resolve(std::slice::from_ref(&game)),
+                Err(Refusal::NoExecutable)
+            );
+        }
     }
 }
