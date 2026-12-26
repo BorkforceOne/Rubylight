@@ -962,13 +962,16 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
   });
 });
 
-test('WorkStream wires work-audio track mute/enable, clipboard images, shared folders, downloads and cancel', async () => {
+test('WorkStream wires work-audio track mute/enable, clipboard images, shared folders, downloads and cancel', { timeout: 10000 }, async () => {
   await withMockWebRtc(async () => {
     const audioTracksSeen = [];
     const clipboardImages = [];
     const sharedFoldersUpdates = [];
     const folderListings = [];
     const downloadedFiles = [];
+    // The digest runs outside the event loop. Wait for the result on each path.
+    let published;
+    const downloaded = new Promise((resolve) => { published = resolve; });
     const grant = makeGrant({
       shared_folders: [{ id: 1, name: 'Projects', read_only: false }],
     });
@@ -981,7 +984,10 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
         onClipboardImage: (img) => clipboardImages.push(img),
         onSharedFoldersUpdated: (folders) => sharedFoldersUpdates.push(folders),
         onFolderListing: (listing) => folderListings.push(listing),
-        onFileDownloaded: (file) => downloadedFiles.push(file),
+        onFileDownloaded: (file) => {
+          downloadedFiles.push(file);
+          published();
+        },
       },
       visit: 31,
     });
@@ -1124,18 +1130,21 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
       total_chunks: 2,
       sha256: dlSha,
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await downloaded;
     assert.equal(downloadedFiles.length, 1);
     assert.deepEqual(downloadedFiles[0].bytes, dlBytes);
 
     // Tampered SHA-256 on file_download_end must be rejected visibly and never published.
-    const badUpdates = [];
+    let rejected;
+    const failure = new Promise((resolve) => { rejected = resolve; });
     const { live: badLive, control: badControl } = await connectAuthenticatedWorkStream({
       callbacks: {
         onFileDownloaded: () => {
           throw new Error('corrupt download must never publish');
         },
-        onFileTransferUpdate: (u) => badUpdates.push(u),
+        onFileTransferUpdate: (u) => {
+          if (u.state === 'failed') rejected(u);
+        },
       },
       visit: 32,
     });
@@ -1163,8 +1172,9 @@ test('WorkStream wires work-audio track mute/enable, clipboard images, shared fo
       total_chunks: 1,
       sha256: '0'.repeat(64),
     });
-    await new Promise((r) => setTimeout(r, 15));
-    assert.ok(badUpdates.some((u) => u.transferId === badDlId && u.state === 'failed' && /SHA-256/i.test(u.message)));
+    const failed = await failure;
+    assert.equal(failed.transferId, badDlId);
+    assert.match(failed.message, /SHA-256/i);
     badLive.teardown();
 
     // Large clipboard (>48 KiB) uses work_fragment (<=32 KiB raw UTF-8 per slice, seq starting at 0) and reassembles cleanly.
