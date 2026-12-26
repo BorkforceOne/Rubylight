@@ -13,13 +13,85 @@ use std::{
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    time::{Duration, Instant},
 };
+
+const WATCH: Duration = Duration::from_millis(250);
+/// How long after a login or the stream's start macOS may still put its own arrangement back.
+const SETTLE: Duration = Duration::from_secs(10);
 
 struct Active {
     target: String,
     previous: Option<String>,
     users: usize,
+    /// Dropping it ends the watch.
+    _watch: mpsc::Sender<()>,
+}
+
+/// When a changed main display is macOS's doing. Logging in brings back the arrangement of the
+/// user's desktop, which leaves a stream on an empty screen. Later changes are the user's.
+struct Logins {
+    until: Instant,
+}
+impl Logins {
+    fn settling(&mut self, locked: bool, now: Instant) -> bool {
+        if locked {
+            self.until = now + SETTLE;
+        }
+        now < self.until
+    }
+}
+
+/// Keeps the stream's display the main one through logins.
+fn watch(target: String) -> mpsc::Sender<()> {
+    let (hold, held) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("main-display".into())
+        .spawn(move || {
+            let mut logins = Logins {
+                until: Instant::now() + SETTLE,
+            };
+            while held.recv_timeout(WATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if !logins.settling(crate::awake::state().locked, Instant::now()) {
+                    continue;
+                }
+                let target = target.clone();
+                match display::on_owner(move || take_back(&target)) {
+                    Ok(true) => {
+                        tracing::info!("macOS moved the main display; it is the stream's again")
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::debug!(
+                            error = format!("{error:#}"),
+                            "the main display was not checked"
+                        );
+                    }
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the main display is not kept through a login");
+    }
+    hold
+}
+
+fn take_back(target: &str) -> Result<bool> {
+    // The stream may have ended since the watch last looked.
+    if !crate::lock(&PRIMARY)
+        .as_ref()
+        .is_some_and(|active| active.target == target)
+    {
+        return Ok(false);
+    }
+    let monitors = display::monitors()?;
+    let target = monitors
+        .iter()
+        .find(|monitor| monitor.device_id == target)
+        .context("the stream's display is not on")?;
+    make_main(&monitors, target)
 }
 
 // All mutations run on the display owner, along with virtual display creation and removal.
@@ -69,6 +141,7 @@ impl Primary {
                     target: target.device_id.clone(),
                     previous,
                     users: 1,
+                    _watch: watch(target.device_id.clone()),
                 });
                 HELD.store(true, Ordering::Release);
             }
@@ -202,6 +275,21 @@ fn make_main(monitors: &[Monitor], main: &Monitor) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_login_or_the_start_takes_the_main_display_back() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut logins = Logins {
+            until: start + SETTLE,
+        };
+        assert!(logins.settling(false, after(9)));
+        // The user made another display the main one.
+        assert!(!logins.settling(false, after(11)));
+        assert!(logins.settling(true, after(500)));
+        assert!(logins.settling(false, after(509)));
+        assert!(!logins.settling(false, after(510)));
+    }
 
     #[test]
     fn making_a_display_main_rebases_origins_without_reordering() {

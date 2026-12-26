@@ -144,21 +144,21 @@ fn latest_complete_surface_outlives_the_sample_and_keeps_its_display_time() -> R
 }
 
 #[test]
-fn idle_is_alive_but_suspension_and_silence_time_out() -> Result<()> {
+fn a_still_display_may_be_silent_but_a_blank_or_suspended_one_times_out() -> Result<()> {
     let output = output()?;
     let frames = output.ivars();
-    let now = Instant::now();
-    frames.receive(&*sample(SCFrameStatus::Idle, 1)?)?;
-    assert!(frames.take(now + STALL / 2)?.is_none());
-    for status in [
-        SCFrameStatus::Started,
-        SCFrameStatus::Blank,
-        SCFrameStatus::Suspended,
-    ] {
+    let hours = Duration::from_secs(36_000);
+    frames.receive(&*sample(SCFrameStatus::Started, 0)?)?;
+    assert!(frames.take(Instant::now() + hours)?.is_none());
+    for status in [SCFrameStatus::Blank, SCFrameStatus::Suspended] {
+        frames.receive(&*sample(SCFrameStatus::Idle, 1)?)?;
+        assert!(frames.take(Instant::now() + hours)?.is_none());
+        let now = Instant::now();
         frames.receive(&*sample(status, 2)?)?;
         assert!(!output.signal().is_set());
+        assert!(frames.take(now + STALL / 2)?.is_none());
+        assert!(frames.take(Instant::now() + STALL).is_err());
     }
-    assert!(frames.take(Instant::now() + STALL).is_err());
     Ok(())
 }
 
@@ -178,14 +178,15 @@ fn stopped_stream_wakes_reader_and_cannot_be_revived_by_a_late_frame() -> Result
 }
 
 #[test]
-fn a_repeated_display_stamp_does_not_publish_or_keep_a_frozen_stream_alive() -> Result<()> {
+fn a_repeated_display_stamp_does_not_publish_or_end_an_interruption() -> Result<()> {
     let output = output()?;
     let frames = output.ivars();
     let frozen = sample(SCFrameStatus::Complete, 7)?;
     frames.receive(&frozen)?;
-    let first = output.take()?.context("No first frame")?;
+    output.take()?.context("No first frame")?;
+    frames.receive(&*sample(SCFrameStatus::Suspended, 8)?)?;
     frames.receive(&frozen)?;
     assert!(output.take()?.is_none());
-    assert!(frames.take(first.detected + STALL).is_err());
+    assert!(frames.take(Instant::now() + STALL).is_err());
     Ok(())
 }

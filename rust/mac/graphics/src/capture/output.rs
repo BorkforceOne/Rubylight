@@ -19,14 +19,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Complete and idle callbacks both show the display is still being sampled. Blank,
-/// suspended or missing samples must not leave the last desktop on screen indefinitely.
+/// A blank or suspended display must not leave the last desktop on screen for longer. Silence is
+/// no fault: macOS reports a still display as idle for about three seconds, then says nothing
+/// until something on it changes.
 const STALL: Duration = Duration::from_secs(3);
 
 struct Slot {
     latest: Option<GpuImage>,
     failure: Option<String>,
-    last_live: Option<Instant>,
+    /// Since when the display is blank or suspended.
+    interrupted: Option<Instant>,
     last_ticks: u64,
 }
 
@@ -80,10 +82,18 @@ impl Frames {
                 self.slot
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .last_live = Some(detected);
+                    .interrupted = None;
                 Ok(())
             }
-            SCFrameStatus::Started | SCFrameStatus::Blank | SCFrameStatus::Suspended => Ok(()),
+            SCFrameStatus::Blank | SCFrameStatus::Suspended => {
+                self.slot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .interrupted
+                    .get_or_insert(detected);
+                Ok(())
+            }
+            SCFrameStatus::Started => Ok(()),
             SCFrameStatus::Stopped => bail!("ScreenCaptureKit stopped the display stream"),
             _ => bail!("Unknown screen frame status {}", status.0),
         }
@@ -92,10 +102,10 @@ impl Frames {
     fn publish(&self, image: GpuImage, ticks: u64) -> Result<()> {
         let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
         // Repeated delivery of a frozen sample must neither spend an origin nor
-        // postpone the stall timeout. Compare raw ticks before clock conversion jitter.
+        // end an interruption. Compare raw ticks before clock conversion jitter.
         if slot.failure.is_none() && ticks > slot.last_ticks {
             slot.last_ticks = ticks;
-            slot.last_live = Some(image.detected);
+            slot.interrupted = None;
             let previous = slot.latest.replace(image);
             self.signal.set()?;
             drop(slot);
@@ -117,8 +127,8 @@ impl Frames {
             bail!("{error}");
         }
         if slot
-            .last_live
-            .is_some_and(|last| now.saturating_duration_since(last) >= STALL)
+            .interrupted
+            .is_some_and(|since| now.saturating_duration_since(since) >= STALL)
         {
             bail!("ScreenCaptureKit stopped delivering display updates");
         }
@@ -187,7 +197,7 @@ impl Output {
             slot: Mutex::new(Slot {
                 latest: None,
                 failure: None,
-                last_live: None,
+                interrupted: None,
                 last_ticks: 0,
             }),
         });
