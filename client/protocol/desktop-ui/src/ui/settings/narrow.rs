@@ -55,7 +55,9 @@ impl Launcher {
         const REACH: f32 = 14.0;
         let width = ui.available_width();
         let phone = Form::of(ui.ctx()) == Form::Phone;
-        let words = if layered {
+        let words = if self.settings_view.page_linked {
+            self.back_words(view)
+        } else if layered {
             self.edit_name.clone()
         } else {
             tr("Settings").to_owned()
@@ -81,7 +83,11 @@ impl Launcher {
         let back = button_in(ui, at, Id::unique("back"), face, true);
         self.focus_item(&back, "back", false);
         if back.clicked() {
-            self.leave_section();
+            if self.settings_view.page_linked {
+                self.back_pressed = true;
+            } else {
+                self.leave_section();
+            }
         }
         let room = Rect::from_min_max(Pos2::new(at.right() + space::S, row.top()), row.max);
         ui.scope_builder(
