@@ -21,6 +21,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - While browsing games on TV, [the selected row](https://github.com/RamazanKara/Rubylight/pull/390) stays in view, [the top bar](https://github.com/RamazanKara/Rubylight/pull/399) scrolls away and [the focus ring](https://github.com/RamazanKara/Rubylight/pull/396) stays clear of other covers. [Apple TV scrolling](https://github.com/RamazanKara/Rubylight/pull/395) follows the screen refresh rate. Back takes you to the top. Thanks to **freender** (@freender, [#398](https://github.com/RamazanKara/Rubylight/pull/398)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
+- **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
 - **@Felitendo** described how [Gamescope defaults](https://github.com/RamazanKara/Rubylight/issues/373), [two Steam accounts](https://github.com/RamazanKara/Rubylight/issues/374), [play before sign-in](https://github.com/RamazanKara/Rubylight/issues/378) and [closing idle Steam](https://github.com/RamazanKara/Rubylight/issues/380) would help at home.
@@ -44,8 +45,9 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - Steam could switch off gamepad mode or the gyro over USB or the wireless puck. Nightjar keeps both available. Android also filters duplicate mouse and keyboard events from controllers Nightjar is handling.
 - Input could stay held when a controller went to sleep. Nightjar releases it after three seconds of silence and reconnects when the controller wakes. This works on desktop and with the wireless puck on Android.
 
-**TV menus**
+**TV menus and playback**
 
+- On older LG TVs, video could stay frozen while audio continued. If the decoder stops accepting pictures for five seconds, Nightjar now tries to restart it once. If that fails, reconnect to the PC.
 - On Apple TV and LG TVs, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
 
 **Picture and sound**
