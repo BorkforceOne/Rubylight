@@ -8,6 +8,7 @@ import ci  # noqa: E402
 def _run_item(run_id, workflow, status='completed', conclusion='success', event='push'):
     return {
         'databaseId': run_id,
+        'attempt': 1,
         'workflowName': workflow,
         'headSha': 'abcdef1234567890',
         'status': status,
@@ -19,9 +20,18 @@ def _run_item(run_id, workflow, status='completed', conclusion='success', event=
     }
 
 
+def _jobs(*names, conclusion='success'):
+    return [dict(name=n, conclusion=conclusion) for n in names]
+
+
+HOST = _jobs('test', 'lint', 'web-lint', 'linux', 'checks')
+TOOLS = _jobs('checks', 'login (windows-2022)', 'login (windows-latest)', 'linux', 'decky')
+
+
 class CiJsonAndDigest(unittest.TestCase):
     def _invoke(self, argv, *, runs_seq=None, jobs_by_id=None, logs_by_id=None,
-                sha='abcdef1234567890', files=('rust/core/session/src/lib.rs',)):
+                sha='abcdef1234567890', files=('rust/core/session/src/lib.rs',), branch='wip/test',
+                heads=None, sources=None, gate_log=()):
         runs_seq = list(runs_seq or ['[]'])
         jobs_by_id = jobs_by_id or {}
         logs_by_id = logs_by_id or {}
@@ -36,16 +46,20 @@ class CiJsonAndDigest(unittest.TestCase):
                 if '--log-failed' in args:
                     return logs_by_id.get(run_id, '')
                 if '--json' in args:
-                    return json.dumps({'jobs': jobs_by_id.get(run_id, [])})
+                    return json.dumps(dict(jobs=jobs_by_id.get(run_id, []), attempt=1, status='completed', conclusion='success'))
             return ''
 
         out = io.StringIO()
         with mock.patch.object(ci, 'gh', side_effect=fake_gh), \
-                mock.patch.object(ci, 'remote_head', return_value=sha), \
-                mock.patch.object(ci, 'branch_files', return_value=list(files)), \
+                mock.patch.object(ci, 'remote_head', return_value=sha, side_effect=heads), \
+                mock.patch.object(ci, 'branch_files', return_value=files), \
+                mock.patch.object(ci, 'main_files', return_value=files), \
+                mock.patch.object(ci, 'api', side_effect=(sources or {}).get), \
+                mock.patch.object(ci, 'job_log', return_value=gate_log), \
+                mock.patch.object(ci, 'run', side_effect=AssertionError('unexpected command')), \
                 mock.patch.object(ci.time, 'sleep'), \
                 contextlib.redirect_stdout(out):
-            code = ci.main(['wip/test', '--poll', '0', '--settle', '0', *argv])
+            code = ci.main([*([branch] if branch else []), '--poll', '0', '--settle', '0', *argv])
         return code, out.getvalue(), calls
 
     def test_json_pass_emits_pure_json_summary(self):
@@ -53,12 +67,14 @@ class CiJsonAndDigest(unittest.TestCase):
             _run_item(101, 'Rubylight Windows', 'completed', 'success'),
             _run_item(102, 'Developer workflow checks', 'completed', 'success'),
         ])
-        code, out, calls = self._invoke(['--json'], runs_seq=[runs])
+        code, out, calls = self._invoke(['--json'], runs_seq=[runs], jobs_by_id={101: HOST, 102: TOOLS})
         self.assertEqual(code, 0, out)
         payload = json.loads(out)
         self.assertEqual(payload['branch'], 'wip/test')
         self.assertEqual(payload['sha'], 'abcdef1234567890')
         self.assertEqual(payload['status'], 'passed')
+        self.assertTrue(payload['ready'])
+        self.assertEqual(payload['readiness'], 'ready')
         self.assertEqual(payload['exit_code'], 0)
         self.assertEqual(payload['missing'], [])
         self.assertEqual(payload['failure_digest'], [])
@@ -215,21 +231,133 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(out)['status'], 'timeout')
 
+    def snapshot(self, *runs, **kwargs):
+        code, out, _ = self._invoke(['--json', '--no-wait'], runs_seq=[json.dumps(runs)], **kwargs)
+        data = json.loads(out)
+        self.assertEqual(code, data['exit_code'])
+        self.assertEqual(data['ready'], data['readiness'] == 'ready')
+        return data
+
+    def test_polling_is_not_a_pass_with_missing_pending_or_stale_evidence(self):
+        tools = _run_item(1, 'Developer workflow checks')
+        host = _run_item(2, 'Rubylight Windows')
+        jobs = {1: TOOLS, 2: HOST}
+        partial = self.snapshot(tools, jobs_by_id=jobs)
+        self.assertEqual((partial['exit_code'], partial['status'], partial['readiness']), (0, 'missing', 'missing'))
+        self.assertEqual(partial['missing'], ['Rubylight Windows'])
+        for invalid in (dict(host, headSha='old'), dict(host, event='schedule'), dict(host, event='pull_request')):
+            self.assertEqual(self.snapshot(tools, invalid, jobs_by_id=jobs)['readiness'], 'missing')
+        self.assertEqual(self.snapshot(tools, dict(host, status='queued', conclusion=''), jobs_by_id=jobs)['readiness'],
+                         'in_progress')
+        moved = self.snapshot(tools, host, jobs_by_id=jobs, heads=[host['headSha'], 'new'])
+        self.assertEqual((moved['readiness'], moved['head_sha']), ('stale', 'new'))
+        self.assertEqual(self.snapshot(tools, host, jobs_by_id=jobs, files=None)['readiness'], 'unknown_scope')
+        self.assertEqual(self.snapshot(files=['client/LICENSE.txt'])['readiness'], 'not_applicable')
+        incomplete = self.snapshot(tools, host, jobs_by_id={1: TOOLS, 2: HOST[1:]})
+        self.assertEqual(incomplete['readiness'], 'missing')
+        self.assertEqual(incomplete['runs'][1]['missing_jobs'], ['test'])
+
+    def test_failed_attempt_wins_over_the_old_pass_regardless_of_list_order(self):
+        green = _run_item(20, 'Developer workflow checks')
+        rerun = dict(green, conclusion='failure', attempt=2)
+        for items in ((green, rerun), (rerun, green)):
+            data = self.snapshot(*items, files=['tools/dev.py'])
+            self.assertEqual((data['readiness'], data['status'], data['exit_code']), ('failed', 'failed', 1))
+            self.assertEqual(data['runs'][0]['attempt'], 2)
+        # Rerunning an older workflow keeps its creation date.
+        old = dict(rerun, databaseId=10, createdAt='2026-11-30T00:00:00Z', startedAt='2026-12-01T10:06:00Z')
+        self.assertEqual(self.snapshot(old, green, files=['tools/dev.py'])['readiness'], 'failed')
+
+    def test_docs_require_website_and_client_docs_also_require_the_main_mirror(self):
+        website = _run_item(1, 'Website')
+        mirror = _run_item(2, 'Nightjar mirror', event='workflow_run')
+        jobs = {1: _jobs('Pages'), 2: _jobs('mirror')}
+        args = dict(files=['client/docs/settings.md'], jobs_by_id=jobs)
+        self.assertTrue(self.snapshot(website, **args)['ready'])
+        self.assertEqual(self.snapshot(website, branch='main', **args)['missing'], ['Nightjar mirror'])
+        self.assertFalse(self.snapshot(website, mirror, branch='main', **args)['ready'])
+        jobs[2][0]['steps'] = _jobs('Run actions/create-github-app-token@abc', 'Run auth=...')
+        self.assertTrue(self.snapshot(website, mirror, branch='main', **args)['ready'])
+
+    def test_arm_compile_is_optional_and_dispatch_is_not_a_batch_verdict(self):
+        tools = _run_item(1, 'Developer workflow checks')
+        arm = _run_item(2, 'Nightjar Windows ARM64', 'queued', '')
+        args = dict(files=['.github/workflows/nightjar-windows-arm64.yml'], jobs_by_id={1: TOOLS})
+        failed = dict(arm, status='completed', conclusion='failure')
+        for result, items in [('missing', ()), ('queued', (arm,)), ('failure', (failed,))]:
+            data = self.snapshot(tools, *items, **args)
+            self.assertEqual(data['optional'], {'Nightjar Windows ARM64': result})
+            self.assertEqual(data['missing'], [])
+            self.assertTrue(data['ready'])
+        started = dict(tools, event='workflow_dispatch')
+        code, out, _ = self._invoke(['--json', '--dispatch', 'tools'], runs_seq=['[]', json.dumps([started])])
+        self.assertEqual((code, json.loads(out)['readiness']), (0, 'dispatch_only'))
+
+    def test_only_the_same_commits_verified_gate_source_can_supply_skipped_tests(self):
+        host = _run_item(9, 'Rubylight Windows')
+        sha = host['headSha']
+        earlier = dict(id=8, head_sha=sha, head_branch='wip/test', path='.github/workflows/rust-windows.yml',
+                       event='push', head_repository=dict(full_name=ci.REPO), status='completed',
+                       conclusion='success', run_attempt=1)
+        gate = dict(name='gate', databaseId=123, conclusion='success')
+        local = _jobs('checks', 'windows', 'linux-package', 'installed')
+        jobs = {9: [gate, *_jobs('test', 'lint', 'linux', 'web-lint', conclusion='skipped'), *local], 8: HOST}
+        url = f'https://github.com/{ci.REPO}/actions/runs/8'
+
+        def replay(source, log=(f'##[notice]{sha} already passed in {url}',)):
+            return self.snapshot(host, branch='main', files=['packaging/linux/a'], jobs_by_id=jobs,
+                                 sources={'actions/runs/8': source}, gate_log=log)
+        good = replay(earlier)
+        self.assertTrue(good['ready'], good)
+        self.assertEqual(good['runs'][0]['reused_from'], dict(database_id=8, branch='wip/test', sha=sha, url=url, attempt=1))
+        for changes in (dict(head_sha='other'), dict(event='pull_request'), dict(head_repository=dict(full_name='fork/r')),
+                        dict(path='.github/workflows/developer-tools.yml'), dict(conclusion='failure', run_attempt=2)):
+            self.assertEqual(replay(dict(earlier, **changes))['readiness'], 'missing')
+        self.assertFalse(replay(earlier, log=())['ready'])
+        jobs[8] = HOST[1:]
+        self.assertFalse(replay(earlier)['ready'])
+        jobs[8] = HOST
+        jobs[9].pop()  # main cannot take its own package checks from the branch.
+        self.assertFalse(replay(earlier)['ready'])
+
+    def test_gate_can_skip_a_matrix_only_if_the_source_passed_every_shard(self):
+        run = _run_item(2, 'Developer workflow checks')
+        sha = run['headSha']
+        source = dict(id=1, head_sha=sha, head_branch='wip/test', path='.github/workflows/developer-tools.yml',
+                      event='workflow_dispatch', head_repository=dict(full_name=ci.REPO), status='completed',
+                      conclusion='success', run_attempt=1)
+        gate = dict(name='gate', databaseId=123, conclusion='success')
+        jobs = {1: TOOLS, 2: [gate, *_jobs('checks', 'login', 'linux', 'decky', conclusion='skipped')]}
+        args = dict(branch='main', files=['tools/dev.py'], jobs_by_id=jobs, sources={'actions/runs/1': source},
+                    gate_log=[f'{sha} already passed in https://github.com/{ci.REPO}/actions/runs/1'])
+        self.assertTrue(self.snapshot(run, **args)['ready'])
+        jobs[1] = [j for j in TOOLS if j['name'] != 'login (windows-latest)']
+        self.assertFalse(self.snapshot(run, **args)['ready'])
+
+    def test_main_needs_the_entire_push_diff_including_renames(self):
+        push = dict(type='PushEvent', payload=dict(head='new', before='base', ref='refs/heads/main'))
+        diff = dict(status='ahead', files=[dict(filename='docs/readme.md', previous_filename='tools/dev.py')])
+        with mock.patch.object(ci, 'api', side_effect=[[push], diff]) as api:
+            self.assertEqual(ci.main_files('new'), ['docs/readme.md', 'tools/dev.py'])
+            api.assert_called_with('compare/base...new')
+        with mock.patch.object(ci, 'api', side_effect=[[push], dict(diff, files=diff['files'] * 300)]):
+            self.assertIsNone(ci.main_files('new'))
+        with mock.patch.object(ci, 'api', return_value=[push]):
+            self.assertIsNone(ci.main_files('other'))
+
     def test_default_branch_and_main_read_only_status(self):
         runs = json.dumps([
             _run_item(501, 'Rubylight Windows', 'completed', 'success'),
             _run_item(502, 'Developer workflow checks', 'completed', 'success'),
         ])
-        out = io.StringIO()
-        with mock.patch.object(ci, 'current_branch', return_value='main'), \
-                mock.patch.object(ci, 'remote_head', return_value='abcdef1234567890'), \
-                mock.patch.object(ci, 'gh', return_value=runs), \
-                contextlib.redirect_stdout(out):
-            code = ci.main(['--json', '--no-wait'])
-        self.assertEqual(code, 0, out.getvalue())
-        payload = json.loads(out.getvalue())
+        with mock.patch.object(ci, 'current_branch', return_value='main'):
+            code, out, _ = self._invoke(['--json', '--no-wait'], branch=None, runs_seq=[runs],
+                                        jobs_by_id={501: HOST + _jobs('windows', 'linux-package', 'installed'), 502: TOOLS})
+        self.assertEqual(code, 0, out)
+        payload = json.loads(out)
         self.assertEqual(payload['branch'], 'main')
         self.assertEqual(payload['status'], 'passed')
+        self.assertTrue(payload['ready'])
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             ci.main(['main', '--dispatch', 'host'])
 
