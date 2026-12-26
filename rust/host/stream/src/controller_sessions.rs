@@ -653,19 +653,26 @@ fn prepare_with_timeout(
         }
         pads.send(event);
     }
+    // On a Mac another author's app makes the controllers, in a quarter of a second when it works.
+    let timeout = if cfg!(target_os = "macos") {
+        timeout.min(Duration::from_secs(3))
+    } else {
+        timeout
+    };
     let ready = pads.wait_ready(mask, timeout);
     if ready {
         prepared.vhf_xbox = pads.prepared_vhf_xbox(mask);
     }
     let refused = !ready && pads.refused_for_good();
+    let keep_late = keep_late || cfg!(target_os = "macos");
     let late = !ready && keep_late && pads.may_come(mask);
     pads.park();
     // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
     drop(pads);
-    if refused && cfg!(target_os = "macos") {
-        // The app that makes controllers is separate there. The stream starts with keyboard and
-        // mouse, and its card says what to install.
+    if !ready && !late && cfg!(target_os = "macos") {
+        // That app is missing or does not work. The stream starts with keyboard and mouse, its
+        // card says what is wrong, and a controller in use is tried again.
         return Ok(None);
     }
     if refused {
@@ -1163,7 +1170,11 @@ mod tests {
         let prepare =
             |keep_late| prepare_with_timeout(&f.host, &launch, "0:1:0:0", wait, keep_late, || ());
         assert!(prepare(true).unwrap().is_some());
-        assert!(prepare(false).is_err(), "Nightjar's never goes on without");
+        if cfg!(target_os = "macos") {
+            assert!(prepare(false).unwrap().is_some(), "a Mac's always goes on");
+        } else {
+            assert!(prepare(false).is_err(), "Nightjar's never goes on without");
+        }
         gate.open();
     }
 

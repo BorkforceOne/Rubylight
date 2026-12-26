@@ -101,6 +101,7 @@ key_id = '-2147483525' if os.environ.get('BUTTERPOLLO_TEST_SIGNED_KEY_ID') == '1
 launch_args={'appid':app.findtext('ID'),'rikey':bytes(range(16)).hex(),'rikeyid':key_id,'corever':'1'}
 if os.environ.get('BUTTERPOLLO_TEST_VRR')=='1': launch_args['clientVrrRequested']='1'
 # Nightjar's long-term reference opt-in, for H.264 and HEVC timing A/Bs.
+if os.environ.get('BUTTERPOLLO_TEST_CONTROLLERS'): launch_args['rlControllers']=os.environ['BUTTERPOLLO_TEST_CONTROLLERS']
 if os.environ.get('BUTTERPOLLO_TEST_LTR_RECOVERY')=='1': launch_args['rlLtrRecovery']='1'
 if os.environ.get('BUTTERPOLLO_TEST_MATCH_DISPLAY')=='1':
     launch_args.update(mode='x'.join(sys.argv[3:6]),hdrMode='1' if '-hdr' in codec else '0')

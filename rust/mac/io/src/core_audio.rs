@@ -99,7 +99,11 @@ impl Outputs for CoreAudio {
         // Core Audio answers before the change shows. The next look at the devices would take the
         // old default for one somebody chose.
         let deadline = Instant::now() + DEFAULT_WAIT;
-        while number(SYSTEM, default()).ok() != Some(id) && Instant::now() < deadline {
+        while number(SYSTEM, default()).ok() != Some(id) {
+            ensure!(
+                Instant::now() < deadline,
+                "macOS did not change the sound output"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         Ok(())

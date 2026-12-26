@@ -80,11 +80,11 @@ impl Inbox {
         drop(waiting);
         self.ready.notify_one();
     }
-    /// macOS had these frames and they could not be read.
+    /// macOS had these frames and they could not be read. They do not count as heard: a capture
+    /// that gives nothing else is dead.
     fn lose(&self, frames: usize) {
         let mut waiting = self.lock();
         waiting.position += frames as u64;
-        waiting.heard = Instant::now();
         waiting.lost += frames as u64;
     }
     fn fail(&self, error: String) {
@@ -362,6 +362,9 @@ mod tests {
         assert!(sound.read_into(2, &mut out).unwrap());
         assert_eq!(out, [0., 1., 0.5, -1.]);
         sound.inbox.lock().heard -= DEAD;
+        // Sound that comes but can't be read is no sign of life.
+        sound.inbox.lose(960);
+        assert_eq!(sound.inbox.lock().lost, 960);
         assert!(sound.read_into(240, &mut out).is_err());
         sound.inbox.push(&ramp(0, 960));
         assert!(sound.read_into(240, &mut out).unwrap());

@@ -860,8 +860,8 @@ async fn run_logged(
             butterpollo_stream::usb_doctor::check_driver(&h);
         });
     }
-    // A host that crashed can have left controllers attached. Checking the app's signature takes
-    // a moment, so the start does not wait for it.
+    // A host that crashed can have left controllers attached. Removing one can take
+    // seconds, so the start does not wait for it.
     #[cfg(target_os = "macos")]
     {
         let h = h.clone();
