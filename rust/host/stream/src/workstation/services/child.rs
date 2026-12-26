@@ -9,6 +9,8 @@ use butterpollo_session::workstation::{
     supervisor::{Application, LaunchBackend},
 };
 use butterpollo_win_graphics::{capture::ExactWindow, encoder::Encoder};
+#[cfg(windows)]
+use butterpollo_win_io::workstation::{identity::PreparedApplication, refusal};
 use butterpollo_win_io::workstation::{
     identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
     supervisor::service::{self, Answer, HelperStep, Operation, Process, during},
@@ -32,6 +34,9 @@ pub(in crate::workstation) struct Local {
     pub terminal: Option<u64>,
     pub shell: Option<BoundProcess>,
     input: Option<(u64, Weak<CapturePin>, WindowInput)>,
+    /// A copy that never runs, for the host's own check. It ends with this.
+    #[cfg(windows)]
+    rehearsed: Option<PreparedApplication>,
     started: bool,
     checked: Option<Instant>,
 }
@@ -197,6 +202,7 @@ impl WindowOffers {
     }
     pub(in crate::workstation) fn first_picture(
         &mut self,
+        #[cfg(windows)] store: Option<u64>,
         w: &WorkerIdentity,
         generation: u64,
         allowed: &dyn Fn() -> bool,
@@ -215,6 +221,14 @@ impl WindowOffers {
             id
         };
         if !self.local.started {
+            #[cfg(windows)]
+            {
+                let app = self.approved.get(&id).context("withdrawn")?;
+                ensure!(
+                    may_open_first(id, app.executable.is_store_app(), store),
+                    "unconfirmed first application"
+                );
+            }
             let started = self.start_first(w, generation, id, allowed);
             during(HelperStep::FirstProgram, started)?;
             self.local.started = true;
@@ -494,6 +508,22 @@ impl WindowOffers {
                         .map_err(|_| anyhow::anyhow!("restart failed"))?;
                 }
             }
+            #[cfg(windows)]
+            Operation::Rehearse { app, hold } => {
+                self.local.rehearsed = None;
+                if hold {
+                    let approval = self
+                        .approved
+                        .get(&app)
+                        .filter(|approval| !approval.withdrawn.get())
+                        .context("approval missing")?;
+                    ensure!(self.running.target(app).is_none() && allowed());
+                    match w.prepare_application(&approval.executable) {
+                        Ok(copy) => self.local.rehearsed = Some(copy),
+                        Err(error) => return Ok(Answer::Refused(refusal::status(&error))),
+                    }
+                }
+            }
             Operation::Close {
                 app,
                 pid,
@@ -635,8 +665,24 @@ fn should_rebind_browser_input<T>(
     })
 }
 
+/// A failed inventory, or the last window closing since inventory, cannot turn a request to
+/// show an existing window into permission to start a new copy of a Store app.
+#[cfg(any(windows, test))]
+fn may_open_first(id: u64, packaged: bool, confirmed: Option<u64>) -> bool {
+    confirmed == packaged.then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_confirmed_store_app_may_be_started_for_the_first_picture() {
+        assert!(super::may_open_first(7, true, Some(7)));
+        assert!(!super::may_open_first(7, true, None));
+        assert!(!super::may_open_first(7, true, Some(8)));
+        assert!(!super::may_open_first(7, false, Some(7)));
+        assert!(super::may_open_first(7, false, None));
+    }
+
     use super::*;
     use std::cell::Cell;
 

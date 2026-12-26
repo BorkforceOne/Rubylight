@@ -252,6 +252,12 @@ impl Services for EpochServices {
     ) -> super::worker::Result<()> {
         self.inner.execute(session, action, authorized)
     }
+    fn why_not_started(&self, app_id: u64) -> Option<&'static str> {
+        self.inner.why_not_started(app_id)
+    }
+    fn why_not_opened(&self) -> Option<&'static str> {
+        self.inner.why_not_opened()
+    }
     fn windows(
         &self,
         publisher: &Attachment,
@@ -902,6 +908,10 @@ impl WorkstationRuntime {
     ) -> Reply {
         let _gate = self.enter()?;
         self.engine.request(h, client, path, request, cancel)
+    }
+    /// After a refused request to launch `app_id`: the reason in words, if there is one to tell.
+    pub fn why_not_started(&self, app_id: u64) -> Option<&'static str> {
+        self.resources.services.why_not_started(app_id)
     }
     pub fn management(&self, h: &Shared, op: Management) -> Reply {
         let _gate = self.enter()?;
@@ -1569,6 +1579,8 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 }
                                 return match without_picture(&e, fresh) {
                                     Some(why) => {
+                                        let why =
+                                            self.resources.services.why_not_opened().unwrap_or(why);
                                         Ok(refused(id, wire::RefusalReason::RevisionConflict, why))
                                     }
                                     None => Err(error(e)),

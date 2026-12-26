@@ -179,6 +179,49 @@ pub(super) fn created(process: HANDLE) -> u64 {
     }
 }
 
+/// A running process that stays in view after its end, so that nobody has to look in time.
+pub struct Lifetime {
+    process: OwnedHandle,
+    started: u64,
+}
+
+impl Lifetime {
+    /// `None` if Windows no longer knows the process that began at `started` ([`creation_time`]).
+    pub fn watch(pid: u32, started: u64) -> Option<Self> {
+        // SAFETY: a newly opened query/synchronize-only handle is owned once.
+        let process = unsafe {
+            let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+            owned(OpenProcess(access, false, pid).ok()?)
+        };
+        (started != 0 && created_at(raw(&process)) == started).then_some(Self { process, started })
+    }
+
+    /// How long the process ran, once it has ended.
+    pub fn lasted(&self) -> Option<Duration> {
+        let mut ended = FILETIME::default();
+        let (mut created, mut kernel, mut user) = (ended, ended, ended);
+        // SAFETY: the owned handle is open, a zero timeout never blocks and each out-pointer is a
+        // local FILETIME.
+        unsafe {
+            if WaitForSingleObject(raw(&self.process), 0) != WAIT_OBJECT_0 {
+                return None;
+            }
+            GetProcessTimes(
+                raw(&self.process),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+            .ok()?;
+        }
+        let ended = u64::from(ended.dwHighDateTime) << 32 | u64::from(ended.dwLowDateTime);
+        Some(Duration::from_nanos(
+            ended.checked_sub(self.started)?.saturating_mul(100),
+        ))
+    }
+}
+
 /// A process's sampled CPU and resident memory usage.
 pub struct Usage {
     pub started: u64,

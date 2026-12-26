@@ -345,11 +345,18 @@ impl WindowFactory for WindowOffers {
     }
     fn first(
         &mut self,
+        #[cfg(windows)] store: Option<u64>,
         w: &WorkerIdentity,
         generation: u64,
         allowed: &dyn Fn() -> bool,
     ) -> Result<()> {
-        self.first_picture(w, generation, allowed)
+        self.first_picture(
+            #[cfg(windows)]
+            store,
+            w,
+            generation,
+            allowed,
+        )
     }
     fn inventory(
         &mut self,
@@ -511,6 +518,7 @@ impl WindowFactory for WindowOffers {
             displays: None,
             target,
             target_lost: TargetLost::default(),
+            input_refused: None,
             encoder: None,
             negotiated,
             config,
@@ -701,6 +709,8 @@ pub struct WindowVideo {
     encoder: Option<Encoder>,
     target: Rc<CapturePin>,
     target_lost: TargetLost,
+    /// Why the last request for the keyboard got none.
+    input_refused: Option<InputStop>,
     pictures: Rc<RefCell<services::child::Pictures>>,
     displays: Option<ChildDisplayPin>,
     negotiated: Negotiated,
@@ -863,6 +873,11 @@ impl WindowSource for WindowVideo {
         }
         self.recheck()?;
         let input = self.target.private_input();
+        // The code only: the text may name windows or devices.
+        self.input_refused = input
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<InputStop>().copied());
         let checked = self.recheck();
         Ok(input_if_ready(input, checked)?.map(|input| Box::new(input) as _))
     }
@@ -892,6 +907,10 @@ impl WindowSource for WindowVideo {
         // focus_pin already performs the full stable observation for this
         // exact event. Keep that pin for the before/after delivery checks.
         self.pin_target(target)
+    }
+
+    fn input_refused_by(&self) -> Option<InputStop> {
+        self.input_refused
     }
 
     fn target_lost_by(&self) -> Option<InputStop> {

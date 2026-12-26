@@ -310,6 +310,20 @@ struct State {
     /// What the launcher gave for the opening still lives.
     opening: Cell<bool>,
     while_opening: RefCell<Vec<&'static str>>,
+    /// The worker's own reservation of a start.
+    queue: RefCell<LaunchQueue<()>>,
+    /// The launcher holds every start back.
+    held: Cell<bool>,
+}
+struct Programs;
+impl LaunchBackend<()> for Programs {
+    type Prepared = ();
+    fn prepare(&mut self, _: &(), _: u64, _: Application) -> Result<()> {
+        Ok(())
+    }
+    fn start(&mut self, _: &(), _: (), _: std::time::Instant) -> Result<()> {
+        Ok(())
+    }
 }
 impl State {
     fn event(&self, event: &'static str) -> Result<()> {
@@ -379,6 +393,16 @@ impl Channel for Handle {
                     ("provision", status)
                 }
                 Command::WithdrawApplication { key } => ("withdraw", Status::Withdrawn { key }),
+                Command::ApplicationLaunch { request } => {
+                    let step = match request {
+                        LaunchRequest::Prepare { .. } => "prepare",
+                        LaunchRequest::Start { .. } => "start",
+                        LaunchRequest::Cancel { .. } => "cancel",
+                    };
+                    let mut queue = state.queue.borrow_mut();
+                    let reply = queue.dispatch(&mut Programs, &(), generation, request)?;
+                    (step, Status::ApplicationLaunch { reply })
+                }
                 Command::Stop {} => ("stop", Status::Stopped {}),
                 Command::End {} => ("end", Status::Ended {}),
                 _ => panic!("unexpected operation"),
@@ -502,9 +526,36 @@ impl Launcher for Fake {
     fn forget_application(&mut self, id: u64) {
         self.0.apps.borrow_mut().retain(|other| *other != id);
     }
+    fn may_start(&mut self, id: u64) -> bool {
+        assert_eq!(id, 7);
+        self.0.events.borrow_mut().push("ask");
+        !self.0.held.get()
+    }
+    fn has_started(&mut self, id: u64) {
+        assert_eq!(id, 7);
+        self.0.events.borrow_mut().push("runs");
+    }
     fn verify_closed(&self, _: &Handle, patient: bool) -> Result<()> {
         self.0.event(if patient { "closed" } else { "look" })?;
         require(!self.0.open.get())
+    }
+}
+struct NoMedia;
+impl bridge::Port for NoMedia {
+    fn try_send(&mut self, _: &[u8]) -> Result<bool> {
+        Err(ProviderError::Unavailable)
+    }
+    fn try_receive(&mut self) -> Result<Option<Vec<u8>>> {
+        Err(ProviderError::Unavailable)
+    }
+}
+impl VideoLauncher for Fake {
+    type Media = NoMedia;
+    fn prepare_media(&self, _: &Handle) -> Result<(NoMedia, String)> {
+        Err(ProviderError::Unavailable)
+    }
+    fn verify_media(&self, _: &Handle, _: &NoMedia) -> Result<()> {
+        Err(ProviderError::Unavailable)
     }
 }
 fn fixture() -> (SupervisedDesktop<Fake>, Rc<State>) {
@@ -1126,6 +1177,83 @@ fn a_worker_that_refuses_the_program_says_why() {
         host.connect(4).unwrap_err(),
         RefusalReason::PcController.into_error()
     );
+}
+
+/// The host has a say before the worker creates anything, and none after that. A start that is
+/// held back changes nothing: the session goes on and the next request is asked about again.
+#[test]
+fn a_start_that_is_held_back_never_reaches_the_worker() {
+    use crate::workstation::{
+        AccessPath, Attachment, AttachmentId, PresentationId, Role as Member,
+        provider::ProviderSession,
+    };
+    let (mut host, state) = fixture();
+    *state.apps.borrow_mut() = vec![7];
+    host.connect(4).unwrap();
+    let publisher = Attachment {
+        id: AttachmentId(uuid::Uuid::new_v4()),
+        device: "device".into(),
+        role: Member::Control,
+        path: AccessPath::Lan,
+        presentation: PresentationId::new(),
+        generation: 4,
+        input_generation: None,
+        viewer: None,
+    };
+    let provider = ProviderSession {
+        generation: 4,
+        identity: host.session_evidence(4).unwrap().target,
+    };
+    let surface = Surface::of(publisher, provider);
+    let prepare = LaunchRequest::Prepare {
+        application_id: 7,
+        scope: ApprovalScope::for_surface(&surface),
+    };
+    // Only what concerns the start, without the checks around every request.
+    let steps = || {
+        let mut events = state.events.borrow_mut();
+        events
+            .drain(..)
+            .filter(|event| ["ask", "prepare", "start", "runs", "cancel"].contains(event))
+            .collect::<Vec<_>>()
+    };
+    steps();
+
+    state.held.set(true);
+    let reply = host.application_launch(&surface, prepare, || true).unwrap();
+    assert!(reply == LaunchReply::Unavailable {});
+    assert_eq!(steps(), ["ask"]);
+
+    // Nobody is asked about a start that isn't allowed any more.
+    let reply = host
+        .application_launch(&surface, prepare, || false)
+        .unwrap();
+    assert!(reply == LaunchReply::Unavailable {});
+    assert!(steps().is_empty());
+
+    state.held.set(false);
+    let LaunchReply::Prepared { ticket } =
+        host.application_launch(&surface, prepare, || true).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    assert_eq!(steps(), ["ask", "prepare"]);
+    // Prepared is decided: asking again here would end the whole session with the answer no.
+    state.held.set(true);
+    let start = LaunchRequest::Start { ticket };
+    let reply = host.application_launch(&surface, start, || true).unwrap();
+    assert!(reply == LaunchReply::Started { ticket });
+    assert_eq!(steps(), ["start", "runs"]);
+
+    state.held.set(false);
+    let LaunchReply::Prepared { ticket } =
+        host.application_launch(&surface, prepare, || true).unwrap()
+    else {
+        panic!("not prepared")
+    };
+    let cancel = LaunchRequest::Cancel { ticket };
+    host.application_launch(&surface, cancel, || true).unwrap();
+    assert_eq!(steps(), ["ask", "prepare", "cancel"]);
     host.end(4).unwrap();
 }
 

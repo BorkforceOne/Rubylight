@@ -71,7 +71,7 @@ pub struct StorePackage<'a> {
 }
 
 /// A name worth showing: not empty and not an unresolved `ms-resource:` reference.
-fn shown_name(name: &str) -> Option<&str> {
+pub(crate) fn shown_name(name: &str) -> Option<&str> {
     let name = name.trim();
     (!name.is_empty() && !name.to_ascii_lowercase().starts_with("ms-resource:")).then_some(name)
 }

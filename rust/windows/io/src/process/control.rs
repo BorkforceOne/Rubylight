@@ -17,13 +17,22 @@ use windows::{
 };
 
 pub(super) fn job_process_ids(job: &OwnedHandle) -> Result<Vec<u32>> {
+    member_ids(Some(raw(job)))
+}
+
+/// The processes of this process's own innermost job and of the jobs inside it.
+pub(crate) fn own_job_process_ids() -> Result<Vec<u32>> {
+    member_ids(None)
+}
+
+fn member_ids(job: Option<HANDLE>) -> Result<Vec<u32>> {
     let mut words = vec![0usize; 4098];
     let list = words.as_mut_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
     // SAFETY: `words` is usize-aligned, outlives the call and its byte size is passed, and
     // `count` is checked against the 4096 ids it can hold before the slice is made.
     unsafe {
         QueryInformationJobObject(
-            Some(raw(job)),
+            job,
             JobObjectBasicProcessIdList,
             list.cast(),
             (words.len() * size_of::<usize>()) as u32,

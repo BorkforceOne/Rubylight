@@ -168,6 +168,15 @@ pub trait Services: Recovery + Send + Sync {
         action: &Action,
         authorized: &dyn Fn() -> bool,
     ) -> Result<()>;
+    /// Why the application that was just asked for did not start, where this knows it. In words
+    /// for the device that asked, and only once.
+    fn why_not_started(&self, _app_id: u64) -> Option<&'static str> {
+        None
+    }
+    /// The same for the program that the first picture would have started.
+    fn why_not_opened(&self) -> Option<&'static str> {
+        None
+    }
     /// Local presentation policy chooses the approved windows, never the socket.
     fn windows(&self, _publisher: &Attachment, _member: &Attachment) -> Result<Vec<Application>> {
         Ok(vec![])

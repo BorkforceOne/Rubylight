@@ -12,8 +12,13 @@ use butterpollo_session::workstation::game::refusal::End;
 use butterpollo_session::workstation::setup::{
     MAX_POLICY_BYTES, PresentationMode, SetupRepairAction, SetupRepairKind, WorkstationProvisioning,
 };
+use butterpollo_session::workstation::store_app::Refusal;
+#[cfg(windows)]
+use butterpollo_session::workstation::store_app::Unsupported;
 use butterpollo_stream::workstation::services::{self, StartupBlocker};
 use butterpollo_stream::{state::Shared, workstation::runtime::Management};
+#[cfg(windows)]
+use butterpollo_win_io::workstation::store_apps::StoreApp;
 #[cfg(any(windows, test))]
 use butterpollo_win_io::{
     audio_route::workstation::{PinRefusal, RouteChecks},
@@ -21,6 +26,11 @@ use butterpollo_win_io::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// Everything below it needs a signed-in console too, never an API token.
+pub(super) const PATH: &str = "/api/workstations";
+/// The apps from the Microsoft Store to choose from in Setup.
+pub(super) const STORE_APPS: &str = "/api/workstations/store-apps";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -766,6 +776,10 @@ fn enrich(
         setup["applications"][i]["name"] = json!(app.name);
     }
     value["provisioning"] = setup;
+    value["left_out"] = services::left_out(h)
+        .into_iter()
+        .map(|app| json!({ "id": app.id, "reason": app.reason.map(Refusal::code) }))
+        .collect();
     value["setup_state"] = json!(state);
     value["setup_message"] = json!(message);
     if let Some(kind) = guidance {
@@ -906,6 +920,45 @@ fn enrich(
         }
     }
     Ok(())
+}
+
+/// One app of the list, as the console shows it. An app without a path can't be approved.
+#[cfg(windows)]
+fn store_app(app: &StoreApp) -> Value {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    json!({
+        "name": app.name,
+        "path": app.path,
+        "icon": app
+            .icon
+            .as_ref()
+            .map(|png| format!("data:image/png;base64,{}", STANDARD.encode(png))),
+        "unsupported": app.unsupported.map(Unsupported::code),
+    })
+}
+
+/// Read when the person opens the list, never with the page: it asks Windows for every package.
+pub(super) async fn store_apps(method: Method) -> Response {
+    if method != Method::GET {
+        return error(StatusCode::METHOD_NOT_ALLOWED, "GET required");
+    }
+    #[cfg(target_os = "linux")]
+    return error(StatusCode::NOT_FOUND, "Store apps require Windows");
+    #[cfg(windows)]
+    match tokio::task::spawn_blocking(workstation::store_apps::list).await {
+        Ok(Ok(apps)) => {
+            let apps: Vec<_> = apps.iter().map(store_app).collect();
+            response(StatusCode::OK, json!({ "apps": apps }))
+        }
+        Ok(Err(cause)) => {
+            tracing::warn!("the apps from the Microsoft Store can't be listed: {cause:#}");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Windows did not list the apps from the Microsoft Store. Sign in at the PC, then try again.",
+            )
+        }
+        Err(_) => refused(AccessError::Unavailable),
+    }
 }
 
 pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
@@ -1193,6 +1246,32 @@ mod tests {
             encoder: None,
             clipboard: ClipboardPreflight::Unknown,
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_store_app_is_listed_with_its_icon_or_with_the_reason_it_can_not_open() {
+        let paint = StoreApp {
+            name: "Paint".into(),
+            path: Some(r"C:\Program Files\WindowsApps\Microsoft.Paint_11.0.0.0_x64__8wekyb3d8bbwe\mspaint.exe".into()),
+            icon: Some(b"\x89PNG".to_vec()),
+            unsupported: None,
+        };
+        let row = store_app(&paint);
+        assert_eq!(row["name"], "Paint");
+        assert_eq!(row["path"], json!(paint.path));
+        assert_eq!(row["icon"], "data:image/png;base64,iVBORw==");
+        assert_eq!(row["unsupported"], Value::Null);
+        let calculator = StoreApp {
+            name: "Calculator".into(),
+            path: None,
+            icon: None,
+            unsupported: Some(Unsupported::SharedWindow),
+        };
+        assert_eq!(
+            store_app(&calculator),
+            json!({"name": "Calculator", "path": null, "icon": null, "unsupported": "shared_window"})
+        );
     }
 
     #[test]

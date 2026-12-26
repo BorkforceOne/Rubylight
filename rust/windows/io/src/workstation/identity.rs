@@ -24,12 +24,14 @@
 
 mod application;
 mod launch;
+mod package;
 mod peer;
 mod supervised;
 mod window;
 
 pub(super) use launch::FileStamp;
 pub use launch::{ApprovedExecutable, PreparedApplication};
+pub(super) use package::verify as verify_package;
 pub use peer::WorkerPeer;
 pub(super) use supervised::WorkerProcess;
 pub(crate) use window::detach_process_console;

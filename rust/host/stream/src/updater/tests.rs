@@ -700,6 +700,9 @@ mod hsc16_tests {
             ) -> worker::Result<()> {
                 Ok(())
             }
+            fn why_not_started(&self, app: u64) -> Option<&'static str> {
+                (app == 7).then_some("updated")
+            }
         }
 
         // The runtime's own listener takes its locks for a moment at every tick, and a taken lock
@@ -776,6 +779,9 @@ mod hsc16_tests {
         .unwrap();
         let runtime = h.work_runtime.get().expect("registered runtime");
         assert_idle(h, "idle registered runtime");
+        // What the services say about an app reaches the one who asks the runtime.
+        assert_eq!(runtime.why_not_started(7), Some("updated"));
+        assert_eq!(runtime.why_not_started(8), None);
 
         // 3. Starting (admission gate held during Work start reservation).
         {

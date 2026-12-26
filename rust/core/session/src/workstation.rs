@@ -30,6 +30,7 @@ pub mod readback;
 pub mod retained;
 pub mod session_rate;
 pub mod setup;
+pub mod store_app;
 pub mod supervisor;
 #[cfg(test)]
 pub(crate) mod test_provider;

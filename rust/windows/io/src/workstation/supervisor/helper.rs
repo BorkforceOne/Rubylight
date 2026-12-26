@@ -85,6 +85,7 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     fn prove_capture(&self, worker: &WorkerIdentity, hwnd: usize, size: (u32, u32)) -> Result<()>;
     fn first(
         &mut self,
+        store: Option<u64>,
         worker: &WorkerIdentity,
         generation: u64,
         allowed: &dyn Fn() -> bool,

@@ -28,10 +28,12 @@ mod approved;
 mod confirmation;
 mod helper;
 mod microphone;
+mod rehearsal;
 pub mod service;
 pub mod setup;
 pub mod share;
-pub use approved::{ApprovedApplication, patience_ends, patiently};
+mod starts;
+pub use approved::{ApprovedApplication, LeftOut, patience_ends, patiently};
 pub use helper::{PlaybackSource, WindowFactory, run_helper};
 use service::{LastWords, Setup, WorkerLink};
 
@@ -274,7 +276,8 @@ pub fn game_launcher(
     video: (&Negotiated, &Config),
     link: WorkerLink,
 ) -> Result<impl VideoLauncher<Media = WorkstationMedia, Handle: Send> + Send + 'static + use<>> {
-    let mut approved = ApprovedApplication::new(app.into(), &image, video.0, video.1)?;
+    let mut approved =
+        ApprovedApplication::new(app.into(), image.path(), &image, video.0, video.1)?;
     ensure!(link.3 == Some(app) && link.2.is_some(), "not a game's link");
     // Open from this order until the game ends. A second look could find it gone.
     approved.program.held = Some(image);
@@ -307,8 +310,15 @@ impl Installed {
             return Ok(());
         }
         let missing = approved::open(&mut self.apps);
-        self.link.leave_out(&missing);
-        if self.needs_one && missing.len() == self.apps.len() {
+        let nothing = missing.len() == self.apps.len();
+        self.link.leave_out(missing);
+        if let Some(console) = self.apps.first().map(|app| app.console.session) {
+            let programs = self.apps.iter().map(|app| (app.id, &app.program));
+            self.link
+                .set_store_apps(starts::StoreApps::new(console, programs));
+            self.link.set_order(self.application_ids());
+        }
+        if self.needs_one && nothing {
             return Err(RefusalReason::Application.into_error());
         }
         Ok(())
@@ -776,8 +786,19 @@ impl Launcher for Installed {
         AccountKey::from_verified_pair(owner.target.account_sid(), worker.target.account_sid())
     }
 
+    /// The worker opens the first one by itself, so apps that are open at the PC come last.
     fn application_ids(&self) -> Vec<u64> {
-        self.apps.iter().map(|app| app.id).collect()
+        let mut ids: Vec<u64> = self.apps.iter().map(|app| app.id).collect();
+        ids.sort_by_key(|id| self.link.was_open_at_pc(*id));
+        ids
+    }
+
+    fn may_start(&mut self, id: u64) -> bool {
+        self.link.may_start(id)
+    }
+
+    fn has_started(&mut self, id: u64) {
+        self.link.has_started(id);
     }
 
     fn provision(&self, worker: &Helper, id: u64) -> ProviderResult<Option<Provision>> {
@@ -811,13 +832,18 @@ impl Launcher for Installed {
     }
 
     fn left_out(&mut self, ids: &[u64]) {
-        self.link.leave_out(ids);
+        // The core also names what the worker could not open, without a reason.
+        let known = self.link.left_out();
+        let reason = |id| known.get(id).copied().flatten();
+        self.link
+            .leave_out(ids.iter().map(|id| (*id, reason(id))).collect());
     }
 
     /// The approvals stay, the files don't: a program can be updated until the
     /// next session opens it again, and each new worker receives a fresh handle.
     fn finish_applications(&mut self) {
         approved::release(&mut self.apps);
+        self.link.set_store_apps(Default::default());
     }
     fn forget_application(&mut self, id: u64) {
         self.apps.retain(|app| app.id != id);

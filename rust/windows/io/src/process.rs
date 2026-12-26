@@ -28,16 +28,17 @@ pub mod suspend;
 pub mod suspend_watch;
 mod tokens;
 
+pub(crate) use control::own_job_process_ids;
 pub use control::{CommandCancellation, StopSignal};
 #[cfg(test)]
 use inspect::snapshot_processes;
 pub use inspect::{
-    AudioProcess, Usage, command_arguments, command_target, creation_time, image_path, now,
-    processes, session_processes, shell_command, stop_processes, usage,
+    AudioProcess, Lifetime, Usage, command_arguments, command_target, creation_time, image_path,
+    now, processes, session_processes, shell_command, stop_processes, usage,
 };
 pub use security::*;
 pub use session::*;
-pub(crate) use spawn::{ApplicationJob, lifetime};
+pub(crate) use spawn::{ApplicationJob, SuspendedCopy, lifetime};
 pub use spawn::{PipedChild, user_environment};
 
 /// Whether `path` is an existing directory from the signed-in user's namespace when the host

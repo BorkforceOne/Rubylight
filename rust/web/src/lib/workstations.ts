@@ -280,6 +280,26 @@ export interface WorkstationApprovedApp {
   unsafe_id?: string;
 }
 
+/** Why an app from the Microsoft Store can't open in Work, as `Refusal::code` in `store_app.rs` names it. */
+export type StoreAppReason =
+  | 'shared_window'
+  | 'sandboxed'
+  | 'no_program'
+  | 'unsigned'
+  | 'ordinary_folder'
+  | 'shared_drafts'
+  | 'missing'
+  | 'not_started';
+
+/** An app from the Microsoft Store to choose from. Without a path it can't be approved. */
+export interface WorkstationStoreApp {
+  name: string;
+  path?: string;
+  /** A small picture as a `data:` address. */
+  icon?: string;
+  unsupported?: StoreAppReason;
+}
+
 export interface WorkstationSharedFolder {
   id: number;
   name: string;
@@ -388,6 +408,8 @@ export interface WorkstationStatus {
   port_reservations?: HostPortReservations;
   setup_state?: WorkstationSetupState;
   setup_message?: string;
+  /** Approved apps from the Microsoft Store that the last start could not open, by application ID. */
+  left_out?: Record<number, StoreAppReason>;
   profile_capabilities?: WorkstationProfileCapabilities;
   session?: WorkstationSession | null;
   agent?: WorkstationAgentState | null;
@@ -1770,6 +1792,68 @@ export function validateWindowsDrivePath(
   return { ok: true };
 }
 
+/** What is said about an app from the Microsoft Store that can't open in Work, alone or for several. */
+export const STORE_APP_REASONS: Readonly<Record<StoreAppReason, string>> = {
+  shared_window:
+    'Windows shows this kind of app in a window that belongs to another program, so Work can’t tell it from apps you didn’t approve.',
+  sandboxed: 'Windows runs this kind of app in a sandbox that Work can’t check.',
+  no_program: 'This kind of app runs inside another program, such as a browser.',
+  unsigned: 'This app’s package has no signature that Windows trusts, so Work can’t be sure what is in it.',
+  ordinary_folder: 'This app is in an ordinary folder. Add its .exe file by path instead.',
+  shared_drafts:
+    'This app keeps unsaved work in files that all its copies share. Open at the PC and in Work at the same time, one copy could overwrite the other’s work.',
+  missing: 'The app isn’t installed for the person signed in at the PC, or an update moved its program. Choose it from the list again.',
+  not_started: 'Windows doesn’t let Work start this app, or not while it is open at the PC.',
+};
+
+const isStoreAppReason = (value: unknown): value is StoreAppReason =>
+  typeof value === 'string' && Object.hasOwn(STORE_APP_REASONS, value);
+
+const STORE_PROGRAM =
+  /^[a-z]:\\(?:program files\\)?windowsapps\\([a-z0-9.-]+)_\d+(?:\.\d+){3}_[a-z0-9.-]+_[a-z0-9.-]*_([a-z0-9]{13})\\(.+\.exe)$/i;
+
+/**
+ * The package a path in `WindowsApps` belongs to, or `null` for any other path. As `StoreProgram`
+ * in `store_app.rs`: such an entry means the app in whatever version is installed.
+ */
+export function storePackage(path: string): string | null {
+  return path.trim().match(STORE_PROGRAM)?.[1] ?? null;
+}
+
+/** The same for every path that means the same approved program. */
+export function executableKey(path: string): string {
+  const trimmed = path.trim().toLowerCase();
+  const store = trimmed.match(STORE_PROGRAM);
+  return store ? `${store[1]}_${store[2]}\\${store[3]}` : trimmed;
+}
+
+export function normalizeStoreApps(raw: unknown): WorkstationStoreApp[] {
+  const list = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).apps : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item): WorkstationStoreApp[] => {
+    if (!item || typeof item !== 'object') return [];
+    const { name, path, icon, unsupported } = item as Record<string, unknown>;
+    if (typeof name !== 'string' || !name.trim()) return [];
+    const usable = typeof path === 'string' && storePackage(path) !== null && validateWindowsDrivePath(path, true).ok;
+    if (!usable && !isStoreAppReason(unsupported)) return [];
+    return [{
+      name: name.trim(),
+      ...(usable ? { path } : {}),
+      ...(typeof icon === 'string' && icon.startsWith('data:image/png;base64,') ? { icon } : {}),
+      ...(!usable && isStoreAppReason(unsupported) ? { unsupported } : {}),
+    }];
+  });
+}
+
+function normalizeLeftOut(raw: unknown): Record<number, StoreAppReason> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return Object.fromEntries(
+    raw.flatMap((item) => (item && typeof item === 'object' && Number.isSafeInteger(item.id) && isStoreAppReason(item.reason)
+      ? [[item.id, item.reason]]
+      : [])),
+  );
+}
+
 /** Derive a friendly display name from an executable path (e.g. `C:\...\Code.exe` -> `Code`). */
 export function inferExeDisplayName(path: string): string {
   const trimmed = path.trim();
@@ -2850,6 +2934,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     typeof data.setup_message === 'string' && data.setup_message.trim()
       ? neutral(data.setup_message.trim())
       : undefined;
+  const leftOut = normalizeLeftOut(data.left_out);
   const profileCapabilities = normalizeProfileCapabilities(data.profile_capabilities);
   const session = normalizeSession(data.session);
   const agent = normalizeAgentState(data.agent);
@@ -2885,6 +2970,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     ...(port_reservations !== undefined ? { port_reservations } : {}),
     ...(setup_state !== undefined ? { setup_state } : {}),
     ...(setup_message !== undefined ? { setup_message } : {}),
+    ...(leftOut !== undefined ? { left_out: leftOut } : {}),
     ...(profileCapabilities !== undefined ? { profile_capabilities: profileCapabilities } : {}),
     ...(session !== undefined ? { session } : {}),
     ...(agent !== undefined ? { agent } : {}),
@@ -2934,6 +3020,9 @@ function normalizeActionReply(raw: unknown): WorkstationActionReply {
 export function workstationsEndpoints(call: WorkstationsCall) {
   return {
     status: async (): Promise<WorkstationStatus> => normalizeStatus(await call<unknown>('GET', '/api/workstations')),
+    /** Asks Windows for every package, which can take a few seconds on a slow PC. */
+    storeApps: async (): Promise<WorkstationStoreApp[]> =>
+      normalizeStoreApps(await call<unknown>('GET', '/api/workstations/store-apps', undefined, 30_000)),
     saveGrant: async (
       expectedRevision: number,
       id: string,

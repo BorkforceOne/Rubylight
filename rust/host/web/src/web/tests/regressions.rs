@@ -568,6 +568,41 @@ async fn workstation_setup_is_private_and_writes_need_csrf_and_current_revision(
     assert_eq!(stale.status(), StatusCode::CONFLICT);
 }
 
+/// The list names what is installed on the PC: it is no easier to reach than the rest of Work.
+#[tokio::test]
+async fn the_list_of_store_apps_is_for_a_signed_in_console_only() {
+    const ROUTE: &str = "/api/workstations/store-apps";
+    let f = Fixture::new();
+    signed_up(&f);
+    let catalog = token_catalog();
+    assert!(!catalog.iter().any(|scope| scope.path == ROUTE));
+    let config = catalog.iter().find(|s| s.path == "/api/config").unwrap();
+    let scopes = vec![crypto_auth::Scope {
+        path: config.path.clone(),
+        methods: config.methods.clone(),
+    }];
+    let (secret, token) = crypto_auth::issue("user".into(), scopes, &catalog).unwrap();
+    f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
+    let bearer = format!("Bearer {secret}");
+    let anonymous: &[(&str, &str)] = &[];
+    for headers in [anonymous, &[("Authorization", bearer.as_str())]] {
+        let response = console_request(&f, "GET", ROUTE, headers, None).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-CSRF-Token", login["csrf_token"].as_str().unwrap()),
+    ];
+    // It only reads, so there is nothing to send.
+    let response = console_request(&f, "POST", ROUTE, &headers, Some(json!({}))).await;
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
 #[tokio::test]
 async fn ai_troubleshooting_is_for_a_signed_in_console_only() {
     const ROUTE: &str = "/api/assistant";

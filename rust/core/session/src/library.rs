@@ -16,6 +16,7 @@ pub use battlenet::{
     battlenet, battlenet_database, battlenet_entries, battlenet_last_played, battlenet_uninstall,
 };
 pub use local::{LOCAL_SKIPPED_FOLDERS, Program, finish, local};
+pub(crate) use microsoft::shown_name;
 pub use microsoft::{StorePackage, microsoft, store_launch_target};
 pub use rom::{
     MAX_ROM_EXTENSIONS, MAX_ROM_PROFILES, ROM_PLACEHOLDER, ROM_PROFILES_KEY, RomProfile,

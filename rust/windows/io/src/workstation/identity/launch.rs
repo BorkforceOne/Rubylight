@@ -14,10 +14,20 @@
 //! [`WorkerIdentity::prepare_application`] creates one inert suspended child
 //! with `CreateProcessW` using the worker's own limited token, a quoted
 //! program path and no arguments, no inherited handles, no shell or
-//! activation attributes, no console window, no alternate token, no
-//! breakaway and no desktop override. It requires inherited membership in
-//! the worker's job. The broker owns that job's lifetime and keeps running
-//! apps alive when the worker exits. The returned process is pinned through
+//! activation attributes, no console window, no alternate token and no
+//! desktop override. It requires inherited membership in the worker's job.
+//! The broker owns that job's lifetime and keeps running apps alive when the
+//! worker exits.
+//!
+//! An app from the Store is the one exception, and only the host can mark a
+//! program as one, after Windows named its package. Windows puts each copy of
+//! such an app into a group of its own, which is a job too. Were it inside
+//! ours, Windows would refuse Work's copy while the app is open at the PC, or
+//! put the person's own copy into Work's job. So the worker creates it outside
+//! its job and puts it into none. Before it runs it has to be in a job, but
+//! not in the worker's. It ends with Work's sign-out like every other app.
+//!
+//! The returned process is pinned through
 //! [`WorkerIdentity::bind_process`]/[`WorkerIdentity::recheck_process`] and
 //! checked for the exact process object and executable before the primary
 //! thread is resumed. Dropping a prepared application aborts only this owned
@@ -27,11 +37,13 @@
 mod provision;
 
 use super::{
-    BoundProcess, WorkerIdentity, ensure_no_thread_impersonation, owned, process_creation, raw,
-    token_evidence, valid_process_pid,
+    BoundProcess, WorkerIdentity, ensure_no_thread_impersonation, owned, package, process_creation,
+    raw, token_evidence, valid_process_pid,
 };
-use crate::process::ApplicationJob;
+use crate::process::{ApplicationJob, own_job_process_ids};
+use crate::workstation::store_apps::Found;
 use anyhow::{Context, Result, bail, ensure};
+use butterpollo_session::workstation::store_app::StoreProgram;
 use std::{
     ffi::OsStr, mem::size_of, os::windows::io::OwnedHandle, path::Path, sync::Arc, time::Instant,
 };
@@ -49,9 +61,11 @@ use windows::{
         System::{
             JobObjects::IsProcessInJob,
             Threading::{
-                CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, EXTENDED_STARTUPINFO_PRESENT,
-                GetCurrentProcess, GetProcessId, PROCESS_INFORMATION, PROCESS_NAME_NATIVE,
-                QueryFullProcessImageNameW, ResumeThread, SuspendThread, TerminateProcess,
+                CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
+                EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetProcessId,
+                PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_NATIVE,
+                QueryFullProcessImageNameW, ResumeThread, STARTUPINFOW, SuspendThread,
+                TerminateProcess,
             },
             WindowsProgramming::DRIVE_FIXED,
         },
@@ -89,6 +103,8 @@ struct PinnedExecutable {
     launch_path: String,
     nt_path: Vec<u16>,
     identity: FileIdentity,
+    /// An app from the Store, by the word of the host.
+    store: bool,
 }
 
 /// One executable explicitly approved by the local trusted allowlist. The
@@ -110,7 +126,8 @@ pub struct PreparedApplication {
     bound: Option<BoundProcess>,
     process: Option<OwnedHandle>,
     thread: Option<OwnedHandle>,
-    rollback: ApplicationJob,
+    /// `None` for an app from the Store: no job of ours may be around it.
+    rollback: Option<ApplicationJob>,
     shell: Option<ApprovedExecutable>,
     suspended: bool,
 }
@@ -120,6 +137,11 @@ impl ApprovedExecutable {
     /// not bypass the single running instance check.
     pub fn same_file(&self, other: &Self) -> bool {
         self.inner.identity == other.inner.identity
+    }
+
+    /// This flag is covered by the digest of the program provisioned by the host.
+    pub fn is_store_app(&self) -> bool {
+        self.inner.store
     }
 
     pub(in crate::workstation) fn path(&self) -> &Path {
@@ -137,10 +159,12 @@ impl ApprovedExecutable {
 
     /// An existing process must still match the approved image and be
     /// independently pinned by the worker. The path alone cannot prove
-    /// that a process created before approval ran this version of the file.
+    /// that a process created before approval ran this version of the file, and an app from
+    /// the Store must also run as its approved package.
     pub fn verify_instance(&self, bound: &BoundProcess) -> Result<()> {
         self.verify()?;
-        validate_exact_image(&self.inner.nt_path, &process_native_path(&bound.process)?)
+        validate_exact_image(&self.inner.nt_path, &process_native_path(&bound.process)?)?;
+        package::verify(&bound.process, &self.inner.launch_path)
     }
 
     /// Pin an absolute local `.exe` path already selected by the local trusted
@@ -149,20 +173,37 @@ impl ApprovedExecutable {
     /// refused. The returned pin holds read-only handles that deny writes,
     /// deletes and ancestor renames and verifies path/file identity before use.
     pub fn pin(path: &Path) -> Result<Self> {
+        Self::open(path, false, false)
+    }
+
+    /// [`Self::pin`] for a program Rubylight just looked up. Only here a program gets the mark of
+    /// an app from the Store.
+    pub(in crate::workstation) fn pin_found(found: &Found) -> Result<Self> {
+        Self::open(found.path(), found.is_store_app(), false)
+    }
+
+    /// `closed_store`: a limited account may open what is in the folder `WindowsApps`, but not the
+    /// folder itself. The worker passes over that one for a Store app. The program is held open as
+    /// always, and that is what keeps every folder above it in place.
+    fn open(path: &Path, store: bool, closed_store: bool) -> Result<Self> {
         ensure_no_thread_impersonation("launcher")?;
         let text = path
             .to_str()
             .context("workstation executable path is invalid")?;
         let (drive_root, components) = parse_executable_path(text)?;
         validate_fixed_drive(drive_root)?;
+        ensure!(
+            !store || StoreProgram::parse(text).is_some(),
+            "workstation executable is not in a package"
+        );
         let (_, directories) = components
             .split_last()
             .context("workstation executable path is invalid")?;
         let mut ancestors = Vec::with_capacity(directories.len());
-        let mut prefix = String::from(drive_root);
-        for directory in directories {
-            prefix.push_str(directory);
-            prefix.push('\\');
+        for (folder, prefix) in folders(drive_root, directories) {
+            if store && closed_store && folder == Folder::Store {
+                continue;
+            }
             ancestors.push(open_pinned_directory(&verbatim_z(&prefix))?);
         }
         let handle = open_readonly_file(&verbatim_z(text))?;
@@ -179,6 +220,7 @@ impl ApprovedExecutable {
                 launch_path: win32,
                 nt_path,
                 identity,
+                store,
             }),
         };
         pinned.verify()?;
@@ -258,6 +300,11 @@ impl WorkerIdentity {
             "workstation worker is not in its job"
         );
         let inner = &image.inner;
+        // Our jobs and a Store app must never meet, whoever forgot the mark.
+        ensure!(
+            inner.store == StoreProgram::parse(&inner.launch_path).is_some(),
+            "workstation application was not looked up as a package"
+        );
         let application = wide_z(&inner.launch_path);
         let directory = Path::new(&inner.launch_path)
             .parent()
@@ -274,15 +321,14 @@ impl WorkerIdentity {
             // Disable command processor AutoRun. Both executable paths are pinned.
             command.extend(wide_z(" /d"));
         }
-        let rollback = ApplicationJob::new()?;
+        let rollback = (!inner.store).then(ApplicationJob::new).transpose()?;
         let mut info = PROCESS_INFORMATION::default();
-        rollback.with_startup(|startup| {
+        let mut create = |startup: *const STARTUPINFOW, how: PROCESS_CREATION_FLAGS| {
             // SAFETY: application, directory and command are live NUL-terminated UTF-16
-            // buffers, startup references the live extended job attribute list,
-            // `info` is a writable local, handles are not inherited, no custom
-            // environment or desktop are passed, and
-            // the creation flags only create a suspended process in the
-            // worker's own token, session, desktop and job.
+            // buffers, startup is sized and references the live job attribute list if `how`
+            // announces one, `info` is a writable local, handles are not inherited, no
+            // custom environment or desktop are passed, and the creation flags only create
+            // a suspended process in the worker's own token, session and desktop.
             unsafe {
                 CreateProcessW(
                     PCWSTR(application.as_ptr()),
@@ -290,7 +336,7 @@ impl WorkerIdentity {
                     None,
                     None,
                     false,
-                    CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                    CREATE_SUSPENDED | CREATE_NO_WINDOW | how,
                     None,
                     PCWSTR(directory.as_ptr()),
                     startup,
@@ -298,7 +344,17 @@ impl WorkerIdentity {
                 )
             }
             .context("cannot start workstation application")
-        })?;
+        };
+        match &rollback {
+            Some(job) => job.with_startup(|startup| create(startup, EXTENDED_STARTUPINFO_PRESENT)),
+            None => {
+                let startup = STARTUPINFOW {
+                    cb: size_of::<STARTUPINFOW>() as u32,
+                    ..Default::default()
+                };
+                create(&startup, CREATE_BREAKAWAY_FROM_JOB)
+            }
+        }?;
 
         let process = owned(info.hProcess);
         let thread = owned(info.hThread);
@@ -321,8 +377,8 @@ impl WorkerIdentity {
         ensure_no_thread_impersonation("launcher")?;
         self.recheck()?;
         image.verify()?;
-        require_child_job(
-            &prepared.rollback,
+        image.require_job(
+            prepared.rollback.as_ref(),
             prepared
                 .process
                 .as_ref()
@@ -354,8 +410,8 @@ impl WorkerIdentity {
         ensure_no_thread_impersonation("launcher")?;
         self.recheck()?;
         image.verify()?;
-        require_child_job(
-            &prepared.rollback,
+        image.require_job(
+            prepared.rollback.as_ref(),
             prepared
                 .process
                 .as_ref()
@@ -392,10 +448,11 @@ impl PreparedApplication {
     pub fn start_terminal(mut self, until: Instant) -> Result<BoundProcess> {
         let shell = self.shell.take().context("missing console client")?;
         let host = self.resume(until)?;
+        let job = self.rollback.as_ref().context("missing launch job")?;
         loop {
             ensure!(Instant::now() < until, "console unavailable");
             self.worker.recheck_process(&host)?;
-            for pid in self.rollback.process_ids()? {
+            for pid in job.process_ids()? {
                 if pid != host.pid() {
                     let client = self.worker.bind_process(pid)?;
                     shell.verify_instance(&client)?;
@@ -421,7 +478,7 @@ impl PreparedApplication {
             .as_ref()
             .context("workstation application process is unavailable")?;
         verify_launched_process(&bound, &self.image, process)?;
-        require_child_job(&self.rollback, process)?;
+        self.image.require_job(self.rollback.as_ref(), process)?;
         ensure_no_thread_impersonation("launcher")?;
         self.worker.recheck()?;
         self.image.verify()?;
@@ -430,7 +487,9 @@ impl PreparedApplication {
             .thread
             .as_ref()
             .context("workstation application thread is unavailable")?;
-        self.rollback.preserve()?;
+        if let Some(job) = &self.rollback {
+            job.preserve()?;
+        }
         ensure!(
             Instant::now() < until,
             "workstation application approval expired"
@@ -465,7 +524,9 @@ impl Drop for PreparedApplication {
         if let (Some(thread), Some(process)) = (&self.thread, &self.process) {
             // On an orderly cancellation use the exact process and thread
             // handles so an unexpectedly resumed instance is left alone.
-            let _ = self.rollback.preserve();
+            if let Some(job) = &self.rollback {
+                let _ = job.preserve();
+            }
             abort_still_suspended(thread, process);
         }
     }
@@ -525,7 +586,7 @@ fn verify_launched_process(
         &image.inner.nt_path,
         &process_native_path(bound.process.as_ref())?,
     )?;
-    Ok(())
+    package::verify(process, &image.inner.launch_path)
 }
 
 fn validate_launch_identity(
@@ -561,18 +622,47 @@ fn validate_job_membership(worker_in_job: bool, child_in_job: bool) -> Result<()
     Ok(())
 }
 
-/// Windows only makes a process in `launch` that is in the worker's own job too: it nests
-/// `launch` in there. That the process is in some job proves nothing, because with Modern
-/// Standby every process is.
-fn require_child_job(launch: &ApplicationJob, process: &OwnedHandle) -> Result<()> {
-    validate_job_membership(current_process_in_job()?, launch.holds(process)?)
+/// Windows groups every copy of a Store app itself. Without that group it does not run as an app
+/// of its package, and in the worker's job the person's own copy could end up there too.
+fn validate_store_job(own: &[u32], worker: u32, child: u32, child_in_job: bool) -> Result<()> {
+    ensure!(
+        own.contains(&worker) && child_in_job && !own.contains(&child),
+        "workstation Store app is not in a group of its own"
+    );
+    Ok(())
+}
+
+impl ApprovedExecutable {
+    /// Where the suspended program has to be before it may run.
+    fn require_job(&self, launch: Option<&ApplicationJob>, process: &OwnedHandle) -> Result<()> {
+        if !self.inner.store {
+            return validate_job_membership(
+                current_process_in_job()?,
+                launch.context("missing launch job")?.holds(process)?,
+            );
+        }
+        // SAFETY: `process` is a live returned process handle.
+        let child = unsafe { GetProcessId(raw(process)) };
+        validate_store_job(
+            &own_job_process_ids()?,
+            std::process::id(),
+            child,
+            process_in_job(raw(process))?,
+        )
+    }
 }
 
 fn current_process_in_job() -> Result<bool> {
-    let mut in_job = BOOL(0);
     // SAFETY: GetCurrentProcess returns a pseudo handle for this process and
-    // has no preconditions; `in_job` is a writable local BOOL.
-    unsafe { IsProcessInJob(GetCurrentProcess(), None, &mut in_job) }
+    // has no preconditions.
+    process_in_job(unsafe { GetCurrentProcess() })
+}
+
+fn process_in_job(process: windows::Win32::Foundation::HANDLE) -> Result<bool> {
+    let mut in_job = BOOL(0);
+    // SAFETY: `process` is a live process or current-process pseudo handle for
+    // this call and `in_job` is a writable local BOOL.
+    unsafe { IsProcessInJob(process, None, &mut in_job) }
         .context("cannot verify workstation job membership")?;
     Ok(in_job.as_bool())
 }
@@ -637,6 +727,35 @@ fn validate_fixed_drive(drive_root: &str) -> Result<()> {
         "workstation executable must be on a local fixed drive"
     );
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folder {
+    /// `WindowsApps`, where Windows keeps the packages.
+    Store,
+    Other,
+}
+
+/// Every folder on the way to a program, from the drive on. Inside a package a folder may have
+/// any name, so only the first `WindowsApps` is the one.
+fn folders<'a>(
+    drive_root: &'a str,
+    names: &'a [&'a str],
+) -> impl Iterator<Item = (Folder, String)> + 'a {
+    let store = names
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case("WindowsApps"));
+    let mut path = String::from(drive_root);
+    names.iter().enumerate().map(move |(index, name)| {
+        path.push_str(name);
+        path.push('\\');
+        let folder = if Some(index) == store {
+            Folder::Store
+        } else {
+            Folder::Other
+        };
+        (folder, path.clone())
+    })
 }
 
 fn open_pinned_directory(wide: &[u16]) -> Result<OwnedHandle> {
@@ -1071,6 +1190,55 @@ mod tests {
         validate_job_membership(true, true).unwrap();
         assert!(validate_job_membership(false, true).is_err());
         assert!(validate_job_membership(true, false).is_err());
+
+        // The worker is 7, an ordinary program of Work is 8, the Store app is 9.
+        validate_store_job(&[7, 8], 7, 9, true).unwrap();
+        assert!(validate_store_job(&[7, 8], 7, 9, false).is_err());
+        assert!(validate_store_job(&[7, 8, 9], 7, 9, true).is_err());
+        // An answer without the worker is about another job.
+        assert!(validate_store_job(&[], 7, 9, true).is_err());
+        assert!(validate_store_job(&[8], 7, 9, true).is_err());
+    }
+
+    #[test]
+    fn only_the_folder_of_all_packages_is_passed_over() {
+        let kinds = |path: &str| {
+            let (root, names) = parse_executable_path(path).unwrap();
+            folders(root, &names[..names.len() - 1]).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(r"C:\Program Files\WindowsApps\A_1.0.0.0_x64__1234567890abc\WindowsApps\a.exe"),
+            [
+                (Folder::Other, r"C:\Program Files\".to_owned()),
+                (Folder::Store, r"C:\Program Files\WindowsApps\".to_owned()),
+                (
+                    Folder::Other,
+                    r"C:\Program Files\WindowsApps\A_1.0.0.0_x64__1234567890abc\".to_owned()
+                ),
+                (
+                    Folder::Other,
+                    r"C:\Program Files\WindowsApps\A_1.0.0.0_x64__1234567890abc\WindowsApps\"
+                        .to_owned()
+                ),
+            ]
+        );
+        assert!(
+            kinds(r"C:\Program Files\App\app.exe")
+                .iter()
+                .all(|(folder, _)| *folder == Folder::Other)
+        );
+    }
+
+    /// The mark alone makes no Store app, and a path of one needs it.
+    #[test]
+    fn a_program_outside_the_package_folder_never_gets_the_mark() -> Result<()> {
+        let path = std::env::current_exe()?;
+        let path = path.to_str().context("test image path unavailable")?;
+        let path = Path::new(path.strip_prefix(r"\\?\").unwrap_or(path));
+        assert!(ApprovedExecutable::open(path, true, false).is_err());
+        assert!(ApprovedExecutable::open(path, true, true).is_err());
+        assert!(!ApprovedExecutable::pin(path)?.inner.store);
+        Ok(())
     }
 
     #[test]

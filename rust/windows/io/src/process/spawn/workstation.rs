@@ -1,9 +1,17 @@
 //! Narrow SYSTEM-console launch of the fixed workstation helper in a verified
-//! signed-in user's session.
+//! signed-in user's session, and the jobs around it and its programs.
+//!
+//! The worker's own job lets a process leave it if its creator asks for that. Only the worker does,
+//! for an app from the Store: Windows puts every copy of one into a group of its own, and a job of
+//! ours around it would be in the way (see `identity::launch`). Every other program starts in a job
+//! of its own inside the worker's, which never allows it. Windows goes by that innermost job, so
+//! neither such a program nor what it starts leaves it on its own. The job is there to clean up,
+//! not to hold a program against its own account, which can name the worker as a parent too.
 
 use super::super::{Process, owned, raw, wide};
 use super::{AttributeList, command_line, environment, environment_block, job_object};
 use crate::process::{console_session, current_session, is_system, process_session};
+use crate::user_folder::Impersonation;
 use crate::workstation::supervisor::{LaunchTarget, valid_pipe_id};
 use crate::workstation::{
     identity::{self, TokenEvidence},
@@ -24,7 +32,8 @@ use windows::{
         Security::{DuplicateTokenEx, SecurityIdentification, TOKEN_ALL_ACCESS, TokenPrimary},
         System::{
             JobObjects::{
-                AssignProcessToJobObject, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                AssignProcessToJobObject, IsProcessInJob, JOB_OBJECT_LIMIT,
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
                 SetInformationJobObject,
             },
@@ -64,11 +73,11 @@ impl Process {
         image.duplicate_for_worker(self.handle.as_handle())
     }
 
-    /// Only for a workstation worker job initially created with the single
-    /// kill-on-close limit below. Keep all processes in the job. A broker
-    /// crash must not discard the user's work once an app can run.
+    /// Only for the worker's job from [`helper_job`]. Keep all processes in
+    /// the job. A broker crash must not discard the user's work once an app
+    /// can run. An app from the Store may go on leaving it.
     pub(crate) fn preserve_workstation_applications(&self) -> Result<()> {
-        preserve_job(&self.job)
+        keep_worker_job(&self.job)
     }
 }
 
@@ -116,13 +125,28 @@ impl ApplicationJob {
         crate::process::control::job_process_ids(&self.0)
     }
 
+    /// The program goes on when this handle closes. It stays in the job.
     pub(crate) fn preserve(&self) -> Result<()> {
-        preserve_job(&self.0)
+        set_limits(&self.0, JOB_OBJECT_LIMIT(0))
     }
 }
 
-fn preserve_job(job: &OwnedHandle) -> Result<()> {
-    let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+/// The job of a helper of ours, ended with the host. Only the worker starts programs.
+fn helper_job(is_worker: bool) -> Result<OwnedHandle> {
+    job_object(if is_worker {
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
+    } else {
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    })
+}
+
+fn keep_worker_job(job: &OwnedHandle) -> Result<()> {
+    set_limits(job, JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+}
+
+fn set_limits(job: &OwnedHandle, flags: JOB_OBJECT_LIMIT) -> Result<()> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = flags;
     // SAFETY: the job is owned and the sized limits live through the call.
     unsafe {
         SetInformationJobObject(
@@ -140,26 +164,14 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
     target.recheck()?;
     validate_host()?;
 
-    let session = target.session();
-    let account_sid = target.account_sid();
-    let logon_luid = target.logon_luid();
-    validate_expected_identity(session, account_sid, logon_luid)?;
-
-    let queried = query_user_token(session)?;
-    let queried_facts = identity::read_token(&queried)?;
-    validate_token_facts(&queried_facts, session, account_sid, logon_luid)?;
-    let token = duplicate_primary(&queried)?;
-    drop(queried);
-    let duplicated_facts = identity::read_token(&token)?;
-    validate_token_facts(&duplicated_facts, session, account_sid, logon_luid)?;
-
+    let token = limited_token(target)?;
     let program =
         std::env::current_exe().context("cannot locate the workstation helper executable")?;
     let is_worker = target.is_worker();
     let args = helper_arguments(is_worker, std::process::id(), pipe_id);
     let flags = helper_flags(is_worker);
     let env = environment_block(environment(Some(&token))?, &BTreeMap::new())?;
-    let job = job_object(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+    let job = helper_job(is_worker)?;
     let started = start(&token, &program, &args, &env, flags)
         .context("cannot start the workstation helper")?;
     let process = Process {
@@ -183,7 +195,7 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
                     .context("cannot start the reader of the workstation worker's job")
             })?;
         }
-        verify_launched_process(&process, session, account_sid, logon_luid)?;
+        verify_launched_process(&process.handle, process.pid, target)?;
         target.recheck()?;
         validate_host()?;
         // SAFETY: `thread` is this suspended child's owned primary thread handle.
@@ -203,6 +215,61 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
     Ok(process)
 }
 
+/// A copy of a program at the PC that never runs. It ends with this.
+pub(crate) struct SuspendedCopy(OwnedHandle);
+
+impl SuspendedCopy {
+    /// As the PC's signed-in user would start `program`, but suspended and in no job of ours.
+    ///
+    /// The host acts as that user while Windows creates it. SYSTEM itself may open every program
+    /// from the Store, and Windows then starts it as an ordinary one, without its package.
+    pub(crate) fn create(target: &LaunchTarget, program: &Path) -> Result<Self> {
+        ensure!(!target.is_worker(), "not the PC's own session");
+        target.recheck()?;
+        validate_host()?;
+        let token = limited_token(target)?;
+        let flags = suspended_flags() | CREATE_BREAKAWAY_FROM_JOB;
+        let env = environment_block(environment(Some(&token))?, &BTreeMap::new())?;
+        let Started { process, pid, .. } =
+            start_as(&token, program, &[], &env, flags, Some(&token))?;
+        let copy = Self(process);
+        verify_launched_process(&copy.0, pid, target)?;
+        Ok(copy)
+    }
+
+    pub(crate) fn process(&self) -> &OwnedHandle {
+        &self.0
+    }
+}
+
+impl Drop for SuspendedCopy {
+    fn drop(&mut self) {
+        // SAFETY: this owns the handle of a process that nobody ever resumed.
+        unsafe {
+            let _ = TerminateProcess(raw(&self.0), 1);
+            // The next copy must not meet this one.
+            WaitForSingleObject(raw(&self.0), 2000);
+        }
+    }
+}
+
+/// The token of the user `target` names, never an elevated one.
+fn limited_token(target: &LaunchTarget) -> Result<OwnedHandle> {
+    let session = target.session();
+    let account_sid = target.account_sid();
+    let logon_luid = target.logon_luid();
+    validate_expected_identity(session, account_sid, logon_luid)?;
+
+    let queried = query_user_token(session)?;
+    let queried_facts = identity::read_token(&queried)?;
+    validate_token_facts(&queried_facts, session, account_sid, logon_luid)?;
+    let token = duplicate_primary(&queried)?;
+    drop(queried);
+    let duplicated_facts = identity::read_token(&token)?;
+    validate_token_facts(&duplicated_facts, session, account_sid, logon_luid)?;
+    Ok(token)
+}
+
 /// Put our own job around a helper that has not run yet.
 fn enclose(job: &OwnedHandle, helper: &OwnedHandle) -> Result<()> {
     // SAFETY: both handles are owned and live for the synchronous job assignment.
@@ -217,6 +284,16 @@ fn start(
     env: &[u16],
     flags: PROCESS_CREATION_FLAGS,
 ) -> Result<Started> {
+    start_as(token, program, args, env, flags, None)
+}
+fn start_as(
+    token: &OwnedHandle,
+    program: &Path,
+    args: &[OsString],
+    env: &[u16],
+    flags: PROCESS_CREATION_FLAGS,
+    acting: Option<&OwnedHandle>,
+) -> Result<Started> {
     let line = command_line(program, args)?;
     let program = wide(program.as_os_str())?;
     let mut line = wide(OsStr::new(&line))?;
@@ -229,6 +306,7 @@ fn start(
         ..Default::default()
     };
     let mut info = PROCESS_INFORMATION::default();
+    let _user = Impersonation::begin(acting)?;
     // SAFETY: `token` is the validated primary user token; `program`, `line`, `env`,
     // `desktop`, and `startup` are NUL-terminated or sized live locals that outlive the
     // call; `info` is a writable local; no handles are inherited and no stdio is set.
@@ -255,11 +333,14 @@ fn start(
     })
 }
 
+fn suspended_flags() -> PROCESS_CREATION_FLAGS {
+    CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
+}
+
 fn helper_flags(is_worker: bool) -> PROCESS_CREATION_FLAGS {
-    let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT;
+    let flags = suspended_flags();
     // The existing service job permits an independent lifetime. Only the
-    // fixed worker uses it. Its new private job forbids app breakaway, and
-    // DETACHED_PROCESS keeps the CUI worker console-free so AttachConsole can
+    // fixed worker uses it. DETACHED_PROCESS keeps the CUI worker console-free so AttachConsole can
     // inspect an integrated limited-user terminal without ERROR_ACCESS_DENIED.
     if is_worker {
         flags | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB
@@ -380,21 +461,22 @@ fn validate_process_identity(
     Ok(())
 }
 
-fn verify_launched_process(
-    process: &Process,
-    session: u32,
-    account_sid: &str,
-    logon_luid: u64,
-) -> Result<()> {
-    // SAFETY: `process.handle` is this child's owned handle; a zero timeout only observes it.
-    let state = unsafe { WaitForSingleObject(raw(&process.handle), 0) };
+fn verify_launched_process(process: &OwnedHandle, pid: u32, target: &LaunchTarget) -> Result<()> {
+    // SAFETY: `process` is this child's owned handle; a zero timeout only observes it.
+    let state = unsafe { WaitForSingleObject(raw(process), 0) };
     ensure!(
         state == WAIT_TIMEOUT,
         "workstation helper process exited before resume"
     );
-    let actual_session = process_session(process.pid)?;
-    let facts = identity::token_evidence(raw(&process.handle))?;
-    validate_process_identity(actual_session, &facts, session, account_sid, logon_luid)
+    let actual_session = process_session(pid)?;
+    let facts = identity::token_evidence(raw(process))?;
+    validate_process_identity(
+        actual_session,
+        &facts,
+        target.session(),
+        target.account_sid(),
+        target.logon_luid(),
+    )
 }
 
 #[cfg(test)]

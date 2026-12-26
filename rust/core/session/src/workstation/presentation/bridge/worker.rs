@@ -372,6 +372,11 @@ where
                     Reply::InputOpened {
                         stream: self.sequence,
                         supported: self.input.is_some(),
+                        stop: self
+                            .input
+                            .is_none()
+                            .then(|| self.source.input_refused_by())
+                            .flatten(),
                     },
                     None,
                 )
@@ -627,7 +632,13 @@ mod tests {
                 )))
             }
             fn open_input(&mut self) -> Result<Option<Box<dyn Endpoint>>> {
+                if self.fault == "no keyboard" {
+                    return Ok(None);
+                }
                 Ok(Some(Box::new(Sink(self.delivered.clone(), self.fault))))
+            }
+            fn input_refused_by(&self) -> Option<InputStop> {
+                (self.fault == "no keyboard").then_some(InputStop::NotInFront)
             }
             fn observe_and_pin_target(&mut self, _: InputTarget) -> Result<Option<TargetPin>> {
                 Ok((self.fault != "beside").then(|| Box::new(|_| true) as TargetPin))
@@ -648,7 +659,14 @@ mod tests {
                 unreachable!()
             }
         }
-        for fault in ["none", "refused", "beside", "topology", "source"] {
+        for fault in [
+            "none",
+            "refused",
+            "beside",
+            "topology",
+            "source",
+            "no keyboard",
+        ] {
             let delivered = Arc::new(AtomicBool::new(false));
             let binding = Binding::new(
                 5,
@@ -672,6 +690,22 @@ mod tests {
             active.sequence = 4;
             active.last_picture = Some(3);
             active.workspace_displays().unwrap();
+            if fault == "no keyboard" {
+                let open = Request::OpenInput { image: 3 };
+                active.port.request = Some(encode(key, 5, open).unwrap());
+                assert!(worker.pump().unwrap());
+                // The host's log gets the reason why there is none.
+                let reply = worker.active.unwrap().port.reply.unwrap();
+                assert!(matches!(
+                    decode::<Reply>(key, 5, &reply),
+                    Ok(Reply::InputOpened {
+                        supported: false,
+                        stop: Some(InputStop::NotInFront),
+                        ..
+                    })
+                ));
+                continue;
+            }
             active.input = super::super::input::Route::open(4, &mut active.source).unwrap();
             active.port.request = Some(
                 encode(

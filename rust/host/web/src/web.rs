@@ -196,7 +196,7 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
     // Work grants are private console state. Automation scopes must never
     // confer workstation administration, even through a future wildcard.
-    if api_token && path == "/api/workstations" {
+    if api_token && path.starts_with(workstations::PATH) {
         return error(
             StatusCode::FORBIDDEN,
             "Workstations requires a signed-in console.",
@@ -375,8 +375,11 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
-    if path == "/api/workstations" {
+    if path == workstations::PATH {
         return workstations::handle(h, method, body).await;
+    }
+    if path == workstations::STORE_APPS {
+        return workstations::store_apps(method).await;
     }
     if path == assistant::PATH {
         return assistant::handle(&h, method, body).await;

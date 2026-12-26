@@ -31,6 +31,12 @@ fn log_stop(stop: Option<InputStop>) {
     tracing::info!(reason, "the worker let go of the input of a window of Work");
 }
 
+/// One line each time the worker found no keyboard for a window: the reason.
+fn log_no_keyboard(stop: Option<InputStop>) {
+    let reason = stop.map_or("unknown", InputStop::code);
+    tracing::info!(reason, "the worker found no keyboard for a window of Work");
+}
+
 /// Whether the log should say now that a press did nothing. `said` is when it last did.
 fn says_again(said: &mut Option<Instant>, now: Instant) -> bool {
     let lately = said.is_some_and(|said| now.saturating_duration_since(said) < SAID_LATELY);
@@ -55,7 +61,14 @@ pub(super) fn open<P: Port + Send + 'static>(
     let opened = exchange(worker, |channel| {
         let image = channel.last_picture.ok_or(ProviderError::Unavailable)?;
         match channel.call(Request::OpenInput { image }, Instant::now() + WAIT)? {
-            Reply::InputOpened { stream, supported } if stream == channel.sequence => {
+            Reply::InputOpened {
+                stream,
+                supported,
+                stop,
+            } if stream == channel.sequence => {
+                if !supported {
+                    log_no_keyboard(stop);
+                }
                 Ok(supported.then(|| (stream, channel.released.clone())))
             }
             _ => Err(ProviderError::Unavailable),

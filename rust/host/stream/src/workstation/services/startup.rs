@@ -8,11 +8,12 @@ use butterpollo_media_policy::{
 };
 use butterpollo_session::workstation::child::ChildDesktop;
 use butterpollo_session::workstation::setup::{self, SetupRepairKind, WorkstationProvisioning};
-#[cfg(any(windows, test))]
-use butterpollo_session::workstation::supervisor::Refusal;
+use butterpollo_session::workstation::store_app::Refusal;
 use butterpollo_session::workstation::supervisor::{RefusalReason, RefusalStep};
 #[cfg(windows)]
 use butterpollo_win_io::workstation::Edition;
+#[cfg(windows)]
+use butterpollo_win_io::workstation::store_apps::{Found, installed_program};
 use butterpollo_win_io::workstation::supervisor::setup as native;
 use butterpollo_win_io::workstation::{
     SignedIn,
@@ -129,7 +130,8 @@ fn sign_in_reason(
     guarded: impl FnOnce() -> Option<bool>,
 ) -> &'static str {
     let refused = matches!(
-        Refusal::from_error(error).and_then(|refusal| refusal.step),
+        butterpollo_session::workstation::supervisor::Refusal::from_error(error)
+            .and_then(|refusal| refusal.step),
         Some(RefusalStep::Disconnected | RefusalStep::ExtendedDisconnect)
     );
     if refused && guarded() == Some(true) {
@@ -199,28 +201,67 @@ pub(crate) struct Setup {
     /// The PC a test stands on instead of this one.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) pretended: Mutex<Option<butterpollo_session::nucleus::mode::Facts>>,
-    /// The approved applications Work goes on without.
-    left_out: Mutex<LeftOut>,
+    /// The approved applications, and which of them Work goes on without.
+    offered: Mutex<Offered>,
 }
 
 /// The check decides which applications Work offers. Every later session opens
 /// them again, and one can be gone or in use by then.
 #[derive(Default)]
-struct LeftOut {
-    applications: Vec<(u64, String)>,
+struct Offered {
+    applications: Vec<LeftOut>,
     checked: Vec<u64>,
     newest: WorkerLink,
 }
 
-impl LeftOut {
-    fn names(&self) -> Vec<&str> {
-        let newest = self.newest.left_out();
-        self.applications
-            .iter()
-            .filter(|(id, _)| self.checked.contains(id) || newest.contains(id))
-            .map(|(_, name)| name.as_str())
-            .collect()
-    }
+/// An approved application Work goes on without.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub id: u64,
+    pub name: String,
+    /// Why, where Rubylight knows it: an app from the Microsoft Store.
+    pub reason: Option<Refusal>,
+}
+
+/// The approved applications that the last check or the newest session could not open.
+pub fn left_out(h: &Shared) -> Vec<LeftOut> {
+    let offered = h.work_setup.offered.lock().unwrap();
+    let newest = offered.newest.left_out();
+
+    let missing = |app: &LeftOut| match newest.get(&app.id) {
+        // The app can have changed since the check.
+        Some(&reason) => Some(LeftOut {
+            reason: reason.or(app.reason),
+            ..app.clone()
+        }),
+        None => offered.checked.contains(&app.id).then(|| app.clone()),
+    };
+    offered.applications.iter().filter_map(missing).collect()
+}
+
+fn note_left_out(
+    h: &Shared,
+    policy: &WorkstationProvisioning,
+    refused: &BTreeMap<u64, Refusal>,
+    opens: impl Fn(u64) -> bool,
+    newest: WorkerLink,
+) {
+    let applications = policy.applications.iter();
+    *h.work_setup.offered.lock().unwrap() = Offered {
+        checked: applications
+            .clone()
+            .map(|app| app.id)
+            .filter(|&id| !opens(id))
+            .collect(),
+        applications: applications
+            .map(|app| LeftOut {
+                id: app.id,
+                name: app.display_name(),
+                reason: refused.get(&app.id).copied(),
+            })
+            .collect(),
+        newest,
+    };
 }
 
 impl Setup {
@@ -260,11 +301,18 @@ pub fn cleanup_pending(h: &Shared, open: bool) -> bool {
 /// Let a test stand behind a check that passed, with `gone` missing from the newest session.
 #[cfg(any(test, feature = "test-support"))]
 pub fn pretend_checked(h: &Shared, gone: &[&str]) {
-    let applications: Vec<_> = (1..).zip(gone.iter().map(ToString::to_string)).collect();
+    let applications: Vec<_> = (1..)
+        .zip(gone)
+        .map(|(id, name)| LeftOut {
+            id,
+            name: name.to_string(),
+            reason: None,
+        })
+        .collect();
     let newest = WorkerLink::default();
-    newest.leave_out(&applications.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    newest.leave_out(applications.iter().map(|app| (app.id, None)).collect());
     report(&h.directory, READY);
-    *h.work_setup.left_out.lock().unwrap() = LeftOut {
+    *h.work_setup.offered.lock().unwrap() = Offered {
         applications,
         checked: Vec::new(),
         newest,
@@ -305,7 +353,11 @@ pub fn setup_state(h: &Shared) -> (&'static str, String) {
         SIGN_OUT => "needs_sign_out",
         _ => "blocked",
     };
-    let names = h.work_setup.left_out.lock().unwrap().names().join(", ");
+    let names = left_out(h)
+        .into_iter()
+        .map(|app| app.name)
+        .collect::<Vec<_>>()
+        .join(", ");
     if state == "ready" && !names.is_empty() {
         return (
             state,
@@ -1011,16 +1063,49 @@ fn install(
     let needs_one = policy.presentation_default == setup::PresentationMode::Apps;
     let mut apps = Approved::new();
     let mut images = vec![];
+    let refused = BTreeMap::new();
+    #[cfg(windows)]
+    let mut refused = refused;
     // One wait for all of them together, as at each session's start.
     let until = patience_ends();
     for app in &policy.applications {
         // One that is gone must not take the others with it.
-        let Ok(image) = pin_application(&app.path, until) else {
+        #[cfg(target_os = "linux")]
+        let program = app.path.as_path();
+        #[cfg(windows)]
+        let program = match installed_program(&app.path) {
+            Ok(program) => program,
+            Err(reason) => {
+                // Without a reason it is only left out.
+                refused.extend(reason.map(|reason| (app.id, reason)));
+                continue;
+            }
+        };
+        #[cfg(windows)]
+        let program = &program;
+        let Ok(image) = pin_application(program, until) else {
             continue;
         };
-        images.push(ApprovedApplication::new(app.id, &image, &video, &config).map_err(|_| CONFIG)?);
+        images.push(
+            ApprovedApplication::new(
+                app.id,
+                #[cfg(windows)]
+                &app.path,
+                &image,
+                &video,
+                &config,
+            )
+            .map_err(|_| CONFIG)?,
+        );
         apps.insert(app.id, Default::default());
     }
+    note_left_out(
+        h,
+        &policy,
+        &refused,
+        |id| apps.contains_key(&id),
+        WorkerLink::default(),
+    );
     if images.is_empty() && needs_one {
         return Err(NOTHING_OPENS.into());
     }
@@ -1073,11 +1158,21 @@ fn install(
     if !live(h) {
         return Err(DISABLED.into());
     }
-    let (proof, closed, restored) = in_turn(h, by_itself, |generation, gate| {
+    let (proof, closed, restored, unopened) = in_turn(h, by_itself, |generation, gate| {
         journal.prepare(1, vec![desktop(1)]).map_err(|_| RECOVER)?;
         h.work_setup.asked.store(true, Ordering::Release);
         drop(gate);
         let proof = measure(&mut check, &services, generation);
+        let unopened = check.unopened_applications().to_vec();
+        #[cfg(windows)]
+        let mut unopened = unopened;
+        #[cfg(windows)]
+        if proof.is_ok() {
+            for id in not_started(&mut check, &services, &images, &unopened, generation) {
+                refused.insert(id, Refusal::NotStarted);
+                unopened.push(id);
+            }
+        }
         let closed = check.end(generation).is_ok();
         // Always perform the independent ownership check, even on a failed
         // helper acknowledgement. An uncertain desktop remains journalled.
@@ -1087,9 +1182,8 @@ fn install(
             Err(error) => closed && restored && check.opens_once_more(error),
             Ok(_) => false,
         };
-        Ok(((proof, closed, restored), again))
+        Ok(((proof, closed, restored, unopened), again))
     })?;
-    let unopened = check.unopened_applications().to_vec();
     drop(check);
     let proof = measurement_result(proof, closed, restored)?;
     policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
@@ -1107,16 +1201,13 @@ fn install(
     }
     services.apps.retain(|id, _| !unopened.contains(id));
     services.initial = images.first().map_or(0, ApprovedApplication::id);
-    let applications = policy.applications.iter();
-    *h.work_setup.left_out.lock().unwrap() = LeftOut {
-        checked: applications
-            .clone()
-            .map(|app| app.id)
-            .filter(|id| !services.apps.contains_key(id))
-            .collect(),
-        applications: applications.map(|app| (app.id, app.name.clone())).collect(),
-        newest: services.worker.clone(),
-    };
+    note_left_out(
+        h,
+        &policy,
+        &refused,
+        |id| services.apps.contains_key(&id),
+        services.worker.clone(),
+    );
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
         && policy.playback
@@ -1175,10 +1266,11 @@ fn refused_check(stage: &'static str, error: &anyhow::Error, reason: &'static st
 }
 
 fn pin_application(
-    path: &Path,
+    #[cfg(windows)] program: &Found,
+    #[cfg(target_os = "linux")] program: &Path,
     until: Instant,
 ) -> std::result::Result<ApprovedExecutable, &'static str> {
-    patiently(path, until).map_err(|error| refused_check("application_err", &error, CONFIG))
+    patiently(program, until).map_err(|error| refused_check("application_err", &error, CONFIG))
 }
 
 fn measurement_result<T>(
@@ -1222,6 +1314,54 @@ fn measurement_result<T>(
         return Err(unclosed(None));
     }
     Ok(proof)
+}
+
+#[cfg(windows)]
+/// Offer only the Store apps that passed the check in both sessions. An interrupted check
+/// cannot establish that the package Windows has now is still the one the worker holds.
+fn not_started(
+    d: &mut impl ChildDesktop,
+    services: &DesktopServices,
+    images: &[ApprovedApplication],
+    unopened: &[u64],
+    generation: u64,
+) -> Vec<u64> {
+    let started = Instant::now();
+    let session = d
+        .pinned_worker(generation)
+        .ok()
+        .flatten()
+        .map(|pin| ProviderSession {
+            generation,
+            identity: pin.target,
+        });
+    let opened = images
+        .iter()
+        .filter(|app| app.is_store_app() && !unopened.contains(&app.id()));
+    let refused: Vec<u64> = opened
+        .filter(|app| {
+            let tried = session.as_ref().map(|session| {
+                services
+                    .worker
+                    .rehearse(session, app, &|| services.active())
+                    .map_err(|error| {
+                        // Not Windows' answer: something stopped the try itself.
+                        tracing::warn!(
+                            application = app.id(),
+                            "Work could not try an app from the Microsoft Store: {error:#}"
+                        );
+                    })
+            });
+            tried != Some(Ok(true))
+        })
+        .map(ApprovedApplication::id)
+        .collect();
+    tracing::debug!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        refused = refused.len(),
+        "Work tried its apps from the Microsoft Store"
+    );
+    refused
 }
 
 fn measure(
@@ -1294,6 +1434,8 @@ fn measure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use butterpollo_session::workstation::store_app::Unsupported;
+
     #[test]
     fn two_writers_of_one_setup_revision_have_exactly_one_winner() {
         let fixture = crate::state::test_support::Fixture::new();
@@ -1400,6 +1542,7 @@ mod tests {
         let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
         let program = Path::new(folder).join("app.exe");
         std::fs::write(&program, b"MZ").unwrap();
+        let found = installed_program(&program).unwrap();
         let writer = std::fs::OpenOptions::new()
             .write(true)
             .open(&program)
@@ -1408,7 +1551,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             drop(writer);
         });
-        pin_application(&program, Instant::now() + Duration::from_secs(30)).unwrap();
+        pin_application(&found, Instant::now() + Duration::from_secs(30)).unwrap();
         updater.join().unwrap();
     }
 
@@ -1437,10 +1580,10 @@ mod tests {
     fn a_missing_application_or_taken_port_blames_the_setup() {
         let fixture = crate::state::test_support::Fixture::new();
         let missing = fixture.host.directory.join("moved-away.exe");
-        assert_eq!(
-            pin_application(&missing, Instant::now()).err(),
-            Some(CONFIG)
-        );
+        #[cfg(windows)]
+        let missing = installed_program(&missing).unwrap();
+        let refused = pin_application(&missing, Instant::now());
+        assert_eq!(refused.err(), Some(CONFIG));
         let path = Path::new("workstation-setup-blocker-test");
         for message in [CONFIG, PORT_TAKEN, PORT_OVERLAP] {
             report(path, message);
@@ -1628,6 +1771,32 @@ mod tests {
         p["applications"].as_array_mut().unwrap().push(duplicate);
         assert!(!parses(&p));
         assert!(WorkstationProvisioning::parse_json(&[0; setup::MAX_POLICY_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn an_app_that_windows_refused_at_the_check_is_named_with_its_reason() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let policy = WorkstationProvisioning {
+            applications: [(1, "One"), (2, "Two"), (3, "Three")]
+                .map(|(id, name)| setup::ApprovedAppConfig {
+                    id,
+                    name: name.into(),
+                    path: format!(r"C:\Program Files\{name}\{name}.exe").into(),
+                })
+                .into(),
+            ..Default::default()
+        };
+        let refused = [(2, Refusal::NotStarted)].into();
+        note_left_out(host, &policy, &refused, |id| id == 1, WorkerLink::default());
+        let named: Vec<_> = left_out(host)
+            .into_iter()
+            .map(|app| (app.name, app.reason.map(Refusal::code)))
+            .collect();
+        assert_eq!(
+            named,
+            [("Two".into(), Some("not_started")), ("Three".into(), None)]
+        );
     }
 
     /// Windows, which confirms the end of the child session only when asked the nth time.
@@ -2332,25 +2501,41 @@ mod tests {
         let host = &fixture.host;
         report(&host.directory, READY);
         assert_eq!(setup_state(host), ("ready", READY.to_owned()));
+        let app = |id, name: &str, path: &str| setup::ApprovedAppConfig {
+            id,
+            name: name.into(),
+            path: path.into(),
+        };
+        let policy = WorkstationProvisioning {
+            applications: vec![
+                app(1, "Mail", r"C:\Mail\mail.exe"),
+                app(2, "Editor", r"C:\Editor\editor.exe"),
+                app(3, "", r"C:\Notes\Notes.exe"),
+            ],
+            ..Default::default()
+        };
+        let refused = BTreeMap::from([(1, Refusal::Unsupported(Unsupported::SharedWindow))]);
         let newest = WorkerLink::default();
-        *host.work_setup.left_out.lock().unwrap() = LeftOut {
-            applications: [(1, "Mail"), (2, "Notes"), (3, "Paint")]
-                .map(|(id, name)| (id, name.into()))
-                .into(),
-            checked: vec![1],
-            newest: newest.clone(),
-        };
-        let left_out = || {
+        note_left_out(host, &policy, &refused, |id| id != 1, newest.clone());
+        let expect = |names: &str, reasons: &[(u64, Option<Refusal>)]| {
             let (state, message) = setup_state(host);
-            assert_eq!(state, "ready");
-            message
+            assert!(state == "ready" && message.contains(&format!("can't open {names}. ")));
+            let found: Vec<_> = left_out(host)
+                .iter()
+                .map(|app| (app.id, app.reason))
+                .collect();
+            assert_eq!(found, reasons);
         };
-        assert!(left_out().contains("can't open Mail."));
+        let mail = (1, Some(Refusal::Unsupported(Unsupported::SharedWindow)));
+        expect("Mail", &[mail]);
         // A session after the check found another one gone, the one after that has it back.
-        newest.leave_out(&[3]);
-        assert!(left_out().contains("can't open Mail, Paint."));
-        newest.leave_out(&[]);
-        assert!(left_out().contains("can't open Mail."));
+        newest.leave_out([(2, Some(Refusal::Missing)), (3, None)].into());
+        expect(
+            "Mail, Editor, Notes.exe",
+            &[mail, (2, Some(Refusal::Missing)), (3, None)],
+        );
+        newest.leave_out(Default::default());
+        expect("Mail", &[mail]);
         report(&host.directory, MEASURE);
         assert_eq!(setup_state(host), ("blocked", MEASURE.to_owned()));
     }

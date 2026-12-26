@@ -1121,6 +1121,7 @@
         {portReservations}
         setupState={status.setup_state}
         setupMessage={status.setup_message}
+        leftOut={status.left_out}
         repair={status.repair ?? null}
         activeSessionRunning={Boolean(activeSession)}
         endingSession={sessionBusyAction === 'end_session'}

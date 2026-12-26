@@ -355,6 +355,9 @@ enum Reply {
     InputOpened {
         stream: u64,
         supported: bool,
+        /// Why there is no keyboard, if not `supported`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<InputStop>,
     },
     InputResult {
         stream: u64,
