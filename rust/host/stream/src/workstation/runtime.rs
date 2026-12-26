@@ -1551,7 +1551,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             let original = control(h, c, path);
                             self.resources.services.authorize_start(Some(StartGrant {
                                 #[cfg(windows)]
-                                device: c.uuid.clone(),
+                                device: key.clone(),
                                 current: Arc::new(move || {
                                     original.is_some()
                                         && host

@@ -21,6 +21,7 @@ use std::sync::{
 pub struct Surface {
     active: Arc<AtomicBool>,
     publisher: Attachment,
+    controller_key: String,
     pub(super) provider: super::provider::ProviderSession,
     pub(super) presentation: PresentationId,
     issued: u64,
@@ -81,7 +82,7 @@ fn stale() -> CoordinatorError {
 
 impl Surface {
     pub(super) fn controller_device(&self) -> &str {
-        &self.publisher.device
+        &self.controller_key
     }
 
     /// Only the current owner can select a source. New subscriptions also
@@ -105,6 +106,10 @@ impl Surface {
         )?;
         Ok(Self {
             active: Arc::new(AtomicBool::new(true)),
+            controller_key: host
+                .controller_key(publisher)
+                .unwrap_or_default()
+                .to_owned(),
             publisher: publisher.clone(),
             provider: host.owned_session().ok_or_else(stale)?.clone(),
             presentation,
@@ -118,6 +123,7 @@ impl Surface {
         Self {
             active: Arc::new(AtomicBool::new(true)),
             presentation: publisher.presentation,
+            controller_key: publisher.device.clone(),
             publisher,
             provider,
             issued: 0,
