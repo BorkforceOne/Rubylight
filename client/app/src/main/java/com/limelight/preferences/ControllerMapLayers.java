@@ -119,6 +119,14 @@ public final class ControllerMapLayers {
                     && java.util.Objects.equals(appUuid, other.appUuid) && java.util.Objects.equals(stableId, other.stableId);
         }
 
+        /** Offline editors and bare shortcuts read, update and reset the same UUID as the game's page. */
+        private Scope resolved(SharedPreferences prefs) {
+            String known = uuid();
+            if (!game || appId <= 0 || known != null && !known.isEmpty()) return this;
+            String owner = read(prefs.getString(pcUuid + "/id:" + appId, null)).optString("uuid", "");
+            return owner.isEmpty() ? this : game(pcUuid, owner, null, appId);
+        }
+
         private String storedKey(SharedPreferences prefs) {
             return game ? AppStreamSettings.storedKey(prefs, pcUuid, appUuid, stableId, appId) : pcUuid;
         }
@@ -256,13 +264,10 @@ public final class ControllerMapLayers {
     /** The scope's remaps by controller model. */
     private static JSONObject models(Context context, Scope scope) {
         SharedPreferences prefs = prefs(context);
-        String key = scope == null ? null : scope.storedKey(prefs);
+        String key = scope == null ? null : scope.resolved(prefs).storedKey(prefs);
         JSONObject stored = read(key == null ? null : prefs.getString(key, null));
-        if (key == null || !key.equals(scope.pcUuid + "/id:" + scope.appId) || !stored.has("uuid")) return stored;
-        String owner = stored.optString("uuid");
-        String uuid = scope.uuid();
-        if (uuid != null && !uuid.isEmpty() && !uuid.equals(owner)) return new JSONObject();
-        return read(prefs.getString(scope.pcUuid + "/uuid:" + owner, null));
+        // A synthesized stable ID may fall back to a bare number, never to another game's alias.
+        return stored.has("uuid") ? new JSONObject() : stored;
     }
 
     /** The scope's own layer for the model, empty when it has none. */
@@ -320,6 +325,7 @@ public final class ControllerMapLayers {
     private static void store(Context context, Scope scope, JSONObject models) {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor editor = prefs.edit();
+        scope = scope.resolved(prefs);
         String uuid = scope.uuid();
         String key = scope.game ? AppStreamSettings.lookupKey(scope.pcUuid, uuid, scope.appId) : scope.pcUuid;
         if (key == null) return;
@@ -329,8 +335,11 @@ public final class ControllerMapLayers {
         else editor.remove(key);
         if (identified && scope.appId > 0) {
             String id = scope.pcUuid + "/id:" + scope.appId;
-            if (models.length() != 0) editor.putString(id, alias(uuid));
-            else if (uuid.equals(read(prefs.getString(id, null)).optString("uuid"))) editor.remove(id);
+            // Keep the alias through a reset so the next offline edit still belongs to this game.
+            if (models.length() != 0 || id.equals(scope.storedKey(prefs)) && prefs.contains(id)
+                    && !read(prefs.getString(id, null)).has("uuid")) {
+                editor.putString(id, alias(uuid));
+            }
         }
         editor.apply();
         ClientBackupManager.scheduleAutoSyncIfEnabled(context);

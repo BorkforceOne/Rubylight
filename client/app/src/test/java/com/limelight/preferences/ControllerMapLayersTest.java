@@ -198,6 +198,34 @@ public class ControllerMapLayersTest {
     }
 
     @Test
+    public void editingAnotherPadByNumberUpdatesTheGameWithoutMakingItsMapsAdoptable() {
+        ControllerMapLayers.Scope number = ControllerMapLayers.Scope.game("pc-1", null, null, 7);
+        remap(game, PAD, ControllerMapLayers.button(A), B);
+        remap(number, OTHER, ControllerMapLayers.button(A), Y);
+        assertEquals(B, play(game).buttons.map(A));
+        assertEquals(Y, ControllerMapLayers.forStream(app, game, OTHER).buttons.map(A));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "other-uuid", 7);
+        assertFalse(ControllerMapLayers.remaps(app, ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 7)));
+        assertFalse(ControllerMapLayers.remaps(app, number));
+        assertEquals(B, play(game).buttons.map(A));
+        assertEquals(Y, ControllerMapLayers.forStream(app, game, OTHER).buttons.map(A));
+    }
+
+    @Test
+    public void resettingByNumberClearsTheOwnerAndKeepsLaterEditsWithIt() {
+        ControllerMapLayers.Scope number = ControllerMapLayers.Scope.game("pc-1", null, null, 7);
+        remap(game, PAD, ControllerMapLayers.button(A), B);
+        ControllerMapLayers.clear(app, number);
+        assertFalse(ControllerMapLayers.remaps(app, game));
+        assertFalse(ControllerMapLayers.remaps(app, number));
+        remap(number, PAD, ControllerMapLayers.button(A), X);
+        assertEquals(X, play(game).buttons.map(A));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "other-uuid", 7);
+        assertFalse(ControllerMapLayers.remaps(app, ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 7)));
+        assertEquals(X, play(game).buttons.map(A));
+    }
+
+    @Test
     public void aNumberOnlyRemapCanBeAdoptedJustOnce() {
         ControllerMapLayers.Scope number = ControllerMapLayers.Scope.game("pc-1", null, null, 7);
         remap(number, PAD, ControllerMapLayers.button(A), B);
