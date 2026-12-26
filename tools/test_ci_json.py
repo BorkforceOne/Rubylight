@@ -29,10 +29,10 @@ TOOLS = _jobs('checks', 'login (windows-2022)', 'login (windows-latest)', 'linux
 
 
 class CiJsonAndDigest(unittest.TestCase):
-    def _invoke(self, argv, *, runs_seq=None, jobs_by_id=None, logs_by_id=None,
+    def _invoke(self, argv, *snapshots, jobs_by_id=None, logs_by_id=None,
                 sha='abcdef1234567890', files=('rust/core/session/src/lib.rs',), branch='wip/test',
                 heads=None, sources=None, gate_log=()):
-        runs_seq = list(runs_seq or ['[]'])
+        runs_seq = [json.dumps(runs) for runs in snapshots] or ['[]']
         jobs_by_id = jobs_by_id or {}
         logs_by_id = logs_by_id or {}
         calls = []
@@ -63,11 +63,8 @@ class CiJsonAndDigest(unittest.TestCase):
         return code, out.getvalue(), calls
 
     def test_json_pass_emits_pure_json_summary(self):
-        runs = json.dumps([
-            _run_item(101, 'Rubylight Windows', 'completed', 'success'),
-            _run_item(102, 'Developer workflow checks', 'completed', 'success'),
-        ])
-        code, out, calls = self._invoke(['--json'], runs_seq=[runs], jobs_by_id={101: HOST, 102: TOOLS})
+        runs = [_run_item(101, 'Rubylight Windows'), _run_item(102, 'Developer workflow checks')]
+        code, out, calls = self._invoke(['--json'], runs, jobs_by_id={101: HOST, 102: TOOLS})
         self.assertEqual(code, 0, out)
         payload = json.loads(out)
         self.assertEqual(payload['branch'], 'wip/test')
@@ -83,10 +80,7 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertFalse(any('--log-failed' in c for c in calls))
 
     def test_json_failure_fetches_failed_logs_and_builds_structured_digest(self):
-        runs = json.dumps([
-            _run_item(201, 'Rubylight Windows', 'completed', 'failure'),
-            _run_item(202, 'Developer workflow checks', 'completed', 'success'),
-        ])
+        runs = [_run_item(201, 'Rubylight Windows', conclusion='failure'), _run_item(202, 'Developer workflow checks')]
         jobs = {
             201: [
                 {
@@ -108,7 +102,7 @@ class CiJsonAndDigest(unittest.TestCase):
                 'lint\tRun clippy\t2026-12-01T10:04:01.002Z ##[error]Process completed with exit code 101.',
             ]),
         }
-        code, out, calls = self._invoke(['--json'], runs_seq=[runs], jobs_by_id=jobs, logs_by_id=logs)
+        code, out, calls = self._invoke(['--json'], runs, jobs_by_id=jobs, logs_by_id=logs)
         self.assertEqual(code, 1, out)
         payload = json.loads(out)
         self.assertEqual(payload['status'], 'failed')
@@ -127,9 +121,7 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertTrue(any('--log-failed' in c for c in calls))
 
     def test_human_mode_prints_failure_digest_and_digest_lines_zero_skips_log_fetch(self):
-        runs = json.dumps([
-            _run_item(301, 'Nightjar Android', 'completed', 'failure'),
-        ])
+        runs = [_run_item(301, 'Nightjar Android', conclusion='failure')]
         jobs = {301: [{'name': 'unit-tests', 'conclusion': 'failure', 'steps': []}]}
         logs = {
             301: '\n'.join([
@@ -137,20 +129,15 @@ class CiJsonAndDigest(unittest.TestCase):
                 'unit-tests\tGradle\t2026-12-01T10:04:01Z client/app/src/main/java/A.java:15: error: cannot find symbol',
             ]),
         }
-        code, out, calls = self._invoke(
-            [], runs_seq=[runs], jobs_by_id=jobs, logs_by_id=logs,
-            files=('client/app/src/main/java/A.java',),
-        )
+        inputs = dict(jobs_by_id=jobs, logs_by_id=logs, files=('client/app/src/main/java/A.java',))
+        code, out, calls = self._invoke([], runs, **inputs)
         self.assertEqual(code, 1)
         self.assertIn('failed job: unit-tests', out)
         self.assertIn('com.limelight.GameQualityTest > testScale FAILED', out)
         self.assertIn('client/app/src/main/java/A.java:15:1: error: cannot find symbol', out)
         self.assertTrue(any('--log-failed' in c for c in calls))
 
-        code0, out0, calls0 = self._invoke(
-            ['--json', '--digest-lines', '0'], runs_seq=[runs], jobs_by_id=jobs, logs_by_id=logs,
-            files=('client/app/src/main/java/A.java',),
-        )
+        code0, out0, calls0 = self._invoke(['--json', '--digest-lines', '0'], runs, **inputs)
         self.assertEqual(code0, 1)
         self.assertEqual(json.loads(out0)['failure_digest'], [])
         self.assertFalse(any('--log-failed' in c for c in calls0))
@@ -210,29 +197,28 @@ class CiJsonAndDigest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(out)['status'], 'no_branch')
 
-        code, out, _ = self._invoke(['--json'], runs_seq=['[]'])
+        code, out, _ = self._invoke(['--json'])
         self.assertEqual(code, 2)
         self.assertEqual(json.loads(out)['status'], 'no_runs')
 
-        partial = json.dumps([_run_item(401, 'Developer workflow checks', 'completed', 'success')])
-        code, out, _ = self._invoke(['--json'], runs_seq=[partial])
+        code, out, _ = self._invoke(['--json'], [_run_item(401, 'Developer workflow checks')])
         self.assertEqual(code, 2)
         data = json.loads(out)
         self.assertEqual(data['status'], 'missing')
         self.assertEqual(data['missing'], ['Rubylight Windows'])
 
-        running = json.dumps([_run_item(402, 'Rubylight Windows', 'in_progress', '')])
-        code, out, _ = self._invoke(['--json', '--no-wait'], runs_seq=[running])
+        running = [_run_item(402, 'Rubylight Windows', 'in_progress', '')]
+        code, out, _ = self._invoke(['--json', '--no-wait'], running)
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)['status'], 'in_progress')
 
         with mock.patch.object(ci.time, 'monotonic', side_effect=[0.0, 0.0, 10.0]):
-            code, out, _ = self._invoke(['--json', '--timeout', '5', '--settle', '100'], runs_seq=[running])
+            code, out, _ = self._invoke(['--json', '--timeout', '5', '--settle', '100'], running)
         self.assertEqual(code, 3)
         self.assertEqual(json.loads(out)['status'], 'timeout')
 
     def snapshot(self, *runs, **kwargs):
-        code, out, _ = self._invoke(['--json', '--no-wait'], runs_seq=[json.dumps(runs)], **kwargs)
+        code, out, _ = self._invoke(['--json', '--no-wait'], runs, **kwargs)
         data = json.loads(out)
         self.assertEqual(code, data['exit_code'])
         self.assertEqual(data['ready'], data['readiness'] == 'ready')
@@ -277,7 +263,7 @@ class CiJsonAndDigest(unittest.TestCase):
                                  files=['tools/dev.py'], jobs_by_id={1: TOOLS})
             self.assertIn('Rubylight Windows', data['expected'])
             self.assertEqual(data['readiness'], why)
-        code, out, _ = self._invoke(['--json'], runs_seq=[json.dumps([tools])], jobs_by_id={1: TOOLS}, files=None)
+        code, out, _ = self._invoke(['--json'], [tools], jobs_by_id={1: TOOLS}, files=None)
         self.assertEqual((code, json.loads(out)['status']), (2, 'unknown_scope'))
 
     def test_docs_require_website_and_client_docs_also_require_the_main_mirror(self):
@@ -304,7 +290,7 @@ class CiJsonAndDigest(unittest.TestCase):
             self.assertEqual(data['missing'], [])
             self.assertTrue(data['ready'])
         started = dict(tools, event='workflow_dispatch')
-        code, out, _ = self._invoke(['--json', '--dispatch', 'tools'], runs_seq=['[]', json.dumps([started])])
+        code, out, _ = self._invoke(['--json', '--dispatch', 'tools'], [], [started])
         self.assertEqual((code, json.loads(out)['readiness']), (0, 'dispatch_only'))
 
     def test_only_the_same_commits_verified_gate_source_can_supply_skipped_tests(self):
@@ -382,12 +368,9 @@ class CiJsonAndDigest(unittest.TestCase):
             self.assertIsNone(ci.main_files('other'))
 
     def test_default_branch_and_main_read_only_status(self):
-        runs = json.dumps([
-            _run_item(501, 'Rubylight Windows', 'completed', 'success'),
-            _run_item(502, 'Developer workflow checks', 'completed', 'success'),
-        ])
+        runs = [_run_item(501, 'Rubylight Windows'), _run_item(502, 'Developer workflow checks')]
         with mock.patch.object(ci, 'current_branch', return_value='main'):
-            code, out, _ = self._invoke(['--json', '--no-wait'], branch=None, runs_seq=[runs],
+            code, out, _ = self._invoke(['--json', '--no-wait'], runs, branch=None,
                                         jobs_by_id={501: HOST + _jobs('windows', 'linux-package', 'installed'), 502: TOOLS})
         self.assertEqual(code, 0, out)
         payload = json.loads(out)

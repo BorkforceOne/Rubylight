@@ -675,7 +675,7 @@ class Watch(unittest.TestCase):
 
     lint = 'failure'
 
-    def main(self, gh_outputs, *argv):
+    def main(self, gh_outputs, *argv, files=('rust/core/session/src/lib.rs',)):
         calls = []
 
         def gh(*args, check=True):
@@ -690,8 +690,7 @@ class Watch(unittest.TestCase):
             return ''
         out = io.StringIO()
         with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
-                mock.patch.object(ci, 'branch_files', getattr(ci.branch_files, 'return_value', None) and ci.branch_files
-                                  or mock.Mock(return_value=['rust/core/session/src/lib.rs'])), \
+                mock.patch.object(ci, 'branch_files', return_value=files), \
                 mock.patch.object(ci.time, 'sleep'), contextlib.redirect_stdout(out):
             code = ci.main(['wip/x', '--poll', '0', *(['--settle', '0'] if '--settle' not in argv else []), *argv])
         return code, out.getvalue(), calls
@@ -817,14 +816,12 @@ class Watch(unittest.TestCase):
         self.assertIn('python3 ../tools/dev.py maccheck', [step.get('run') for step in jobs[job]['steps']])
 
     def test_an_expected_workflow_that_did_not_run_is_no_pass(self):
-        with mock.patch.object(ci, 'branch_files', return_value=['rust/core/session/src/lib.rs', 'tools/dev.py']):
-            code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
-        self.assertEqual(code, 2, out)
-        self.assertIn('Not started: Rubylight Windows', out)
-        code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))], '--no-wait')
-        self.assertEqual(code, 0, out)
-        self.assertIn('Not started: Rubylight Windows', out)
-        self.assertIn('Readiness: missing', out)
+        runs = self.runs(('Developer workflow checks', 'completed', 'success', 'push'))
+        for args, expected in [((), 2), (('--no-wait',), 0)]:
+            code, out, _ = self.main([runs], *args, files=['rust/core/session/src/lib.rs', 'tools/dev.py'])
+            self.assertEqual(code, expected, out)
+            self.assertIn('Not started: Rubylight Windows', out)
+            self.assertIn('Readiness: missing', out)
 
     def test_mac_jobs_without_a_machine_wait_again_and_real_failures_do_not(self):
         failed = self.runs(('Nightjar macOS', 'completed', 'failure', 'workflow_dispatch'))
