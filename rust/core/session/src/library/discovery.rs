@@ -27,7 +27,58 @@ pub struct Discovery {
     pub games: Vec<Game>,
 }
 
+impl Game {
+    /// Keep a launcher entry only while its game folder exists. Prefer the launcher's artwork.
+    pub fn installed_with_cover(mut self) -> Option<Self> {
+        let folder = Path::new(&self.install_dir);
+        if !folder.is_dir() {
+            return None;
+        }
+        if self.cover.is_none() {
+            self.cover = ["cover.png", "cover.jpg", "folder.jpg"]
+                .iter()
+                .map(|file| folder.join(file))
+                .find(|file| file.is_file());
+        }
+        Some(self)
+    }
+}
+
 impl Discovery {
+    /// Scan enabled sources in display order. A launcher can return games even on a partial scan.
+    pub fn scan(
+        settings: &Settings,
+        mut read: impl FnMut(&mut SourceStatus, &mut Vec<Game>) -> bool,
+    ) -> Self {
+        let mut sources = Vec::with_capacity(Source::ALL.len());
+        let mut games = Vec::new();
+        for source in Source::ALL {
+            let mut status = SourceStatus {
+                source,
+                name: source.name(),
+                state: "disabled",
+                errors: vec![],
+                signed_out: false,
+            };
+            if settings.enabled(source) {
+                let available = read(&mut status, &mut games);
+                status.state = if !status.errors.is_empty() {
+                    tracing::warn!(source = source.key(), errors = ?status.errors, "the launcher scan is incomplete");
+                    "error"
+                } else if available {
+                    "available"
+                } else {
+                    "unavailable"
+                };
+            }
+            sources.push(status);
+        }
+        Self {
+            sources,
+            games: super::finish(games),
+        }
+    }
+
     /// The sources the scan did not read: turned off in the settings, or not readable while no
     /// user is signed in ([`Self::signed_out`]).
     pub fn skipped(&self) -> impl Iterator<Item = Source> + '_ {
@@ -334,6 +385,35 @@ impl FolderScan {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn discovery_skips_disabled_launchers_and_separates_errors_from_sign_out() {
+        use super::{Discovery, Settings, Source};
+        let settings = Settings {
+            steam: false,
+            ..Default::default()
+        };
+        let scan = Discovery::scan(&settings, |status, _| {
+            assert!(settings.enabled(status.source));
+            match status.source {
+                Source::Epic => status.errors.push("unreadable entry".into()),
+                Source::Microsoft => status.signed_out = true,
+                _ => {}
+            }
+            status.source != Source::Microsoft
+        });
+        let state = |source| {
+            scan.sources
+                .iter()
+                .find(|s| s.source == source)
+                .unwrap()
+                .state
+        };
+        assert_eq!(state(Source::Steam), "disabled");
+        assert_eq!(state(Source::Epic), "error");
+        assert_eq!(state(Source::Microsoft), "unavailable");
+        assert_eq!(scan.signed_out().collect::<Vec<_>>(), [Source::Microsoft]);
+    }
+
     #[test]
     fn classify_rom_entry_follows_file_symlinks_but_never_directory_symlinks() {
         use super::{RomEntryKind, classify_rom_entry};

@@ -138,21 +138,10 @@ pub(super) fn on_this_pc(path: &Path) -> bool {
 }
 fn add(result: Result<Option<Game>>, games: &mut Vec<Game>, errors: &mut Vec<String>) {
     match result {
-        Ok(Some(mut game)) => {
-            let install_dir = Path::new(&game.install_dir);
-            if game.source != Source::Local && !on_this_pc(install_dir) {
-                return;
+        Ok(Some(game)) => {
+            if game.source == Source::Local || on_this_pc(Path::new(&game.install_dir)) {
+                games.extend(game.installed_with_cover());
             }
-            if !install_dir.is_dir() {
-                return;
-            }
-            if game.cover.is_none() {
-                game.cover = ["cover.png", "cover.jpg", "folder.jpg"]
-                    .iter()
-                    .map(|file| install_dir.join(file))
-                    .find(|file| file.is_file());
-            }
-            games.push(game);
         }
         Ok(None) => {}
         // With its causes: the outermost context alone names only the record or package.
@@ -265,38 +254,23 @@ pub fn discover(settings: &library::Settings) -> Discovery {
     let program_folders = launchers::program_folders();
     let program_data =
         PathBuf::from(std::env::var_os("PROGRAMDATA").unwrap_or_else(|| r"C:\ProgramData".into()));
-    let mut sources = vec![];
-    let mut games = vec![];
-    for source in Source::ALL {
-        if !settings.enabled(source) {
-            sources.push(SourceStatus {
-                source,
-                name: source.name(),
-                state: "disabled",
-                errors: vec![],
-                signed_out: false,
-            });
-            continue;
-        }
-        let mut errors = if matches!(
+    Discovery::scan(settings, |status, games| {
+        let source = status.source;
+        let errors = &mut status.errors;
+        if matches!(
             source,
-            Source::Steam | Source::Epic | Source::Microsoft | Source::Local | Source::Rom
+            Source::Battlenet | Source::Ea | Source::Ubisoft | Source::Gog
         ) {
-            vec![]
-        } else {
-            registry_errors.clone()
-        };
-        let mut signed_out = false;
-        let available = match source {
-            Source::Steam => {
-                launchers::scan_steam(settings.steam_include_shortcuts, &mut games, &mut errors)
-            }
+            errors.clone_from(&registry_errors);
+        }
+        match source {
+            Source::Steam => launchers::scan_steam(settings.steam_include_shortcuts, games, errors),
             Source::Epic => launchers::scan_epic(
                 &installs,
                 &program_data,
-                &mut games,
-                &mut errors,
-                &mut signed_out,
+                games,
+                errors,
+                &mut status.signed_out,
             ),
             Source::Battlenet => launchers::scan_battlenet(
                 &installs,
@@ -305,57 +279,30 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 settings
                     .options(source)
                     .is_some_and(|options| !options.sync_all_installed),
-                &mut games,
-                &mut errors,
+                games,
+                errors,
             ),
-            Source::Ea => launchers::scan_ea(&installs, &program_folders, &mut games, &mut errors),
-            Source::Ubisoft => launchers::scan_ubisoft(&installs, &mut games, &mut errors),
-            Source::Gog => {
-                launchers::scan_gog(&installs, &program_folders, &mut games, &mut errors)
-            }
+            Source::Ea => launchers::scan_ea(&installs, &program_folders, games, errors),
+            Source::Ubisoft => launchers::scan_ubisoft(&installs, games, errors),
+            Source::Gog => launchers::scan_gog(&installs, &program_folders, games, errors),
             Source::Local => {
-                local(settings, &mut games, &mut errors);
+                local(settings, games, errors);
                 true
             }
             Source::Rom => {
-                roms(settings, &mut games, &mut errors);
+                roms(settings, games, errors);
                 true
             }
             Source::Microsoft => {
                 // Packages, not the registry: the scan reports its own errors.
                 let scan = store::discover();
-                signed_out = scan.signed_out;
+                status.signed_out = scan.signed_out;
                 errors.extend(scan.errors);
                 games.extend(scan.games);
                 scan.available
             }
-        };
-        if !errors.is_empty() {
-            // One launcher's trouble never hides the others: its games found so far stay.
-            tracing::warn!(
-                source = source.key(),
-                ?errors,
-                "the launcher scan is incomplete"
-            );
         }
-        sources.push(SourceStatus {
-            source,
-            name: source.name(),
-            state: if !errors.is_empty() {
-                "error"
-            } else if available {
-                "available"
-            } else {
-                "unavailable"
-            },
-            errors,
-            signed_out,
-        });
-    }
-    Discovery {
-        sources,
-        games: library::finish(games),
-    }
+    })
 }
 
 pub fn launch(

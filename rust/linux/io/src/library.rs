@@ -76,27 +76,6 @@ fn catalogue(folder: &Path, errors: &mut Vec<String>) -> Vec<PathBuf> {
     }
     entries
 }
-fn add(result: Result<Option<Game>>, games: &mut Vec<Game>, errors: &mut Vec<String>) {
-    match result {
-        Ok(Some(mut game)) => {
-            let install_dir = Path::new(&game.install_dir);
-            if !install_dir.is_dir() {
-                return;
-            }
-            if game.cover.is_none() {
-                game.cover = ["cover.png", "cover.jpg", "folder.jpg"]
-                    .iter()
-                    .map(|file| install_dir.join(file))
-                    .find(|file| file.is_file());
-            }
-            games.push(game);
-        }
-        Ok(None) => {}
-        // With its causes: the outermost context alone names only the record or package.
-        Err(error) => errors.push(format!("{error:#}")),
-    }
-}
-
 /// Whether a file in a game's folder is a program Linux starts.
 fn runs(name: &str, metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -166,7 +145,7 @@ fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<S
         }
         for folder in catalogue(root, errors) {
             let game = FOLDERS.local_game(settings, &folder, errors);
-            add(Ok(game), games, errors);
+            games.extend(game.and_then(Game::installed_with_cover));
         }
     }
 }
@@ -193,7 +172,7 @@ pub fn in_background<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     })
 }
 
-fn steam(include_shortcuts: bool, games: &mut Vec<Game>, errors: &mut Vec<String>) -> bool {
+fn steam(include_shortcuts: bool, games: &mut Vec<Game>) -> bool {
     let roots = crate::steam::roots();
     let discovery = butterpollo_session::steam::discover_checked_with(&roots, include_shortcuts);
     for game in discovery.games {
@@ -210,7 +189,7 @@ fn steam(include_shortcuts: bool, games: &mut Vec<Game>, errors: &mut Vec<String
             }),
         );
         entry.cover = game.artwork().map(Path::to_path_buf);
-        add(Ok(Some(entry)), games, errors);
+        games.extend(entry.installed_with_cover());
     }
     !roots.is_empty()
 }
@@ -332,24 +311,12 @@ fn gog(folder: &Path) -> Result<Vec<Game>> {
 }
 
 pub fn discover(settings: &library::Settings) -> Discovery {
-    let mut sources = vec![];
-    let mut games = vec![];
     let heroic = heroic();
-    for source in Source::ALL {
-        let mut status = SourceStatus {
-            source,
-            name: source.name(),
-            state: "disabled",
-            errors: vec![],
-            signed_out: false,
-        };
-        if !settings.enabled(source) {
-            sources.push(status);
-            continue;
-        }
+    Discovery::scan(settings, |status, games| {
+        let source = status.source;
         let errors = &mut status.errors;
-        let available = match source {
-            Source::Steam => steam(settings.steam_include_shortcuts, &mut games, errors),
+        match source {
+            Source::Steam => steam(settings.steam_include_shortcuts, games),
             Source::Epic | Source::Gog => {
                 for folder in &heroic {
                     let found = if source == Source::Epic {
@@ -359,9 +326,7 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                     };
                     match found {
                         Ok(found) => {
-                            for game in found {
-                                add(Ok(Some(game)), &mut games, errors);
-                            }
+                            games.extend(found.into_iter().filter_map(Game::installed_with_cover));
                         }
                         Err(error) => errors.push(format!("{error:#}")),
                     }
@@ -369,39 +334,19 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 !heroic.is_empty()
             }
             Source::Local => {
-                local(settings, &mut games, errors);
-                stores::discover(&mut games, errors);
-                menu::discover(&mut games, errors);
+                local(settings, games, errors);
+                stores::discover(games, errors);
+                menu::discover(games, errors);
                 true
             }
             Source::Rom => {
-                roms(settings, &mut games, errors);
+                roms(settings, games, errors);
                 true
             }
             // Wine launchers are catalogued by their front ends under local games.
             Source::Battlenet | Source::Ea | Source::Ubisoft | Source::Microsoft => false,
-        };
-        if !errors.is_empty() {
-            // One launcher's trouble never hides the others: its games found so far stay.
-            tracing::warn!(
-                source = source.key(),
-                ?errors,
-                "the launcher scan is incomplete"
-            );
         }
-        status.state = if !status.errors.is_empty() {
-            "error"
-        } else if available {
-            "available"
-        } else {
-            "unavailable"
-        };
-        sources.push(status);
-    }
-    Discovery {
-        sources,
-        games: library::finish(games),
-    }
+    })
 }
 
 #[cfg(test)]
