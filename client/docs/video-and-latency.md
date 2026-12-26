@@ -276,14 +276,18 @@ The protocol is described in [Frame Warp](protocol/frame-warp.md).
 On Android 10 or newer, Nightjar can make frames between the PC's with your own copy of [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/), so a 60 fps stream fills a 120 Hz screen. It is off by default, and Nightjar doesn't include any part of Lossless Scaling.
 
 1. Copy `Lossless.dll` from Lossless Scaling's folder on your PC to the device.
-2. Open **Settings → Video → More → Frame generation with Lossless Scaling** and choose **Add Lossless.dll**. The newest version of the file has LSFG 3.1 and LSFG 4, older ones only LSFG 3.1. You can add both.
-3. Turn it on there, or in the Control Center's **Picture** section during a stream. The version, the target frame rate and the motion detail can be changed there too, and on a handheld's [second screen](split-screen.md) as well.
+2. Open **Settings → Video → More → Frame generation** and choose **LSFG 3.1** or **LSFG 4**. Nightjar asks for the file the first time. The newest version of the file has both, older ones only LSFG 3.1. You can add both files under **Lossless.dll** on that page.
+
+During a stream, the same choices are in the Control Center under **Picture → Frame generation**, on a handheld's [second screen](split-screen.md) as well: **Off**, **LSFG 3.1**, **LSFG 4** and **Nightjar** ([its own way](#frame-generation-on-this-device)) side by side. Tap another one to compare.
 
 | Choice | What it does |
 | --- | --- |
-| **Version** | LSFG 3.1 is light enough for most devices. LSFG 4 takes several times the work and adds more delay. |
+| **LSFG 3.1** | Light enough for most devices. |
+| **LSFG 4** | Takes several times the work and adds more delay. |
 | **Target frame rate** | **Match screen** fills every refresh. A lower rate saves battery. |
 | **Motion detail** | The size motion is measured at. **Automatic** is 50% for LSFG 3.1 and 35% for LSFG 4. Lower is faster, higher finds smaller movements. |
+
+A PC or a game can have a choice of its own, like any other video setting. The target and the motion detail are for all of them.
 
 **What it costs.** A frame between two pictures can only be made once the second one is there, so each picture waits. Measured on an AYN Thor (Snapdragon 8 Gen 2) with a 1080p 60 fps video on its 120 Hz screen, from decoded to shown: 13 ms without it, 22 to 29 ms with LSFG 3.1 and 32 to 40 ms with LSFG 4. A 30 fps stream waits longer, 52 to 58 ms. LSFG 3.1 kept the GPU about 20% busy, LSFG 4 about 75%.
 
@@ -291,9 +295,9 @@ On Android 10 or newer, Nightjar can make frames between the PC's with your own 
 
 While it is on, the stream uses the Vulkan renderer, whatever **Render through Vulkan** says. Turned off during a stream, the frames stop at once and the renderer stays until the stream ends. Upscaling is not used meanwhile. It works on SDR pictures from H.264, HEVC and AV1, and not together with HDR, PyroWave, 4:4:4, a 3D LUT, Frame Warp or the Vulkan front buffer. The Control Center says so when one of them is in the way. If the device can't keep up for three seconds, Nightjar stops making frames rather than losing the PC's, until you change a choice.
 
-**The other kind.** [Frame generation on this device](#frame-generation-on-this-device) fills the same refreshes, so a stream uses one of the two. Turning one on turns the other off, and the stream reconnects if it was made for the other. If a PC or a game asks for the other kind, Lossless Scaling's goes first while it is on, except in a stream set to HDR, 4:4:4, PyroWave or Frame Warp, where it can't run.
+**One kind at a time.** Nightjar's own fills the same refreshes, so it is another choice of the same setting. From LSFG to Off and back, or to the other version, the stream goes on. To or from **Nightjar** it reconnects, and the menu says so on the choice. Nothing switches to another kind by itself: where the chosen one can't work, the menu and the settings say why.
 
-| | With Lossless Scaling | On this device |
+| | LSFG 3.1 and LSFG 4 | Nightjar |
 | --- | --- | --- |
 | How a frame is made | Between two of the PC's pictures | Predicted from the last ones |
 | Added delay | About a frame | None by design |
@@ -333,7 +337,7 @@ It needs a PC that offers it (Rubylight 8.0.2 or newer) and sends under 0.1 Mbit
 
 ## Frame generation on this device
 
-**Frame generation on this device** (Video settings on Android and the desktop, a PC's or a game's own settings, and the stream menu under **Picture**; off by default) is for a screen that refreshes faster than the stream, such as a 60 fps stream on a 120 Hz screen. Without it, each frame stands still for two refreshes. With it, this device works out how the parts of the picture move and shows them moved on in the refreshes between, so motion looks smoother.
+**Frame generation on this device** (Video settings on Android and the desktop, a PC's or a game's own settings, and the stream menu under **Picture**; off by default; on Android it is the choice **Nightjar** of **Frame generation**, beside [Lossless Scaling's](#frame-generation-with-lossless-scaling)) is for a screen that refreshes faster than the stream, such as a 60 fps stream on a 120 Hz screen. Without it, each frame stands still for two refreshes. With it, this device works out how the parts of the picture move and shows them moved on in the refreshes between, so motion looks smoother.
 
 What to expect:
 
@@ -343,7 +347,7 @@ What to expect:
 - When you move past a nearby wall, Nightjar uses how fast each side of its edge moves to help keep the wall separate from the background. It can still mistake a moving object for a close surface.
 - The graphics chip has more to do and the battery empties faster. When it takes too long, Nightjar switches frame generation off for the stream and says so.
 
-Four choices:
+Four choices. On Android, **Nightjar** takes the place of **Automatic** and the way to find the motion is **Motion search** under it, where Nightjar's own search is called **Standard**:
 
 - **Off**. On Android, switching to or from it during a stream reconnects the stream, so that an upscaler, Dolby Vision and the refresh rate are as without it.
 - **Automatic** tries the ways this device has to find the motion and takes the fastest one that is right. Leave it here unless you see errors. It leaves out two that only **Graphics chip's own** uses: NVIDIA's optical flow engine, and VideoToolbox on Apple devices.
@@ -522,7 +526,7 @@ Open **Quality** in the stream menu or choose **More → Picture → Bitrate**. 
 
 Nightjar tells you which rate the PC applied or why the change failed. When a PC accepts a rate you can use at launch, **Start with this bitrate from now on** saves it where the original choice came from, in the game, PC, profile or main settings. This option stays hidden when the mobile data cap would lower that rate.
 
-- **Frame generation on the PC**, on the Control Center's **Picture** page beside the frame rate, with a Rubylight PC that has Lossless Scaling: turns its generated frames on or off for the game you play, up to the stream's frame rate or your screen's, whichever is lower. **Game frame rate** is what the PC holds the game itself at, half of that or a rate you pick, such as 60 for a game locked to 60 fps. The PC keeps both for that game. If the game is set to generate its own frames, the page says that the switch replaces this until you turn it off again. When it can't change the running game, the page says it applies the next time the game starts. If Lossless Scaling doesn't run, the page says why and what to do on the PC. Changing it needs **Host control** for this device in the Rubylight console.
+- **Frame generation on the PC**, on the Control Center's **Picture** page beside the frame rate (on Android under **PC** on the **Frame generation** page), with a Rubylight PC that has Lossless Scaling: turns its generated frames on or off for the game you play, up to the stream's frame rate or your screen's, whichever is lower. **Game frame rate** is what the PC holds the game itself at, half of that or a rate you pick, such as 60 for a game locked to 60 fps. The PC keeps both for that game. If the game is set to generate its own frames, the page says that the switch replaces this until you turn it off again. When it can't change the running game, the page says it applies the next time the game starts. If Lossless Scaling doesn't run, the page says why and what to do on the PC. Changing it needs **Host control** for this device in the Rubylight console.
 - **Frame rate** adjusts the number of pictures per second on PCs that can change it during play. A higher frame rate needs more decoding work and can use more data.
 - **Error correction**, under **Settings → Debug** (Android and desktop): **PC's setting** (the default) leaves the share of recovery data to the PC; **Automatic** asks it to follow the losses this device reports; **10 %** to **50 %** fixes the share. Rubylight 3.0 and Sunshine-based PCs that accept the request take it. Both streaming engines report lost video to the PC once a second, which is what Automatic follows. On shaped Wi-Fi-like links on 2026-10-27, Automatic lost less and froze less often than the PC's own adaptive share ([measurement](https://github.com/RamazanKara/Rubylight/blob/main/rust/performance/2026-10.md#october-27-client-error-correction-and-a-link-test-before-the-first-bitrate-nuc)).
 - **Tell the PC about this device’s network**, under **Settings → Debug** (it covers Wi-Fi and the wired port’s speed): a host that uses these hints (Rubylight 3.0) paces the stream for this device's connection from the first frame.

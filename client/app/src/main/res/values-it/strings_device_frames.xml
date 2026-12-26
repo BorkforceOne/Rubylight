@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Generazione di fotogrammi con Lossless Scaling</string>
-    <string name="device_frames_summary">Movimenti più fluidi su uno schermo veloce, creati qui con la tua copia di Lossless Scaling</string>
-    <string name="device_frames_about">Aggiunge fotogrammi tra quelli del PC, così uno stream a 60 fps si muove come a 120 fps su uno schermo a 120 Hz. Aggiunge circa un fotogramma di ritardo (15 ms a 60 fps), consuma più batteria e può sbavare i testi piccoli e i bordi veloci. Lascialo disattivato nei giochi in cui il ritardo conta.</string>
-    <string name="device_frames_version">Versione</string>
     <string name="device_frames_target">Frequenza fotogrammi desiderata</string>
     <string name="device_frames_target_screen">Come lo schermo</string>
     <string name="device_frames_motion">Dettaglio del movimento</string>
     <string name="device_frames_choice_help">LSFG 4 richiede molto più lavoro di LSFG 3.1 e aggiunge più ritardo. Se il movimento diventa irregolare, scegli LSFG 3.1 o un dettaglio del movimento più basso. Finché è attivo, gli stream usano il renderer Vulkan, senza upscaling. Puoi cambiare tutto questo nel Centro di controllo durante uno stream.</string>
     <string name="device_frames_file_help">Copia Lossless.dll dalla cartella di Lossless Scaling sul PC a questo dispositivo e aggiungilo qui. La versione più recente contiene entrambe, le precedenti solo LSFG 3.1. Il file resta su questo dispositivo.</string>
     <string name="device_frames_file_add">Aggiungi Lossless.dll</string>
-    <string name="device_frames_file_added">Aggiunto. Attivalo qui sopra.</string>
+    <string name="device_frames_file_added">Aggiunto. Scegli LSFG 3.1 o LSFG 4 qui sopra.</string>
     <string name="device_frames_file_wrong">Questo non è un Lossless.dll con LSFG 3.1 o LSFG 4.</string>
     <string name="device_frames_file_failed">Impossibile aggiungere il file.</string>
     <string name="device_frames_preparing">Preparazione…</string>
@@ -27,5 +23,11 @@
     <string name="device_frames_generated">Generati</string>
     <string name="device_frames_latency">Latenza</string>
     <string name="device_frames_stats">Generati: %1$s FPS · +%2$s ms</string>
-    <string name="device_frames_or">Non possono funzionare insieme: attivando questa opzione si disattiva “%1$s”, che si limita a prevedere i fotogrammi e non aggiunge ritardo.</string>
+    <string name="frame_generation_off_detail">Solo i fotogrammi del PC</string>
+    <string name="frame_generation_nightjar_detail">Previsti, senza ritardo aggiunto</string>
+    <string name="device_frames_lsfg3_detail">Circa un fotogramma di ritardo</string>
+    <string name="device_frames_lsfg4_detail">Più pesante e con più ritardo</string>
+    <string name="device_frames_needs_file">Richiede la tua Lossless.dll</string>
+    <string name="frame_generation_search">Ricerca del movimento</string>
+    <string name="frame_generation_search_help">«Automatico» usa la ricerca più veloce che funziona qui. Se l’immagine mostra errori, provane un’altra.</string>
 </resources>

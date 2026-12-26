@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Tạo khung hình bằng Lossless Scaling</string>
-    <string name="device_frames_summary">Chuyển động mượt hơn trên màn hình nhanh, tạo ngay tại đây bằng bản Lossless Scaling của bạn</string>
-    <string name="device_frames_about">Chèn thêm khung hình giữa các khung hình từ PC, nên stream 60 fps chuyển động như 120 fps trên màn hình 120 Hz. Việc này thêm khoảng một khung hình độ trễ (15 ms ở 60 fps), tốn pin hơn và có thể làm nhòe chữ nhỏ và các cạnh chuyển động nhanh. Hãy để tắt với những trò chơi cần độ trễ thấp.</string>
-    <string name="device_frames_version">Phiên bản</string>
     <string name="device_frames_target">Tốc độ khung hình mục tiêu</string>
     <string name="device_frames_target_screen">Theo màn hình</string>
     <string name="device_frames_motion">Độ chi tiết chuyển động</string>
     <string name="device_frames_choice_help">LSFG 4 cần xử lý gấp nhiều lần LSFG 3.1 và thêm nhiều độ trễ hơn. Nếu chuyển động không đều, hãy chọn LSFG 3.1 hoặc độ chi tiết chuyển động thấp hơn. Khi bật, stream dùng trình kết xuất Vulkan và không nâng độ phân giải. Bạn có thể thay đổi tất cả trong Trung tâm điều khiển khi đang stream.</string>
     <string name="device_frames_file_help">Sao chép Lossless.dll từ thư mục Lossless Scaling trên PC sang thiết bị này rồi thêm vào đây. Bản mới nhất có cả hai, các bản cũ chỉ có LSFG 3.1. Tệp chỉ nằm trên thiết bị này.</string>
     <string name="device_frames_file_add">Thêm Lossless.dll</string>
-    <string name="device_frames_file_added">Đã thêm. Hãy bật ở trên.</string>
+    <string name="device_frames_file_added">Đã thêm. Hãy chọn LSFG 3.1 hoặc LSFG 4 ở trên.</string>
     <string name="device_frames_file_wrong">Đây không phải là Lossless.dll có LSFG 3.1 hoặc LSFG 4.</string>
     <string name="device_frames_file_failed">Không thể thêm tệp.</string>
     <string name="device_frames_preparing">Đang chuẩn bị…</string>
@@ -27,5 +23,11 @@
     <string name="device_frames_generated">Được tạo</string>
     <string name="device_frames_latency">Độ trễ</string>
     <string name="device_frames_stats">Được tạo: %1$s FPS · +%2$s ms</string>
-    <string name="device_frames_or">Hai tính năng không chạy cùng lúc: bật tính năng này sẽ tắt “%1$s”, vốn chỉ dự đoán khung hình và không thêm độ trễ.</string>
+    <string name="frame_generation_off_detail">Chỉ khung hình của PC</string>
+    <string name="frame_generation_nightjar_detail">Dự đoán, không tăng độ trễ</string>
+    <string name="device_frames_lsfg3_detail">Trễ khoảng một khung hình</string>
+    <string name="device_frames_lsfg4_detail">Nặng hơn và trễ hơn</string>
+    <string name="device_frames_needs_file">Cần Lossless.dll của bạn</string>
+    <string name="frame_generation_search">Tìm chuyển động</string>
+    <string name="frame_generation_search_help">“Tự động” dùng cách tìm nhanh nhất chạy được ở đây. Nếu hình ảnh có lỗi, hãy thử cách khác.</string>
 </resources>

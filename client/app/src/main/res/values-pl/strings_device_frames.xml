@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Generowanie klatek z Lossless Scaling</string>
-    <string name="device_frames_summary">Płynniejszy ruch na szybkim ekranie, tworzony tutaj za pomocą własnej kopii Lossless Scaling</string>
-    <string name="device_frames_about">Dodaje klatki między klatkami z PC, więc strumień 60 fps porusza się na ekranie 120 Hz jak 120 fps. Dodaje około jednej klatki opóźnienia (15 ms przy 60 fps), zużywa więcej baterii i może rozmazywać mały tekst i szybkie krawędzie. Pozostaw wyłączone w grach, w których liczy się opóźnienie.</string>
-    <string name="device_frames_version">Wersja</string>
     <string name="device_frames_target">Docelowa liczba klatek</string>
     <string name="device_frames_target_screen">Jak ekran</string>
     <string name="device_frames_motion">Szczegółowość ruchu</string>
     <string name="device_frames_choice_help">LSFG 4 wymaga kilka razy więcej pracy niż LSFG 3.1 i dodaje więcej opóźnienia. Jeśli ruch staje się nierówny, wybierz LSFG 3.1 lub mniejszą szczegółowość ruchu. Gdy ta opcja jest włączona, strumienie używają renderera Vulkan, bez skalowania w górę. Wszystko to możesz zmienić podczas strumienia w Centrum sterowania.</string>
     <string name="device_frames_file_help">Skopiuj Lossless.dll z folderu Lossless Scaling na PC na to urządzenie i dodaj go tutaj. Najnowsza wersja zawiera obie, starsze tylko LSFG 3.1. Plik pozostaje na tym urządzeniu.</string>
     <string name="device_frames_file_add">Dodaj Lossless.dll</string>
-    <string name="device_frames_file_added">Dodano. Włącz powyżej.</string>
+    <string name="device_frames_file_added">Dodano. Wybierz powyżej LSFG 3.1 lub LSFG 4.</string>
     <string name="device_frames_file_wrong">To nie jest Lossless.dll z LSFG 3.1 ani LSFG 4.</string>
     <string name="device_frames_file_failed">Nie udało się dodać pliku.</string>
     <string name="device_frames_preparing">Przygotowywanie…</string>
@@ -27,5 +23,11 @@
     <string name="device_frames_generated">Wygenerowane</string>
     <string name="device_frames_latency">Opóźnienie</string>
     <string name="device_frames_stats">Wygenerowane: %1$s FPS · +%2$s ms</string>
-    <string name="device_frames_or">Obie funkcje nie działają naraz: włączenie tej wyłącza „%1$s”, która tylko przewiduje klatki i nie dodaje opóźnienia.</string>
+    <string name="frame_generation_off_detail">Tylko klatki z komputera</string>
+    <string name="frame_generation_nightjar_detail">Przewidywane, bez dodatkowego opóźnienia</string>
+    <string name="device_frames_lsfg3_detail">Około jednej klatki opóźnienia</string>
+    <string name="device_frames_lsfg4_detail">Bardziej wymagające i większe opóźnienie</string>
+    <string name="device_frames_needs_file">Wymaga Twojego pliku Lossless.dll</string>
+    <string name="frame_generation_search">Wyszukiwanie ruchu</string>
+    <string name="frame_generation_search_help">„Automatycznie” wybiera najszybsze wyszukiwanie, które tu działa. Jeśli obraz pokazuje błędy, wypróbuj inne.</string>
 </resources>

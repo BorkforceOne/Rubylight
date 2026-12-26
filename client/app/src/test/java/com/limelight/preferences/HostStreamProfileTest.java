@@ -402,6 +402,18 @@ public class HostStreamProfileTest {
     }
 
     @Test
+    public void losslessScalingsFramesReadAsOffInAVersionWithoutThem() {
+        HostStreamProfile profile = HostStreamProfile.deserialize("v2;frame_generation=off;frame_generation_kind=lsfg4;hdr=true");
+        assertEquals(FrameGenerationChoice.LSFG4, profile.frameGeneration);
+        assertTrue(profile.serialize(), profile.serialize().contains("frame_generation=off;frame_generation_kind=lsfg4"));
+        assertEquals(FrameGenerationChoice.LSFG4, HostStreamProfile.deserialize(profile.serialize()).frameGeneration);
+        profile.frameGeneration = FrameGenerationChoice.OWN;
+        assertFalse(profile.serialize(), profile.serialize().contains("kind"));
+        assertEquals("a kind of a later version", FrameGenerationChoice.OFF, HostStreamProfile.deserializeLenient(
+                "v2;frame_generation=off;frame_generation_kind=lsfg9").frameGeneration);
+    }
+
+    @Test
     public void lenientDeserializeKeepsValidFieldsAndSkipsUnknownOrCorruptTokens() {
         HostStreamProfile profile = HostStreamProfile.deserializeLenient(
                 "v2;bitrate=30000;res=99999x1;hdr=maybe;fps=bad;unknown_key=value;yuv444=true");

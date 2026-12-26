@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.limelight.LimeLog;
+import com.limelight.preferences.FrameGenerationChoice;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -12,9 +13,9 @@ import java.io.InputStream;
 
 /**
  * Frames made on this device between the PC's, by the Vulkan renderer (app/src/main/jni/lsfg) with the shaders of
- * the user's own Lossless.dll: what is chosen, for every stream, and the app's private copies of that file. Off until
- * it is turned on, and without a file there is nothing to turn on. The PC's own generated frames are another thing
- * ({@link com.limelight.nativeapi.NativeFrameGeneration}).
+ * the user's own Lossless.dll: how they are made, for every stream, and the app's private copies of that file. Whether a
+ * stream has them, and which version's, is its {@link FrameGenerationChoice}; without a file it has none. The PC's own
+ * generated frames are another thing ({@link com.limelight.nativeapi.NativeFrameGeneration}).
  */
 public final class DeviceFrames {
     /** The two versions of Lossless Scaling's frame generation. */
@@ -28,7 +29,9 @@ public final class DeviceFrames {
     private static final int[] MOTIONS = {MOTION_AUTOMATIC, 25, 35, 50, 75, 100};
 
     private static final String PREFS = "device_frames";
-    private static final String ON = "on", VERSION = "version", TARGET = "target_fps", MOTION = "motion";
+    private static final String TARGET = "target_fps", MOTION = "motion", SEARCH = "search";
+    // A choice of its own, before FrameGenerationChoice had Lossless Scaling's
+    private static final String EARLIER_ON = "on", EARLIER_VERSION = "version";
     // What inspectLosslessDll said about each copy, 0 or missing without it
     private static final String FILE3 = "file_3", FILE4 = "file_4";
     private static final String FOLDER = "lossless-dll";
@@ -57,18 +60,7 @@ public final class DeviceFrames {
             return Math.max(streamHz, targetFps > 0 && mostHz > 0 ? Math.min(targetFps, mostHz) : mostHz);
         }
 
-        /** For an intent. */
-        public int[] toArray() { return new int[] {on ? 1 : 0, version, targetFps, motion}; }
-
-        /** From {@link #toArray}, or null. */
-        public static Choice fromArray(int[] stored) {
-            return stored == null || stored.length != 4 ? null : new Choice(stored[0] != 0, stored[1], stored[2], stored[3]);
-        }
-
-        public Choice withOn(boolean on) { return new Choice(on, version, targetFps, motion); }
-        public Choice withVersion(int version) { return new Choice(on, version, targetFps, motion); }
-        public Choice withTarget(int targetFps) { return new Choice(on, version, targetFps, motion); }
-        public Choice withMotion(int motion) { return new Choice(on, version, targetFps, motion); }
+        Choice off() { return new Choice(false, version, targetFps, motion); }
 
         @Override
         public boolean equals(Object other) {
@@ -156,47 +148,62 @@ public final class DeviceFrames {
                 .toArray();
     }
 
-    // Of a stream whose process must not write settings
-    private static volatile Choice own;
+    // Target and motion of a stream whose process must not write settings
+    private static volatile int[] own;
 
     /**
-     * What this process goes by over the saved choice, or null for that one. A second screen's stream or a split screen
-     * side's holds the settings as they were when its process started, so it keeps a change to itself.
+     * What this process goes by over what is saved ({@link #tuning}), or null for that. A second screen's stream or a
+     * split screen side's holds the settings as they were when its process started, so it keeps a change to itself.
      */
-    public static void keepOwn(Choice choice) {
-        own = choice;
+    public static void keepOwn(int[] tuning) {
+        own = tuning != null && tuning.length == 2 ? tuning : null;
     }
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    public static Choice choice(Context context) {
-        Choice kept = own;
-        if (kept != null) return kept;
+    /** The target frame rate and the motion detail, for either version. */
+    public static int[] tuning(Context context) {
+        int[] kept = own;
+        if (kept != null) return kept.clone();
         SharedPreferences prefs = prefs(context);
-        int version = prefs.getInt(VERSION, 0);
-        if (version == 0) version = hasVersion(context, LSFG3) || !hasVersion(context, LSFG4) ? LSFG3 : LSFG4;
-        return new Choice(prefs.getBoolean(ON, false), version, prefs.getInt(TARGET, TARGET_SCREEN),
-                prefs.getInt(MOTION, MOTION_AUTOMATIC));
+        return new int[] {prefs.getInt(TARGET, TARGET_SCREEN), prefs.getInt(MOTION, MOTION_AUTOMATIC)};
     }
 
-    public static void save(Context context, Choice choice) {
-        prefs(context).edit().putBoolean(ON, choice.on).putInt(VERSION, choice.version)
-                .putInt(TARGET, choice.targetFps).putInt(MOTION, choice.motion).apply();
+    public static void saveTuning(Context context, int targetFps, int motion) {
+        prefs(context).edit().putInt(TARGET, targetFps).putInt(MOTION, motion).apply();
     }
 
-    /** Turned on and with a file for the version chosen. */
-    public static boolean wanted(Context context) {
-        Choice choice = choice(context);
-        return choice.on && hasVersion(context, choice.version);
+    /** What a stream with this choice tells its renderer. */
+    public static Choice choice(Context context, FrameGenerationChoice generation) {
+        int[] tuning = tuning(context);
+        return new Choice(generation.lossless(), generation.losslessVersion(), tuning[0], tuning[1]);
     }
 
-    /** After a crash while streaming: off until it is turned on again. Returns whether it was on. */
-    public static boolean turnOffAfterCrash(Context context) {
-        if (!prefs(context).getBoolean(ON, false)) return false;
-        prefs(context).edit().putBoolean(ON, false).commit();
-        return true;
+    /** Chosen, and with a file for that version. */
+    public static boolean wanted(Context context, FrameGenerationChoice generation) {
+        return generation.lossless() && hasVersion(context, generation.losslessVersion());
+    }
+
+    /** How Nightjar's own finds the motion, kept while another kind is chosen. */
+    public static void rememberSearch(Context context, FrameGenerationChoice generation) {
+        if (generation.on()) prefs(context).edit().putString(SEARCH, generation.value).apply();
+    }
+
+    public static FrameGenerationChoice lastSearch(Context context) {
+        FrameGenerationChoice last = FrameGenerationChoice.fromPreference(prefs(context).getString(SEARCH, null));
+        return last.on() ? last : FrameGenerationChoice.AUTOMATIC;
+    }
+
+    /** What the switch of its own said, once: the version it was on for, Off if it was off, or null without one. */
+    public static FrameGenerationChoice takeEarlierSwitch(Context context) {
+        SharedPreferences prefs = prefs(context);
+        if (!prefs.contains(EARLIER_ON)) return null;
+        FrameGenerationChoice was = !prefs.getBoolean(EARLIER_ON, false) ? FrameGenerationChoice.OFF
+                : prefs.getInt(EARLIER_VERSION, LSFG3) == LSFG4 ? FrameGenerationChoice.LSFG4 : FrameGenerationChoice.LSFG3;
+        prefs.edit().remove(EARLIER_ON).remove(EARLIER_VERSION).apply();
+        return was;
     }
 
     public static boolean hasVersion(Context context, int version) {
@@ -211,9 +218,9 @@ public final class DeviceFrames {
     // older one, which has 3.1 ready-made, is kept beside it and is the one used for 3.1.
     static File fileFor(Context context, int version) {
         SharedPreferences prefs = prefs(context);
-        File own = copy(context, version);
+        File kept = copy(context, version);
         int needs = version == LSFG4 ? HAS_LSFG4 : HAS_LSFG3;
-        if ((prefs.getInt(version == LSFG4 ? FILE4 : FILE3, 0) & needs) != 0 && own.isFile()) return own;
+        if ((prefs.getInt(version == LSFG4 ? FILE4 : FILE3, 0) & needs) != 0 && kept.isFile()) return kept;
         File newer = copy(context, LSFG4);
         return version == LSFG3 && (prefs.getInt(FILE4, 0) & HAS_LSFG3) != 0 && newer.isFile() ? newer : null;
     }
@@ -276,10 +283,10 @@ public final class DeviceFrames {
         }
     }
 
-    /** Deletes the copies and turns it off. */
+    /** Deletes the copies. */
     public static synchronized void remove(Context context) {
         copy(context, LSFG3).delete();
         copy(context, LSFG4).delete();
-        prefs(context).edit().remove(FILE3).remove(FILE4).putBoolean(ON, false).commit();
+        prefs(context).edit().remove(FILE3).remove(FILE4).commit();
     }
 }

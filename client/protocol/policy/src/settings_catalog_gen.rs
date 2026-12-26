@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 237;
+pub const ANDROID_SETTING_COUNT: usize = 236;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 203;
 
@@ -1021,21 +1021,20 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "hdr_calibration",
         &["hdr too dark", "washed out colors", "nits", "brightness", "tone mapping"],
     ),
-    (
-        "device_frames",
-        &[
-            "frame generation",
-            "frame interpolation",
-            "lossless scaling",
-            "lsfg",
-            "smooth motion",
-            "motion smoothing",
-        ],
-    ),
     ("checkbox_hdr_max_brightness", &["hdr too dark", "dim screen"]),
     ("sharp_color", &["blurry text", "chroma", "yuv444", "remote desktop", "text clarity"]),
     ("checkbox_enable_sdr_10bit", &["banding", "gradient", "stripes in the sky", "10 bit"]),
-    ("list_frame_generation", &["frame gen", "interpolation", "fluid motion", "generated frames"]),
+    (
+        "list_frame_generation",
+        &[
+            "frame gen",
+            "interpolation",
+            "fluid motion",
+            "generated frames",
+            "lossless scaling",
+            "lsfg",
+        ],
+    ),
     ("checkbox_thermal_protection", &["overheating", "hot phone", "throttling"]),
     (
         "video_scaling",

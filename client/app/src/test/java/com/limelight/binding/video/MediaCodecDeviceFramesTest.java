@@ -7,6 +7,7 @@ import android.media.MediaCodec;
 import com.limelight.binding.video.DeviceFrames.Choice;
 import com.limelight.binding.video.DeviceFrames.State;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import org.junit.After;
@@ -75,8 +76,12 @@ public class MediaCodecDeviceFramesTest {
         activity.close();
     }
 
+    private void choose(boolean on) {
+        renderer.prefs.frameGeneration = on ? FrameGenerationChoice.LSFG3 : FrameGenerationChoice.OFF;
+    }
+
     private void turn(boolean on) {
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(on));
+        choose(on);
         renderer.applyDeviceFrames();
     }
 
@@ -106,11 +111,12 @@ public class MediaCodecDeviceFramesTest {
     @Test
     public void aVulkanStreamTakesEveryChoiceLive() {
         renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class, ClassParameter.from(long.class, 1L));
-        for (Choice choice : new Choice[] {new Choice(true, DeviceFrames.LSFG4, 0, 0), new Choice(true, DeviceFrames.LSFG3, 60, 75),
-                new Choice(false, DeviceFrames.LSFG3, 60, 75)}) {
-            DeviceFrames.save(activity.get(), choice);
+        DeviceFrames.saveTuning(activity.get(), 60, 75);
+        for (FrameGenerationChoice choice : new FrameGenerationChoice[] {FrameGenerationChoice.LSFG4, FrameGenerationChoice.LSFG3,
+                FrameGenerationChoice.OFF}) {
+            renderer.prefs.frameGeneration = choice;
             renderer.applyDeviceFrames();
-            assertEquals(choice, Bridge.set);
+            assertEquals(new Choice(choice.lossless(), choice.losslessVersion(), 60, 75), Bridge.set);
             assertFalse(restartAsked());
         }
         turn(true);
@@ -119,17 +125,17 @@ public class MediaCodecDeviceFramesTest {
     }
 
     @Test
-    public void aChoiceMadeInTheSettingsNextToTheStreamReachesIt() {
+    public void aChoiceThatWasNotAppliedReachesTheRendererAtTheNextLook() {
         renderer.deviceFrames.beforeCreate();
         renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class, ClassParameter.from(long.class, 1L));
         renderer.deviceFrames.afterCreate();
         Bridge.set = null;
         renderer.deviceFrames.poll();
         assertNull("nothing new", Bridge.set);
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true));
+        choose(true);
         renderer.deviceFrames.poll();
         assertTrue(Bridge.set.on);
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(false));
+        choose(false);
         renderer.deviceFrames.poll();
         assertFalse(Bridge.set.on);
         renderer.vulkanRenderer = null;
@@ -137,7 +143,7 @@ public class MediaCodecDeviceFramesTest {
 
     @Test
     public void whatCannotHaveThemIsLeftAloneAndSaysWhy() {
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true));
+        choose(true);
         assertTrue(renderer.deviceFrames.bringsVulkan());
 
         renderer.videoFormat = MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE;
@@ -175,7 +181,8 @@ public class MediaCodecDeviceFramesTest {
     @Test
     public void aChoiceMadeWhileTheRendererStartsIsNotLost() {
         renderer.deviceFrames.beforeCreate();
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true).withTarget(90));
+        choose(true);
+        DeviceFrames.saveTuning(activity.get(), 90, 0);
         renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class, ClassParameter.from(long.class, 1L));
         renderer.deviceFrames.afterCreate();
         assertTrue(Bridge.set.on);
@@ -188,7 +195,7 @@ public class MediaCodecDeviceFramesTest {
         assertEquals("off, but it can be turned on during the stream", false, Bridge.startedWith.on);
         assertNotNull(Bridge.three);
         assertNotNull(Bridge.four);
-        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true));
+        choose(true);
         DeviceFrames.remove(activity.get());
         renderer.deviceFrames.beforeCreate();
         assertFalse("the next one must not start with the files of this one", Bridge.startedWith.on);

@@ -14,6 +14,7 @@ import org.robolectric.annotation.Config;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -146,6 +147,20 @@ public class DeviceFrameGenerationTest {
         generation.update(1000, numbers(DeviceFrameGeneration.ON, 0, 0, 1));
         assertEquals(R.string.frame_warp_reason_full_chroma, generation.takeNotice());
         assertEquals(context.getString(R.string.frame_generation_overlay_off), generation.overlayLine(context, 60f));
+    }
+
+    @Test
+    public void theMenuSaysWhyForAsLongAsItLasts() {
+        generation.update(1000, numbers(DeviceFrameGeneration.ON, 0, 60, 1));
+        assertNull(generation.why(context));
+        generation.update(2000, numbers(DeviceFrameGeneration.OFF, DeviceFrameGeneration.OFF_TOO_SLOW, 0, 1));
+        String slow = context.getString(R.string.frame_generation_unavailable, context.getString(R.string.frame_generation_reason_slow));
+        assertEquals(slow, generation.why(context));
+        assertNotEquals(0, generation.takeNotice());
+        assertEquals("the notice was taken, the reason stays", slow, generation.why(context));
+        DeviceFrameGeneration paced = new DeviceFrameGeneration();
+        paced.decline(R.string.frame_generation_needs_pacing);
+        assertNull("the menu has words and a switch of its own for the pacing", paced.why(context));
     }
 
     @Test

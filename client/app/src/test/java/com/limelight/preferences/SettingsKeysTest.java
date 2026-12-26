@@ -63,7 +63,7 @@ public class SettingsKeysTest {
     };
     // Rows that open a screen or a dialog and store nothing under their key.
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
-            "gpu_driver", "color_lut", "device_frames", "reset_vendor_key_hangs", "keyboard_shortcuts_editor", "stream_hotkeys", "radial_wheel_places", "controller_button_mapping",
+            "gpu_driver", "color_lut", "reset_vendor_key_hangs", "keyboard_shortcuts_editor", "stream_hotkeys", "radial_wheel_places", "controller_button_mapping",
             "controller_test", "controller_stick_calibration", "gyro_mapping_profiles", "stream_profiles", "performance_overlay_customize", "reset_osc", "check_updates_now", "help", "latency_benchmark", "report_problem", "about_app", "reset_all", "export_latency_csv",
             "pin_lock",
             "backup_and_sync",
@@ -469,7 +469,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_wake_on_lan", new Read(true, false, c -> c.wakeOnLan));
         reads.put("checkbox_frame_warp", new Read(false, true, c -> c.frameWarp));
         reads.put("checkbox_motion_cover", new Read(false, true, c -> c.motionCover));
-        reads.put("list_frame_generation", new Read("off", "chip", c -> c.frameGeneration.value));
+        reads.put("list_frame_generation", new Read("off", "lsfg4", c -> c.frameGeneration.value));
         return reads;
     }
 

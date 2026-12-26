@@ -283,7 +283,7 @@ public class StreamMenuTest {
         options.onscreenControls = true;
         options.gameControls = true;
         options.scalingAvailable = true;
-        options.deviceFrameGeneration = true;
+        options.deviceFrames = StreamMenuDeviceFramesTest.offered(org.robolectric.RuntimeEnvironment.getApplication());
         options.picturePositionAvailable = true;
         options.flipAvailable = true;
         options.zoomEnabled = true;
@@ -552,9 +552,8 @@ public class StreamMenuTest {
             withControl.dvr = new StreamMenuDvrSection(null, (id, op, secs) -> true, text -> { }, () -> 0);
             withControl.frameGeneration = StreamMenuFrameGenerationTest.running();
             withControl.deviceFrames = StreamMenuDeviceFramesTest.offered(org.robolectric.RuntimeEnvironment.getApplication());
-            // The Picture page draws what can be chosen for them as rows under its tiles (StreamMenuDeviceFramesTest).
-            reachable.addAll(EnumSet.of(StreamMenu.Item.DEVICE_FRAMES_VERSION, StreamMenu.Item.DEVICE_FRAMES_TARGET,
-                    StreamMenu.Item.DEVICE_FRAMES_MOTION));
+            // On the page behind Frame generation (StreamMenuDeviceFramesTest).
+            for (StreamMenu.Item item : StreamMenu.Item.values()) if (item.name().startsWith("FRAMES_")) reachable.add(item);
             // The Picture page draws the game's own frame rate as a row under its tiles.
             reachable.add(withControl.frameGeneration.baseRow().item);
             reachable.addAll(items(StreamMenu.mainPage(withControl)));
@@ -567,7 +566,7 @@ public class StreamMenuTest {
             options.microphoneOffered = options.micButtonAvailable = options.mouseConnected = options.onscreenControls = options.gameControls = true;
             options.controllerMouseAvailable = options.menuButtonAvailable = true;
             options.scalingAvailable = options.zoomEnabled = options.pictureInPicture = options.externalDisplays = true;
-            options.colorLutAvailable = options.deviceFrameGeneration = true;
+            options.colorLutAvailable = true;
             options.picturePositionAvailable = options.flipAvailable = true;
             options.audioHapticsAvailable = options.micInputSwitcherAvailable = options.waveformHapticsAvailable = true;
             options.splitScreenOffered = true;

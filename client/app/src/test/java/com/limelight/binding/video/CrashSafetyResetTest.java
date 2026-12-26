@@ -115,7 +115,7 @@ public class CrashSafetyResetTest {
                 .putInt("upscaling_sharpness", 90)
                 .putBoolean("checkbox_frame_warp", true)
                 .putBoolean("checkbox_motion_cover", true)
-                .putString("list_frame_generation", "automatic")
+                .putString("list_frame_generation", "lsfg4")
                 .putBoolean("checkbox_yuv444", true)
                 .putBoolean("experimental_packed_444", true)
                 .putString(HdrFormatChoice.PREF_KEY, HdrFormatChoice.HDR10.value)
@@ -141,6 +141,8 @@ public class CrashSafetyResetTest {
                 .putString("crash-host", "v2;codec=FORCE_AV1;vrr=true;upscaling=fsr1;sharpness=80")
                 .commit();
 
+        // From before there was one choice for all of frame generation: not brought back after the reset
+        app.getSharedPreferences("device_frames", Context.MODE_PRIVATE).edit().putBoolean("on", true).commit();
         PreferenceConfiguration.resetStreamingSettings(app);
 
         PreferenceConfiguration after = PreferenceConfiguration.readPreferences(app);

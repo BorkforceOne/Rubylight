@@ -101,7 +101,6 @@ pub fn module_of(tile: &str) -> Option<Module> {
         | "stream_size"
         | "frame_generation"
         | "device_frame_generation"
-        | "device_frames"
         | "stream_health"
         | "monitor_switch"
         | "export_statistics"

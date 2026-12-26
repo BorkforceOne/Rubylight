@@ -148,7 +148,7 @@ The Android Vulkan and Direct3D 11 draws see both the Warp transform and the mot
 
 ## The setting
 
-**Frame generation on this device**, `frame_generation` / `list_frame_generation`, off by default, global, per PC and per game, and in the stream menu under **Picture**. The PC's own (Lossless Scaling) is **Frame generation on the PC** everywhere, so that the two cannot be confused. With both on the menu says that one is usually enough: the errors add up.
+**Frame generation on this device**, `frame_generation` / `list_frame_generation`, off by default, global, per PC and per game, and in the stream menu under **Picture**. On Android the setting is called **Frame generation** and holds every kind the device can make: Off, LSFG 3.1 and LSFG 4 (the user's own Lossless Scaling, `lsfg3` and `lsfg4`) and Nightjar's own (`automatic`, `own`, `chip`), because they fill the same refreshes and only one can. The PC's own (Lossless Scaling) is **Frame generation on the PC** everywhere, so that the two cannot be confused. With both on the menu says that one is usually enough: the errors add up.
 
 | Choice | Stored | `frame_gen::Method` |
 | --- | --- | --- |

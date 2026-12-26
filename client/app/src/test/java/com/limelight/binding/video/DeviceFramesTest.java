@@ -7,6 +7,7 @@ import com.limelight.binding.video.DeviceFrames.Choice;
 import com.limelight.binding.video.DeviceFrames.Import;
 import com.limelight.binding.video.DeviceFrames.State;
 import com.limelight.binding.video.DeviceFrames.Status;
+import com.limelight.preferences.FrameGenerationChoice;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,11 +37,12 @@ public class DeviceFramesTest {
 
     @Test
     public void isOffWithNothingAddedAndNothingChosen() {
-        Choice choice = DeviceFrames.choice(context);
-        assertEquals(new Choice(false, DeviceFrames.LSFG3, DeviceFrames.TARGET_SCREEN, DeviceFrames.MOTION_AUTOMATIC), choice);
+        Choice choice = DeviceFrames.choice(context, FrameGenerationChoice.LSFG3);
+        assertEquals(new Choice(true, DeviceFrames.LSFG3, DeviceFrames.TARGET_SCREEN, DeviceFrames.MOTION_AUTOMATIC), choice);
+        assertFalse(DeviceFrames.choice(context, FrameGenerationChoice.OFF).on);
+        assertFalse("Nightjar's own is made another way", DeviceFrames.choice(context, FrameGenerationChoice.OWN).on);
         assertFalse(DeviceFrames.hasAnyFile(context));
-        DeviceFrames.save(context, choice.withOn(true));
-        assertFalse("on, but there is no file", DeviceFrames.wanted(context));
+        assertFalse("chosen, but there is no file", DeviceFrames.wanted(context, FrameGenerationChoice.LSFG3));
     }
 
     @Test
@@ -57,12 +59,12 @@ public class DeviceFramesTest {
         assertEquals("the other one stays", both, DeviceFrames.fileFor(context, DeviceFrames.LSFG4));
         assertTrue("a program of the user's is in no backup", old.getPath().startsWith(context.getNoBackupFilesDir().getPath()));
 
-        DeviceFrames.save(context, DeviceFrames.choice(context).withOn(true));
-        assertTrue(DeviceFrames.wanted(context));
+        assertTrue(DeviceFrames.wanted(context, FrameGenerationChoice.LSFG4));
+        DeviceFrames.saveTuning(context, 90, 50);
         DeviceFrames.remove(context);
         assertFalse(DeviceFrames.hasAnyFile(context));
         assertFalse(old.exists() || both.exists());
-        assertFalse(DeviceFrames.choice(context).on);
+        assertArrayEquals("the choices wait for the next file", new int[] {90, 50}, DeviceFrames.tuning(context));
     }
 
     @Test
@@ -70,8 +72,8 @@ public class DeviceFramesTest {
         assertEquals(Import.ADDED, add(OLD_FILE));
         assertTrue(DeviceFrames.hasVersion(context, DeviceFrames.LSFG3));
         assertFalse(DeviceFrames.hasVersion(context, DeviceFrames.LSFG4));
-        DeviceFrames.save(context, new Choice(true, DeviceFrames.LSFG4, 0, 0));
-        assertFalse("that version has no file", DeviceFrames.wanted(context));
+        assertTrue(DeviceFrames.wanted(context, FrameGenerationChoice.LSFG3));
+        assertFalse("that version has no file", DeviceFrames.wanted(context, FrameGenerationChoice.LSFG4));
     }
 
     @Test
@@ -92,24 +94,53 @@ public class DeviceFramesTest {
     }
 
     @Test
-    public void whatIsChosenIsKeptAndACrashTurnsItOff() {
-        add(NEW_FILE);
-        Choice choice = new Choice(true, DeviceFrames.LSFG4, 90, 50);
-        DeviceFrames.save(context, choice);
-        assertEquals(choice, DeviceFrames.choice(context));
-        assertTrue(DeviceFrames.turnOffAfterCrash(context));
-        assertEquals("only the switch", choice.withOn(false), DeviceFrames.choice(context));
-        assertFalse(DeviceFrames.turnOffAfterCrash(context));
+    public void targetAndMotionAreForBothVersionsAndAStreamMayHaveItsOwn() {
+        DeviceFrames.saveTuning(context, 90, 50);
+        assertEquals(new Choice(true, DeviceFrames.LSFG3, 90, 50), DeviceFrames.choice(context, FrameGenerationChoice.LSFG3));
+        assertEquals(new Choice(true, DeviceFrames.LSFG4, 90, 50), DeviceFrames.choice(context, FrameGenerationChoice.LSFG4));
+        try {
+            DeviceFrames.keepOwn(new int[] {60, 25});
+            assertArrayEquals(new int[] {60, 25}, DeviceFrames.tuning(context));
+        } finally {
+            DeviceFrames.keepOwn(null);
+        }
+        assertArrayEquals(new int[] {90, 50}, DeviceFrames.tuning(context));
+    }
+
+    @Test
+    public void nightjarsSearchIsKeptWhileAnotherKindIsChosen() {
+        assertEquals(FrameGenerationChoice.AUTOMATIC, DeviceFrames.lastSearch(context));
+        for (FrameGenerationChoice choice : new FrameGenerationChoice[] {FrameGenerationChoice.CHIP, FrameGenerationChoice.LSFG4,
+                FrameGenerationChoice.OFF}) {
+            DeviceFrames.rememberSearch(context, choice);
+        }
+        assertEquals(FrameGenerationChoice.CHIP, DeviceFrames.lastSearch(context));
+    }
+
+    @Test
+    public void theSwitchOfItsOwnIsTakenOverOnce() {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("device_frames", Context.MODE_PRIVATE);
+        assertNull(DeviceFrames.takeEarlierSwitch(context));
+        prefs.edit().putBoolean("on", true).putInt("version", DeviceFrames.LSFG4).putInt("target_fps", 90).commit();
+        assertEquals(FrameGenerationChoice.LSFG4, DeviceFrames.takeEarlierSwitch(context));
+        assertNull("once", DeviceFrames.takeEarlierSwitch(context));
+        assertEquals("the rest stays", 90, DeviceFrames.tuning(context)[0]);
+        prefs.edit().putBoolean("on", false).putInt("version", DeviceFrames.LSFG4).commit();
+        assertEquals(FrameGenerationChoice.OFF, DeviceFrames.takeEarlierSwitch(context));
+    }
+
+    private static Choice target(int fps) {
+        return new Choice(true, DeviceFrames.LSFG3, fps, 0);
     }
 
     @Test
     public void aScreenThatFollowsTheStreamRunsFastEnoughForTheFrames() {
         Choice screen = new Choice(true, DeviceFrames.LSFG3, DeviceFrames.TARGET_SCREEN, 0);
         assertEquals(120f, screen.screenRate(60f, 120f), 0f);
-        assertEquals(90f, screen.withTarget(90).screenRate(60f, 120f), 0f);
-        assertEquals("never below the stream", 60f, screen.withTarget(40).screenRate(60f, 120f), 0f);
-        assertEquals("never above the screen", 120f, screen.withTarget(144).screenRate(60f, 120f), 0f);
-        assertEquals("a screen that does not tell", 60f, screen.withTarget(90).screenRate(60f, 0f), 0f);
+        assertEquals(90f, target(90).screenRate(60f, 120f), 0f);
+        assertEquals("never below the stream", 60f, target(40).screenRate(60f, 120f), 0f);
+        assertEquals("never above the screen", 120f, target(144).screenRate(60f, 120f), 0f);
+        assertEquals("a screen that does not tell", 60f, target(90).screenRate(60f, 0f), 0f);
     }
 
     @Test

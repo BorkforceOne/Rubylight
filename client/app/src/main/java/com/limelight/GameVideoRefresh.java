@@ -177,9 +177,9 @@ final class GameVideoRefresh {
             int exactRate = game.decoderRenderer == null ? 0 : game.decoderRenderer.getStreamFrameRateMilliHz();
             float streamHz = exactRate > 0 ? exactRate / 1000f : game.prefConfig.fps;
             float screenHz = streamHz;
-            if (DeviceFrames.wanted(game) && !game.prefConfig.frameGeneration.on()) {
+            if (DeviceFrames.wanted(game, game.prefConfig.frameGeneration)) {
                 // Frames made with Lossless Scaling need the refreshes they go to
-                screenHz = DeviceFrames.choice(game).screenRate(streamHz, game.panelMaxRefreshRate);
+                screenHz = DeviceFrames.choice(game, game.prefConfig.frameGeneration).screenRate(streamHz, game.panelMaxRefreshRate);
             } else {
                 // Predicted frames take a refresh between two of the stream's
                 boolean pyroWave = game.decoderRenderer != null &&

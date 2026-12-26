@@ -426,7 +426,12 @@ public final class HostStreamProfile {
         if (emulatedController != null) out.append(";gamepad=").append(EmulatedControllerPolicy.normalize(emulatedController));
         if (sdr10bit != null) out.append(";sdr10=").append(sdr10bit);
         if (frameWarp != null) out.append(";frame_warp=").append(frameWarp);
-        if (frameGeneration != null) out.append(";frame_generation=").append(frameGeneration.value);
+        // As with the pacing: a version without Lossless Scaling's leaves it off, and the other values stay
+        if (frameGeneration != null && frameGeneration.lossless()) {
+            out.append(";frame_generation=").append(FrameGenerationChoice.OFF.value).append(";frame_generation_kind=").append(frameGeneration.value);
+        } else if (frameGeneration != null) {
+            out.append(";frame_generation=").append(frameGeneration.value);
+        }
         if (vulkanRender != null) out.append(";vulkan_render=").append(vulkanRender);
         if (onscreenController != null) out.append(";osc=").append(onscreenController);
         if (gamepadMotionFallback != null) out.append(";gyro_fallback=").append(gamepadMotionFallback);
@@ -577,6 +582,12 @@ public final class HostStreamProfile {
             case "frame_generation":
                 profile.frameGeneration = FrameGenerationChoice.require(field);
                 break;
+            case "frame_generation_kind": {
+                // A kind of a later version stays off here
+                FrameGenerationChoice kind = FrameGenerationChoice.fromPreference(field);
+                if (kind.lossless() && profile.frameGeneration == FrameGenerationChoice.OFF) profile.frameGeneration = kind;
+                break;
+            }
             case "vulkan_render":
                 profile.vulkanRender = parseBoolean(field);
                 break;

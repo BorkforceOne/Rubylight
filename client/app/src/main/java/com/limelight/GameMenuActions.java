@@ -658,7 +658,6 @@ final class GameMenuActions {
         options.gameControls = game.gameTouchControls != null;
         options.keyboardKeysShown = game.keyboardInput.isKeyboardOverlayVisible();
         options.scalingAvailable = game.videoOutput.canScaleLive();
-        options.deviceFrameGeneration = splitSide() == null;
         options.picturePositionAvailable = game.safeArea.applies();
         options.flipAvailable = game.safeArea.canFlip();
         options.zoomEnabled = game.desktopGestures != null && game.desktopGestures.enabled();
@@ -750,8 +749,7 @@ final class GameMenuActions {
             case PRIVACY_CURTAIN: hostActions.cyclePrivacyCurtain(); return true;
             case STREAM_MUTE: toggleLocalStreamMute(); return true;
             case FRAME_GENERATION: hostActions.frameGeneration.toggle(); return true;
-            case DEVICE_FRAMES: hostActions.deviceFrames.toggle(); return true;
-            default: return false;
+            default: return hostActions.deviceFrames.press(item);
         }
     }
 
@@ -780,7 +778,6 @@ final class GameMenuActions {
             case GAME_CONTROLS: action = game.gameTouchControls == null ? null : game.gameTouchControls::showMenu; break;
             case KEYBOARD_KEYS: action = game.keyboardInput::toggleKeyboardOverlay; break;
             case VIDEO_SCALING: action = game.videoOutput::showVideoScalingDialog; break;
-            case DEVICE_FRAME_GENERATION: action = game.deviceFrameGeneration::showDialog; break;
             case PICTURE_POSITION: action = () -> showStreamDialog(game.safeArea.createPositionDialog()); break;
             case FLIP_SCREEN: action = () -> game.safeArea.flip(game.externalPresentation != null); break;
             case MAGNIFIER: action = game.magnifier::toggle; break;
@@ -794,9 +791,6 @@ final class GameMenuActions {
             case BITRATE: action = game.adaptation::showBitrateDialog; break;
             case RATE_CHANGE: action = game.adaptation::showRateChangeDialog; break;
             case GAME_FRAME_RATE: action = hostActions.frameGeneration::chooseBase; break;
-            case DEVICE_FRAMES_VERSION: action = hostActions.deviceFrames::chooseVersion; break;
-            case DEVICE_FRAMES_TARGET: action = hostActions.deviceFrames::chooseTarget; break;
-            case DEVICE_FRAMES_MOTION: action = hostActions.deviceFrames::chooseMotion; break;
             case AUTOMATIC_QUALITY: action = game.adaptation::showAdaptiveQualityDialog; break;
             case SERVER_COMMANDS: action = () -> showServerCommands(details); break;
             case CLIPBOARD_SEND: action = () -> transferClipboard(true); break;

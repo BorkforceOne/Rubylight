@@ -37,19 +37,19 @@ public class UnusedSettingTagsTest {
     }
 
     @Test
-    public void predictedFramesGiveWayToLosslessScalings() {
+    public void losslessScalingsFramesNameWhatIsInTheirWay() {
         android.content.Context context = RuntimeEnvironment.getApplication();
         String key = PreferenceConfiguration.FRAME_GENERATION_PREF_STRING;
-        prefs.edit().putString("frame_pacing", "balanced").putString(key, "automatic").commit();
-        assertNull(reason(key));
-        com.limelight.binding.video.DeviceFramesFixtures.addBoth(context);
-        com.limelight.binding.video.DeviceFrames.save(context, com.limelight.binding.video.DeviceFrames.choice(context).withOn(true));
-        assertEquals("Not used with Frame generation with Lossless Scaling", reason(key));
+        prefs.edit().putString(key, "lsfg4").commit();
+        assertEquals("Not used without Lossless.dll", reason(key));
+        com.limelight.binding.video.DeviceFramesFixtures.addOld(context);
+        assertEquals("that one has only 3.1", "Not used without Lossless.dll", reason(key));
+        prefs.edit().putString(key, "lsfg3").commit();
+        assertNull("Low latency is not in their way", reason(key));
         prefs.edit().putBoolean("checkbox_enable_hdr", true).commit();
-        assertNull("which HDR rules out", reason(key));
-        prefs.edit().remove("checkbox_enable_hdr").commit();
-        com.limelight.binding.video.DeviceFrames.remove(context);
-        assertNull(reason(key));
+        assertEquals("Not used with HDR", reason(key));
+        prefs.edit().remove("checkbox_enable_hdr").putString("video_format", "forcepyrowave").commit();
+        assertEquals("Not used with PyroWave", reason(key));
     }
 
     @Test @Config(sdk = 30)
@@ -348,7 +348,7 @@ public class UnusedSettingTagsTest {
                 .putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "automatic").commit();
         assertFalse(SettingRules.upscalingApplies(context, prefs));
         assertTrue("the chosen one stays and says why", SettingRules.upscalingShown(context, prefs));
-        assertEquals("Not used with Frame generation on this device", reason(SettingRules.FRACTIONAL_VSYNC));
+        assertEquals("Not used with Frame generation", reason(SettingRules.FRACTIONAL_VSYNC));
         // Where nothing is generated the video keeps its own path.
         prefs.edit().putString("frame_pacing", "latency").commit();
         assertTrue(SettingRules.upscalingApplies(context, prefs));

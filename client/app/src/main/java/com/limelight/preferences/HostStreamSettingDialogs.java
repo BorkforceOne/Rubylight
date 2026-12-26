@@ -178,11 +178,12 @@ final class HostStreamSettingDialogs {
     static void showFrameGeneration(HostStreamSettings.SettingsFragment fragment, HostStreamSettings activity) {
         FrameGenerationChoice own = activity.overrides.frameGeneration;
         List<FrameGenerationChoice> values = FrameGenerationChoice.offered(activity, own);
-        String[] names = activity.getResources().getStringArray(R.array.frame_generation_choice_names);
+        // Without the file a version is added first, on the settings' page; one chosen elsewhere stays listed
+        values.removeIf(value -> value.lossless() && value != own
+                && !com.limelight.binding.video.DeviceFrames.hasVersion(activity, value.losslessVersion()));
         CharSequence[] items = new CharSequence[values.size() + 1];
-        items[0] = inheritOption(activity, HostStreamProfile.Field.FRAME_GENERATION,
-                names[activity.global.frameGeneration.ordinal()]);
-        for (int i = 0; i < values.size(); i++) items[i + 1] = names[values.get(i).ordinal()];
+        items[0] = inheritOption(activity, HostStreamProfile.Field.FRAME_GENERATION, activity.global.frameGeneration.name(activity));
+        System.arraycopy(FrameGenerationChoice.names(activity, values), 0, items, 1, values.size());
         new NavigationDialogBuilder(activity).setTitle(R.string.title_frame_generation)
                 .setSingleChoiceItems(choices(activity, items), own == null ? 0 : values.indexOf(own) + 1, (dialog, which) -> {
                     activity.overrides.frameGeneration = which == 0 ? null : values.get(which - 1);

@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Frame generation with Lossless Scaling</string>
-    <string name="device_frames_summary">Smoother motion on a fast screen, made here with your own copy of Lossless Scaling</string>
-    <string name="device_frames_about">Fills in frames between the PC\'s, so a 60 fps stream moves like 120 fps on a 120 Hz screen. It adds about one frame of delay (15 ms at 60 fps), uses more battery and can smear small text and fast edges. Leave it off for games where delay matters.</string>
-    <string name="device_frames_version">Version</string>
+    <string name="device_frames_title" translatable="false">Lossless Scaling</string>
+    <string name="frame_generation_nightjar" translatable="false">Nightjar</string>
+    <string name="frame_generation_pc" translatable="false">PC</string>
     <string name="device_frames_lsfg3" translatable="false">LSFG 3.1</string>
     <string name="device_frames_lsfg4" translatable="false">LSFG 4</string>
     <string name="device_frames_target">Target frame rate</string>
@@ -13,7 +12,7 @@
     <string name="device_frames_file_title" translatable="false">Lossless.dll</string>
     <string name="device_frames_file_help">Copy Lossless.dll from Lossless Scaling\'s folder on your PC to this device and add it here. The newest version has both, older ones only LSFG 3.1. The file stays on this device.</string>
     <string name="device_frames_file_add">Add Lossless.dll</string>
-    <string name="device_frames_file_added">Added. Turn it on above.</string>
+    <string name="device_frames_file_added">Added. Choose LSFG 3.1 or LSFG 4 above.</string>
     <string name="device_frames_file_wrong">This is not a Lossless.dll with LSFG 3.1 or LSFG 4.</string>
     <string name="device_frames_file_failed">The file could not be added.</string>
     <string name="device_frames_preparing">Getting ready…</string>
@@ -30,5 +29,11 @@
     <string name="device_frames_generated">Generated</string>
     <string name="device_frames_latency">Latency</string>
     <string name="device_frames_stats">Generated: %1$s FPS · +%2$s ms</string>
-    <string name="device_frames_or">Only one kind can run: turning this on turns off “%1$s”, which only predicts frames and adds no delay.</string>
+    <string name="frame_generation_off_detail">Only the PC’s frames</string>
+    <string name="frame_generation_nightjar_detail">Predicted, no added delay</string>
+    <string name="device_frames_lsfg3_detail">About one frame of delay</string>
+    <string name="device_frames_lsfg4_detail">Heavier and more delay</string>
+    <string name="device_frames_needs_file">Needs your Lossless.dll</string>
+    <string name="frame_generation_search">Motion search</string>
+    <string name="frame_generation_search_help">Automatic takes the fastest search that works here. If the picture shows errors, try another one.</string>
 </resources>

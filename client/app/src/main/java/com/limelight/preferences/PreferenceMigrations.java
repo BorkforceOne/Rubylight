@@ -42,7 +42,8 @@ final class PreferenceMigrations {
     static void resetStreamingSettings(Context context) {
         // The first thing this version does may be this reset: a missing pacing is still Low latency then.
         keepEarlierPacing(context);
-        com.limelight.binding.video.DeviceFrames.turnOffAfterCrash(context);
+        // Dropped: the reset turns frame generation off, whichever it was
+        com.limelight.binding.video.DeviceFrames.takeEarlierSwitch(context);
         String crashHostUuid = context.getSharedPreferences("DecoderTombstone", Context.MODE_PRIVATE)
                 .getString("CrashHostUuid", null);
         if (crashHostUuid != null) {
@@ -117,6 +118,15 @@ final class PreferenceMigrations {
             com.limelight.LimeLog.info("PC stream profiles now keep only their own values: " + changed);
         }
         prefs.edit().putBoolean(PC_PROFILES_OVERRIDES_PREF_STRING, true).apply();
+    }
+
+    /** Lossless Scaling's frames had a switch of their own beside "Frame generation" at first, and went before it. */
+    static void migrateFrameGeneration(Context context) {
+        FrameGenerationChoice was = com.limelight.binding.video.DeviceFrames.takeEarlierSwitch(context);
+        if (was == null || !was.lossless()) return;
+        SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(context).edit();
+        FrameGenerationChoice.save(editor, was);
+        editor.apply();
     }
 
     // Older installs hold the XML defaults written on first launch (720p60).

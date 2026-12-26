@@ -101,7 +101,7 @@ public class StreamDiagnosticsTest {
         assertTrue(items.contains(StreamMenu.Item.STREAM_DIAGNOSTICS));
         assertTrue(items.contains(StreamMenu.Item.STREAM_HEALTH));
         assertTrue(items.contains(StreamMenu.Item.PROBLEM_REPORT));
-        // Control Center top-level pages stay unchanged (MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE).
-        assertEquals(5, StreamMenu.Page.values().length);
+        // No page of its own beside MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE and FRAME_GENERATION.
+        assertEquals(6, StreamMenu.Page.values().length);
     }
 }

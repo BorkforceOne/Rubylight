@@ -220,7 +220,7 @@ final class HostStreamProfileSummary {
             fragment.setting(key).setValue(switchField(key), switchText(activity, key, switchValue(config, key)), null);
         }
         fragment.setting("frame_generation").setValue(Field.FRAME_GENERATION,
-                activity.getResources().getStringArray(R.array.frame_generation_choice_names)[config.frameGeneration.ordinal()],
+                config.frameGeneration.name(activity),
                 activity.getString(R.string.summary_frame_generation));
         fragment.setting("vulkan_render").setValue(Field.VULKAN_RENDER, onOff(activity, config.vulkanRender),
                 activity.getString(R.string.summary_vulkan_render));
@@ -403,7 +403,7 @@ final class HostStreamProfileSummary {
      * before Android 10 (VideoRendererChoice), and never with PyroWave, which has its own renderer.
      */
     private static boolean rendersThroughVulkan(PreferenceConfiguration config) {
-        return vulkanOffered() && (config.vulkanRender || config.generatesFrames(false))
+        return vulkanOffered() && (config.vulkanRender || config.generatesFrames(false) || config.frameGeneration.lossless() && !config.enableHdr)
                 && config.videoFormat != PreferenceConfiguration.FormatOption.FORCE_PYROWAVE;
     }
 

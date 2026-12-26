@@ -38,7 +38,8 @@ public final class StreamMenu {
         TOUCH_MODE, MOUSE_CURSOR, CONTROLLER_MOUSE, ONSCREEN_CONTROLS, CONTROLS_LAYOUT, MIC_BUTTON, MENU_BUTTON, GAME_CONTROLS, KEYBOARD_KEYS,
         VIDEO_SCALING, DEVICE_FRAME_GENERATION, COLOR_LUT, PICTURE_POSITION, FLIP_SCREEN, ZOOM, ZOOM_RESET, MAGNIFIER, OVERLAY_PAGE, PICTURE_IN_PICTURE, VIDEO_OUTPUT,
         BITRATE, RATE_CHANGE, AUTOMATIC_QUALITY, AUTOMATIC_BITRATE, FRAME_GENERATION, GAME_FRAME_RATE,
-        DEVICE_FRAMES, DEVICE_FRAMES_VERSION, DEVICE_FRAMES_TARGET, DEVICE_FRAMES_MOTION,
+        FRAMES_OFF, FRAMES_LSFG3, FRAMES_LSFG4, FRAMES_NIGHTJAR, FRAMES_PACING,
+        FRAMES_SEARCH_AUTOMATIC, FRAMES_SEARCH_STANDARD, FRAMES_SEARCH_CHIP,
         HOST_MENU, SERVER_COMMANDS, CLIPBOARD_SEND, CLIPBOARD_RECEIVE, IMAGE_CLIPBOARD_SEND, IMAGE_CLIPBOARD_RECEIVE,
         USB_DEVICES, CONTROLLER_SETTINGS, GUESTS, FILES, HOST_WEB_UI, HOST_STATUS, UPDATE_HOST,
         PRIVACY_CURTAIN, STREAM_MUTE, SWITCH_DISPLAY, SCREENSHOT, KEEP_PLAYING,
@@ -63,7 +64,7 @@ public final class StreamMenu {
     }
 
     /** {@code MAIN} is the selected module's own page; the others open one level down from it. */
-    public enum Page { MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE }
+    public enum Page { MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE, FRAME_GENERATION }
 
     /** Exposes the Overlay and diagnostics page items for unit tests without expanding package visibility. */
     public static List<Item> overlayPageItemsForTesting(Options options) {
@@ -232,11 +233,9 @@ public final class StreamMenu {
         public com.limelight.nativeapi.NativePrivacyCurtain.Status privacyCurtainStatus;
         public boolean privacyCurtainUnread;
         public boolean privacyCurtainBusy;
-        /** Frame generation on this device can be chosen: not in split screen, which has none. */
-        public boolean deviceFrameGeneration;
         /** Lossless Scaling on the PC ({@code HostCapabilities.Feature.FRAME_GENERATION}); null leaves it out. */
         public StreamMenuFrameGeneration frameGeneration;
-        /** Frames made on this device with the user's own Lossless.dll; null leaves it out. */
+        /** The frames this device makes itself; null leaves them out. */
         public StreamMenuDeviceFrames deviceFrames;
         /** Client-side local stream audio volume (0..100) and mute (works on every host). */
         public int streamVolumePct = 100;
@@ -292,7 +291,7 @@ public final class StreamMenu {
             return item == Item.SYSTEM_KEYS || item == Item.OVERLAY || item == Item.MICROPHONE || item == Item.NIGHT_MODE
                     || item == Item.HEADPHONE_SURROUND || item == Item.COLOR_LUT
                     || item == Item.PRIVACY_CURTAIN || item == Item.STREAM_MUTE || item == Item.FRAME_GENERATION
-                    || item == Item.DEVICE_FRAMES;
+                    || item.name().startsWith("FRAMES_");
         }
 
         public boolean opensPage() {
@@ -338,6 +337,7 @@ public final class StreamMenu {
             case NATIVE_PAGE: return Page.NATIVE;
             case SHORTCUTS: return Page.SHORTCUTS;
             case OVERLAY_PAGE: return Page.OVERLAY;
+            case DEVICE_FRAME_GENERATION: return Page.FRAME_GENERATION;
             default: return null;
         }
     }
@@ -438,6 +438,7 @@ public final class StreamMenu {
     private final Session session;
     private final ControlCenterHost dock;
     private final ControlCenterPage view;
+    private final StreamMenuModulePage.Host pageHost;
     private final StreamMenuModulePage modulePage;
     private final StreamMenuShortcutsPage shortcutsPage;
     private final Map<Item, MaterialButton> rows = new EnumMap<>(Item.class);
@@ -453,6 +454,8 @@ public final class StreamMenu {
     // What the page was built from, so a refresh can tell a changed state from items that came or went.
     private List<Item> offeredItems = new ArrayList<>();
     private TextView failure;
+    // What the page for frame generation was built from.
+    private String framesShown;
 
     public StreamMenu(Activity activity, Supplier<Options> options, Listener listener) {
         this(activity, options, listener, null, null, null);
@@ -503,7 +506,7 @@ public final class StreamMenu {
         dock.setOnClosed(this::stopRadeon);
         dock.setKeyHandler(this::hotkey);
         dock.setNavigation(this::select, this::step);
-        modulePage = new StreamMenuModulePage(activity, dock.viewContext(), view, new StreamMenuModulePage.Host() {
+        pageHost = new StreamMenuModulePage.Host() {
             @Override public Options current() {
                 return options.get();
             }
@@ -524,7 +527,8 @@ public final class StreamMenu {
             @Override public void addShortcut() {
                 shortcutsPage.edit(null);
             }
-        });
+        };
+        modulePage = new StreamMenuModulePage(activity, dock.viewContext(), view, pageHost);
         shortcutsPage = new StreamMenuShortcutsPage(activity, view, shortcuts, this::back,
                 () -> render(Page.SHORTCUTS, options.get(), null, false),
                 () -> render(Page.EDITOR, options.get(), null, false));
@@ -678,6 +682,7 @@ public final class StreamMenu {
             case EDITOR: render(Page.SHORTCUTS, options.get(), null, false); return;
             case NATIVE: render(Page.MAIN, options.get(), Item.NATIVE_PAGE, false); return;
             case OVERLAY: render(Page.MAIN, options.get(), Item.OVERLAY_PAGE, false); return;
+            case FRAME_GENERATION: render(Page.MAIN, options.get(), Item.DEVICE_FRAME_GENERATION, false); return;
             default: render(Page.MAIN, options.get(), Item.SHORTCUTS, false);
         }
     }
@@ -706,6 +711,7 @@ public final class StreamMenu {
     }
 
     private void render(Page target, Options o, Item focus, boolean focusSlider) {
+        if (page == Page.FRAME_GENERATION && target != page && o.deviceFrames != null) o.deviceFrames.left();
         page = target;
         stopRadeon();
         view.clear();
@@ -756,6 +762,7 @@ public final class StreamMenu {
         else if (target == Page.SHORTCUTS) failure = shortcutsPage.renderShortcuts();
         else if (target == Page.EDITOR) failure = shortcutsPage.renderEditor();
         else if (target == Page.OVERLAY) renderOverlay(o);
+        else if (target == Page.FRAME_GENERATION) renderFrameGeneration(o);
         else renderList(nativePage(o));
         if (target == Page.NATIVE) addNativeFacts(o);
         addFooter(offered, model == null ? FALLBACK_FOOTER : model.footer, labels, o.disconnectQuits);
@@ -1025,6 +1032,19 @@ public final class StreamMenu {
         view.setFirstAction(rows.get(firstFocus(list)));
     }
 
+    // Every kind of frame generation in one place: what this device makes, then what the PC does.
+    private void renderFrameGeneration(Options o) {
+        framesShown = framesKey(o);
+        if (o.deviceFrames != null) o.deviceFrames.addPage(view, pageHost);
+        if (o.frameGeneration != null && o.frameGeneration.shown()) {
+            o.frameGeneration.addPage(view, pageHost, o.deviceFrames != null && o.deviceFrames.on());
+        }
+    }
+
+    private static String framesKey(Options o) {
+        return (o.deviceFrames == null ? null : o.deviceFrames.pageKey()) + "||" + (o.frameGeneration == null ? null : o.frameGeneration.pageKey());
+    }
+
     // Each section under its name: its tiles, what is done at once and the switches, then the rows that lead on or are chosen from.
     private void addRows(List<Entry> list) {
         Map<Section, List<Entry>> sections = new LinkedHashMap<>();
@@ -1058,6 +1078,12 @@ public final class StreamMenu {
      * the switches and the header in place, or the page again when items or its notices came or went.
      */
     public void refresh() {
+        if (page == Page.FRAME_GENERATION && dock.isShowing()) {
+            // How it stands changes in place (StreamMenuDeviceFrames)
+            Options o = options.get();
+            if (!framesKey(o).equals(framesShown)) redraw(o, currentFocusedItem(), false);
+            return;
+        }
         if (page != Page.MAIN || !dock.isShowing()) return;
         Options o = options.get();
         List<Entry> currentOffered = offered(o);
@@ -1075,17 +1101,25 @@ public final class StreamMenu {
             if (ControlCenterModel.QUICK.equals(module)) modulePage.showColours(o);
             if (ControlCenterModel.CLIPS.equals(module)) modulePage.showDvr(o.dvr);
             if (ControlCenterModel.AUDIO.equals(module)) modulePage.showLocalAudio(o, sliding);
-            if (ControlCenterModel.PICTURE.equals(module)) modulePage.showMonitorSwitch(o);
+            if (ControlCenterModel.PICTURE.equals(module)) {
+                modulePage.showMonitorSwitch(o);
+                modulePage.showFrameGeneration(o);
+            }
             if (ControlCenterModel.PC.equals(module)) modulePage.showPrivacyCurtain(o);
         } else if (!sliding) {
-            int scrollY = view.scroll().getScrollY();
-            boolean onRail = dock.railFocused();
             boolean focusSlider = (slider != null && slider.hasFocus()) || (volSlider != null && volSlider.hasFocus());
-            render(page, o, focusSlider ? null : currentFocusedItem(), focusSlider);
-            if (onRail) dock.focusRail();
-            view.scroll().scrollTo(0, scrollY);
-            view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
+            redraw(o, focusSlider ? null : currentFocusedItem(), focusSlider);
         }
+    }
+
+    // The page that shows again, with the focus and the scroll where they were.
+    private void redraw(Options o, Item focused, boolean focusSlider) {
+        int scrollY = view.scroll().getScrollY();
+        boolean onRail = dock.railFocused();
+        render(page, o, focused, focusSlider);
+        if (onRail) dock.focusRail();
+        view.scroll().scrollTo(0, scrollY);
+        view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
     }
 
     /**

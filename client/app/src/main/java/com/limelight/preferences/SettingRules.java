@@ -55,11 +55,31 @@ final class SettingRules {
         if (prefs.getBoolean(PreferenceConfiguration.MOTION_COVER_PREF_STRING, false)) {
             return R.string.title_motion_cover;
         }
-        // PreferenceConfiguration.generatesFrames; PyroWave draws them in its own renderer.
-        boolean generates = FrameGenerationChoice.fromPreference(
-                prefs.getString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, null)).on();
-        return generates && !pyroWaveChosen(prefs) && !vrrOn(context, prefs) && !showsAsTheyCome(prefs) ?
-                R.string.title_frame_generation : 0;
+        // PreferenceConfiguration.generatesFrames and MediaCodecDeviceFrames; PyroWave draws them in its own renderer.
+        return FrameGenerationChoice.read(prefs) != FrameGenerationChoice.OFF && !pyroWaveChosen(prefs) &&
+                frameGenerationRests(context, prefs) == null ? R.string.title_frame_generation : 0;
+    }
+
+    /**
+     * Why the chosen kind of frames makes none with the other settings as they are, or null. The stream takes no other kind
+     * instead: the player chose this one.
+     */
+    static String frameGenerationRests(Context context, SharedPreferences prefs) {
+        FrameGenerationChoice choice = FrameGenerationChoice.read(prefs);
+        if (choice.lossless()) {
+            if (!com.limelight.binding.video.DeviceFrames.wanted(context, choice)) {
+                return context.getString(R.string.tag_unused_without, context.getString(R.string.device_frames_file_title));
+            }
+            if (pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_with, PYROWAVE);
+            if (prefs.getBoolean("checkbox_enable_hdr", false)) return unusedWith(context, R.string.title_enable_hdr);
+            return prefs.getBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false) ? unusedWith(context, R.string.title_frame_warp) : null;
+        }
+        if (!choice.on()) return null;
+        // Every frame shows as it comes there, which leaves no refresh to fill. PyroWave's renderer paces them
+        // on the PC's frame times instead and knows which are free (PreferenceConfiguration.generatesFrames).
+        if (vrrOn(context, prefs)) return pyroWaveChosen(prefs) ? null : unusedWith(context, R.string.title_vrr);
+        return showsAsTheyCome(prefs) ? unusedWith(context, FramePacingChoice.isUltra(FramePacingChoice.read(prefs)) ?
+                R.string.pacing_ultra : R.string.pacing_latency) : null;
     }
 
     /** The codec's name in tags; it reads the same in every language. */
@@ -89,15 +109,7 @@ final class SettingRules {
                         context.getString(R.string.title_adaptive_quality_setting));
             }
             case PreferenceConfiguration.FRAME_GENERATION_PREF_STRING:
-                if (!FrameGenerationChoice.fromPreference(prefs.getString(key, null)).on()) return null;
-                // Where neither HDR nor PyroWave rules them out (GameDeviceFrameGeneration.leaveToLosslessScaling)
-                if (com.limelight.binding.video.DeviceFrames.wanted(context) && !pyroWaveChosen(prefs) &&
-                        !prefs.getBoolean("checkbox_enable_hdr", false)) return unusedWith(context, R.string.device_frames_title);
-                // Every frame shows as it comes there, which leaves no refresh to fill. PyroWave's renderer paces them
-                // on the PC's frame times instead and knows which are free (PreferenceConfiguration.generatesFrames).
-                if (vrrOn(context, prefs)) return pyroWaveChosen(prefs) ? null : unusedWith(context, R.string.title_vrr);
-                return showsAsTheyCome(prefs) ? unusedWith(context, FramePacingChoice.isUltra(FramePacingChoice.read(prefs)) ?
-                        R.string.pacing_ultra : R.string.pacing_latency) : null;
+                return frameGenerationRests(context, prefs);
             case HdrFormatChoice.PREF_KEY:
             case PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING:
                 return prefs.getBoolean("checkbox_enable_hdr", false) ? null :

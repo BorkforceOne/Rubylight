@@ -347,7 +347,7 @@ final class MediaCodecOverlayReport {
     }
 
     /** The frames made on this device, of either kind: a stream has one at most. */
-    private static DeviceFrames.Status madeHere(MediaCodecDecoderRenderer r, float shownFps) {
+    static DeviceFrames.Status madeHere(MediaCodecDecoderRenderer r, float shownFps) {
         DeviceFrameGeneration generation = r.vulkanHelper.frameGeneration;
         DeviceFrames.Status predicted = generation == null ? DeviceFrames.Status.OFF : generation.counted(shownFps);
         return predicted.making() ? predicted : r.deviceFramesStatus();

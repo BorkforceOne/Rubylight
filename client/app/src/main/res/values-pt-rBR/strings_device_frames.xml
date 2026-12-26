@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Geração de quadros com Lossless Scaling</string>
-    <string name="device_frames_summary">Movimento mais suave em uma tela rápida, criado aqui com a sua própria cópia do Lossless Scaling</string>
-    <string name="device_frames_about">Preenche quadros entre os do PC, e uma transmissão a 60 fps se move como 120 fps em uma tela de 120 Hz. Adiciona cerca de um quadro de atraso (15 ms a 60 fps), gasta mais bateria e pode borrar textos pequenos e bordas rápidas. Deixe desativado em jogos em que o atraso importa.</string>
-    <string name="device_frames_version">Versão</string>
     <string name="device_frames_target">Taxa de quadros desejada</string>
     <string name="device_frames_target_screen">Igual à tela</string>
     <string name="device_frames_motion">Detalhe do movimento</string>
     <string name="device_frames_choice_help">O LSFG 4 exige várias vezes o trabalho do LSFG 3.1 e adiciona mais atraso. Se o movimento ficar irregular, escolha o LSFG 3.1 ou um detalhe do movimento menor. Enquanto está ativado, as transmissões usam o renderizador Vulkan, sem upscaling. Você pode mudar tudo isso na Central de Controle durante uma transmissão.</string>
     <string name="device_frames_file_help">Copie o Lossless.dll da pasta do Lossless Scaling no PC para este dispositivo e adicione-o aqui. A versão mais nova tem os dois, as antigas só o LSFG 3.1. O arquivo fica neste dispositivo.</string>
     <string name="device_frames_file_add">Adicionar Lossless.dll</string>
-    <string name="device_frames_file_added">Adicionado. Ative acima.</string>
+    <string name="device_frames_file_added">Adicionado. Escolha LSFG 3.1 ou LSFG 4 acima.</string>
     <string name="device_frames_file_wrong">Este não é um Lossless.dll com LSFG 3.1 ou LSFG 4.</string>
     <string name="device_frames_file_failed">Não foi possível adicionar o arquivo.</string>
     <string name="device_frames_preparing">Preparando…</string>
@@ -27,5 +23,11 @@
     <string name="device_frames_generated">Gerados</string>
     <string name="device_frames_latency">Latência</string>
     <string name="device_frames_stats">Gerados: %1$s FPS · +%2$s ms</string>
-    <string name="device_frames_or">Os dois não funcionam juntos: ativar isto desativa “%1$s”, que apenas prevê os quadros e não adiciona atraso.</string>
+    <string name="frame_generation_off_detail">Somente os quadros do PC</string>
+    <string name="frame_generation_nightjar_detail">Previstos, sem atraso adicional</string>
+    <string name="device_frames_lsfg3_detail">Cerca de um quadro de atraso</string>
+    <string name="device_frames_lsfg4_detail">Mais pesado e com mais atraso</string>
+    <string name="device_frames_needs_file">Precisa da sua Lossless.dll</string>
+    <string name="frame_generation_search">Busca de movimento</string>
+    <string name="frame_generation_search_help">“Automático” usa a busca mais rápida que funciona aqui. Se a imagem mostrar erros, tente outra.</string>
 </resources>

@@ -29,6 +29,8 @@ final class DeviceFrameGeneration {
 
     private int state = TESTING;
     private int reason;
+    /** The renderer's own reason, which it can take back. */
+    private int offReason;
     private int search;
     private long gpuNs;
     private long searchedWidth, searchedHeight;
@@ -65,11 +67,11 @@ final class DeviceFrameGeneration {
         fits = (int) numbers[5];
         searchedWidth = numbers[6];
         searchedHeight = numbers[7];
+        offReason = state != OFF ? 0 : numbers[1] == OFF_TOO_SLOW ? R.string.frame_generation_reason_slow :
+                numbers[1] == OFF_NO_SEARCH ? R.string.frame_generation_reason_search : R.string.frame_warp_reason_renderer;
         if (switchedOff) return;
         if (state == OFF) {
-            say(numbers[1] == OFF_TOO_SLOW ? R.string.frame_generation_reason_slow :
-                    numbers[1] == OFF_NO_SEARCH ? R.string.frame_generation_reason_search :
-                    R.string.frame_warp_reason_renderer);
+            say(offReason);
             return;
         }
         if (state == ON && numbers[8] != 0) {
@@ -136,6 +138,15 @@ final class DeviceFrameGeneration {
         // Searched and checked once for each of the PC's frames
         int gpuPercent = gpuNs > 0 ? Math.min(100, Math.round(gpuNs * fromPcFps / 1e7f)) : -1;
         return new DeviceFrames.Status(DeviceFrames.State.RUNNING, Math.round(fromPcFps), predicted, gpuPercent, 0);
+    }
+
+    /** For the stream menu: why the stream has none now, for as long as that lasts, or null. */
+    synchronized String why(Context context) {
+        if (switchedOff) return null;
+        if (reason == R.string.frame_generation_needs_pacing) return null;
+        int says = reason != 0 ? reason : paused ? R.string.frame_generation_reason_heat : offReason;
+        if (says != 0) return context.getString(R.string.frame_generation_unavailable, context.getString(says));
+        return state == ON && fits == 0 ? context.getString(R.string.frame_generation_overlay_idle) : null;
     }
 
     /** @param fromPcFps the stream's frames shown a second, below 0 while unknown */

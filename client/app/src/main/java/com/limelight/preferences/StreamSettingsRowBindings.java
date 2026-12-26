@@ -24,7 +24,6 @@ import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.input.touch.TouchMode;
-import com.limelight.binding.video.DeviceFrames;
 import com.limelight.binding.video.PyroWaveDecoderRenderer;
 import com.limelight.binding.video.VideoRendererChoice;
 import com.limelight.computers.PrivateNetworks;
@@ -478,16 +477,14 @@ final class StreamSettingsRowBindings {
             return true;
         });
         ListPreference generation = (ListPreference) fragment.findPreference(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING);
-        if (!FrameGenerationChoice.offered(activity, FrameGenerationChoice.fromPreference(generation.getValue()))
-                .contains(FrameGenerationChoice.CHIP)) {
-            StreamSettingsDisplayOptions.removeValue(fragment, generation.getKey(), FrameGenerationChoice.CHIP.value, () -> { });
-        }
-        generation.setOnPreferenceChangeListener((preference, value) -> {
-            if (FrameGenerationChoice.fromPreference((String) value).on()) {
-                // Only one kind of frames made on this device at a time
-                DeviceFrames.save(activity, DeviceFrames.choice(activity).withOn(false));
-                offerItsPacing(fragment);
-            }
+        // Its row names the choice as the stream menu does and leads to a page: Lossless Scaling's needs a file there
+        FrameGenerationChoice[] kinds = FrameGenerationChoice.values();
+        CharSequence[] kindValues = new CharSequence[kinds.length];
+        for (int i = 0; i < kinds.length; i++) kindValues[i] = kinds[i].value;
+        generation.setEntries(FrameGenerationChoice.names(activity, java.util.Arrays.asList(kinds)));
+        generation.setEntryValues(kindValues);
+        generation.setOnPreferenceClickListener(preference -> {
+            fragment.startActivity(new Intent(activity, FrameGenerationSettings.class));
             return true;
         });
         // The screen row opens Video. Replacing custom video settings needs a separate confirmation.
@@ -645,17 +642,6 @@ final class StreamSettingsRowBindings {
             PrivateNetworks.show(activity);
             return true;
         });
-        // The Vulkan renderer makes them, which Android has from 10 on.
-        if (android.os.Build.VERSION.SDK_INT < com.limelight.binding.video.VideoRendererChoice.MIN_SDK) {
-            fragment.removeSetting(StreamSettings.DEVICE_FRAMES_KEY);
-        }
-        Preference deviceFrames = fragment.findPreference(StreamSettings.DEVICE_FRAMES_KEY);
-        if (deviceFrames != null) {
-            deviceFrames.setOnPreferenceClickListener(preference -> {
-                fragment.startActivity(new Intent(fragment.getActivity(), DeviceFramesSettings.class));
-                return true;
-            });
-        }
         // Set before the search descriptions are read: the tests' names find the row.
         Preference networkTests = fragment.findPreference(StreamSettings.NETWORK_TESTS_KEY);
         networkTests.setSummary(networkTestsSummary(activity));
@@ -938,22 +924,5 @@ final class StreamSettingsRowBindings {
                 fragment.dualSenseConsentShowing = false;
             }
         });
-    }
-
-    /** Frame generation was turned on: with a lowest-delay pacing it does nothing, so the switch is right here. */
-    private static void offerItsPacing(StreamSettingsFragment fragment) {
-        SharedPreferences prefs = fragment.getPreferenceManager().getSharedPreferences();
-        if (!SettingRules.showsAsTheyCome(prefs) || SettingRules.vrrOn(fragment.getActivity(), prefs)) return;
-        String pacing = fragment.getString(FramePacingChoice.isUltra(FramePacingChoice.read(prefs)) ?
-                R.string.pacing_ultra : R.string.pacing_latency);
-        new NavigationDialogBuilder(fragment.getActivity()).setTitle(R.string.title_frame_generation)
-                .setMessage(fragment.getString(R.string.frame_generation_pacing_message, pacing))
-                .setPositiveButton(R.string.frame_generation_pacing_switch, (dialog, which) -> {
-                    TipSettings.picked(fragment.getActivity(), TipSettings.AUTO_PACING);
-                    BalancedPacingNotice.nothingToAsk(fragment.getActivity());
-                    ((ListPreference) fragment.findPreference(PreferenceConfiguration.FRAME_PACING_PREF_STRING))
-                            .setValue(FramePacingChoice.BALANCED);
-                })
-                .setNegativeButton(android.R.string.cancel, null).show();
     }
 }

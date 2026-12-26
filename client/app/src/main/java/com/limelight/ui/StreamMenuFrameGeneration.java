@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.function.IntConsumer;
 
 /**
- * Generated frames on the Control Center's Picture page, as on the desktop and the TV: a switch for Lossless Scaling on the
+ * Generated frames on the Control Center's page for frame generation: a switch for Lossless Scaling on the
  * PC, how it stands, and the frame rate the PC holds the game at. The PC decides and keeps the choice for the game
  * ({@link NativeFrameGeneration}). Reads and requests run on the stream's native menu thread; while Lossless Scaling starts
  * the PC is asked again, so the menu shows how that ended.
@@ -91,9 +91,9 @@ public final class StreamMenuFrameGeneration {
                 R.drawable.ic_speed, o.frameGeneration.on()));
     }
 
-    /** What stands under the page's other rows; a page showing something else is drawn again. */
-    String rowsKey() {
-        return shown() ? note() + '|' + base() : null;
+    /** What the page is built from; one showing something else is drawn again. */
+    String pageKey() {
+        return shown() ? on() + "|" + note() + '|' + base() : null;
     }
 
     private String note() {
@@ -144,8 +144,19 @@ public final class StreamMenuFrameGeneration {
                 R.string.frame_generation_base, R.drawable.ic_speed);
     }
 
-    /** Draws how it stands and the game's own frame rate; {@code host} runs the row. */
-    void addRows(ControlCenterPage view, StreamMenuModulePage.Host page) {
+    /** The switch with what belongs to it, under the frames this device makes. {@code here} says it makes some too. */
+    void addPage(ControlCenterPage view, StreamMenuModulePage.Host page, boolean here) {
+        Entry entry = StreamMenuCatalog.entry(Section.QUALITY, Item.FRAME_GENERATION, R.string.frame_generation_title, R.drawable.ic_monitor, on());
+        TileGrid.Tile tile = view.addCard(view.addCardGrid(), entry.icon, context.getString(entry.label),
+                ControlCenterCards.switchState(context, on()), on(), null);
+        page.put(entry, tile);
+        tile.setOnClickListener(pressed -> page.choose(entry));
+        if (here && on()) view.addNote(view.addRowGroup(), context.getString(R.string.frame_generation_both), false);
+        addRows(view, page);
+    }
+
+    /** How it stands and the game's own frame rate. */
+    private void addRows(ControlCenterPage view, StreamMenuModulePage.Host page) {
         String note = note();
         Entry entry = baseRow();
         if (note.isEmpty() && entry == null) return;

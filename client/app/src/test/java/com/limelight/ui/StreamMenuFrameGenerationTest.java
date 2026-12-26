@@ -1,6 +1,7 @@
 package com.limelight.ui;
 
 import static com.limelight.ui.ControlCenterTest.open;
+import static com.limelight.ui.StreamMenu.Item.DEVICE_FRAME_GENERATION;
 import static com.limelight.ui.StreamMenu.Item.FRAME_GENERATION;
 import static com.limelight.ui.StreamMenu.Item.GAME_FRAME_RATE;
 import static org.junit.Assert.assertArrayEquals;
@@ -187,7 +188,7 @@ public class StreamMenuFrameGenerationTest {
         assertEquals(false, switchState(NvApp.Role.STREAM));
         assertEquals(Collections.singletonList(context.getString(R.string.frame_generation_failed)), host.said);
         assertTrue("and not after it ended", host.later.isEmpty());
-        assertTrue(section.rowsKey(), section.rowsKey().contains(context.getString(R.string.frame_generation_closed)));
+        assertTrue(section.pageKey(), section.pageKey().contains(context.getString(R.string.frame_generation_closed)));
 
         // The stream ends while the PC is asked: what comes then is another stream's business.
         transport.reply("pc", "session.frame_generation.set", STARTING);
@@ -202,19 +203,19 @@ public class StreamMenuFrameGenerationTest {
     public void replacingTheGamesOwnFramesIsSaidBeforeItHappens() {
         String replaces = context.getString(R.string.frame_generation_replaces);
         read(OFF);
-        assertFalse(section.rowsKey(), section.rowsKey().contains(replaces));
+        assertFalse(section.pageKey(), section.pageKey().contains(replaces));
         read(status(false, true, "off", 0, "[]", ",\"replaces\":true"));
-        assertEquals("said while the switch is off", replaces + "|", section.rowsKey());
+        assertTrue("said while the switch is off", section.pageKey().contains(replaces));
         transport.reply("pc", "session.frame_generation.set", ON);
         section.toggle();
-        assertFalse(section.rowsKey(), section.rowsKey().contains(replaces));
+        assertFalse(section.pageKey(), section.pageKey().contains(replaces));
         read(status(false, true, "failed", 60, "[]", ",\"why\":\"closed\",\"replaces\":true"));
         String closed = context.getString(R.string.frame_generation_closed);
-        assertTrue(section.rowsKey(), section.rowsKey().contains(closed + "\n" + replaces));
+        assertTrue(section.pageKey(), section.pageKey().contains(closed + "\n" + replaces));
         for (String why : new String[] {"never_opened", "no_hotkey", "not_in_front"}) {
             read(FAILED.replace("closed", why));
             int id = context.getResources().getIdentifier("frame_generation_" + why, "string", context.getPackageName());
-            assertTrue(why, section.rowsKey().contains(context.getString(id)));
+            assertTrue(why, section.pageKey().contains(context.getString(id)));
         }
     }
 
@@ -227,7 +228,7 @@ public class StreamMenuFrameGenerationTest {
         String allow = context.getString(R.string.frame_generation_not_allowed);
         assertEquals(Arrays.asList(allow, allow), host.said);
         assertEquals(Collections.singletonList("pc|session.frame_generation"), transport.calls);
-        assertTrue(section.rowsKey(), section.rowsKey().contains(allow));
+        assertTrue(section.pageKey(), section.pageKey().contains(allow));
 
         // A refusal of the PC's is said too, and the switch stays as it was.
         read(OFF);
@@ -261,13 +262,14 @@ public class StreamMenuFrameGenerationTest {
             state.frameGeneration = section;
             List<StreamMenu.Item> chosen = new ArrayList<>();
             StreamMenu menu = open(activity, state, chosen, null);
-            assertNull(menu.reveal(FRAME_GENERATION));
+            assertNull(menu.reveal(DEVICE_FRAME_GENERATION));
 
             read(NEXT_START);
             menu.refresh();
-            assertNotNull(menu.reveal(FRAME_GENERATION));
+            assertNotNull("the page is there for the PC's alone", menu.reveal(DEVICE_FRAME_GENERATION));
             assertEquals(ControlCenterModel.PICTURE, menu.module());
-            assertNotNull(menu.reveal(GAME_FRAME_RATE));
+            menu.reveal(DEVICE_FRAME_GENERATION).performClick();
+            ControlCenterTest.settle();
             menu.reveal(GAME_FRAME_RATE).performClick();
             menu.reveal(FRAME_GENERATION).performClick();
             assertEquals(Arrays.asList(GAME_FRAME_RATE, FRAME_GENERATION), chosen);
@@ -290,6 +292,8 @@ public class StreamMenuFrameGenerationTest {
             state.frameGeneration = section;
             read(status(true, true, "on", 0, BASES, ""));
             StreamMenu menu = open(activity, state, new ArrayList<>(), null);
+            menu.reveal(DEVICE_FRAME_GENERATION).performClick();
+            ControlCenterTest.settle();
             assertNotNull(menu.reveal(FRAME_GENERATION));
             MenuRow row = (MenuRow) menu.reveal(GAME_FRAME_RATE);
             int width = Math.round(300 * activity.getResources().getDisplayMetrics().density);

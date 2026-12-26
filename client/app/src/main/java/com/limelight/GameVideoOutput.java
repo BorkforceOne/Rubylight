@@ -887,7 +887,7 @@ final class GameVideoOutput {
     boolean mayReduceRefreshRate() {
         // Frame generation fills the refreshes that a lower rate would take away, whichever way it is done
         return game.prefConfig.reduceRefreshRate && !game.prefConfig.generatesFrames(true) &&
-                !com.limelight.binding.video.DeviceFrames.wanted(game);
+                !com.limelight.binding.video.DeviceFrames.wanted(game, game.prefConfig.frameGeneration);
     }
 
     boolean isTelevision() {
@@ -944,7 +944,7 @@ final class GameVideoOutput {
 
     float prepareDisplayForRendering() { return refresh.prepareDisplayForRendering(); }
 
-    /** Frames made on this device changed: where the screen follows the stream's rate, it goes by them. */
+    /** Lossless Scaling's frames were chosen, left or tuned: where the screen follows the stream's rate, it goes by them. */
     void deviceFramesChanged() {
         if (game.useArr) refresh.refreshSurfaceFrameRateVote();
         if (!game.prefConfig.reduceRefreshRate || game.useArr || game.prefConfig.vrr) return;

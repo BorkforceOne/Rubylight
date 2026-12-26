@@ -302,9 +302,18 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public boolean canToggleColorLut() { return colorLut.canToggleInStream(); }
     public boolean isColorLutSessionEnabled() { return colorLut.isSessionEnabled(); }
     public boolean toggleColorLutSession() { return colorLut.toggleSessionEnabled(); }
-    /** The choice in {@link DeviceFrames} changed while streaming. */
+    /** Lossless Scaling's frames were chosen, left or tuned while streaming ({@link DeviceFrames}). */
     public void applyDeviceFrames() { deviceFrames.apply(); }
     public DeviceFrames.Status deviceFramesStatus() { return deviceFrames.status(); }
+    /** The frames made on this device now, of either kind: a stream has one at most. */
+    public DeviceFrames.Status framesMadeHere() {
+        return MediaCodecOverlayReport.madeHere(this, PerformanceOverlay.renderedFps(frameLatencyStats.getFrameRates(System.nanoTime())));
+    }
+    /** Why Nightjar's own makes none now, or null. */
+    public String frameGenerationWhy() {
+        DeviceFrameGeneration generation = vulkanHelper.frameGeneration;
+        return generation == null ? null : generation.why(context);
+    }
     public void setStreamBitrateKbps(int kbps) { streamBitrateKbps = kbps; }
     private void noteVideoReceiveBuffer(long info) { telemetry.noteVideoReceiveBuffer(info); }
     private String thermalStats() { return telemetry.thermalStats(); }

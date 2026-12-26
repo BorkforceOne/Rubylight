@@ -15,6 +15,7 @@ import android.view.WindowManager;
 
 import com.limelight.LimeLog;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import java.io.FileInputStream;
@@ -64,12 +65,15 @@ public class BetweenFramesActivity extends Activity implements SurfaceHolder.Cal
         choose(intent);
     }
 
+    // Of this demo alone: the app keeps its own.
+    private volatile DeviceFrames.Choice choice;
+
     private void choose(Intent intent) {
-        DeviceFrames.Choice was = DeviceFrames.choice(this);
+        DeviceFrames.Choice was = choice == null ? DeviceFrames.choice(this, FrameGenerationChoice.OFF) : choice;
         DeviceFrames.Choice now = new DeviceFrames.Choice(intent.getBooleanExtra("on", was.on),
                 intent.getIntExtra("version", was.version), intent.getIntExtra("target", was.targetFps),
                 intent.getIntExtra("motion", was.motion));
-        DeviceFrames.save(this, now);
+        choice = now;
         LimeLog.info("Between frames demo: " + now);
         VulkanRendererBridge playing = renderer;
         if (playing != null) playing.setDeviceFrames(now);
@@ -120,7 +124,7 @@ public class BetweenFramesActivity extends Activity implements SurfaceHolder.Cal
         }
         choose(getIntent());
         VulkanRendererBridge.startWithDeviceFrames(DeviceFrames.fileFor(this, DeviceFrames.LSFG3),
-                DeviceFrames.fileFor(this, DeviceFrames.LSFG4), DeviceFrames.cacheFolder(this), DeviceFrames.choice(this));
+                DeviceFrames.fileFor(this, DeviceFrames.LSFG4), DeviceFrames.cacheFolder(this), choice);
         int fps = getIntent().getIntExtra("fps", 60);
         int jitterMs = getIntent().getIntExtra("jitter", 0);
         MediaExtractor clip = new MediaExtractor();

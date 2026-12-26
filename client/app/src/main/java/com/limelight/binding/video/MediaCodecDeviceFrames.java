@@ -27,9 +27,13 @@ final class MediaCodecDeviceFrames {
         return DeviceFrames.State.RUNNING;
     }
 
+    private DeviceFrames.Choice choice() {
+        return DeviceFrames.choice(r.context, r.prefs.frameGeneration);
+    }
+
     /** They bring the Vulkan renderer. */
     boolean bringsVulkan() {
-        return DeviceFrames.wanted(r.context) && obstacle() == DeviceFrames.State.RUNNING;
+        return DeviceFrames.wanted(r.context, r.prefs.frameGeneration) && obstacle() == DeviceFrames.State.RUNNING;
     }
 
     /**
@@ -37,27 +41,27 @@ final class MediaCodecDeviceFrames {
      * that too, or it would go by the ones the stream before had.
      */
     void beforeCreate() {
-        told = DeviceFrames.choice(r.context);
+        told = choice();
         if (!DeviceFrames.hasAnyFile(r.context)) {
-            VulkanRendererBridge.startWithDeviceFrames(null, null, null, DeviceFrames.choice(r.context).withOn(false));
+            VulkanRendererBridge.startWithDeviceFrames(null, null, null, choice().off());
             return;
         }
         VulkanRendererBridge.startWithDeviceFrames(DeviceFrames.fileFor(r.context, DeviceFrames.LSFG3),
                 DeviceFrames.fileFor(r.context, DeviceFrames.LSFG4), DeviceFrames.cacheFolder(r.context),
-                DeviceFrames.choice(r.context));
+                choice());
     }
 
     /** A renderer runs. The choice may have changed since {@link #beforeCreate}, when there was none to tell. */
     void afterCreate() {
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         if (vulkan == null || !DeviceFrames.hasAnyFile(r.context)) return;
-        told = DeviceFrames.choice(r.context);
+        told = choice();
         vulkan.setDeviceFrames(told);
     }
 
-    /** The saved choice changed. Any thread. */
+    /** The stream's choice or what is saved for it changed. Any thread. */
     void apply() {
-        DeviceFrames.Choice choice = DeviceFrames.choice(r.context);
+        DeviceFrames.Choice choice = choice();
         told = choice;
         LimeLog.info("Frames made on this device: " + choice);
         VulkanRendererBridge vulkan = r.vulkanRenderer;
@@ -66,12 +70,12 @@ final class MediaCodecDeviceFrames {
     }
 
     /**
-     * Once a second: a stream that turned from HDR to SDR can have them now, and the settings may have been changed next
-     * to one that plays in picture-in-picture.
+     * Once a second: a stream that turned from HDR to SDR can have them now, and target or motion may have been changed in
+     * the settings next to one that plays in picture-in-picture.
      */
     void poll() {
         if (r.vulkanRenderer == null) moveToVulkan();
-        else if (told != null && !told.equals(DeviceFrames.choice(r.context))) apply();
+        else if (told != null && !told.equals(choice())) apply();
     }
 
     // Moved like a stream whose decoder ignores full range (MediaCodecFramePresenter.checkFullRangeOutputFormat): the
@@ -91,7 +95,7 @@ final class MediaCodecDeviceFrames {
     }
 
     DeviceFrames.Status status() {
-        DeviceFrames.Choice choice = DeviceFrames.choice(r.context);
+        DeviceFrames.Choice choice = choice();
         if (!choice.on) return DeviceFrames.Status.OFF;
         if (!DeviceFrames.hasVersion(r.context, choice.version)) return of(DeviceFrames.State.NO_FILE);
         DeviceFrames.State obstacle = obstacle();

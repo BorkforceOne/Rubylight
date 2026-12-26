@@ -333,25 +333,62 @@ public class DemoGameActivity extends Activity implements SurfaceHolder.Callback
         return options;
     }
 
-    // The frames made on this device: with a Lossless.dll added, its rows work, over a scripted state.
+    // Frame generation on this device: every kind can be chosen, LSFG with a Lossless.dll added, over a scripted state.
     private final com.limelight.ui.StreamMenuDeviceFrames deviceFrames = new com.limelight.ui.StreamMenuDeviceFrames(this,
             new com.limelight.ui.StreamMenuDeviceFrames.Host() {
         private long appliedMs;
 
+        private android.content.SharedPreferences prefs() {
+            return android.preference.PreferenceManager.getDefaultSharedPreferences(DemoGameActivity.this);
+        }
+
+        @Override public com.limelight.preferences.FrameGenerationChoice choice() {
+            return com.limelight.preferences.FrameGenerationChoice.read(prefs());
+        }
+
+        @Override public boolean nightjarOffered() {
+            return true;
+        }
+
         @Override public com.limelight.binding.video.DeviceFrames.Status status() {
-            com.limelight.binding.video.DeviceFrames.Choice choice =
-                    com.limelight.binding.video.DeviceFrames.choice(DemoGameActivity.this);
-            if (!choice.on) return com.limelight.binding.video.DeviceFrames.Status.OFF;
+            if (choice() == com.limelight.preferences.FrameGenerationChoice.OFF) {
+                return com.limelight.binding.video.DeviceFrames.Status.OFF;
+            }
             boolean ready = android.os.SystemClock.uptimeMillis() - appliedMs > 2000;
+            boolean slow = choice() == com.limelight.preferences.FrameGenerationChoice.LSFG4
+                    && com.limelight.binding.video.DeviceFrames.tuning(DemoGameActivity.this)[1] > 50;
             return new com.limelight.binding.video.DeviceFrames.Status(
                     !ready ? com.limelight.binding.video.DeviceFrames.State.PREPARING
-                            : choice.version == com.limelight.binding.video.DeviceFrames.LSFG4 && choice.motion > 50
-                            ? com.limelight.binding.video.DeviceFrames.State.TOO_SLOW
+                            : slow ? com.limelight.binding.video.DeviceFrames.State.TOO_SLOW
                             : com.limelight.binding.video.DeviceFrames.State.RUNNING, 58 + (int) (tick % 3), 59);
         }
 
-        @Override public void apply(com.limelight.binding.video.DeviceFrames.Choice choice) {
-            com.limelight.binding.video.DeviceFrames.save(DemoGameActivity.this, choice);
+        @Override public String why() {
+            return null;
+        }
+
+        @Override public int restsWith(com.limelight.preferences.FrameGenerationChoice choice) {
+            return choice.on() && prefs().getBoolean(DEMO_LOW_LATENCY, false) ? R.string.pacing_latency : 0;
+        }
+
+        @Override public boolean reconnects(com.limelight.preferences.FrameGenerationChoice choice) {
+            return choice.on() != choice().on();
+        }
+
+        @Override public void choose(com.limelight.preferences.FrameGenerationChoice choice) {
+            android.content.SharedPreferences.Editor editor = prefs().edit();
+            com.limelight.preferences.FrameGenerationChoice.save(editor, choice);
+            editor.apply();
+            appliedMs = android.os.SystemClock.uptimeMillis();
+        }
+
+        @Override public void switchPacing(com.limelight.preferences.FrameGenerationChoice choice) {
+            prefs().edit().putBoolean(DEMO_LOW_LATENCY, false).apply();
+            choose(choice);
+        }
+
+        @Override public void tune(int targetFps, int motion) {
+            com.limelight.binding.video.DeviceFrames.saveTuning(DemoGameActivity.this, targetFps, motion);
             appliedMs = android.os.SystemClock.uptimeMillis();
         }
 
@@ -372,21 +409,12 @@ public class DemoGameActivity extends Activity implements SurfaceHolder.Callback
             if (secondMenu != null) secondMenu.refresh();
         }
 
-        @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
-            com.limelight.ui.SecondScreenPanel panel = menu == null ? secondScreen : null;
-            android.app.Dialog dialog = new com.limelight.ui.NavigationDialogBuilder(panel == null ? DemoGameActivity.this
-                    : panel.viewContext()).setTitle(title).setSingleChoiceItems(names, current, (chosen, which) -> {
-                        chosen.dismiss();
-                        picked.accept(which);
-                    }).setNegativeButton(android.R.string.cancel, null).create();
-            if (panel == null) {
-                dialog.show();
-            } else {
-                dialog.setOnDismissListener(gone -> panel.setCovered(false));
-                panel.showOver(dialog);
-            }
+        @Override public void say(CharSequence text) {
+            android.widget.Toast.makeText(DemoGameActivity.this, text, android.widget.Toast.LENGTH_LONG).show();
         }
     });
+    // Shows what Nightjar's own says while the frame pacing is in its way.
+    private static final String DEMO_LOW_LATENCY = "demo_low_latency";
     private StreamMenu secondMenu;
 
     private int demoBitrate = 80_000;
@@ -514,7 +542,14 @@ public class DemoGameActivity extends Activity implements SurfaceHolder.Callback
             case MICROPHONE:
                 microphoneMuted = !microphoneMuted;
                 return;
-            case DEVICE_FRAMES: deviceFrames.toggle(); return;
+            case FRAMES_OFF:
+            case FRAMES_LSFG3:
+            case FRAMES_LSFG4:
+            case FRAMES_NIGHTJAR:
+            case FRAMES_PACING:
+            case FRAMES_SEARCH_AUTOMATIC:
+            case FRAMES_SEARCH_STANDARD:
+            case FRAMES_SEARCH_CHIP: deviceFrames.press(item); return;
             default:
                 break;
         }
@@ -543,9 +578,6 @@ public class DemoGameActivity extends Activity implements SurfaceHolder.Callback
                 break;
             case PICTURE_IN_PICTURE: enterPip(); break;
             case GAME_CONTROLS: gameControls.showMenu(); break;
-            case DEVICE_FRAMES_VERSION: deviceFrames.chooseVersion(); break;
-            case DEVICE_FRAMES_TARGET: deviceFrames.chooseTarget(); break;
-            case DEVICE_FRAMES_MOTION: deviceFrames.chooseMotion(); break;
             case NATIVE_RESUME: break;
             case DISCONNECT:
             case END_HOST_SESSION:

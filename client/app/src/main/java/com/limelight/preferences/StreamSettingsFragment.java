@@ -620,10 +620,10 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         updateSimpleScreenSummary();
         // The PIN lock's own page is one of the places the player comes back from.
         StreamSettingsRowBindings.showGamesOutside(this);
-        // Turned off by the page for Lossless Scaling's frames.
-        ListPreference generation = (ListPreference) findPreference(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING);
-        if (generation != null) {
-            generation.setValue(getPreferenceManager().getSharedPreferences().getString(generation.getKey(), generation.getValue()));
+        // The page for frame generation changes both.
+        for (String key : new String[] {PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, PreferenceConfiguration.FRAME_PACING_PREF_STRING}) {
+            ListPreference list = (ListPreference) findPreference(key);
+            if (list != null) list.setValue(getPreferenceManager().getSharedPreferences().getString(key, list.getValue()));
         }
         // Microphone access can be withdrawn in Android settings; the switch follows it.
         SwitchPreference mic = (SwitchPreference) findPreference(PreferenceConfiguration.ENABLE_MIC_PREF_STRING);
@@ -814,6 +814,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(getActivity());
         // Before the lists read their values, so an older Close game choice shows as Quit game.
         com.limelight.ui.StreamMenu.upgradeButtonChoices(settings);
+        PreferenceMigrations.migrateFrameGeneration(getActivity());
         addPreferencesFromResource(R.xml.preferences);
         ListPreference passthroughFormat = (ListPreference) findPreference(
                 PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING);

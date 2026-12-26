@@ -139,7 +139,7 @@ final class StreamMenuCatalog {
             if (o.scalingAvailable && o.localOutput) {
                 entries.add(action(Section.DISPLAY, Item.VIDEO_SCALING, R.string.video_scaling_title, R.drawable.ic_stretch));
             }
-            if (o.deviceFrameGeneration && o.role == NvApp.Role.STREAM) {
+            if (o.role == NvApp.Role.STREAM && (o.deviceFrames != null || o.frameGeneration != null && o.frameGeneration.shown())) {
                 entries.add(action(Section.DISPLAY, Item.DEVICE_FRAME_GENERATION, R.string.title_frame_generation, R.drawable.ic_view_rows));
             }
             if (o.picturePositionAvailable && o.localOutput) {
@@ -179,7 +179,6 @@ final class StreamMenuCatalog {
                 entries.add(action(Section.QUALITY, Item.AUTOMATIC_QUALITY, R.string.title_adaptive_quality, R.drawable.ic_tune));
             }
             StreamMenuFrameGeneration.addTo(entries, o);
-            StreamMenuDeviceFrames.addTo(entries, o);
         }
 
         // A native API host adds its own page: the session actions, the connection and the Radeon settings.
@@ -371,6 +370,7 @@ final class StreamMenuCatalog {
             case NATIVE: return R.string.native_menu_row;
             case OVERLAY: return R.string.stream_overlay_page;
             case SHORTCUTS: return R.string.stream_menu_shortcuts;
+            case FRAME_GENERATION: return R.string.title_frame_generation;
             default: return title(o.role);
         }
     }

@@ -50,9 +50,9 @@ final class GameHostActions {
     private boolean latencyTestRunning;
     // Suspend game and Resume game in the stream menu, on a host that offers Quick Suspend.
     final com.limelight.ui.StreamMenuSuspendSection quickSuspend;
-    // Generated frames on Picture, on a PC with Lossless Scaling.
+    // Generated frames, on a PC with Lossless Scaling.
     final com.limelight.ui.StreamMenuFrameGeneration frameGeneration;
-    // The ones this device makes, on Picture too, once a Lossless.dll was added.
+    // The ones this device makes, on the same page.
     final com.limelight.ui.StreamMenuDeviceFrames deviceFrames;
     // Open Couch Party Audio sheet while shown over the stream; UI thread.
     private com.limelight.ui.PartyAudioSheet partyAudioSheet;
@@ -74,17 +74,41 @@ final class GameHostActions {
     }
 
     private final class DeviceFramesHost implements com.limelight.ui.StreamMenuDeviceFrames.Host {
-        @Override public com.limelight.binding.video.DeviceFrames.Status status() {
-            return game.decoderRenderer == null ? com.limelight.binding.video.DeviceFrames.Status.OFF
-                    : game.decoderRenderer.deviceFramesStatus();
+        @Override public com.limelight.preferences.FrameGenerationChoice choice() {
+            return game.prefConfig.frameGeneration;
         }
 
-        @Override public void apply(com.limelight.binding.video.DeviceFrames.Choice choice) {
-            // The stream that follows starts with them
-            if (game.deviceFrameGeneration.keepLosslessScaling(choice)) return;
-            // The screen's rate first: at the stream's own there would be no refresh to fill
-            game.videoOutput.deviceFramesChanged();
-            if (game.decoderRenderer != null) game.decoderRenderer.applyDeviceFrames();
+        @Override public boolean nightjarOffered() {
+            return !game.prefConfig.splitScreen;
+        }
+
+        @Override public com.limelight.binding.video.DeviceFrames.Status status() {
+            return game.decoderRenderer == null ? com.limelight.binding.video.DeviceFrames.Status.OFF
+                    : game.decoderRenderer.framesMadeHere();
+        }
+
+        @Override public String why() {
+            return game.decoderRenderer == null ? null : game.decoderRenderer.frameGenerationWhy();
+        }
+
+        @Override public int restsWith(com.limelight.preferences.FrameGenerationChoice choice) {
+            return game.deviceFrameGeneration.restsWith(choice);
+        }
+
+        @Override public boolean reconnects(com.limelight.preferences.FrameGenerationChoice choice) {
+            return game.deviceFrameGeneration.reconnects(choice);
+        }
+
+        @Override public void choose(com.limelight.preferences.FrameGenerationChoice choice) {
+            game.deviceFrameGeneration.choose(choice);
+        }
+
+        @Override public void switchPacing(com.limelight.preferences.FrameGenerationChoice choice) {
+            game.deviceFrameGeneration.switchPacing(choice);
+        }
+
+        @Override public void tune(int targetFps, int motion) {
+            game.deviceFrameGeneration.tune(targetFps, motion);
         }
 
         @Override public float screenHz() {
@@ -106,8 +130,8 @@ final class GameHostActions {
             menu.refreshStreamMenu();
         }
 
-        @Override public void pick(CharSequence title, CharSequence[] names, int current, java.util.function.IntConsumer picked) {
-            GameHostActions.this.pick(title, names, current, picked);
+        @Override public void say(CharSequence text) {
+            if (game.foreground && game.connected && !game.isFinishing()) game.messages.alert(text.toString(), Toast.LENGTH_LONG);
         }
     }
 

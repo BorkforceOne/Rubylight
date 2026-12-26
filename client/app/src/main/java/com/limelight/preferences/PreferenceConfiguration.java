@@ -389,7 +389,12 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
      * Variable refresh rate leaves it nothing to fill, which the stream says itself.
      */
     public int frameGenerationRestsWith() {
-        if (!frameGeneration.on() || vrr || framePacing != FRAME_PACING_MIN_LATENCY) return 0;
+        return frameGenerationRestsWith(frameGeneration);
+    }
+
+    /** The same for a choice the stream does not have yet. */
+    public int frameGenerationRestsWith(FrameGenerationChoice choice) {
+        if (!choice.on() || vrr || framePacing != FRAME_PACING_MIN_LATENCY) return 0;
         return ultraLowLatency ? R.string.pacing_ultra : R.string.pacing_latency;
     }
 
