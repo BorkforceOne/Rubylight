@@ -26,11 +26,13 @@ struct BothSides<'a> {
 }
 
 impl BothSides<'_> {
-    fn at_pc(&self) -> Result<SuspendedCopy> {
+    fn at_pc(&mut self) -> Result<()> {
         let program = self.program.to_str().context("no path to a program")?;
-        let copy = SuspendedCopy::create(&self.user, &self.program)?;
-        identity::verify_package(copy.process(), program)?;
-        Ok(copy)
+        // Even a failed identity check must go through the checked end of this stage.
+        let copy = self
+            .at_pc
+            .insert(SuspendedCopy::create(&self.user, &self.program)?);
+        identity::verify_package(copy.verified_process(&self.user)?, program)
     }
 
     fn ask_worker(&self, hold: bool) -> Result<Answer> {
@@ -46,10 +48,7 @@ impl Stage for BothSides<'_> {
     fn create(&mut self, side: Side) -> Result<Result<(), Refused>> {
         let status = match side {
             Side::Pc => match self.at_pc() {
-                Ok(copy) => {
-                    self.at_pc = Some(copy);
-                    return Ok(Ok(()));
-                }
+                Ok(()) => return Ok(Ok(())),
                 Err(error) => refusal::status(&error),
             },
             Side::Work => match self.ask_worker(true)? {
@@ -63,7 +62,11 @@ impl Stage for BothSides<'_> {
 
     fn end(&mut self, side: Side) -> Result<()> {
         match side {
-            Side::Pc => self.at_pc = None,
+            Side::Pc => {
+                if let Some(mut copy) = self.at_pc.take() {
+                    copy.end()?;
+                }
+            }
             Side::Work => match self.ask_worker(false)? {
                 Answer::Done => {}
                 _ => bail!("the workstation worker did not end its copy"),

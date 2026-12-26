@@ -216,7 +216,7 @@ pub(super) fn spawn_helper(target: &LaunchTarget, pipe_id: &str) -> Result<Proce
 }
 
 /// A copy of a program at the PC that never runs. It ends with this.
-pub(crate) struct SuspendedCopy(OwnedHandle);
+pub(crate) struct SuspendedCopy(Option<Started>);
 
 impl SuspendedCopy {
     /// As the PC's signed-in user would start `program`, but suspended and in no job of ours.
@@ -230,26 +230,28 @@ impl SuspendedCopy {
         let token = limited_token(target)?;
         let flags = suspended_flags() | CREATE_BREAKAWAY_FROM_JOB;
         let env = environment_block(environment(Some(&token))?, &BTreeMap::new())?;
-        let Started { process, pid, .. } =
-            start_as(&token, program, &[], &env, flags, Some(&token))?;
-        let copy = Self(process);
-        verify_launched_process(&copy.0, pid, target)?;
-        Ok(copy)
+        let started = start_as(&token, program, &[], &env, flags, Some(&token))?;
+        Ok(Self(Some(started)))
     }
 
-    pub(crate) fn process(&self) -> &OwnedHandle {
-        &self.0
+    pub(crate) fn verified_process(&self, target: &LaunchTarget) -> Result<&OwnedHandle> {
+        let copy = self.0.as_ref().context("missing rehearsal process")?;
+        verify_launched_process(&copy.process, copy.pid, target)?;
+        Ok(&copy.process)
+    }
+
+    pub(crate) fn end(&mut self) -> Result<()> {
+        if let Some(copy) = self.0.take() {
+            identity::end_suspended_copy(&copy.thread, &copy.process)?;
+        }
+        Ok(())
     }
 }
 
 impl Drop for SuspendedCopy {
     fn drop(&mut self) {
-        // SAFETY: this owns the handle of a process that nobody ever resumed.
-        unsafe {
-            let _ = TerminateProcess(raw(&self.0), 1);
-            // The next copy must not meet this one.
-            WaitForSingleObject(raw(&self.0), 2000);
-        }
+        // Last resort if the worker connection disappears before the explicit check.
+        let _ = self.end();
     }
 }
 
