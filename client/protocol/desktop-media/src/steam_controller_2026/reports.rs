@@ -18,7 +18,7 @@ use crate::gamepad_types::{
 use super::controller::{Sc26Drained, Sc26PointerEvent, Sc26QueuedEvent};
 use super::manager::{Sc26Driver, Sc26Manager};
 use super::scan::SyncDrainOutcome;
-use super::worker::{RUMBLE_LIMIT, WorkerCmd, WorkerEvent, WorkerReport};
+use super::worker::{Output, RUMBLE_LIMIT, WorkerEvent, WorkerReport};
 use super::{sc26_arrival_spec, sc26_joystick_id, synth_removed_event};
 
 impl Sc26Manager {
@@ -68,10 +68,15 @@ impl Sc26Manager {
                     | WorkerEvent::Disconnected { .. } => {
                         match staged_events.pop_front().unwrap() {
                             WorkerEvent::Linked {
-                                path, attributes, ..
-                            } => {
-                                pending_reports.push_back(WorkerReport::Linked { path, attributes })
-                            }
+                                path,
+                                attributes,
+                                link_id,
+                                ..
+                            } => pending_reports.push_back(WorkerReport::Linked {
+                                path,
+                                attributes,
+                                link_id,
+                            }),
                             WorkerEvent::Unlinked { path, .. } => {
                                 pending_reports.push_back(WorkerReport::Unlinked { path });
                             }
@@ -96,9 +101,14 @@ impl Sc26Manager {
             let mut drained = Sc26Drained::default();
             for report in reports.drain(..) {
                 match report {
-                    WorkerReport::Linked { path, attributes } => {
+                    WorkerReport::Linked {
+                        path,
+                        attributes,
+                        link_id,
+                    } => {
                         if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
                         {
+                            self.controllers[pos].link_id = link_id;
                             self.link_controller(pos, Some(attributes), &mut drained);
                         }
                     }
@@ -413,11 +423,7 @@ impl Sc26Manager {
             } else if let Some(w) = worker {
                 let mut data = [0u8; FEATURE_REPORT_SIZE];
                 data[..len].copy_from_slice(&buf[..len]);
-                w.send(WorkerCmd::WriteOutput {
-                    path: c.info.path.clone(),
-                    data,
-                    len,
-                });
+                w.send_output(c, Output::WriteOutput { data, len });
                 delivered = true;
             }
         }
@@ -436,12 +442,14 @@ impl Sc26Manager {
         };
         for c in &self.controllers {
             if c.linked && !c.refused && index.is_none_or(|index| u16::from(c.sent_as) == index) {
-                w.send(WorkerCmd::Rumble {
-                    path: c.info.path.clone(),
-                    low,
-                    high,
-                    lasts: RUMBLE_LIMIT,
-                });
+                w.send_output(
+                    c,
+                    Output::Rumble {
+                        low,
+                        high,
+                        lasts: RUMBLE_LIMIT,
+                    },
+                );
             }
         }
     }
@@ -460,12 +468,7 @@ impl Sc26Manager {
         }) else {
             return false;
         };
-        w.send(WorkerCmd::Rumble {
-            path: c.info.path.clone(),
-            low,
-            high,
-            lasts,
-        });
+        w.send_output(c, Output::Rumble { low, high, lasts });
         true
     }
 
@@ -506,11 +509,13 @@ impl Sc26Manager {
                     }
                 }
             } else if let Some(w) = worker {
-                w.send(WorkerCmd::SendSettings {
-                    path: c.info.path.clone(),
-                    report,
-                    reapply_link,
-                });
+                w.send_output(
+                    c,
+                    Output::SendSettings {
+                        report,
+                        reapply_link,
+                    },
+                );
                 delivered = true;
             }
         }
@@ -549,10 +554,7 @@ impl Sc26Manager {
                 && c.device.is_none()
                 && let Some(w) = worker
             {
-                w.send(WorkerCmd::SetImu {
-                    path: c.info.path.clone(),
-                    enabled: want_imu,
-                });
+                w.send_output(c, Output::SetImu { enabled: want_imu });
             }
         }
     }

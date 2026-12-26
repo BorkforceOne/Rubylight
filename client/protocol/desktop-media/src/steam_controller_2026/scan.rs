@@ -63,6 +63,7 @@ impl Sc26Manager {
         }
         let mut buf = [0u8; FEATURE_REPORT_SIZE];
         let mut got_state = false;
+        let mut continuous_link = linked;
         for _ in 0..MAX_REPORTS_PER_TICK {
             let len = {
                 let Some(device) = self.controllers[idx].device.as_deref_mut() else {
@@ -78,6 +79,7 @@ impl Sc26Manager {
             match sc26_hid::decode_wireless_event(report) {
                 Some(WirelessEvent::Disconnected) => {
                     if is_puck {
+                        continuous_link = false;
                         self.unlink_controller(idx, drained);
                         continue;
                     }
@@ -120,7 +122,7 @@ impl Sc26Manager {
         let c = &mut self.controllers[idx];
         // The time before a link that began in this pass is not the controller's silence.
         if c.silence
-            .poll(got_state, linked && c.linked, now, state_silence)
+            .poll(got_state, continuous_link && c.linked, now, state_silence)
         {
             eprintln!(
                 "nightjar: SC26 {}: no state report for {} ms, released until the next one",
@@ -293,6 +295,7 @@ impl Sc26Manager {
                 init_and_probe(device.as_mut(), info.pid)
             };
             let controller = Sc26Controller {
+                link_id: 0,
                 mapping: Default::default(),
                 settings: Default::default(),
                 info,
@@ -414,6 +417,7 @@ impl Sc26Manager {
             }
             match ev {
                 WorkerEvent::Opened {
+                    link_id,
                     epoch,
                     info,
                     attributes,
@@ -437,6 +441,7 @@ impl Sc26Manager {
                         // A preceding `Disconnected` for this path is still buffered in
                         // `pending_reports`; defer this reconnect until after `drain_reports`.
                         deferred_events.push_back(WorkerEvent::Opened {
+                            link_id,
                             epoch,
                             info,
                             attributes,
@@ -502,6 +507,7 @@ impl Sc26Manager {
                         (UNASSIGNED_SLOT, UNASSIGNED_SLOT, false)
                     };
                     let mut controller = Sc26Controller {
+                        link_id,
                         mapping: Default::default(),
                         settings: Default::default(),
                         info,
@@ -545,9 +551,16 @@ impl Sc26Manager {
                     self.controllers.push(controller);
                 }
                 WorkerEvent::Linked {
-                    path, attributes, ..
+                    path,
+                    attributes,
+                    link_id,
+                    ..
                 } => {
-                    newly_pending_reports.push_back(WorkerReport::Linked { path, attributes });
+                    newly_pending_reports.push_back(WorkerReport::Linked {
+                        path,
+                        attributes,
+                        link_id,
+                    });
                 }
                 WorkerEvent::Unlinked { path, .. } => {
                     newly_pending_reports.push_back(WorkerReport::Unlinked { path });

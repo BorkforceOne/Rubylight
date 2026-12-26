@@ -32,6 +32,49 @@ pub(super) const RUMBLE_REFRESH: Duration = Duration::from_millis(40);
 pub(super) const RUMBLE_LIMIT: Duration =
     Duration::from_millis(crate::gamepad::HOST_RUMBLE_MS as u64);
 
+// A puck can switch controllers twice within a single batch of reads. The
+// path and worker epoch both survive that switch, so identify each link from
+// the time it is reported to the manager through both output queues.
+fn new_link_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(super) enum Output {
+    WriteOutput {
+        data: [u8; FEATURE_REPORT_SIZE],
+        len: usize,
+    },
+    Rumble {
+        low: u16,
+        high: u16,
+        /// Ends by itself after this long, if no zero comes before.
+        lasts: Duration,
+    },
+    SendSettings {
+        report: [u8; FEATURE_REPORT_SIZE],
+        reapply_link: bool,
+    },
+    SetImu {
+        enabled: bool,
+    },
+}
+
+pub(super) struct TargetedOutput {
+    link_id: u64,
+    output: Output,
+}
+
+impl TargetedOutput {
+    fn is_haptic(&self) -> bool {
+        matches!(self.output, Output::WriteOutput { .. })
+    }
+
+    fn is_rumble_for(&self, link_id: u64) -> bool {
+        self.link_id == link_id && matches!(self.output, Output::Rumble { .. })
+    }
+}
+
 pub(super) enum WorkerCmd {
     EnsureScanning {
         arbitration: Registry,
@@ -47,26 +90,9 @@ pub(super) enum WorkerCmd {
         arbitration: Registry,
     },
     ClosePath(String),
-    WriteOutput {
+    Output {
         path: String,
-        data: [u8; FEATURE_REPORT_SIZE],
-        len: usize,
-    },
-    Rumble {
-        path: String,
-        low: u16,
-        high: u16,
-        /// Ends by itself after this long, if no zero comes before.
-        lasts: Duration,
-    },
-    SendSettings {
-        path: String,
-        report: [u8; FEATURE_REPORT_SIZE],
-        reapply_link: bool,
-    },
-    SetImu {
-        path: String,
-        enabled: bool,
+        target: TargetedOutput,
     },
     Reset {
         epoch: u64,
@@ -84,10 +110,12 @@ pub(super) enum WorkerEvent {
         attributes: AttributesBuilder,
         seen_generation: u64,
         linked: bool,
+        link_id: u64,
         initial_input: Option<InputReport>,
         initial_battery: Option<sc26_hid::BatteryReport>,
     },
     Linked {
+        link_id: u64,
         epoch: u64,
         path: String,
         attributes: AttributesBuilder,
@@ -156,6 +184,7 @@ impl WorkerEvent {
 
 pub(super) enum WorkerReport {
     Linked {
+        link_id: u64,
         path: String,
         attributes: AttributesBuilder,
     },
@@ -231,6 +260,7 @@ struct Rumble {
 }
 
 struct WorkerDevice {
+    link_id: u64,
     info: HidDeviceInfo,
     device: Box<dyn HidDevice>,
     seen_generation: u64,
@@ -248,24 +278,31 @@ struct WorkerDevice {
 }
 
 impl WorkerDevice {
-    // The main thread can still queue output before it sees our Unlinked event. In
-    // particular, a late haptic must not disable normal rumble for the next controller.
-    fn write_haptic(&mut self, data: &[u8]) {
-        if self.linked {
-            self.steam_haptic_active = true;
-            self.rumble = None;
-            let _ = self.device.write_output(data);
+    fn apply_output(&mut self, target: TargetedOutput) {
+        if !self.linked || target.link_id != self.link_id {
+            return;
         }
-    }
-
-    fn write_settings(&mut self, report: &[u8], reapply_link: bool) {
-        if self.linked && self.device.send_feature_report(report).is_ok() && reapply_link {
-            let _ = self
-                .device
-                .send_feature_report(&sc26_hid::build_link_settings_request(
-                    true,
-                    self.imu_enabled,
-                ));
+        match target.output {
+            Output::WriteOutput { data, len } => {
+                self.steam_haptic_active = true;
+                self.rumble = None;
+                let _ = self.device.write_output(&data[..len]);
+            }
+            Output::Rumble { low, high, lasts } => self.set_rumble(low, high, lasts),
+            Output::SendSettings {
+                report,
+                reapply_link,
+            } => {
+                if self.device.send_feature_report(&report).is_ok() && reapply_link {
+                    let _ =
+                        self.device
+                            .send_feature_report(&sc26_hid::build_link_settings_request(
+                                true,
+                                self.imu_enabled,
+                            ));
+                }
+            }
+            Output::SetImu { enabled } => self.sync_imu(enabled),
         }
     }
 
@@ -320,6 +357,7 @@ impl WorkerDevice {
     /// A controller began to send state reports on this handle: turns lizard mode off and reads
     /// its firmware attributes for the arrival.
     fn link(&mut self) -> AttributesBuilder {
+        self.link_id = new_link_id();
         self.linked = true;
         self.lizard_off = true;
         let pid = self.info.pid;
@@ -404,15 +442,23 @@ impl Sc26Worker {
         }
     }
 
+    pub(super) fn send_output(&self, controller: &super::Sc26Controller, output: Output) {
+        self.send(WorkerCmd::Output {
+            path: controller.info.path.clone(),
+            target: TargetedOutput {
+                link_id: controller.link_id,
+                output,
+            },
+        });
+    }
+
     pub(super) fn send(&self, cmd: WorkerCmd) {
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|p| p.into_inner());
-        if matches!(cmd, WorkerCmd::WriteOutput { .. }) {
+        if matches!(&cmd, WorkerCmd::Output { target, .. } if target.is_haptic()) {
             while inbox.haptic_count >= MAX_QUEUED_HAPTIC_CMDS {
-                if let Some(pos) = inbox
-                    .cmds
-                    .iter()
-                    .position(|c| matches!(c, WorkerCmd::WriteOutput { .. }))
-                {
+                if let Some(pos) = inbox.cmds.iter().position(
+                    |c| matches!(c, WorkerCmd::Output { target, .. } if target.is_haptic()),
+                ) {
                     inbox.cmds.remove(pos);
                     inbox.haptic_count = inbox.haptic_count.saturating_sub(1);
                 } else {
@@ -421,10 +467,10 @@ impl Sc26Worker {
             }
             inbox.haptic_count += 1;
         }
-        if let WorkerCmd::Rumble { path, .. } = &cmd {
-            inbox
-                .cmds
-                .retain(|c| !matches!(c, WorkerCmd::Rumble { path: old, .. } if old == path));
+        if let WorkerCmd::Output { target, .. } = &cmd
+            && matches!(target.output, Output::Rumble { .. })
+        {
+            inbox.cmds.retain(|c| !matches!(c, WorkerCmd::Output { target: old, .. } if old.is_rumble_for(target.link_id)));
         }
         inbox.cmds.push_back(cmd);
         self.shared.inbox_wake.notify_one();
@@ -563,23 +609,8 @@ fn drain_initial_worker_reports(
 }
 
 enum ActorCmd {
-    WriteOutput {
-        data: [u8; FEATURE_REPORT_SIZE],
-        len: usize,
-    },
-    Rumble {
-        low: u16,
-        high: u16,
-        lasts: Duration,
-    },
-    SendSettings {
-        report: [u8; FEATURE_REPORT_SIZE],
-        reapply_link: bool,
-    },
-    SetImu(bool),
-    Reset {
-        reset_epoch: u64,
-    },
+    Output(TargetedOutput),
+    Reset { reset_epoch: u64 },
     Stop,
 }
 
@@ -678,12 +709,12 @@ impl DeviceActor {
             self.actor.wake.notify_one();
             return;
         }
-        if matches!(cmd, ActorCmd::WriteOutput { .. }) {
+        if matches!(&cmd, ActorCmd::Output(target) if target.is_haptic()) {
             while mb.haptic_count >= MAX_QUEUED_HAPTIC_CMDS {
                 if let Some(pos) = mb
                     .cmds
                     .iter()
-                    .position(|c| matches!(c, ActorCmd::WriteOutput { .. }))
+                    .position(|c| matches!(c, ActorCmd::Output(target) if target.is_haptic()))
                 {
                     mb.cmds.remove(pos);
                     mb.haptic_count = mb.haptic_count.saturating_sub(1);
@@ -693,8 +724,12 @@ impl DeviceActor {
             }
             mb.haptic_count += 1;
         }
-        if matches!(cmd, ActorCmd::Rumble { .. }) {
-            mb.cmds.retain(|c| !matches!(c, ActorCmd::Rumble { .. }));
+        if let ActorCmd::Output(target) = &cmd
+            && matches!(target.output, Output::Rumble { .. })
+        {
+            mb.cmds.retain(
+                |c| !matches!(c, ActorCmd::Output(old) if old.is_rumble_for(target.link_id)),
+            );
         }
         mb.cmds.push_back(cmd);
         self.actor.wake.notify_one();
@@ -750,13 +785,7 @@ fn run_device_actor(
         }
         for cmd in cmds {
             match cmd {
-                ActorCmd::WriteOutput { data, len } => dev.write_haptic(&data[..len]),
-                ActorCmd::Rumble { low, high, lasts } => dev.set_rumble(low, high, lasts),
-                ActorCmd::SendSettings {
-                    report,
-                    reapply_link,
-                } => dev.write_settings(&report, reapply_link),
-                ActorCmd::SetImu(enabled) => dev.sync_imu(enabled),
+                ActorCmd::Output(target) => dev.apply_output(target),
                 ActorCmd::Reset { reset_epoch } => {
                     if reset_epoch == epoch && dev.linked {
                         dev.steam_haptic_active = false;
@@ -805,7 +834,7 @@ fn run_device_actor(
         let mut timed_out_fast = false;
         let mut disconnected = false;
         let mut got_state = false;
-        let was_linked = dev.linked;
+        let previous_link = dev.link_id;
         for iter in 0..MAX_REPORTS_PER_TICK {
             let timeout_ms = match iter {
                 0 if dev.linked => blocking_ms,
@@ -850,6 +879,7 @@ fn run_device_actor(
                         push_worker_event(
                             &shared,
                             WorkerEvent::Linked {
+                                link_id: dev.link_id,
                                 epoch,
                                 path: dev.info.path.clone(),
                                 attributes,
@@ -870,6 +900,7 @@ fn run_device_actor(
                     push_worker_event(
                         &shared,
                         WorkerEvent::Linked {
+                            link_id: dev.link_id,
                             epoch,
                             path: dev.info.path.clone(),
                             attributes,
@@ -906,7 +937,7 @@ fn run_device_actor(
         if !disconnected
             && dev.silence.poll(
                 got_state,
-                was_linked && dev.linked,
+                dev.linked && previous_link == dev.link_id,
                 Instant::now(),
                 state_silence,
             )
@@ -1106,36 +1137,9 @@ fn run_sc26_worker(
                         }
                     }
                 }
-                WorkerCmd::WriteOutput { path, data, len } => {
+                WorkerCmd::Output { path, target } => {
                     if let Some(actor) = actors.iter().find(|a| a.info.path == path) {
-                        actor.send(ActorCmd::WriteOutput { data, len });
-                    }
-                }
-                WorkerCmd::Rumble {
-                    path,
-                    low,
-                    high,
-                    lasts,
-                } => {
-                    if let Some(actor) = actors.iter().find(|a| a.info.path == path) {
-                        actor.send(ActorCmd::Rumble { low, high, lasts });
-                    }
-                }
-                WorkerCmd::SendSettings {
-                    path,
-                    report,
-                    reapply_link,
-                } => {
-                    if let Some(actor) = actors.iter().find(|a| a.info.path == path) {
-                        actor.send(ActorCmd::SendSettings {
-                            report,
-                            reapply_link,
-                        });
-                    }
-                }
-                WorkerCmd::SetImu { path, enabled } => {
-                    if let Some(actor) = actors.iter().find(|a| a.info.path == path) {
-                        actor.send(ActorCmd::SetImu(enabled));
+                        actor.send(ActorCmd::Output(target));
                     }
                 }
                 WorkerCmd::Reset { epoch: reset_epoch } => {
@@ -1276,7 +1280,9 @@ fn run_sc26_worker(
                     (attributes, initial)
                 };
                 let opened_info = info.clone();
+                let link_id = new_link_id();
                 let worker_dev = WorkerDevice {
+                    link_id,
                     info,
                     device,
                     seen_generation: generation,
@@ -1291,6 +1297,7 @@ fn run_sc26_worker(
                 let Some(actor) = DeviceActor::spawn(
                     worker_dev,
                     WorkerEvent::Opened {
+                        link_id,
                         epoch,
                         info: opened_info,
                         attributes,
@@ -1369,13 +1376,15 @@ mod outbox_tests {
         assert!(!worker.has_events());
     }
 
-    /// A PC that falls silent during a rumble never sends the zero that stops it.
-    #[test]
-    fn rumble_expires_and_late_output_cannot_disable_it_after_relink() {
-        struct Outputs(Arc<Mutex<Vec<Vec<u8>>>>);
-        impl HidDevice for Outputs {
-            fn read_timeout(&mut self, _: &mut [u8], _: i32) -> Result<usize, String> {
-                Ok(0)
+    fn linked_puck(
+        link_id: u64,
+        outputs: Arc<Mutex<Vec<Vec<u8>>>>,
+        read: impl FnMut(&mut [u8], i32) -> Result<usize, String> + Send + 'static,
+    ) -> WorkerDevice {
+        struct Outputs<F>(Arc<Mutex<Vec<Vec<u8>>>>, F);
+        impl<F: FnMut(&mut [u8], i32) -> Result<usize, String> + Send + 'static> HidDevice for Outputs<F> {
+            fn read_timeout(&mut self, buf: &mut [u8], timeout: i32) -> Result<usize, String> {
+                (self.1)(buf, timeout)
             }
             fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
                 self.0.lock().unwrap().push(report.to_vec());
@@ -1389,19 +1398,18 @@ mod outbox_tests {
                 Ok(0)
             }
         }
-        let outputs = Arc::new(Mutex::new(Vec::new()));
-        let written = || std::mem::take(&mut *outputs.lock().unwrap());
         let start = Instant::now();
-        let mut dev = WorkerDevice {
+        WorkerDevice {
+            link_id,
             info: HidDeviceInfo {
                 path: "pad".into(),
                 vid: sc26_hid::VALVE_VENDOR_ID,
-                pid: sc26_hid::SC26_USB_PRODUCT_ID,
+                pid: sc26_hid::SC26_PUCK_PRODUCT_ID,
                 usage_page: sc26_hid::HID_VENDOR_USAGE_PAGE,
                 interface_number: 2,
                 busid: None,
             },
-            device: Box::new(Outputs(Arc::clone(&outputs))),
+            device: Box::new(Outputs(outputs, read)),
             seen_generation: 0,
             linked: true,
             last_keepalive_at: start,
@@ -1410,7 +1418,17 @@ mod outbox_tests {
             steam_haptic_active: false,
             silence: StateSilence::new(start),
             lizard_off: true,
-        };
+        }
+    }
+
+    /// A PC that falls silent during a rumble never sends the zero that stops it.
+    #[test]
+    fn rumble_expires_and_idle_puck_rejects_output() {
+        let outputs = Arc::new(Mutex::new(Vec::new()));
+        let written = || std::mem::take(&mut *outputs.lock().unwrap());
+        let start = Instant::now();
+        let link_id = new_link_id();
+        let mut dev = linked_puck(link_id, Arc::clone(&outputs), |_, _| Ok(0));
         let on = sc26_hid::build_rumble_report(0x1234, 0xABCD).to_vec();
         let off = sc26_hid::build_rumble_report(0, 0).to_vec();
 
@@ -1424,13 +1442,118 @@ mod outbox_tests {
         assert_eq!(written(), [off], "stopped once, then silent");
 
         dev.unlink();
-        dev.write_haptic(&on);
-        dev.write_settings(&sc26_hid::build_disable_lizard_mode_request(), true);
+        for output in old_outputs() {
+            dev.apply_output(TargetedOutput { link_id, output });
+        }
         assert!(written().is_empty(), "no output to an idle handle");
-        dev.link();
-        let _ = written(); // Link setup and attribute probes.
-        // The next one the PC sends plays as before.
-        dev.set_rumble(0x1234, 0xABCD, RUMBLE_LIMIT);
-        assert_eq!(written(), [on]);
+    }
+
+    fn old_outputs() -> [Output; 4] {
+        [
+            Output::WriteOutput {
+                data: [0x82; FEATURE_REPORT_SIZE],
+                len: 4,
+            },
+            Output::SendSettings {
+                report: sc26_hid::build_disable_lizard_mode_request(),
+                reapply_link: true,
+            },
+            Output::Rumble {
+                low: 1,
+                high: 2,
+                lasts: RUMBLE_LIMIT,
+            },
+            Output::SetImu { enabled: true },
+        ]
+    }
+
+    #[test]
+    fn outputs_queued_during_a_read_cannot_reach_the_next_controller_in_that_batch() {
+        let shared = Arc::new(WorkerShared::default());
+        let actor = Arc::new(ActorShared::default());
+        let outputs = Arc::new(Mutex::new(Vec::new()));
+        let old_link = new_link_id();
+        let pending = Arc::clone(&actor);
+        let events = Arc::clone(&shared);
+        let writes = Arc::clone(&outputs);
+        let verified = Arc::new(AtomicBool::new(false));
+        let heard_rumble = Arc::clone(&verified);
+        let mut step = 0;
+        let dev = linked_puck(old_link, outputs, move |buf, timeout| {
+            step += 1;
+            match step {
+                1 => {
+                    // A's commands arrive during the blocking read. Both wireless
+                    // events are consumed before the actor drains its mailbox again.
+                    assert!(timeout > 0);
+                    let mut mb = pending.mailbox.lock().unwrap();
+                    for output in old_outputs() {
+                        mb.cmds.push_back(ActorCmd::Output(TargetedOutput {
+                            link_id: old_link,
+                            output,
+                        }));
+                    }
+                    buf[..2].copy_from_slice(&[
+                        sc26_hid::WIRELESS_EVENT_REPORT_ID,
+                        sc26_hid::WIRELESS_EVENT_DISCONNECT,
+                    ]);
+                    Ok(2)
+                }
+                2 => {
+                    assert_eq!(timeout, 0);
+                    buf[..2].copy_from_slice(&[
+                        sc26_hid::WIRELESS_EVENT_REPORT_ID,
+                        sc26_hid::WIRELESS_EVENT_CONNECT,
+                    ]);
+                    Ok(2)
+                }
+                3 => {
+                    assert_eq!(timeout, 0);
+                    writes.lock().unwrap().clear(); // B's setup and attribute probes.
+                    Ok(0)
+                }
+                4 => {
+                    assert!(timeout > 0);
+                    assert!(writes.lock().unwrap().is_empty(), "A's commands reached B");
+                    let outbox = events.outbox.lock().unwrap();
+                    let Some(WorkerEvent::Linked { link_id, .. }) = outbox.events.back() else {
+                        panic!("missing replacement link");
+                    };
+                    assert_ne!(*link_id, old_link);
+                    pending
+                        .mailbox
+                        .lock()
+                        .unwrap()
+                        .cmds
+                        .push_back(ActorCmd::Output(TargetedOutput {
+                            link_id: *link_id,
+                            output: Output::Rumble {
+                                low: 1,
+                                high: 2,
+                                lasts: RUMBLE_LIMIT,
+                            },
+                        }));
+                    Ok(0)
+                }
+                _ => {
+                    assert_eq!(
+                        *writes.lock().unwrap(),
+                        [sc26_hid::build_rumble_report(1, 2).to_vec()],
+                        "A's haptic must not suppress B's rumble"
+                    );
+                    heard_rumble.store(true, Ordering::Relaxed);
+                    Err("unplug".into())
+                }
+            }
+        });
+        run_device_actor(
+            dev,
+            shared,
+            actor,
+            1,
+            Duration::from_secs(60),
+            Duration::from_secs(3),
+        );
+        assert!(verified.load(Ordering::Relaxed));
     }
 }

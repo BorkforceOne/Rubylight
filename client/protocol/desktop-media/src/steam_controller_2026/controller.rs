@@ -22,6 +22,8 @@ use super::mapping::{
 use super::{Sc26ChordState, moonlight_buttons_to_sdl_mask, sc26_arrival_spec, sc26_joystick_id};
 
 pub(crate) struct Sc26Controller {
+    /// The worker link this controller was announced on. Zero for synchronous HID.
+    pub(super) link_id: u64,
     pub(super) info: HidDeviceInfo,
     /// Owned directly in synchronous test mode (`Sc26Manager::with_backend`); `None` in worker
     /// mode where the `nightjar-sc26` thread exclusively owns all HID handles and I/O.
