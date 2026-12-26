@@ -61,7 +61,7 @@ impl Place {
         Id::unique(("nav", self.name()))
     }
 
-    fn focus_key(self) -> String {
+    pub(super) fn focus_key(self) -> String {
         format!("top-{}", self.name())
     }
 }

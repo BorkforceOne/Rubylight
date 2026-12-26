@@ -24,6 +24,8 @@ import com.limelight.console.ShellPc;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.preferences.StreamSettings;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * The shell bar of the frame ({@link ShellFrame}): Games, Work, PCs and Settings, the same on every page. It also holds the
  * navigation rules the destinations share:
@@ -354,6 +356,29 @@ public final class ShellBar {
                 } else {
                     leave(activity, current);
                 }
+            }
+        });
+    }
+
+    /**
+     * On a TV, Back on a page that has {@code scrolled} takes it {@code toTop}, with the focus on the bar's current tab. The next
+     * press goes where Back went before. Callbacks added later, such as a search's, still come first.
+     */
+    public static void installBackToTop(ComponentActivity activity, BooleanSupplier scrolled, Runnable toTop) {
+        if (GlassForm.of(activity) != GlassForm.TELEVISION) return;
+        activity.getOnBackPressedDispatcher().addCallback(activity, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!scrolled.getAsBoolean()) {
+                    setEnabled(false);
+                    activity.getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                    return;
+                }
+                View bar = activity.findViewById(R.id.shell_bar);
+                View tab = bar == null ? null : ShellFocus.currentTab(bar);
+                if (tab != null) tab.requestFocus();
+                toTop.run();
             }
         });
     }

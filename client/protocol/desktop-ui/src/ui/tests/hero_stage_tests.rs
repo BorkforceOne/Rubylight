@@ -1015,3 +1015,58 @@ fn the_view_buttons_focus_ring_touches_nothing() {
         );
     }
 }
+
+/// On a TV, Back far down the games goes to their top and to Games in the bar. The next one leaves.
+#[test]
+fn back_on_a_tv_goes_to_the_top_before_it_leaves() {
+    for (screen, tv) in [
+        (Screen::Home, true),
+        (Screen::AllGames, true),
+        (Screen::Home, false),
+        (Screen::AllGames, false),
+    ] {
+        let what = format!("{screen:?}, tv {tv}");
+        let mut f = home_with_games(80);
+        // A TV's Home has a shelf for each store.
+        let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
+        library.revision = "r2".into();
+        for (n, game) in library.games.iter_mut().enumerate() {
+            let store = ["steam", "epic", "gog", "xbox"][n % 4];
+            game.store = Some(rubylight_native_api::library::Store {
+                source: store.into(),
+                id: n.to_string(),
+                name: String::new(),
+            });
+            game.game_id = Some(format!("{store}:{n}"));
+        }
+        f.size = vec2(960.0, 540.0);
+        f.l.tv = tv;
+        f.l.settings.home_layout = crate::config::HomeLayout::Grid;
+        f.settle();
+        if screen == Screen::AllGames {
+            f.l.open(Screen::AllGames);
+            f.settle();
+        }
+        for _ in 0..6 {
+            pad_press(&mut f, Key::ArrowDown);
+            f.settle();
+        }
+        assert!(f.l.page_scrolled > 100.0, "{what}: {}", f.l.page_scrolled);
+        let left = |f: &Frames| match screen {
+            Screen::Home => matches!(f.l.dialog, Dialog::ConfirmExit),
+            _ => f.l.screen == Screen::Home,
+        };
+        pad_press(&mut f, Key::Escape);
+        if tv {
+            for _ in 0..60 {
+                f.settle();
+            }
+            assert!(!left(&f), "{what}: the first press stays");
+            assert_eq!(f.l.screen, screen, "{what}");
+            assert!(f.l.page_scrolled < 1.0, "{what}: {}", f.l.page_scrolled);
+            assert_eq!(f.l.focused_key.as_deref(), Some("top-Games"), "{what}");
+            pad_press(&mut f, Key::Escape);
+        }
+        assert!(left(&f), "{what}: at the top it leaves");
+    }
+}

@@ -111,6 +111,7 @@ public class AllGamesActivity extends LibraryActivity {
         // All games belongs to Home: Games in the bar is the page it came from, so it closes this one.
         ShellBar.install(this, ShellBar.Destination.HOME);
         findViewById(R.id.shell_home).setOnClickListener(v -> finish());
+        ShellBar.installBackToTop(this, () -> list.canScrollVertically(-1), () -> list.smoothScrollToPosition(0));
 
         loading = findViewById(R.id.all_games_loading);
         empty = findViewById(R.id.all_games_empty);

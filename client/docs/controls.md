@@ -208,7 +208,7 @@ The option is off by default to preserve existing controller mappings. When enab
 
 ## TV and Fire TV remotes
 
-In the PC list, library, settings and the Control Center, use the **D-pad** to move focus, **Select/OK** to activate the highlighted item and **Back** to return. On a selected PC or game, the remote's **Menu** button opens its actions. Long-pressing Select also opens the card's actions.
+In the PC list, library, settings and the Control Center, use the **D-pad** to move focus, **Select/OK** to activate the highlighted item and **Back** to return. Far down **Games** or **All games**, Back (or **B** on a controller) first goes to the top of the page. On a selected PC or game, the remote's **Menu** button opens its actions. Long-pressing Select also opens the card's actions.
 
 During a stream, **Back** and **Menu** open Nightjar's Control Center. While the PC keyboard or the system keyboard is open, Back closes it instead. They stay local to Nightjar, so a Fire TV remote cannot accidentally send gamepad Start/Select to the PC or lose the way out of the stream. In the open Control Center, D-pad/Select navigate its controls and Back returns to the preceding page or closes it.
 

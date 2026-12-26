@@ -751,6 +751,9 @@ impl Launcher {
 
     /// Back: Escape, the Back button or the controller's B button (`_pad`).
     pub(super) fn back(&mut self, commands: &mut Vec<Command>, _pad: bool) {
+        if matches!(self.dialog, Dialog::None) && self.back_to_top() {
+            return;
+        }
         match &self.dialog {
             Dialog::None => match self.screen {
                 // The end of the line: Escape or B asks to close Nightjar.
@@ -815,6 +818,17 @@ impl Launcher {
             }
             _ => self.close_dialog(),
         }
+    }
+
+    /// On a TV, Back on games that have scrolled brings them back to their top, with the focus on Games in
+    /// the bar. The next press leaves the page. True when it took the key.
+    fn back_to_top(&mut self) -> bool {
+        if !self.lets_bar_slide() || self.page_scrolled < 1.0 {
+            return false;
+        }
+        self.restore_key = Some(chrome::Place::Games.focus_key());
+        self.page_to_top = true;
+        true
     }
 
     /// Whether the page leads back: anything below the top level. Help is one of the bar's own pages, but a

@@ -257,6 +257,7 @@ public class ConsoleHomeActivity extends LibraryActivity {
         TopAppBar.configure(this, R.id.console_toolbar, getString(R.string.console_title), 0);
         ShellBar.install(this, ShellBar.Destination.HOME);
         ShellBar.installBack(this, ShellBar.Destination.HOME);
+        ShellBar.installBackToTop(this, () -> list.isShown() && list.canScrollVertically(-1), this::toTop);
         getOnBackPressedDispatcher().addCallback(this, unmarkBack);
 
         loading = findViewById(R.id.console_loading);

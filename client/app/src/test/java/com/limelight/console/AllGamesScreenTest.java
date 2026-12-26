@@ -334,6 +334,28 @@ public class AllGamesScreenTest {
         assertTrue("the grid scrolled at all", scrolled);
     }
 
+    /** Back far down the grid goes to its top and to Games in the bar; the next one leaves. */
+    @Test
+    public void onATelevisionBackGoesToTheTopBeforeItLeaves() {
+        String[] games = new String[40];
+        for (int i = 0; i < games.length; i++) games[i] = game(i + 1, "Game " + (i + 1), "steam", true, null);
+        tower(games);
+        Grid grid = open(null);
+        RecyclerView list = list(grid);
+        for (int step = 0; step < 4; step++) {
+            HomeShellTest.focusAfter(grid, list.getFocusedChild(), View.FOCUS_DOWN).requestFocus();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        }
+        assertTrue("the grid has scrolled", list.canScrollVertically(-1));
+        grid.getOnBackPressedDispatcher().onBackPressed();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3));
+        assertFalse("the first press stays", grid.isFinishing());
+        assertFalse("at the top", list.canScrollVertically(-1));
+        assertTrue("Games has the focus", grid.findViewById(R.id.shell_home).isFocused());
+        grid.getOnBackPressedDispatcher().onBackPressed();
+        assertTrue("the second one leaves", grid.isFinishing());
+    }
+
     /** A handheld in the forced TV layout rotates without the page being made again: the grid takes the new window. */
     @Test
     public void onATelevisionLayoutARotationGivesTheGridTheNewWindow() {
