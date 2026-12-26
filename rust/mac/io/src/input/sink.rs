@@ -71,6 +71,7 @@ pub(crate) enum PostedEvent {
     },
     FlagsChanged {
         keycode: u16,
+        down: bool,
         flags: u64,
     },
     Unicode {
@@ -82,14 +83,12 @@ pub(crate) enum PostedEvent {
 
 impl PostedEvent {
     /// Lets go of something, which never acts on what another user has open.
-    fn is_release(&self) -> bool {
-        /// Shift, Control, Option and Command (`CGEventFlags`).
-        const MODIFIERS: u64 = 0x1e_0000;
+    pub(crate) fn is_release(&self) -> bool {
         match self {
             Self::MouseButton { down, .. }
             | Self::Key { down, .. }
+            | Self::FlagsChanged { down, .. }
             | Self::Unicode { down, .. } => !down,
-            Self::FlagsChanged { flags, .. } => flags & MODIFIERS == 0,
             Self::MouseMove { .. } | Self::Scroll { .. } => false,
         }
     }
@@ -275,7 +274,7 @@ impl CgEventSink {
                 CGEvent::set_flags(Some(&cg), CGEventFlags::from_bits_retain(flags));
                 Ok(cg)
             }
-            PostedEvent::FlagsChanged { keycode, flags } => {
+            PostedEvent::FlagsChanged { keycode, flags, .. } => {
                 // `new_keyboard_event` populates `kCGKeyboardEventKeycode`; changing the type
                 // to `FlagsChanged` delivers a modifier-only transition with that keycode.
                 let cg = CGEvent::new_keyboard_event(source, keycode, true)

@@ -836,6 +836,7 @@ fn non_normalized_keys_and_synthetic_modifiers_work_end_to_end() {
         vec![
             PostedEvent::FlagsChanged {
                 keycode: KVK_SHIFT,
+                down: true,
                 flags: lshift,
             },
             PostedEvent::Key {
@@ -846,6 +847,7 @@ fn non_normalized_keys_and_synthetic_modifiers_work_end_to_end() {
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_SHIFT,
+                down: false,
                 flags: 0,
             },
             PostedEvent::Key {
@@ -971,10 +973,12 @@ fn modifiers_emit_flags_changed_distinguish_left_right_and_carry_onto_all_events
         vec![
             PostedEvent::FlagsChanged {
                 keycode: KVK_SHIFT,
+                down: true,
                 flags: lshift,
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_RIGHT_SHIFT,
+                down: true,
                 flags: both_shift,
             },
             PostedEvent::Key {
@@ -991,6 +995,7 @@ fn modifiers_emit_flags_changed_distinguish_left_right_and_carry_onto_all_events
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_SHIFT,
+                down: false,
                 flags: rshift,
             },
             PostedEvent::MouseButton {
@@ -1011,6 +1016,7 @@ fn modifiers_emit_flags_changed_distinguish_left_right_and_carry_onto_all_events
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_RIGHT_SHIFT,
+                down: false,
                 flags: 0,
             },
         ]
@@ -1059,10 +1065,12 @@ fn modifiers_emit_flags_changed_distinguish_left_right_and_carry_onto_all_events
             vec![
                 PostedEvent::FlagsChanged {
                     keycode: expected_code,
+                    down: true,
                     flags: expected_flags,
                 },
                 PostedEvent::FlagsChanged {
                     keycode: expected_code,
+                    down: false,
                     flags: 0,
                 },
             ],
@@ -1136,10 +1144,12 @@ fn caps_lock_toggles_on_press_only_and_sets_alpha_shift_flag() {
         vec![
             PostedEvent::FlagsChanged {
                 keycode: KVK_CAPS_LOCK,
+                down: true,
                 flags: alpha,
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_CAPS_LOCK,
+                down: false,
                 flags: alpha,
             },
             PostedEvent::Key {
@@ -1156,10 +1166,12 @@ fn caps_lock_toggles_on_press_only_and_sets_alpha_shift_flag() {
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_CAPS_LOCK,
+                down: true,
                 flags: 0,
             },
             PostedEvent::FlagsChanged {
                 keycode: KVK_CAPS_LOCK,
+                down: false,
                 flags: 0,
             },
             PostedEvent::Key {
@@ -1320,6 +1332,7 @@ fn releasing_on_stream_end_and_drop_releases_all_keys_modifiers_and_buttons() {
         e,
         PostedEvent::FlagsChanged {
             keycode: KVK_COMMAND,
+            down: false,
             flags: 0,
         }
     )));
@@ -1388,6 +1401,7 @@ fn releasing_on_stream_end_and_drop_releases_all_keys_modifiers_and_buttons() {
         e,
         PostedEvent::FlagsChanged {
             keycode: KVK_SHIFT,
+            down: false,
             flags: 0,
         }
     )));
@@ -1692,6 +1706,7 @@ fn cg_event_builder_populates_coregraphics_fields_without_posting() {
     let fc = sink
         .build_cg_event(&PostedEvent::FlagsChanged {
             keycode: KVK_RIGHT_OPTION,
+            down: true,
             flags: CGEventFlags::MaskAlternate.bits() | NX_DEVICE_RALT_MASK,
         })
         .unwrap();
@@ -1788,4 +1803,18 @@ fn live_move_pointer_and_restore() {
         (after.0 - before.0).abs() <= 2.0 && (after.1 - before.1).abs() <= 2.0,
         "pointer did not restore: before={before:?} after={after:?}"
     );
+}
+
+#[test]
+fn only_letting_go_is_a_release() {
+    let modifier = |keycode, down, flags| PostedEvent::FlagsChanged {
+        keycode,
+        down,
+        flags,
+    };
+    let control = CGEventFlags::MaskControl.bits();
+    // Shift let go while Control stays held, and Caps Lock, which holds nothing.
+    assert!(modifier(KVK_SHIFT, false, control).is_release());
+    assert!(!modifier(KVK_CAPS_LOCK, true, 0).is_release());
+    assert!(!modifier(KVK_SHIFT, true, control).is_release());
 }

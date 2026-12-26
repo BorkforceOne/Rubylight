@@ -368,8 +368,11 @@ impl BackendState {
         if let Some(modifier) = ModifierKey::from_keycode(keycode) {
             let mut next = self.modifiers;
             let flags = next.apply(modifier, down);
-            self.sink
-                .post(&PostedEvent::FlagsChanged { keycode, flags })?;
+            self.sink.post(&PostedEvent::FlagsChanged {
+                keycode,
+                down,
+                flags,
+            })?;
             self.modifiers = next;
             return Ok(());
         }

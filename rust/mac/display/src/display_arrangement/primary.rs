@@ -168,6 +168,7 @@ fn watch(target: String) -> mpsc::Sender<()> {
                         }
                     }
                     Err(error) => {
+                        // Never given up: a Mac stays locked for hours, and what is in the way passes.
                         wait = (wait * 2).min(LONGEST_WATCH);
                         tracing::debug!(
                             error = format!("{error:#}"),

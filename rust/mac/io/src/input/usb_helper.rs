@@ -222,6 +222,15 @@ fn protected(file: &Path) -> bool {
     })
 }
 
+/// The app whose program is at `binary`, None when that is no `BINARY` of one.
+fn bundle(binary: &Path) -> Option<&Path> {
+    binary.ends_with(BINARY).then(|| {
+        binary
+            .ancestors()
+            .nth(Path::new(BINARY).components().count())
+    })?
+}
+
 /// What a file is now, to notice a replaced app.
 fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -237,7 +246,15 @@ fn binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     for app in candidates(exe.as_deref(), home.as_deref()) {
-        let binary = app.join(BINARY);
+        // Checked and started by its real path, so no link can lead elsewhere in between.
+        let Ok(binary) = app.join(BINARY).canonicalize() else {
+            continue;
+        };
+        let Some(app) = bundle(&binary) else { continue };
+        if !protected(&binary) {
+            tracing::warn!(app = %app.display(), "other users of this Mac can change this app; controllers do not use it");
+            continue;
+        }
         let Some(now) = stamp(&binary) else { continue };
         let mut checked = CHECKED.lock().unwrap();
         let known = checked
@@ -245,12 +262,8 @@ fn binary() -> Option<PathBuf> {
             .find(|(path, was, _)| *path == binary && *was == now)
             .map(|(.., good)| *good);
         let good = known.unwrap_or_else(|| {
-            let safe = protected(&binary);
-            if !safe {
-                tracing::warn!(app = %app.display(), "other users of this Mac can change this app; controllers do not use it");
-            }
-            let good = safe && signed(&app);
-            if safe && !good {
+            let good = signed(app);
+            if !good {
                 tracing::warn!(app = %app.display(), "this app is not MacUSBIP as its author signed it; controllers do not use it");
             }
             checked.retain(|(path, ..)| *path != binary);
@@ -460,7 +473,7 @@ impl UsbipDriver {
             "USB/IP connection already attached"
         );
         // Again right before it runs: the app may have been replaced since it was found.
-        let app = self.binary.ancestors().nth(3).context("no app folder")?;
+        let app = bundle(&self.binary).context("no app folder")?;
         ensure!(
             protected(&self.binary) && signed(app),
             "MacUSBIP is no longer as its author signed it"
@@ -648,6 +661,9 @@ mod tests {
         };
         mode(&file, 0o755);
         assert!(protected(&file));
+        let app = Path::new("/A/USBIP Client.app");
+        assert_eq!(bundle(&app.join(BINARY)), Some(app));
+        assert_eq!(bundle(Path::new("/A/B/C/elsewhere")), None);
         mode(&file, 0o757);
         assert!(!protected(&file));
         mode(&file, 0o755);
