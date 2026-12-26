@@ -125,11 +125,17 @@ pub fn app_control(id: i32, uuid: &str, caps: &HostCapabilities) -> AppControl {
         return AppControl::None;
     }
     // Rubylight rust/core/src/remote.rs and Vibepollo remote_session.h keep these stable.
+    const CONTROL_UUID_PREFIX: &[u8] = b"9a1c5a25-58fe-40e0-b9aa-7d3f0000000";
+    let uuid_digit = match uuid.as_bytes() {
+        [prefix @ .., digit] if prefix.eq_ignore_ascii_case(CONTROL_UUID_PREFIX) => *digit,
+        _ => 0,
+    };
+    // When the ID and UUID disagree, the first matching offset wins.
     for offset in 1..=7 {
         if id == 2_147_483_500 + offset
             || id == 2_147_483_600 + offset
             || (matches!(offset, 1 | 4 | 5 | 6) && id == 2_147_483_510 + offset)
-            || uuid.eq_ignore_ascii_case(&format!("9a1c5a25-58fe-40e0-b9aa-7d3f0000000{offset}"))
+            || uuid_digit == b'0' + offset as u8
         {
             return CONTROLS[offset as usize];
         }
@@ -142,6 +148,15 @@ pub fn app_control(id: i32, uuid: &str, caps: &HostCapabilities) -> AppControl {
 pub const LEGACY_ORDERING: [char; 2] = ['\u{200b}', '\u{200c}'];
 
 pub fn parse_app_list(text: &str, caps: &HostCapabilities) -> Result<Vec<App>, Error> {
+    parse_app_list_with_uuid(text, caps, |uuid| uuid)
+}
+
+/// Apply the client's UUID normalization before classifying control tiles and Resume.
+pub fn parse_app_list_with_uuid(
+    text: &str,
+    caps: &HostCapabilities,
+    normalize: fn(&str) -> &str,
+) -> Result<Vec<App>, Error> {
     let root = xml::parse_reply(text)?;
     let mut apps = Vec::new();
     for element in root.descendants().into_iter().filter(|e| e.name == "App") {
@@ -162,7 +177,7 @@ pub fn parse_app_list(text: &str, caps: &HostCapabilities) -> Result<Vec<App>, E
                 "AppTitle" => name = text.trim_start_matches(LEGACY_ORDERING).to_owned(),
                 "ID" => id = text.parse::<i32>().ok().or(id),
                 "IsHdrSupported" => hdr_supported = text == "1",
-                "UUID" => uuid = text.trim().to_owned(),
+                "UUID" => uuid = normalize(text.trim()).to_owned(),
                 "IDX" => {
                     host_index = text
                         .trim()
@@ -244,6 +259,24 @@ mod tests {
         assert!(apps[0].matches_running_app(5, Some("u-1")));
         assert!(apps[0].matches_running_app(5, Some("U-1")));
         assert!(!apps[0].matches_running_app(881_448_767, Some("other")));
+    }
+
+    #[test]
+    fn control_tiles_use_the_first_matching_id_or_uuid_offset() {
+        let caps = &HostCapabilities::UNKNOWN;
+        let resume = "9a1C5a25-58fe-40e0-b9aa-7d3f00000001";
+        let game = "9a1c5a25-58fe-40e0-b9aa-7d3f00000007";
+        assert_eq!(app_control(2_147_483_607, resume, caps), AppControl::Resume);
+        assert_eq!(app_control(2_147_483_511, game, caps), AppControl::Resume);
+        assert_eq!(app_control(1, game, caps), AppControl::RunningGame);
+        for uuid in [
+            "9a1c5a25-58fe-40e0-b9aa-7d3f00000000",
+            "9a1c5a25-58fe-40e0-b9aa-7d3f00000008",
+            "9a1c5a25-58fe-40e0-b9aa-7d3f00000001 ",
+            "9a1c5a25-58fe-40e0-b9aa-7d3f000000é",
+        ] {
+            assert_eq!(app_control(1, uuid, caps), AppControl::None);
+        }
     }
 
     #[test]

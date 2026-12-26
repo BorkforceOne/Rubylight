@@ -425,19 +425,9 @@ public class NvHTTP implements AutoCloseable {
             Json.Arr arr = NvHttpJson.unwrapOk(NightjarHttpJni.parseAppListXml(sb.toString(), caps.toJson()), true)
                     .getArray("ok");
             LinkedList<NvApp> list = new LinkedList<>();
-            boolean monitorCatalogue = false;
             for (int i = 0; i < arr.length(); i++) {
-                Json.Obj o = arr.getObject(i);
-                NvApp app = new NvApp(o.getString("name"), o.getInt("id"), o.getBoolean("hdr_supported"));
-                app.setHostCapabilities(caps);
-                app.setAppUuid(o.optString("uuid", ""));
-                if (!o.isNull("host_index")) app.setHostIndex(String.valueOf(o.getInt("host_index")));
-                app.setArtVersion(o.optString("art_version", ""));
-                app.setMonitorResume(o.optBoolean("monitor_resume", false));
-                monitorCatalogue |= app.getControl() == NvApp.Control.DISCONNECT_MONITOR;
-                list.addLast(app);
+                list.addLast(appFromJson(arr.getObject(i), caps));
             }
-            for (NvApp app : list) app.setMonitorResume(monitorCatalogue);
             return list;
         } catch (Json.SyntaxException e) {
             throw new XmlPullParserException(e.getMessage());
@@ -456,15 +446,32 @@ public class NvHTTP implements AutoCloseable {
         return getAppListByReader(new java.io.StringReader(getAppListRaw()), hostCaps);
     }
 
+    private static NvApp appFromJson(Json.Obj o, HostCapabilities caps) {
+        NvApp app = new NvApp(o.getString("name"), o.getInt("id"), o.getBoolean("hdr_supported"));
+        app.setHostCapabilities(caps);
+        app.setAppUuid(o.optString("uuid", ""));
+        if (!o.isNull("host_index")) app.setHostIndex(String.valueOf(o.getInt("host_index")));
+        app.setArtVersion(o.optString("art_version", ""));
+        app.setMonitorResume(o.optBoolean("monitor_resume", false));
+        return app;
+    }
+
+    private NvApp findApp(String uuid, int id) throws IOException, XmlPullParserException {
+        HostCapabilities caps = hostCaps;
+        try {
+            Json.Obj reply = NvHttpJson.unwrapOk(NightjarHttpJni.findApp(handle, caps.toJson(), uuid, id), true);
+            return reply.isNull("ok") ? null : appFromJson(reply.getObject("ok"), caps);
+        } catch (Json.SyntaxException e) {
+            throw new XmlPullParserException(e.getMessage());
+        }
+    }
+
     public NvApp getAppById(int appId) throws IOException, XmlPullParserException {
-        for (NvApp app : getAppList()) if (app.getAppId() == appId) return app;
-        return null;
+        return findApp(null, appId);
     }
 
     public NvApp getAppByUuid(String appUuid) throws IOException, XmlPullParserException {
-        if (appUuid == null || appUuid.isEmpty()) return null;
-        for (NvApp app : getAppList()) if (appUuid.equals(app.getAppUuid())) return app;
-        return null;
+        return appUuid == null || appUuid.isEmpty() ? null : findApp(appUuid, 0);
     }
 
     public NvApp getAppByName(String appName) throws IOException, XmlPullParserException {

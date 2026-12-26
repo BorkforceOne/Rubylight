@@ -20,7 +20,10 @@ mod session_guests;
 pub mod transfers;
 pub mod xml;
 
-pub use apps::{App, AppControl, AppRole, LEGACY_ORDERING, app_control, parse_app_list};
+pub use apps::{
+    App, AppControl, AppRole, LEGACY_ORDERING, app_control, parse_app_list,
+    parse_app_list_with_uuid,
+};
 pub use capabilities::{
     Availability, Evidence, Family, Feature, HostCapabilities, PERMISSION_CLIPBOARD_READ,
     PERMISSION_CLIPBOARD_SET, PERMISSION_CONTROLLER, PERMISSION_INPUT, PERMISSION_LAUNCH,

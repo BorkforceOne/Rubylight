@@ -13,7 +13,7 @@ use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint, jlong, jstring};
 use nightjar_core::http::{
     App, AppControl, ClientIdentity, Error, Evidence, HostCapabilities, HostClient, InfoPath,
-    ServerInfo, TransferCancel, parse_app_list,
+    ServerInfo, TransferCancel,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -391,6 +391,14 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_unpair(
     new_jstring(&env, &reply)
 }
 
+// NvApp.setAppUuid applies Java String.trim() even to decoded control characters.
+// Apply it before identifying control tiles, which determine how the whole list resumes.
+fn android_apps(raw: &str, caps: &HostCapabilities) -> Result<Vec<App>, Error> {
+    nightjar_policy::http::parse_app_list_with_uuid(raw, caps, |uuid| {
+        uuid.trim_matches(|c| c <= ' ')
+    })
+}
+
 fn app_json(app: &App) -> Value {
     let control = match app.control {
         AppControl::None => "NONE",
@@ -430,6 +438,42 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_getAppLis
     new_jstring(&env, &reply)
 }
 
+/// Keep the catalogue in Rust on launch. Parse it all before selecting the first match:
+/// even a later Disconnect Monitor tile changes the role of Resume.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_findApp(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    caps_json: JString,
+    uuid: JString,
+    id: jint,
+) -> jstring {
+    let Some(client) = CLIENTS.get(handle) else {
+        return new_jstring(&env, &invalid_client());
+    };
+    let caps = caps_from_arg(&mut env, &caps_json);
+    let id = uuid.is_null().then_some(id);
+    let uuid = native_api::string(&mut env, &uuid);
+    let raw = match client.app_list_raw() {
+        Ok(raw) => raw,
+        // A malformed HTTP body is an IOException. Only malformed XML is a parser error.
+        Err(e @ Error::Malformed(_)) => {
+            return new_jstring(&env, &error_json(&Error::Io(std::io::Error::other(e))));
+        }
+        Err(e) => return new_jstring(&env, &error_json(&e)),
+    };
+    let reply = match android_apps(&raw, &caps) {
+        Ok(apps) => ok_json(
+            apps.iter()
+                .find(|app| id == Some(app.id) || uuid.as_deref() == Some(app.uuid.as_str()))
+                .map(app_json),
+        ),
+        Err(e) => error_json(&e),
+    };
+    new_jstring(&env, &reply)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_parseAppListXml(
     mut env: JNIEnv,
@@ -439,7 +483,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_parseAppL
 ) -> jstring {
     let raw = native_api::string(&mut env, &xml).unwrap_or_default();
     let caps = caps_from_arg(&mut env, &caps_json);
-    let reply = match parse_app_list(&raw, &caps) {
+    let reply = match android_apps(&raw, &caps) {
         Ok(apps) => ok_json(apps.iter().map(app_json).collect::<Vec<_>>()),
         Err(e) => error_json(&e),
     };
