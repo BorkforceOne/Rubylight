@@ -122,7 +122,7 @@ impl Batch {
             header.msg_hdr.msg_controllen = CONTROL as _;
         }
         #[cfg(target_os = "linux")]
-        if self.spacing.as_ref().is_some_and(|s| s.isolated) {
+        if self.isolated(socket) {
             let header = &mut self.headers[0];
             // SAFETY: same live first header, iovec, slot and control buffer as recvmmsg.
             let n =
@@ -153,6 +153,11 @@ impl Batch {
         }
         self.used = count as usize;
         Ok(self.used)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn isolated(&self, socket: &UdpSocket) -> bool {
+        self.stamped == socket.as_raw_fd() && self.spacing.as_ref().is_some_and(|s| s.isolated)
     }
 
     #[cfg(target_os = "linux")]

@@ -645,9 +645,10 @@ impl NextSocket {
         self.set.notify_all();
     }
 
-    /// Try the queued datagrams first. Only an empty socket pays for poll, and a
-    /// rebind wins even if the old host never stops sending. A move returns zero
-    /// so the caller can take the replacement before handling a real timeout.
+    /// Drain queued datagrams before polling. On Linux, skip the empty probe when
+    /// isolated arrivals have needed poll. A rebind wins even if the old host never
+    /// stops sending. A move returns zero so the caller can take the replacement
+    /// before handling a real timeout.
     pub fn receive(
         &self,
         batch: &mut BatchReceiver,
@@ -657,9 +658,19 @@ impl NextSocket {
         if self.pending.load(Ordering::Acquire) {
             return Ok(0);
         }
-        let count = batch.receive(socket)?;
-        if count != 0 || timeout.is_zero() {
-            return Ok(count);
+        #[cfg(target_os = "linux")]
+        let poll_first = std::mem::take(&mut batch.polled) && batch.isolated(socket);
+        #[cfg(not(target_os = "linux"))]
+        let poll_first = false;
+        if !poll_first || timeout.is_zero() {
+            let count = batch.receive(socket)?;
+            if count != 0 || timeout.is_zero() {
+                return Ok(count);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            batch.polled = true;
         }
         let (reader, _) = self
             .wake

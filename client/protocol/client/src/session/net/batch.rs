@@ -67,6 +67,10 @@ pub struct BatchReceiver {
     /// A writable slot borrow requires fresh kernel pointers before the next read.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     rebind_slots: bool,
+    /// The last nonblocking read had to wait for media. Already-queued lone
+    /// packets, like bursts, should keep taking the direct receive path.
+    #[cfg(target_os = "linux")]
+    pub(super) polled: bool,
     #[cfg(windows)]
     pub(super) coalesce: Option<uro::Coalesce>,
     /// The datagrams of the last coalesced read that the receives so far have not taken.
@@ -145,6 +149,8 @@ impl BatchReceiver {
                 gro_refused: refused,
                 batch: (probed && batches).then_some(batch),
                 rebind_slots: false,
+                #[cfg(target_os = "linux")]
+                polled: false,
                 fallback,
             }
         }
@@ -193,6 +199,13 @@ impl BatchReceiver {
         return self.coalesce.as_ref().is_some_and(uro::Coalesce::on);
         #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
         false
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn isolated(&self, socket: &UdpSocket) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| batch.isolated(socket))
     }
 
     /// Why receives stopped taking batches, once: the kernel refused `recvmmsg`, or the system
