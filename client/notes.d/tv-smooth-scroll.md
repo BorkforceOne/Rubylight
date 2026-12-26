@@ -1,2 +1,2 @@
 ## desktop
-- On Apple TV, scrolling in the launcher is smooth now.
+- Scrolling through games is smoother on Apple TV. Thanks to **freender** (@freender, #395).

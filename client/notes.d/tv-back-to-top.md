@@ -1,2 +1,2 @@
 ## en
-- On a TV, Back goes to the top of your games first. Press it again to leave.
+- On a TV, press Back in Games or All games to return to the top, then press it again to leave. Thanks to **freender** (@freender, #398).

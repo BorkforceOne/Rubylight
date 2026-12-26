@@ -1,2 +1,2 @@
 ## desktop
-- On a TV the bar at the top scrolls away with your games, and the last two rows show whole at the end of the list.
+- On Apple TV and LG TVs, the top bar scrolls away in Games and All games to make more room for the last rows. Thanks to **freender** (@freender, #399).

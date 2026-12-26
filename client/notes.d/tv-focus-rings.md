@@ -1,2 +1,2 @@
 ## desktop
-- On Apple TV and LG TVs, the white ring round a row's heading, the game's title and the View button on Home no longer covers the covers and words next to it.
+- On Apple TV and LG TVs, the focus ring on Home stays clear of nearby posters and text. Thanks to **freender** (@freender, #396).
