@@ -444,6 +444,7 @@ impl Streaming {
             warp.presented(returned_us);
         }
         Some(Flipped {
+            kms_displayed: false,
             issued_us,
             returned_us,
             scan: None,
