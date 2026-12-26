@@ -330,6 +330,36 @@ fn a_game_that_misses_refreshes_of_a_faster_display_is_not_held_back() {
 }
 
 #[test]
+fn an_early_picture_after_a_fast_menu_keeps_the_stream_beat() {
+    // A 120 Hz menu still weighs on the long-term rate when a 60 fps game
+    // delivers one picture a refresh early and the next on time (#291).
+    let period = 1000. / 60.;
+    let menu = (0..70).map(|i| f64::from(i) * period / 2.);
+    let mut ready: Vec<_> = menu
+        .chain((35..65).map(|i| f64::from(i) * period))
+        .collect();
+    let settled = ready.len();
+    for i in 0..70 {
+        let early = if i % 13 == 0 { 8.6 } else { 0. };
+        ready.push(f64::from(65 + i) * period - early);
+    }
+    let end = ready.last().unwrap() + 1.;
+    let encodes = session(&stream(60), Pacing::Arrival, "", &ready, end);
+    let playing = sent_from(&encodes, ready[settled - 1]);
+    assert_eq!(playing.len(), ready.len() - settled + 1);
+    for pair in playing.windows(2) {
+        let (next, j) = pair[1];
+        let gap = next - pair[0].0;
+        assert!(gap < 20., "picture {j}: {gap:.2} ms gap");
+        assert!(
+            next - ready[j] < 10.,
+            "picture {j}: {:.2} ms old",
+            next - ready[j]
+        );
+    }
+}
+
+#[test]
 fn a_source_faster_than_the_stream_goes_out_on_an_even_clock() {
     for (source, fps) in [
         (62., 60),

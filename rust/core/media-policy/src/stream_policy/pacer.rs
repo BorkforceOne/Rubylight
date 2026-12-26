@@ -1052,8 +1052,10 @@ impl Pacer {
     fn follow_source_rate(&mut self, now: Instant, new_picture: bool) {
         let credit = self.credit(now);
         // It has to wait for credit, and not only to keep its distance.
-        let out = self.allowed_at(now) > self.spaced_at(now, Self::ARRIVAL_SPACING).max(now);
-        self.overrun |= new_picture && self.arriving() && out;
+        let allowed = self.allowed_at(now);
+        let out = allowed > self.spaced_at(now, Self::ARRIVAL_SPACING).max(now);
+        let was_arriving = self.arriving();
+        self.overrun |= new_picture && was_arriving && out;
         let faster = self.surplus == Some(true);
         let limit = self
             .period
@@ -1089,7 +1091,25 @@ impl Pacer {
                 },
                 met: false,
             };
-            if self.fixed_refresh && self.arrivals.len() > SourceClock::TRIED && !self.paused(now) {
+            // After a fast menu, a single early picture can tip the recent
+            // rate over the threshold while the menu still weighs on the
+            // sustained rate (#291). For a picture already eligible on arrival,
+            // keep the next slot one period from the last claim. Starting a
+            // period from the early picture held it up to 17 ms at 60 fps.
+            if self.fixed_refresh
+                && was_arriving
+                && new_picture
+                && allowed == now
+                && !self.faster
+                && let Some(last) = self.last_claim
+                && now < last + self.period
+            {
+                clock.due = last + self.period;
+                self.arrivals.clear();
+            } else if self.fixed_refresh
+                && self.arrivals.len() > SourceClock::TRIED
+                && !self.paused(now)
+            {
                 // Where the pictures so far came: started on the beat of the one
                 // that is there, which may be another window's, a 60 fps game
                 // beside a chat waited 8 ms and lost a frame each time. They
