@@ -99,9 +99,9 @@ pub(crate) fn test_identity() -> butterpollo_crypto::crypto::Identity {
     .unwrap()
 }
 
-#[cfg(test)]
 /// Use the real temporary directory on macOS. /var is a symlink, which
 /// would trip the same link checks these tests exercise below the root.
+#[cfg(test)]
 pub(crate) fn test_temp_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir();
     #[cfg(target_os = "macos")]

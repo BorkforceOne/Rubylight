@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "Не вдалося запустити введення ({e}); керування не працює. На ПК перевірте «Налаштування › Звук і керування» та дисплей, вибраний у «Налаштування › Зображення», а потім підключіться знову.",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "Введення не дійшло ({e}); можуть зникати дії клавіатури, миші, дотиків або пера. {advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "Не вдалося передати введення. Деякі дії клавіатури, миші або геймпада можуть загубитися. Розблокуйте стільницю та перевірте права хоста на введення.",
-"Input injection isn't available on macOS yet.": "Передавання введення: у macOS поки недоступно.",
 "Input only": "Лише введення",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "Забагато введення одразу: у черзі було понад 512 подій, і трансляцію зупинено. Підключіться знову, щоб продовжити.",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "Не вдалося відпустити клавішу; вона може лишитися натиснутою. Розблокуйте робочий стіл або підключіться знову.",

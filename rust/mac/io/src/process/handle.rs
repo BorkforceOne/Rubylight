@@ -70,11 +70,12 @@ fn add(queue: &OwnedFd, ident: usize, filter: i16, flags: u16, fflags: u32) -> R
 impl Handle {
     /// The process that has the id `pid` now.
     pub fn open(pid: u32) -> Result<Self> {
-        let gone = || Error::from_raw_os_error(libc::ESRCH);
         let queue = queue()?;
         add(&queue, pid as usize, libc::EVFILT_PROC, 0, libc::NOTE_EXIT)?;
         // Read with the exit already watched: an exit from here on shows on the queue.
-        let unique = record(pid).ok_or_else(gone)?.unique;
+        let unique = record(pid)
+            .ok_or_else(|| Error::from_raw_os_error(libc::ESRCH))?
+            .unique;
         Ok(Self { pid, unique, queue })
     }
     /// A child of this process that nobody has waited for, so its id is still its own. One that

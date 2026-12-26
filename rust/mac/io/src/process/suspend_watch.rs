@@ -3,9 +3,9 @@
 //! While a game is suspended the host keeps a helper process beside it
 //! (`--quick-suspend-watch HOST_PID --config-dir PROFILE`) in a session of its own, so that
 //! closing the host's terminal leaves it running. The helper waits for the host to exit; if the
-//! host goes while the journal it wrote still names processes, the helper resumes them. When the host resumes the game itself it writes a byte to the helper's standard
-//! input, and the helper exits. The journal's reads and writes are serialised by a lock file in
-//! the profile.
+//! host goes while the journal it wrote still names processes, the helper resumes them. When the
+//! host resumes the game itself it writes a byte to the helper's standard input, and the helper
+//! exits. The journal's reads and writes are serialised by a lock file in the profile.
 use super::{
     control::wait_any,
     handle::Handle,

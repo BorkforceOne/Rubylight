@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "入力を開始できませんでした（{e}）。操作が効きません。PC の「設定」→「音声と操作」と、「設定」→「映像」で選んだディスプレイを確認してから、接続し直してください。",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "入力が届きませんでした（{e}）。キーボード、マウス、タッチ、ペンの操作が抜けることがあります。{advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "入力の送信に失敗しました。キーボード、マウス、コントローラーの操作の一部が届かない可能性があります。デスクトップのロックを解除してホストの入力権限を確認してください。",
-"Input injection isn't available on macOS yet.": "入力の注入はまだ macOS で利用できません。",
 "Input only": "入力のみ",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "入力が多すぎます。512 件を超える入力がたまったため、ストリームを停止しました。続けるには接続し直してください。",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "キーを離す操作が届かず、押されたままになっている可能性があります。デスクトップのロックを解除するか、接続し直してください。",

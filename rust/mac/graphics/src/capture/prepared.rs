@@ -1,5 +1,5 @@
-//! Encoder pre-warming before capture. No hardware encoder is opened on macOS yet, so preparation
-//! completes immediately.
+//! Encoder pre-warming before capture. Nothing is opened ahead on macOS, so preparation completes
+//! immediately.
 
 use butterpollo_config::config::Config;
 use std::time::{Duration, Instant};
@@ -18,8 +18,7 @@ pub fn prepare(
     _ten_bit: bool,
     done: impl FnOnce(Instant, Duration) + Send + 'static,
 ) -> Preparing {
-    let now = Instant::now();
-    done(now, Duration::ZERO);
+    done(Instant::now(), Duration::ZERO);
     Preparing(())
 }
 

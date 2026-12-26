@@ -33,6 +33,7 @@ pub fn data_root() -> PathBuf {
         .join("Butterpollo")
 }
 
+/// A Mac's host runs per user and keeps everything in one folder.
 #[cfg(target_os = "macos")]
 fn mac_profile() -> Result<PathBuf> {
     let home = std::env::home_dir()
@@ -45,14 +46,17 @@ fn mac_profile() -> Result<PathBuf> {
 pub fn data_root() -> PathBuf {
     mac_profile().unwrap_or_else(|_| PathBuf::from("/Library/Application Support/Rubylight"))
 }
-
-/// The installed service's profile, `%ProgramData%\Butterpollo\config`; on Linux
-/// `$XDG_CONFIG_HOME/rubylight`.
 #[cfg(target_os = "macos")]
 pub fn installed_profile() -> PathBuf {
     data_root()
 }
+#[cfg(target_os = "macos")]
+pub fn portable_profile() -> Result<PathBuf> {
+    mac_profile()
+}
 
+/// The installed service's profile, `%ProgramData%\Butterpollo\config`; on Linux
+/// `$XDG_CONFIG_HOME/rubylight`.
 #[cfg(not(target_os = "macos"))]
 pub fn installed_profile() -> PathBuf {
     #[cfg(target_os = "linux")]
@@ -64,11 +68,6 @@ pub fn installed_profile() -> PathBuf {
 
 /// A portable host uses an existing `config` folder beside its executable,
 /// or `%LocalAppData%\ButterpolloRust\config` otherwise.
-#[cfg(target_os = "macos")]
-pub fn portable_profile() -> Result<PathBuf> {
-    mac_profile()
-}
-
 #[cfg(not(target_os = "macos"))]
 pub fn portable_profile() -> Result<PathBuf> {
     #[cfg(target_os = "linux")]

@@ -253,7 +253,7 @@ fn display_ids(online: bool) -> Result<Vec<CGDirectDisplayID>> {
     if err != K_CG_ERROR_SUCCESS {
         bail!("CoreGraphics display list query failed with error {err}");
     }
-    ids.truncate((actual as usize).min(ids.len()));
+    ids.truncate(actual as usize);
     Ok(ids)
 }
 
@@ -373,7 +373,7 @@ pub(crate) fn display_modes(display: CGDirectDisplayID) -> Vec<RawMode> {
 }
 
 /// Normalizes a CoreGraphics rotation angle in degrees to 0, 90, 180, or 270.
-pub(crate) fn normalize_rotation(degrees: f64) -> u16 {
+fn normalize_rotation(degrees: f64) -> u16 {
     if !degrees.is_finite() {
         return 0;
     }
@@ -382,7 +382,7 @@ pub(crate) fn normalize_rotation(degrees: f64) -> u16 {
 }
 
 /// Computes display scale as a ratio (`pixel_width / logical_width`), defaulting to 1.0.
-pub(crate) fn compute_scale(pixel_width: u32, logical_width: u32) -> f64 {
+fn compute_scale(pixel_width: u32, logical_width: u32) -> f64 {
     if pixel_width > 0 && logical_width > 0 {
         f64::from(pixel_width) / f64::from(logical_width)
     } else {
@@ -398,10 +398,8 @@ struct IoDisplayProduct {
 }
 
 fn cf_string_to_rust(ptr: CFTypeRef) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `ptr` is non-null; type id check ensures it is a CFString before reading.
+    // SAFETY: `cf_dict_get` gives live, non-null values; the type id check ensures it is a
+    // CFString before reading.
     unsafe {
         if CFGetTypeID(ptr) != CFStringGetTypeID() {
             return None;
@@ -425,10 +423,8 @@ fn cf_string_to_rust(ptr: CFTypeRef) -> Option<String> {
 }
 
 fn cf_dict_get(dict: CFDictionaryRef, key: &str) -> Option<CFTypeRef> {
-    if dict.is_null() {
-        return None;
-    }
-    // SAFETY: checks type id before passing to `CFDictionaryGetValue`.
+    // SAFETY: callers pass a live, non-null object; its type id is checked before it is passed to
+    // `CFDictionaryGetValue`.
     unsafe {
         if CFGetTypeID(dict) != CFDictionaryGetTypeID() {
             return None;
@@ -440,11 +436,9 @@ fn cf_dict_get(dict: CFDictionaryRef, key: &str) -> Option<CFTypeRef> {
 }
 
 fn cf_number_u32(ptr: CFTypeRef) -> Option<u32> {
-    if ptr.is_null() {
-        return None;
-    }
     let mut value = 0i64;
-    // SAFETY: checks CFNumber type id and writes into a live `i64`.
+    // SAFETY: `cf_dict_get` gives live, non-null values. Checks the CFNumber type id and writes
+    // into a live `i64`.
     let ok = unsafe {
         CFGetTypeID(ptr) == CFNumberGetTypeID()
             && CFNumberGetValue(ptr, K_CF_NUMBER_SINT64_TYPE, (&raw mut value).cast())
@@ -455,11 +449,8 @@ fn cf_number_u32(ptr: CFTypeRef) -> Option<u32> {
 /// Reads display product names from Apple Silicon's `IOMobileFramebuffer` registry entries.
 /// Returns empty when inaccessible (e.g. under a restricted sandbox or headless host).
 fn iokit_display_products() -> Vec<IoDisplayProduct> {
-    let Ok(class) = CString::new("IOMobileFramebuffer") else {
-        return Vec::new();
-    };
     // SAFETY: `IOServiceMatching` returns a dictionary consumed by `IOServiceGetMatchingServices`.
-    let matching = unsafe { IOServiceMatching(class.as_ptr()) };
+    let matching = unsafe { IOServiceMatching(c"IOMobileFramebuffer".as_ptr()) };
     if matching.is_null() {
         return Vec::new();
     }
@@ -525,13 +516,9 @@ fn friendly_name_for(
         .iter()
         .find(|p| p.vendor == vendor && p.product == model && (p.serial == serial || serial == 0))
         .or_else(|| {
-            (vendor != 0 && model != 0)
-                .then(|| {
-                    products
-                        .iter()
-                        .find(|p| p.vendor == vendor && p.product == model)
-                })
-                .flatten()
+            products
+                .iter()
+                .find(|p| vendor != 0 && model != 0 && p.vendor == vendor && p.product == model)
         })
     {
         return found.name.clone();
@@ -585,6 +572,7 @@ fn describe_displays(ids: Vec<CGDirectDisplayID>, include_all: bool) -> Vec<Disp
     // SAFETY: `CGMainDisplayID` is a read-only CoreGraphics query.
     let main_id = unsafe { CGMainDisplayID() };
     let products = iokit_display_products();
+    let or = |value: u32, fallback: u32| if value > 0 { value } else { fallback };
     let mut infos = Vec::with_capacity(ids.len());
     for id in ids {
         // SAFETY: all calls below are read-only CoreGraphics queries on a display id.
@@ -617,26 +605,10 @@ fn describe_displays(ids: Vec<CGDirectDisplayID>, include_all: bool) -> Vec<Disp
         let bounds_h = bounds.size.height.round().max(0.0) as u32;
         let (logical_width, logical_height, pixel_width, pixel_height, refresh_mhz) =
             if let Some(raw) = current_mode(id, builtin) {
-                let lw = if raw.logical_width > 0 {
-                    raw.logical_width
-                } else {
-                    bounds_w
-                };
-                let lh = if raw.logical_height > 0 {
-                    raw.logical_height
-                } else {
-                    bounds_h
-                };
-                let pw = if raw.pixel_width > 0 {
-                    raw.pixel_width
-                } else {
-                    lw
-                };
-                let ph = if raw.pixel_height > 0 {
-                    raw.pixel_height
-                } else {
-                    lh
-                };
+                let lw = or(raw.logical_width, bounds_w);
+                let lh = or(raw.logical_height, bounds_h);
+                let pw = or(raw.pixel_width, lw);
+                let ph = or(raw.pixel_height, lh);
                 (lw, lh, pw, ph, raw.refresh_mhz)
             } else {
                 (bounds_w, bounds_h, bounds_w, bounds_h, 0)
@@ -652,16 +624,8 @@ fn describe_displays(ids: Vec<CGDirectDisplayID>, include_all: bool) -> Vec<Disp
             active: is_active || !include_all,
             x: bounds.origin.x.round() as i32,
             y: bounds.origin.y.round() as i32,
-            logical_width: if bounds_w != 0 {
-                bounds_w
-            } else {
-                logical_width
-            },
-            logical_height: if bounds_h != 0 {
-                bounds_h
-            } else {
-                logical_height
-            },
+            logical_width: or(bounds_w, logical_width),
+            logical_height: or(bounds_h, logical_height),
             pixel_width,
             pixel_height,
             scale,
@@ -711,19 +675,17 @@ mod tests {
         let displays = query_displays(false).expect("CoreGraphics display query must succeed");
         let all = query_displays(true).expect("CoreGraphics online display query must succeed");
         assert!(all.len() >= displays.len());
-        if !displays.is_empty() {
-            assert!(
-                displays.iter().filter(|d| d.primary).count() <= 1,
-                "at most one primary display"
-            );
-            for display in &displays {
-                assert!(!display.display_name.is_empty());
-                assert!(!display.device_id.is_empty());
-                assert!(!display.friendly_name.is_empty());
-                assert!(display.pixel_width > 0 && display.pixel_height > 0);
-                assert!(display.logical_width > 0 && display.logical_height > 0);
-                assert!(display.scale >= 0.5 && display.scale <= 10.0);
-            }
+        assert!(
+            displays.iter().filter(|d| d.primary).count() <= 1,
+            "at most one primary display"
+        );
+        for display in &displays {
+            assert!(!display.display_name.is_empty());
+            assert!(!display.device_id.is_empty());
+            assert!(!display.friendly_name.is_empty());
+            assert!(display.pixel_width > 0 && display.pixel_height > 0);
+            assert!(display.logical_width > 0 && display.logical_height > 0);
+            assert!(display.scale >= 0.5 && display.scale <= 10.0);
         }
     }
 }

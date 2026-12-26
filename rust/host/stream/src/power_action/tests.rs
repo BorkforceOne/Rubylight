@@ -563,7 +563,7 @@ async fn a_reset_after_the_answer_left_still_suspends_once() {
 async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspend() {
     let f = Fixture::new();
     let fake = fake(&f);
-    let _client = device(&f, true);
+    let client = device(&f, true);
     // Neither takes the lifecycle gate the accepted request holds.
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
@@ -577,8 +577,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
     f.host.webrtc_links.discard("guest");
-    #[cfg(any(windows, target_os = "linux"))]
-    {
+    if !cfg!(target_os = "macos") {
         let token = capabilities(&f).await.field("SleepToken");
         let end = ConnectionEnd::default();
         let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
@@ -586,7 +585,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
         let controller = f
             .host
             .controller_sessions
-            .acquire(&f.launch(_client, Role::Stream), &Default::default(), false)
+            .acquire(&f.launch(client, Role::Stream), &Default::default(), false)
             .unwrap();
         end.finish(true);
         wait_for_gate(&f);
@@ -603,7 +602,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
 async fn every_busy_reason_refuses_sleep() {
     let f = Fixture::new();
     let fake = fake(&f);
-    let _client = device(&f, true);
+    let client = device(&f, true);
     let token = capabilities(&f).await.field("SleepToken");
     let busy = "End all applications and sessions before requesting sleep";
     // A stream still tearing down.
@@ -629,12 +628,11 @@ async fn every_busy_reason_refuses_sleep() {
     assert_eq!(sleep(&f, &token).await.message(), busy);
     f.host.monitors.lock().unwrap().clear();
     // A controller session in use; a parked one does not count.
-    #[cfg(any(windows, target_os = "linux"))]
-    {
+    if !cfg!(target_os = "macos") {
         let controller = f
             .host
             .controller_sessions
-            .acquire(&f.launch(_client, Role::Stream), &Default::default(), false)
+            .acquire(&f.launch(client, Role::Stream), &Default::default(), false)
             .unwrap();
         assert_eq!(sleep(&f, &token).await.message(), busy);
         drop(controller);

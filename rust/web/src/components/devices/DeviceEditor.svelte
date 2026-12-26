@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost, windowsHost, macHost } from '../../lib/platform';
+  import { linuxHost, macHost, windowsHost } from '../../lib/platform';
   import { onMount, tick, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -179,7 +179,7 @@
         displays = [];
         displaysError = `Could not list displays: ${reason(error)}`;
       });
-    if (windowsHost) api.clients
+    if (!linuxHost) api.clients
       .hdrProfiles()
       .then((result) => (profiles = result.profiles.map((profile) => profile.filename)))
       .catch((error: unknown) => {
@@ -411,6 +411,7 @@
   </section>
   </details>
 
+  {/if}
   <details class="override" bind:open={soundOpen}><summary>Sound</summary>
   <section>
     <div class="form-grid">
@@ -464,6 +465,7 @@
   </section>
   </details>
 
+  {#if !macHost}
   <details class="override" bind:open={couchOpen}><summary>Couch menu {#if couchInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <DeviceCouchOverrides {uid} bind:draft {openWithUnknown} {chordUnknown} {holdInvalid} {cornerInvalid} />
@@ -495,7 +497,7 @@
   </section>
   </details>
 
-  {#if windowsHost || draft.ltr_frames}
+  {#if !linuxHost || draft.ltr_frames}
   <details class="override" bind:open={encoderOpen}><summary>Encoder for this device {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
@@ -546,7 +548,7 @@
   </section>
   </details>
 
-  {#if windowsHost || draft.background_stream}
+  {#if !linuxHost || draft.background_stream}
   <details class="override" bind:open={backgroundOpen}><summary>Play in the background</summary>
   <section>
     <Toggle
@@ -569,7 +571,7 @@
         hint="Sends 10-bit SDR instead of HDR when this device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
         bind:value={draft.prefer_10bit_sdr}
       />
-      {#if windowsHost}
+      {#if !linuxHost}
       <Field
         label="HDR color profile"
         id="{uid}-profile"

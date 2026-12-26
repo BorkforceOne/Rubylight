@@ -252,12 +252,6 @@ impl Converter {
         Ok(picture)
     }
 
-    /// A host-memory picture as the capture would give it.
-    #[cfg(test)]
-    pub fn surface(&mut self, image: &GpuImage) -> Result<CFRetained<CVPixelBuffer>> {
-        self.upload(image)
-    }
-
     fn label(&self, picture: &CVPixelBuffer) {
         let signal = signal(self.plan.matrix);
         // SAFETY: The keys are constant strings, each with one of its documented values.
@@ -290,7 +284,8 @@ impl Converter {
         Ok(())
     }
 
-    fn upload(&mut self, image: &GpuImage) -> Result<CFRetained<CVPixelBuffer>> {
+    /// A host-memory picture as the capture would give it.
+    pub fn upload(&mut self, image: &GpuImage) -> Result<CFRetained<CVPixelBuffer>> {
         let size = (image.width, image.height);
         let pool = match &mut self.upload {
             Some((made_for, pool)) if *made_for == size => pool,

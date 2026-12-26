@@ -80,16 +80,6 @@ impl Snapshot {
         self.restore_excluding(&[])
     }
 
-    /// Whether every display this layout turns on is connected now.
-    pub fn displays_connected(&self) -> bool {
-        let Ok(all) = Topology::query_all().map(|topology| topology.monitors()) else {
-            return false;
-        };
-        let mut active = self.nodes.iter().filter(|node| node.active).peekable();
-        active.peek().is_some()
-            && active.all(|node| all.iter().any(|m| m.device_id == node.device_id))
-    }
-
     pub fn restore_excluding(&self, _excluded: &[String]) -> Result<()> {
         bail!("Display layout restoration isn't available on macOS yet")
     }

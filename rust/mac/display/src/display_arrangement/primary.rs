@@ -88,6 +88,10 @@ fn take_back(target: &str) -> Result<bool> {
     {
         return Ok(false);
     }
+    make_target_main(target)
+}
+
+fn make_target_main(target: &str) -> Result<bool> {
     look_again();
     let monitors = display::monitors()?;
     let target = monitors
@@ -159,18 +163,14 @@ impl Primary {
         let Some(target) = self.target.clone() else {
             return Ok(false);
         };
-        display::on_owner(move || {
-            look_again();
-            let monitors = display::monitors()?;
-            let target = monitors
-                .iter()
-                .find(|monitor| monitor.device_id == target)
-                .context("the stream's display is not on")?;
-            make_main(&monitors, target)
-        })
+        display::on_owner(move || make_target_main(&target))
     }
 
     pub fn end(mut self, remains: impl Send + 'static) {
+        self.release(remains);
+    }
+
+    fn release(&mut self, remains: impl Send + 'static) {
         if let Some(target) = self.target.take() {
             display::post_on_owner(move || {
                 if let Err(error) = restore(&target) {
@@ -185,13 +185,7 @@ impl Primary {
 
 impl Drop for Primary {
     fn drop(&mut self) {
-        if let Some(target) = self.target.take() {
-            display::post_on_owner(move || {
-                if let Err(error) = restore(&target) {
-                    tracing::warn!(%error, "macOS could not restore the previous main display");
-                }
-            });
-        }
+        self.release(());
     }
 }
 

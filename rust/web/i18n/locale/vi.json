@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "Không khởi động được đầu vào ({e}); không điều khiển được. Trên PC, hãy kiểm tra Cài đặt → Âm thanh & điều khiển và màn hình đã chọn trong Cài đặt → Hình ảnh, rồi kết nối lại.",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "Một thao tác không đến được ({e}); có thể thiếu thao tác bàn phím, chuột, cảm ứng hoặc bút. {advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "Không thể gửi dữ liệu đầu vào. Một số thao tác bàn phím, chuột hoặc tay cầm có thể bị mất. Hãy mở khóa màn hình nền và kiểm tra quyền nhập liệu của máy chủ.",
-"Input injection isn't available on macOS yet.": "Tính năng gửi thao tác nhập chưa dùng được trên macOS.",
 "Input only": "Chỉ đầu vào",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "Quá nhiều thao tác cùng lúc: hơn 512 thao tác đang chờ nên stream đã dừng. Hãy kết nối lại để tiếp tục.",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "Không nhả được một phím; phím đó có thể vẫn bị giữ. Hãy mở khóa màn hình nền hoặc kết nối lại.",

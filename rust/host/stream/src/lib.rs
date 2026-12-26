@@ -92,6 +92,6 @@ pub mod webrtc_bridge;
 pub mod win_bridge;
 pub mod workstation;
 
-#[doc(hidden)]
+/// Refusal shared by the browser stream, its guests and their capabilities.
 pub const MACOS_BROWSER_STREAM_UNAVAILABLE: &str =
     "Streaming to a browser isn't available on macOS yet. Use Nightjar or Moonlight.";

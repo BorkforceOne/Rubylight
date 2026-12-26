@@ -73,13 +73,11 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
+half = "2.7"
+rayon = "=1.11.0"
 butterpollo-media-policy = { path = "../../core/media-policy", features = ["test-internals"] }
 tempfile = "3.23"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-
-[target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
-half = "2.7"
-rayon = "=1.11.0"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62.2", features = ["Win32_System_RemoteDesktop"] }

@@ -258,7 +258,7 @@ fn private_group(gid: u32, uid: u32) -> bool {
         {
             return false;
         }
-        let user_name = std::ffi::CStr::from_ptr(user.pw_name).to_owned();
+        let user_name = CStr::from_ptr(user.pw_name).to_owned();
         let primary = user.pw_gid;
         let mut group: libc::group = std::mem::zeroed();
         let mut found = std::ptr::null_mut();
@@ -279,18 +279,12 @@ fn private_group(gid: u32, uid: u32) -> bool {
             gid,
             primary,
             &user_name,
-            std::ffi::CStr::from_ptr(group.gr_name),
+            CStr::from_ptr(group.gr_name),
             !(*group.gr_mem).is_null(),
         )
     }
 }
-fn own_group(
-    gid: u32,
-    primary: u32,
-    user: &std::ffi::CStr,
-    group: &std::ffi::CStr,
-    has_members: bool,
-) -> bool {
+fn own_group(gid: u32, primary: u32, user: &CStr, group: &CStr, has_members: bool) -> bool {
     gid == primary && user == group && !has_members
 }
 

@@ -79,12 +79,7 @@ pub fn display_present(name: &str) -> bool {
 
 /// The display's rectangle on the desktop as `[left, top, right, bottom]` in logical coordinates.
 pub(crate) fn display_rect(name: &str) -> Option<[i32; 4]> {
-    let monitors = rubylight_mac_display::display::monitors().ok()?;
-    let monitor = if name.is_empty() {
-        monitors.iter().find(|m| m.primary).or(monitors.first())?
-    } else {
-        monitors.iter().find(|m| m.matches(name))?
-    };
+    let monitor = rubylight_mac_display::display::find_monitor(name).ok()?;
     let (x, y) = monitor.position();
     let (w, h) = monitor.logical_size();
     Some([x, y, x.saturating_add(w as i32), y.saturating_add(h as i32)])
@@ -97,12 +92,7 @@ pub fn primary_display() -> Option<String> {
 }
 
 pub fn published_refresh_hz(name: &str) -> Option<u32> {
-    let monitors = rubylight_mac_display::display::monitors().ok()?;
-    let monitor = if name.is_empty() {
-        monitors.iter().find(|m| m.primary).or(monitors.first())?
-    } else {
-        monitors.iter().find(|m| m.matches(name))?
-    };
+    let monitor = rubylight_mac_display::display::find_monitor(name).ok()?;
     let mhz = monitor.refresh_mhz();
     (mhz > 0).then(|| (mhz + 500) / 1000)
 }
@@ -175,26 +165,10 @@ pub fn automatic_switch() -> Option<String> {
     None
 }
 
-fn choice<'a>(gpus: &'a [Gpu], adapter_name: &str, pnp_id: &str) -> Result<Option<&'a Gpu>> {
-    if let Some(gpu) = select_gpu(gpus, adapter_name, pnp_id)? {
-        return Ok(Some(gpu));
-    }
-    Ok(gpus.first())
-}
-
 pub(super) fn stream_choice(adapter_name: &str, pnp_id: &str) -> Result<Option<Gpu>> {
     let gpus = gpus()?;
-    Ok(choice(&gpus, adapter_name, pnp_id)
-        .map_err(|_| anyhow::anyhow!(missing_gpu_text(adapter_name, pnp_id)))?
-        .cloned())
-}
-
-pub fn stream_adapter(
-    _display: Option<&str>,
-    adapter_name: &str,
-    pnp_id: &str,
-) -> (String, String) {
-    (adapter_name.to_owned(), pnp_id.to_owned())
+    let chosen = render_gpu(&gpus, adapter_name, pnp_id)?;
+    Ok(chosen.or(gpus.first()).cloned())
 }
 
 pub fn stream_gpu(

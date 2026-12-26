@@ -1,10 +1,9 @@
 //! A stream's lease on a physical display or an owned, resizable SDR virtual display.
 
-use super::virtual_display::{self, owner::Owner};
+use super::virtual_display::owner::Owner;
 use super::{
     Monitor, Timing, Topology, VirtualDisplay, VirtualOptions, modes, node_of, timing_matches_exact,
 };
-use crate::lock;
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::{framegen::Rate, topology::Node};
 
@@ -25,12 +24,9 @@ pub struct DisplayDiagnostics {
 /// Active virtual monitor, expected timing, and expected HDR state.
 pub type VirtualWarmState<'a> = (&'a Monitor, Timing, Option<bool>);
 
-static PHYSICAL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
 pub struct Guard {
     pub output: String,
     pub(super) virtual_display: Option<VirtualDisplay>,
-    physical_id: Option<String>,
     attached_existing: bool,
     generation: u64,
     hdr: Option<bool>,
@@ -59,7 +55,6 @@ impl Guard {
             return Ok(Self {
                 output: display.name.clone(),
                 virtual_display: Some(display),
-                physical_id: None,
                 attached_existing,
                 generation: view.generation,
                 hdr,
@@ -72,22 +67,17 @@ impl Guard {
             current.dmPelsHeight,
             current.refresh_mhz,
         );
-        if physical_resolution.is_some() || physical_refresh.is_some() {
-            let wanted = (
-                physical_resolution.map_or(current_timing.0, |(w, _)| w),
-                physical_resolution.map_or(current_timing.1, |(_, h)| h),
-                physical_refresh.map_or(current_timing.2, |r| r.0),
-            );
-            if !timing_matches_exact(wanted, current_timing) {
-                tracing::info!(output = %monitor.display_name, ?wanted, current = ?current_timing, "the physical display keeps its macOS mode");
-            }
+        let wanted = (
+            physical_resolution.map_or(current_timing.0, |(w, _)| w),
+            physical_resolution.map_or(current_timing.1, |(_, h)| h),
+            physical_refresh.map_or(current_timing.2, |r| r.0),
+        );
+        if !timing_matches_exact(wanted, current_timing) {
+            tracing::info!(output = %monitor.display_name, ?wanted, current = ?current_timing, "the physical display keeps its macOS mode");
         }
-        let id = monitor.device_id;
-        lock(&PHYSICAL).push(id.clone());
         Ok(Self {
             output: monitor.display_name,
             virtual_display: None,
-            physical_id: Some(id),
             attached_existing: false,
             generation: 0,
             hdr,
@@ -245,29 +235,9 @@ impl Guard {
     }
 }
 
-impl Drop for Guard {
-    fn drop(&mut self) {
-        if let Some(id) = &self.physical_id {
-            let mut held = lock(&PHYSICAL);
-            if let Some(index) = held.iter().position(|held| held == id) {
-                held.swap_remove(index);
-            }
-        }
-    }
-}
-
 /// The displays that are on.
 pub fn baseline_nodes() -> Result<Vec<Node>> {
     Ok(super::monitors()?.iter().map(node_of).collect())
-}
-
-/// Device ids held by a stream, a paused game or a retained remote monitor.
-pub fn leased_displays() -> Vec<String> {
-    let mut held = lock(&PHYSICAL).clone();
-    held.extend(virtual_display::leased_virtual_displays());
-    held.sort_unstable();
-    held.dedup();
-    held
 }
 
 /// The rotation in degrees and the pixel size of the display a stream on `output` gets.

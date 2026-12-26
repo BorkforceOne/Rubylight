@@ -65,10 +65,6 @@ impl Topology {
             .collect())
     }
 
-    pub fn available_monitors(&self) -> Vec<Monitor> {
-        self.monitors()
-    }
-
     pub fn nodes(&self) -> Result<Vec<Node>> {
         self.nodes_of_monitors(&self.monitors())
     }
@@ -114,10 +110,6 @@ pub fn shown_primary(hint: &str) -> Result<Option<bool>> {
         .iter()
         .find(|monitor| monitor.matches(hint))
         .map(|monitor| monitor.primary))
-}
-
-pub fn active_device_ids() -> Result<Vec<String>> {
-    Ok(monitors()?.into_iter().map(|m| m.device_id).collect())
 }
 
 pub fn apply_layout(_nodes: &[Node]) -> Result<()> {

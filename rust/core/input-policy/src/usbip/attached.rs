@@ -246,15 +246,15 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
                 anyhow::bail!("DualSense USB attachment cancelled before enumeration finished");
             }
             if std::time::Instant::now() >= deadline {
-                let system = if cfg!(windows) {
-                    "Windows"
+                let (system, interfaces) = if cfg!(windows) {
+                    ("Windows", "HID/audio")
                 } else if cfg!(target_os = "macos") {
-                    "macOS"
+                    ("macOS", "HID")
                 } else {
-                    "Linux"
+                    ("Linux", "HID/audio")
                 };
                 anyhow::bail!(
-                    "{system} has not finished enumerating the DualSense's USB interfaces"
+                    "{system} has not finished enumerating the DualSense {interfaces} interfaces"
                 );
             }
             std::thread::sleep(Duration::from_millis(20));

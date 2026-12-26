@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Unavailable from '../Unavailable.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
@@ -8,7 +7,7 @@
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
   import PathPicker from '../PathPicker.svelte';
-  import { linuxHost, windowsHost, macHost } from '../../lib/platform';
+  import { linuxHost, macHost, windowsHost } from '../../lib/platform';
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
@@ -596,7 +595,7 @@
               </select>
             </Field>
           {/if}
-          {#if windowsHost || draft.tristate('gamescope') !== 'on'}
+          {#if !linuxHost || draft.tristate('gamescope') !== 'on'}
             <DisplaySettings {draft} />
           {:else}
             <p class="note">Use a direct game command. Close any running copy of its launcher on this PC first. The game and its display close together.</p>
@@ -631,20 +630,20 @@
             {#if windowsHost || draft.flag('elevated')}
               {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
             {/if}
-{#if !macHost}
+            {#if !macHost}
             {@render flag(
               'auto-detach',
               'Keep streaming after launcher exits',
               'Keeps the stream open when a game launcher exits within 5 seconds after starting the game.',
             )}
-{/if}
+            {/if}
             {@render flag(
               'wait-all',
               'Wait for all app processes',
               'Treats the app as running until every process it launched exits.',
             )}
             {/if}
-{#if !macHost}
+            {#if !macHost}
             {@render flag(
               'allow-client-commands',
               'Run device connect and disconnect commands',
@@ -655,8 +654,7 @@
               'Skip global pause and resume commands',
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
-{/if}
-            {#if !macHost && !pair && (windowsHost || draft.flag('background-stream'))}
+            {#if !pair && (!linuxHost || draft.flag('background-stream'))}
             <div>
               {@render flag(
                 'background-stream',
@@ -669,9 +667,10 @@
               </div>
             </div>
             {/if}
+            {/if}
           </div>
           <div class="form-grid behaviour-numbers">
-{#if !macHost}
+            {#if !macHost}
             <TristateField
               label="Quit game when everyone leaves" id="{uid}-terminate"
               bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
@@ -682,7 +681,7 @@
                 <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
             </TristateField>
-{/if}
+            {/if}
             <NumberField
               {draft}
               key="exit-timeout"
@@ -712,7 +711,7 @@
           </div>
         </Panel>
 
-{#if !macHost}
+        {#if !macHost}
         <Panel
           collapsible
           bind:open={menuOpen}
@@ -734,7 +733,8 @@
             />
           </div>
         </Panel>
-{/if}
+        {/if}
+
         {#if windowsHost}
         <Panel collapsible bind:open={radeonOpen} title="Graphics driver" description="Driver settings for this game, applied when it starts and put back when the session ends.">
           {#snippet facts()}{@render foldMeta(customized.radeon, draft.radeonError ? 1 : 0)}{/snippet}

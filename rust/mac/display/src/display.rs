@@ -15,14 +15,13 @@ pub mod self_test;
 
 pub use geometry::{Geometry, Placed, geometry, placed};
 pub use guard::{
-    DisplayDiagnostics, DisplayStatus, Guard, VirtualWarmState, baseline_nodes, leased_displays,
+    DisplayDiagnostics, DisplayStatus, Guard, VirtualWarmState, baseline_nodes,
     stream_display_rotation,
 };
 pub use modes::find as find_monitor;
 pub use modes::{
     DisplayMode, dpi_scale, highest_refresh, largest_scale, mode, output_scale, scale_percent,
-    sdr_white_nits, set_dpi_scale, set_hdr, set_mode, timing_matches, timing_matches_exact,
-    virtual_scale,
+    sdr_white_nits, set_mode, timing_matches, timing_matches_exact, virtual_scale,
 };
 pub use monitor::Monitor;
 pub use resize::{ScaleRule, SizeChange};
@@ -30,8 +29,8 @@ pub use retained::Retained;
 pub use snapshot::Snapshot;
 pub(crate) use topology::node_of;
 pub use topology::{
-    Topology, active_device_ids, active_displays, apply_layout, edid_refresh, monitors,
-    restore_positions, shown_primary,
+    Topology, active_displays, apply_layout, edid_refresh, monitors, restore_positions,
+    shown_primary,
 };
 pub use virtual_display::{
     RenderAdapter, RenderResolver, VirtualDisplay, VirtualOptions, configured_render_adapter_with,

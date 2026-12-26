@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { windowsHost } from '../../lib/platform';
+  import { linuxHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
@@ -138,7 +138,7 @@
             <span class="unit muted">fps</span>
           </span>
         </Field>
-        {#if !draft.app['split-games'] && (windowsHost || draft.tristate('gamescope') !== 'on')}
+        {#if !draft.app['split-games'] && (!linuxHost || draft.tristate('gamescope') !== 'on')}
           <Field
             label="What to stream"
             id="{uid}-{device}-capture"
@@ -160,7 +160,7 @@
             </select>
           </Field>
         {/if}
-        {#if windowsHost}
+        {#if !linuxHost}
           <Field
             label="Driver preset"
             id="{uid}-{device}-radeon"

@@ -74,7 +74,7 @@ pub fn crash_of_helper(path: &Path, _: Option<&CrashPlace>) -> Option<bool> {
     identity(path).map(|(_, helper)| helper)
 }
 
-/// Never include an address or an absolute path, even for an older record.
+/// Reads what the signal handler wrote. Never include an address or an absolute path.
 pub fn crash_place(path: &Path) -> Option<CrashPlace> {
     let file = OpenOptions::new()
         .read(true)
@@ -89,15 +89,10 @@ pub fn crash_place(path: &Path) -> Option<CrashPlace> {
     let mut lines = text.lines();
     let first = lines.next()?.strip_prefix("Rubylight ")?;
     let (version, signal) = first.split_once(" signal ")?;
-    let signal = signal
-        .split_ascii_whitespace()
-        .next()?
-        .parse::<i32>()
-        .ok()?;
+    let signal = signal.parse::<i32>().ok()?;
     if !SIGNALS.contains(&signal) {
         return None;
     }
-    let version = version.strip_suffix(" stopped on").unwrap_or(version);
     let version = (version.len() <= 32 && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
         .then(|| version.to_owned());
     let mut location = CrashPlace {
@@ -109,15 +104,7 @@ pub fn crash_place(path: &Path) -> Option<CrashPlace> {
         own: false,
     };
     if let Some(line) = lines.next() {
-        let (name, offset) = if let Some((name, offset)) = line.split_once('(') {
-            (
-                Path::new(name).file_name()?.to_str()?,
-                offset.split(')').next()?.strip_prefix("+0x"),
-            )
-        } else {
-            let (name, offset) = line.split_once(' ')?;
-            (name, Some(offset))
-        };
+        let (name, offset) = line.split_once(' ')?;
         if !name.is_empty()
             && name.len() <= 255
             && name
@@ -126,8 +113,8 @@ pub fn crash_place(path: &Path) -> Option<CrashPlace> {
         {
             location.own = matches!(name, "butterpollo" | "rubylight");
             location.module = Some(name.to_owned());
-            location.offset = offset
-                .and_then(|s| u64::from_str_radix(s, 16).ok())
+            location.offset = u64::from_str_radix(offset, 16)
+                .ok()
                 .map(|n| format!("0x{n:x}"));
         }
     }

@@ -192,9 +192,7 @@ impl Process {
         elevated: bool,
         extras: &BTreeMap<String, String>,
     ) -> Result<Self> {
-        let process = Self::shell_inner(command, directory, elevated, extras, Lifetime::Detached)?;
-        process.leave.store(false, Ordering::Release);
-        Ok(process)
+        Self::shell(command, directory, elevated, extras)
     }
     pub fn shell_detached(
         command: &str,

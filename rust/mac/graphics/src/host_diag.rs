@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Apple Inc.'s PCI-SIG vendor ID.
-pub(crate) const APPLE_VENDOR: u32 = 0x106B;
+const APPLE_VENDOR: u32 = 0x106B;
 
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const KERN_SUCCESS: i32 = 0;
@@ -149,10 +149,7 @@ fn sysctl_u64(name: &str) -> Option<u64> {
 }
 
 fn cf_text_or_data(ptr: *const c_void) -> Option<String> {
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: `ptr` is non-null and its CoreFoundation type id is checked before access.
+    // SAFETY: the caller owns the live, non-null `ptr`; its type id is checked before access.
     unsafe {
         let tid = CFGetTypeID(ptr);
         if tid == CFStringGetTypeID() {
@@ -189,9 +186,8 @@ fn cf_text_or_data(ptr: *const c_void) -> Option<String> {
 
 /// Reads the GPU model name from IOKit's `IOAccelerator` registry entries, when accessible.
 fn iokit_gpu_name() -> Option<String> {
-    let class = CString::new("IOAccelerator").ok()?;
     // SAFETY: `IOServiceMatching` returns a dictionary consumed by `IOServiceGetMatchingServices`.
-    let matching = unsafe { IOServiceMatching(class.as_ptr()) };
+    let matching = unsafe { IOServiceMatching(c"IOAccelerator".as_ptr()) };
     if matching.is_null() {
         return None;
     }
@@ -298,7 +294,6 @@ pub fn adapters() -> String {
         .join(",")
 }
 
-/// GPUs reported on this Mac.
 pub fn gpus() -> Vec<Gpu> {
     let Some(name) = gpu_name() else {
         return Vec::new();
@@ -331,11 +326,8 @@ fn format_os(
     kernel: Option<&str>,
     memory: Option<u64>,
 ) -> Option<String> {
-    let mut base = match (version, build) {
-        (Some(v), Some(b)) => format!("macOS {v} ({b})"),
-        (Some(v), None) => format!("macOS {v}"),
-        (None, Some(b)) => format!("macOS ({b})"),
-        (None, None) => return kernel.map(|k| format!("Darwin {k}")),
+    let Some(mut base) = format_driver(version, build) else {
+        return kernel.map(|k| format!("Darwin {k}"));
     };
     if let Some(k) = kernel {
         base.push_str(&format!(" Darwin {k}"));

@@ -333,7 +333,6 @@ impl Media {
             matches!(capture_mode, "system" | "game" | "display"),
             "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
-        // A muted stream keeps its sound track: clients expect one beside the picture.
         let muted = !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
                 && super::config::remote_monitor_audio_muted(&config));

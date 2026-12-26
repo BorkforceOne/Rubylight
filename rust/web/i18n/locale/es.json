@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "No se pudo iniciar la entrada ({e}); los controles no funcionan. En el PC, revisa Ajustes → Sonido y controles y la pantalla elegida en Ajustes → Imagen, y vuelve a conectarte.",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "Una entrada no llegó ({e}); pueden faltar acciones de teclado, ratón, táctil o lápiz. {advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "Ha fallado la inyección de entrada. Pueden faltar acciones de teclado, ratón o mando. Desbloquea el escritorio y comprueba los permisos de entrada del host.",
-"Input injection isn't available on macOS yet.": "La inyección de entrada todavía no está disponible en macOS.",
 "Input only": "Solo entrada",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "Demasiadas entradas a la vez: había más de 512 en espera, así que se detuvo la transmisión. Vuelve a conectarte para continuar.",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "No se pudo soltar una tecla o un botón; puede que siga pulsado. Desbloquea el escritorio o vuelve a conectarte.",

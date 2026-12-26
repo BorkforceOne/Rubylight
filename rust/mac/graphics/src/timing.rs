@@ -151,12 +151,11 @@ fn sleep_once(duration: Duration) -> Result<()> {
 /// `kqueue`/`kevent` (for high descriptors), with nanosecond timeout precision.
 fn wait_fds(fds: &[RawFd], timeout: Duration) -> Result<Option<usize>> {
     ensure!(fds.len() <= 3, "too many wait signals");
-    if fds.is_empty() {
+    let Some(max_fd) = fds.iter().copied().max() else {
         sleep_once(timeout)?;
         return Ok(None);
-    }
-    let max_fd = fds.iter().copied().max().unwrap_or(-1);
-    if max_fd >= 0 && (max_fd as usize) < libc::FD_SETSIZE {
+    };
+    if (max_fd as usize) < libc::FD_SETSIZE {
         // SAFETY: `fd_set` is plain data and all descriptors are verified in `0..FD_SETSIZE`.
         unsafe {
             let mut set: libc::fd_set = std::mem::zeroed();
@@ -335,7 +334,6 @@ impl Timer {
 
     fn wait_until(&self, deadline: Instant, signals: &[&Signal]) -> Result<WaitEnd> {
         let mut fds = [-1 as RawFd; 3];
-        ensure!(signals.len() <= fds.len(), "too many wait signals");
         for (fd, signal) in fds.iter_mut().zip(signals) {
             *fd = signal.read.as_raw_fd();
         }
@@ -373,7 +371,7 @@ fn paced_lead(lead: u32, late_us: u32) -> u32 {
     ((lead * 7 + late) / 8).min(PACED_LEAD_MAX_US)
 }
 
-/// Keeps the display awake during active streaming. No-op until macOS streaming is wired.
+/// Does nothing here: `rubylight_mac_display::awake` keeps a Mac's display awake.
 pub struct DisplayAwake(());
 
 impl DisplayAwake {

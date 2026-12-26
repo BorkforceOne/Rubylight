@@ -1222,7 +1222,7 @@ fn install(
         #[cfg(target_os="linux")]
         {            CHILD_DESKTOP }
         #[cfg(target_os = "macos")]
-        { "Work isn't available on macOS yet." }
+        { crate::workstation::MACOS_UNAVAILABLE }
     })?;
     if !live(h) || provisioning(h)? != policy {
         return Err(DISABLED.into());

@@ -1,4 +1,4 @@
-//! Virtual display driver capability queries. CoreGraphics virtual display capabilities.
+//! What CoreGraphics' virtual displays can do, asked as of the Windows display driver.
 
 pub fn hardware_cursor_supported() -> bool {
     false

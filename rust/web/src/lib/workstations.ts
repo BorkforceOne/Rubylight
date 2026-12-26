@@ -3,7 +3,7 @@
 import { readBackgroundStart, type BackgroundStart } from './background-start';
 import { sourceText } from './i18n';
 import { neutral } from './neutral';
-import { linuxHost, windowsHost } from './platform';
+import { linuxHost } from './platform';
 
 export type WorkstationCheckState = 'pass' | 'blocked' | 'unknown' | 'pending';
 
@@ -1580,7 +1580,7 @@ export function formatReservedPortsHint(
   reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
 ): string {
   const otherExtras = reservations.extraPorts.filter((p) => linuxHost || p !== RDP_DEFAULT_PORT);
-  const hasRdp = windowsHost && (
+  const hasRdp = !linuxHost && (
     reservations.extraPorts.includes(RDP_DEFAULT_PORT) ||
     (RDP_DEFAULT_PORT >= reservations.spanStart && RDP_DEFAULT_PORT <= reservations.spanEnd));
   const parts = [`ports ${reservations.spanStart}–${reservations.spanEnd}`];
@@ -1605,7 +1605,7 @@ export function formatHostPortConflict(
   port: number,
   reservations: HostPortReservations = DEFAULT_HOST_PORT_RESERVATIONS,
 ): string {
-  if (windowsHost && port === RDP_DEFAULT_PORT) {
+  if (!linuxHost && port === RDP_DEFAULT_PORT) {
     return `Port ${port} is reserved by Windows Remote Desktop (RDP). Choose another port such as ${DEFAULT_WORK_PORT}.`;
   }
   if (port >= reservations.spanStart && port <= reservations.spanEnd) {
@@ -1711,7 +1711,7 @@ function parseProvisioningItemId(raw: unknown): { id: number; unsafeId?: string 
 
 /** Work accepts paths, never a command. The host checks the executable itself. */
 export function validateWorkPath(raw: string, executable: boolean): ReturnType<typeof validateWindowsDrivePath> {
-  if (windowsHost) return validateWindowsDrivePath(raw, executable);
+  if (!linuxHost) return validateWindowsDrivePath(raw, executable);
   if (utf8ByteLength(raw) > MAX_WORKSTATION_PATH_BYTES) {
     return { ok: false, reason: `Path must be at most ${MAX_WORKSTATION_PATH_BYTES} bytes.` };
   }
@@ -2721,7 +2721,7 @@ export function extractWorkstationOverview(
   const readiness: WorkstationOverviewReadiness =
     typeof raw.readiness === 'string' && VALID_OVERVIEW_READINESS.has(raw.readiness)
       ? (raw.readiness as WorkstationOverviewReadiness)
-      : enabled && windowsHost
+      : enabled && !linuxHost
         ? 'ready'
         : 'unavailable';
   const phase =

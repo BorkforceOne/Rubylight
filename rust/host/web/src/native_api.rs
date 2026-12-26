@@ -623,7 +623,6 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let beyond_picture_and_input = !cfg!(target_os = "macos");
     Capabilities {
         api_version: native_api::API_VERSION,
         host: HostInfo {
@@ -664,18 +663,6 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             // with it, and Nightjar shows Update now only where it is listed.
         ]
         .into_iter()
-        .filter(|name| {
-            beyond_picture_and_input
-                || !matches!(
-                    *name,
-                    // Its sound is stereo to begin with.
-                    feature::AUDIO_HEADPHONE_SURROUND | feature::MIC_ONLY
-                )
-        })
-        .filter(|name| {
-            !cfg!(target_os = "macos")
-                || !matches!(*name, feature::POWER_RESTART | feature::POWER_SHUTDOWN)
-        })
         // The Radeon endpoints answer only where the host started its Radeon worker.
         .chain(
             h.radeon
@@ -705,18 +692,13 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
         // The couch menu, for a device that may see its sessions.
         .chain(
-            (beyond_picture_and_input
-                && couch_menu
-                && (client.allows(VIEW) || client.allows(LAUNCH)))
-            .then_some(feature::COUCH_MENU),
+            (couch_menu && (client.allows(VIEW) || client.allows(LAUNCH)))
+                .then_some(feature::COUCH_MENU),
         )
         // Stream Doctor 2.0, for a device that may see its stream.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::STREAM_DOCTOR_V2))
         // Physical monitor privacy curtain read/toggle, for a device that may view or launch.
-        .chain(
-            (beyond_picture_and_input && (client.allows(VIEW) || client.allows(LAUNCH)))
-                .then_some(feature::PRIVACY_CURTAIN),
-        )
+        .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
         // Generated frames for the game being streamed, while Lossless Scaling is on this PC;
@@ -733,10 +715,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             .then_some(feature::DVR_DOWNLOAD),
         )
         // Workstation AI agent safety HUD and remote takeover.
-        .chain(
-            (beyond_picture_and_input && workstation_agent::may_read(client))
-                .then_some(feature::WORKSTATION_AGENT),
-        )
+        .chain(workstation_agent::may_read(client).then_some(feature::WORKSTATION_AGENT))
         // While full hibernation (S4 + full hiberfile) is enabled on this PC.
         .chain(
             h.power
@@ -750,9 +729,26 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         // While new devices may pair; approving needs Host control.
         .chain(pairing.then_some(feature::PAIRING_APPROVE))
         // While another device may join the running game as a guest.
-        .chain((beyond_picture_and_input && guests).then_some(feature::SESSION_GUESTS))
-        .chain((beyond_picture_and_input && pairing).then_some(feature::GUEST_INVITES))
+        .chain(guests.then_some(feature::SESSION_GUESTS))
+        .chain(pairing.then_some(feature::GUEST_INVITES))
         .chain(extension_features)
+        // A Mac's sound is stereo to begin with; the rest isn't there yet.
+        .filter(|name| {
+            !cfg!(target_os = "macos")
+                || !matches!(
+                    *name,
+                    feature::AUDIO_HEADPHONE_SURROUND
+                        | feature::MIC_ONLY
+                        | feature::POWER_RESTART
+                        | feature::POWER_SHUTDOWN
+                        | feature::COUCH_MENU
+                        | feature::PRIVACY_CURTAIN
+                        | feature::DVR_DOWNLOAD
+                        | feature::WORKSTATION_AGENT
+                        | feature::SESSION_GUESTS
+                        | feature::GUEST_INVITES
+                )
+        })
         .map(String::from)
         .collect(),
         permissions: Permissions {

@@ -46,7 +46,6 @@ struct MockSinkState {
     /// (`CGAssociateMouseAndMouseCursorPosition(false)`) or WindowServer lag.
     pin_cursor: bool,
     visible: bool,
-    initial_caps_lock: bool,
 }
 
 #[derive(Clone)]
@@ -62,7 +61,6 @@ impl MockSink {
                 cursor: Some(cursor),
                 pin_cursor: false,
                 visible: true,
-                initial_caps_lock: false,
             })),
         }
     }
@@ -81,10 +79,6 @@ impl MockSink {
 
     fn set_visible(&self, visible: bool) {
         self.shared.lock().unwrap().visible = visible;
-    }
-
-    fn set_initial_caps_lock(&self, on: bool) {
-        self.shared.lock().unwrap().initial_caps_lock = on;
     }
 }
 
@@ -109,7 +103,7 @@ impl EventSink for MockSink {
     }
 
     fn initial_caps_lock(&self) -> bool {
-        self.shared.lock().unwrap().initial_caps_lock
+        false
     }
 }
 
@@ -1114,7 +1108,6 @@ fn caps_lock_toggles_on_press_only_and_sets_alpha_shift_flag() {
     let _guard = lock_tests();
     clear_test_clock();
     let sink = MockSink::new((0.0, 0.0));
-    sink.set_initial_caps_lock(false);
     let mut injector = make_injector(
         "display-1",
         "",

@@ -534,7 +534,6 @@ pub fn environment_of(pid: u32, name: &str) -> Option<String> {
 /// A process's full program path. For a program Wine runs, the Windows program's own file, found
 /// through the prefix's drive links.
 pub fn image_path(pid: u32) -> Option<String> {
-    let path = program_path(pid);
     if let Some(start) = Start::of(pid)
         && let Some(first) = start.first().filter(|first| is_windows_path(first))
     {
@@ -555,7 +554,7 @@ pub fn image_path(pid: u32) -> Option<String> {
             return Some(format!("/{rest}"));
         }
     }
-    path
+    program_path(pid)
 }
 
 /// Ask `processes` (pid → creation time) to end, wait up to `timeout` for them to exit, then end

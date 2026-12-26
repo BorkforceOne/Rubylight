@@ -122,7 +122,7 @@ impl Process {
     }
     /// Let what the command started and left running outlive this `Process`.
     pub fn leave_children_running(&self) -> Result<()> {
-        self.leave.store(true, Ordering::Release);
+        self.leave_children_running_or_warn();
         Ok(())
     }
     /// Wait up to `timeout` for a command that may leave programs running: one that ended by
@@ -133,9 +133,7 @@ impl Process {
         Ok(code)
     }
     pub fn leave_children_running_or_warn(&self) {
-        if let Err(error) = self.leave_children_running() {
-            tracing::warn!(%error, "could not leave the command's programs running");
-        }
+        self.leave.store(true, Ordering::Release);
     }
     /// End everything the command started, without waiting for it to be gone.
     pub fn terminate(&self) -> Result<()> {

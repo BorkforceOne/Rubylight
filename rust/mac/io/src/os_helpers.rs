@@ -9,7 +9,6 @@ pub(crate) fn nanoseconds(clock: libc::clockid_t) -> u64 {
     unsafe { clock_gettime_nsec_np(clock) }
 }
 /// Milliseconds on the clock [`std::time::Instant`] and Mach's own time stamps count by.
-#[allow(dead_code)]
 pub(crate) fn qpc_ms() -> f64 {
     nanoseconds(libc::CLOCK_UPTIME_RAW) as f64 / 1e6
 }

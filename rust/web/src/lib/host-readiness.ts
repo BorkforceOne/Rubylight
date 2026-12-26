@@ -293,8 +293,7 @@ export const warningKey = (warning: { code: string; message: string }) => `${war
 
 /** The checks; with the wake status, also whether devices can wake this PC. */
 export function hostChecks(metadata: Metadata, power?: PowerStatus | null): Check[] {
-  if (macHost) return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata)];
-  const wake = power ? wakeCheck(power) : null;
+  const wake = power && !macHost ? wakeCheck(power) : null;
   return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata), ...(wake ? [wake] : [])];
 }
 

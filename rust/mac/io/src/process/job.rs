@@ -3,9 +3,11 @@
 //! A command's first process leads a login session (`setsid`) of its own. A process belongs to
 //! the command when it is in that session, when the kernel says a known member started it, or when
 //! it carries the command's environment marker. A session has no identity but its leader's process
-//! id, which another program may get later, so it counts only while it is provably this one. A process whose parent ended before this host
-//! looked and that hides its environment, as macOS' own programs do, is missed once it left the
-//! session or no known member is left in it. It then runs on; a stranger is never ended.
+//! id, which another program may get later, so it counts only while it is provably this one.
+//!
+//! A process whose parent ended before this host looked and that hides its environment, as macOS'
+//! own programs do, is missed once it left the session or no known member is left in it. It then
+//! runs on; a stranger is never ended.
 use super::{
     control::wait_fd,
     handle::Handle,

@@ -141,7 +141,7 @@ impl Loopback {
             mixed: Vec::new(),
             matrix,
             resampler,
-            output_rate: output_rate.max(1),
+            output_rate,
             trimmed: 0,
             delivered: None,
             drained: None,

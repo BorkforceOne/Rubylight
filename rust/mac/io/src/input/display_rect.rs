@@ -122,11 +122,11 @@ fn cg_display_ids(online: bool) -> Result<Vec<CGDirectDisplayID>> {
             err.0
         );
     }
-    ids.truncate((actual as usize).min(ids.len()));
+    ids.truncate(actual as usize);
     Ok(ids)
 }
 
-/// Enumerates live CoreGraphics displays and their bounds in logical points (no prompts).
+/// Enumerates live CoreGraphics displays and their bounds in logical points.
 pub(super) fn live_outputs() -> Result<Vec<OutputInfo>> {
     let mut ids = cg_display_ids(false)?;
     if ids.is_empty() {
@@ -338,13 +338,7 @@ impl Injector {
         }
         self.settle_lookup(false);
         if self.rect_read.elapsed() >= RECT_INTERVAL {
-            if self.rect.is_none() {
-                self.resolve_rect();
-            } else {
-                self.rect_read = Instant::now();
-                let output = self.output.clone();
-                self.look_up(&output);
-            }
+            self.resolve_rect();
         }
     }
 
@@ -392,8 +386,7 @@ impl Injector {
         self.absolute_at = None;
         self.output = output;
         self.rect_read = Instant::now();
-        self.backend
-            .set_geometry(Some(geom.display), Some(geom.screen));
+        self.backend.set_geometry(geom.display, geom.screen);
     }
 
     fn found(&mut self, output: String, geom: Result<DisplayGeometry>) {

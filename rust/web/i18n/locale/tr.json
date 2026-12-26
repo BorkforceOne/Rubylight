@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "Giriş başlatılamadı ({e}); kontroller çalışmıyor. Bilgisayarda “Ayarlar → Ses ve kontroller” bölümünü ve “Ayarlar → Görüntü” altında seçilen ekranı denetleyip yeniden bağlanın.",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "Bir giriş ulaşmadı ({e}); klavye, fare, dokunma veya kalem işlemleri eksik kalabilir. {advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "Giriş iletilemedi. Klavye, fare veya kumanda eylemleri eksik olabilir. Masaüstünün kilidini açın ve ana bilgisayarın giriş izinlerini denetleyin.",
-"Input injection isn't available on macOS yet.": "Girdi aktarımı macOS'te henüz kullanılamıyor.",
 "Input only": "Yalnızca giriş",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "Aynı anda çok fazla giriş: 512’den fazlası sırada bekledi, bu yüzden yayın durduruldu. Sürdürmek için yeniden bağlanın.",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "Bir tuş bırakılamadı; basılı kalmış olabilir. Masaüstünün kilidini açın veya yeniden bağlanın.",

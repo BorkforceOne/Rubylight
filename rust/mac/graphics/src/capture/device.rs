@@ -45,8 +45,7 @@ impl Device {
             }),
             vendor: gpu.as_ref().map_or(0, |gpu| gpu.vendor),
             luid: gpu.as_ref().map_or((0, 0), |gpu| gpu.luid),
-            refresh_mhz: 0,
-            display_id: 0,
+            ..Self::none()
         })
     }
 

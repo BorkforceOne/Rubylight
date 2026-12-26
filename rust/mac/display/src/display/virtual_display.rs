@@ -57,10 +57,6 @@ pub fn joinable_mode(id: &str) -> Option<Timing> {
     lock(&LIVE).get(&identity(id)).map(|view| view.mode)
 }
 
-pub(super) fn leased_virtual_displays() -> Vec<String> {
-    lock(&LIVE).keys().copied().map(device_id).collect()
-}
-
 pub(super) fn set_mode(id: &str, mode: Timing) -> Result<()> {
     let key = lock(&LIVE)
         .keys()
@@ -357,8 +353,6 @@ impl VirtualDisplay {
         };
         Ok(crate::cg::is_owned_online(view.id, view.serial) && crate::cg::display_active(view.id))
     }
-
-    pub fn drain_log(&self) {}
 
     pub(super) fn request<T: Send + 'static>(
         &self,

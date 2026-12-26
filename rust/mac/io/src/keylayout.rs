@@ -1,5 +1,4 @@
-//! Client keyboard layout lookup on macOS (US layout via the shared Set-1 table; other
-//! Windows KLIDs are reported unavailable honestly).
+//! The scan codes of the keyboard layouts clients report. Only the US layout is known on macOS yet.
 
 pub use butterpollo_input_policy::keyboard_layout::SCANCODES;
 use butterpollo_input_policy::keyboard_layout::US;

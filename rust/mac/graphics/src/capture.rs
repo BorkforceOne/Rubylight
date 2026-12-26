@@ -24,8 +24,8 @@ use std::{
 pub(crate) use adapters::display_rect;
 pub use adapters::{
     Display, Gpu, automatic_switch, display_present, displays, gpu_adapters, gpus,
-    missing_gpu_text, primary_display, published_refresh_hz, render_gpu, select_gpu,
-    stream_adapter, stream_gpu, stream_gpu_vendor,
+    missing_gpu_text, primary_display, published_refresh_hz, render_gpu, select_gpu, stream_gpu,
+    stream_gpu_vendor,
 };
 pub use device::Device;
 pub use exact::{ExactWindow, SurfaceLoss};
@@ -142,6 +142,10 @@ pub fn run_wgc_worker_with(
 /// ScreenCaptureKit composites the system pointer. Only the visibility policy survives a reopen.
 pub struct Pointer(bool);
 
+fn windows_only(kind: &str) -> bool {
+    matches!(kind, "ddx" | "dxgi" | "dda" | "amd" | "idd-push")
+}
+
 pub struct Capture {
     stream: stream::Stream,
     gpu: Device,
@@ -218,7 +222,7 @@ impl Capture {
         for code in ["capture_compute", "capture_adapter", "capture_idd_push"] {
             warnings.clear(code);
         }
-        if matches!(kind, "ddx" | "dxgi" | "dda" | "amd" | "idd-push") {
+        if windows_only(kind) {
             warnings.set(
                 "capture_backend",
                 "This capture method is unavailable on macOS. Using ScreenCaptureKit.",
@@ -252,7 +256,7 @@ impl Capture {
 
     pub fn new_options(name: &str, kind: &str, hdr: bool, config: &Config) -> Result<Self> {
         ensure!(
-            !matches!(kind, "ddx" | "dxgi" | "dda" | "amd" | "idd-push"),
+            !windows_only(kind),
             "The capture method {kind} is unavailable on macOS"
         );
         Self::open(name, hdr, config)

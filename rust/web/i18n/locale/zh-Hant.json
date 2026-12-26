@@ -2357,7 +2357,6 @@
 "Input initialization failed ({e}); controls are unavailable. On the PC, check Settings, Sound & controls and the display chosen in Settings, Picture, then reconnect.": "無法啟動輸入（{e}）；無法操控。請在電腦上檢查「設定 → 聲音與控制」以及「設定 → 畫面」中選擇的顯示器，然後重新連線。",
 "Input injection failed ({e}). Keyboard, mouse, touch or pen actions may be missing. {advice}": "輸入未能送達（{e}）；可能會缺少鍵盤、滑鼠、觸控或觸控筆操作。{advice}",
 "Input injection failed. Keyboard, mouse or controller actions may be missing. Unlock the desktop and check the host’s input permissions.": "輸入注入失敗。部分鍵盤、滑鼠或控制器操作可能會遺失。請解除桌面鎖定並檢查主機的輸入權限。",
-"Input injection isn't available on macOS yet.": "macOS 上目前無法使用輸入注入。",
 "Input only": "僅限輸入",
 "Input queue overflow: more than 512 input events waited for injection, so the stream was stopped. Reconnect to continue.": "輸入過多：超過 512 個輸入在排隊，因此串流已停止。請重新連線以繼續。",
 "Input release failed; held controls may not update. Unlock the desktop or reconnect.": "無法放開某個按鍵，它可能仍處於按下狀態。請解除鎖定桌面或重新連線。",

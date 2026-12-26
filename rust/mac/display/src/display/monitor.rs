@@ -57,12 +57,10 @@ impl Monitor {
         self.info.rubylight
     }
 
-    /// Whether this is known to be a physical display.
     pub fn is_known_physical(&self) -> bool {
         !self.is_rubylight()
     }
 
-    /// Current pixel dimensions of this display.
     pub fn pixel_size(&self) -> (u32, u32) {
         (self.info.pixel_width, self.info.pixel_height)
     }

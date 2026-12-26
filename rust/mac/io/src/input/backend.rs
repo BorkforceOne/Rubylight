@@ -5,7 +5,7 @@ use super::{
     sink::{EventSink, MouseMoveKind, PostedEvent},
 };
 use anyhow::{Context, Result};
-use butterpollo_session::input_dispatch::{Record, Rect};
+use butterpollo_session::input_dispatch::{Key, Record, Rect};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Mutex, PoisonError},
@@ -33,13 +33,12 @@ struct BackendState {
     sink: Box<dyn EventSink>,
     /// Whether `high_resolution_scrolling` emits continuous pixel scroll or discrete lines.
     high_res_scroll: bool,
-    /// System double-click window.
     double_click_interval: Duration,
     /// Clock hook so tests advance time deterministically without sleeping.
     now: fn() -> Instant,
-    /// Cached streamed display rectangle in CoreGraphics points.
+    /// The streamed display in CoreGraphics points.
     display: Option<Rect>,
-    /// Cached virtual screen bounding rectangle in CoreGraphics points.
+    /// The bounding box of every display in CoreGraphics points.
     screen: Option<Rect>,
     /// Tracked pointer position in CoreGraphics points.
     cursor: Option<(f64, f64)>,
@@ -47,13 +46,11 @@ struct BackendState {
     prev_live_cursor: Option<(f64, f64)>,
     /// When the last move was posted, to avoid losing deltas at 1000 Hz while WindowServer catches up.
     last_move_at: Option<Instant>,
-    /// Active left/right modifier flags and Caps Lock toggle.
     modifiers: ModifierState,
     /// Non-modifier macOS keycodes currently held down, to mark repeated `KeyDown`s as autorepeat.
     held_keys: BTreeSet<u16>,
     /// Held Moonlight mouse buttons (1..=5) with their click state and event number.
     held_buttons: BTreeMap<u8, HeldButton>,
-    /// Multi-click tracking across successive clicks.
     last_click_button: Option<u8>,
     last_click_at: Option<Instant>,
     last_click_pos: Option<(f64, f64)>,
@@ -105,11 +102,11 @@ impl Backend {
         }
     }
 
-    /// Updates the cached streamed display and virtual screen rectangles (in CoreGraphics points).
-    pub(crate) fn set_geometry(&self, display: Option<Rect>, screen: Option<Rect>) {
+    /// Sets the streamed display and the bounding box of every display, in CoreGraphics points.
+    pub(crate) fn set_geometry(&self, display: Rect, screen: Rect) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.display = display;
-        state.screen = screen;
+        state.display = Some(display);
+        state.screen = Some(screen);
     }
 
     /// Reads the live OS cursor position and visibility from the sink.
@@ -157,7 +154,7 @@ impl BackendState {
             && self
                 .last_move_at
                 .is_some_and(|at| now.saturating_duration_since(at) < CURSOR_LAG_WINDOW);
-        if !recent_lag || self.cursor.is_none() {
+        if !recent_lag {
             self.cursor = Some(live);
             self.prev_live_cursor = Some(live);
         }
@@ -231,24 +228,14 @@ impl BackendState {
 
     fn deliver_relative(&mut self, dx: i32, dy: i32) -> Result<()> {
         let current = self.current_cursor();
-        let next = self.clamp_to_display((current.0 + f64::from(dx), current.1 + f64::from(dy)));
-        let (kind, button, click_state) = self.active_drag();
-        let event = PostedEvent::MouseMove {
-            kind,
-            button,
-            position: next,
-            delta: (dx, dy),
-            click_state,
-            flags: self.modifiers.flags(),
-        };
-        self.sink.post(&event)?;
-        self.cursor = Some(next);
-        self.last_move_at = Some((self.now)());
-        Ok(())
+        self.move_to(
+            (current.0 + f64::from(dx), current.1 + f64::from(dy)),
+            (dx, dy),
+        )
     }
 
     fn deliver_absolute(&mut self, x: i32, y: i32) -> Result<()> {
-        let screen = self.screen.or(self.display).unwrap_or(Rect {
+        let screen = self.screen.unwrap_or(Rect {
             left: 0,
             top: 0,
             right: 1,
@@ -258,13 +245,17 @@ impl BackendState {
         let span_y = f64::from((screen.bottom - screen.top - 1).max(0));
         let gx = f64::from(screen.left) + (f64::from(x.clamp(0, 65535)) / 65535.0) * span_x;
         let gy = f64::from(screen.top) + (f64::from(y.clamp(0, 65535)) / 65535.0) * span_y;
-        let next = self.clamp_to_display((gx.round(), gy.round()));
+        self.move_to((gx.round(), gy.round()), (0, 0))
+    }
+
+    fn move_to(&mut self, position: (f64, f64), delta: (i32, i32)) -> Result<()> {
+        let next = self.clamp_to_display(position);
         let (kind, button, click_state) = self.active_drag();
         let event = PostedEvent::MouseMove {
             kind,
             button,
             position: next,
-            delta: (0, 0),
+            delta,
             click_state,
             flags: self.modifiers.flags(),
         };
@@ -370,12 +361,7 @@ impl BackendState {
         })
     }
 
-    fn deliver_key(
-        &mut self,
-        code: butterpollo_session::input_dispatch::Key,
-        extended: bool,
-        down: bool,
-    ) -> Result<()> {
+    fn deliver_key(&mut self, code: Key, extended: bool, down: bool) -> Result<()> {
         let keycode = mac_keycode(code, extended).with_context(|| {
             format!("client key ({code:?}, extended={extended}) has no macOS mapping")
         })?;
@@ -414,15 +400,13 @@ impl BackendState {
             return Ok(());
         }
         let event = if (0xDC00..=0xDFFF).contains(&unit) {
-            if let Some(high) = slot.take() {
-                PostedEvent::Unicode {
-                    units: [high, unit],
-                    len: 2,
-                    down,
-                }
-            } else {
-                // Ignore a lone low surrogate with no preceding high surrogate.
+            let Some(high) = slot.take() else {
                 return Ok(());
+            };
+            PostedEvent::Unicode {
+                units: [high, unit],
+                len: 2,
+                down,
             }
         } else {
             *slot = None;
@@ -438,7 +422,7 @@ impl BackendState {
 
 /// Converts Moonlight mouse button numbering (`1` left, `2` middle, `3` right, `4` back,
 /// `5` forward) to CoreGraphics button indices (`0` left, `1` right, `2` middle, `3` back, `4` forward).
-pub(crate) fn moonlight_to_cg_button(button: u8) -> u32 {
+fn moonlight_to_cg_button(button: u8) -> u32 {
     match button {
         1 => 0,
         2 => 2,

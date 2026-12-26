@@ -1,6 +1,6 @@
 <script lang="ts">
   import Unavailable from '../components/Unavailable.svelte';
-  import { linuxHost, windowsHost, MAC_UNAVAILABLE, macHost } from '../lib/platform';
+  import { linuxHost, macHost, MAC_UNAVAILABLE } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
@@ -231,7 +231,7 @@
   const suggestAccess = $derived(
     Boolean(
       status?.enabled &&
-        (windowsHost || status.setup_state === 'ready') &&
+        (!linuxHost || status.setup_state === 'ready') &&
         !stale &&
         !status.access.emergency &&
         status.checks.length &&
@@ -1189,7 +1189,7 @@
     </section>
 
     <div class="options">
-      {#if windowsHost && !stale}
+      {#if !linuxHost && !stale}
         <BackgroundGames
           mode={status.background_mode}
           start={status.background_start}
@@ -1200,7 +1200,7 @@
           onstop={handleStopBackgroundGame}
         />
       {/if}
-      {#if windowsHost}
+      {#if !linuxHost}
         <ProfilePanel
           saved={status.access.profile}
           bind:draft={profileDraft}

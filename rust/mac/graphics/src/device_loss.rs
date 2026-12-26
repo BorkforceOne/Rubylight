@@ -29,10 +29,6 @@ impl DeviceLost {
         None
     }
 
-    pub fn from_errno(code: i32) -> Option<Self> {
-        matches!(code, libc::ENODEV | libc::ECANCELED | libc::EIO).then_some(Self(code))
-    }
-
     pub fn from_error(error: &anyhow::Error) -> Option<Self> {
         error
             .downcast_ref::<Self>()

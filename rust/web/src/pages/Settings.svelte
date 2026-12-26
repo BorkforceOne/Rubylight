@@ -216,7 +216,7 @@
         // Installs and status, and the keys without a setting of their own.
         ...(active.id === 'picture' ? [{ name: INTEGRATIONS, settings: [] }] : []),
         ...(active.id === 'advanced' ? [{ name: CUSTOM_KEYS, settings: [] }] : []),
-      ],
+      ].filter((group) => !macHost || group.name !== INTEGRATIONS),
       folds,
     ),
   );
@@ -793,12 +793,10 @@
           </section>
         {/if}
 
-        {#if macHost}
-          {#if active.id === 'pc'}
-            <Panel title="Language" level={3} flush><LanguageRow /></Panel>
-            <UpdatesPanel id={groupAnchor('Updates')} />
-            <PowerPanel id={groupAnchor('Sleep and wake')} />
-          {/if}
+        {#if macHost && active.id === 'pc'}
+          <Panel title="Language" level={3} flush><LanguageRow /></Panel>
+          <UpdatesPanel id={groupAnchor('Updates')} />
+          <PowerPanel id={groupAnchor('Sleep and wake')} />
         {/if}
 
         {#if tabEmpty}
@@ -810,12 +808,10 @@
           </div>
         {/each}
 
-        {#if active.id === 'network'}
+        {#if active.id === 'network' && !macHost}
           <!-- Status, not settings keys: what the router mapped, how devices reach this PC and its wake relays. -->
-          {#if !macHost}
-            <InternetPlayPanel />
-            <WakeRelayPanel saved={stored} />
-          {/if}
+          <InternetPlayPanel />
+          <WakeRelayPanel saved={stored} />
         {/if}
       {/if}
     </div>

@@ -338,7 +338,7 @@ mod tests {
         let muted = CoreAudio.muted(speakers).unwrap().unwrap();
         let settles = |wanted: &dyn Fn() -> bool| {
             (0..40).any(|_| {
-                std::thread::sleep(std::time::Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(25));
                 wanted()
             })
         };

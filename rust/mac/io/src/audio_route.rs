@@ -55,10 +55,14 @@ pub mod notify {
     pub const POLL: Duration = Duration::from_secs(1);
     pub const MIN_GAP: Duration = Duration::from_millis(100);
     pub type Wake = Arc<dyn Fn() + Send + Sync>;
-    pub struct EndpointWatch(#[allow(dead_code)] crate::core_audio::Watch);
+    pub struct EndpointWatch {
+        _watch: crate::core_audio::Watch,
+    }
     impl EndpointWatch {
         pub fn new(wake: Wake) -> Result<Self> {
-            crate::core_audio::Watch::new(wake).map(Self)
+            Ok(Self {
+                _watch: crate::core_audio::Watch::new(wake)?,
+            })
         }
     }
     pub fn park_until_round(last_round: Instant) {
@@ -110,6 +114,7 @@ pub fn snapshot_before_display(_directory: &Path) -> Option<PreDisplayDefaults> 
 
 /// Puts back what an interrupted stream left changed, unless a stream is using it.
 pub fn recover(directory: &Path) -> Result<()> {
+    // Held to the end, so that no stream starts meanwhile.
     let active = active();
     if active.is_some() {
         return Ok(());

@@ -577,11 +577,11 @@ pub fn check_spectator_scroll_cursor(
 #[cfg(not(target_os = "macos"))]
 const TEXT_INPUT_CHUNK_SIZE: usize = 64;
 
-#[cfg(any(test, not(target_os = "macos")))]
 /// Runs UTF-16/virtual-key text injection chunk by chunk, re-running
 /// `pre_chunk_check` (spectator lease token/generation, foreground monitor, and
 /// human preemption epoch) before EVERY chunk so mid-text preemption or
 /// focus/lease loss fails closed before injecting further input.
+#[cfg(any(test, not(target_os = "macos")))]
 fn send_text_guarded_chunks(
     text: &str,
     max_chunk: usize,

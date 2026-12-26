@@ -84,16 +84,10 @@ pub(crate) enum PostedEvent {
 pub(crate) trait EventSink: Send {
     fn post(&mut self, event: &PostedEvent) -> Result<()>;
     fn cursor_location(&self) -> Option<(f64, f64)>;
-    fn cursor_visible(&self) -> bool {
-        true
-    }
-    fn initial_caps_lock(&self) -> bool {
-        false
-    }
+    fn cursor_visible(&self) -> bool;
+    fn initial_caps_lock(&self) -> bool;
 }
 
-/// Owned `CGEventSource` handle. CoreGraphics event sources have no thread affinity, and access
-/// is serialized by the backend mutex.
 struct EventSource(CFRetained<CGEventSource>);
 
 // SAFETY: `CGEventSource` has no main-thread requirement in CoreGraphics; all reads and writes
@@ -278,7 +272,7 @@ impl CgEventSink {
             PostedEvent::Unicode { units, len, down } => {
                 let cg = CGEvent::new_keyboard_event(source, 0, down)
                     .context("CoreGraphics could not create unicode keyboard event")?;
-                let slice = &units[..usize::from(len).min(units.len())];
+                let slice = &units[..usize::from(len)];
                 // SAFETY: `slice` points to `slice.len()` valid UTF-16 code units for this call.
                 unsafe {
                     CGEvent::keyboard_set_unicode_string(
@@ -318,7 +312,6 @@ impl EventSink for CgEventSink {
     }
 }
 
-/// Default macOS double-click interval when the user preference is unset.
 const DEFAULT_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Reads macOS's double-click threshold (`com.apple.mouse.doubleClickThreshold`) from the global
@@ -344,7 +337,7 @@ pub(crate) fn system_double_click_interval() -> Duration {
                 (&raw mut seconds).cast::<core::ffi::c_void>(),
             )
         };
-        if ok && seconds.is_finite() && (0.05..=5.0).contains(&seconds) {
+        if ok && (0.05..=5.0).contains(&seconds) {
             return Duration::from_secs_f64(seconds);
         }
     }

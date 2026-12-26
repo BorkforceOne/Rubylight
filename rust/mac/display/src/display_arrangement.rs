@@ -34,15 +34,6 @@ pub fn unchanged(applied: &[Node]) -> Result<bool> {
     Ok(matches(&connected, &expected))
 }
 
-/// Whether a layout switched a display off that was on.
-pub fn disabled_original_displays(before: &[Node], applied: &[Node]) -> bool {
-    before.iter().filter(|node| node.active).any(|original| {
-        !applied
-            .iter()
-            .any(|node| node.device_id == original.device_id && node.active)
-    })
-}
-
 pub fn has_active_lease() -> bool {
     primary::held()
 }
@@ -82,10 +73,10 @@ impl Lease {
     ) -> Result<Self> {
         // A Mac can't switch its other displays off, so exclusive makes the stream's the main one.
         // macOS shows the lock screen's password field and new windows only there.
-        let primary = if !arrangement.keeps_primary() {
-            Primary::acquire(output, original)?
-        } else {
+        let primary = if arrangement.keeps_primary() {
             None
+        } else {
+            Primary::acquire(output, original)?
         };
         Ok(Self { primary })
     }

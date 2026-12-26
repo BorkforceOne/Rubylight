@@ -423,8 +423,8 @@
   {/if}
 </Panel>
 
-{#if usbError || showUsb(clients, usbDevices)}
-  {#if !macHost}<UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} onretry={loadUsb} />{/if}
+{#if !macHost && (usbError || showUsb(clients, usbDevices))}
+  <UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} onretry={loadUsb} />
 {/if}
 
 <style>

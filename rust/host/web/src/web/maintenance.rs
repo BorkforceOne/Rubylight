@@ -17,12 +17,12 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
         ("POST", "/api/updates/check" | "/api/updates/cancel") if cfg!(target_os = "macos") => {
             anyhow::bail!(butterpollo_stream::updater::MACOS_UNAVAILABLE);
         }
-        ("POST", "/api/updates/check") => {
-            butterpollo_stream::maintenance::trigger_update(h);
-            json!({"status":true})
-        }
         ("POST", "/api/updates/cancel") => {
             butterpollo_stream::updater::cancel(h)?;
+            json!({"status":true})
+        }
+        ("POST", "/api/updates/check") => {
+            butterpollo_stream::maintenance::trigger_update(h);
             json!({"status":true})
         }
         ("POST", "/api/restart") => {

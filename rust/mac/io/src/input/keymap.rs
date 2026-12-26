@@ -209,7 +209,7 @@ impl ModifierState {
         self.flags()
     }
 
-    /// Current modifier flag bitmask (both device-independent and side-specific bits).
+    /// Both the device-independent and the side-specific bits.
     pub(crate) fn flags(&self) -> u64 {
         let mut bits = 0u64;
         if self.caps_lock {
@@ -333,7 +333,7 @@ pub(crate) fn mac_keycode(code: Key, extended: bool) -> Option<u16> {
 }
 
 /// Maps a PS/2 Set-1 scancode (plus `E0` extended bit) by physical key position to a macOS `CGKeyCode`.
-pub(crate) fn scan_to_mac(scan: u16, extended: bool) -> Option<u16> {
+fn scan_to_mac(scan: u16, extended: bool) -> Option<u16> {
     if extended {
         return Some(match scan {
             0x1C => KVK_ANSI_KEYPAD_ENTER,

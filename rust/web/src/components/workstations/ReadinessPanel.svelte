@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost, windowsHost } from '../../lib/platform';
+  import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import StatusPill from '../StatusPill.svelte';
   import WorkCheck from './WorkCheck.svelte';
@@ -91,7 +91,7 @@
   );
 
   const effectiveSetupState = $derived<WorkstationSetupState>(
-    setupState ?? (enabled && windowsHost ? (first ? 'blocked' : 'ready') : blocked.length > 0 ? 'blocked' : 'unconfigured'),
+    setupState ?? (enabled && !linuxHost ? (first ? 'blocked' : 'ready') : blocked.length > 0 ? 'blocked' : 'unconfigured'),
   );
 
   const heading = $derived.by(() => {
@@ -102,7 +102,7 @@
     if (setupState === 'needs_sign_out') return 'Sign out and back in to finish setup';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
     if (setupState === 'blocked') return 'Work setup needs attention';
-    if (setupState === 'ready' || (windowsHost && enabled)) {
+    if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length || first) return 'Review this PC’s checks';
       return 'Work is ready';
     }
@@ -130,7 +130,7 @@
     if (setupState === 'blocked') {
       return 'Resolve the blocked PC checks below, then save your approved apps and enable Work.';
     }
-    if (setupState === 'ready' || (windowsHost && enabled)) {
+    if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length) return 'PC checks will appear when Rubylight finishes starting.';
       if (linuxHost) return first ? 'Review this PC’s checks' : 'Review device access for a private desktop.';
       if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows desktop yet.';

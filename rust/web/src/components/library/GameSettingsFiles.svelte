@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { posixHost, windowsHost } from '../../lib/platform';
+  import { linuxHost } from '../../lib/platform';
   import { untrack } from 'svelte';
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
@@ -55,7 +55,7 @@
     if (!uuid) return;
     const ok = await confirm({
       title: `Clear saved settings for ${deviceName || deviceUuid}?`,
-      message: posixHost
+      message: linuxHost
         ? 'This removes the saved settings for this device. The next launch will use the PC’s current settings.'
         : 'This removes the saved per-device file copies and registry snapshots for this game. Its next launch will start from the PC’s current settings.',
       confirm: 'Clear saved copy',
@@ -121,7 +121,7 @@
   <fieldset class="list" aria-describedby="{id}-hint">
     <legend>Game settings files</legend>
     <p class="hint" id="{id}-hint">
-      {#if posixHost}
+      {#if linuxHost}
         Enter the full path to each settings file. Each device gets its own copy. The PC’s files come back when the game closes.
       {:else}
         Each device gets its own copy of these files, such as the game’s resolution and quality. The PC’s own files
@@ -138,7 +138,7 @@
           aria-invalid={error ? 'true' : undefined}
           autocomplete="off"
           spellcheck="false"
-          placeholder={posixHost ? '/home/user/.config/game/settings.ini' : '%LOCALAPPDATA%\\Game\\Saved\\Config\\GameUserSettings.ini'}
+          placeholder={linuxHost ? '/home/user/.config/game/settings.ini' : '%LOCALAPPDATA%\\Game\\Saved\\Config\\GameUserSettings.ini'}
           bind:value={row.value}
         />
         <RemoveButton compact label="Remove game settings file {index + 1}" onclick={() => draft.settingsFiles.splice(index, 1)} />
@@ -153,7 +153,7 @@
     </div>
   </fieldset>
 
-  {#if windowsHost || draft.settingsRegistry.length}
+  {#if !linuxHost || draft.settingsRegistry.length}
   <fieldset class="list" aria-describedby="{id}-reg-hint">
     <legend>Registry keys</legend>
     <p class="hint" id="{id}-reg-hint">
@@ -180,7 +180,7 @@
     {#if draft.settingsRegistryError && !draft.settingsRegistry.some((row) => settingsRegistryError(row.value))}
       <p class="error" role="alert">{draft.settingsRegistryError}</p>
     {/if}
-    {#if windowsHost}
+    {#if !linuxHost}
       <div>
         <Button size="sm" icon="plus" onclick={() => draft.settingsRegistry.push(textRow())}>Add registry key</Button>
       </div>

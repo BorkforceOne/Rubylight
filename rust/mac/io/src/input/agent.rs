@@ -1,4 +1,4 @@
-//! Computer-use controls are unavailable without a native input backend.
+//! Computer-use controls, which macOS does not have yet.
 use anyhow::{Result, bail};
 use butterpollo_session::mcp_bridge::{DesktopRect, TextKeyEvent};
 pub fn check_desktop() -> Result<()> {

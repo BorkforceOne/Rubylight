@@ -347,7 +347,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
     let mut limit = Limit::new(plan.width, plan.height, plan.fps());
     while let Some(job) = shared.next() {
         // Converted pictures and options are autoreleased in part.
-        let went = objc2::rc::autoreleasepool(|_| -> Result<()> {
+        objc2::rc::autoreleasepool(|_| -> Result<()> {
             let picture = match converter.convert(&job.image, job.overlay.as_ref()) {
                 Ok(picture) => picture,
                 Err(error) => {
@@ -412,8 +412,7 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                     Ok(())
                 }
             }
-        });
-        went?;
+        })?;
     }
     Ok(())
 }

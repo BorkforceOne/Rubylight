@@ -2,7 +2,7 @@
 
 use super::{Device, GpuImage};
 use crate::timing::Signal;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use objc2::{
     AnyThread, DefinedClass, define_class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -15,7 +15,7 @@ use objc2_screen_capture_kit::{
     SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -39,6 +39,10 @@ pub(super) struct Frames {
 }
 
 impl Frames {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn receive(&self, sample: &CMSampleBuffer) -> Result<()> {
         let detected = Instant::now();
         // SAFETY: Screen samples have a CoreMedia sample attachment dictionary per sample.
@@ -79,18 +83,11 @@ impl Frames {
                 self.publish(image, ticks as u64)
             }
             SCFrameStatus::Idle => {
-                self.slot
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .interrupted = None;
+                self.slot().interrupted = None;
                 Ok(())
             }
             SCFrameStatus::Blank | SCFrameStatus::Suspended => {
-                self.slot
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .interrupted
-                    .get_or_insert(detected);
+                self.slot().interrupted.get_or_insert(detected);
                 Ok(())
             }
             SCFrameStatus::Started => Ok(()),
@@ -100,7 +97,7 @@ impl Frames {
     }
 
     fn publish(&self, image: GpuImage, ticks: u64) -> Result<()> {
-        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.slot();
         // Repeated delivery of a frozen sample must neither spend an origin nor
         // end an interruption. Compare raw ticks before clock conversion jitter.
         if slot.failure.is_none() && ticks > slot.last_ticks {
@@ -115,14 +112,14 @@ impl Frames {
     }
 
     fn fail(&self, error: String) {
-        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.slot();
         slot.failure.get_or_insert(error);
         slot.latest = None;
         let _ = self.signal.set();
     }
 
     fn take(&self, now: Instant) -> Result<Option<GpuImage>> {
-        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self.slot();
         if let Some(error) = &slot.failure {
             bail!("{error}");
         }
@@ -214,13 +211,9 @@ impl Output {
     }
 
     pub(super) fn ready(&self) -> Result<()> {
-        let slot = self
-            .ivars()
-            .slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let slot = self.ivars().slot();
         if let Some(error) = &slot.failure {
-            return Err(anyhow!("{error}"));
+            bail!("{error}");
         }
         ensure!(
             slot.latest.is_some(),

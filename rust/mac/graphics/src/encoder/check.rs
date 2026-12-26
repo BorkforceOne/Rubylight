@@ -2,7 +2,7 @@
 
 use super::{Encoder, Negotiated};
 use crate::capture::{Device, Image, Pixel};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::encoder_focus;
 use std::time::{Duration, Instant};
@@ -21,14 +21,15 @@ impl SharedDevice {
     }
 
     pub(super) fn open(&mut self, display: &str, tuning: &Config) -> Result<&Device> {
-        if self.0.is_none() {
-            self.0 = Some(Device::for_probe(
+        let device = match self.0.take() {
+            Some(device) => device,
+            None => Device::for_probe(
                 display,
                 tuning.get("adapter_name", ""),
                 tuning.get("adapter_pnp_id", ""),
-            )?);
-        }
-        self.0.as_ref().context("missing probe device")
+            )?,
+        };
+        Ok(self.0.insert(device))
     }
 }
 

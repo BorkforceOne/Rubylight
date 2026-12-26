@@ -1,7 +1,7 @@
 <script lang="ts">
   // Standalone Browser Workstation (/work/): isolated from the admin console, /play/ and /guest/.
   // Uses explicit expiring authorization via /work/auth and signalling via /work/signal.
-  import { linuxHost, windowsHost } from '../lib/platform';
+  import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
   import FailureText from '../components/FailureText.svelte';
@@ -70,7 +70,7 @@
   // A Linux viewer invitation must stay usable if local control is added
   // to the form while someone is entering their one-time code.
   let requestedRole = $state<WorkRole>(linuxHost ? 'viewer' : 'controller');
-  let offerControl = $state(windowsHost);
+  let offerControl = $state(!linuxHost);
   let authError = $state('');
   let authBusy = $state(false);
   let theme = $state<WorkTheme>(loadTheme());
@@ -824,7 +824,7 @@
 
   // The host advertises its setup here and checks the physical keyboard at consent.
   $effect(() => {
-    if (windowsHost || phase !== 'auth') return;
+    if (!linuxHost || phase !== 'auth') return;
     let current = true;
     offerControl = false;
     void offersWorkControl().then((allowed) => { if (current) offerControl = allowed; });
@@ -2189,7 +2189,7 @@
 
       {#if activeDrawer}
         <div class="drawer" bind:clientHeight={drawerHeight}>
-          {#if windowsHost && activeDrawer === 'display' && activeDisplay && grant.role === 'controller'}
+          {#if !linuxHost && activeDrawer === 'display' && activeDisplay && grant.role === 'controller'}
             <WorkDisplayPanel
               display={activeDisplay}
               applying={applyingDisplay}
@@ -2263,7 +2263,7 @@
               onreauthorize={handleDisconnect}
               onretrystream={handleRetryStream}
               onresetdisplay={handleResetDisplay}
-              canResetDisplay={windowsHost && grant.role === 'controller' && Boolean(activeDisplay)}
+              canResetDisplay={!linuxHost && grant.role === 'controller' && Boolean(activeDisplay)}
             />
           {/if}
         </div>

@@ -577,15 +577,7 @@ mod tests {
             // Another request's sweep leaves an upload in flight alone.
             UserFolder::at(root.path().join("in")).unwrap();
             assert!(part.part_path().unwrap().exists());
-            assert_eq!(
-                folder
-                    .list()
-                    .unwrap()
-                    .iter()
-                    .filter(|f| f.name == expected)
-                    .count(),
-                0
-            );
+            assert!(folder.list().unwrap().iter().all(|f| f.name != expected));
             assert_eq!(part.finish().unwrap(), expected);
         }
         assert_eq!(folder.list().unwrap().len(), 2);

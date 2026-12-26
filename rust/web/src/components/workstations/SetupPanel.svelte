@@ -1,6 +1,6 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
-  import { linuxHost, windowsHost } from '../../lib/platform';
+  import { linuxHost } from '../../lib/platform';
   import { api, type App } from '../../lib/api';
   import { WORKSTATION_GAME_LIMITS } from '../../lib/background-start';
   import { errorMessage } from '../../lib/errors';
@@ -119,7 +119,7 @@
   const executableLabel = linuxHost ? 'Executable path' : 'Executable path (.exe)';
   const executableExample = linuxHost ? '/usr/bin/xclock' : 'C:\\Program Files\\App\\app.exe';
   const desktopSupported = $derived(provisionable?.desktop_presentation ?? capabilities.desktop_presentation);
-  const playbackSupported = $derived(windowsHost || provisionable?.playback === true);
+  const playbackSupported = $derived(!linuxHost || provisionable?.playback === true);
   const microphoneSupported = $derived(provisionable?.microphone ?? capabilities.microphone);
 
   let newAppName = $state('');
@@ -340,7 +340,7 @@
       `${draft.shared_folders.length} shared ${draft.shared_folders.length === 1 ? 'folder' : 'folders'}`,
       ...(playbackSupported || draft.playback ? [draft.playback ? 'Playback on' : 'Playback off'] : []),
       ...(microphoneSupported || draft.microphone ? [draft.microphone ? 'Mic on' : 'Mic off'] : []),
-      ...(windowsHost && draft.background_games && draft.playback ? ['Background games on'] : []),
+      ...(!linuxHost && draft.background_games && draft.playback ? ['Background games on'] : []),
     ].join(' · '),
   );
 
@@ -712,7 +712,7 @@
             </div>
           </div>
 
-          {#if windowsHost}
+          {#if !linuxHost}
           <div class="import">
             <Button size="sm" variant="ghost" icon="search" expanded={storeOpen} controls="{uid}-store-apps" disabled={locked} onclick={() => (storeOpen = !storeOpen)}>
               {storeOpen ? 'Hide Microsoft Store apps' : 'Choose a Microsoft Store app'}
@@ -903,7 +903,7 @@
                 <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
               </div>
             {/if}
-            {#if windowsHost || microphoneSupported || draft.microphone}
+            {#if !linuxHost || microphoneSupported || draft.microphone}
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-microphone">Isolated microphone</label>
@@ -926,7 +926,7 @@
               />
             </div>
             {/if}
-            {#if windowsHost}
+            {#if !linuxHost}
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-background-games">Games in the background</label>

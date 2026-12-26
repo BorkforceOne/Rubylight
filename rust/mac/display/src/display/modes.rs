@@ -117,10 +117,6 @@ pub fn dpi_scale(monitor: &Monitor) -> Result<u32> {
     Ok(percent(find(&monitor.display_name)?.info.scale))
 }
 
-pub fn set_dpi_scale(_monitor: &Monitor, _percent: u32) -> Result<()> {
-    bail!("Display scale changes aren't available on macOS yet")
-}
-
 /// The largest scale, in percent, that leaves the display a desktop of at least 640 by 360.
 pub fn largest_scale(output: &str) -> Result<u32> {
     let mode = mode(output)?;
@@ -152,13 +148,6 @@ pub fn scale_percent(configured: i64, width: u32, height: u32) -> Result<u32> {
         .into_iter()
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
         .unwrap_or(100))
-}
-
-pub fn set_hdr(monitor: &Monitor, enabled: bool) -> Result<()> {
-    if !enabled && !monitor.hdr_enabled {
-        return Ok(());
-    }
-    bail!("HDR switching isn't available on macOS yet")
 }
 
 /// SDR white on an HDR display. HDR switching isn't available on macOS yet.

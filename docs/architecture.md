@@ -33,10 +33,9 @@ The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.co
 
 ## macOS host
 
-`rust/mac/` is the third platform implementation behind the same interfaces. The host streams
-H.264 and 8-bit HEVC with sound, keyboard and mouse: ScreenCaptureKit captures, VideoToolbox encodes, and
-CoreGraphics events carry the input. HDR, Work, clips, streams to a browser, USB forwarding,
-power controls and updates report that they aren't available.
+`rust/mac/` is the third platform implementation behind the same interfaces: ScreenCaptureKit
+captures, VideoToolbox encodes and CoreGraphics events carry the input. What [a Mac can't do
+yet](macos.md) reports that it isn't available.
 
 The host runs as the signed-in user, never as root. macOS has to allow it to record the screen and
 to control the Mac. It asks when a stream starts, never at startup, and a stream wakes the screen.

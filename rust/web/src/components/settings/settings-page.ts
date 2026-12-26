@@ -1,4 +1,5 @@
 // Pure helpers, storage, scroll-spy and dialog guards for the Settings page.
+import { macHost } from '../../lib/platform';
 import type { Config, ConfigValue, Metadata } from '../../lib/api';
 import { confirm } from '../../lib/feedback.svelte';
 import { guardNavigation } from '../../lib/router.svelte';
@@ -90,7 +91,7 @@ export function buildTabSections(
     ...(tabId === 'advanced' ? [names.security] : []),
     ...tabGroups.map((group) => group.name || tabLabel),
     ...(hasDebug ? [names.debug] : []),
-    ...(tabId === 'picture' ? [names.integrations] : []),
+    ...(tabId === 'picture' && !macHost ? [names.integrations] : []),
     ...(tabId === 'advanced' ? [names.customKeys] : []),
   ];
 }

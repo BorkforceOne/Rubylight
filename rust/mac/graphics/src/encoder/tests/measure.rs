@@ -18,7 +18,7 @@ fn surfaces(width: u32, height: u32) -> Vec<GpuImage> {
         .iter()
         .map(|image| {
             let now = Instant::now();
-            let buffer = converter.surface(image).unwrap();
+            let buffer = converter.upload(image).unwrap();
             GpuImage::from_pixel_buffer(Device::none(), buffer, now, now).unwrap()
         })
         .collect()

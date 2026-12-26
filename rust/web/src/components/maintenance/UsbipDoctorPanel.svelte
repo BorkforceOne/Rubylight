@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { linuxHost, windowsHost } from '../../lib/platform';
+  import { linuxHost } from '../../lib/platform';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
   import Icon from '../Icon.svelte';
@@ -90,7 +90,7 @@
 <Topic id="usb" title="USB/IP driver" state={diagnosis ? statusPill(diagnosis.status) : null} text={diagnosis?.summary}>
   {#snippet actions()}
     {#if diagnosis}
-      {#if windowsHost && fixes}
+      {#if !linuxHost && fixes}
         <Button variant="primary" busy={repairing} disabled={!diagnosis.can_repair || checking} onclick={repair}>
           {diagnosis.status === 'not_installed' ? 'Install USB/IP' : 'Repair USB/IP'}
         </Button>

@@ -137,24 +137,18 @@ fn other_shapes_are_scaled_where_the_host_expects_the_picture() {
         let out = encode(&mut encoder, &image, true);
         let picture = Decoder::default().decode(1, false, &out[0].bytes);
         let (left, top, width, height) = display_policy::letterbox(source, target);
-        // Two pixels in and out of each edge: filters and the codec soften it.
+        // A few pixels in and out of each edge: filters and the codec soften it.
         let edges = [
-            (left, target.0 / 2, true),
-            (left + width, target.0 / 2, true),
-            (top, target.1 / 2, false),
-            (top + height, target.1 / 2, false),
+            (left, true),
+            (left + width, true),
+            (top, false),
+            (top + height, false),
         ];
-        for (at, _, across) in edges {
+        for (edge, across) in edges {
             let limit = if across { target.0 } else { target.1 };
             for (at, inside) in [
-                (
-                    at.wrapping_sub(6),
-                    at > if across { target.0 / 2 } else { target.1 / 2 },
-                ),
-                (
-                    at + 5,
-                    at < if across { target.0 / 2 } else { target.1 / 2 },
-                ),
+                (edge.wrapping_sub(6), edge > limit / 2),
+                (edge + 5, edge < limit / 2),
             ] {
                 if at >= limit {
                     continue;

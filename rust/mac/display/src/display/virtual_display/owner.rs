@@ -6,7 +6,7 @@ use crate::{
     display::{Timing, timing_matches_exact},
 };
 use anyhow::{Context, Result, ensure};
-use butterpollo_media_policy::display_policy::virtual_identity;
+pub(super) use butterpollo_media_policy::display_policy::virtual_identity as identity;
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -40,10 +40,6 @@ pub(in crate::display) trait Platform {
 }
 
 pub(in crate::display) type Identity = [u8; 16];
-
-pub(super) fn identity(stable_id: &str) -> Identity {
-    virtual_identity(stable_id)
-}
 
 pub(super) fn device_id(identity: Identity) -> String {
     format!("cg:rubylight:{:032x}", u128::from_be_bytes(identity))
@@ -92,7 +88,7 @@ pub(in crate::display) struct Owner<P: Platform> {
     stopping: bool,
 }
 
-pub(super) fn valid_mode((w, h, mhz): Timing) -> bool {
+fn valid_mode((w, h, mhz): Timing) -> bool {
     (1..=MAX_PIXELS).contains(&w) && (1..=MAX_PIXELS).contains(&h) && mhz != 0
 }
 
@@ -111,6 +107,16 @@ impl<P: Platform> Owner<P> {
             .iter()
             .map(|(&key, value)| (key, value.view))
             .collect()
+    }
+
+    fn lease(&self, key: Identity) -> Result<&Live<P>> {
+        self.live.get(&key).context("the virtual display is gone")
+    }
+
+    fn lease_mut(&mut self, key: Identity) -> Result<&mut Live<P>> {
+        self.live
+            .get_mut(&key)
+            .context("the virtual display is gone")
     }
 
     fn serial(&self, identity: Identity) -> Result<u32> {
@@ -208,10 +214,7 @@ impl<P: Platform> Owner<P> {
                     tracing::warn!(%error, "the shared virtual display keeps its refresh");
                 }
             }
-            let live = self
-                .live
-                .get_mut(&key)
-                .context("the virtual display is gone")?;
+            let live = self.lease_mut(key)?;
             live.view.users += 1;
             return Ok((live.view, true));
         }
@@ -246,7 +249,7 @@ impl<P: Platform> Owner<P> {
 
     pub fn change(&mut self, key: Identity, mode: Timing) -> Result<View> {
         ensure!(valid_mode(mode), "invalid virtual display mode");
-        let live = self.live.get(&key).context("the virtual display is gone")?;
+        let live = self.lease(key)?;
         let before = live.view;
         if before.mode == mode && self.shows(before.id, mode) {
             return Ok(before);
@@ -274,20 +277,13 @@ impl<P: Platform> Owner<P> {
             }
             return Err(error);
         }
-        let live = self
-            .live
-            .get_mut(&key)
-            .context("the virtual display is gone")?;
+        let live = self.lease_mut(key)?;
         live.view.mode = mode;
         Ok(live.view)
     }
 
     pub fn set_mode(&mut self, key: Identity, mode: Timing) -> Result<()> {
-        let view = self
-            .live
-            .get(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = self.lease(key)?.view;
         ensure!(
             view.users == 1 && !view.resizing,
             "another stream or mode change uses this virtual display"
@@ -297,11 +293,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn rate(&mut self, key: Identity, mhz: u32, lower: bool) -> Result<u32> {
-        let view = self
-            .live
-            .get(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = self.lease(key)?.view;
         let (w, h, now) = view.mode;
         if view.resizing || mhz == now || mhz < now && (!lower || view.users > 1) {
             return Ok(now);
@@ -310,11 +302,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn reshape(&mut self, key: Identity, size: Size, reserved: bool) -> Result<()> {
-        let view = self
-            .live
-            .get(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = self.lease(key)?.view;
         ensure!(view.users == 1, "another stream uses this virtual display");
         ensure!(
             view.resizing == reserved,
@@ -331,11 +319,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn reserve(&mut self, key: Identity, sizes: [Size; 2]) -> Result<bool> {
-        let view = &mut self
-            .live
-            .get_mut(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = &mut self.lease_mut(key)?.view;
         if view.users != 1 || view.resizing || !lists(*view, sizes) {
             return Ok(false);
         }
@@ -350,11 +334,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn repair_mode(&mut self, key: Identity) -> Result<()> {
-        let view = self
-            .live
-            .get(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = self.lease(key)?.view;
         if !view.resizing {
             self.change(key, view.mode)?;
         }
@@ -362,11 +342,7 @@ impl<P: Platform> Owner<P> {
     }
 
     pub fn feed(&mut self, key: Identity) -> Result<View> {
-        let view = self
-            .live
-            .get(&key)
-            .context("the virtual display is gone")?
-            .view;
+        let view = self.lease(key)?.view;
         if view.resizing
             || self
                 .platform
@@ -378,10 +354,7 @@ impl<P: Platform> Owner<P> {
             return Ok(view);
         }
         let replacement = self.create_native(key, view.mode)?;
-        let live = self
-            .live
-            .get_mut(&key)
-            .context("the virtual display is gone")?;
+        let live = self.lease_mut(key)?;
         let old = std::mem::replace(&mut live.native, replacement);
         live.view.id = live.native.id;
         live.view.serial = live.native.serial;

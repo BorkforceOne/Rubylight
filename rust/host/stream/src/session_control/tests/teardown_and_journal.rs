@@ -255,9 +255,9 @@ fn hold_sink_while_paused_keeps_the_audio_route_while_the_game_runs() {
     assert!(held(&setup));
     assert!(setup.game_running());
 
-    // Default (on, but off on a Mac, whose programs keep their output) and explicit on: stays while the game runs, also after the
-    // grace period released the display, preventing audio endpoint churn across
-    // reconnects (nightjar#7).
+    // Default (on, but off on a Mac, whose programs keep their output) and explicit on: stays
+    // while the game runs, also after the grace period released the display, preventing audio
+    // endpoint churn across reconnects (nightjar#7).
     for (cfg, holds) in [
         ("dd_config_revert_delay=0", !cfg!(target_os = "macos")),
         (&format!("{ON}\ndd_config_revert_delay=0"), true),

@@ -115,7 +115,7 @@ fn a_captured_picture_is_given_back_once_it_is_encoded() {
     let mut converter =
         convert::Converter::new(Plan::new(&stream(1, 1280, 720), &Config::default()).unwrap())
             .unwrap();
-    let buffer = converter.surface(&upload(&bars(1280, 720))).unwrap();
+    let buffer = converter.upload(&upload(&bars(1280, 720))).unwrap();
     let before = buffer.retain_count();
     let now = Instant::now();
     let image = GpuImage::from_pixel_buffer(Device::none(), buffer.clone(), now, now).unwrap();

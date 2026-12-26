@@ -27,7 +27,7 @@ use std::{
 
 /// The app's bundle identifier, which its signature carries. Read from release 0.1.58 with
 /// `codesign -dv`: the author's name is spelled this way in it.
-pub const BUNDLE_ID: &str = "com.tarekwqasfy.usbip";
+const BUNDLE_ID: &str = "com.tarekwqasfy.usbip";
 /// The Developer ID team that signs MacUSBIP's releases.
 const TEAM_ID: &str = "9NND3237CS";
 const APP: &str = "USBIP Client.app";
@@ -644,7 +644,7 @@ mod tests {
     fn finds_the_process_that_holds_a_loopback_connection() -> Result<()> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let server = listener.local_addr()?;
-        let client = TcpStream::connect(server)?;
+        let _client = TcpStream::connect(server)?;
         let (_accepted, peer) = listener.accept()?;
         let own = std::process::id() as i32;
         assert!(owns_connection(own, peer.port(), server.port()));
@@ -652,8 +652,6 @@ mod tests {
         assert!(!owns_connection(own, peer.port() ^ 1, server.port()));
         // Another process does not hold it.
         assert!(!owns_connection(1, peer.port(), server.port()));
-        // Nobody was announced for this export: refused after the wait.
-        drop(client);
         Ok(())
     }
 

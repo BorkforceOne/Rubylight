@@ -180,13 +180,6 @@ pub struct Gamepads {
 }
 
 impl Gamepads {
-    pub fn open(_profile: u16) -> Result<Self> {
-        Self::open_with(
-            Policy::resolve(&butterpollo_config::config::Config::default())?,
-            Default::default(),
-        )
-    }
-
     fn open_with(policy: Policy, warnings: Arc<Warnings>) -> Result<Self> {
         // Said before a controller is used, and tried again when one is.
         UsbipDriver::find().context(MISSING)?;
@@ -373,13 +366,12 @@ impl Gamepads {
         let Some(attached) = self.pads.get(&id) else {
             return;
         };
-        let Some((Event::Controller { .. }, _)) = self.states.get(&id) else {
+        let Some((state, back)) = self.states.get_mut(&id) else {
             if self.guide_override == Some(id) {
                 attached.pad.apply(&neutral(id, GUIDE_BUTTON_BIT));
             }
             return;
         };
-        let (state, back) = self.states.get_mut(&id).expect("looked up above");
         let Event::Controller {
             active,
             buttons,
@@ -619,9 +611,8 @@ impl Pads for Gamepads {
         self.guide_override = None;
         let ids: Vec<u16> = self.states.keys().copied().collect();
         for id in ids {
-            if let Some(state) = self.states.get_mut(&id) {
-                *state = (neutral(id, 0), BackButton::default());
-            }
+            self.states
+                .insert(id, (neutral(id, 0), BackButton::default()));
             self.submit(id);
         }
         Ok(())

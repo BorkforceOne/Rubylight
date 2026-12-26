@@ -29,16 +29,20 @@ pub fn missing() -> Option<&'static str> {
     }
 }
 pub fn request_screen_recording() {
-    ask("rubylight-ask-screen", || CGRequestScreenCaptureAccess(), {
-        static ASKED: Once = Once::new();
-        &ASKED
-    });
+    static ASKED: Once = Once::new();
+    ask(
+        "rubylight-ask-screen",
+        || CGRequestScreenCaptureAccess(),
+        &ASKED,
+    );
 }
 pub fn request_post_events() {
-    ask("rubylight-ask-control", || CGRequestPostEventAccess(), {
-        static ASKED: Once = Once::new();
-        &ASKED
-    });
+    static ASKED: Once = Once::new();
+    ask(
+        "rubylight-ask-control",
+        || CGRequestPostEventAccess(),
+        &ASKED,
+    );
 }
 /// Off the caller's thread: a launch must not wait for somebody to answer on the Mac.
 fn ask(name: &str, request: fn() -> bool, asked: &'static Once) {
