@@ -215,6 +215,25 @@ def git_stdout(root: pathlib.Path, *args: str) -> tuple[int, str, str]:
     return res.returncode, res.stdout, res.stderr
 
 
+def release_check(name, status, detail, action="", run=None, **evidence):
+    row = dict(id=name, status=status, detail=detail)
+    if status != "passed":
+        row["next"] = action
+    if run:
+        row["url"] = f"https://github.com/{run['head_repository']['full_name']}/actions/runs/{run['id']}"
+    row.update(evidence)
+    return row
+
+
+def run_items(get, run, kind):
+    """Only use a complete list from the workflow's verified repository."""
+    page = get(run["head_repository"]["full_name"], f"actions/runs/{run['id']}/{kind}?per_page=100") or {}
+    items = page.get(kind) if isinstance(page, dict) else None
+    if isinstance(items, list) and page.get("total_count", len(items)) == len(items):
+        return items
+    return None
+
+
 def clean_head(root: pathlib.Path) -> str | None:
     """Identify a committed candidate without refreshing the index on disk."""
     rc, head, _ = git_stdout(root, "rev-parse", "--verify", "HEAD")
@@ -1885,14 +1904,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.status and (args.audit_only or args.skip_gates or args.dry_run or args.prev_tag
                         or args.changelog_en or args.nightjar_code is not None):
         parser.error("--status cannot be combined with preparation options")
-    raw_version = args.version
-    if not raw_version:
-        if args.audit_only or args.status:
-            raw_version = read_cargo_version(root)
-        else:
-            parser.error("version is required unless --audit-only or --status is specified")
+    if not (args.version or args.audit_only or args.status):
+        parser.error("version is required unless --audit-only or --status is specified")
 
     try:
+        raw_version = args.version or read_cargo_version(root)
         if args.status:
             import release_status
 

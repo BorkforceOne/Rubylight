@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import release_host
 import release_nightjar
 import release_prep as prep
+from release_prep import release_check as check
 
 # These are required even if a push filter skipped them. Consume the JSON contract
 # without importing the CI runner (which can also dispatch and retry work).
@@ -43,13 +44,6 @@ def _ci(root):
         return _object(json.loads(result.stdout))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
-
-
-def check(name, status, detail, action):
-    row = dict(id=name, status=status, detail=detail)
-    if status != "passed":
-        row["next"] = action
-    return row
 
 
 def audit(root, manifest, version, head):
@@ -94,8 +88,10 @@ def builds(batch, head):
 
 def record(row, evidence, matches):
     """Distinguish a human's recorded check from one independently verified here."""
+    if not row or row["status"] != "manual":
+        return
     entry = _object(evidence.get(row["id"]))
-    if row["status"] != "manual" or not entry:
+    if not entry:
         return
     if not matches:
         row.update(status="stale", detail="Manual evidence belongs to another candidate or artifact.")
@@ -120,7 +116,7 @@ def candidate(root, version, head, clean):
     if host != version or client != version or not subject.startswith(f"release({version}):"):
         return check("candidate", "stale", f"Rubylight {host}, Nightjar {client}.",
                      f"Select the release({version}): commit with both final versions.")
-    return check("candidate", "passed", f"Both versions are {version}.", "")
+    return check("candidate", "passed", f"Both versions are {version}.")
 
 
 def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
@@ -132,7 +128,7 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
     tree = tree.strip()
     clean = prep.clean_head(root) == head
     get = (lambda *_: None) if offline else _get
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         host = pool.submit(_host, get, head, version)
         nightjar = pool.submit(release_nightjar.inspect, head, tree, version, get)
         batch = {} if offline else _ci(root)
@@ -154,21 +150,21 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
     checks.extend(nj["checks"])
     checks.extend(host_rows)
     evidence = _read(evidence_path) if evidence_path else {}
-    same = bool(host_sha and evidence.get("host_sha") == host_sha and evidence.get("version") == version
-                and evidence.get("client_tree") == tree and evidence.get("candidate_sha") == head)
+
+    def matches(**fields):
+        return all(value and evidence.get(key) == value for key, value in fields.items())
+
     rows = {r["id"]: r for r in checks}
-    record(rows["review"], evidence, same and manifest.get("audit_base") and evidence.get("audit_base") == manifest["audit_base"])
+    same = matches(host_sha=host_sha, version=version, client_tree=tree, candidate_sha=head)
+    mirror = same and matches(mirror_sha=nj["mirror_sha"])
+    signed = same and matches(artifact_id=rows.get("host_signing", {}).get("artifact_id"),
+                              sha256sums=rows.get("signed_driver_update", {}).get("sha256sums"))
+    record(rows["review"], evidence, same and matches(audit_base=manifest.get("audit_base")))
     record(rows["windows"], evidence, same)
-    if "driver_update" in rows:
-        record(rows["driver_update"], evidence, same)
-    if "nightjar_provenance" in rows:
-        record(rows["nightjar_provenance"], evidence, same and evidence.get("mirror_sha") == nj["mirror_sha"]
-               and evidence.get("evidence_id") == rows["nightjar_provenance"]["evidence_id"])
-    artifact = rows.get("host_signing", {}).get("artifact_id")
-    marker = rows.get("signed_driver_update", {}).get("sha256sums")
-    signed = same and artifact and artifact == evidence.get("artifact_id") and marker and marker == evidence.get("sha256sums")
-    if "signed_driver_update" in rows:
-        record(rows["signed_driver_update"], evidence, signed)
+    record(rows.get("driver_update"), evidence, same)
+    proof = rows.get("nightjar_provenance", {})
+    record(proof, evidence, mirror and matches(evidence_id=proof.get("evidence_id")))
+    record(rows.get("signed_driver_update"), evidence, signed)
     report = {}
     if evidence_path:
         local = evidence_path.with_name("VALIDATION-LOCAL.json")
@@ -181,7 +177,7 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
     for name, detail in [("xinput", "Real-PC XInput and driver replacement"),
                          ("devices", "Device checks and applicable soak")]:
         row = check(name, "manual", detail, f"Review the evidence for {detail.lower()} with the maintainer.")
-        record(row, evidence, signed and evidence.get("mirror_sha") == nj["mirror_sha"] and nj["mirror_sha"])
+        record(row, evidence, signed and mirror)
         checks.append(row)
 
     follow = nj["follow_up"]

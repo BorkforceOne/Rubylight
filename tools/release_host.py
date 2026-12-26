@@ -6,6 +6,8 @@ import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+from release_prep import release_check as _check, run_items
+
 # These scripts use sibling imports and own the package names and complete driver matrix.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'rust/release'))
 try:
@@ -17,15 +19,6 @@ finally:
 
 REPO = 'RamazanKara/Rubylight'
 PACKAGES = {signed_files.PACKAGE, 'rubylight-linux-x86_64'}
-
-
-def _check(name, status, detail, action='', run=None):
-    row = dict(id=name, status=status, detail=detail)
-    if status != 'passed':
-        row['next'] = action
-    if run:
-        row['url'] = f'https://github.com/{REPO}/actions/runs/{run["id"]}'
-    return row
 
 
 def _runs(get, workflow, sha):
@@ -43,15 +36,12 @@ def _runs(get, workflow, sha):
                  (run['event'] == 'workflow_dispatch' and run.get('head_branch') == 'main'))]
 
 
-def _items(get, run, kind):
-    page = get(REPO, f'actions/runs/{run["id"]}/{kind}?per_page=100')
-    items = (page or {}).get(kind)
-    if items is None or page.get('total_count', len(items)) != len(items):
+def _jobs(get, run):
+    jobs = run_items(get, run, 'jobs')
+    if jobs is None:
         return None
-    if kind == 'jobs':
-        return [job for job in items if job.get('run_id') == run['id'] and job.get('head_sha') == run['head_sha']
-                and job.get('name') and 'conclusion' in job]
-    return items
+    return [job for job in jobs if job.get('run_id') == run['id'] and job.get('head_sha') == run['head_sha']
+            and job.get('name') and 'conclusion' in job]
 
 
 def _state(run):
@@ -96,11 +86,11 @@ def _build(get, runs, sha):
     for run in main:
         if _state(run) != 'passed':
             continue
-        jobs = _items(get, run, 'jobs')
+        jobs = _jobs(get, run)
         if not jobs or not signed_files.BUILT <= {j['name'] for j in jobs if j.get('conclusion') == 'success'}:
             state = 'missing' if jobs is not None else 'unverified'
             continue
-        state = _artifact_state(run, _items(get, run, 'artifacts'), PACKAGES)
+        state = _artifact_state(run, run_items(get, run, 'artifacts'), PACKAGES)
         if state == 'passed':
             builds.append(run)
     if len(builds) > 1:
@@ -114,7 +104,7 @@ def _build(get, runs, sha):
 def _drivers(get, runs, sha):
     action = f'Check python3 rust/release/driver_update.py passed {sha}'
     for run in [r for r in runs or [] if _state(r) == 'passed'][:20]:
-        if driver_update.tested(_items(get, run, 'jobs') or []):
+        if driver_update.tested(_jobs(get, run) or []):
             return _check('driver_update', 'passed', 'Every driver update job passed on this commit', run=run)
     # A comparison is equivalent to driver_update.py's two-tree diff only for
     # an ancestor. GitHub caps changed files at 300 and can collapse renames.
@@ -125,7 +115,7 @@ def _drivers(get, runs, sha):
         base = run.get('head_sha')
         if not re.fullmatch('[a-f0-9]{40}', base or '') or _state(run) != 'passed':
             continue
-        if not driver_update.tested(_items(get, run, 'jobs') or []):
+        if not driver_update.tested(_jobs(get, run) or []):
             continue
         diff = get(REPO, f'compare/{base}...{sha}') or {}
         files = diff.get('files')
@@ -154,12 +144,13 @@ def _signed(get, build, sha, version):
     state = _state(run)
     if state == 'passed':
         kept = signed_files.KEPT + str(build['id'])
-        items = _items(get, run, 'artifacts')
+        items = run_items(get, run, 'artifacts')
         state = _artifact_state(run, items, {kept})
     if state != 'passed':
         return [_check('host_signing', state, f'No confirmed kept artifact for build {build["id"]}', sign, run)]
-    results = [_check('host_signing', 'passed', f'Signing check {run["id"]} kept build {build["id"]}', run=run)]
-    results[0]['artifact_id'] = next(item['id'] for item in items if item['name'] == kept)
+    artifact = next(item['id'] for item in items if item['name'] == kept)
+    signed = _check('host_signing', 'passed', f'Signing check {run["id"]} kept build {build["id"]}',
+                    run=run, artifact_id=artifact)
     # The marker names the SHA-256 of SHA256SUMS, not GitHub's digest of the zip.
     # A dispatch on the right commit can still have tested a different set of files.
     tests = _runs(get, 'driver-update', sha)
@@ -167,8 +158,8 @@ def _signed(get, build, sha, version):
     state = _state(test) if test else ('missing' if tests == [] else 'unverified')
     detail = 'No complete signed driver test confirmed on this commit'
     if state == 'passed':
-        jobs = _items(get, test, 'jobs')
-        artifacts = _items(get, test, 'artifacts')
+        jobs = _jobs(get, test)
+        artifacts = run_items(get, test, 'artifacts')
         markers = {a['name'] for a in artifacts or []
                    if re.fullmatch(signed_files.TESTED + '[a-f0-9]{64}', a.get('name', ''))}
         state = 'unverified' if jobs is None or artifacts is None else 'missing'
@@ -177,10 +168,9 @@ def _signed(get, build, sha, version):
             if state == 'passed':
                 state = 'manual'
                 detail = 'Driver test marker found. Verify the signed bytes, version and SHA256SUMS match.'
-    results.append(_check('signed_driver_update', state, detail, take, test))
-    if state == 'manual':
-        results[-1]['sha256sums'] = markers.pop().removeprefix(signed_files.TESTED)
-    return results
+                digest = next(iter(markers)).removeprefix(signed_files.TESTED)
+                return [signed, _check('signed_driver_update', state, detail, take, test, sha256sums=digest)]
+    return [signed, _check('signed_driver_update', state, detail, take, test)]
 
 
 def inspect(host_sha, version, get):

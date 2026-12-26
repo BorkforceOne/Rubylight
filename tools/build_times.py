@@ -52,7 +52,7 @@ def elapsed(start, end):
 
 def summarize(repo, run, jobs):
     """Keep only actual attempts. GitHub copies earlier successes into partial reruns."""
-    seen, rows, intervals = set(), [], []
+    seen, rows = set(), []
     for job in sorted(jobs, key=lambda j: j['run_attempt']):
         if job['conclusion'] == 'skipped':
             continue
@@ -65,10 +65,6 @@ def summarize(repo, run, jobs):
         unassigned = not job.get('runner_id') and not job.get('steps') and job['conclusion'] == 'cancelled'
         delay = elapsed(job.get('created_at'), end if unassigned else start)
         duration = 0 if unassigned else elapsed(start, end)
-        if duration is None:
-            raise ValueError(f"{repo} run {run['id']} has incomplete job times")
-        if not unassigned:
-            intervals.append((timestamp(start), timestamp(end)))
         phases = {s['name']: elapsed(s.get('started_at'), s.get('completed_at'))
                   for s in job.get('steps', []) if s['name'] in PHASES and s['conclusion'] != 'skipped'}
         rows.append(dict(name=job['name'], attempt=attempt, conclusion=job['conclusion'],
@@ -80,12 +76,11 @@ def summarize(repo, run, jobs):
     last, retry_seconds = attempt_times(rows, timestamp(run['created_at']), run['run_attempt'])
     return dict(repo=repo, id=run['id'], sha=run['head_sha'], conclusion=run['conclusion'],
                 created_at=run['created_at'], last_job_at=last, elapsed_seconds=elapsed(run['created_at'], last),
-                retries=run['run_attempt'] - 1, retry_seconds=retry_seconds, jobs=rows), intervals
+                retries=run['run_attempt'] - 1, retry_seconds=retry_seconds, jobs=rows)
 
 
-def batch(results, pushed_at=None, ready_at=None, approved_at=None):
+def batch(runs, pushed_at=None, ready_at=None, approved_at=None):
     """The selected runs may overlap. Retry time is included in elapsed time."""
-    runs = [run for run, _ in results]
     first = min((run['created_at'] for run in runs), key=timestamp)
     last = max((run['last_job_at'] for run in runs), key=timestamp)
     if pushed_at and elapsed(pushed_at, first) is None:
@@ -94,10 +89,11 @@ def batch(results, pushed_at=None, ready_at=None, approved_at=None):
     ready, approval = elapsed(start, ready_at), elapsed(ready_at, approved_at)
     if ready_at and elapsed(last, ready_at) is None:
         raise ValueError('--ready-at must include the last selected job')
-    if approved_at and approval is None:
+    if approved_at is not None and approval is None:
         raise ValueError('supply --ready-at before --approved-at')
     active, cursor = 0, timestamp(first)
-    intervals = sorted(i for _, spans in results for i in spans)
+    intervals = sorted((timestamp(job['started_at']), timestamp(job['completed_at']))
+                       for run in runs for job in run['jobs'] if job['started_at'] is not None)
     for begin, end in intervals:
         active += max(0, end - max(begin, cursor))
         cursor = max(cursor, end)
@@ -120,7 +116,7 @@ def attempt_times(jobs, first, count):
         attempt = job['attempt']
         starts[attempt] = min(starts.get(attempt, start), start)
         ends[attempt] = max(ends.get(attempt, end), end)
-    if not ends or len(ends) != count or sorted(ends) != list(range(1, count + 1)):
+    if not ends or len(ends) != count or set(ends) != set(range(1, count + 1)):
         raise ValueError('need completed jobs for every attempt')
     if any(starts[n] < ends[n - 1] for n in range(2, count + 1)):
         raise ValueError('retry started before the previous attempt finished')
@@ -129,13 +125,10 @@ def attempt_times(jobs, first, count):
 
 def sample(data, seen):
     """Recheck a saved batch. Count each repository's runs once across both groups."""
+    if data['start_source'] != 'push' or not data['ready_at']:
+        raise ValueError('need an observed push and ready time')
     start, ready = timestamp(data['start_at']), timestamp(data['ready_at'])
-    approval = None if data['approved_at'] is None else timestamp(data['approved_at']) - ready
-    if data['start_source'] != 'push' or ready <= start or data['to_ready_seconds'] != ready - start:
-        raise ValueError('need an observed push and a later ready time matching the saved duration')
-    if approval != data['approval_seconds'] or (approval is not None and approval < 0):
-        raise ValueError('inconsistent approval wait')
-    projects, ends = set(), []
+    projects = set()
     for run in data['runs']:
         repo, number = run['repo'], run['id']
         if repo not in ('Rubylight', 'nightjar') or type(number) is not int or number <= 0:
@@ -144,19 +137,23 @@ def sample(data, seen):
             raise ValueError(f'duplicate run {repo} {number}')
         seen.add((repo, number))
         first, last = timestamp(run['created_at']), timestamp(run['last_job_at'])
-        if not start <= first <= last <= ready or last - first != run['elapsed_seconds']:
+        if last - first != run['elapsed_seconds']:
             raise ValueError(f'inconsistent times for {repo} run {number}')
         end, retry = attempt_times(run['jobs'], first, run['retries'] + 1)
         if timestamp(end) != last or retry != run['retry_seconds']:
             raise ValueError(f"inconsistent retry history for run {number}")
-        ends.append(last)
         if run['conclusion'] == 'success':
             projects.add(repo)
     if projects != {'Rubylight', 'nightjar'}:
         raise ValueError('need a successful run from each project')
-    if max(ends) != timestamp(data['last_job_at']) or max(ends) - start != data['elapsed_seconds']:
-        raise ValueError('inconsistent batch end')
-    return start, ready, approval
+    # Rebuild the same timeline that collection uses, including its ordering checks.
+    actual = batch(data['runs'], data['start_at'], data['ready_at'], data['approved_at'])
+    if ready <= start or timestamp(actual['last_job_at']) != timestamp(data['last_job_at']):
+        raise ValueError('inconsistent batch times')
+    for key in ('elapsed_seconds', 'to_ready_seconds', 'approval_seconds'):
+        if actual[key] != data[key]:
+            raise ValueError(f'inconsistent {key}')
+    return start, ready, actual['approval_seconds']
 
 
 def compare(before, after):

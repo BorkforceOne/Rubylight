@@ -21,6 +21,11 @@ def run(attempt=1):
 
 
 class BuildTimes(unittest.TestCase):
+    def timing_json(self, *args, expected=0):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(bt.main([*args, '--json']), expected, output.getvalue())
+        return json.loads(output.getvalue())
+
     def test_batch_overlapping_runs_gaps_and_approval(self):
         a = bt.summarize('Rubylight', run(), [job('test', 3, 21), job('lint', 5, 10)])
         b = bt.summarize('nightjar', dict(run(), created_at=at(8)),
@@ -61,7 +66,7 @@ class BuildTimes(unittest.TestCase):
         result = bt.batch([b, a])
         self.assertEqual(result['start_at'], at(0))
         self.assertEqual(result['last_job_at'], at(21))
-        self.assertEqual(b[0]['last_job_at'], at(19))
+        self.assertEqual(b['last_job_at'], at(19))
 
     def test_missing_or_unfinished_attempt_is_unavailable(self):
         for metadata in [run(2), dict(run(), status='in_progress')]:
@@ -76,7 +81,7 @@ class BuildTimes(unittest.TestCase):
 
     def test_partial_step_and_missing_queue_timestamp_are_not_zero(self):
         test = dict(job('test', 2, 10), created_at=None, steps=[dict(job('Test Rust', 3, 10), completed_at=None)])
-        result, _ = bt.summarize('Rubylight', run(), [test])
+        result = bt.summarize('Rubylight', run(), [test])
         row, = result['jobs']
         self.assertIsNone(row['start_delay_seconds'])
         self.assertIsNone(row['phases_seconds']['Test Rust'])
@@ -88,24 +93,18 @@ class BuildTimes(unittest.TestCase):
                                                  job('Unsigned', 30, 30, conclusion='skipped')])
         pages = [dict(total_count=3, jobs=[test, job('windows', 3, 20, steps=[job(package, 4, 17)])]),
                  dict(total_count=3, jobs=[sign])]
-        output = io.StringIO()
         with mock.patch('subprocess.check_output', side_effect=map(json.dumps, [run(), pages])) as gh:
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(bt.main(['nightjar:42', '--json']), 0)
+            jobs = self.timing_json('nightjar:42')['runs'][0]['jobs']
         base = 'repos/RamazanKara/nightjar/actions/runs/42'
         pages_command = ['gh', 'api', base + '/jobs?filter=all&per_page=100', '--paginate', '--slurp']
         self.assertEqual([call.args[0] for call in gh.call_args_list], [['gh', 'api', base], pages_command])
-        jobs = json.loads(output.getvalue())['runs'][0]['jobs']
         self.assertEqual([j['phases_seconds'] for j in jobs],
                          [{'Test Rust': 13}, {package: 13}, {'Log in to SimplySign': 2, 'Sign': 7}])
 
     def test_incomplete_pages_and_bad_id_are_rejected(self):
-        output = io.StringIO()
         responses = map(json.dumps, [run(), [dict(total_count=1, jobs=[])]])
         with mock.patch('subprocess.check_output', side_effect=responses):
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(bt.main(['42', '--json']), 1)
-                self.assertIn('unavailable', json.loads(output.getvalue()))
+            self.assertIn('unavailable', self.timing_json('42', expected=1))
             with self.assertRaises(ValueError):
                 bt.fetch('nightjar:42/logs')
 
@@ -113,11 +112,10 @@ class BuildTimes(unittest.TestCase):
         def fake_fetch(spec):
             return bt.summarize('Rubylight', dict(run(), id=int(spec)), [job('test', 3, 5)])
 
-        output = io.StringIO()
-        with mock.patch.object(bt, 'fetch', side_effect=fake_fetch) as fetch, contextlib.redirect_stdout(output):
-            self.assertEqual(bt.main(['42', '21', '42', '--json']), 0)
+        with mock.patch.object(bt, 'fetch', side_effect=fake_fetch) as fetch:
+            runs = self.timing_json('42', '21', '42')['runs']
         self.assertEqual(fetch.call_count, 2)
-        self.assertEqual([row['id'] for row in json.loads(output.getvalue())['runs']], [42, 21])
+        self.assertEqual([row['id'] for row in runs], [42, 21])
 
     def test_local_samples_are_separate_and_never_echo_log_text(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -215,7 +213,8 @@ class Comparison(unittest.TestCase):
         bad['runs'][0]['jobs'][1].update(started_at='2026-12-10T10:00:05Z', execution_seconds=21)
         p.write_text(json.dumps(bad), encoding='utf-8')
         self.assertIn('unavailable', json.loads(self.invoke(self.args + ['--json'], 1)))
-        for changes in [dict(start_source='first run created'), dict(ready_at=None), dict(runs=data['runs'][:1]),
+        for changes in [dict(approved_at='', approval_seconds=None), dict(elapsed_seconds=123),
+                        dict(start_source='first run created'), dict(ready_at=None), dict(runs=data['runs'][:1]),
                         dict(runs=[data['runs'][0], dict(data['runs'][1], conclusion='failure')]),
                         dict(ready_at='2026-12-10T10:00:24Z', to_ready_seconds=24, approval_seconds=31),
                         dict(to_ready_seconds=29), dict(approval_seconds=9), dict(start_at=123)]:
