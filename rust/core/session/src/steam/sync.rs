@@ -408,6 +408,29 @@ pub fn reconcile(
     )
 }
 
+/// While Playnite supplies new games, still retire Steam's own uninstalls.
+/// Shortcuts can be absent simply because shortcut discovery is off.
+pub fn prune_uninstalled(apps: &mut Vec<Value>, discovery: &super::Discovery) -> bool {
+    let installed: HashSet<_> = discovery
+        .games
+        .iter()
+        .filter(|g| g.installed)
+        .map(|g| g.appid)
+        .collect();
+    let before = apps.len();
+    apps.retain(|app| {
+        let Some(id) = app_id_of(app) else {
+            return true;
+        };
+        !library::synced_by(app, "steam")
+            || is_shortcut_app(app)
+            || installed.contains(&id)
+            || !discovery.allows_removal(app, Some(id))
+            || edited_outside(app, &expected_cmd(app, id))
+    });
+    apps.len() != before
+}
+
 /// Like [`reconcile`], refusing to delete auto-synced apps whose Steam library or
 /// manifest could not be read cleanly.
 pub fn reconcile_checked(

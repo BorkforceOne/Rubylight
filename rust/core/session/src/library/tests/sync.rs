@@ -663,3 +663,34 @@ fn externally_edited_launcher_app_is_handed_over_even_if_uninstalled_or_aged_out
     assert_eq!(apps[0].get(SYNCED_BY), None);
     assert_eq!(apps[0][MANAGED], "manual");
 }
+
+#[test]
+fn playnite_leaves_launcher_cleanup_to_each_readable_store() {
+    let settings = Settings::default();
+    let mut game = mirage();
+    game.source = Source::Epic;
+    let read = [Source::Epic];
+    let mut apps = Vec::new();
+    reconcile(
+        &mut apps,
+        std::slice::from_ref(&game),
+        &settings,
+        &read,
+        &[],
+    );
+    assert_eq!(apps.len(), 1);
+    let mut edited = apps[0].clone();
+    edited["cmd"] = json!("custom");
+    apps.push(edited);
+    apps.push(json!({"name":"Manual", "launcher-source":"epic", "launcher-id":"abc"}));
+    assert!(!prune_uninstalled(&mut apps, &[game], &settings, &read).changed());
+    assert!(!prune_uninstalled(&mut apps, &[], &settings, &[]).changed());
+    let keep = sync_settings("library_autosync_remove_uninstalled = false\n");
+    assert!(!prune_uninstalled(&mut apps, &[], &keep, &read).changed());
+    assert_eq!(
+        prune_uninstalled(&mut apps, &[], &settings, &read).removed,
+        1
+    );
+    assert_eq!(apps[0]["cmd"], "custom");
+    assert_eq!(apps[1]["name"], "Manual");
+}

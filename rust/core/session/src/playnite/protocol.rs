@@ -73,10 +73,27 @@ pub fn parse(line: &str) -> Message {
 /// [`parse`], with `local` turning a time without an offset (this PC's wall clock,
 /// read as if UTC) into Unix seconds; `None` when it can't.
 pub fn parse_with(line: &str, local: &dyn Fn(i64) -> Option<i64>) -> Message {
+    parse_checked(line, local).0
+}
+
+/// A malformed line or skipped game makes an otherwise complete snapshot
+/// unsuitable for deciding which games disappeared.
+pub fn parse_checked(line: &str, local: &dyn Fn(i64) -> Option<i64>) -> (Message, bool) {
     let Ok(message) = serde_json::from_str::<Value>(line.trim_start_matches('\u{feff}').trim())
     else {
-        return Message::Other;
+        return (Message::Other, false);
     };
+    let parsed = parse_message(&message, local);
+    let valid = match &parsed {
+        Message::Games(games) => message["payload"]
+            .as_array()
+            .is_some_and(|all| all.len() == games.len()),
+        _ => message["type"].is_string(),
+    };
+    (parsed, valid)
+}
+
+fn parse_message(message: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Message {
     match message.get("type").and_then(Value::as_str).unwrap_or("") {
         "snapshotStart" => Message::SnapshotStart,
         "snapshotComplete" => Message::SnapshotComplete,

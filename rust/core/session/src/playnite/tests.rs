@@ -678,3 +678,41 @@ fn renamed_playnite_app_is_handed_over_before_uninstalled_pruning() {
     assert_eq!(apps[0]["name"], "User Renamed");
     assert_eq!(apps[0].get("synced-by"), None);
 }
+
+#[test]
+fn deletion_from_playnite_only_retires_untouched_synced_games() {
+    let games = [game("aa", "Kart", None), game("bb", "Rally", None)];
+    let mut apps = vec![];
+    reconcile(
+        &mut apps,
+        &games,
+        &Settings::from_config(&Config::default()),
+        0,
+        &Artwork::default(),
+        true,
+        &[],
+    );
+    assert_eq!(apps.len(), 2);
+    let mut edited = apps[0].clone();
+    edited["name"] = json!("Renamed");
+    apps.push(edited);
+    apps.push(json!({"name":"Manual", "playnite-id":"cc"}));
+    assert!(prune_missing(&mut apps, &games[1..]));
+    assert_eq!(apps.len(), 3);
+    assert_eq!(apps[0]["name"], "Rally");
+    assert_eq!(apps[1]["name"], "Renamed");
+    assert_eq!(apps[2]["name"], "Manual");
+    assert!(!prune_missing(&mut apps, &games[1..]));
+}
+
+#[test]
+fn bad_playnite_batches_cannot_prove_that_a_game_was_deleted() {
+    for line in [
+        "{",
+        r#"{"type":"games"}"#,
+        r#"{"type":"games","payload":[{}]}"#,
+    ] {
+        assert!(!parse_checked(line, &Some).1);
+    }
+    assert!(parse_checked(r#"{"type":"games","payload":[]}"#, &Some).1);
+}

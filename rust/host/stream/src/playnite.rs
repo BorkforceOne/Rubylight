@@ -53,12 +53,14 @@ fn now() -> i64 {
 /// What the plugin last reported.
 #[derive(Default)]
 struct Catalog {
+    can_prune: bool,
     games: Vec<Game>,
     categories: Vec<(String, String)>,
     plugins: Vec<(String, String)>,
     at: Option<Instant>,
 }
 static CATALOG: Mutex<Catalog> = Mutex::new(Catalog {
+    can_prune: false,
     games: vec![],
     categories: vec![],
     plugins: vec![],
@@ -75,6 +77,7 @@ fn snapshot() -> Result<()> {
     let _connection = CONNECTION.lock().unwrap_or_else(PoisonError::into_inner);
     let pipe = Pipe::connect(&json!({"type":"hello","role":"sunshine","pid":std::process::id()}))
         .context("connecting to the Playnite plugin for library sync")?;
+    let mut can_prune = false;
     let mut games = vec![];
     let (mut categories, mut plugins) = (vec![], vec![]);
     let (mut started, mut asked, mut complete) = (false, false, false);
@@ -84,14 +87,19 @@ fn snapshot() -> Result<()> {
         match pipe.lines.recv_timeout(Duration::from_millis(250)) {
             Ok(line) => {
                 last = Instant::now();
-                match playnite::parse_with(&line, &butterpollo_win_io::playnite::local_to_utc) {
+                let (message, valid) =
+                    playnite::parse_checked(&line, &butterpollo_win_io::playnite::local_to_utc);
+                can_prune &= valid;
+                match message {
                     Message::SnapshotStart => {
                         started = true;
+                        can_prune = true;
                         games.clear();
                     }
                     Message::SnapshotComplete => complete = true,
                     Message::Games(batch) => {
                         let room = MAX_PLAYNITE_GAMES.saturating_sub(games.len());
+                        can_prune &= batch.len() <= room;
                         if room > 0 {
                             games.extend(batch.into_iter().take(room));
                         }
@@ -131,6 +139,7 @@ fn snapshot() -> Result<()> {
         "Playnite library snapshot received"
     );
     *CATALOG.lock().unwrap_or_else(PoisonError::into_inner) = Catalog {
+        can_prune,
         games,
         categories,
         plugins,
@@ -309,11 +318,10 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         bail!("Playnite is not running");
     }
     snapshot()?;
-    let games = CATALOG
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .games
-        .clone();
+    let (games, can_prune) = {
+        let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
+        (catalog.games.clone(), catalog.can_prune)
+    };
     // Pre-filter artwork conversions to installed non-excluded/non-dismissed games plus any
     // games already present in `h.apps`: converting covers for hundreds of uninstalled games
     // starves installed games' CoverBudget and causes infinite convert-and-sweep thrashing.
@@ -392,6 +400,10 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         .collect();
     let changed = crate::steam::update_library(h, |apps, document| {
         let dismissed = crate::library::dismissed(document);
+        let removed = can_prune
+            && settings.auto_sync
+            && settings.remove_uninstalled
+            && playnite::prune_missing(apps, &games);
         let synced = playnite::reconcile(
             apps,
             &games,
@@ -401,7 +413,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
             settings.auto_sync,
             &dismissed,
         );
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced
+        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | removed
     })?;
     if changed {
         tracing::info!(games = games.len(), "Playnite library synced");

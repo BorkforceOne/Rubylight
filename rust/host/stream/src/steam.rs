@@ -97,7 +97,7 @@ fn sync_inner(h: &Shared) -> Result<Outcome> {
     )
 }
 /// While Playnite syncs the library its export brings the Steam games too, so the Steam
-/// sync stands aside as the other launchers' does and no game is added twice.
+/// sync only removes its own uninstalls and no game is added twice.
 fn sync_beside(
     h: &Shared,
     settings: &Settings,
@@ -105,8 +105,11 @@ fn sync_beside(
     playnite: bool,
 ) -> Result<Outcome> {
     if playnite {
+        let changed = settings.enabled
+            && settings.remove_uninstalled
+            && update_apps(h, |apps| steam::prune_uninstalled(apps, discovery))?;
         return Ok(Outcome {
-            changed: false,
+            changed,
             games: discovery.games.len(),
             importable: discovery
                 .games
