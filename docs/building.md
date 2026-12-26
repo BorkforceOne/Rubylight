@@ -201,6 +201,22 @@ The report shows the scope of the run, time spent, outstanding checks and the
 next step. Each completed check updates the summary, so an interrupted run
 keeps its results. Full logs stay in the run folder.
 
+To see both platforms together, run `python3 tools/dev.py check --local` on
+clean Linux and Windows checkouts of the same commit against the same base.
+Copy the Windows run's `summary.json` from the directory printed beside
+`Logs` to a location outside the Linux checkout. Then on Linux run
+
+```sh
+python3 tools/dev.py handoff --windows ../windows-summary.json --json
+```
+
+Use a summary from a worker you trust. The command reconstructs both check
+lists and rejects a different diff, missing tests, unfinished work or a
+focused run. It cannot authenticate the file's origin. The Linux rows keep
+their original results. Check `windows.covered` for platform skips the Windows
+run covered and `remaining` for outstanding work. The command leaves both
+summaries untouched.
+
 For automation use `python3 tools/dev.py handoff --json`. It exits zero only
 when the selected scope passed and still matches this checkout. `status` is
 `partial` for skips, including work assigned with `--elsewhere`, even when

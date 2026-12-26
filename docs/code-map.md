@@ -16,7 +16,7 @@ What a file does stands in its own header, where `find` and `index` read it. `py
 | Where have bugs been found? | `python tools/code_map.py hot rust/windows` lists fix commits per file |
 | Which checks cover my change? | `python3 tools/dev.py check --local --dry-run` or `tools\dev.ps1 check -Local -DryRun` |
 | Where do I start a fix? | `python3 tools/dev.py plan controller deadzone` suggests files and tests. The diff selects checks. Add `--json` for scripts. |
-| What did the last agent check? | `python3 tools/dev.py handoff` shows the latest local results and outstanding work, and checks whether the checkout changed. Pass the run folder for an older run. |
+| What did the last agent check? | `python3 tools/dev.py handoff` checks the latest local results against this checkout. Pass the run folder for an older run. On Linux, add [`--windows`](building.md#pick-up-a-check-run) with the matching Windows summary to see which platform checks remain. |
 | What still blocks a release? | `python3 tools/release_prep.py --status` checks both repositories. [Release evidence and timing](../rust/release/README.md#resume-a-release) explains `--evidence` and `tools/build_times.py`. Test with `python3 -m unittest discover -s tools -p 'test_release*.py'` and `python3 tools/test_build_times.py`. |
 | What depends on the GitHub owner? | `python3 tools/repo_references.py --group workflows` lists the automation references in both trees. [Review a repository move](building.md#review-a-repository-move) covers update URLs and the offline fork tests. |
 | Check one folder? | `python3 tools/dev.py check --local --paths rust/core/session/src/library` accepts files and directories together |

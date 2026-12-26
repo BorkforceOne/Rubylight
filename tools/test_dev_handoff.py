@@ -4,6 +4,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import dev
+import dev_handoff
 
 
 class Handoff(unittest.TestCase):
@@ -135,3 +136,98 @@ class Handoff(unittest.TestCase):
         data = self.handoff(code=1)
         self.assertEqual(data['status'], 'failed')
         self.assertIn('tools-py.log', data['next'])
+
+    def pair(self, *extra_paths):
+        # A committed host edit with a Windows-only dependant and a service edit
+        # that also selects the Windows release tests. Run both real selectors.
+        def write(path, body=''):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(body)
+
+        def commit():
+            dev.git('add', '.', root=self.root)
+            dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                    '-c', 'commit.gpgSign=false', 'commit', '-qm', 'change', root=self.root)
+
+        write('Cargo.toml', '[workspace]\nmembers=["rust/host/stream","tests/host"]')
+        write('rust/host/stream/Cargo.toml', '[package]\nname="stream"')
+        write('tests/host/Cargo.toml', '[package]\nname="integration"\n[dependencies.stream]\npath="../../rust/host/stream"')
+        write('tests/interop/Cargo.toml')
+        commit()
+        base = dev.git('rev-parse', 'HEAD', root=self.root).strip()
+        for path in ('rust/host/stream/src/lib.rs', 'rust/service/src/main.rs', *extra_paths):
+            write(path)
+        commit()
+        plan = dev.plan
+        for platform, ref in [('linux', 'HEAD^'), ('win32', base)]:
+            with mock.patch.object(dev_handoff, 'sys', platform=platform):
+                self.assertEqual(self.check('--local', '--base', ref,
+                                            select=lambda *a, **k: plan(*a, platform=platform, **k)), 0)
+            run = max((self.logs / 'checkout').glob('*/summary.json'))
+            if platform == 'linux':
+                self.linux = run
+        self.windows = run
+        data = json.loads(run.read_text())
+        data['worktree'] = r'C:\other\checkout'
+        run.write_text(json.dumps(data))
+        return data
+
+    def test_windows_covers_its_own_skips_and_preserves_original_results(self):
+        windows = self.pair()
+        raw = self.linux.read_bytes()
+        local = self.handoff(str(self.linux), code=1)
+        report = self.handoff(str(self.linux), '--windows', str(self.windows.parent))
+        self.assertEqual(report['status'], 'passed')
+        self.assertEqual(report['local_status'], 'partial')
+        self.assertEqual(report['remaining'], [])
+        self.assertEqual(report['windows']['covered'], ['host-windows', 'interop', 'service', 'release-py-win'])
+        self.assertEqual(report['windows']['worktree'], windows['worktree'])
+        self.assertEqual(report['windows']['checks'][0]['check_only'], ['integration'])
+        self.assertEqual(report['checks'], local['checks'])
+        self.assertEqual(self.linux.read_bytes(), raw)
+        self.assertEqual(json.loads(self.windows.read_text()), windows)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.main(['handoff', str(self.linux), '--windows', str(self.windows)]), 0)
+        self.assertIn('partial', out.getvalue())
+        self.assertIn('Combined: passed', out.getvalue())
+
+    def test_windows_does_not_clear_a_missing_local_android_sdk(self):
+        with mock.patch.object(dev, 'android_sdk_dir', return_value=None):
+            self.pair('client/app/build.gradle')
+            report = self.handoff(str(self.linux), '--windows', str(self.windows), code=1)
+        self.assertEqual(report['remaining'], ['app'])
+        self.assertEqual(report['status'], 'partial')
+        self.assertIn('app', report['next'])
+
+    def test_only_matching_complete_windows_coverage_counts(self):
+        win = self.pair()
+        host, *rest = win['checks']
+        changes = [dict(head='other'), dict(platform='linux'), dict(fingerprint='different'),
+                   dict(paths=[]), dict(status='partial'), dict(finished=False), dict(passed=False),
+                   dict(remaining=['host']), dict(elsewhere=['service']), dict(checks=rest),
+                   dict(checks=[host, *rest, host])]
+        for key, value in [('fast', True), ('local', False), ('paths', win['paths']),
+                           ('base', 'other'), ('merge_base', 'other')]:
+            changes.append(dict(scope=dict(win['scope'], **{key: value})))
+        for key, value in [('coverage', 'compile'), ('features', ['extra']), ('binary', 'one'),
+                           ('items', []), ('check_only', []), ('result', 'FAIL'), ('result', 'SKIP')]:
+            changes.append(dict(checks=[dict(host, **{key: value}), *rest]))
+        for change in changes:
+            with self.subTest(field=next(iter(change))):
+                self.windows.write_text(json.dumps(dict(win, **change)))
+                self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+
+    def test_malformed_reports_and_dirty_checkouts_are_not_combined(self):
+        win = self.pair()
+        duplicate = '{"passed": false, ' + json.dumps(win)[1:]
+        for text in ('[', 'null', '{}', duplicate, json.dumps(dict(win, checks=None)), json.dumps(dict(win, scope=None))):
+            self.windows.write_text(text)
+            self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+        self.windows.write_text(json.dumps(win))
+        local = self.linux.read_bytes()
+        self.linux.write_text(json.dumps(dict(json.loads(local), checks=win['checks'])))
+        self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+        self.linux.write_bytes(local)
+        self.file.write_bytes(b'changed again')
+        self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])

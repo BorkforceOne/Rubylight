@@ -1,7 +1,7 @@
 """Run the smallest set of checks for what changed in this worktree.
 
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
-       python tools/dev.py handoff [RUN] [--json]
+       python tools/dev.py handoff [RUN] [--windows RUN] [--json]
        python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
