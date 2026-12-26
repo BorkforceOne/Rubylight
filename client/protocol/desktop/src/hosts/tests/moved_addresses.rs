@@ -397,6 +397,10 @@ fn an_older_failed_check_does_not_take_a_pc_offline_that_answered_as_a_new_one()
     assert_eq!(hosts.list.len(), 1);
     let host = &hosts.list[0];
     assert_eq!((host.reach, host.checking), (Reach::Online, false));
+    assert!(
+        !host.latest_poll().paired,
+        "the answer was to a different card's poll"
+    );
     let late = Event::Info {
         id,
         seq: 1,
@@ -411,6 +415,10 @@ fn an_older_failed_check_does_not_take_a_pc_offline_that_answered_as_a_new_one()
         !host.polling && host.background_poll.is_none(),
         "asked again when due"
     );
+    hosts.list[0].poll_seq += 1;
+    assert!(!hosts.list[0].latest_poll().paired, "still waiting");
+    info_lands(&mut hosts, id, native_info_of("desk", true));
+    assert!(hosts.list[0].latest_poll().paired);
 }
 
 /// A router that gives the PC another address every day: each poll and each wake asks all the

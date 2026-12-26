@@ -422,7 +422,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             if (model != null) views.pcRemoved();
             return;
         }
-        // An automatic start and a wake wait on the polls themselves, so each one reloads as long as they last.
+        // An automatic start and a wake wait on the polls themselves, so check each one for a reload.
         // Otherwise every poll reports the PC, changed or not, and only news is worth reading the page again for.
         boolean waitsOnPolls = auto != Auto.OFF || playWhenReady || wakePressedOnHome || isWakeWaiting();
         if (waitsOnPolls || drawn.changed(drawnFrom(feed.host(hostUuid)), feed.checking(hostUuid))) {
@@ -511,8 +511,11 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         final ComputerDetails computer = new ComputerDetails(current);
         drawn.set(drawnFrom(current), feed.checking(hostUuid));
         final String signature = LibraryActivity.signature(Collections.singletonList(computer));
+        final boolean changed = !signature.equals(loadedSignature);
+        // A poll of another PC must not replace the live recovery read with a cached redraw.
+        if (auto == Auto.NETWORK && !changed) return;
         // An automatic start acts only on a live page: a redraw of what the page has will not do.
-        final boolean refresh = !quiet() && (!signature.equals(loadedSignature) || (auto == Auto.GOING && !modelLive));
+        final boolean refresh = !quiet() && (changed || (auto == Auto.GOING && !modelLive));
         loadedSignature = signature;
         final int mine = ++generation;
         final int starVersion = favouriteVersion, hideVersion = hiddenVersion;
@@ -616,6 +619,9 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             actOnHomeWake();
             if (done) {
                 views.setLoading(false);
+                if (auto == Auto.NETWORK && live) {
+                    openPlay.onNetworkRead(snapshot.host(hostUuid));
+                }
                 if (auto == Auto.GOING && !openPlay.autoActed) {
                     if (live) openPlay.actOnAuto();
                 } else if (playWhenReady && !isWakeWaiting() && (auto != Auto.GOING || live)) {

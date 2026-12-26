@@ -72,14 +72,15 @@ public final class OpenPlayModel {
         }
     }
 
-    /** The countdown and the time a stream must last, in ms; the model's, or these as a start only runs after it answered. */
+    /** Countdown, time a stream must last and maximum wait for a reply after network recovery, in ms. */
     static long[] timing() {
         try {
             JSONObject ok = ask(new JSONObject().put("op", "timing"));
-            if (ok != null) return new long[] {ok.getLong("countdown_ms"), ok.getLong("settled_ms")};
+            if (ok != null) return new long[] {ok.getLong("countdown_ms"), ok.getLong("settled_ms"),
+                    ok.getLong("network_settle_ms")};
         } catch (JSONException e) {
             LimeLog.warning("Automatic start: bad answer: " + e);
         }
-        return new long[] {3000, 10000};
+        return new long[] {3000, 10000, 6000};
     }
 }

@@ -25,8 +25,7 @@ const START_LIMIT: Duration = Duration::from_secs(45);
 /// How long a sign-in start waits for the network before it opens as usual.
 const NETWORK_LIMIT: Duration = Duration::from_secs(60);
 
-/// After the network came back: longer than a poll, so the countdown never names a PC not yet heard from.
-const NETWORK_SETTLE: Duration = Duration::from_secs(6);
+const NETWORK_SETTLE: Duration = Duration::from_millis(policy::NETWORK_SETTLE_MS);
 
 /// The game an automatic start goes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +111,13 @@ pub struct HostSeen {
     pub reads: Option<SessionReads>,
 }
 
+/// The latest poll requested for the target PC and whether that very poll confirmed the pairing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Poll {
+    pub seq: u64,
+    pub paired: bool,
+}
+
 /// What the launcher shows now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
@@ -124,6 +130,7 @@ pub struct Seen {
     pub waking: bool,
     /// Only looked at before the countdown.
     pub network: bool,
+    pub poll: Poll,
     /// A launch, connection, PIN or prompt is under way.
     pub busy: bool,
     pub streaming: bool,
@@ -161,7 +168,8 @@ pub struct Run {
     /// Started by the system at sign-in, which may be ahead of the network and of the PC.
     at_sign_in: bool,
     network_down_since: Option<Instant>,
-    settled_at: Option<Instant>,
+    /// Deadline and last poll already requested when the network came back.
+    settling: Option<(Instant, u64)>,
     /// The session reads asked by the end of the countdown: only a later one says who plays now.
     session_reads_before: u64,
 }
@@ -173,7 +181,7 @@ impl Run {
             phase: Phase::Hold,
             at_sign_in: false,
             network_down_since: None,
-            settled_at: None,
+            settling: None,
             session_reads_before: 0,
         }
     }
@@ -221,10 +229,13 @@ impl Run {
                     );
                 }
                 if self.network_down_since.take().is_some() {
-                    self.settled_at = Some(now + NETWORK_SETTLE);
+                    self.settling = Some((now + NETWORK_SETTLE, seen.poll.seq));
                     return Step::Repoll;
                 }
-                if self.settled_at.is_some_and(|at| now < at) {
+                if let Some((deadline, before)) = self.settling
+                    && now < deadline
+                    && !(seen.poll.seq > before && seen.poll.paired)
+                {
                     return Step::Wait;
                 }
                 self.phase = Phase::Counting {
@@ -759,10 +770,10 @@ impl crate::App {
         }
     }
 
-    fn open_play_seen(&self, host: u64) -> Seen {
-        let host = self.hosts.get(host);
+    fn open_play_seen(&self, run: &Run) -> Seen {
+        let host = self.hosts.get(run.target.host);
+        let game = &run.target.game;
         let dialog = &self.launcher.dialog;
-        let holding = self.open_play.run.as_ref().is_some_and(Run::holding);
         Seen {
             pin_screen: self
                 .launcher
@@ -791,16 +802,22 @@ impl crate::App {
                     Apps::Loading => AppsSeen::Loading,
                     Apps::Failed(why) => AppsSeen::Failed(why.clone()),
                     Apps::Loaded(apps) => {
-                        let game = self.open_play.run.as_ref().map(|r| &r.target.game);
                         let pairs: Vec<(i32, &str)> =
                             apps.iter().map(|a| (a.id, a.uuid.as_str())).collect();
-                        AppsSeen::Loaded(game.and_then(|g| {
-                            console::saved_classic_app(&pairs, &g.install_id, g.app_id)
-                        }))
+                        AppsSeen::Loaded(console::saved_classic_app(
+                            &pairs,
+                            &game.install_id,
+                            game.app_id,
+                        ))
                     }
                 },
             }),
-            network: !holding || host.is_none_or(|h| crate::network::has_route(&h.record.address)),
+            network: !run.holding()
+                || host.is_none_or(|h| crate::network::has_route(&h.record.address)),
+            poll: host
+                .filter(|h| h.record.unique_id == game.host)
+                .map(|h| h.latest_poll())
+                .unwrap_or_default(),
             waking: self.waking.host().is_some(),
             busy: self.launch_pending()
                 || self.pin_pending.is_some()
@@ -856,7 +873,7 @@ impl crate::App {
             self.open_play.run = None;
             return;
         }
-        let seen = self.open_play_seen(host);
+        let seen = self.open_play_seen(run);
         let Some(run) = self.open_play.run.as_mut() else {
             return;
         };

@@ -1160,6 +1160,7 @@ fn away_wake_outcome_awake_waits_for_online_reach_without_disarming_open_play() 
         }),
         waking,
         network: true,
+        poll: Default::default(),
         busy: false,
         streaming: false,
         left_by_player: false,
