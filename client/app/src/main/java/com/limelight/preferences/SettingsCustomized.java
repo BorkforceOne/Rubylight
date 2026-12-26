@@ -118,6 +118,8 @@ final class SettingsCustomized {
                     return !context.getSystemService(android.app.LocaleManager.class).getApplicationLocales().isEmpty();
                 }
                 break;
+            case "controller_button_mapping":
+                return !ControllerMapLayers.mainModels(context).isEmpty();
             case "radial_wheel_places":
                 return !WheelSlots.saved(context).isEmpty();
             case "gpu_driver":

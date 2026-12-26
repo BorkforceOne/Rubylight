@@ -337,19 +337,26 @@ public final class ControllerMapLayers {
         }
     }
 
+    static java.util.Set<String> mainModels(Context context) {
+        java.util.Set<String> models = new java.util.TreeSet<>();
+        for (String key : ControllerButtonMap.savedModels(context)) {
+            if (!ControllerButtonMap.load(context, key).isEmpty()) models.add(key);
+        }
+        for (String key : ControllerAxisMap.savedModels(context)) {
+            if (!ControllerAxisMap.load(context, key).isEmpty()) models.add(key);
+        }
+        return models;
+    }
+
     /**
      * The controllers that have a main mapping, with their names. One saved before names were kept has the name a PC or game
      * knows it by, else null.
      */
     static Map<String, String> mainNames(Context context) {
-        java.util.Set<String> models = new java.util.TreeSet<>(ControllerButtonMap.savedModels(context));
-        for (String key : ControllerAxisMap.savedModels(context)) {
-            if (!ControllerAxisMap.load(context, key).isEmpty()) models.add(key);
-        }
         SharedPreferences prefs = prefs(context);
         JSONObject names = read(prefs.getString(NAMES, null));
         Map<String, String> found = new LinkedHashMap<>();
-        for (String key : models) {
+        for (String key : mainModels(context)) {
             String name = names.optString(key, "");
             for (Object stored : name.isEmpty() ? prefs.getAll().values() : Collections.emptyList()) {
                 JSONObject controls = stored instanceof String ? read((String) stored).optJSONObject(key) : null;

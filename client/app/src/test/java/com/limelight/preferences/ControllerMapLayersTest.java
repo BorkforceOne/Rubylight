@@ -59,6 +59,31 @@ public class ControllerMapLayersTest {
         return ControllerMapLayers.forStream(app, scope, PAD);
     }
 
+    private boolean mainMappingListed() {
+        android.content.SharedPreferences prefs = android.preference.PreferenceManager.getDefaultSharedPreferences(app);
+        return SettingsCustomized.changed(app, "controller_button_mapping", prefs, prefs.getAll());
+    }
+
+    @Test
+    public void customizedSettingsShowsOnlyActiveMainRemaps() {
+        remap(pc, PAD, ControllerMapLayers.button(A), B);
+        remap(game, PAD, ControllerMapLayers.button(A), X);
+        assertFalse(mainMappingListed());
+        ControllerButtonMap buttons = new ControllerButtonMap();
+        buttons.put(A, X);
+        buttons.save(app, PAD);
+        assertTrue(mainMappingListed());
+        new ControllerButtonMap().save(app, PAD);
+        assertFalse(mainMappingListed());
+
+        ControllerAxisMap axes = new ControllerAxisMap();
+        axes.setAxis(0, 2, true);
+        axes.save(app, PAD);
+        assertTrue(mainMappingListed());
+        new ControllerAxisMap().save(app, PAD);
+        assertFalse(mainMappingListed());
+    }
+
     @Test
     public void eachControlIsDecidedAloneByTheTopLayerThatNamesIt() {
         ControllerButtonMap main = new ControllerButtonMap();

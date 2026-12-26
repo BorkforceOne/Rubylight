@@ -86,6 +86,33 @@ fn open_remapping(f: &mut Frames) -> Vec<Command> {
 }
 
 #[test]
+fn customized_only_lists_remaps_on_the_page_that_owns_them() {
+    let (mut f, _) = with_paddles();
+    let pc = f.hosts.list[0].id;
+    let mut maps = crate::controller_layers::ScopeMaps::new();
+    maps.entry(KEY.into())
+        .or_default()
+        .set_button(PADDLE1, Some(Target::To(0)));
+    f.hosts.list[0].record.save_pc_maps(maps.clone());
+    f.l.open_host_settings(pc, &f.hosts.list[0]);
+    f.settle();
+    click_customized(&mut f);
+    assert!(shows(&f, "Button remapping"));
+    assert_eq!(f.l.settings_view.found.iter().sum::<usize>(), 1);
+
+    f.l.open_app_settings(pc, &f.hosts.list[0], game_one());
+    f.settle();
+    click_customized(&mut f);
+    assert!(!shows(&f, "Button remapping"), "inherited from the PC");
+    f.hosts.list[0].record.save_game_maps("game-one", 7, maps);
+    f.l.open_app_settings(pc, &f.hosts.list[0], game_one());
+    f.settle();
+    click_customized(&mut f);
+    assert!(shows(&f, "Button remapping"));
+    assert_eq!(f.l.settings_view.found.iter().sum::<usize>(), 1);
+}
+
+#[test]
 fn a_pc_and_a_game_have_button_remapping_and_a_profile_has_not() {
     let (mut f, _) = with_paddles();
     let pc = f.hosts.list[0].id;

@@ -563,6 +563,8 @@ pub(in crate::ui) fn setting_row(
         });
     // A PC's, game's or profile's page lists what it sets itself, not what the main settings changed.
     let customized = match &rows.layer {
+        // Remaps have their own storage. The row checked the layer being edited.
+        Some(_) if id == "controller_buttons" => held,
         Some((_, overrides)) => !keys.is_empty() && overrides.has(keys),
         None => changed,
     };
