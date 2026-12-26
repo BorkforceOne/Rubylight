@@ -595,11 +595,21 @@ float2 yuv420Block(uint2 id, bool menu, out float4 y) {
     chromaPlane[id] = uv;
     return uv;
 }
-// Right-column chroma-light samples shared across each 8x8 threadgroup so
-// `gtid.x > 0` reuses its left neighbour's right column instead of re-reading
-// and re-converting two source pixels per 2x2 block.
-groupshared float3 yuv420Right0[8][8];
-groupshared float3 yuv420Right1[8][8];
+// The left chroma tap needs only the sum of the neighbouring block's
+// right column. Share one float3 per block and keep the filter's addition order.
+groupshared float3 yuv420RightSum[8][8];
+float2 yuv420Chroma(uint2 at, uint2 tid, float3 l00, float3 l10, float3 l01, float3 l11) {
+    float3 leftSum;
+    if (tid.x > 0) {
+        leftSum = yuv420RightSum[tid.y][tid.x - 1];
+    } else if (at.x == 0) {
+        leftSum = l00 + l01;
+    } else {
+        float2 left = float2(at.x - 1, at.y);
+        leftSum = chroma_sample_at(left, false) + chroma_sample_at(left + float2(0, 1), false);
+    }
+    return chromaCode(chromaCodes((leftSum + 2 * (l00 + l01) + l10 + l11) * 0.125));
+}
 float4 yuv420LumaAndLight(uint2 at, out float3 l00, out float3 l10, out float3 l01, out float3 l11) {
     float4 y;
     // Each store follows its code, keeping live temporaries minimal for fxc.
@@ -620,25 +630,11 @@ void yuv420_cs(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID) {
     float3 l00 = 0, l10 = 0, l01 = 0, l11 = 0;
     if (active) {
         yuv420LumaAndLight(at, l00, l10, l01, l11);
-        yuv420Right0[gtid.y][gtid.x] = l10;
-        yuv420Right1[gtid.y][gtid.x] = l11;
+        yuv420RightSum[gtid.y][gtid.x] = l10 + l11;
     }
     GroupMemoryBarrierWithGroupSync();
     if (active) {
-        float3 left0;
-        float3 left1;
-        if (gtid.x > 0) {
-            left0 = yuv420Right0[gtid.y][gtid.x - 1];
-            left1 = yuv420Right1[gtid.y][gtid.x - 1];
-        } else if (at.x == 0) {
-            left0 = l00;
-            left1 = l01;
-        } else {
-            float2 left = float2(at.x - 1, at.y);
-            left0 = chroma_sample_at(left, false);
-            left1 = chroma_sample_at(left + float2(0, 1), false);
-        }
-        chromaPlane[id.xy] = chromaCode(chromaCodes((left0 + left1 + 2 * (l00 + l01) + l10 + l11) * 0.125));
+        chromaPlane[id.xy] = yuv420Chroma(at, gtid.xy, l00, l10, l01, l11);
     }
 }
 // The menu passes run over the panel's blocks only, `menuBlocks` of the
@@ -877,25 +873,11 @@ void yuv420_focus_cs(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, u
     float3 l00 = 0, l10 = 0, l01 = 0, l11 = 0;
     if (active) {
         y = yuv420LumaAndLight(at, l00, l10, l01, l11);
-        yuv420Right0[gtid.y][gtid.x] = l10;
-        yuv420Right1[gtid.y][gtid.x] = l11;
+        yuv420RightSum[gtid.y][gtid.x] = l10 + l11;
     }
     GroupMemoryBarrierWithGroupSync();
     if (active) {
-        float3 left0;
-        float3 left1;
-        if (gtid.x > 0) {
-            left0 = yuv420Right0[gtid.y][gtid.x - 1];
-            left1 = yuv420Right1[gtid.y][gtid.x - 1];
-        } else if (at.x == 0) {
-            left0 = l00;
-            left1 = l01;
-        } else {
-            float2 left = float2(at.x - 1, at.y);
-            left0 = chroma_sample_at(left, false);
-            left1 = chroma_sample_at(left + float2(0, 1), false);
-        }
-        float2 uv = chromaCode(chromaCodes((left0 + left1 + 2 * (l00 + l01) + l10 + l11) * 0.125));
+        float2 uv = yuv420Chroma(at, gtid.xy, l00, l10, l01, l11);
         chromaPlane[id.xy] = uv;
         uint h = focusHash(index * 0x9e3779b9u ^ focusCode(y.x));
         h = focusHash(h ^ focusCode(y.y));
