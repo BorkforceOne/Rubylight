@@ -178,9 +178,9 @@ public class ConsoleReloadRetryTest {
         repository = repositoryCountingRefresh(endpointCalls, true);
         ActivityController<TestGrid> controller = Robolectric.buildActivity(TestGrid.class).create();
         try {
-            TestGrid grid = controller.get();
+            LibraryActivity grid = controller.get();
             ReflectionHelpers.setField(grid, "worker", new Direct(false));
-            HostFeed feed = ReflectionHelpers.getField(grid, "feed");
+            HostFeed feed = grid.feed;
             ReflectionHelpers.setField(feed, "binder", binder());
             feed.update(tower);
             controller.start().resume().visible();
@@ -188,7 +188,7 @@ public class ConsoleReloadRetryTest {
 
             assertEquals(1, endpointCalls.get());
             assertNull("refreshedSignature must be cleared after load failure",
-                    ReflectionHelpers.getField(grid, "refreshedSignature"));
+                    grid.refreshedSignature);
 
             // Next poll reports the identical host signature: AllGames must retry refresh().
             feed.update(nativeHost("tower", "Tower", true));
@@ -205,10 +205,10 @@ public class ConsoleReloadRetryTest {
         repository = repositoryCountingRefresh(endpointCalls, false);
         ActivityController<TestGrid> controller = Robolectric.buildActivity(TestGrid.class).create();
         try {
-            TestGrid grid = controller.get();
+            LibraryActivity grid = controller.get();
             Direct direct = new Direct(true);
             ReflectionHelpers.setField(grid, "worker", direct);
-            HostFeed feed = ReflectionHelpers.getField(grid, "feed");
+            HostFeed feed = grid.feed;
             ReflectionHelpers.setField(feed, "binder", binder());
             feed.update(tower);
             controller.start().resume().visible();
@@ -217,7 +217,7 @@ public class ConsoleReloadRetryTest {
 
             assertEquals("first refresh threw InterruptedException before contacting endpoint", 0, endpointCalls.get());
             assertNull("refreshedSignature must be cleared after InterruptedException",
-                    ReflectionHelpers.getField(grid, "refreshedSignature"));
+                    grid.refreshedSignature);
 
             feed.update(nativeHost("tower", "Tower", true));
             settle();
