@@ -20,6 +20,7 @@ const MAX_DUMP: u64 = 512 * 1024 * 1024;
 /// Excluded games can be absent from both the library and stream history. Folder
 /// lists and emulator arguments can also name games, people and network shares.
 const SECRET_SETTINGS: &[&str] = &[
+    "adapter_pnp_id",
     "password",
     "token",
     "key",
@@ -244,6 +245,47 @@ fn last_crash(h: &Shared, redactor: &Redactor) -> Value {
     json!({"at": iso(dump.modified), "helper": helper, "place": place})
 }
 
+/// The inventory the console saw, without another driver query. Row numbers
+/// show whether Windows returned the same device or adapter more than once,
+/// without publishing device instance paths or system identifiers.
+fn graphics_cards(h: &Host, redactor: &Redactor) -> Option<Vec<Value>> {
+    let cards = h.metadata.lock().ok()?.as_ref()?.1["gpus"]
+        .as_array()?
+        .clone();
+    let mut devices = std::collections::BTreeMap::new();
+    let mut adapters = std::collections::BTreeMap::new();
+    let mut rows = Vec::new();
+    for (index, card) in cards.iter().enumerate() {
+        let id = card["pnp_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_ascii_uppercase);
+        let bus = id.as_deref().map(|id| match id.split_once('\\') {
+            Some((bus @ ("PCI" | "ROOT" | "SWD" | "USB"), _)) => bus,
+            _ => "other",
+        });
+        let device = id
+            .as_ref()
+            .map(|id| *devices.entry(id.clone()).or_insert(index + 1));
+        let adapter = card["luid"].as_array().and_then(|luid| {
+            let [low, high] = luid.as_slice() else {
+                return None;
+            };
+            let key = (low.as_u64()?, high.as_i64()?);
+            Some(*adapters.entry(key).or_insert(index + 1))
+        });
+        rows.push(json!({
+            "name": redactor.line(card["name"].as_str().unwrap_or_default()),
+            "vendor": card["vendor"].as_u64(),
+            "dedicated_memory": card["dedicated_memory"].as_u64(),
+            "bus": bus,
+            "device": device,
+            "adapter": adapter,
+        }));
+    }
+    Some(rows)
+}
+
 pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) -> Result<PathBuf> {
     use zip::{ZipWriter, write::SimpleFileOptions};
     let directory = ensure_support_dir(&h.directory)?;
@@ -278,6 +320,7 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
     }
     let dump = dump();
     writer.start_file("diagnostics.json", options)?;
+    let graphics_cards = graphics_cards(h, &redactor);
     let config = h.config.read().unwrap();
     let values: serde_json::Map<_, _> = config
         .values
@@ -299,6 +342,7 @@ pub(super) fn bundle_with_dump(h: &Shared, dump: impl FnOnce() -> Option<Dump>) 
         "crash_dump_included": dump.is_some(),
         // The log's line about it can have been rotated away.
         "last_crash": last_crash(h, &redactor),
+        "graphics_cards": graphics_cards,
         "config": values,
         "codecs": h.codecs.load(std::sync::atomic::Ordering::Acquire),
     });
@@ -419,6 +463,42 @@ mod tests {
         assert_eq!(diagnostics["config"]["server_cmd"], "[redacted]");
         assert_eq!(manifest(&f.host, false)["include_dump"], false);
         let _ = dump;
+    }
+
+    #[test]
+    fn the_console_cards_keep_duplicate_evidence_without_device_paths() {
+        let (f, _) = fixture();
+        let card = |id: &str, luid: u32| {
+            json!({
+                "name": "Radeon", "pnp_id": id, "luid": [luid, 0],
+                "vendor": 4098, "dedicated_memory": 4096,
+            })
+        };
+        let a = r"PCI\PrivateDevice";
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("adapter_pnp_id".into(), a.into());
+        *f.host.metadata.lock().unwrap() = Some((
+            std::time::Instant::now(),
+            json!({
+                "gpus": [card(a, 12345), card(&a.to_lowercase(), 12345), card(r"ROOT\PrivateDevice", 12346)],
+                "audio_sinks": ["PrivateDevice"]
+            }),
+        ));
+        let files = entries(&bundle(&f.host, false).unwrap());
+        let text = &files.last().unwrap().1;
+        assert!(!text.to_lowercase().contains("privatedevice"));
+        let diagnostics: Value = serde_json::from_str(text).unwrap();
+        let cards = &diagnostics["graphics_cards"];
+        assert!(!cards.to_string().contains("12345"));
+        assert_eq!(cards[0], cards[1]);
+        assert_eq!(cards[0]["device"], 1);
+        assert_eq!(cards[2]["device"], 3);
+        assert_eq!(cards[2]["adapter"], 3);
+        assert_eq!(cards[2]["bus"], "ROOT");
     }
 
     #[test]

@@ -76,6 +76,26 @@ test('two identical graphics cards are listed one by one and kept by device ID',
   assert.equal(schema.settings.find((setting) => setting.key === 'adapter_pnp_id').partOf, 'adapter_name');
 });
 
+test('a repeated device ID gives one card, even when saved with a different spelling', () => {
+  const card = (pnp_id) => ({ ...gpu(radeon), pnp_id });
+  session.metadata = { ...metadata, gpus: [card('PCI-A'), card('pci-a')] };
+  try {
+    const setting = schema.settings.find((setting) => setting.key === 'adapter_name');
+    const html = (id) => render(SettingControl, { props: {
+      setting, id: setting.key, value: radeon, pnp: { value: id, onchange: () => {} }, onchange: () => {},
+    } }).body;
+    const plain = html('');
+    assert.doesNotMatch(plain, /M370 \(|Saved custom choice/);
+    assert.equal(plain.match(/<option /g)?.length, 2);
+    const chosen = html('pci-a');
+    assert.match(chosen, /value="pnp:pci-a"[^>]*selected/);
+    assert.doesNotMatch(chosen, /M370 \(|Saved custom choice/);
+    assert.equal(chosen.match(/<option /g)?.length, 2);
+  } finally {
+    session.metadata = null;
+  }
+});
+
 test('a temporarily unavailable saved GPU is preserved', () => {
   const html = graphicsControl({ gpus: [] }, radeon);
   assert.match(html, /value="AMD Radeon R7 M370"/);

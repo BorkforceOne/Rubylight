@@ -584,6 +584,16 @@ fn catalog_ready() -> Result<()> {
     }
     Ok(())
 }
+/// Only the last completed sync can supply an executable. A game start must
+/// not open Playnite at the PC or replace a connection to its plugin.
+pub(crate) fn background_game(
+    id: &str,
+    windows: &str,
+) -> Result<String, butterpollo_session::workstation::game::refusal::Refusal> {
+    let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
+    butterpollo_session::workstation::game::fit::playnite_game(id, &catalog.games, windows)
+}
+
 /// `/api/playnite/games`.
 pub fn games() -> Result<Value> {
     catalog_ready()?;

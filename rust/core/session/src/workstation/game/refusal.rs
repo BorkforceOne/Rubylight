@@ -85,10 +85,10 @@ impl Refusal {
             }
             Self::Closing => "The last background game is still closing. Try again in a moment.",
             Self::NoExecutable => {
-                "Background games start from the game’s own .exe. Choose it in this library entry."
+                "Rubylight could not verify the game’s own .exe. If it runs without a launcher, add its .exe under Games → Add games → Add manually."
             }
             Self::Launcher => {
-                "This library entry starts a launcher. Choose the game’s own .exe instead."
+                "Background games cannot start a launcher. Under Games → Add games → Add manually, choose the game’s own .exe."
             }
             Self::Options => {
                 "This library entry starts its game with extra options, which background games don’t support yet."
