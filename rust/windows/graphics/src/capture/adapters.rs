@@ -378,7 +378,16 @@ fn automatic_pin(
         return None;
     }
     let adapters: Vec<encoder_gpu::Ranked> = gpus.iter().map(Gpu::ranked).collect();
-    encoder_gpu::pinned(&adapters, display_vendor)
+    let index = encoder_gpu::pinned(&adapters, display_vendor)?;
+    // Automatic can leave an ambiguous device to Windows. Never turn it
+    // into an explicit ID that capture and the virtual display must refuse.
+    let gpu = &gpus[index];
+    if let Some(id) = gpu.pnp_id.as_deref()
+        && select_gpu(gpus, &gpu.name, id).is_err()
+    {
+        return None;
+    }
+    Some(index)
 }
 fn named_choice(
     gpus: &[Gpu],

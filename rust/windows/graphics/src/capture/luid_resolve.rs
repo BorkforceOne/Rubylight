@@ -131,6 +131,16 @@ mod tests {
     }
 
     #[test]
+    fn automatic_leaves_an_ambiguous_device_to_windows() {
+        let mut gpus = desktop();
+        gpus[0].name = gpus[1].name.clone();
+        gpus[0].pnp_id = gpus[1].pnp_id.clone();
+        let id = gpus[1].pnp_id.as_deref().unwrap();
+        assert!(render_gpu(&gpus, "", id).is_err());
+        assert!(render_gpu(&gpus, "", "").unwrap().is_none());
+    }
+
+    #[test]
     fn the_display_renders_on_the_gpu_automatic_pins_or_the_chosen_one() {
         let gpus = desktop();
         assert_eq!(render_gpu(&gpus, "", "").unwrap().unwrap().luid, (2, 0));
