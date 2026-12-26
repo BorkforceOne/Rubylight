@@ -30,7 +30,7 @@ Manual results appear as `recorded`. The report cannot authenticate those refere
 
 Pass `--log <file>` for local Cargo, nextest or lld-link `/time` samples. Cargo includes linking. GitHub's composite steps combine several operations, so their times alone cannot isolate compilation or linking.
 
-Save one `--json` report per batch outside the checkout. Compare at least five nonoverlapping batches on each side of the change, with observed push and ready times for both projects. Keep job, hardware and signing coverage comparable. The 25% goal applies to median push-to-ready time including retries. Human approval waits appear separately.
+Save one `--json` report per batch outside the checkout. Include both projects and observed push and ready times. Compare at least five baseline batches with at least five later batches, with no overlap. Keep job, hardware and signing coverage comparable. The 25% goal applies to median push-to-ready time including retries. Human approval waits appear separately.
 
 ```sh
 python3 tools/build_times.py --before ../before/*.json --after ../after/*.json --json
