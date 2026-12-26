@@ -27,6 +27,8 @@ def main():
     p.add_argument('--port', type=int, default=42689); p.add_argument('--min-fps-share', type=float, default=.9)
     p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
     a = p.parse_args(); failed = 0
+    # The lock screen covers the moving window and stutters once a second.
+    if b'CGSSessionScreenIsLocked' in subprocess.check_output(['ioreg', '-n', 'Root', '-d1', '-a']): sys.exit('unlock the Mac first')
     work = a.keep or pathlib.Path(tempfile.mkdtemp(prefix='rl-stream-')); work.mkdir(parents=True, exist_ok=True); work = work.resolve()
     motion = work / 'motion'
     subprocess.run(['cc', '-fobjc-arc', '-O2', '-framework', 'AppKit', '-framework', 'QuartzCore', str(pathlib.Path(__file__).with_name('motion.m')), '-o', str(motion)], check=True)
