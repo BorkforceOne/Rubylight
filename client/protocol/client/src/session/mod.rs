@@ -154,6 +154,8 @@ pub struct SessionConfig {
     /// Control and input only: no video or audio threads, decoders or timeouts
     /// (Nightjar's input-only sessions).
     pub input_only: bool,
+    /// Play host audio only. No decoder, input stream or microphone.
+    pub speakers_only: bool,
     /// A remote monitor session (Nightjar's `AndroidRemoteMonitor`): view-only. The input
     /// stream is never started, so nothing is sent from this client, and the mouse is not
     /// wiggled to wake the host's cursor.

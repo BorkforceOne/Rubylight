@@ -359,6 +359,35 @@ fn edited_outside(app: &Value) -> bool {
         || name_baseline.is_some_and(|base| base != app["name"].as_str().unwrap_or(""))
 }
 
+/// Playnite supplies new games, but it does not own apps an earlier launcher
+/// sync created. Only retire those proved absent by their own store.
+pub fn prune_uninstalled(
+    apps: &mut Vec<Value>,
+    games: &[Game],
+    settings: &Settings,
+    read: &[Source],
+) -> SyncChange {
+    let installed: FastSet<_> = games.iter().map(|g| (g.source, g.id.as_str())).collect();
+    let before = apps.len();
+    apps.retain(|app| {
+        let Some(source) = source_of(app) else {
+            return true;
+        };
+        let id = app["launcher-id"].as_str().unwrap_or("");
+        source == Source::Local
+            || id.is_empty()
+            || !read.contains(&source)
+            || !settings.syncs(source).is_some_and(|o| o.remove_uninstalled)
+            || !synced_by(app, "launcher")
+            || edited_outside(app)
+            || installed.contains(&(source, id))
+    });
+    SyncChange {
+        removed: before - apps.len(),
+        ..Default::default()
+    }
+}
+
 /// [`reconcile`] at `now` (Unix seconds), which the recent games are counted back from.
 pub fn reconcile_at(
     apps: &mut Vec<Value>,

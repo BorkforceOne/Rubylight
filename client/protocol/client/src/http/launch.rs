@@ -28,6 +28,8 @@ pub struct LaunchRequest {
     /// An input-only session that carries only this device's microphone (`rlMicOnly=1`), for a
     /// host that lists [`Feature::MicOnly`].
     pub mic_only: bool,
+    /// Listen to the host without launching an app or sending input.
+    pub speakers_only: bool,
     pub width: u32,
     pub height: u32,
     /// The integer launch rate.
@@ -132,6 +134,7 @@ impl Default for LaunchRequest {
             role: AppRole::Stream,
             small_stream_input_only: false,
             mic_only: false,
+            speakers_only: false,
             width: 1920,
             height: 1080,
             fps: 60,
@@ -297,6 +300,17 @@ impl super::HostClient {
         nvidia: bool,
         read_timeout: Duration,
     ) -> Result<Option<Launched>, Error> {
+        if request.speakers_only
+            && (!caps.has(Feature::SpeakersOnly)
+                || request.mic_only
+                || request.role != AppRole::InputOnly
+                || request.small_stream_input_only
+                || verb != "launch")
+        {
+            return Err(Error::InvalidArgument(
+                "Speakers only needs a new, supported audio session".into(),
+            ));
+        }
         let query = request.query(caps, nvidia);
         let started = std::time::Instant::now();
         let (body, peer) = self
@@ -450,6 +464,8 @@ impl LaunchRequest {
             q.push_str("&input_only=1");
             if self.mic_only {
                 q.push_str("&rlMicOnly=1");
+            } else if self.speakers_only {
+                q.push_str("&rlSpeakersOnly=1");
             }
         }
         q.push_str(&format!("&mode={}x{}x{rate}", self.width, self.height));

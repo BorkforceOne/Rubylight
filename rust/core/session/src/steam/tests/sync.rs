@@ -763,3 +763,32 @@ fn an_emulator_that_hands_over_and_ends_between_two_looks_still_runs() {
         );
     }
 }
+
+#[test]
+fn playnite_allows_steam_to_retire_only_confirmed_uninstalls() {
+    let mut apps = vec![];
+    let game = game(570, "Dota 2", 10);
+    reconcile(
+        &mut apps,
+        &[&game],
+        &Settings::from_config(&Config::default()),
+        &HashMap::new(),
+        &[],
+    );
+    assert_eq!(apps.len(), 1);
+    let mut discovery = Discovery {
+        games: vec![game],
+        ..Default::default()
+    };
+    assert!(!prune_uninstalled(&mut apps, &discovery));
+    discovery.games.clear();
+    discovery.unreadable_apps.insert(570);
+    assert!(!prune_uninstalled(&mut apps, &discovery));
+    discovery.unreadable_apps.clear();
+    let mut edited = apps[0].clone();
+    edited["cmd"] = json!("custom");
+    apps.push(edited);
+    assert!(prune_uninstalled(&mut apps, &discovery));
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["cmd"], "custom");
+}

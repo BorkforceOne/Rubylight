@@ -133,6 +133,9 @@ impl HostCapabilities {
         evidence.folder_permission = native.files.shared_folders;
         evidence.coop_offered = listed("coop");
         evidence.view_permission = native.capabilities.permissions.view;
+        evidence.speakers_only_offered = listed("session.speakers_only")
+            && evidence.view_permission
+            && native.capabilities.permissions.launch;
         // Starting one takes the launch permission, so it is offered only with that.
         evidence.mic_only_offered =
             listed("session.mic_only") && native.capabilities.permissions.launch;

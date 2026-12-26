@@ -53,6 +53,7 @@
     "shared_folders": "unsupported:update_host",
     "coop": "unsupported:update_host",
     "mic_only": "unsupported:update_host",
+    "speakers_only": "unsupported:update_host",
     "continue_here": "unsupported:update_host",
     "pc_restart": "unsupported:update_host",
     "pc_shutdown": "unsupported:update_host",

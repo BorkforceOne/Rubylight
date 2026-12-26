@@ -39,6 +39,8 @@ pub struct LaunchTarget {
     pub monitor_resume: bool,
     pub small_stream_input_only: bool,
     pub mic_only: bool,
+    /// Listen to the host without launching an app or sending input.
+    pub speakers_only: bool,
 }
 
 impl LaunchTarget {
@@ -253,7 +255,7 @@ pub enum LaunchFlowError {
 fn is_confirmation_required(target: &LaunchTarget, error: &http::Error) -> bool {
     if target.control == AppControl::Terminate {
         asks_to_confirm_terminate(error)
-    } else if target.control == AppControl::None && !target.mic_only {
+    } else if target.control == AppControl::None && !target.mic_only && !target.speakers_only {
         asks_to_confirm_replace(error)
     } else {
         false
@@ -361,7 +363,7 @@ pub fn execute_launch_or_resume(
     opts: LaunchFlowOptions,
     confirm: &dyn ConfirmReplace,
 ) -> Result<LaunchOutcome, LaunchFlowError> {
-    let beside_running = target.is_control_action() || target.mic_only;
+    let beside_running = target.is_control_action() || target.mic_only || target.speakers_only;
     if !opts.join_running && beside_running {
         return launch_confirming(transport, target, opts, "launch", confirm);
     }
@@ -554,6 +556,7 @@ mod tests {
             monitor_resume: false,
             small_stream_input_only: false,
             mic_only: false,
+            speakers_only: false,
         }
     }
 
@@ -813,6 +816,7 @@ mod tests {
             monitor_resume: false,
             small_stream_input_only: false,
             mic_only: false,
+            speakers_only: false,
         };
         let read = |json: &str| serde_json::from_str::<StreamMove>(json).unwrap();
         let named = |read: StreamMove, target: &LaunchTarget| {

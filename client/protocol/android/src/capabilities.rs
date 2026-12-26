@@ -85,6 +85,7 @@ fn feature_key(feature: Feature) -> &'static str {
         Feature::SharedFolders => "shared_folders",
         Feature::Coop => "coop",
         Feature::MicOnly => "mic_only",
+        Feature::SpeakersOnly => "speakers_only",
         Feature::ContinueHere => "continue_here",
         Feature::InternetPlay => "internet_play",
         Feature::QuickSuspend => "quick_suspend",

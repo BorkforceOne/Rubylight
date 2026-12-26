@@ -17,7 +17,8 @@ use std::{
 
 mod protocol;
 pub use protocol::{
-    Game, Message, format_time, parse, parse_time, parse_time_with, parse_with, plugin_version,
+    Game, Message, format_time, parse, parse_checked, parse_time, parse_time_with, parse_with,
+    plugin_version,
 };
 
 /// The Playnite settings, with Vibepollo's defaults: the sync options are the shared Library
@@ -325,6 +326,22 @@ fn excluded(
             && !game.plugin_id.is_empty()
             && plugins.contains(&key(&game.plugin_id)))
 }
+/// Only a complete, untruncated snapshot proves a game was deleted from
+/// Playnite entirely. Do this before name matching can reassign its app.
+pub fn prune_missing(apps: &mut Vec<Value>, games: &[Game]) -> bool {
+    let present: HashSet<_> = games.iter().map(|g| key(&g.id)).collect();
+    let before = apps.len();
+    apps.retain(|app| {
+        let id = field(app, "playnite-id");
+        let baseline = field(app, PLAYNITE_NAME);
+        !owned(app)
+            || id.is_empty()
+            || present.contains(&key(id))
+            || (!baseline.is_empty() && field(app, "name") != baseline)
+    });
+    before != apps.len()
+}
+
 /// Bring the library in line with Playnite's games. With `manage` (auto
 /// sync) the selection adds and removes the apps this sync owns; without it
 /// only the owned apps get their game's current name and artwork. An app the

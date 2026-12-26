@@ -87,6 +87,7 @@ fn parse_launch_request(v: &Value) -> Result<LaunchRequest, Error> {
         role,
         small_stream_input_only: v["small_stream_input_only"].as_bool().unwrap_or(false),
         mic_only: v["mic_only"].as_bool().unwrap_or(false),
+        speakers_only: v["speakers_only"].as_bool().unwrap_or(false),
         width: v["width"].as_u64().unwrap_or(1920) as u32,
         height: v["height"].as_u64().unwrap_or(1080) as u32,
         fps: v["fps"].as_u64().unwrap_or(60) as u32,

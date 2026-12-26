@@ -808,7 +808,7 @@ fn corrupt_downloads_keep_accumulating_conversion_failures() {
 /// `POST /api/library/sync` (Sync now): every installed game of the launchers that are on joins
 /// the library as each launcher's options choose, as Steam's Sync now does whether or not it
 /// syncs automatically (see `library::reconcile`). While Playnite syncs the library, it is
-/// Playnite's job and nothing changes here.
+/// the only importer. Store scans still retire their own uninstalls.
 pub fn sync(h: &Shared) -> Result<Value> {
     sync_with(h, false)
 }
@@ -886,19 +886,7 @@ fn sync_discovering_reported(
 ) -> Result<(Value, library::SyncChange, KeptUninstalled)> {
     let _one = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
     let settings = settings(h);
-    if crate::playnite::syncs_launchers(h) {
-        if !automatic {
-            tracing::info!(
-                playnite = true,
-                "manual launcher library sync skipped because Playnite sync is active"
-            );
-        }
-        return Ok((
-            json!({ "status": true, "added": 0, "removed": 0, "playnite": true }),
-            library::SyncChange::default(),
-            KeptUninstalled::default(),
-        ));
-    }
+    let playnite = crate::playnite::syncs_launchers(h);
     let mut keeping = if automatic {
         settings.automatic()
     } else {
@@ -909,9 +897,23 @@ fn sync_discovering_reported(
     // disk to avoid redundant full Steam and disabled-launcher rescans.
     keeping.steam = false;
     let (games, read) = discover(&keeping);
-    let (change, kept) = sync_games_reported(h, &keeping, games, &read)?;
+    let (change, kept) = if playnite {
+        let mut change = library::SyncChange::default();
+        let mut kept = KeptUninstalled::default();
+        crate::steam::update_apps(h, |apps| {
+            change = library::prune_uninstalled(apps, &games, &keeping, &read);
+            kept = kept_uninstalled(apps, &games, &keeping, &read);
+            change.changed()
+        })?;
+        if change.changed() {
+            invalidate(h);
+        }
+        (change, kept)
+    } else {
+        sync_games_reported(h, &keeping, games, &read)?
+    };
     Ok((
-        json!({ "status": true, "added": change.added, "removed": change.removed, "playnite": false }),
+        json!({ "status": true, "added": change.added, "removed": change.removed, "playnite": playnite }),
         change,
         kept,
     ))

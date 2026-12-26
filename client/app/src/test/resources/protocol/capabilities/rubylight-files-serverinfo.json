@@ -59,6 +59,7 @@
     "shared_folders": "unsupported",
     "coop": "unsupported",
     "mic_only": "unsupported",
+    "speakers_only": "unsupported",
     "continue_here": "unsupported",
     "pc_restart": "unsupported",
     "pc_shutdown": "unsupported",

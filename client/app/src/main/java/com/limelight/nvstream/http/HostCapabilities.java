@@ -87,6 +87,7 @@ public final class HostCapabilities {
         SHARED_FOLDERS(0),
         COOP(0),
         MIC_ONLY(0),
+        SPEAKERS_ONLY(0),
         CONTINUE_HERE(0),
         PC_RESTART(0),
         PC_SHUTDOWN(0),

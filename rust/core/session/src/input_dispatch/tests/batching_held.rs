@@ -279,6 +279,7 @@ fn keys_pressed_inside_reported_modifiers_release_on_disconnect_like_plain_ones(
 
 #[test]
 fn control_silence_releases_keys_and_allows_them_to_be_pressed_again() {
+    let _controls = shared_controls();
     let mut injector = recording();
     assert!(
         injector
@@ -460,6 +461,7 @@ fn failed_virtual_mouse_press_stops_batch_without_sticking_trailing_keys() {
 
 #[test]
 fn a_refused_press_does_not_swallow_the_releases_behind_it() {
+    let _controls = shared_controls();
     let mut i = recording();
     i.0.virtual_mouse = true;
     i.0.reject_virtual = true;

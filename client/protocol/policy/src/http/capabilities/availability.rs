@@ -393,6 +393,7 @@ impl Evidence {
             // returns to its own slot; each session says why it cannot take a free one.
             Feature::Coop => self.native_feature(self.coop_offered, None),
             Feature::MicOnly => self.native_feature(self.mic_only_offered, None),
+            Feature::SpeakersOnly => self.native_feature(self.speakers_only_offered, None),
             Feature::ContinueHere => self.native_feature(self.continue_here_offered, None),
             Feature::PcRestart => self.native_feature(
                 self.restart_offered,
