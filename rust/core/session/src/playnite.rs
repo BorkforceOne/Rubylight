@@ -326,22 +326,6 @@ fn excluded(
             && !game.plugin_id.is_empty()
             && plugins.contains(&key(&game.plugin_id)))
 }
-/// Only a complete, untruncated snapshot proves a game was deleted from
-/// Playnite entirely. Do this before name matching can reassign its app.
-fn prune_missing(apps: &mut Vec<Value>, games: &[Game]) -> bool {
-    let present: HashSet<_> = games.iter().map(|g| key(&g.id)).collect();
-    let before = apps.len();
-    apps.retain(|app| {
-        let id = field(app, "playnite-id");
-        let baseline = field(app, PLAYNITE_NAME);
-        !owned(app)
-            || id.is_empty()
-            || present.contains(&key(id))
-            || (!baseline.is_empty() && field(app, "name") != baseline)
-    });
-    before != apps.len()
-}
-
 /// Only a complete library allows removal, including expiry and recent-game
 /// replacement. Older plugins without a count can still supply new games.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -497,17 +481,25 @@ pub fn reconcile(
         }
     }
     if mode == SyncMode::Full && settings.remove_uninstalled {
-        changed |= prune_missing(apps, games);
+        let before = apps.len();
+        apps.retain(|app| {
+            let id = field(app, "playnite-id");
+            !owned(app) || id.is_empty() || by_id.contains_key(&key(id))
+        });
+        changed |= before != apps.len();
     }
     let mut matched = HashSet::new();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id");
-        if owned(app) && !id.is_empty() && uninstalled.contains(&key(id)) {
+        let exact = (!id.is_empty())
+            .then(|| by_id.get(&key(id)).copied())
+            .flatten();
+        // Another store may sell a game with the same name or executable. Never
+        // change a managed ID because a batch was lost or cleanup was disabled.
+        if owned(app) && !id.is_empty() && exact.is_none_or(|game| !game.installed) {
             continue;
         }
-        let game = Some(id)
-            .filter(|id| !id.is_empty())
-            .and_then(|id| by_id.get(&key(id)).copied())
+        let game = exact
             .or_else(|| {
                 Some(field(app, "cmd"))
                     .filter(|c| !c.is_empty())

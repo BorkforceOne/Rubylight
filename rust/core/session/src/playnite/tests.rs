@@ -697,12 +697,23 @@ fn deletion_from_playnite_only_retires_untouched_synced_games() {
     edited["name"] = json!("Renamed");
     apps.push(edited);
     apps.push(json!({"name":"Manual", "playnite-id":"cc"}));
-    assert!(prune_missing(&mut apps, &games[1..]));
+    let sync = |apps: &mut Vec<Value>| {
+        reconcile(
+            apps,
+            &games[1..],
+            &Settings::from_config(&Config::default()),
+            0,
+            &Artwork::new(),
+            SyncMode::Full,
+            &[],
+        )
+    };
+    assert!(sync(&mut apps));
     assert_eq!(apps.len(), 3);
     assert_eq!(apps[0]["name"], "Rally");
     assert_eq!(apps[1]["name"], "Renamed");
     assert_eq!(apps[2]["name"], "Manual");
-    assert!(!prune_missing(&mut apps, &games[1..]));
+    assert!(!sync(&mut apps));
 }
 
 #[test]
@@ -768,4 +779,22 @@ fn an_incomplete_playnite_snapshot_cannot_remove_or_expire_games() {
     );
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0]["name"], "Rally");
+}
+
+#[test]
+fn an_absent_playnite_id_is_never_reassigned_to_a_same_named_game() {
+    let games = [game("aa", "Kart", None), game("bb", "Kart", None)];
+    let mut settings = Settings::from_config(&Config::default());
+    settings.remove_uninstalled = false;
+    let mut apps = vec![];
+    let sync = |apps: &mut Vec<Value>, games: &[Game], mode| {
+        reconcile(apps, games, &settings, 1, &Artwork::new(), mode, &[])
+    };
+    sync(&mut apps, &games, SyncMode::Full);
+    assert_eq!(apps.len(), 2);
+    let original = apps.clone();
+    for mode in [SyncMode::AddOnly, SyncMode::Refresh, SyncMode::Full] {
+        sync(&mut apps, &games[1..], mode);
+        assert_eq!(apps, original);
+    }
 }
