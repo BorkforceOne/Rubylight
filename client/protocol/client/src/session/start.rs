@@ -213,6 +213,7 @@ pub(super) fn start(
         ));
     }
     let interrupted = interrupt.flag.clone();
+    let mut connections = rtsp::Connections::new(rtsp_address);
     loop {
         let requests = handshake.next_requests().map_err(rtsp_fail)?;
         if requests.is_empty() {
@@ -220,9 +221,9 @@ pub(super) fn start(
         }
         let responses = timeline
             .step("rtsp", || {
-                rtsp::transact_together(
-                    rtsp_address,
+                connections.round(
                     &requests,
+                    handshake.prepare_play(),
                     &interrupted,
                     config.network_priority,
                     |m| listener.warn(m),

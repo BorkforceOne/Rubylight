@@ -64,6 +64,11 @@ fn rounds(handshake: &mut Handshake, describe: &str) -> Vec<Vec<String>> {
         if requests.is_empty() {
             return rounds;
         }
+        assert_eq!(
+            handshake.prepare_play(),
+            describe.contains("x-rl-rtsp-parallel:1") && rounds.len() == 3,
+            "only prepare PLAY, and only on a parallel host"
+        );
         let requests: Vec<String> = requests
             .into_iter()
             .map(|raw| String::from_utf8(raw).unwrap())

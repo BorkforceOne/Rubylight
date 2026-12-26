@@ -330,6 +330,12 @@ impl Handshake {
         }
     }
 
+    /// On hosts that take parallel connections, open the PLAY socket during
+    /// ANNOUNCE. Never compete for a connection slot with the parallel SETUPs.
+    pub(crate) fn prepare_play(&self) -> bool {
+        self.stage == Stage::Announce && self.describe.as_ref().is_some_and(|d| d.parallel_setup)
+    }
+
     /// The wire bytes of the requests to send now, each on its own connection: every SETUP at once
     /// to a host that takes them together, else one. Empty when the handshake is complete.
     pub fn next_requests(&mut self) -> Result<Vec<Vec<u8>>, RtspError> {
