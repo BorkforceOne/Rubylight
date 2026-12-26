@@ -323,10 +323,6 @@ pub fn pretend_checked(h: &Shared, gone: &[&str]) {
         checked: Vec::new(),
         newest,
     };
-    if empty && policy.presentation_default == setup::PresentationMode::Apps {
-        return Err(NOTHING_OPENS);
-    }
-    Ok(())
 }
 
 /// Let a test stand behind a start that was refused, with the reason that blames `row`.
