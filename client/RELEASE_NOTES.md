@@ -47,7 +47,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **TV menus and playback**
 
-- On older LG TVs, video could stay frozen while audio continued. If the decoder stops accepting pictures for five seconds, Nightjar now tries to restart it once. If that fails, reconnect to the PC.
+- On older LG TVs, video could stay frozen while audio continued. If the decoder refuses pictures for five seconds, Nightjar now tries to restart it once. If playback still stalls, Nightjar ends the stream so you can reconnect.
 - On Apple TV and LG TVs, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
 
 **Picture and sound**
