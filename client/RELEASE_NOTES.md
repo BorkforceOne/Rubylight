@@ -14,6 +14,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 ### Thank you!
 
+- Welcome to our newest contributor! You can now remap a controller for a single PC or game. Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
@@ -26,6 +27,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 ### What's new
 
 - **Speakers only.** Select it in the PC menu with Rubylight 8.1.6 and **System audio** enabled. Listen without starting a game, streaming a picture or sending input. On Android you can turn the screen off and stop playback from the notification. On desktop you can minimize Nightjar and keep listening.
+- **Change controls for one game.** Open **Controller → Button remapping** in a PC’s or game’s settings. Change individual buttons, paddles, sticks or triggers. Everything else follows your existing layout. Start a new stream to use your changes.
 - **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
 
