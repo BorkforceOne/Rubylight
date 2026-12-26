@@ -26,7 +26,7 @@ pub struct Game {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     SnapshotStart,
-    SnapshotComplete,
+    SnapshotComplete(Option<u64>),
     Plugins(Vec<(String, String)>),
     Categories(Vec<(String, String)>),
     Games(Vec<Game>),
@@ -85,9 +85,14 @@ pub fn parse_checked(line: &str, local: &dyn Fn(i64) -> Option<i64>) -> (Message
     };
     let parsed = parse_message(&message, local);
     let valid = match &parsed {
-        Message::Games(games) => message["payload"]
-            .as_array()
-            .is_some_and(|all| all.len() == games.len()),
+        Message::Games(games) => message["payload"].as_array().is_some_and(|all| {
+            all.len() == games.len()
+                && all.iter().all(|entry| {
+                    ["installed", "isInstalled"]
+                        .iter()
+                        .all(|flag| entry.get(flag).is_none_or(Value::is_boolean))
+                })
+        }),
         _ => message["type"].is_string(),
     };
     (parsed, valid)
@@ -96,7 +101,7 @@ pub fn parse_checked(line: &str, local: &dyn Fn(i64) -> Option<i64>) -> (Message
 fn parse_message(message: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Message {
     match message.get("type").and_then(Value::as_str).unwrap_or("") {
         "snapshotStart" => Message::SnapshotStart,
-        "snapshotComplete" => Message::SnapshotComplete,
+        "snapshotComplete" => Message::SnapshotComplete(message["games"].as_u64()),
         "plugins" => Message::Plugins(pairs(message.get("payload"))),
         "categories" => Message::Categories(pairs(message.get("payload"))),
         "games" => Message::Games(

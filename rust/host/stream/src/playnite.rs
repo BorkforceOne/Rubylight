@@ -96,7 +96,10 @@ fn snapshot() -> Result<()> {
                         can_prune = true;
                         games.clear();
                     }
-                    Message::SnapshotComplete => complete = true,
+                    Message::SnapshotComplete(declared) => {
+                        can_prune &= playnite::complete_snapshot(&games, declared);
+                        complete = true;
+                    }
                     Message::Games(batch) => {
                         let room = MAX_PLAYNITE_GAMES.saturating_sub(games.len());
                         can_prune &= batch.len() <= room;
@@ -400,20 +403,16 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         .collect();
     let changed = crate::steam::update_library(h, |apps, document| {
         let dismissed = crate::library::dismissed(document);
-        let removed = can_prune
-            && settings.auto_sync
-            && settings.remove_uninstalled
-            && playnite::prune_missing(apps, &games);
-        let synced = playnite::reconcile(
-            apps,
-            &games,
-            &settings,
-            now(),
-            &artwork,
-            settings.auto_sync,
-            &dismissed,
-        );
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | removed
+        let mode = if !settings.auto_sync {
+            playnite::SyncMode::Refresh
+        } else if can_prune {
+            playnite::SyncMode::Full
+        } else {
+            playnite::SyncMode::AddOnly
+        };
+        let synced =
+            playnite::reconcile(apps, &games, &settings, now(), &artwork, mode, &dismissed);
+        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced
     })?;
     if changed {
         tracing::info!(games = games.len(), "Playnite library synced");

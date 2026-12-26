@@ -159,7 +159,7 @@ fn refresh_reports_only_real_changes_and_leaves_a_legacy_name_alone() {
             &settings,
             123,
             art,
-            true,
+            SyncMode::Full,
             &[library::playnite_dismissed_key("BB")],
         )
     };
@@ -198,7 +198,7 @@ fn a_steam_game_in_the_export_does_not_duplicate_the_steam_app() {
         &settings,
         0,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[],
     );
     let names: Vec<_> = apps.iter().map(|a| field(a, "name")).collect();
@@ -230,7 +230,7 @@ fn synced_games_follow_the_host_exit_timeout_and_a_users_own_value_stays() {
         &settings,
         0,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     let timeouts: Vec<_> = apps
@@ -290,7 +290,7 @@ fn sync_selects_recent_games_and_keeps_user_apps() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     let names: Vec<_> = apps.iter().map(|a| field(a, "name").to_owned()).collect();
@@ -307,7 +307,7 @@ fn sync_selects_recent_games_and_keeps_user_apps() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     // A game played since replaces the oldest managed one.
@@ -319,7 +319,7 @@ fn sync_selects_recent_games_and_keeps_user_apps() {
         &settings,
         now + 1,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     let ids: Vec<_> = apps
@@ -335,7 +335,7 @@ fn sync_selects_recent_games_and_keeps_user_apps() {
         &settings,
         now + 2,
         &Artwork::new(),
-        false,
+        SyncMode::Refresh,
         &[]
     ));
     assert_eq!(apps.len(), 3);
@@ -357,7 +357,7 @@ fn an_owned_app_renamed_outside_the_console_is_handed_over_not_renamed_back() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     assert_eq!(apps[0][PLAYNITE_NAME], "Kart");
@@ -370,7 +370,7 @@ fn an_owned_app_renamed_outside_the_console_is_handed_over_not_renamed_back() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     assert_eq!(apps[0]["name"], "My Kart");
@@ -384,7 +384,7 @@ fn an_owned_app_renamed_outside_the_console_is_handed_over_not_renamed_back() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     assert_eq!(apps[1]["name"], "Party Night");
@@ -402,7 +402,7 @@ fn an_owned_app_renamed_outside_the_console_is_handed_over_not_renamed_back() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[],
     );
     assert_eq!(apps[1]["name"], "Mine");
@@ -436,7 +436,7 @@ fn the_sync_leaves_apps_it_did_not_stamp_and_games_deleted_from_the_library() {
         &settings,
         now,
         &artwork,
-        true,
+        SyncMode::Full,
         &["playnite:bb".into()]
     ));
     assert_eq!(
@@ -457,7 +457,7 @@ fn the_sync_leaves_apps_it_did_not_stamp_and_games_deleted_from_the_library() {
         &settings,
         now,
         &artwork,
-        true,
+        SyncMode::Full,
         &[]
     ));
     assert_eq!(apps.len(), 3);
@@ -483,7 +483,7 @@ fn exclusions_categories_ttl_and_the_fullscreen_entry() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[]
     ));
     let ids: Vec<_> = apps
@@ -657,7 +657,7 @@ fn renamed_playnite_app_is_handed_over_before_uninstalled_pruning() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[],
     ));
     apps[0]["name"] = json!("User Renamed");
@@ -671,7 +671,7 @@ fn renamed_playnite_app_is_handed_over_before_uninstalled_pruning() {
         &settings,
         now,
         &Artwork::new(),
-        true,
+        SyncMode::Full,
         &[],
     ));
     assert_eq!(apps.len(), 1);
@@ -689,7 +689,7 @@ fn deletion_from_playnite_only_retires_untouched_synced_games() {
         &Settings::from_config(&Config::default()),
         0,
         &Artwork::default(),
-        true,
+        SyncMode::Full,
         &[],
     );
     assert_eq!(apps.len(), 2);
@@ -715,4 +715,57 @@ fn bad_playnite_batches_cannot_prove_that_a_game_was_deleted() {
         assert!(!parse_checked(line, &Some).1);
     }
     assert!(parse_checked(r#"{"type":"games","payload":[]}"#, &Some).1);
+}
+
+#[test]
+fn an_incomplete_playnite_snapshot_cannot_remove_or_expire_games() {
+    let games = [game("aa", "Kart", None), game("bb", "Rally", None)];
+    let Message::SnapshotComplete(count) = parse(r#"{"type":"snapshotComplete","games":102}"#)
+    else {
+        panic!()
+    };
+    assert!(
+        !complete_snapshot(&games, count),
+        "a whole batch is missing"
+    );
+    assert!(!complete_snapshot(&games, None));
+    assert!(!complete_snapshot(
+        &[games[0].clone(), game("AA", "Kart", None)],
+        Some(2)
+    ));
+    assert!(complete_snapshot(&games, Some(2)));
+    assert!(complete_snapshot(&[], Some(0)));
+    let mut apps = vec![];
+    let settings = Settings::from_config(&Config::default());
+    let artwork = Artwork::new();
+    reconcile(
+        &mut apps,
+        &games[..1],
+        &settings,
+        1,
+        &artwork,
+        SyncMode::Full,
+        &[],
+    );
+    reconcile(
+        &mut apps,
+        &games[1..],
+        &settings,
+        100 * 86400,
+        &artwork,
+        SyncMode::AddOnly,
+        &[],
+    );
+    assert_eq!(apps.len(), 2);
+    reconcile(
+        &mut apps,
+        &games[1..],
+        &settings,
+        100 * 86400,
+        &artwork,
+        SyncMode::Full,
+        &[],
+    );
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["name"], "Rally");
 }

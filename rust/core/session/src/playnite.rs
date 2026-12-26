@@ -328,7 +328,7 @@ fn excluded(
 }
 /// Only a complete, untruncated snapshot proves a game was deleted from
 /// Playnite entirely. Do this before name matching can reassign its app.
-pub fn prune_missing(apps: &mut Vec<Value>, games: &[Game]) -> bool {
+fn prune_missing(apps: &mut Vec<Value>, games: &[Game]) -> bool {
     let present: HashSet<_> = games.iter().map(|g| key(&g.id)).collect();
     let before = apps.len();
     apps.retain(|app| {
@@ -342,8 +342,26 @@ pub fn prune_missing(apps: &mut Vec<Value>, games: &[Game]) -> bool {
     before != apps.len()
 }
 
-/// Bring the library in line with Playnite's games. With `manage` (auto
-/// sync) the selection adds and removes the apps this sync owns; without it
+/// Only a complete library allows removal, including expiry and recent-game
+/// replacement. Older plugins without a count can still supply new games.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    Refresh,
+    AddOnly,
+    Full,
+}
+
+/// The plugin reports the total after sending batches. A lost batch or a repeated
+/// one must not look like the user uninstalled games.
+pub fn complete_snapshot(games: &[Game], declared: Option<u64>) -> bool {
+    if declared != Some(games.len() as u64) {
+        return false;
+    }
+    let mut ids = HashSet::with_capacity(games.len());
+    games.iter().all(|game| ids.insert(key(&game.id)))
+}
+
+/// Bring the library in line with Playnite's games. With automatic sync off,
 /// only the owned apps get their game's current name and artwork. An app the
 /// user made or edited only keeps its game from being added twice, and gets a
 /// cover when it has none. Games in `dismissed` (`playnite:<id>`, deleted
@@ -354,11 +372,11 @@ pub fn reconcile(
     settings: &Settings,
     now: i64,
     artwork: &Artwork,
-    manage: bool,
+    mode: SyncMode,
     dismissed: &[String],
 ) -> bool {
     let original_len = apps.len();
-    if manage {
+    if mode == SyncMode::Full {
         let mut seen = HashSet::new();
         apps.retain(|app| {
             let id = field(app, "playnite-id");
@@ -403,7 +421,7 @@ pub fn reconcile(
         }
         *entry |= source;
     }
-    if manage {
+    if mode != SyncMode::Refresh {
         if settings.recent_games > 0 {
             let mut ordered = installed.clone();
             ordered.sort_by_key(|game| std::cmp::Reverse(game.last_played));
@@ -478,6 +496,9 @@ pub fn reconcile(
             changed = true;
         }
     }
+    if mode == SyncMode::Full && settings.remove_uninstalled {
+        changed |= prune_missing(apps, games);
+    }
     let mut matched = HashSet::new();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id");
@@ -522,7 +543,7 @@ pub fn reconcile(
         let source = flags.get(&key(&game.id)).copied();
         changed |= apply_game(app, game, artwork, source, false);
     }
-    if manage {
+    if mode == SyncMode::Full {
         let current: HashSet<String> = apps
             .iter()
             .filter(|app| owned(app))
@@ -560,6 +581,8 @@ pub fn reconcile(
             changed |= remove;
             !remove
         });
+    }
+    if mode != SyncMode::Refresh {
         for game in &selected {
             if matched.contains(&key(&game.id)) {
                 continue;
