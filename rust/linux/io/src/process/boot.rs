@@ -6,6 +6,8 @@ use anyhow::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zbus::{blocking::Proxy, zvariant::OwnedObjectPath};
 
+pub(crate) const GAMEPAD_WARNING: &str = "Controllers need an active local login. Use Gamescope’s keyboard and mouse controls until you sign in at the PC and end this game.";
+
 static PRIVATE_ONLY: AtomicBool = AtomicBool::new(false);
 
 fn has_display<'a>(mut environment: impl Iterator<Item = (&'a str, &'a str)>) -> bool {

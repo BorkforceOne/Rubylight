@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn gamescope_takes_over_only_the_builtin_big_picture_command_and_undo() {
         let mut app: App = serde_json::from_value(json!({
-            "name":"Steam Big Picture", "detached":[OPEN_URI],
+            "name":"Steam", "detached":[OPEN_URI],
             "prep-cmd":[{"undo":CLOSE_URI},{"do":"before","undo":"after"}]
         }))
         .unwrap();

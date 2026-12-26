@@ -126,7 +126,7 @@ export function textError(setting: Setting, text: string): string {
   }
   if (setting.key === 'gamescope_steam_profile') {
     return /^[a-zA-Z0-9_-]{1,64}$/.test(text) && !['__proto__', 'prototype', 'constructor'].includes(text)
-      ? '' : 'Use a profile name with up to 64 letters, numbers, underscores or hyphens.';
+      ? '' : 'Use a Steam profile name with up to 64 letters, numbers, underscores or hyphens.';
   }
   if (setting.key !== 'dd_manual_resolution') return '';
   const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(text);
