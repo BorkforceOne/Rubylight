@@ -537,6 +537,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
             if d.startswith('rust/core') or d.startswith('rust/host') or d == 'rust/transport':
                 interop_hit = True
+        # Both I/O crates compile the same Opus module via #[path].
+        if under(path, ('rust/core/src/opus.rs', 'rust/core/src/opus/')):
+            host_dirs.update({'rust/linux/io', 'rust/windows/io'} & host.keys())
         if path == 'rust/linux/limiter/src/file.rs' and 'rust/linux/io' in host:
             host_dirs.add('rust/linux/io')
         if path in SETUP_PATH_INPUTS and 'rust/setup' in host:

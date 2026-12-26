@@ -58,6 +58,14 @@ class Plan(unittest.TestCase):
                                 'rust/core/README.md', 'rust/release/e2e.py', 'www/src/lib/theme.ts')
         self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'www', 'tools-py', 'release-py', 'client-scripts'})
 
+    def test_shared_opus_sources_select_both_io_crates(self):
+        for path in ('rust/core/src/opus.rs', 'rust/core/src/opus/tests.rs'):
+            for platform, crate in (('linux', 'rubylight-linux-io'), ('win32', 'butterpollo-win-io')):
+                with self.subTest(path=path, platform=platform):
+                    planned, unchecked = dev.plan([path], ROOT, platform=platform, local=True)
+                    self.assertEqual(unchecked, [])
+                    self.assertIn(crate, next(c.items for c in planned if c.name == 'host'))
+
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
         crates = set(planned['host'].items)

@@ -3,14 +3,28 @@ use crate::pw::{self, Kind, Open, Samples};
 use anyhow::{Context, Result};
 use butterpollo_media_policy::audio::Limiter;
 use std::{
+    path::Path,
     sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
+#[path = "../../../core/src/opus.rs"]
 mod opus;
 mod samples;
 pub use opus::{Opus, OpusDecoder};
 use samples::CaptureSamples;
+
+/// The system's libopus, or one beside the host's own files.
+fn open_opus(directory: &Path) -> Result<libloading::Library> {
+    let own = directory.join("libopus.so.0");
+    let path = if own.is_file() {
+        own.as_path()
+    } else {
+        Path::new("libopus.so.0")
+    };
+    // SAFETY: libopus runs no code when it is loaded.
+    unsafe { libloading::Library::new(path) }.with_context(|| format!("loading {}", path.display()))
+}
 
 /// What capture asks the graph for: 5.3 ms, where Windows delivers every 10 ms. The whole desktop
 /// runs at the pace of its quickest program and PipeWire rounds down to a power of two, so half

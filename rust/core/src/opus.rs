@@ -1,18 +1,9 @@
-//! Opus, from the system's library.
-use anyhow::{Context, Result, bail};
+//! Opus for game audio and client microphones. Each host supplies its library loader.
+
+use super::open_opus;
+use anyhow::{Result, bail};
 use std::{ffi::c_void, path::Path};
 
-/// The system's libopus, or one beside the host's own files.
-fn open_library(directory: &Path) -> Result<libloading::Library> {
-    let own = directory.join("libopus.so.0");
-    let path = if own.is_file() {
-        own.as_path()
-    } else {
-        Path::new("libopus.so.0")
-    };
-    // SAFETY: libopus runs no code when it is loaded.
-    unsafe { libloading::Library::new(path) }.with_context(|| format!("loading {}", path.display()))
-}
 /// The most an Opus packet may take: room for RTP, AES padding and parity headers is left
 /// within the previous Moonlight receiver's fixed 1400-byte UDP buffer.
 const OPUS_PACKET_ROOM: usize = 1360;
@@ -59,7 +50,7 @@ impl Opus {
         // SAFETY: the symbol types match libopus, `layout.mapping` has `channels` entries, and
         // `library` is kept in `Self` with its function pointers.
         unsafe {
-            let library = open_library(directory)?;
+            let library = open_opus(directory)?;
             let create: libloading::Symbol<Create> =
                 library.get(b"opus_multistream_encoder_create\0")?;
             let encode = *library.get::<Encode>(b"opus_multistream_encode_float\0")?;
@@ -144,7 +135,7 @@ struct DecoderOps {
 }
 
 fn decode_opus_with(
-    ops: DecoderOps,
+    ops: &mut DecoderOps,
     last_frames: &mut usize,
     packet: Option<&[u8]>,
     fec: bool,
@@ -191,9 +182,7 @@ fn decode_opus_with(
 
 /// A mono 48 kHz Opus decoder, for a client's microphone.
 pub struct OpusDecoder {
-    state: *mut c_void,
-    decode: Decode,
-    samples: PacketSamples,
+    ops: DecoderOps,
     ctl: Ctl,
     destroy: Destroy,
     _library: libloading::Library,
@@ -207,7 +196,7 @@ impl OpusDecoder {
         // SAFETY: the symbol types match libopus, and `library` is kept in `Self` with its
         // function pointers.
         unsafe {
-            let library = open_library(directory)?;
+            let library = open_opus(directory)?;
             let create = *library.get::<DecoderCreate>(b"opus_decoder_create\0")?;
             let decode = *library.get::<Decode>(b"opus_decode_float\0")?;
             let samples = *library.get::<PacketSamples>(b"opus_decoder_get_nb_samples\0")?;
@@ -219,9 +208,11 @@ impl OpusDecoder {
                 bail!("Opus decoder initialization failed: {error}");
             }
             Ok(Self {
-                state,
-                decode,
-                samples,
+                ops: DecoderOps {
+                    state,
+                    decode,
+                    samples,
+                },
                 ctl,
                 destroy,
                 _library: library,
@@ -231,9 +222,9 @@ impl OpusDecoder {
     }
     /// Forgets the previous speech, for a stream that starts again.
     pub fn reset(&mut self) {
-        // SAFETY: `self.state` is a live decoder; OPUS_RESET_STATE takes no argument.
+        // SAFETY: `self.ops.state` is a live decoder; OPUS_RESET_STATE takes no argument.
         unsafe {
-            (self.ctl)(self.state, 4028);
+            (self.ctl)(self.ops.state, 4028);
         }
     }
     /// Appends a frame to `out` and returns its length: `packet` decoded,
@@ -245,51 +236,18 @@ impl OpusDecoder {
         fec: bool,
         out: &mut Vec<f32>,
     ) -> Result<usize> {
-        decode_opus_with(
-            DecoderOps {
-                state: self.state,
-                decode: self.decode,
-                samples: self.samples,
-            },
-            &mut self.frames,
-            packet,
-            fec,
-            out,
-        )
+        decode_opus_with(&mut self.ops, &mut self.frames, packet, fec, out)
     }
 }
 impl Drop for OpusDecoder {
     fn drop(&mut self) {
-        // SAFETY: `self.state` came from opus_decoder_create and is destroyed once, here.
+        // SAFETY: `self.ops.state` came from opus_decoder_create and is destroyed once, here.
         unsafe {
-            (self.destroy)(self.state);
+            (self.destroy)(self.ops.state);
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tone_survives_the_encoder() {
-        let mut encoder = Opus::new(Path::new("/"), 2, false).unwrap();
-        let mut decoder = OpusDecoder::new(Path::new("/")).unwrap();
-        let mut heard = vec![];
-        for packet in 0..40 {
-            let samples: Vec<f32> = (0..240)
-                .flat_map(|i| {
-                    let t = (packet * 240 + i) as f32 / 48_000.;
-                    [(t * 440. * std::f32::consts::TAU).sin() * 0.5; 2]
-                })
-                .collect();
-            let bytes = encoder.encode_frame(&samples).unwrap();
-            assert!(bytes.len() <= OPUS_PACKET_ROOM);
-            decoder.decode(Some(bytes), false, &mut heard).unwrap();
-        }
-        assert_eq!(heard.len(), 40 * 240);
-        let tail = &heard[4800..];
-        let rms = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
-        assert!((0.3..0.4).contains(&rms), "{rms}");
-    }
-}
+#[path = "opus/tests.rs"]
+mod tests;
