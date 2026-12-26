@@ -284,12 +284,17 @@ public final class PerformanceOverlay {
         return line == null ? statistics : TextUtils.concat(statistics, "\n", line);
     }
 
-    /**
-     * Debug's line for the clock-synced time from capture to the display (or to submission), with an
-     * uncertainty rounded up, as the desktop's {@code CaptureLatencyStats::format_hud} writes it. Only Debug
-     * shows it: it includes the PC's and the screen's own waits, so next to the network's round trip it reads
-     * as a fault. English, as all of Debug.
-     */
+    /** Statistics shows only a confirmed display endpoint, separate from the network round trip. */
+    @SuppressWarnings("deprecation")
+    static String captureDisplayLine(Context context, boolean displayConfirmed, long medianUs, long uncertaintyUs) {
+        if (!displayConfirmed || medianUs < 0 || uncertaintyUs < 0) return null;
+        Locale locale = context.getResources().getConfiguration().locale;
+        return context.getString(R.string.stats_capture_to_display,
+                String.format(locale, "%.1f", ((medianUs + 50L) / 100L) / 10.0),
+                String.format(locale, "%.1f", ((uncertaintyUs + 99L) / 100L) / 10.0));
+    }
+
+    /** Debug also shows submit-only measurements and p95, in English for copied reports. */
     public static String captureLatencyLine(boolean displayConfirmed, long medianUs, long p95Us, long uncertaintyUs) {
         if (medianUs < 0 || uncertaintyUs < 0) return null;
         long medTenths = (medianUs + 50L) / 100L;

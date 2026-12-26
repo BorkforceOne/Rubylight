@@ -961,7 +961,8 @@ impl Scanout {
     /// present, or an async flip with V-Sync off where only the picture changes and the stream is
     /// not a VRR one that asks for whole frames (`plan::may_tear`). Err gives the planes up
     /// (logged), and the stream goes back to the renderer.
-    pub fn commit(&mut self) -> Result<(), String> {
+    /// Returns whether the commit confirmed display at the time it returned.
+    pub fn commit(&mut self) -> Result<bool, String> {
         let result = self.commit_inner();
         match &result {
             Ok(outcome) => {
@@ -979,7 +980,7 @@ impl Scanout {
                 self.give_up(why);
             }
         }
-        result.map(|_| ())
+        result.map(CommitOutcome::confirms_display)
     }
 
     fn commit_inner(&mut self) -> Result<CommitOutcome, String> {

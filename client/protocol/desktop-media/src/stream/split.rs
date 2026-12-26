@@ -591,7 +591,7 @@ impl Streaming {
                     flip: Default::default(),
                     glass: Default::default(),
                     to_glass: false,
-                    by_kms: false,
+                    kms_displayed: false,
                 },
             ),
             None => self.skipped_picture = Some(p),

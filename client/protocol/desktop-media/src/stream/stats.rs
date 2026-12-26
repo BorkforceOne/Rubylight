@@ -764,6 +764,7 @@ impl Streaming {
             lines.push(("Screen".into(), format!("{hz:.0} Hz")));
         }
         let mut statistics = overlay::statistics(&lines[0].1, &measures);
+        statistics.extend(capture_latency.and_then(overlay::capture_display));
         let extra =
             |name: &'static str, line: Option<String>| line.map(|line| (tr(name).to_owned(), line));
         statistics.extend(extra(en("Frame Warp"), frame_warp_shown));
