@@ -10,11 +10,14 @@
 //! - After [`CARD_HUNG`] nothing new is started on it ([`Cards::answers_nothing`]).
 //! - After [`CARD_GIVE_UP`] the stream ends, and its device is told why, unless the card has
 //!   answered on a new device ([`CARD_ASKED_ANEW`]).
+mod pictures;
 use super::now;
 use anyhow::Result;
 use butterpollo_media_policy::stall_watch::{
     CARD_ASKED_ANEW, CARD_GIVE_UP, CARD_HUNG, CARD_SILENT, Silence,
 };
+pub(crate) use pictures::Pictures;
+use pictures::Signals;
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
@@ -65,6 +68,7 @@ impl Query for butterpollo_win_graphics::gpu_probe::Probe {
 /// open query is answered, beyond the end of the stream, so that the next one knows.
 pub(crate) struct Card {
     stream: String,
+    signals: Arc<Signals>,
     gpu: Gpu,
     /// When the open query was issued (`now()`); 0 when none is.
     issued: AtomicU64,
@@ -85,6 +89,7 @@ impl Card {
     fn new(stream: &str, gpu: Gpu, end: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             stream: stream.to_owned(),
+            signals: Arc::default(),
             gpu,
             issued: AtomicU64::new(0),
             last_us: AtomicU64::new(0),
@@ -342,15 +347,33 @@ impl GpuProbe {
                     return;
                 }
             };
-            tracing::info!(stream_id = %asked.stream, "GPU stall probe opened");
+            #[cfg(windows)]
+            let follows = query.ends_a_count();
+            #[cfg(not(windows))]
+            let follows = false;
+            let signals = Arc::downgrade(&asked.signals);
+            if follows {
+                let _ = asked.signals.follows.set(thread::current());
+            }
+            tracing::info!(stream_id = %asked.stream, follows_pictures = follows, "GPU stall probe opened");
             let mut asking = Asking {
                 card: &asked,
                 query,
                 reported: false,
             };
             let mut wait = Some(PROBE_EVERY);
+            let mut sent = 0;
             while let Some(until) = wait {
-                thread::sleep(until);
+                // A new picture can advance the next query only between probes. While one
+                // is outstanding, keep the same polling and hung-device handling as before.
+                if follows && asked.issued.load(Ordering::Acquire) == 0 {
+                    if Signals::wait(&signals, sent, now()).is_none() {
+                        return;
+                    }
+                    sent = now();
+                } else {
+                    thread::sleep(until);
+                }
                 wait = asking.pass(now);
             }
         });
@@ -363,6 +386,14 @@ impl GpuProbe {
             Err(error) => tracing::warn!(%error, "GPU stall probe not started"),
         }
     }
+    /// Bind once per encoder. A replaced card cannot receive the new device's signals.
+    pub(super) fn pictures(&self) -> Pictures {
+        locked(&self.card)
+            .as_ref()
+            .map(|(_, card)| Pictures::new(card.signals.clone()))
+            .unwrap_or_default()
+    }
+
     /// Windows has reset the card and taken its devices away. The hang is over, also when the
     /// probe's thread is still kept in the driver.
     pub(super) fn lost(&self) {

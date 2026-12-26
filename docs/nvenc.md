@@ -110,6 +110,12 @@ Linux Work on the graphics card has not run on an NVIDIA card either. It assumes
 
 Where one of the others is wrong, the rehearsal before each start fails, and Work uses the processor for that part and says why.
 
+## Idle desktop GPU activity
+
+With hardware-accelerated GPU scheduling on NVIDIA, Windows can keep counting 3D activity between an NVENC picture and the next GPU command. The existing stall probe can run its D3D11 event query 2 ms after encoder output when few pictures change ([#315](https://github.com/RamazanKara/Rubylight/issues/315)). Repeated pictures on a still desktop can each cause a query. After a pause, even a game or film can get one before its second new picture. A probe that is waiting for an answer never submits a second query. The original periodic check still runs when no picture arrives.
+
+The reported reduction in Task Manager does not establish a power saving. Compare board power, clocks, and frame times on the same driver and scene, including a busy game on a second screen. No NVENC or CUDA calls change.
+
 ## Checking NVIDIA code
 
 No NVIDIA GPU runs our tests, so NVIDIA code is checked against the vendor's headers and samples and never reported as run on hardware. Check every foreign declaration's parameters and the order of calls, as author and again in review, and give the reviewer the headers' path: NVENC's are vendored (`rust/THIRD_PARTY.md`); the RTX Video SDK is `rtx-video-sdk-1.1.0` in the dependencies folder after `rust\build.ps1 -Nvidia`. The repository does not bundle NVAPI headers. Identify any calls verified only against another host's code.

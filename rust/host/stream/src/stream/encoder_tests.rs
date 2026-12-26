@@ -615,6 +615,7 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         shown: Default::default(),
         held: None,
         queries: None,
+        pictures: Default::default(),
         stall: crate::soak_fault::EncoderStall::new(None),
     };
     let mut encoder = Some(MockEncoder {

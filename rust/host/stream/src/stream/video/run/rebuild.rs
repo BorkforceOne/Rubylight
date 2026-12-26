@@ -515,7 +515,7 @@ pub(super) fn rebuild_encoder_now(
                 sender.follow_slice_blocks(inline_sender.delivery.blocks());
             }
             *encoder = Some(created);
-            progress.follow_card(image.gpu.luid());
+            recovery.pictures = progress.follow_card(image.gpu.luid());
             focus.encoder_recreated();
         }
         Err(error) => {

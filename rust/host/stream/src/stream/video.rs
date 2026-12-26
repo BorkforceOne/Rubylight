@@ -416,6 +416,7 @@ pub(super) struct EncoderRecovery {
     /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
     pub(super) compute_fell_back: bool,
     pub(super) progress: Option<Arc<crate::stall_watch::Progress>>,
+    pub(super) pictures: crate::stall_watch::Pictures,
     /// The virtual display that a lost card and an encoder that stopped are reported for.
     pub(super) shown: Arc<ShownDisplay>,
     /// Since when the encoder is left alone: it stopped or has to be replaced, and the graphics
@@ -615,6 +616,7 @@ impl EncoderRecovery {
         // A capture or repeat wait can collect the next frame before
         // poll_full runs again. Any output ends the previous stall.
         if !output.is_empty() {
+            self.pictures.collected();
             self.full_backlog = None;
             if let Some(switching) = &mut self.switching {
                 switching.runs |= switching.made
