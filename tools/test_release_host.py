@@ -1,6 +1,7 @@
 """Offline release evidence, including what Actions cannot prove about signed bytes."""
 import pathlib
 import sys
+import threading
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -50,6 +51,23 @@ class HostEvidence(unittest.TestCase):
         result = host.inspect(SHA, '8.1.4', self.get)
         return {row['id']: row for row in result['checks']}
 
+    def test_driver_search_and_signing_overlap_without_extra_reads(self):
+        overlap = threading.Barrier(2, timeout=5)
+        reads = []
+
+        def get(repo, path):
+            endpoint = path.split('?')[0]
+            reads.append(endpoint)
+            if endpoint in ('actions/runs/2/jobs', 'actions/workflows/signing-check.yml/runs'):
+                self.assertIn('actions/runs/1/artifacts', reads)
+                overlap.wait()
+            return self.get(repo, path)
+
+        result = host.inspect(SHA, '8.1.4', get)
+        self.assertCountEqual(reads, self.data)
+        self.assertEqual([row['id'] for row in result['checks']],
+                         ['host_build', 'driver_update', 'host_signing', 'signed_driver_update'])
+
     def test_artifact_metadata_cannot_confirm_the_signed_bytes(self):
         rows = self.checks()
         self.assertEqual([r['status'] for r in rows.values()], ['passed', 'passed', 'passed', 'manual'])
@@ -67,6 +85,7 @@ class HostEvidence(unittest.TestCase):
                 original, self.sign[key] = self.sign[key], value
                 self.assertEqual(self.checks()['host_signing']['status'], 'missing')
                 self.sign[key] = original
+        del self.data['actions/workflows/signing-check.yml/runs']  # No signing lookup without a build.
         self.build['status'] = 'in_progress'
         self.assertEqual(self.checks()['host_build']['status'], 'pending')
         self.build.update(status='completed', conclusion='failure')

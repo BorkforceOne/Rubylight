@@ -4,6 +4,7 @@ import functools
 import pathlib
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 # These scripts use sibling imports and own the package names and complete driver matrix.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'rust/release'))
@@ -189,7 +190,12 @@ def inspect(host_sha, version, get):
     get = functools.cache(get)
     runs = _runs(get, 'rust-windows', host_sha)
     build_check, build = _build(get, runs, host_sha)
-    return {'checks': [build_check, _drivers(get, runs, host_sha), *_signed(get, build, host_sha, version)]}
+    # Finish the build first so the driver search reuses its jobs. Signing
+    # depends on the selected build, but never on the driver search.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        drivers = pool.submit(_drivers, get, runs, host_sha)
+        signed = _signed(get, build, host_sha, version)
+        return {'checks': [build_check, drivers.result(), *signed]}
 
 
 def validation(data, version, digest):
