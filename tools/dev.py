@@ -1,6 +1,7 @@
 """Run the smallest set of checks for what changed in this worktree.
 
-usage: python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
+usage: python tools/dev.py handoff [RUN] [--json]
+       python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
        python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
@@ -2093,6 +2094,9 @@ def check_lane(check):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ['handoff']:
+        import dev_handoff
+        return dev_handoff.main(argv[1:])
     if argv[:1] == ['cargo']:
         import dev_cargo  # it imports this module
         return dev_cargo.main(argv[1:])
@@ -2102,7 +2106,8 @@ def main(argv=None):
     if argv[:1] == ['maccheck']:
         import maccheck
         return maccheck.main(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0],
+                                     epilog='See also: handoff [run], cargo, wincheck, maccheck.')
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
     parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')
@@ -2141,8 +2146,11 @@ def main(argv=None):
             parser.error('test-suite needs a directory (e.g. tools or rust/release)')
         build_lock.end_children_with_me()
         return run_test_suite_cli(root, args.suite_dir, pattern=args.pattern, jobs=args.jobs)
+    import dev_handoff
     if not args.dry_run:
         build_lock.end_children_with_me()
+        # A file added while we select checks was never part of that selection.
+        before = dev_handoff.snapshot(root, args.paths)
     if args.paths is None:
         merge_base, paths = changed(args.base, root)
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
@@ -2159,7 +2167,7 @@ def main(argv=None):
         parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
-    run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
+    run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + '-' + uuid.uuid4().hex[:8]
     base_log_root = (build_lock.lock_directory(args.lock_directory) / 'unified' / 'dev-check') if args.lock_directory else (
         LOG_ROOT if LOG_ROOT != _IMPORT_LOG_ROOT else default_log_root()
     )
@@ -2178,6 +2186,8 @@ def main(argv=None):
                 print(f'  {"":<16} check {", ".join(check.check_only)}')
         return 0
     log_dir.mkdir(parents=True, exist_ok=True)
+    report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
+                                merge_base if args.paths is None else None)
     rows = [None] * len(checks)
     targets = {}
     print_lock = threading.Lock()
@@ -2229,6 +2239,7 @@ def main(argv=None):
             stop_event.set()
         rows[idx] = (check.name, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
                      f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
+        report.record(idx, rows[idx])
         return ok
 
     def run_cargo(idx, check):
@@ -2254,6 +2265,7 @@ def main(argv=None):
         else:
             lane_queues.setdefault(lane, []).append((idx, check))
 
+    report.start(rows)
     workers = max(1, len(lane_queues) + min(len(cargo_items), cargo_limit))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(run_lane, items) for items in lane_queues.values()]
@@ -2281,11 +2293,10 @@ def main(argv=None):
     print(f'Logs: {log_dir}')
     if args.elsewhere:
         print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
-    summary = dict(head=git('rev-parse', 'HEAD', root=root).strip(), worktree=str(root), paths=paths,
-                   targets=targets, passed=not failed, elsewhere=sorted(set(args.elsewhere)), checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
-                   for n, r, t, w, d in rows])
-    (log_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
-    return 1 if failed else 0
+    report.finish(rows, targets)
+    if report.data['status'] != 'passed':
+        print(f"Next: {report.data['next']}")
+    return int(failed or report.data['status'] == 'stale')
 
 
 if __name__ == '__main__':
