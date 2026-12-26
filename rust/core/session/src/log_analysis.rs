@@ -7,7 +7,9 @@
 //! Windows language. Only `WARN` and `ERROR` lines are read, and each line
 //! counts for the first rule it matches.
 
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use serde::Serialize;
+use std::sync::LazyLock;
 
 /// Where the fix for each finding is written up.
 pub const TROUBLESHOOTING: &str =
@@ -559,7 +561,39 @@ pub struct Analysis {
 }
 
 pub fn analyze(text: &str) -> Analysis {
-    analyze_with(RULES, text)
+    scan(RULES, text, indexed_rule)
+}
+
+/// Scan a warning once for a required phrase from each rule. A rule with no
+/// required phrase needs at least one of its alternatives. Overlaps matter:
+/// a specific error can contain the wording of a more general one.
+fn indexed_rule(text: &str) -> Option<usize> {
+    static INDEX: LazyLock<(AhoCorasick, Vec<usize>)> = LazyLock::new(|| {
+        let (phrases, owners): (Vec<&str>, Vec<usize>) = RULES
+            .iter()
+            .enumerate()
+            .flat_map(|(i, rule)| {
+                let keys = rule.all.first().map_or(rule.any, std::slice::from_ref);
+                keys.iter().map(move |&key| (key, i))
+            })
+            .unzip();
+        let matcher = AhoCorasick::builder()
+            // Keep the first scan cheap even for a short diagnostics request.
+            .kind(Some(AhoCorasickKind::ContiguousNFA))
+            .build(phrases)
+            .expect("static log phrases");
+        (matcher, owners)
+    });
+    let (matcher, owners) = &*INDEX;
+    let mut candidates = [false; RULES.len()];
+    for hit in matcher.find_overlapping_iter(text) {
+        candidates[owners[hit.pattern().as_usize()]] = true;
+    }
+    // Check each candidate at most once, in rule order, including its numeric conditions.
+    candidates
+        .into_iter()
+        .zip(RULES)
+        .position(|(candidate, rule)| candidate && matches(rule, text))
 }
 
 /// The category of the first rule `text` matches, without a log line: the
@@ -577,52 +611,68 @@ pub fn rule_for(text: &str) -> Option<&'static Rule> {
 }
 
 pub fn analyze_with(rules: &[Rule], text: &str) -> Analysis {
-    let mut analysis = Analysis::default();
-    let mut found: Vec<Option<Finding>> = (0..rules.len()).map(|_| None).collect();
-    for line in text.lines() {
-        let Some((time, level, rest)) = parse(line) else {
+    scan(rules, text, |line| {
+        rules.iter().position(|rule| matches(rule, line))
+    })
+}
+
+fn scan(rules: &[Rule], text: &str, matching: impl Fn(&str) -> Option<usize>) -> Analysis {
+    // Borrow from the log until the latest matching sample for each rule is known.
+    #[derive(Clone, Copy, Default)]
+    struct Hits<'a> {
+        count: u64,
+        error: bool,
+        first: &'a str,
+        last: &'a str,
+        sample: &'a str,
+    }
+
+    let mut found = vec![Hits::default(); rules.len()];
+    let (mut since, mut until) = (None, None);
+    for (time, level, rest) in text.lines().filter_map(parse) {
+        since.get_or_insert(time);
+        until = Some(time);
+        if !matches!(level, "WARN" | "ERROR") {
             continue;
-        };
-        if analysis.since.is_none() {
-            analysis.since = Some(time.to_owned());
         }
-        analysis.until = Some(time.to_owned());
-        let level = match level {
-            "WARN" => "warn",
-            "ERROR" => "error",
-            _ => continue,
-        };
-        let Some(index) = rules.iter().position(|rule| matches(rule, rest)) else {
+        let Some(index) = matching(rest) else {
             continue;
         };
-        let rule = &rules[index];
-        let finding = found[index].get_or_insert_with(|| Finding {
+        let hit = &mut found[index];
+        if hit.count == 0 {
+            hit.first = time;
+        }
+        hit.count += 1;
+        hit.error |= level == "ERROR";
+        hit.last = time;
+        hit.sample = rest;
+    }
+    let mut findings: Vec<_> = found
+        .into_iter()
+        .zip(rules)
+        .filter(|(hit, _)| hit.count != 0)
+        .map(|(hit, rule)| Finding {
             id: rule.id,
             category: rule.category,
-            level,
+            level: if hit.error { "error" } else { "warn" },
             title: rule.title,
             explanation: rule.explanation,
             fix: rule.fix,
             link: format!("{TROUBLESHOOTING}#{}", rule.anchor),
             setting: rule.setting,
-            count: 0,
-            first_seen: time.to_owned(),
-            last_seen: String::new(),
-            sample: String::new(),
-        });
-        finding.count += 1;
-        if level == "error" {
-            finding.level = level;
-        }
-        finding.last_seen = time.to_owned();
-        finding.sample = rest.chars().take(SAMPLE_CHARS).collect();
-    }
-    analysis.findings = found.into_iter().flatten().collect();
+            count: hit.count,
+            first_seen: hit.first.to_owned(),
+            last_seen: hit.last.to_owned(),
+            sample: hit.sample.chars().take(SAMPLE_CHARS).collect(),
+        })
+        .collect();
     // RFC 3339 UTC times sort as text.
-    analysis
-        .findings
-        .sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then(a.id.cmp(b.id)));
-    analysis
+    findings.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then(a.id.cmp(b.id)));
+    Analysis {
+        findings,
+        since: since.map(str::to_owned),
+        until: until.map(str::to_owned),
+    }
 }
 
 /// The time, level and remainder of a `tracing` line:
@@ -659,11 +709,11 @@ fn matches(rule: &Rule, text: &str) -> bool {
 
 /// The number in a ` key=123` field.
 fn field(text: &str, key: &str) -> Option<u64> {
-    let start = text.find(&format!(" {key}="))? + key.len() + 2;
-    let digits = text[start..]
-        .find(|c: char| !c.is_ascii_digit())
-        .map_or(&text[start..], |end| &text[start..start + end]);
-    digits.parse().ok()
+    let value = text
+        .match_indices(' ')
+        .find_map(|(i, _)| text[i + 1..].strip_prefix(key)?.strip_prefix('='))?;
+    let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+    value[..digits].parse().ok()
 }
 
 #[cfg(test)]

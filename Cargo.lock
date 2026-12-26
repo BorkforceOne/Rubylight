@@ -675,6 +675,7 @@ dependencies = [
 name = "butterpollo-session"
 version = "8.1.5"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "butterpollo-config",
  "butterpollo-crypto",

@@ -436,3 +436,42 @@ fn a_missing_picture_is_not_only_blamed_on_a_monitor() {
     assert!(fix.starts_with("Sign in at the PC"), "{fix}");
     assert!(fix.contains("If you stream a monitor"), "{fix}");
 }
+
+#[test]
+fn the_index_keeps_rule_priority_even_for_repeated_and_overlapping_phrases() {
+    // Every pair occurs in both orders. The first phrase in the message need
+    // not belong to the first matching rule in the catalogue.
+    for &(_, line) in LINES {
+        let (_, _, first) = parse(line).unwrap();
+        for &(_, other) in LINES {
+            let (_, _, second) = parse(other).unwrap();
+            let text = format!("{first} · {first} · {second}");
+            let expected = RULES.iter().position(|rule| matches(rule, &text));
+            assert_eq!(indexed_rule(&text), expected, "{text}");
+        }
+    }
+}
+
+#[test]
+fn the_log_window_includes_unmatched_lines_and_uses_the_last_matching_sample() {
+    assert_eq!(analyze(""), Analysis::default());
+    let last = "2026-10-10T14:37:10.000000Z";
+    let text = format!(
+        "wrapped line\n{T} INFO UDP send failed\n{T} WARN udp send failed\n{last} INFO done"
+    );
+    let analysis = analyze(&text);
+    assert!(analysis.findings.is_empty());
+    assert_eq!(analysis.since.as_deref(), Some(T));
+    assert_eq!(analysis.until.as_deref(), Some(last));
+
+    let analysis = analyze(&format!(
+        "{T} ERROR UDP send failed {long}\n{last} WARN UDP send failed 🎮",
+        long = "ü".repeat(500),
+    ));
+    assert_eq!(analysis.findings.len(), 1);
+    let finding = &analysis.findings[0];
+    assert_eq!(finding.count, 2);
+    assert_eq!(finding.level, "error");
+    assert_eq!(finding.sample, "UDP send failed 🎮");
+    assert_eq!(finding.last_seen, last);
+}

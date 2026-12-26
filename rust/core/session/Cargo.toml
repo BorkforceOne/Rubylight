@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+aho-corasick = "1"
 anyhow.workspace = true
 butterpollo-config = { path = "../config" }
 butterpollo-crypto = { path = "../crypto" }
