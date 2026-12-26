@@ -12,7 +12,11 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Thank you!
 
-- Welcome to our newest contributor! You can now remap a controller for a single PC or game. Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
+Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
+
+- You can now remap a controller for a single PC or game. Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
+- The virtual Steam Controller now sends input every 4 ms, and Nightjar can pick up a controller again when it wakes. Thanks to **Jonathan LoBue** (@jlobue10, [#389](https://github.com/RamazanKara/Rubylight/pull/389), [#391](https://github.com/RamazanKara/Rubylight/pull/391), [#392](https://github.com/RamazanKara/Rubylight/pull/392), [#393](https://github.com/RamazanKara/Rubylight/pull/393)).
+- It’s easier to browse a large game library on TV and jump back to the top. Thanks to **freender** (@freender, [#390](https://github.com/RamazanKara/Rubylight/pull/390), [#395](https://github.com/RamazanKara/Rubylight/pull/395), [#396](https://github.com/RamazanKara/Rubylight/pull/396), [#398](https://github.com/RamazanKara/Rubylight/pull/398), [#399](https://github.com/RamazanKara/Rubylight/pull/399)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
@@ -43,6 +47,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 - Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.
 - A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.
+- Quick swipes could make the pointer jump in Steam Input’s trackball mode. The virtual Steam Controller now sends reports on a 4 ms timer. A button or touch change normally waits for the next tick. Several changes at once can take longer because each goes out on a separate tick. On Windows, install the updated gamepad driver.
 - A keyboard or mouse could stop responding after a driver update. Rubylight checks again if Windows adds devices while it reads the list.
 - The graphics card menu now groups repeated entries for the same device and still distinguishes separate cards with the same name.
 

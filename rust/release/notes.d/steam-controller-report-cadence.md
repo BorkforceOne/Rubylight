@@ -1,2 +1,0 @@
-# Steam Controller report cadence
-- The virtual **Steam Controller** now sends input on a 4 ms timer to reduce sudden cursor jumps in Steam Input’s trackball mode. A button or touch change normally waits until the next tick. Several changes arriving together go out one per tick and can take longer. On Windows this requires the updated gamepad driver. Thanks to **Jonathan LoBue** (@jlobue10, #391).

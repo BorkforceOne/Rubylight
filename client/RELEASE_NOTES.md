@@ -14,7 +14,11 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 ### Thank you!
 
-- Welcome to our newest contributor! You can now remap a controller for a single PC or game. Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
+Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
+
+- You can now remap a controller for a single PC or game. Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
+- The virtual Steam Controller now sends input every 4 ms, and Nightjar can pick up a controller again when it wakes. Thanks to **Jonathan LoBue** (@jlobue10, [#389](https://github.com/RamazanKara/Rubylight/pull/389), [#391](https://github.com/RamazanKara/Rubylight/pull/391), [#392](https://github.com/RamazanKara/Rubylight/pull/392), [#393](https://github.com/RamazanKara/Rubylight/pull/393)).
+- It’s easier to browse a large game library on TV and jump back to the top. Thanks to **freender** (@freender, [#390](https://github.com/RamazanKara/Rubylight/pull/390), [#395](https://github.com/RamazanKara/Rubylight/pull/395), [#396](https://github.com/RamazanKara/Rubylight/pull/396), [#398](https://github.com/RamazanKara/Rubylight/pull/398), [#399](https://github.com/RamazanKara/Rubylight/pull/399)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
@@ -30,8 +34,21 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 - **Change controls for one game.** Open **Controller → Button remapping** in a PC’s or game’s settings. Change individual buttons, paddles, sticks or triggers. Everything else follows your existing layout. Start a new stream to use your changes.
 - **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
+- **Browse games on TV.** In Games and All games, press Back to jump to the top and again to leave. Apple TV and LG TVs keep the selected row in view, show game names below the covers and scroll the top bar away to make room. On Home you can switch between Grid and List.
 
 ### Fixes
+
+**Steam Controller (2026)**
+
+- Linux could miss a controller connected by cable. You can now use its trackpads, gyro and back buttons over USB.
+- Steam could switch off gamepad mode or the gyro over USB or the wireless puck. Nightjar keeps both available. Android also filters duplicate mouse and keyboard events from controllers Nightjar is handling.
+- Input could stay held when a controller went to sleep. Nightjar releases it after three seconds of silence and reconnects when the controller wakes. This works on desktop and with the wireless puck on Android.
+
+**TV menus**
+
+- On Apple TV and LG TVs, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
+
+**Picture and sound**
 
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
 - A receiver could stay in stereo when Android reconnected HDMI as a stream started. Nightjar now checks the surround output again during startup and follows the selected output if it changes.
