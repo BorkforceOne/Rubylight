@@ -1230,9 +1230,17 @@ export function formatActivityTime(atMs: number): { label: string; iso: string |
   }
 }
 
-export function normalizeActivityEvent(raw: unknown): WorkstationEvent | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hostText(value: unknown): string | null {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text ? neutral(text) : null;
+}
+
+export function normalizeActivityEvent(entry: unknown): WorkstationEvent | null {
+  if (!isRecord(entry)) return null;
   if (typeof entry.kind !== 'string' || !entry.kind.trim()) return null;
   const kind: WorkstationEventKind | 'unknown' = VALID_EVENT_KINDS.has(entry.kind)
     ? (entry.kind as WorkstationEventKind)
@@ -1274,9 +1282,8 @@ function cleanPositiveNumber(value: unknown): number | null {
   return value;
 }
 
-function normalizeLimitRange(raw: unknown): WorkstationLimitRange | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+function normalizeLimitRange(entry: unknown): WorkstationLimitRange | null {
+  if (!isRecord(entry)) return null;
   if (typeof entry.min !== 'number' || typeof entry.max !== 'number') return null;
   if (!Number.isFinite(entry.min) || !Number.isFinite(entry.max) || entry.max < entry.min) return null;
   const step = typeof entry.step === 'number' && Number.isFinite(entry.step) && entry.step > 0 ? entry.step : 1;
@@ -1287,11 +1294,8 @@ function normalizeLimitRange(raw: unknown): WorkstationLimitRange | null {
   return range;
 }
 
-export function normalizeCustomProfile(raw: unknown): WorkstationCustomProfile {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ...DEFAULT_CUSTOM_PROFILE };
-  }
-  const entry = raw as Record<string, unknown>;
+export function normalizeCustomProfile(entry: unknown): WorkstationCustomProfile {
+  if (!isRecord(entry)) return { ...DEFAULT_CUSTOM_PROFILE };
   return {
     cpu_percent: cleanBoundedInt(entry.cpu_percent, 1, 100),
     bandwidth_mbps: cleanBoundedInt(entry.bandwidth_mbps, 1, 1000),
@@ -1311,9 +1315,8 @@ export function customProfilesEqual(a?: WorkstationCustomProfile | null, b?: Wor
   );
 }
 
-export function normalizeProfileCapabilities(raw: unknown): WorkstationProfileCapabilities | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+export function normalizeProfileCapabilities(entry: unknown): WorkstationProfileCapabilities | undefined {
+  if (!isRecord(entry)) return undefined;
   const gpuRange = normalizeLimitRange(entry.gpu_limit_percent);
   const gpuSupported = entry.gpu_limit_supported === true && gpuRange !== null;
   return {
@@ -1322,10 +1325,7 @@ export function normalizeProfileCapabilities(raw: unknown): WorkstationProfileCa
     max_fps: normalizeLimitRange(entry.max_fps),
     gpu_limit_percent: gpuSupported ? gpuRange : null,
     gpu_limit_supported: gpuSupported,
-    gpu_limit_reason:
-      typeof entry.gpu_limit_reason === 'string' && entry.gpu_limit_reason.trim()
-        ? neutral(entry.gpu_limit_reason.trim())
-        : null,
+    gpu_limit_reason: hostText(entry.gpu_limit_reason),
   };
 }
 
@@ -1355,9 +1355,8 @@ export function accessDraftOutdated(
   );
 }
 
-export function normalizeIdlePolicy(raw: unknown): WorkstationIdlePolicy | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+export function normalizeIdlePolicy(entry: unknown): WorkstationIdlePolicy | undefined {
+  if (!isRecord(entry)) return undefined;
   const mode: WorkstationIdleMode =
     typeof entry.mode === 'string' && VALID_IDLE_MODES.has(entry.mode)
       ? (entry.mode as WorkstationIdleMode)
@@ -1392,16 +1391,15 @@ export function idlePolicySummary(policy?: WorkstationIdlePolicy | null): string
   return normalized.disconnect_on_lock ? `${base} · Disconnect on lock` : base;
 }
 
-function normalizeRepairAction(raw: unknown): WorkstationRepairAction | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+function normalizeRepairAction(entry: unknown): WorkstationRepairAction | undefined {
+  if (!isRecord(entry)) return undefined;
   if (typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.label !== 'string' || !entry.label.trim()) {
     return undefined;
   }
   const repair: WorkstationRepairAction = {
     id: entry.id.trim(),
     label: neutral(entry.label.trim()),
-    summary: neutral(typeof entry.summary === 'string' ? entry.summary.trim() : ''),
+    summary: hostText(entry.summary) ?? '',
     requires_elevation: entry.requires_elevation === true,
     requires_restart: entry.requires_restart === true,
     ...(entry.requires_sign_out === true ? { requires_sign_out: true } : {}),
@@ -1486,69 +1484,46 @@ export function resolveHostPortReservations(raw?: Record<string, unknown> | null
   let spanEnd = HOST_PORT_SPAN_END;
   const extras = new Set(DEFAULT_HOST_PORT_RESERVATIONS.extraPorts);
 
-  const addValidPort = (val: unknown) => {
-    if (typeof val === 'number' && Number.isSafeInteger(val) && val > 0 && val <= 65535) {
-      extras.add(val);
+  function validPort(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 65535;
+  }
+
+  function applyReservation(base: unknown, start: unknown, end: unknown, ports: unknown) {
+    if (validPort(base)) {
+      basePort = base;
+      spanStart = Math.max(1, base - 5);
+      spanEnd = Math.min(65535, base + 21);
     }
-  };
+    if (validPort(start) && validPort(end) && start <= end) {
+      spanStart = start;
+      spanEnd = end;
+    }
+    if (Array.isArray(ports)) {
+      for (const port of ports.slice(0, 128)) {
+        if (validPort(port)) extras.add(port);
+      }
+    }
+  }
 
   if (raw) {
-    const baseCandidate = raw.host_base_port ?? raw.host_port ?? raw.port_base;
-    if (typeof baseCandidate === 'number' && Number.isSafeInteger(baseCandidate) && baseCandidate > 0 && baseCandidate <= 65535) {
-      basePort = baseCandidate;
-      spanStart = Math.max(1, basePort - 5);
-      spanEnd = Math.min(65535, basePort + 21);
+    applyReservation(
+      raw.host_base_port ?? raw.host_port ?? raw.port_base,
+      raw.host_port_span_start ?? raw.reserved_port_start,
+      raw.host_port_span_end ?? raw.reserved_port_end,
+      raw.reserved_ports ?? raw.host_ports,
+    );
+    for (const port of [raw.rdp_port, raw.dsu_server_port, raw.webrtc_port, raw.webrtc_media_port]) {
+      if (validPort(port)) extras.add(port);
     }
-    const startCandidate = raw.host_port_span_start ?? raw.reserved_port_start;
-    const endCandidate = raw.host_port_span_end ?? raw.reserved_port_end;
-    if (
-      typeof startCandidate === 'number' &&
-      Number.isSafeInteger(startCandidate) &&
-      startCandidate > 0 &&
-      typeof endCandidate === 'number' &&
-      Number.isSafeInteger(endCandidate) &&
-      endCandidate >= startCandidate &&
-      endCandidate <= 65535
-    ) {
-      spanStart = startCandidate;
-      spanEnd = endCandidate;
-    }
-    addValidPort(raw.rdp_port);
-    addValidPort(raw.dsu_server_port);
-    addValidPort(raw.webrtc_port);
-    addValidPort(raw.webrtc_media_port);
-    const listCandidate = raw.reserved_ports ?? raw.host_ports;
-    if (Array.isArray(listCandidate)) {
-      for (const entry of listCandidate.slice(0, 128)) {
-        addValidPort(entry);
-      }
-    }
-    if (raw.port_reservations && typeof raw.port_reservations === 'object' && !Array.isArray(raw.port_reservations)) {
-      const pr = raw.port_reservations as Record<string, unknown>;
-      const prBase = pr.basePort ?? pr.base_port ?? pr.host_base_port;
-      if (typeof prBase === 'number' && Number.isSafeInteger(prBase) && prBase > 0 && prBase <= 65535) {
-        basePort = prBase;
-        spanStart = Math.max(1, basePort - 5);
-        spanEnd = Math.min(65535, basePort + 21);
-      }
-      const prStart = pr.spanStart ?? pr.span_start;
-      const prEnd = pr.spanEnd ?? pr.span_end;
-      if (
-        typeof prStart === 'number' &&
-        Number.isSafeInteger(prStart) &&
-        prStart > 0 &&
-        typeof prEnd === 'number' &&
-        Number.isSafeInteger(prEnd) &&
-        prEnd >= prStart &&
-        prEnd <= 65535
-      ) {
-        spanStart = prStart;
-        spanEnd = prEnd;
-      }
-      const prExtras = pr.extraPorts ?? pr.extra_ports ?? pr.reserved_ports;
-      if (Array.isArray(prExtras)) {
-        for (const entry of prExtras.slice(0, 128)) addValidPort(entry);
-      }
+    // A nested reservation overrides the base and span, but both sets of extra ports apply.
+    const nested = raw.port_reservations;
+    if (isRecord(nested)) {
+      applyReservation(
+        nested.basePort ?? nested.base_port ?? nested.host_base_port,
+        nested.spanStart ?? nested.span_start,
+        nested.spanEnd ?? nested.span_end,
+        nested.extraPorts ?? nested.extra_ports ?? nested.reserved_ports,
+      );
     }
   }
 
@@ -1802,9 +1777,8 @@ export function extractLibraryExecutable(cmd?: string | null): string | null {
   return validateWindowsDrivePath(candidate, true).ok ? candidate : null;
 }
 
-export function normalizeCapabilities(raw: unknown): WorkstationCapabilities | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+export function normalizeCapabilities(entry: unknown): WorkstationCapabilities | undefined {
+  if (!isRecord(entry)) return undefined;
   return {
     security_key: entry.security_key === true,
     wheel_input: entry.wheel_input === true,
@@ -1817,9 +1791,8 @@ export function normalizeCapabilities(raw: unknown): WorkstationCapabilities | u
   };
 }
 
-export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+export function normalizeProvisioning(entry: unknown): WorkstationProvisioning | undefined {
+  if (!isRecord(entry)) return undefined;
   const port =
     typeof entry.port === 'number' && Number.isSafeInteger(entry.port) && entry.port >= 0 && entry.port <= 65535
       ? entry.port
@@ -1829,71 +1802,41 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
       ? (entry.presentation_default as WorkstationPresentationDefault)
       : DEFAULT_WORKSTATION_PROVISIONING.presentation_default;
 
-  const applications: WorkstationApprovedApp[] = [];
-  let hasUnsafeIds = false;
+  // IDs are unique per list. Negative placeholders for oversized IDs are unique across both.
   let unsafeSeq = 0;
-  if (Array.isArray(entry.applications)) {
-    const seenIds = new Set<number>();
-    const seenUnsafeIds = new Set<string>();
-    for (const item of entry.applications.slice(0, MAX_WORKSTATION_APPLICATIONS)) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const app = item as Record<string, unknown>;
-      const parsedId = parseProvisioningItemId(app.unsafe_id ?? app.id);
-      const path = typeof app.path === 'string' ? app.path.trim() : '';
-      if (!parsedId || !path) continue;
-      let id = parsedId.id;
-      if (parsedId.unsafeId) {
-        if (seenUnsafeIds.has(parsedId.unsafeId)) continue;
-        seenUnsafeIds.add(parsedId.unsafeId);
-        hasUnsafeIds = true;
-        id = -(++unsafeSeq);
-      } else {
-        if (seenIds.has(id)) continue;
-        seenIds.add(id);
-      }
-      const name = typeof app.name === 'string' && app.name.trim() ? neutral(app.name.trim()) : inferExeDisplayName(path);
-      applications.push({
-        id,
-        name,
-        path,
-        ...(parsedId.unsafeId ? { unsafe_id: parsedId.unsafeId } : {}),
-      });
+  function readItems<T extends object>(
+    raw: unknown,
+    limit: number,
+    make: (item: Record<string, unknown>, id: number, path: string) => T,
+  ): T[] {
+    const result: T[] = [];
+    if (!Array.isArray(raw)) return result;
+    const seen = new Set<number | string>();
+    for (const item of raw.slice(0, limit)) {
+      if (!isRecord(item) || typeof item.path !== 'string') continue;
+      const path = item.path.trim();
+      const parsed = parseProvisioningItemId(item.unsafe_id ?? item.id);
+      if (!path || !parsed) continue;
+      const key = parsed.unsafeId ?? parsed.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const row = make(item, parsed.unsafeId ? -(++unsafeSeq) : parsed.id, path);
+      result.push(parsed.unsafeId ? { ...row, unsafe_id: parsed.unsafeId } : row);
     }
+    return result;
   }
 
-  const shared_folders: WorkstationSharedFolder[] = [];
-  if (Array.isArray(entry.shared_folders)) {
-    const seenIds = new Set<number>();
-    const seenUnsafeIds = new Set<string>();
-    for (const item of entry.shared_folders.slice(0, MAX_WORKSTATION_SHARED_FOLDERS)) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const folder = item as Record<string, unknown>;
-      const parsedId = parseProvisioningItemId(folder.unsafe_id ?? folder.id);
-      const path = typeof folder.path === 'string' ? folder.path.trim() : '';
-      if (!parsedId || !path) continue;
-      let id = parsedId.id;
-      if (parsedId.unsafeId) {
-        if (seenUnsafeIds.has(parsedId.unsafeId)) continue;
-        seenUnsafeIds.add(parsedId.unsafeId);
-        hasUnsafeIds = true;
-        id = -(++unsafeSeq);
-      } else {
-        if (seenIds.has(id)) continue;
-        seenIds.add(id);
-      }
-      const name =
-        typeof folder.name === 'string' && folder.name.trim()
-          ? neutral(folder.name.trim())
-          : inferFolderDisplayName(path);
-      shared_folders.push({
-        id,
-        name,
-        path,
-        read_only: folder.read_only === true,
-        ...(parsedId.unsafeId ? { unsafe_id: parsedId.unsafeId } : {}),
-      });
-    }
-  }
+  const applications = readItems(entry.applications, MAX_WORKSTATION_APPLICATIONS, (app, id, path) => ({
+    id,
+    name: hostText(app.name) ?? inferExeDisplayName(path),
+    path,
+  }));
+  const shared_folders = readItems(entry.shared_folders, MAX_WORKSTATION_SHARED_FOLDERS, (folder, id, path) => ({
+    id,
+    name: hostText(folder.name) ?? inferFolderDisplayName(path),
+    path,
+    read_only: folder.read_only === true,
+  }));
 
   return {
     enabled: entry.enabled === true,
@@ -1905,7 +1848,7 @@ export function normalizeProvisioning(raw: unknown): WorkstationProvisioning | u
     shared_folders,
     ...(entry.background_games === true ? { background_games: true } : {}),
     ...(isWorkPicture(entry.picture) ? { picture: { height: entry.picture.height, fps: entry.picture.fps } } : {}),
-    ...(hasUnsafeIds || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
+    ...(unsafeSeq > 0 || entry.has_unsafe_ids === true ? { has_unsafe_ids: true } : {}),
   };
 }
 
@@ -2367,15 +2310,14 @@ export function setupStatePill(state?: WorkstationSetupState): 'ready' | 'warnin
   }
 }
 
-function normalizeSessionMember(raw: unknown, fallbackRole: 'controller' | 'viewer'): WorkstationSessionMember | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+function normalizeSessionMember(entry: unknown, fallbackRole: 'controller' | 'viewer'): WorkstationSessionMember | null {
+  if (!isRecord(entry)) return null;
   const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : '';
   if (!id) return null;
   const role: 'controller' | 'viewer' =
     entry.role === 'controller' || entry.role === 'viewer' ? entry.role : fallbackRole;
   const path: WorkstationEventPath = entry.path === 'lan' || entry.path === 'wan' ? entry.path : null;
-  const name = typeof entry.name === 'string' && entry.name.trim() ? neutral(entry.name.trim()) : 'Unnamed device';
+  const name = hostText(entry.name) ?? 'Unnamed device';
   const member: WorkstationSessionMember = { id, name, role, path };
   if (typeof entry.device_id === 'string' && entry.device_id.trim()) member.device_id = entry.device_id.trim();
   if (typeof entry.connected_at_ms === 'number' && Number.isFinite(entry.connected_at_ms) && entry.connected_at_ms > 0) {
@@ -2390,22 +2332,20 @@ function normalizeSessionMember(raw: unknown, fallbackRole: 'controller' | 'view
   return member;
 }
 
-function normalizeTelemetryMetric(raw: unknown): WorkstationTelemetryMetric | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+function normalizeTelemetryMetric(entry: unknown): WorkstationTelemetryMetric | null {
+  if (!isRecord(entry)) return null;
   if (typeof entry.unit !== 'string' || typeof entry.scope !== 'string') return null;
   return {
     value: cleanPositiveNumber(entry.value),
     unit: entry.unit.trim(),
     scope: neutral(entry.scope.trim()),
     limit: cleanPositiveNumber(entry.limit),
-    detail: typeof entry.detail === 'string' && entry.detail.trim() ? neutral(entry.detail.trim()) : null,
+    detail: hostText(entry.detail),
   };
 }
 
-function normalizeTelemetry(raw: unknown): WorkstationTelemetry | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+function normalizeTelemetry(entry: unknown): WorkstationTelemetry | null {
+  if (!isRecord(entry)) return null;
   return {
     sampled_at_ms:
       typeof entry.sampled_at_ms === 'number' && Number.isFinite(entry.sampled_at_ms) && entry.sampled_at_ms > 0
@@ -2417,34 +2357,27 @@ function normalizeTelemetry(raw: unknown): WorkstationTelemetry | null {
     ram: normalizeTelemetryMetric(entry.ram),
     bandwidth: normalizeTelemetryMetric(entry.bandwidth),
     throttled: entry.throttled === true,
-    throttle_reason:
-      typeof entry.throttle_reason === 'string' && entry.throttle_reason.trim()
-        ? neutral(entry.throttle_reason.trim())
-        : null,
+    throttle_reason: hostText(entry.throttle_reason),
   };
 }
 
-export function normalizeAgentState(raw: unknown): WorkstationAgentState | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const entry = raw as Record<string, unknown>;
+export function normalizeAgentState(entry: unknown): WorkstationAgentState | undefined {
+  if (!isRecord(entry)) return undefined;
   const active = entry.active === true;
   const paused = entry.paused === true;
-  const hotkey =
-    typeof entry.hotkey === 'string' && entry.hotkey.trim()
-      ? neutral(entry.hotkey.trim())
-      : 'Ctrl+Alt+Esc';
+  const hotkey = hostText(entry.hotkey) ?? 'Ctrl+Alt+Esc';
   const recent_actions: WorkstationAgentAction[] = Array.isArray(entry.recent_actions)
     ? entry.recent_actions
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+        .filter(isRecord)
         .slice(-32)
         .map((item) => ({
           timestamp_ms:
             typeof item.timestamp_ms === 'number' && Number.isFinite(item.timestamp_ms) && item.timestamp_ms > 0
               ? Math.trunc(item.timestamp_ms)
               : 0,
-          tool: typeof item.tool === 'string' && item.tool.trim() ? neutral(item.tool.trim()) : 'action',
-          summary: typeof item.summary === 'string' ? neutral(item.summary.trim()) : '',
-          outcome: typeof item.outcome === 'string' && item.outcome.trim() ? neutral(item.outcome.trim()) : 'ok',
+          tool: hostText(item.tool) ?? 'action',
+          summary: hostText(item.summary) ?? '',
+          outcome: hostText(item.outcome) ?? 'ok',
         }))
     : [];
   const state: WorkstationAgentState = { active, paused, hotkey, recent_actions };
@@ -2470,11 +2403,9 @@ export function normalizeAgentState(raw: unknown): WorkstationAgentState | undef
   return state;
 }
 
-export function normalizeSession(raw: unknown): WorkstationSession | null | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null) return null;
-  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const entry = raw as Record<string, unknown>;
+export function normalizeSession(entry: unknown): WorkstationSession | null | undefined {
+  if (entry === undefined) return undefined;
+  if (!isRecord(entry)) return null;
   const generation =
     typeof entry.generation === 'number' && Number.isSafeInteger(entry.generation) && entry.generation >= 0
       ? entry.generation
@@ -2503,17 +2434,11 @@ export function normalizeSession(raw: unknown): WorkstationSession | null | unde
     generation,
     phase,
     presentation,
-    presentation_label:
-      typeof entry.presentation_label === 'string' && entry.presentation_label.trim()
-        ? neutral(entry.presentation_label.trim())
-        : null,
+    presentation_label: hostText(entry.presentation_label),
     controller: normalizeSessionMember(entry.controller, 'controller'),
     viewers,
     affected_apps,
-    block_reason:
-      typeof entry.block_reason === 'string' && entry.block_reason.trim()
-        ? neutral(entry.block_reason.trim())
-        : null,
+    block_reason: hostText(entry.block_reason),
     telemetry: normalizeTelemetry(entry.telemetry),
   };
   if (typeof entry.started_at_ms === 'number' && Number.isFinite(entry.started_at_ms) && entry.started_at_ms > 0) {
@@ -2529,9 +2454,8 @@ export function normalizeSession(raw: unknown): WorkstationSession | null | unde
 export function normalizeProcesses(raw: unknown): WorkstationProcess[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const list: WorkstationProcess[] = [];
-  for (const item of raw.slice(0, 256)) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
+  for (const entry of raw.slice(0, 256)) {
+    if (!isRecord(entry)) continue;
     if (
       typeof entry.pid !== 'number' ||
       !Number.isSafeInteger(entry.pid) ||
@@ -2548,7 +2472,7 @@ export function normalizeProcesses(raw: unknown): WorkstationProcess[] | undefin
       pid: entry.pid,
       start_time_ms: entry.start_time_ms,
       name: neutral(entry.name.trim()),
-      title: typeof entry.title === 'string' && entry.title.trim() ? neutral(entry.title.trim()) : null,
+      title: hostText(entry.title),
       cpu_percent: cleanPositiveNumber(entry.cpu_percent),
       memory_mib: cleanPositiveNumber(entry.memory_mib),
       protected: entry.protected === true,
@@ -2560,9 +2484,8 @@ export function normalizeProcesses(raw: unknown): WorkstationProcess[] | undefin
 export function normalizeDisplays(raw: unknown): WorkstationDisplay[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const list: WorkstationDisplay[] = [];
-  for (const item of raw.slice(0, 16)) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
+  for (const entry of raw.slice(0, 16)) {
+    if (!isRecord(entry)) continue;
     if (
       typeof entry.id !== 'string' ||
       !entry.id.trim() ||
@@ -2577,7 +2500,7 @@ export function normalizeDisplays(raw: unknown): WorkstationDisplay[] | undefine
     }
     list.push({
       id: entry.id.trim(),
-      label: typeof entry.label === 'string' && entry.label.trim() ? neutral(entry.label.trim()) : `Display ${list.length + 1}`,
+      label: hostText(entry.label) ?? `Display ${list.length + 1}`,
       width: Math.round(entry.width),
       height: Math.round(entry.height),
       refresh_hz: cleanPositiveNumber(entry.refresh_hz),
@@ -2596,9 +2519,8 @@ export function normalizeDisplays(raw: unknown): WorkstationDisplay[] | undefine
 export function normalizePeripherals(raw: unknown): WorkstationPeripheral[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const list: WorkstationPeripheral[] = [];
-  for (const item of raw.slice(0, 64)) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const entry = item as Record<string, unknown>;
+  for (const entry of raw.slice(0, 64)) {
+    if (!isRecord(entry)) continue;
     if (
       typeof entry.id !== 'string' ||
       !entry.id.trim() ||
@@ -2611,15 +2533,9 @@ export function normalizePeripherals(raw: unknown): WorkstationPeripheral[] | un
     list.push({
       id: entry.id.trim(),
       kind,
-      label:
-        typeof entry.label === 'string' && entry.label.trim()
-          ? neutral(entry.label.trim())
-          : PERIPHERAL_CLASS_LABELS[kind],
+      label: hostText(entry.label) ?? PERIPHERAL_CLASS_LABELS[kind],
       device_id: typeof entry.device_id === 'string' && entry.device_id.trim() ? entry.device_id.trim() : undefined,
-      device_name:
-        typeof entry.device_name === 'string' && entry.device_name.trim()
-          ? neutral(entry.device_name.trim())
-          : null,
+      device_name: hostText(entry.device_name),
       active: entry.active === true,
       direction:
         entry.direction === 'input' || entry.direction === 'output' || entry.direction === 'bidirectional'
@@ -2693,10 +2609,9 @@ export function extractWorkstationOverview(
   sessionStatus?: unknown,
 ): WorkstationOverviewSummary | null {
   const pick = (container: unknown): Record<string, unknown> | null => {
-    if (!container || typeof container !== 'object' || Array.isArray(container)) return null;
-    const candidate = (container as Record<string, unknown>).workstation;
-    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null;
-    return candidate as Record<string, unknown>;
+    if (!isRecord(container)) return null;
+    const candidate = container.workstation;
+    return isRecord(candidate) ? candidate : null;
   };
   const live = pick(sessionStatus);
   const raw = live ?? pick(metadata);
@@ -2712,8 +2627,7 @@ export function extractWorkstationOverview(
     typeof raw.phase === 'string' && VALID_SESSION_PHASES.has(raw.phase)
       ? (raw.phase as WorkstationSessionPhase)
       : undefined;
-  const controller =
-    typeof raw.controller === 'string' && raw.controller.trim() ? neutral(raw.controller.trim()) : null;
+  const controller = hostText(raw.controller);
   const viewers = Array.isArray(raw.viewers)
     ? raw.viewers
         .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -2725,14 +2639,14 @@ export function extractWorkstationOverview(
       ? Math.max(raw.viewer_count, viewers.length)
       : viewers.length;
   let next_action: WorkstationOverviewSummary['next_action'] = null;
-  if (raw.next_action && typeof raw.next_action === 'object' && !Array.isArray(raw.next_action)) {
-    const action = raw.next_action as Record<string, unknown>;
+  if (isRecord(raw.next_action)) {
+    const action = raw.next_action;
     if (typeof action.label === 'string' && action.label.trim()) {
       const href =
         typeof action.href === 'string' && action.href.startsWith('/') ? action.href : '/workstations';
       next_action = {
         label: neutral(action.label.trim()),
-        detail: typeof action.detail === 'string' && action.detail.trim() ? neutral(action.detail.trim()) : undefined,
+        detail: hostText(action.detail) ?? undefined,
         href,
       };
     }
@@ -2846,10 +2760,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     typeof data.setup_state === 'string' && VALID_SETUP_STATES.has(data.setup_state)
       ? (data.setup_state as WorkstationSetupState)
       : undefined;
-  const setup_message =
-    typeof data.setup_message === 'string' && data.setup_message.trim()
-      ? neutral(data.setup_message.trim())
-      : undefined;
+  const setup_message = hostText(data.setup_message) ?? undefined;
   const profileCapabilities = normalizeProfileCapabilities(data.profile_capabilities);
   const session = normalizeSession(data.session);
   const agent = normalizeAgentState(data.agent);
@@ -2871,7 +2782,7 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
     access: normalizeAccess(data.access),
     ...(capabilities !== undefined ? { capabilities } : {}),
     ...(typeof data.browser_port === 'number' ? { browser_port: data.browser_port } : {}),
-    ...(setup && typeof setup === 'object' && !Array.isArray(setup) ? {
+    ...(isRecord(setup) ? {
       provisionable: {
         desktop_presentation: setup.desktop_presentation === true,
         playback: setup.playback === true,
@@ -2898,8 +2809,8 @@ export function normalizeStatus(raw: unknown): WorkstationStatus {
 const ISOLATED_STEPS: readonly string[] = ['starting', 'connecting', 'playing', 'paused', 'closing'];
 
 function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { step, device, app, stuck, launch } = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return undefined;
+  const { step, device, app, stuck, launch } = raw;
   if (typeof step !== 'string' || !ISOLATED_STEPS.includes(step)) return undefined;
   return {
     step: step as IsolatedGame['step'],
@@ -2910,218 +2821,111 @@ function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
   };
 }
 
-function normalizeActionReply(raw: unknown): WorkstationActionReply {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const record = raw as Record<string, unknown>;
+function normalizeActionReply(record: unknown): WorkstationActionReply {
+  if (!isRecord(record)) return {};
   const extras: Pick<WorkstationActionReply, 'message' | 'requires_sign_out' | 'requires_restart'> = {
     ...(typeof record.message === 'string' && record.message.trim() ? { message: neutral(record.message.trim()) } : {}),
     ...(record.requires_sign_out === true ? { requires_sign_out: true } : {}),
     ...(record.requires_restart === true ? { requires_restart: true } : {}),
   };
-  if ('status' in record && record.status && typeof record.status === 'object' && !Array.isArray(record.status)) {
+  if ('status' in record && isRecord(record.status)) {
     return { status: normalizeStatus(record.status), ...extras };
   }
   if ('access' in record) {
-    return { status: normalizeStatus(raw), ...extras };
+    return { status: normalizeStatus(record), ...extras };
   }
   if ('revision' in record && 'profile' in record && 'devices' in record) {
-    return { access: normalizeAccess(raw), ...extras };
+    return { access: normalizeAccess(record), ...extras };
   }
   return extras;
 }
 
 /** Endpoint bindings matching `dvrEndpoints(call)` so the same contract works with any authenticated JSON transport. */
 export function workstationsEndpoints(call: WorkstationsCall) {
+  const path = '/api/workstations';
+  const post = (body: Record<string, unknown>) => call<unknown>('POST', path, body);
+  const updateAccess = async (op: string, expectedRevision: number, fields?: Record<string, unknown>) =>
+    normalizeAccess(await post({ op, expected_revision: expectedRevision, ...fields }));
+  const postAction = async (body: Record<string, unknown>) => normalizeActionReply(await post(body));
+  const sessionAction = (op: string, expectedRevision: number, generation: number, fields?: Record<string, unknown>) =>
+    postAction({ op, expected_revision: expectedRevision, generation, ...fields });
+
   return {
-    status: async (): Promise<WorkstationStatus> => normalizeStatus(await call<unknown>('GET', '/api/workstations')),
-    saveGrant: async (
-      expectedRevision: number,
-      id: string,
-      grant: WorkstationGrant,
-    ): Promise<WorkstationAccess> =>
-      normalizeAccess(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'grant',
-          expected_revision: expectedRevision,
-          id,
-          grant: normalizeGrant(grant),
-        }),
-      ),
+    status: async () => normalizeStatus(await call<unknown>('GET', path)),
+    saveGrant: async (expectedRevision: number, id: string, grant: WorkstationGrant) =>
+      updateAccess('grant', expectedRevision, { id, grant: normalizeGrant(grant) }),
     saveProfile: async (
       expectedRevision: number,
       profile: WorkstationProfile,
       customProfile?: WorkstationCustomProfile,
-    ): Promise<WorkstationAccess> =>
-      normalizeAccess(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'profile',
-          expected_revision: expectedRevision,
-          profile,
-          ...(profile === 'custom' && customProfile
-            ? { custom_profile: normalizeCustomProfile(customProfile) }
-            : {}),
-        }),
-      ),
-    saveIdlePolicy: async (
-      expectedRevision: number,
-      idlePolicy: WorkstationIdlePolicy,
-    ): Promise<WorkstationAccess> =>
-      normalizeAccess(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'idle_policy',
-          expected_revision: expectedRevision,
-          idle_policy: normalizeIdlePolicy(idlePolicy) ?? DEFAULT_IDLE_POLICY,
-        }),
-      ),
-    revokeAll: async (expectedRevision: number): Promise<WorkstationAccess> =>
-      normalizeAccess(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'revoke_all',
-          expected_revision: expectedRevision,
-        }),
-      ),
-    disconnectController: async (
-      expectedRevision: number,
-      generation: number,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'disconnect_controller',
-          expected_revision: expectedRevision,
-          generation,
-        }),
-      ),
-    removeViewer: async (
-      expectedRevision: number,
-      generation: number,
-      visitId: string,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'remove_viewer',
-          expected_revision: expectedRevision,
-          generation,
-          visit_id: visitId,
-        }),
-      ),
-    revokeViewer: async (
-      expectedRevision: number,
-      generation: number,
-      visitId: string,
-      deviceId?: string,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'revoke_viewer',
-          expected_revision: expectedRevision,
-          generation,
-          visit_id: visitId,
-          ...(deviceId ? { device_id: deviceId } : {}),
-        }),
-      ),
-    emergencyDisconnect: async (expectedRevision: number): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'emergency_disconnect',
-          expected_revision: expectedRevision,
-        }),
-      ),
-    restartSession: async (
-      expectedRevision: number,
-      generation: number,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'restart_session',
-          expected_revision: expectedRevision,
-          generation,
-        }),
-      ),
-    endSession: async (
-      expectedRevision: number,
-      generation: number,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'end_session',
-          expected_revision: expectedRevision,
-          generation,
-        }),
-      ),
+    ) =>
+      updateAccess('profile', expectedRevision, {
+        profile,
+        ...(profile === 'custom' && customProfile ? { custom_profile: normalizeCustomProfile(customProfile) } : {}),
+      }),
+    saveIdlePolicy: async (expectedRevision: number, idlePolicy: WorkstationIdlePolicy) =>
+      updateAccess('idle_policy', expectedRevision, {
+        idle_policy: normalizeIdlePolicy(idlePolicy) ?? DEFAULT_IDLE_POLICY,
+      }),
+    revokeAll: (expectedRevision: number) => updateAccess('revoke_all', expectedRevision),
+    disconnectController: (expectedRevision: number, generation: number) =>
+      sessionAction('disconnect_controller', expectedRevision, generation),
+    removeViewer: (expectedRevision: number, generation: number, visitId: string) =>
+      sessionAction('remove_viewer', expectedRevision, generation, { visit_id: visitId }),
+    revokeViewer: (expectedRevision: number, generation: number, visitId: string, deviceId?: string) =>
+      sessionAction('revoke_viewer', expectedRevision, generation, {
+        visit_id: visitId,
+        ...(deviceId ? { device_id: deviceId } : {}),
+      }),
+    emergencyDisconnect: (expectedRevision: number) =>
+      postAction({ op: 'emergency_disconnect', expected_revision: expectedRevision }),
+    restartSession: (expectedRevision: number, generation: number) =>
+      sessionAction('restart_session', expectedRevision, generation),
+    endSession: (expectedRevision: number, generation: number) =>
+      sessionAction('end_session', expectedRevision, generation),
     terminateProcess: async (
       expectedRevision: number,
       generation: number,
       pid: number,
       startTimeMs: number,
-    ): Promise<WorkstationActionReply> => {
+    ) => {
       if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(startTimeMs) || startTimeMs <= 0) {
         throw new Error('Process termination requires both a verified process ID and start time.');
       }
-      return normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'terminate_process',
-          expected_revision: expectedRevision,
-          generation,
-          pid,
-          start_time_ms: startTimeMs,
-        }),
-      );
+      return sessionAction('terminate_process', expectedRevision, generation, { pid, start_time_ms: startTimeMs });
     },
-    detachPeripheral: async (
+    detachPeripheral: (
       expectedRevision: number,
       generation: number,
       kind: WorkstationPeripheralClass,
       attachmentId?: string,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'detach_peripheral',
-          expected_revision: expectedRevision,
-          generation,
-          kind,
-          ...(attachmentId ? { attachment_id: attachmentId } : {}),
-        }),
-      ),
-    revokePeripheral: async (
+    ) =>
+      sessionAction('detach_peripheral', expectedRevision, generation, {
+        kind,
+        ...(attachmentId ? { attachment_id: attachmentId } : {}),
+      }),
+    revokePeripheral: (
       expectedRevision: number,
       generation: number,
       kind: WorkstationPeripheralClass,
       deviceId?: string,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          op: 'revoke_peripheral',
-          expected_revision: expectedRevision,
-          generation,
-          kind,
-          ...(deviceId ? { device_id: deviceId } : {}),
-        }),
-      ),
-    saveSetup: async (
-      provisioning: WorkstationProvisioning,
-      expectedRevision?: number,
-    ): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          action: 'save_setup',
-          provisioning: serializeProvisioning(provisioning),
-          ...(typeof expectedRevision === 'number' &&
-          Number.isSafeInteger(expectedRevision) &&
-          expectedRevision >= 0
-            ? { expected_revision: expectedRevision }
-            : {}),
-        }),
-      ),
-    runRepair: async (repairId: string): Promise<WorkstationActionReply> =>
-      normalizeActionReply(
-        await call<unknown>('POST', '/api/workstations', {
-          action: 'repair',
-          repair_id: repairId,
-        }),
-      ),
+    ) =>
+      sessionAction('revoke_peripheral', expectedRevision, generation, {
+        kind,
+        ...(deviceId ? { device_id: deviceId } : {}),
+      }),
+    saveSetup: async (provisioning: WorkstationProvisioning, expectedRevision?: number) =>
+      postAction({
+        action: 'save_setup',
+        provisioning: serializeProvisioning(provisioning),
+        ...(typeof expectedRevision === 'number' && Number.isSafeInteger(expectedRevision) && expectedRevision >= 0
+          ? { expected_revision: expectedRevision }
+          : {}),
+      }),
+    runRepair: (repairId: string) => postAction({ action: 'repair', repair_id: repairId }),
     /** With `launch`, the host refuses with 409 when another game runs by now. */
     stopBackgroundGame: async (launch?: string): Promise<void> => {
-      await call<unknown>('POST', '/api/workstations', { action: 'stop_background_game', launch: launch ?? '' });
+      await post({ action: 'stop_background_game', launch: launch ?? '' });
     },
     agentAction: async (
       action: 'pause_agent' | 'takeover_agent' | 'approve_agent' | 'deny_agent' | 'reset_agent',
@@ -3131,13 +2935,9 @@ export function workstationsEndpoints(call: WorkstationsCall) {
       if (action === 'approve_agent' && typeof requestId === 'string' && requestId.trim()) {
         payload.request_id = requestId.trim();
       }
-      const raw = await call<unknown>('POST', '/api/workstations', payload);
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { agent: null };
-      const record = raw as Record<string, unknown>;
-      const session =
-        record.session && typeof record.session === 'object' && !Array.isArray(record.session)
-          ? (record.session as Record<string, unknown>)
-          : null;
+      const record = await post(payload);
+      if (!isRecord(record)) return { agent: null };
+      const session = isRecord(record.session) ? record.session : null;
       return {
         agent: normalizeAgentState(record.agent ?? session?.agent) ?? null,
       };

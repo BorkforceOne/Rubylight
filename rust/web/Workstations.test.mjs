@@ -1092,6 +1092,21 @@ test('ProcessesPanel renders workstation-scoped PID + start time and enforces ve
   });
 });
 
+test('workstation actions include only the revision, generation and IDs each operation accepts', async () => {
+  const calls = [];
+  const client = workstations.workstationsEndpoints(async (_method, _path, body) => calls.push(body));
+  await client.revokeViewer(7, 3, 'visit');
+  await client.detachPeripheral(7, 3, 'printer', 'attachment');
+  await client.revokePeripheral(7, 3, 'printer', 'device');
+  await client.emergencyDisconnect(7);
+  assert.deepEqual(calls, [
+    { op: 'revoke_viewer', expected_revision: 7, generation: 3, visit_id: 'visit' },
+    { op: 'detach_peripheral', expected_revision: 7, generation: 3, kind: 'printer', attachment_id: 'attachment' },
+    { op: 'revoke_peripheral', expected_revision: 7, generation: 3, kind: 'printer', device_id: 'device' },
+    { op: 'emergency_disconnect', expected_revision: 7 },
+  ]);
+});
+
 test('DisplaysAndPeripheralsPanel renders display layout and per-class detach/revoke controls without leaking raw ids', () => {
   const displays = workstations.normalizeDisplays([
     { id: 'internal-slot-id-1', label: 'Work Monitor 1', width: 2560, height: 1440, refresh_hz: 60, scale_percent: 125, orientation: 'landscape', primary: true, virtual: true },
@@ -1530,6 +1545,31 @@ test('Wave 19B-Fix H12: >53-bit u64 IDs are preserved & lock destructive edits, 
   assert.equal('expected_revision' in calls[0].body, false);
   await api.saveSetup(workstations.DEFAULT_WORKSTATION_PROVISIONING, 7);
   assert.equal(calls[1].body.expected_revision, 7);
+});
+
+test('apps and shares deduplicate IDs independently and get distinct placeholders for oversized IDs', () => {
+  const big = '9007199254740993';
+  const app = { id: big, path: 'example.exe' };
+  const folder = { id: big, path: 'docs', read_only: true };
+  const draft = workstations.normalizeProvisioning({
+    applications: [app, app, { id: '1', path: 'a.exe' }, { id: 1, path: 'b.exe' }],
+    shared_folders: [folder, folder, { id: 1, path: 'files' }],
+  });
+  assert.equal(draft.has_unsafe_ids, true);
+  assert.deepEqual(draft.applications.map((item) => item.id), [-1, 1]);
+  assert.deepEqual(draft.shared_folders.map((item) => item.id), [-2, 1]);
+  assert.equal(draft.shared_folders[0].unsafe_id, big);
+  assert.equal(draft.shared_folders[0].read_only, true);
+});
+
+test('nested port reservations replace the span while keeping extras outside the new span', () => {
+  const ports = workstations.resolveHostPortReservations({
+    host_base_port: 50000,
+    reserved_ports: [50001, 51001],
+    port_reservations: { basePort: 51000, span_start: 51000, span_end: 51002, extraPorts: [51003, 65536] },
+  });
+  assert.deepEqual([ports.basePort, ports.spanStart, ports.spanEnd], [51000, 51000, 51002]);
+  assert.deepEqual(ports.extraPorts, [...workstations.DEFAULT_HOST_PORT_RESERVATIONS.extraPorts, 50001, 51003]);
 });
 
 test('Wave 19B-Fix M1: host port reservations (RDP/custom), disabled port 0, strict base-10, ASCII duplicate share check, and 64 KiB cap', () => {
