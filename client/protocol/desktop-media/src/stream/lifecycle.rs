@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// A reconnect keeps the new ceiling and requests the previous step once video arrives.
+fn initial_quality(
+    reconfigure: bool,
+    settings: &Settings,
+    ceiling: Reconfigure,
+    resume: Option<Reconfigure>,
+) -> Result<Option<quality::Quality>, nightjar_policy::quality::QualityError> {
+    if !reconfigure || settings.adaptive_quality == QualityMode::Off {
+        return Ok(None);
+    }
+    let mut policy = quality::Quality::new(
+        settings.adaptive_quality,
+        ceiling,
+        settings.quality_min_short_edge,
+        settings.quality_min_fps,
+        0,
+    )?;
+    if let Some(step) = resume {
+        policy.resume_at(step);
+    }
+    Ok(Some(policy))
+}
+
 impl Streaming {
     /// `locked`: the computer is locked as the stream begins (a reconnect during it), so it is
     /// silent and its microphone stays closed until the unlock.
@@ -103,38 +126,21 @@ impl Streaming {
             height: facts.height as u16,
             fps_millihz: facts.fps as u32 * 1000,
         };
-        let mut quality_mode = if facts.reconfigure {
-            settings.adaptive_quality
-        } else {
-            QualityMode::Off
-        };
-        let mut quality_failed = false;
-        let quality_policy = match quality_mode {
-            QualityMode::Off => None,
-            _ => match quality::Quality::new(
-                quality_mode,
-                mode,
-                settings.quality_min_short_edge,
-                settings.quality_min_fps,
-                0,
-            ) {
-                Ok(mut policy) => {
-                    // After an automatic reconnect it returns to the step it had reached.
-                    if let Some(step) = connecting.plan.resume_quality {
-                        policy.resume_at(step);
-                    }
-                    Some(policy)
-                }
-                Err(error) => {
-                    eprintln!(
-                        "nightjar: automatic quality off for {}x{}@{}: {error}",
-                        facts.width, facts.height, facts.fps
-                    );
-                    quality_mode = QualityMode::Off;
-                    quality_failed = true;
-                    None
-                }
-            },
+        let (quality_mode, quality_policy, quality_failed) = match initial_quality(
+            facts.reconfigure,
+            &settings,
+            mode,
+            connecting.plan.resume_quality,
+        ) {
+            Ok(Some(policy)) => (settings.adaptive_quality, Some(policy), false),
+            Ok(None) => (QualityMode::Off, None, false),
+            Err(error) => {
+                eprintln!(
+                    "nightjar: automatic quality off for {}x{}@{}: {error}",
+                    facts.width, facts.height, facts.fps
+                );
+                (QualityMode::Off, None, true)
+            }
         };
         let rate_change = facts.rate_change.then(|| {
             let hint = settings.lower_bitrate.client_hints();
@@ -940,6 +946,65 @@ impl Streaming {
 fn clear_shared_pictures(shared: &Shared) {
     lock(&shared.frames).clear();
     lock(&shared.pacer_backlog).clear();
+}
+
+#[cfg(test)]
+mod quality_start_tests {
+    use super::*;
+
+    fn detail() -> Settings {
+        Settings {
+            adaptive_quality: QualityMode::Detail,
+            quality_min_short_edge: 720,
+            quality_min_fps: 30,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn invalid_mode_is_only_an_error_when_automatic_quality_can_run() {
+        let mut settings = detail();
+        let invalid = Reconfigure {
+            width: 0,
+            height: 0,
+            fps_millihz: 0,
+        };
+        assert!(matches!(
+            initial_quality(false, &settings, invalid, None),
+            Ok(None)
+        ));
+        assert!(matches!(
+            initial_quality(true, &settings, invalid, None),
+            Err(nightjar_policy::quality::QualityError::InvalidStream)
+        ));
+        settings.adaptive_quality = QualityMode::Off;
+        assert!(matches!(
+            initial_quality(true, &settings, invalid, None),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn reconnect_requests_the_previous_step_once_after_video_arrives() {
+        let ceiling = quality::target(1920, 1080, 60_000).unwrap();
+        let step = quality::target(1920, 1080, 45_000).unwrap();
+        let mut policy = initial_quality(true, &detail(), ceiling, Some(step))
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(policy.sample(&Stats::default(), true, None), None);
+        let mut video = Stats {
+            recent_video: true,
+            now_ms: 1000,
+            ..Stats::default()
+        };
+        assert_eq!(policy.sample(&video, true, None), Some(step));
+        assert_eq!(policy.current(), Some(ceiling));
+        policy.applied(step, 1000).unwrap();
+        assert_eq!(policy.current(), Some(step));
+        video.now_ms = 2000;
+        assert_eq!(policy.sample(&video, true, None), None);
+    }
 }
 
 #[cfg(test)]
