@@ -2,7 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import { lower } from '../../lib/i18n';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { commandRow, type CommandRow } from './device';
 
   let { rows = $bindable(), label, hint }: { rows: CommandRow[]; label: string; hint: string } = $props();
@@ -24,20 +24,12 @@
         bind:value={row.cmd}
       />
       {#if !linuxHost || row.elevated}
-        <label class="check">
+        <label class="command-check">
           <input type="checkbox" bind:checked={row.elevated} />
           As administrator
         </label>
       {/if}
-      <button
-        type="button"
-        class="remove"
-        aria-label="Remove {lower(label)} command {index + 1}"
-        title="Remove"
-        onclick={() => rows.splice(index, 1)}
-      >
-        <Icon name="x" size={15} />
-      </button>
+      <RemoveButton compact label="Remove {lower(label)} command {index + 1}" onclick={() => rows.splice(index, 1)} />
     </div>
   {:else}
     <p class="muted none">No commands.</p>
@@ -73,30 +65,6 @@
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: var(--space-2) var(--space-3);
-  }
-  .check {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   @media (max-width: 520px) {
     .command {

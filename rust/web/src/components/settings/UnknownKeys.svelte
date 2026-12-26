@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import type { Config } from '../../lib/api';
   import { keepRowFocus } from '../../lib/design/focus';
   import { has, NOT_SETTINGS, toText, type Edits } from './values';
@@ -94,9 +94,7 @@
                   Undo<span class="visually-hidden"> removing custom setting {index + 1}</span>
                 </Button>
               {:else}
-                <button type="button" class="remove" aria-label="Remove custom setting {index + 1}" title="Remove" onclick={() => onremove(key)}>
-                  <Icon name="trash" size={15} />
-                </button>
+                <RemoveButton icon="trash" label="Remove custom setting {index + 1}" onclick={() => onremove(key)} />
               {/if}
             </div>
           </Field>
@@ -195,21 +193,8 @@
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
-  .remove {
+  .value > :global(.remove) {
     flex: none;
-    display: grid;
-    place-items: center;
-    width: var(--control-height);
-    height: var(--control-height);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   .link {
     border: 0;

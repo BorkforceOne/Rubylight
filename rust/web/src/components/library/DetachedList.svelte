@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { textRow, type TextRow } from './draft.svelte';
 
   let { rows = $bindable(), id }: { rows: TextRow[]; id: string } = $props();
@@ -18,15 +18,7 @@
         spellcheck="false"
         bind:value={row.value}
       />
-      <button
-        type="button"
-        class="remove"
-        title="Remove"
-        aria-label="Remove detached command {index + 1}"
-        onclick={() => rows.splice(index, 1)}
-      >
-        <Icon name="x" size={15} />
-      </button>
+      <RemoveButton compact label="Remove detached command {index + 1}" onclick={() => rows.splice(index, 1)} />
     </div>
   {/each}
   <div>
@@ -60,20 +52,5 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-2);
     align-items: center;
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
 </style>

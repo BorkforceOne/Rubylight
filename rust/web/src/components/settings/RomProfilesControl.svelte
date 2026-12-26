@@ -2,7 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import PathPicker from '../PathPicker.svelte';
   import { keepRowFocus } from '../../lib/design/focus';
   import { api, type ConfigValue } from '../../lib/api';
@@ -95,7 +95,7 @@
   }
 </script>
 
-<div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
+<div class="setting-rows profiles" {id} bind:this={rowsElement} {@attach keepRowFocus}>
   {#if profileList.problem}
     <p class="error" id="{id}-unreadable">
       The saved list can’t be read, so no ROM folders are scanned: {profileList.problem}. Adding a profile here replaces it.
@@ -204,15 +204,7 @@
           {:else}
             <span class="note">{profile.id ? `Id: ${profile.id}` : 'Gets an id when saved'}</span>
           {/if}
-          <button
-            type="button"
-            class="remove"
-            aria-label="Remove profile {index + 1}"
-            title="Remove"
-            onclick={() => removeProfile(index)}
-          >
-            <Icon name="x" size={15} />
-          </button>
+          <RemoveButton label="Remove profile {index + 1}" onclick={() => removeProfile(index)} />
         </div>
       </div>
     </div>
@@ -231,45 +223,6 @@
 </div>
 
 <style>
-  .note,
-  .error,
-  .none {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    line-height: 1.45;
-  }
-  .error {
-    color: var(--danger);
-  }
-  [aria-invalid='true'] {
-    border-color: var(--danger);
-  }
-  .rows {
-    display: grid;
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  .profile {
-    display: grid;
-    gap: var(--space-2);
-    padding-block: var(--space-3) var(--space-1);
-    border-top: 1px solid var(--line);
-    min-width: 0;
-  }
-  .cell {
-    display: grid;
-    grid-template-columns: 100px minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .cell-error {
-    grid-column: 2;
-  }
-  .cell-label {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    color: var(--ink-2);
-  }
   .profile-foot {
     display: flex;
     align-items: center;
@@ -294,29 +247,5 @@
   }
   .check input {
     margin: 0;
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: var(--control-height);
-    height: var(--control-height);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  @media (max-width: 520px) {
-    .cell {
-      grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-1);
-    }
-    .cell-error {
-      grid-column: 1;
-    }
   }
 </style>

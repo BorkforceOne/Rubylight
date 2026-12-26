@@ -2,7 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { MENU_LIMIT, menuRow, type MenuRow } from './menucommands';
 
   let { rows = $bindable(), id, error = '' }: { rows: MenuRow[]; id: string; error?: string } = $props();
@@ -42,20 +42,12 @@
       </label>
       <div class="controls">
         {#if !linuxHost || row.elevated}
-          <label class="check">
+          <label class="command-check">
             <input type="checkbox" bind:checked={row.elevated} />
             As administrator
           </label>
         {/if}
-        <button
-          type="button"
-          class="icon-button remove"
-          title="Remove"
-          aria-label="Remove menu command {index + 1}"
-          onclick={() => rows.splice(index, 1)}
-        >
-          <Icon name="x" size={15} />
-        </button>
+        <RemoveButton compact label="Remove menu command {index + 1}" onclick={() => rows.splice(index, 1)} />
       </div>
     </fieldset>
   {:else}
@@ -106,30 +98,6 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-  }
-  .check {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .icon-button {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   .none {
     font-size: var(--text-sm);

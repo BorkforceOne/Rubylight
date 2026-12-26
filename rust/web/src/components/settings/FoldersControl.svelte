@@ -2,7 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import PathPicker from '../PathPicker.svelte';
   import { keepRowFocus } from '../../lib/design/focus';
   import type { ConfigValue } from '../../lib/api';
@@ -46,7 +46,7 @@
   }
 </script>
 
-<div class="rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
+<div class="setting-rows" {id} bind:this={rowsElement} {@attach keepRowFocus}>
   {#if folderList.problem}
     <p class="error" id="{id}-unreadable">
       The saved list can’t be read, so no folder is shared: {folderList.problem}. Adding a folder here replaces it.
@@ -91,15 +91,7 @@
         {:else}
           <span class="note">{folder.id ? `Id: ${folder.id}` : 'Gets an id from its name when saved'}</span>
         {/if}
-        <button
-          type="button"
-          class="remove"
-          aria-label="Remove folder {index + 1}"
-          title="Remove"
-          onclick={() => setFolders(without(folders, index))}
-        >
-          <Icon name="x" size={15} />
-        </button>
+        <RemoveButton label="Remove folder {index + 1}" onclick={() => setFolders(without(folders, index))} />
       </div>
     </div>
   {:else}
@@ -109,75 +101,3 @@
     <Button size="sm" icon="plus" onclick={() => addRow([...folders, newFolder()])}>Add folder</Button>
   </div>
 </div>
-
-<style>
-  .note,
-  .error,
-  .none {
-    font-size: var(--text-xs);
-    color: var(--muted);
-    line-height: 1.45;
-  }
-  .error {
-    color: var(--danger);
-  }
-  [aria-invalid='true'] {
-    border-color: var(--danger);
-  }
-  .rows {
-    display: grid;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-  .command {
-    display: grid;
-    gap: var(--space-2);
-    padding-block: var(--space-3) var(--space-1);
-    border-top: 1px solid var(--line);
-    min-width: 0;
-  }
-  .cell {
-    display: grid;
-    grid-template-columns: 100px minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .cell-error {
-    grid-column: 2;
-  }
-  .cell-label {
-    font-size: var(--text-xs);
-    font-weight: var(--weight-medium);
-    color: var(--ink-2);
-  }
-  .command-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: var(--control-height);
-    height: var(--control-height);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  @media (max-width: 520px) {
-    .cell {
-      grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-1);
-    }
-    .cell-error {
-      grid-column: 1;
-    }
-  }
-</style>
