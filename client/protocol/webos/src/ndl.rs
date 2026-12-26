@@ -11,7 +11,7 @@
 //! TV with v2 never takes the legacy path.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use libloading::Library;
@@ -959,13 +959,18 @@ extern "C" fn resource_released(_: *const c_char) {
     RESOURCE_RELEASED.store(true, Ordering::Release);
 }
 
-/// The open plane awaiting its first picture, or zero once shown. A callback can outlive
-/// its plane. Only the lower half of its token is reliable, as in SS4S's callback.
-static AWAITING_PICTURE: AtomicU32 = AtomicU32::new(0);
+/// Negative while waiting, positive once shown. A callback can outlive its plane.
+/// Only the lower half of its nonzero token is reliable, as in SS4S's callback.
+static PICTURE_OWNER: AtomicI64 = AtomicI64::new(0);
 
 extern "C" fn picture_shown(owner: u64) {
-    let _ =
-        AWAITING_PICTURE.compare_exchange(owner as u32, 0, Ordering::Release, Ordering::Relaxed);
+    let token = i64::from(owner as u32);
+    let _ = PICTURE_OWNER.compare_exchange(-token, token, Ordering::Release, Ordering::Relaxed);
+}
+
+/// The app can check a reporting plane without waiting for a blocked video play call.
+pub fn picture_reported(owner: u64) -> bool {
+    PICTURE_OWNER.load(Ordering::Acquire) == i64::from(owner as u32)
 }
 
 impl LegacyNdl {
@@ -1035,8 +1040,7 @@ impl LegacyNdl {
     /// without `report` or the TV refused to report.
     pub fn shows_pictures(&self, owner: u64) -> Option<bool> {
         let state = self.lock();
-        (state.owner == Some(owner) && state.reporting)
-            .then(|| AWAITING_PICTURE.load(Ordering::Acquire) == 0)
+        (state.owner == Some(owner) && state.reporting).then(|| picture_reported(owner))
     }
 
     /// Whether the TV opens a 1080p picture. Asked after it refused a larger one: if it opens
@@ -1122,7 +1126,7 @@ impl LegacyNdl {
         state.owner = Some(owner);
         state.reporting = false;
         if let Some(reports) = self.reports.filter(|_| report) {
-            AWAITING_PICTURE.store(owner as u32, Ordering::Release);
+            PICTURE_OWNER.store(-i64::from(owner as u32), Ordering::Release);
             // SAFETY: a plain callback that only stores a number; NDL v1 wants it after the open.
             state.reporting = unsafe { (reports.set_callback)(Some(picture_shown)) } == 0;
             if !state.reporting {
@@ -1292,6 +1296,17 @@ pub(crate) mod test_support {
     /// The widest picture the fake older TV opens; 0 opens none.
     pub static LEGACY_OPENS: AtomicI32 = AtomicI32::new(0);
     pub static LEGACY_PLAY_FAIL: AtomicBool = AtomicBool::new(false);
+
+    pub fn report_picture(owner: u64) {
+        picture_shown(owner);
+    }
+
+    pub fn legacy_without_reports() -> LegacyNdl {
+        LegacyNdl {
+            reports: None,
+            ..fake_legacy(1920)
+        }
+    }
 
     unsafe extern "C" fn legacy_init(
         _: *const c_char,

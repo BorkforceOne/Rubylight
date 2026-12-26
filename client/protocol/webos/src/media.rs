@@ -104,6 +104,16 @@ const NEVER_TAKEN: &str = en(
     "The TV’s decoder took no picture of this stream. Close other apps that play video, or choose another Video codec in Settings.",
 );
 
+/// One deadline covers both the key frame and its display. Only a decoder opened
+/// without callbacks can recover on accepting the key frame alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegacyRecovery {
+    Idle,
+    KeyFrame { reporting_owner: Option<u64> },
+    Picture(u64),
+    Failed,
+}
+
 #[derive(Clone, Copy, Default)]
 struct PendingHdr {
     info: Option<HdrInfo>,
@@ -145,9 +155,11 @@ pub struct MediaShared {
     /// Instant Replay …).
     pub control_messages: Mutex<Vec<u16>>,
     pub video_errors: AtomicU64,
-    /// When to load the decoder again if the TV still refuses every frame, in the session's
-    /// microseconds; 0 while it takes them.
+    /// When to load the decoder again, or after a v1 restart, when to give up waiting
+    /// for the picture. In the session's microseconds, zero while playing normally.
     load_again_at_us: AtomicU64,
+    /// Only armed after a successful v1 reopen. No NDL calls under this lock.
+    legacy_recovery: Mutex<LegacyRecovery>,
     /// Times the decoder was due to load again before the TV took a first frame.
     due_without_a_frame: AtomicU32,
     /// The TV has taken no frame for [`LOAD_AGAIN_US`]; the stream goes on.
@@ -184,6 +196,7 @@ impl MediaShared {
             control_messages: Mutex::new(Vec::new()),
             video_errors: AtomicU64::new(0),
             load_again_at_us: AtomicU64::new(0),
+            legacy_recovery: Mutex::new(LegacyRecovery::Idle),
             due_without_a_frame: AtomicU32::new(0),
             stalled: AtomicBool::new(false),
             audio_errors: AtomicU64::new(0),
@@ -385,7 +398,52 @@ impl MediaShared {
         }
     }
 
+    fn watch_reopened_plane(&self, reporting_owner: Option<u64>) {
+        let mut recovery = self
+            .legacy_recovery
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.load_again_at_us
+            .store(now_us().saturating_add(LOAD_AGAIN_US), Ordering::Relaxed);
+        *recovery = LegacyRecovery::KeyFrame { reporting_owner };
+    }
+
+    /// The app pump checks even when the stream stops delivering frames. A successful
+    /// play permits subsequent delta frames while the TV is still preparing its picture.
+    fn poll_legacy_recovery(&self, played: Option<&Result<(), String>>) -> LegacyRecovery {
+        let mut recovery = self
+            .legacy_recovery
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if matches!(*recovery, LegacyRecovery::Idle | LegacyRecovery::Failed) {
+            return *recovery;
+        }
+        if let LegacyRecovery::KeyFrame { reporting_owner } = *recovery
+            && matches!(played, Some(Ok(())))
+        {
+            *recovery = reporting_owner.map_or(LegacyRecovery::Idle, LegacyRecovery::Picture);
+        }
+        if *recovery == LegacyRecovery::Idle
+            || matches!(*recovery, LegacyRecovery::Picture(owner) if ndl::picture_reported(owner))
+        {
+            *recovery = LegacyRecovery::Idle;
+            self.frame_taken();
+        } else if now_us() >= self.load_again_at_us.load(Ordering::Relaxed) {
+            let detail = match played {
+                Some(Err(e)) => e.as_str(),
+                _ => "Legacy NDL showed no picture within five seconds of reopening.",
+            };
+            *recovery = LegacyRecovery::Failed;
+            self.fail_video(detail);
+            crate::sdl::wake();
+        }
+        *recovery
+    }
+
     pub fn take_error(&self) -> String {
+        if self.stalled() && !self.error_pending.load(Ordering::Acquire) {
+            self.poll_legacy_recovery(None);
+        }
         if !self.error_pending.load(Ordering::Acquire) {
             return String::new();
         }
@@ -1064,11 +1122,12 @@ impl LegacyVideo {
             crate::sdl::wake();
             return DecodeStatus::Ok;
         }
-        // A queued delta frame may arrive before the key frame requested on reopen.
-        // Only a successful IDR can clear this stall.
-        let recovering = self.shared.stalled() && self.shared.frames.load(Ordering::Relaxed) != 0;
-        if recovering && frame.frame_type != FrameType::Idr {
-            return DecodeStatus::NeedIdr;
+        if self.shared.stalled() && frame.frame_type != FrameType::Idr {
+            match self.shared.poll_legacy_recovery(None) {
+                LegacyRecovery::KeyFrame { .. } => return DecodeStatus::NeedIdr,
+                LegacyRecovery::Failed => return DecodeStatus::Ok,
+                _ => {}
+            }
         }
         let data = frame.data();
         let start = nightjar_core::session::now_us();
@@ -1082,20 +1141,28 @@ impl LegacyVideo {
         if self.stays_black(legacy, played.is_ok(), end) {
             return DecodeStatus::Ok;
         }
-        if let Err(error) = played {
+        let recovery = if self.shared.stalled() {
+            self.shared.poll_legacy_recovery(Some(&played))
+        } else {
+            LegacyRecovery::Idle
+        };
+        if recovery == LegacyRecovery::Failed {
+            self.owner = None;
+            legacy.close_video_if_owner(owner);
+            return DecodeStatus::Ok;
+        }
+        if played.is_err() {
             // Leave streams that never started to the existing first-picture checks.
-            if self.shared.frame_refused(start) && self.shared.frames.load(Ordering::Relaxed) != 0 {
-                // One restart per continuous stall. If the replacement also refuses key
-                // frames for five seconds, end with the decoder's error and offer Reconnect.
-                let reopened = if recovering {
-                    legacy.close_video_if_owner(owner);
-                    Err(error)
-                } else {
-                    legacy.reopen_video(owner, crate::APP_ID)
-                };
-                match reopened {
+            if recovery == LegacyRecovery::Idle
+                && self.shared.frame_refused(start)
+                && self.shared.frames.load(Ordering::Relaxed) != 0
+            {
+                match legacy.reopen_video(owner, crate::APP_ID) {
                     Ok(Some(next)) => {
                         self.owner = Some(next);
+                        self.watched = None;
+                        self.shared
+                            .watch_reopened_plane(legacy.shows_pictures(next).map(|_| next));
                         logf!("video: reopened legacy NDL, waiting for a key frame");
                     }
                     Ok(None) => {}
@@ -1108,7 +1175,9 @@ impl LegacyVideo {
             }
             return DecodeStatus::NeedIdr;
         }
-        self.shared.frame_taken();
+        if recovery == LegacyRecovery::Idle {
+            self.shared.frame_taken();
+        }
         self.shared
             .record_frame(frame, start, end, data.len() as u64);
         DecodeStatus::Ok
@@ -2115,6 +2184,12 @@ mod tests {
         assert_eq!(shared.frames.load(Ordering::Relaxed), 287);
         frame.frame_type = FrameType::Idr;
         assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+        assert!(shared.stalled(), "accepting an IDR isn't a picture report");
+        report_picture(second);
+        assert!(
+            shared.take_error().is_empty(),
+            "the app polls even on a still desktop"
+        );
         assert!(!shared.stalled());
         assert_eq!(shared.frames.load(Ordering::Relaxed), 288);
 
@@ -2133,6 +2208,108 @@ mod tests {
         assert!(legacy.play_video(third, &[1]).is_err());
         assert!(shared.take_error().contains("fake error"));
         assert!(refused().is_empty());
+    }
+
+    #[test]
+    fn legacy_recovery_times_out_in_the_app_without_any_more_submissions() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for (deltas, idr) in [(0, false), (3, false), (0, true)] {
+            let legacy = fake_legacy(1920);
+            let mut video = legacy_1080p_stream(&legacy);
+            let mut frame = Frame::default();
+            frame.frame_type = FrameType::Idr;
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            let owner = reopen_stalled(&mut video, &legacy);
+            frame.frame_type = FrameType::P;
+            for _ in 0..deltas {
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
+            }
+            assert_eq!(video.shared.frames.load(Ordering::Relaxed), 1);
+            if idr {
+                frame.frame_type = FrameType::Idr;
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            }
+            assert_eq!(video.owner, Some(owner));
+            assert!(video.shared.take_error().is_empty());
+            video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+            assert!(!video.shared.take_error().is_empty());
+            assert!(video.shared.take_error().is_empty());
+            assert!(refused().is_empty());
+            legacy.close_video();
+        }
+    }
+
+    fn reopen_stalled(video: &mut LegacyVideo, legacy: &ndl::LegacyNdl) -> u64 {
+        let old = video.owner.unwrap();
+        let mut frame = Frame::default();
+        frame.frame_type = FrameType::Idr;
+        LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(video.submit_with(legacy, &frame), DecodeStatus::NeedIdr);
+        video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+        assert_eq!(video.submit_with(legacy, &frame), DecodeStatus::NeedIdr);
+        LEGACY_PLAY_FAIL.store(false, Ordering::SeqCst);
+        assert!(video.shared.stalled());
+        let next = video.owner.unwrap();
+        assert_ne!(old, next);
+        next
+    }
+
+    #[test]
+    fn legacy_recovery_without_reports_finishes_on_the_first_accepted_key_frame() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let legacy = legacy_without_reports();
+        let mut video = legacy_1080p_stream(&legacy);
+        let mut frame = Frame::default();
+        frame.frame_type = FrameType::Idr;
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+        let owner = reopen_stalled(&mut video, &legacy);
+        assert_eq!(legacy.shows_pictures(owner), None);
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+        assert!(!video.shared.stalled());
+        assert_eq!(video.shared.load_again_at_us.load(Ordering::Relaxed), 0);
+        legacy.close_video();
+    }
+
+    #[test]
+    fn legacy_recovery_requires_a_new_picture_even_after_a_successful_large_stream() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for large in [false, true] {
+            let legacy = fake_legacy(3840);
+            let mut video = if large {
+                let (mut video, setup, limit) = large_legacy_stream(20_000);
+                video.setup_with(&legacy, limit, &setup).unwrap();
+                report_picture(video.owner.unwrap());
+                video
+            } else {
+                legacy_1080p_stream(&legacy)
+            };
+            let mut frame = Frame::default();
+            frame.frame_type = FrameType::Idr;
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            let first = video.owner.unwrap();
+            let second = reopen_stalled(&mut video, &legacy);
+            let deadline = video.shared.load_again_at_us.load(Ordering::Relaxed);
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            frame.frame_type = FrameType::P;
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            report_picture(first);
+            assert!(video.shared.take_error().is_empty());
+            assert!(video.shared.stalled());
+            LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
+            LEGACY_PLAY_FAIL.store(false, Ordering::SeqCst);
+            frame.frame_type = FrameType::Idr;
+            assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+            assert_eq!(
+                video.shared.load_again_at_us.load(Ordering::Relaxed),
+                deadline
+            );
+            assert_eq!(video.owner, Some(second));
+            video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+            assert!(!video.shared.take_error().is_empty());
+            assert!(refused().is_empty());
+            legacy.close_video();
+        }
     }
 
     #[test]
