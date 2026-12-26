@@ -28,13 +28,24 @@
 
   /** The device ID choices of an adapter control are this prefix and the ID. */
   const PNP = 'pnp:';
+  /** A repeated device ID cannot be selected separately. Keep the first spelling. */
+  const adapters = $derived.by(() => {
+    const seen = new Set<string>();
+    return (session.metadata?.gpus ?? []).filter((gpu) => {
+      if (!gpu.name) return false;
+      const id = gpu.pnp_id?.toLowerCase();
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  });
   /** The card names more than one listed GPU has: those are told apart by device ID. */
   const sharedNames = $derived.by(() => {
     const seen = new Set<string>();
     const shared = new Set<string>();
-    for (const gpu of session.metadata?.gpus ?? []) {
+    for (const gpu of adapters) {
       const name = gpu.name.toLowerCase();
-      if (!name) continue;
       if (seen.has(name)) shared.add(name);
       seen.add(name);
     }
@@ -90,16 +101,15 @@
         options.push({ value: '', label: 'Automatic' });
         const listed = new Set<string>();
         const counts = new Map<string, number>();
-        for (const gpu of meta?.gpus ?? []) {
+        for (const gpu of adapters) {
           const name = gpu.name;
-          if (!name) continue;
-          const shared = sharedNames.has(name.toLowerCase()) && !!gpu.pnp_id && !!pnp;
-          if (shared) {
+          const shared = sharedNames.has(name.toLowerCase());
+          const id = gpu.pnp_id;
+          if (id && pnp && (shared || same(selected, PNP + id))) {
             // Two cards with one name: each is its own choice, kept by its device ID.
             const nth = (counts.get(name.toLowerCase()) ?? 0) + 1;
             counts.set(name.toLowerCase(), nth);
-            const id = gpu.pnp_id as string;
-            options.push({ value: selected !== '' && same(selected, PNP + id) ? selected : PNP + id, label: `${name} (${nth})` });
+            options.push({ value: same(selected, PNP + id) ? selected : PNP + id, label: shared ? `${name} (${nth})` : name });
           } else if (!listed.has(name.toLowerCase())) {
             listed.add(name.toLowerCase());
             options.push({ value: selected !== '' && same(selected, name) ? selected : name, label: name });
