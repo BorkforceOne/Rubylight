@@ -886,12 +886,6 @@ pub(super) fn completed_action(control: AppControl, error: &nightjar_core::http:
         .any(|known| message.eq_ignore_ascii_case(known))
 }
 
-/// Whether a cover asked for at `asked` replaces the one known at `known`. No version says nothing
-/// of the cover (an app list that is not read yet has none), so it never replaces a known one.
-pub(super) fn replaces(known: &str, asked: &str) -> bool {
-    !asked.is_empty() && known != asked
-}
-
 #[cfg(test)]
 mod workstation_agent_queue_tests {
     use super::*;

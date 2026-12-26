@@ -1308,6 +1308,16 @@ fn offline_host_loads_cached_hero_art_from_disk() {
         matches!(hosts.list[0].hero_art.get(&9), Some(Art::Ready(_))),
         "cached hero art must load even when host is offline"
     );
+
+    let pc = &mut hosts.list[0];
+    Arc::make_mut(&mut pc.hero_art_retry).insert(9, Instant::now());
+    assert_eq!(pc.begin_hero_art(9, "v1"), None);
+    pc.reach = Reach::Online;
+    let mut snapshot = pc.ui_view();
+    assert_eq!(snapshot.begin_hero_art(9, "v1"), None);
+    assert_eq!(pc.begin_hero_art(9, "").as_deref(), Some("v1"));
+    assert!(!pc.hero_art_retry.contains_key(&9));
+    assert!(matches!(snapshot.hero_art.get(&9), Some(Art::Ready(_))));
     end_pass(&ctx);
     let _ = std::fs::remove_dir_all(dir);
 }

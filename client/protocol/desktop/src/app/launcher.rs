@@ -1660,8 +1660,7 @@ impl App {
                     result.map(|s| s.into_ui(&mut self.pending_power_handed, ask)),
                 ),
                 HostEvent::HostUpdate { id, name, result } => {
-                    self.launcher
-                        .update_answered(id, &name, result.map(hosts::UpdateStep::into_ui))
+                    self.launcher.update_answered(id, &name, result)
                 }
                 HostEvent::PairingAnswer {
                     id,

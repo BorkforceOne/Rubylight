@@ -15,8 +15,7 @@ use nightjar_policy::hosts::{PairFailureKind, invite_pc_reason, pc_pairing_reaso
 use nightjar_policy::http::native_api::library::Library;
 use nightjar_policy::http::native_api::session::Session;
 use nightjar_policy::http::{
-    App, AppControl, Availability, Feature, HostUpdate, NativeCapabilities, PairingRequest,
-    PcPower, Reason, ServerInfo,
+    App, AppControl, Feature, HostUpdate, NativeCapabilities, PairingRequest, PcPower, ServerInfo,
 };
 use nightjar_policy::hub_sync::{ProfileConflict, SyncStatus};
 use nightjar_policy::internet_path::InternetPath;
@@ -74,6 +73,62 @@ pub enum Art {
     /// It was loaded and its texture given up for room. Its file is on disk, so it loads again
     /// when it is next on screen, whether its PC is up or not.
     Dropped,
+}
+
+impl Art {
+    /// A failed download holds its place until its retry time. Only the desktop worker
+    /// retries an already visible fallback banner when the PC is online again.
+    fn held(
+        app: i32,
+        images: &HashMap<i32, Self>,
+        retry: &HashMap<i32, Instant>,
+        retry_ready: bool,
+    ) -> bool {
+        match images.get(&app) {
+            Some(Self::Loading) => true,
+            Some(Self::Ready(_)) if !retry_ready => true,
+            Some(Self::Ready(_) | Self::Missing) => {
+                retry.get(&app).is_none_or(|&at| Instant::now() < at)
+            }
+            Some(Self::Dropped) | None => false,
+        }
+    }
+
+    /// Mark a cover or banner as loading once, returning the version to read from disk.
+    /// Only covers track their rendered size. An empty request keeps the last known
+    /// version, for example when a renderer drops its textures before the app list arrives.
+    pub fn begin(
+        app: i32,
+        version: &str,
+        images: &mut Arc<HashMap<i32, Self>>,
+        versions: &mut Arc<HashMap<i32, String>>,
+        retry: &mut Arc<HashMap<i32, Instant>>,
+        sizes: Option<&mut Arc<HashMap<i32, f32>>>,
+        retry_ready: bool,
+    ) -> Option<String> {
+        let known = versions.get(&app);
+        let replaced = !version.is_empty() && known.is_some_and(|old| old != version);
+        if !replaced && Self::held(app, images, retry, retry_ready) {
+            return None;
+        }
+        if replaced
+            && let Some(sizes) = sizes
+            && sizes.contains_key(&app)
+        {
+            Arc::make_mut(sizes).remove(&app);
+        }
+        if retry.contains_key(&app) {
+            Arc::make_mut(retry).remove(&app);
+        }
+        Arc::make_mut(images).insert(app, Self::Loading);
+        if let Some(known) = known
+            && !replaced
+        {
+            return Some(known.clone());
+        }
+        Arc::make_mut(versions).insert(app, version.to_owned());
+        Some(version.to_owned())
+    }
 }
 
 /// The time a sleep or PC power token was handed out by the host.
@@ -354,50 +409,23 @@ impl Host {
     }
 
     pub fn art_wanted(&self, app: i32, version: &str) -> bool {
-        !self.has_art(app)
+        !Art::held(app, &self.art, &self.art_retry, false)
             || self
                 .art_versions
                 .get(&app)
                 .is_none_or(|known| known != version && !version.is_empty())
     }
 
-    fn has_art(&self, app: i32) -> bool {
-        match self.art.get(&app) {
-            Some(Art::Missing) => self
-                .art_retry
-                .get(&app)
-                .is_none_or(|&at| Instant::now() < at),
-            art => matches!(art, Some(Art::Loading | Art::Ready(_))),
-        }
-    }
-
     pub fn begin_art(&mut self, app: i32, version: &str) -> Option<String> {
-        let known = self.art_versions.get(&app);
-        if known.is_some_and(|known| !version.is_empty() && known != version) {
-            Arc::make_mut(&mut self.art).remove(&app);
-            Arc::make_mut(&mut self.art_sized).remove(&app);
-        }
-        if self.has_art(app) {
-            return None;
-        }
-        Arc::make_mut(&mut self.art_retry).remove(&app);
-        let version = match known {
-            Some(known) if version.is_empty() => known.clone(),
-            _ => version.to_owned(),
-        };
-        Arc::make_mut(&mut self.art).insert(app, Art::Loading);
-        Arc::make_mut(&mut self.art_versions).insert(app, version.clone());
-        Some(version)
-    }
-
-    fn has_hero_art(&self, app: i32) -> bool {
-        match self.hero_art.get(&app) {
-            Some(Art::Missing) => self
-                .hero_art_retry
-                .get(&app)
-                .is_none_or(|&at| Instant::now() < at),
-            art => matches!(art, Some(Art::Loading | Art::Ready(_))),
-        }
+        Art::begin(
+            app,
+            version,
+            &mut self.art,
+            &mut self.art_versions,
+            &mut self.art_retry,
+            Some(&mut self.art_sized),
+            false,
+        )
     }
 
     /// The version of a game's wide art to ask for; None while it is here, on its way or known to be
@@ -419,28 +447,24 @@ impl Host {
         // Away, one look at the disk is enough: it is asked for again once the PC is back. One given up
         // for room is on the disk.
         let looked = known.is_some() && !matches!(self.hero_art.get(&app), Some(Art::Dropped));
-        if self.has_hero_art(app) || (self.reach != Reach::Online && looked) {
+        if Art::held(app, &self.hero_art, &self.hero_art_retry, false)
+            || (self.reach != Reach::Online && looked)
+        {
             return None;
         }
         Some(version.to_owned())
     }
 
     pub fn begin_hero_art(&mut self, app: i32, version: &str) -> Option<String> {
-        let known = self.hero_art_versions.get(&app);
-        if known.is_some_and(|known| !version.is_empty() && known != version) {
-            Arc::make_mut(&mut self.hero_art).remove(&app);
-        }
-        if self.has_hero_art(app) {
-            return None;
-        }
-        Arc::make_mut(&mut self.hero_art_retry).remove(&app);
-        let version = match known {
-            Some(known) if version.is_empty() => known.clone(),
-            _ => version.to_owned(),
-        };
-        Arc::make_mut(&mut self.hero_art).insert(app, Art::Loading);
-        Arc::make_mut(&mut self.hero_art_versions).insert(app, version.clone());
-        Some(version)
+        Art::begin(
+            app,
+            version,
+            &mut self.hero_art,
+            &mut self.hero_art_versions,
+            &mut self.hero_art_retry,
+            None,
+            false,
+        )
     }
 
     pub fn bandwidth_test(&self) -> bool {
@@ -580,20 +604,16 @@ impl Host {
     }
 
     pub fn sleep_option(&self) -> Option<Result<(), &'static str>> {
-        if self.reach != Reach::Online || !self.paired() {
-            return None;
-        }
-        match self
-            .info
-            .as_ref()?
-            .capabilities
-            .availability(Feature::Sleep)
-        {
-            Availability::Supported => Some(Ok(())),
-            Availability::Unsupported(Some(Reason::SleepPermission)) => {
+        match nightjar_policy::hosts::sleep_option(
+            self.reach == Reach::Online,
+            self.paired(),
+            self.info.as_ref().map(|i| &i.capabilities),
+        ) {
+            nightjar_policy::hosts::SleepOfferState::Offered => Some(Ok(())),
+            nightjar_policy::hosts::SleepOfferState::PermissionDenied => {
                 Some(Err(SLEEP_NOT_ALLOWED))
             }
-            _ => None,
+            nightjar_policy::hosts::SleepOfferState::Hidden => None,
         }
     }
 
