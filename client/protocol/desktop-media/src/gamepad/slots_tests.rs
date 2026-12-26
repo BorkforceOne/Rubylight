@@ -1111,7 +1111,9 @@ fn a_steam_controller_plays_with_a_games_remaps() {
             }]
         }
         fn open(&self, _: &str) -> Result<Box<dyn HidDevice>, String> {
-            Ok(Box::new(Device(Arc::clone(&self.0))))
+            Ok(crate::steam_controller_2026::reporting_for_test(Device(
+                Arc::clone(&self.0),
+            )))
         }
     }
 
