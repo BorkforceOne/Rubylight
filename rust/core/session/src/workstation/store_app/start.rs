@@ -9,6 +9,7 @@
 //! asks for the reason here, and it only holds back a start that would not work or that somebody
 //! should think about first. Everything is decided from what the host saw; nothing asks Windows.
 
+use super::StoreProgram;
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
@@ -126,8 +127,16 @@ enum Ended {
     BesideAnother,
 }
 
+/// A second request can only answer the question shown for this exact installation and device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    at: Instant,
+    device: String,
+    package: StoreProgram,
+}
+
 struct App<W> {
-    asked: Option<Instant>,
+    asked: Option<Question>,
     /// Whether it was open at the PC when it was last allowed to start.
     beside: bool,
     run: Option<Run<W>>,
@@ -164,6 +173,8 @@ impl<W: Watch> Starts<W> {
         now: Instant,
         installed: Installed,
         open_at_pc: bool,
+        device: &str,
+        package: &StoreProgram,
     ) -> Result<(), Hold> {
         let Some(app) = self.0.get_mut(&id) else {
             return Ok(());
@@ -173,8 +184,11 @@ impl<W: Watch> Starts<W> {
             Installed::Missing => Some(Hold::Missing),
             Installed::Same if app.ended == Some(Ended::Alone) => Some(Hold::OnlyStartsAnother),
             Installed::Same if open_at_pc => {
-                let answered = app.asked.is_some_and(|asked| {
-                    (READ..=ANSWER).contains(&now.saturating_duration_since(asked))
+                let answered = app.asked.as_ref().is_some_and(|asked| {
+                    !device.is_empty()
+                        && asked.device == device
+                        && &asked.package == package
+                        && (READ..=ANSWER).contains(&now.saturating_duration_since(asked.at))
                 });
                 let question = match app.ended {
                     Some(_) => Hold::EndedOpenAtPc,
@@ -186,7 +200,11 @@ impl<W: Watch> Starts<W> {
         };
         match app.held {
             Some(hold) => {
-                app.asked = hold.is_question().then_some(now);
+                app.asked = hold.is_question().then(|| Question {
+                    at: now,
+                    device: device.to_owned(),
+                    package: package.clone(),
+                });
                 Err(hold)
             }
             None => {
@@ -198,12 +216,12 @@ impl<W: Watch> Starts<W> {
     }
 
     /// The question that stands for `id`. A failed start ends the session, the question stays.
-    pub fn asked(&self, id: u64) -> Option<Instant> {
-        self.0.get(&id)?.asked
+    pub fn asked(&self, id: u64) -> Option<Question> {
+        self.0.get(&id)?.asked.clone()
     }
 
     /// A question that an earlier session asked about `id`.
-    pub fn remember(&mut self, id: u64, asked: Instant) {
+    pub fn remember(&mut self, id: u64, asked: Question) {
         if let Some(app) = self.0.get_mut(&id) {
             app.asked = Some(asked);
         }
@@ -290,6 +308,12 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     const PAINT: u64 = 7;
+    fn package() -> StoreProgram {
+        StoreProgram::parse(
+            r"C:\Program Files\WindowsApps\Contoso.Paint_1.0.0.0_x64__8wekyb3d8bbwe\Paint.exe",
+        )
+        .unwrap()
+    }
     const START: RunningCopy = RunningCopy {
         app: PAINT,
         pid: 100,
@@ -324,8 +348,14 @@ mod tests {
             self.now += Duration::from_secs(seconds);
         }
         fn ask(&mut self, open_at_pc: bool) -> Result<(), Hold> {
-            self.starts
-                .ask(PAINT, self.now, Installed::Same, open_at_pc)
+            self.starts.ask(
+                PAINT,
+                self.now,
+                Installed::Same,
+                open_at_pc,
+                "tablet",
+                &package(),
+            )
         }
         fn look(&mut self, running: &[RunningCopy]) {
             let ends = self.ends.clone();
@@ -385,6 +415,27 @@ mod tests {
     }
 
     #[test]
+    fn only_the_same_device_and_pinned_version_can_answer_after_work_restarts() {
+        let mut updated = package();
+        updated.full_name = updated.full_name.replace("1.0.0.0", "2.0.0.0");
+        for (device, installed) in [("phone", package()), ("tablet", updated), ("", package())] {
+            let mut work = Session::new();
+            assert_eq!(work.ask(true), Err(Hold::OpenAtPc));
+            let question = work.starts.asked(PAINT).unwrap();
+            work.starts = Starts::new([PAINT]);
+            work.starts.remember(PAINT, question);
+            work.wait(2);
+            assert_eq!(
+                work.starts
+                    .ask(PAINT, work.now, Installed::Same, true, device, &installed),
+                Err(Hold::OpenAtPc)
+            );
+            work.wait(2);
+            assert_eq!(work.ask(true), Err(Hold::OpenAtPc));
+        }
+    }
+
+    #[test]
     fn a_question_that_nobody_read_is_asked_again() {
         let mut work = Session::new();
         assert_eq!(work.ask(true), Err(Hold::OpenAtPc));
@@ -404,7 +455,8 @@ mod tests {
             for open_at_pc in [false, true, true] {
                 work.wait(5);
                 assert_eq!(
-                    work.starts.ask(PAINT, work.now, installed, open_at_pc),
+                    work.starts
+                        .ask(PAINT, work.now, installed, open_at_pc, "tablet", &package()),
                     Err(hold)
                 );
             }
@@ -513,7 +565,11 @@ mod tests {
     fn programs_that_are_no_store_apps_are_not_held_back() {
         let mut work = Session::new();
         for installed in [Installed::Same, Installed::Updated, Installed::Missing] {
-            assert_eq!(work.starts.ask(8, work.now, installed, true), Ok(()));
+            assert_eq!(
+                work.starts
+                    .ask(8, work.now, installed, true, "tablet", &package()),
+                Ok(())
+            );
         }
         work.starts.started(8, work.now);
         work.look(&[RunningCopy { app: 8, ..START }]);

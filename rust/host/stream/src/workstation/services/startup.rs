@@ -245,14 +245,16 @@ fn note_left_out(
     refused: &BTreeMap<u64, Refusal>,
     opens: impl Fn(u64) -> bool,
     newest: WorkerLink,
-) {
+) -> std::result::Result<(), &'static str> {
     let applications = policy.applications.iter();
+    let checked: Vec<_> = applications
+        .clone()
+        .map(|app| app.id)
+        .filter(|&id| !opens(id))
+        .collect();
+    let empty = checked.len() == policy.applications.len();
     *h.work_setup.offered.lock().unwrap() = Offered {
-        checked: applications
-            .clone()
-            .map(|app| app.id)
-            .filter(|&id| !opens(id))
-            .collect(),
+        checked,
         applications: applications
             .map(|app| LeftOut {
                 id: app.id,
@@ -262,6 +264,10 @@ fn note_left_out(
             .collect(),
         newest,
     };
+    if empty && policy.presentation_default == setup::PresentationMode::Apps {
+        return Err(NOTHING_OPENS);
+    }
+    Ok(())
 }
 
 impl Setup {
@@ -317,6 +323,10 @@ pub fn pretend_checked(h: &Shared, gone: &[&str]) {
         checked: Vec::new(),
         newest,
     };
+    if empty && policy.presentation_default == setup::PresentationMode::Apps {
+        return Err(NOTHING_OPENS);
+    }
+    Ok(())
 }
 
 /// Let a test stand behind a start that was refused, with the reason that blames `row`.
@@ -1105,10 +1115,7 @@ fn install(
         &refused,
         |id| apps.contains_key(&id),
         WorkerLink::default(),
-    );
-    if images.is_empty() && needs_one {
-        return Err(NOTHING_OPENS.into());
-    }
+    )?;
     let mut services = provider(
         Arc::downgrade(h),
         policy.playback,
@@ -1185,6 +1192,15 @@ fn install(
         Ok(((proof, closed, restored, unopened), again))
     })?;
     drop(check);
+    services.apps.retain(|id, _| !unopened.contains(id));
+    // Publish even a sole worker or rehearsal refusal. Recovery failures still take priority.
+    let offered = note_left_out(
+        h,
+        &policy,
+        &refused,
+        |id| services.apps.contains_key(&id),
+        services.worker.clone(),
+    );
     let proof = measurement_result(proof, closed, restored)?;
     policy.check_runnable(services.capabilities().desktop_presentation).map_err(|_| {
         #[cfg(windows)]
@@ -1196,18 +1212,8 @@ fn install(
         return Err(DISABLED.into());
     }
     images.retain(|image| !unopened.contains(&image.id()));
-    if images.is_empty() && needs_one {
-        return Err(NOTHING_OPENS.into());
-    }
-    services.apps.retain(|id, _| !unopened.contains(id));
+    offered?;
     services.initial = images.first().map_or(0, ApprovedApplication::id);
-    note_left_out(
-        h,
-        &policy,
-        &refused,
-        |id| services.apps.contains_key(&id),
-        services.worker.clone(),
-    );
     // The game's sound needs the same isolated output, just measured.
     if policy.background_games
         && policy.playback
@@ -1774,6 +1780,34 @@ mod tests {
     }
 
     #[test]
+    fn a_sole_refused_store_app_keeps_its_reason_when_apps_mode_cannot_open() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let host = &fixture.host;
+        let policy = WorkstationProvisioning {
+            presentation_default: setup::PresentationMode::Apps,
+            applications: vec![setup::ApprovedAppConfig {
+                id: 7,
+                name: "Paint".into(),
+                path: r"C:\Program Files\WindowsApps\Contoso.Paint_1.0.0.0_x64__8wekyb3d8bbwe\Paint.exe".into(),
+            }],
+            ..Default::default()
+        };
+        let refused = [(7, Refusal::NotStarted)].into();
+        assert_eq!(
+            note_left_out(host, &policy, &refused, |_| false, WorkerLink::default()),
+            Err(NOTHING_OPENS)
+        );
+        assert_eq!(
+            left_out(host),
+            [LeftOut {
+                id: 7,
+                name: "Paint".into(),
+                reason: Some(Refusal::NotStarted)
+            }]
+        );
+    }
+
+    #[test]
     fn an_app_that_windows_refused_at_the_check_is_named_with_its_reason() {
         let fixture = crate::state::test_support::Fixture::new();
         let host = &fixture.host;
@@ -1788,7 +1822,7 @@ mod tests {
             ..Default::default()
         };
         let refused = [(2, Refusal::NotStarted)].into();
-        note_left_out(host, &policy, &refused, |id| id == 1, WorkerLink::default());
+        note_left_out(host, &policy, &refused, |id| id == 1, WorkerLink::default()).unwrap();
         let named: Vec<_> = left_out(host)
             .into_iter()
             .map(|app| (app.name, app.reason.map(Refusal::code)))
@@ -2516,7 +2550,7 @@ mod tests {
         };
         let refused = BTreeMap::from([(1, Refusal::Unsupported(Unsupported::SharedWindow))]);
         let newest = WorkerLink::default();
-        note_left_out(host, &policy, &refused, |id| id != 1, newest.clone());
+        note_left_out(host, &policy, &refused, |id| id != 1, newest.clone()).unwrap();
         let expect = |names: &str, reasons: &[(u64, Option<Refusal>)]| {
             let (state, message) = setup_state(host);
             assert!(state == "ready" && message.contains(&format!("can't open {names}. ")));
