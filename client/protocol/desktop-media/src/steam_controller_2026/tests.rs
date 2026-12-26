@@ -340,6 +340,14 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
             .any(|p| pkt_magic(p) == magic::CONTROLLER_BATTERY && p[9] == 3 && p[10] == 88)
     );
 
+    // The Control Center opens: its reports stop, so the last turn ends with a zero.
+    mgr.release(mgr.active_mask(), &mut q);
+    assert!(drain(&mut q).iter().any(|p| {
+        pkt_magic(p) == magic::CONTROLLER_MOTION
+            && p[9] == motion_type::GYRO
+            && p[12..24].iter().all(|byte| *byte == 0)
+    }));
+
     // Forward 0x5504 haptic and 0x5505 settings back to hardware.
     let haptic = SteamHaptic::new(0, &[0x82, 0, 2, 0xFA]).unwrap();
     assert!(mgr.handle_haptic(&haptic));
@@ -1729,6 +1737,53 @@ fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
 }
 
 #[test]
+fn direct_profile_preserves_native_buttons_and_trigger_precision_and_maps_gyro() {
+    use crate::gamepad_types::{CTYPE_PS, CTYPE_XBOX};
+    use nightjar_core::input::packets::button;
+    use nightjar_policy::sc26_hid;
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-2")],
+        ..Default::default()
+    }));
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state)));
+    mgr.scan(&Registry::new(), &[], false, 16, true);
+    let sc = &mut mgr.controllers_mut()[0];
+    sc.mapping.connect_as = CTYPE_PS;
+    sc.mapping.gyro_axes = [-2, 1, 3];
+    sc.mapping.gyro_pitch = 150;
+    sc.mapping.buttons[0] = Some(button::TOUCHPAD);
+    sc.mapping.deadzone = 20;
+    for value in 0..=255 {
+        let mut input = sc26_hid::InputReport {
+            buttons: button::A | LEFT_GRIP_TOUCH_FLAG,
+            left_trigger: value,
+            left_stick: (100, 200),
+            gyro_dps: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        sc.map_input(&mut input);
+        assert_eq!(input.buttons, button::TOUCHPAD | LEFT_GRIP_TOUCH_FLAG);
+        assert_eq!(input.left_trigger, value);
+        assert_eq!(input.left_stick, (0, 0));
+        assert_eq!(input.gyro_dps, [-3.0, 1.0, 3.0]);
+    }
+    use rubylight_protocol::steam_controller::{LEFT_TRIGGER_CLICK_FLAG, RIGHT_TRIGGER_CLICK_FLAG};
+    sc.mapping.axes.swap(4, 5);
+    let mut click = sc26_hid::InputReport {
+        buttons: RIGHT_TRIGGER_CLICK_FLAG,
+        right_trigger: 255,
+        ..Default::default()
+    };
+    sc.map_input(&mut click);
+    assert_eq!(
+        (click.buttons, click.left_trigger),
+        (LEFT_TRIGGER_CLICK_FLAG, 255)
+    );
+    assert_eq!(sc.arrival_spec(CTYPE_XBOX, true).0, CTYPE_XBOX);
+    assert_eq!(mgr.launch_playstation_mask(&Default::default()), 1);
+}
+
+#[test]
 fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
     use crate::config::Settings;
     use crate::gamepad_types::{CTYPE_UNKNOWN, CTYPE_XBOX};
@@ -2367,6 +2422,7 @@ fn sc26_flush_orders_trackpad_move_and_up_before_controller_state_and_down_after
     let make_input =
         |left_stick_x: i16, touches: [Option<sc26_hid::TrackpadEvent>; 2]| Sc26Drained {
             events: vec![Sc26QueuedEvent::Input {
+                connect_as: 0,
                 index: 0,
                 slot: 0,
                 decoded: sc26_hid::InputReport {
@@ -3283,7 +3339,7 @@ fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
         reconstructed & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
         0
     );
-    mgr.send_buttons_override(0, mask, false, reconstructed, &mut q);
+    mgr.send_buttons_override(0, mask, false, reconstructed, Default::default(), &mut q);
     let rel_buttons = last_controller_buttons(&mut q);
     assert_eq!(rel_buttons & button::SPECIAL, 0);
     assert_ne!(rel_buttons & button::A, 0);
@@ -3300,6 +3356,7 @@ fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
         mask,
         false,
         button::A | RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG,
+        Default::default(),
         &mut q,
     );
     let raw_override_buttons = last_controller_buttons(&mut q);
@@ -3327,7 +3384,14 @@ fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
     );
 
     let fresh_reconstructed = mgr.controllers()[0].last_input.buttons & !button::SPECIAL;
-    mgr.send_buttons_override(0, mask, false, fresh_reconstructed, &mut q);
+    mgr.send_buttons_override(
+        0,
+        mask,
+        false,
+        fresh_reconstructed,
+        Default::default(),
+        &mut q,
+    );
     assert_ne!(
         last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG,
         0,

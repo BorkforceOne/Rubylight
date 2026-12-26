@@ -30,6 +30,7 @@ pub(super) struct Window {
     pub(super) at: Instant,
     pub(super) counts: butterpollo_media_policy::pipeline_rates::Counts,
     pub(super) enhancement: Option<butterpollo_media_policy::enhancement_cost::Cost>,
+    pub(super) logged: bool,
     pub(super) claims: super::ClaimSamples,
     pub(super) checks: crate::video_send::link_watch::CheckTimes,
     pub(super) link_lookup: Duration,
@@ -358,7 +359,7 @@ impl Reporter {
             }
         }
         let focus = window.focus;
-        if window.claims.logged {
+        if window.logged {
             self.log_timings(window, pipeline.as_ref());
         }
         if let Some((mode, stats)) = focus {

@@ -321,6 +321,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         boolean isOverlayVisible();
         boolean isWheelOpen();
         void dismiss(boolean keepSwallowingIfHeld);
+        /** The context is destroyed: its controller left, or changed and has a new one. */
+        void onOwnerGone(Object owner);
     }
 
     /** The stream's side of the controller combos that send a saved keyboard shortcut ({@link PadShortcuts}). */
@@ -455,10 +457,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     public void submitAuthoredFallbackRumble(short controllerNumber, short low, short high) {
         rumble.submitAuthoredFallbackRumble(controllerNumber, low, high, SystemClock.uptimeMillis());
-    }
-
-    public void expireAuthoredFallbackRumble() {
-        rumble.expireAuthoredFallbackRumble(SystemClock.uptimeMillis());
     }
 
     public void setHardwareWaveformActive(short controllerNumber, boolean active) {
@@ -1057,6 +1055,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             }
             startTapping = false;
             startHeldDown = null;
+            RadialWheelHost wheel = radialWheelHost;
+            if (wheel != null) wheel.onOwnerGone(this);
             padShortcuts.destroy(this);
             if (usbStartTapEnd != null) {
                 mainThreadHandler.removeCallbacks(usbStartTapEnd);

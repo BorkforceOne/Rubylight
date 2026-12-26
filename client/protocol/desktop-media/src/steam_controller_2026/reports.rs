@@ -7,12 +7,12 @@ use nightjar_core::input::InputQueue;
 use nightjar_core::input::packets::motion_type;
 use nightjar_policy::sc26_hid::{self, FEATURE_REPORT_SIZE};
 use rubylight_protocol::steam_controller::{
-    LI_CTYPE_STEAM, STEAM_SETTINGS_LOAD_DEFAULTS, SteamHaptic, SteamSettings,
+    STEAM_SETTINGS_LOAD_DEFAULTS, SteamHaptic, SteamSettings,
 };
 
 use crate::gamepad::pad::Guide;
 use crate::gamepad_types::{
-    CTYPE_UNKNOWN, MAX_PADS, drops_motion_and_touchpad_for, effective_connect_as,
+    CTYPE_UNKNOWN, MAX_PADS, Report, drops_motion_and_touchpad_for, effective_connect_as,
 };
 
 use super::controller::{Sc26Drained, Sc26PointerEvent, Sc26QueuedEvent};
@@ -239,6 +239,26 @@ impl Sc26Manager {
         send_live: bool,
         queue: &mut InputQueue,
     ) -> Vec<u8> {
+        Self::flush_combined(
+            drained,
+            active_mask,
+            motion,
+            forced_ctype,
+            send_live,
+            queue,
+            |_, report| report,
+        )
+    }
+
+    pub(crate) fn flush_combined(
+        drained: Sc26Drained,
+        active_mask: u16,
+        motion: bool,
+        forced_ctype: u8,
+        send_live: bool,
+        queue: &mut InputQueue,
+        mut combine: impl FnMut(u8, Report) -> Report,
+    ) -> Vec<u8> {
         for (slot, ev) in drained.cancelled_touches {
             let _ = queue.send_controller_touch(
                 slot,
@@ -253,23 +273,26 @@ impl Sc26Manager {
         if !send_live {
             return drained.removed_slots;
         }
-        let (kind, caps, allowed_buttons) = sc26_arrival_spec(forced_ctype, motion);
-        let drop_touch_motion = drops_motion_and_touchpad_for(kind);
         let has_identity = queue.controller_identity();
         for ev in drained.events {
             match ev {
                 Sc26QueuedEvent::Input {
-                    index: _,
+                    index,
+                    connect_as,
                     slot,
                     decoded,
                     touches,
                     send_accel,
                     send_gyro,
                 } => {
+                    let (kind, caps, allowed_buttons) =
+                        sc26_arrival_spec(effective_connect_as(connect_as, forced_ctype), motion);
+                    let drop_touch_motion = drops_motion_and_touchpad_for(kind);
                     let buttons = sc26_hid::filter_button_flags(
                         kind,
                         caps,
-                        decoded.buttons & allowed_buttons,
+                        decoded.buttons
+                            & (allowed_buttons | nightjar_core::input::packets::button::TOUCHPAD),
                         has_identity,
                     );
                     // Emit trackpad MOVE/UP before send_controller so simultaneous stick/button
@@ -293,14 +316,24 @@ impl Sc26Manager {
                             );
                         }
                     }
+                    let report = combine(
+                        index,
+                        Report {
+                            buttons,
+                            lt: decoded.left_trigger,
+                            rt: decoded.right_trigger,
+                            ls: decoded.left_stick,
+                            rs: decoded.right_stick,
+                        },
+                    );
                     let _ = queue.send_controller(
                         u16::from(slot),
                         active_mask,
-                        buttons,
-                        decoded.left_trigger,
-                        decoded.right_trigger,
-                        decoded.left_stick,
-                        decoded.right_stick,
+                        report.buttons,
+                        report.lt,
+                        report.rt,
+                        report.ls,
+                        report.rs,
                     );
                     if !drop_touch_motion {
                         for touch in touches
@@ -505,12 +538,6 @@ impl Sc26Manager {
 
     /// Applies host motion rate updates (`0x5501`) and enables/disables hardware IMU streaming.
     pub fn set_motion(&mut self, index: u16, kind: u8, rate_hz: u16, motion_enabled: bool) {
-        let allow_motion = motion_enabled
-            && !drops_motion_and_touchpad_for(effective_connect_as(
-                LI_CTYPE_STEAM,
-                self.forced_ctype,
-            ));
-        let effective = if allow_motion { rate_hz } else { 0 };
         let worker = match &self.driver {
             Sc26Driver::Async { worker, .. } => worker.as_ref(),
             Sc26Driver::Sync(_) => None,
@@ -519,6 +546,12 @@ impl Sc26Manager {
             if !c.linked || u16::from(c.sent_as) != index {
                 continue;
             }
+            let connect_as = c.mapping.effective_connect_as(self.forced_ctype);
+            let effective = if motion_enabled && !drops_motion_and_touchpad_for(connect_as) {
+                rate_hz
+            } else {
+                0
+            };
             match kind {
                 motion_type::ACCEL => {
                     c.accel_rate_hz = effective;
@@ -543,9 +576,11 @@ impl Sc26Manager {
         }
     }
 
-    /// Releases held buttons and cancels trackpad contacts on stream pause or focus loss.
+    /// Releases held buttons, cancels trackpad contacts and ends a turn of the gyro on stream pause
+    /// or focus loss.
     pub fn release(&mut self, active_mask: u16, queue: &mut InputQueue) {
         for c in &mut self.controllers {
+            c.chord.sent = Report::default();
             c.chord.raw_buttons = 0;
             c.chord.back_waiting = false;
             c.chord.guide = Guide::Up;
@@ -563,6 +598,10 @@ impl Sc26Manager {
                     (0, 0),
                     (0, 0),
                 );
+                if c.gyro_rate_hz != 0 {
+                    let _ =
+                        queue.send_controller_motion(c.sent_as, motion_type::GYRO, 0.0, 0.0, 0.0);
+                }
             }
         }
     }
