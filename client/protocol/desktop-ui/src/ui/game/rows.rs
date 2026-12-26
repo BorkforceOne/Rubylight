@@ -180,11 +180,13 @@ impl Launcher {
             app: game.app_id,
             favourite: false,
         };
-        let merged = self.library.get(sources, &self.hidden_games);
+        let title = self
+            .library
+            .game_copies(sources, &self.hidden_games, host.id, game.app_id);
         let games = if self.tv {
             Vec::new()
         } else {
-            merged.hide_keys(sources, host.id, game.app_id)
+            title.keys.clone()
         };
         if self.offers_pictures()
             && let Some(of) = picture_of(host, this, &games, false)
@@ -294,16 +296,9 @@ impl Launcher {
             });
         }
         // Hidden or not: the other PCs' copies are named either way.
-        let others = merged
-            .all()
+        let others = title
+            .copies
             .iter()
-            .find(|e| {
-                e.copies
-                    .iter()
-                    .any(|c| c.host == host.id && c.app_id == game.app_id)
-            })
-            .into_iter()
-            .flat_map(|e| &e.copies)
             .filter(|c| !(c.host == host.id && c.app_id == game.app_id));
         for copy in others {
             let same_pc = copy.host == host.id;

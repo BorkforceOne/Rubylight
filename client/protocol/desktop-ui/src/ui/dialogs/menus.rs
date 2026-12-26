@@ -150,8 +150,9 @@ pub(in crate::ui) fn hide_keys_of(
     match game {
         GameTarget::Library { app, .. } => launcher
             .library
-            .get(sources, &launcher.hidden_games)
-            .hide_keys(sources, host.id, app),
+            .game_copies(sources, &launcher.hidden_games, host.id, app)
+            .keys
+            .clone(),
         GameTarget::Classic { app } => {
             let Apps::Loaded(apps) = &host.apps else {
                 return Vec::new();
