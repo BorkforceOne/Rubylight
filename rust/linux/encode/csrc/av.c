@@ -171,6 +171,10 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 	c->chroma_sample_location = s->yuv444 ? AVCHROMA_LOC_UNSPECIFIED : AVCHROMA_LOC_LEFT;
 	if (frames) {
 		c->hw_frames_ctx = av_buffer_ref(frames);
+		if (!c->hw_frames_ctx) {
+			ret = AVERROR(ENOMEM);
+			goto failed;
+		}
 		c->pix_fmt = ((AVHWFramesContext *)frames->data)->format;
 	} else {
 		c->pix_fmt = e->memory_format;
