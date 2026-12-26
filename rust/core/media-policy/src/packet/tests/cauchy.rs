@@ -360,6 +360,16 @@ fn parity_matches_the_scalar_reference_at_the_wire_sizes() {
     let products: Vec<[u8; 256]> = (0..=255u8)
         .map(|coefficient| std::array::from_fn(|value| gf_mul(coefficient, value as u8)))
         .collect();
+    // Exercise all four group widths at the end of a parallel encode.
+    for (data, parity) in [(128, 16), (121, 17), (114, 18), (108, 19)] {
+        assert_parity_matches_the_scalar_reference::<32>(
+            [97],
+            data,
+            parity,
+            &products,
+            &mut random,
+        );
+    }
     for (data, parity) in [(32, 7), (96, 20), (200, 55)] {
         assert_parity_matches_the_scalar_reference::<0>(
             [1039, 1040, 1041, 1407, 1408, 1409],

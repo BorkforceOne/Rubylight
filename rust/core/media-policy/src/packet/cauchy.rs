@@ -555,33 +555,6 @@ unsafe fn parity_rows_dispatch<const ROWS: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
-unsafe fn encode_simd_range(
-    tier: SimdTier,
-    src: &[*const u8],
-    dst: &[*mut u8],
-    size: usize,
-    first_row: usize,
-    parity: usize,
-) {
-    // SAFETY: caller guarantees CPU features, `size` bounds, and disjoint `dst` pointers.
-    unsafe {
-        let mut idx = 0;
-        while idx + 4 <= dst.len() {
-            parity_rows_dispatch::<4>(tier, src, &dst[idx..idx + 4], size, first_row + idx, parity);
-            idx += 4;
-        }
-        let rem = &dst[idx..];
-        let first = first_row + idx;
-        match rem.len() {
-            1 => parity_rows_dispatch::<1>(tier, src, rem, size, first, parity),
-            2 => parity_rows_dispatch::<2>(tier, src, rem, size, first, parity),
-            3 => parity_rows_dispatch::<3>(tier, src, rem, size, first, parity),
-            _ => (),
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "ssse3")]
 /// `out ^= coefficient * input` in GF(2^8), 16 bytes at a time.
 ///
@@ -646,46 +619,29 @@ fn encode_ptrs(tables: &PtrTables, gfni: bool) {
             SimdTier::Avx2
         };
         const ROW_GROUP: usize = 4;
-        // Parallelize across parity-row stripes when work exceeds the ~5 µs pool wake cost.
-        let chunks = if data * parity >= 2048 && parity >= ROW_GROUP * 2 {
-            let max_chunks = (parity / ROW_GROUP).min(parallel::concurrency());
-            max_chunks.max(1)
-        } else {
-            1
-        };
-        if chunks > 1 {
-            let groups = parity.div_ceil(ROW_GROUP);
-            let groups_per_chunk = groups.div_ceil(chunks);
-            let actual_chunks = groups.div_ceil(groups_per_chunk);
-            parallel::for_each(actual_chunks, |c| {
-                let start_row = c * groups_per_chunk * ROW_GROUP;
-                let end_row = (start_row + groups_per_chunk * ROW_GROUP).min(parity);
-                if start_row < end_row {
-                    // SAFETY: Disjoint parity row range `start_row..end_row`, valid pointers.
-                    unsafe {
-                        encode_simd_range(
-                            tier,
-                            &tables.src[..data],
-                            &tables.dst[start_row..end_row],
-                            size,
-                            start_row,
-                            parity,
-                        );
-                    }
+        let groups = parity.div_ceil(ROW_GROUP);
+        let encode = |group: usize| {
+            let first = group * ROW_GROUP;
+            let src = &tables.src[..data];
+            let dst = &tables.dst[first..(first + ROW_GROUP).min(parity)];
+            // SAFETY: Each group owns disjoint rows. The caller checked the
+            // pointers, the shard lengths and the CPU features for this tier.
+            unsafe {
+                match dst.len() {
+                    4 => parity_rows_dispatch::<4>(tier, src, dst, size, first, parity),
+                    3 => parity_rows_dispatch::<3>(tier, src, dst, size, first, parity),
+                    2 => parity_rows_dispatch::<2>(tier, src, dst, size, first, parity),
+                    1 => parity_rows_dispatch::<1>(tier, src, dst, size, first, parity),
+                    _ => unreachable!(),
                 }
-            });
-            return;
-        }
-        // SAFETY: Valid pointers and detected AVX2/GFNI/AVX-512 tier.
-        unsafe {
-            encode_simd_range(
-                tier,
-                &tables.src[..data],
-                &tables.dst[..parity],
-                size,
-                0,
-                parity,
-            );
+            }
+        };
+        // Claim one group at a time. A delayed worker holds at most four
+        // parity rows while the packetizer and its peers finish the others.
+        if data * parity >= 2048 && parity >= ROW_GROUP * 2 {
+            parallel::for_each(groups, encode);
+        } else {
+            (0..groups).for_each(encode);
         }
         return;
     }
