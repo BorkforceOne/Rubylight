@@ -24,6 +24,9 @@ pub enum Operation {
         preflight: bool,
     },
     First,
+    /// Allow starting this Store app for the first picture, after the host checked it.
+    #[cfg(windows)]
+    FirstStore(u64),
     Desktop {
         app: u64,
         generation: u64,
@@ -34,6 +37,11 @@ pub enum Operation {
     },
     Restart {
         generation: u64,
+    },
+    #[cfg(windows)]
+    Rehearse {
+        app: u64,
+        hold: bool,
     },
     Clipboard,
     ClearClipboard {
@@ -84,9 +92,13 @@ impl Operation {
             Self::Inventory => "inventory",
             Self::Resize { .. } => "resize",
             Self::First => "first",
+            #[cfg(windows)]
+            Self::FirstStore(_) => "first_store",
             Self::Desktop { .. } => "desktop",
             Self::Terminal { .. } => "terminal",
             Self::Restart { .. } => "restart",
+            #[cfg(windows)]
+            Self::Rehearse { .. } => "rehearse",
             Self::Close { .. } => "close",
             Self::Release { .. } => "release",
             Self::GameProbe { .. } | Self::GameVideo { .. } | Self::GamePad => "game",
@@ -156,6 +168,8 @@ pub enum Answer {
     Pad(Option<crate::workstation::game::pad::State>),
     Done,
     Denied,
+    #[cfg(windows)]
+    Refused(Option<i32>),
     /// The first program shows no picture, but the session goes on.
     NoPicture(LastWords),
     Authorize,

@@ -159,6 +159,12 @@ impl<L: Launcher> Launcher for Seated<L> {
     fn forget_application(&mut self, id: u64) {
         self.launcher.forget_application(id);
     }
+    fn may_start(&mut self, id: u64) -> bool {
+        self.launcher.may_start(id)
+    }
+    fn has_started(&mut self, id: u64) {
+        self.launcher.has_started(id);
+    }
     fn finish_applications(&mut self) {
         self.launcher.finish_applications();
     }

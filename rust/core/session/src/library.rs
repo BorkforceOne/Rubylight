@@ -18,6 +18,7 @@ pub use battlenet::{
 };
 pub use discovery::{Discovery, FolderScan, SourceStatus};
 pub use local::{LOCAL_SKIPPED_FOLDERS, Program, finish, local};
+pub(crate) use microsoft::shown_name;
 pub use microsoft::{StorePackage, microsoft, store_launch_target};
 pub use rom::{
     MAX_ROM_EXTENSIONS, MAX_ROM_PROFILES, ROM_PLACEHOLDER, ROM_PROFILES_KEY, RomProfile,

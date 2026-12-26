@@ -154,6 +154,11 @@ pub trait WindowSource {
         None
     }
     /// Unsupported until this source can open an isolated, window-bound route.
+    /// Why the last [`Self::open_input`] found no keyboard, for the host's log.
+    fn input_refused_by(&self) -> Option<InputStop> {
+        None
+    }
+
     fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
         Ok(None)
     }

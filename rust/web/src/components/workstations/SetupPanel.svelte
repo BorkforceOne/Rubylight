@@ -14,6 +14,7 @@
   import Select from '../Select.svelte';
   import Switch from '../settings/Switch.svelte';
   import Toggle from '../Toggle.svelte';
+  import StoreApps from './StoreApps.svelte';
   import WorkCheck from './WorkCheck.svelte';
   import {
     MATCH_DEVICE,
@@ -25,8 +26,10 @@
     DEFAULT_WORK_PORT,
     MAX_WORKSTATION_APPLICATIONS,
     MAX_WORKSTATION_SHARED_FOLDERS,
+    STORE_APP_REASONS,
     allocateProvisioningId,
     cloneProvisioning,
+    executableKey,
     extractLibraryExecutable,
     formatHostPortConflict,
     formatReservedPortsHint,
@@ -39,11 +42,13 @@
     parseServerSetupErrors,
     parseStrictPort,
     provisioningEqual,
+    storePackage,
     summarizeChecks,
     toAsciiLowerCase,
     validateProvisioning,
     validateWorkPath,
     type HostPortReservations,
+    type StoreAppReason,
     type WorkstationApprovedApp,
     type WorkstationCapabilities,
     type WorkstationCheck,
@@ -63,6 +68,7 @@
     portReservations = DEFAULT_HOST_PORT_RESERVATIONS,
     setupState,
     setupMessage,
+    leftOut = {},
     repair = null,
     activeSessionRunning = false,
     endingSession = false,
@@ -90,6 +96,7 @@
     portReservations?: HostPortReservations;
     setupState?: WorkstationSetupState;
     setupMessage?: string;
+    leftOut?: Record<number, StoreAppReason>;
     repair?: WorkstationRepairAction | null;
     activeSessionRunning?: boolean;
     endingSession?: boolean;
@@ -130,6 +137,9 @@
   let syncedPortValue = $state<number | null>(null);
   let lastResetSignal = 0;
 
+  let storeOpen = $state(false);
+  /** Entries whose path somebody types or browses for: their field stays a field. */
+  let typedPaths = $state<Record<number, boolean>>({});
   let libraryOpen = $state(false);
   let libraryLoading = $state(false);
   let libraryError = $state('');
@@ -250,7 +260,7 @@
   const appsFull = $derived(locked || draft.applications.length >= MAX_WORKSTATION_APPLICATIONS);
   const foldersFull = $derived(locked || draft.shared_folders.length >= MAX_WORKSTATION_SHARED_FOLDERS);
 
-  const pathKey = (path: string) => linuxHost ? path : path.toLowerCase();
+  const pathKey = (path: string) => linuxHost ? path : executableKey(path);
   const configuredPaths = $derived(
     new Set(draft.applications.map((app) => pathKey(app.path.trim()))),
   );
@@ -380,6 +390,13 @@
     newAppPath = '';
   }
 
+  /** Why the last start went on without this app, as long as the entry is still the one it tried. */
+  function leftOutReason(app: WorkstationApprovedApp): string {
+    const reason = leftOut[app.id];
+    const tried = saved.applications.find((entry) => entry.id === app.id);
+    return reason && tried?.path === app.path ? STORE_APP_REASONS[reason] : '';
+  }
+
   function updateApp(id: number, patch: Partial<WorkstationApprovedApp>) {
     draft = {
       ...draft,
@@ -398,6 +415,7 @@
   }
 
   function removeApp(id: number) {
+    delete typedPaths[id];
     draft = { ...draft, applications: draft.applications.filter((app) => app.id !== id) };
   }
 
@@ -420,7 +438,7 @@
     }
   }
 
-  function importLibraryApp(entry: { name: string; path: string }) {
+  function approveApp(entry: { name: string; path: string }) {
     if (locked || draft.applications.length >= MAX_WORKSTATION_APPLICATIONS) return;
     if (configuredPaths.has(pathKey(entry.path))) return;
     const nextId = allocateProvisioningId('applications', draft.applications);
@@ -659,12 +677,20 @@
                 {@const err = appErrorFor(app.id)}
                 <li class="item">
                   {@render value(`app-name-${app.id}`, 'Application name', app.name, (name) => updateApp(app.id, { name }), err.name ?? '', 'Display name', locked)}
-                  {@render path(
-                    `app-path-${app.id}`, executableLabel, 'executable', app.path,
-                    (next) => updateApp(app.id, { path: next }),
-                    (picked) => updateApp(app.id, { path: picked, name: app.name.trim() ? app.name : inferExeDisplayName(picked) }),
-                    err.path ?? '', executableExample, locked,
-                  )}
+                  {#if !linuxHost && storePackage(app.path) && !typedPaths[app.id]}
+                    <div class="field">
+                      <span class="field-name">Microsoft Store app</span>
+                      <p class="store-package mono">{storePackage(app.path)}</p>
+                      {#if err.path || leftOutReason(app)}<p class="field-error">{err.path || leftOutReason(app)}</p>{/if}
+                    </div>
+                  {:else}
+                    {@render path(
+                      `app-path-${app.id}`, executableLabel, 'executable', app.path,
+                      (next) => { typedPaths[app.id] = true; updateApp(app.id, { path: next }); },
+                      (picked) => { typedPaths[app.id] = true; updateApp(app.id, { path: picked, name: app.name.trim() ? app.name : inferExeDisplayName(picked) }); },
+                      err.path || leftOutReason(app), executableExample, locked,
+                    )}
+                  {/if}
                   <div class="item-actions">
                     <Button size="sm" variant="ghost" icon="up" title="Move {app.name || 'application'} up" disabled={locked || index === 0} onclick={() => moveApp(index, -1)}>
                       <span class="visually-hidden">Up</span>
@@ -696,10 +722,16 @@
 
           {#if !linuxHost}
           <div class="import">
+            <Button size="sm" variant="ghost" icon="search" expanded={storeOpen} controls="{uid}-store-apps" disabled={locked} onclick={() => (storeOpen = !storeOpen)}>
+              {storeOpen ? 'Hide Microsoft Store apps' : 'Choose a Microsoft Store app'}
+            </Button>
             <Button size="sm" variant="ghost" icon="library" expanded={libraryOpen} controls="{uid}-library-import" disabled={locked} onclick={() => void toggleLibraryImport()}>
               {libraryOpen ? 'Close Games' : 'Import from Games'}
             </Button>
           </div>
+          {#if storeOpen}
+            <StoreApps id="{uid}-store-apps" approved={configuredPaths} full={appsFull} onadd={approveApp} />
+          {/if}
           {#if libraryOpen}
             <div id="{uid}-library-import" class="import-box">
               <div class="import-head">
@@ -728,7 +760,7 @@
                         size="sm"
                         icon={entry.added ? 'check' : 'plus'}
                         disabled={appsFull || entry.added}
-                        onclick={() => importLibraryApp(entry)}
+                        onclick={() => approveApp(entry)}
                       >
                         {entry.added ? 'Added' : 'Import'}
                       </Button>
@@ -1213,7 +1245,8 @@
     gap: var(--space-1-5);
     min-width: 0;
   }
-  .field label {
+  .field label,
+  .field-name {
     font-size: var(--text-xs);
     font-weight: var(--weight-medium);
     line-height: var(--leading-snug);
@@ -1234,6 +1267,13 @@
       display: none;
     }
   }
+  .store-package {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-height);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
   .field-error {
     font-size: var(--text-xs);
     color: var(--danger);
@@ -1249,6 +1289,9 @@
   }
   /* Its icon lines up with the fields above it. */
   .import {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
     margin-inline-start: calc(-1 * var(--space-3) - 2px);
   }
   .import-head {

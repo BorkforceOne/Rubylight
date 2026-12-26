@@ -707,7 +707,7 @@ fn invalid_component_char(ch: char) -> bool {
         || ch.is_control()
 }
 
-fn is_safe_path_segment(segment: &str) -> bool {
+pub(super) fn is_safe_path_segment(segment: &str) -> bool {
     if segment.is_empty()
         || segment.len() > MAX_SEGMENT_BYTES
         || matches!(segment, "." | "..")

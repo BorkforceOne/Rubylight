@@ -148,7 +148,8 @@ impl Private {
             self.apps.iter_mut().map(|app| (app.id, &mut app.program)),
             super::patience_ends(),
         );
-        self.link.leave_out(&missing);
+        self.link
+            .leave_out(missing.iter().map(|&id| (id, None)).collect());
         use butterpollo_session::workstation::supervisor::RefusalReason;
         ensure!(
             !self.needs_one || missing.len() != self.apps.len(),
@@ -465,7 +466,8 @@ impl Launcher for Private {
         Ok(Some(approval))
     }
     fn left_out(&mut self, ids: &[u64]) {
-        self.link.leave_out(ids);
+        self.link
+            .leave_out(ids.iter().map(|&id| (id, None)).collect());
     }
     fn forget_application(&mut self, id: u64) {
         self.apps.retain(|a| a.id != id);

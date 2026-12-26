@@ -8,9 +8,13 @@ use crate::workstation::refusal::status;
 use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
 use windows::Win32::{
-    Foundation::WAIT_OBJECT_0,
-    System::Threading::{
-        CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, OpenProcessToken,
+    Foundation::{ERROR_ACCESS_DENIED, WAIT_OBJECT_0},
+    System::{
+        JobObjects::QueryInformationJobObject,
+        Threading::{
+            CreateProcessW, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, OpenProcessToken,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+        },
     },
 };
 
@@ -256,5 +260,111 @@ fn a_worker_is_refused_only_in_a_job_that_can_end_it() -> Result<()> {
         judged_inside(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?,
         format!("left Some(WorkerJob) Some(8192), {service}")
     );
+    Ok(())
+}
+
+fn limits(job: &OwnedHandle) -> Result<JOB_OBJECT_LIMIT> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    // SAFETY: the job is owned and the sized output lives through the call.
+    unsafe {
+        QueryInformationJobObject(
+            Some(raw(job)),
+            JobObjectExtendedLimitInformation,
+            (&raw mut limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            None,
+        )?;
+    }
+    Ok(limits.BasicLimitInformation.LimitFlags)
+}
+
+/// A suspended copy that Windows takes for a child of `parent`, so `parent`'s job decides. This is
+/// how a program that never runs here can still start one.
+fn child_of(parent: &Suspended, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<Suspended> {
+    let exe = wide(std::env::current_exe().unwrap().as_os_str()).unwrap();
+    let parents = [raw(&parent.0)];
+    let mut attributes = AttributeList(Vec::new());
+    let startup = STARTUPINFOEXW {
+        StartupInfo: STARTUPINFOW {
+            cb: size_of::<STARTUPINFOEXW>() as u32,
+            ..Default::default()
+        },
+        lpAttributeList: attributes
+            .initialize(PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parents)
+            .unwrap(),
+    };
+    let mut info = PROCESS_INFORMATION::default();
+    // SAFETY: the path, the attribute list and the parent's handle live across creation.
+    unsafe {
+        CreateProcessW(
+            PCWSTR(exe.as_ptr()),
+            None,
+            None,
+            None,
+            false,
+            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | flags,
+            None,
+            PCWSTR::null(),
+            (&raw const startup).cast::<STARTUPINFOW>(),
+            &mut info,
+        )?;
+    }
+    drop(owned(info.hThread));
+    Ok(Suspended(owned(info.hProcess)))
+}
+
+fn within(process: &Suspended, job: &OwnedHandle) -> bool {
+    let mut assigned = BOOL::default();
+    // SAFETY: both owned handles and the output are live.
+    unsafe { IsProcessInJob(raw(&process.0), Some(raw(job)), &mut assigned) }.unwrap();
+    assigned.as_bool()
+}
+
+#[test]
+fn only_the_workers_own_job_ever_lets_a_process_leave() -> Result<()> {
+    let kill = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    assert_eq!(limits(&helper_job(false)?)?, kill);
+    let worker = helper_job(true)?;
+    assert_eq!(limits(&worker)?, kill | JOB_OBJECT_LIMIT_BREAKAWAY_OK);
+    keep_worker_job(&worker)?;
+    assert_eq!(limits(&worker)?, JOB_OBJECT_LIMIT_BREAKAWAY_OK);
+    let app = ApplicationJob::new()?;
+    assert_eq!(limits(&app.0)?, kill);
+    app.preserve()?;
+    assert_eq!(limits(&app.0)?, JOB_OBJECT_LIMIT(0));
+    Ok(())
+}
+
+/// Suspended copies of the test program stand for the worker, an ordinary program and an app from
+/// the Store. None of them ever runs.
+#[test]
+fn a_store_app_leaves_the_workers_job_and_an_ordinary_programs_child_can_not() -> Result<()> {
+    let job = helper_job(true)?;
+    let outside = ApplicationJob::new()?;
+    let worker = pending_copy(&outside)?;
+    // SAFETY: both handles are owned and live for the synchronous assignment.
+    unsafe { AssignProcessToJobObject(raw(&job), raw(&worker.0)) }?;
+    let away = CREATE_BREAKAWAY_FROM_JOB;
+    let same = PROCESS_CREATION_FLAGS(0);
+    let app = ApplicationJob::new()?;
+    let ordinary = child_of(&worker, same)?;
+    // SAFETY: as above.
+    unsafe { AssignProcessToJobObject(raw(&app.0), raw(&ordinary.0)) }?;
+    // As before a program ever ran, and as from the first one on.
+    for kept in [false, true] {
+        if kept {
+            keep_worker_job(&job)?;
+            app.preserve()?;
+        }
+        let store = child_of(&worker, away)?;
+        assert!(!within(&store, &job), "kept: {kept}");
+        assert!(within(&child_of(&worker, same)?, &job), "kept: {kept}");
+        let child = child_of(&ordinary, same)?;
+        assert!(within(&child, &job) && within(&child, &app.0));
+        match child_of(&ordinary, away) {
+            Err(error) => assert_eq!(error.code(), ERROR_ACCESS_DENIED.to_hresult()),
+            Ok(child) => assert!(within(&child, &job) && within(&child, &app.0)),
+        }
+    }
     Ok(())
 }

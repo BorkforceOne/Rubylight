@@ -599,9 +599,15 @@ impl Server {
                     generation: requested,
                     ..
                 } if requested != generation => Answer::Denied,
-                Operation::First => {
+                first @ (Operation::First | Operation::FirstStore(_)) => {
+                    let store = match first {
+                        Operation::FirstStore(id) => Some(id),
+                        _ => None,
+                    };
                     routes.check(worker)?;
-                    let shown = video.factory.first(&worker.identity, generation, &allowed);
+                    let shown = video
+                        .factory
+                        .first(store, &worker.identity, generation, &allowed);
                     let frame = routes.frames;
                     let answer = service::first_answer(
                         shown,

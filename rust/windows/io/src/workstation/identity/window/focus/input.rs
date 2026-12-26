@@ -432,10 +432,8 @@ impl BoundWindow {
         // and input desktop. Windows can deny foreground transfer.
         unsafe {
             if GetForegroundWindow() != root {
-                ensure!(
-                    SetForegroundWindow(root).as_bool(),
-                    "Windows denied child focus"
-                );
+                // Windows denied the child's window the foreground.
+                ensure!(SetForegroundWindow(root).as_bool(), InputStop::NotInFront);
             }
         }
         // The window is in front at once, but Windows gives it the keyboard only when its

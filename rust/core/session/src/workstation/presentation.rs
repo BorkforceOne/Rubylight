@@ -108,6 +108,18 @@ impl Surface {
         })
     }
 
+    /// The surface of a desktop that a test drives without a coordinator.
+    #[cfg(test)]
+    pub(super) fn of(publisher: Attachment, provider: super::provider::ProviderSession) -> Self {
+        Self {
+            active: Arc::new(AtomicBool::new(true)),
+            presentation: publisher.presentation,
+            publisher,
+            provider,
+            issued: 0,
+        }
+    }
+
     /// Retire even queued pictures when a local target or encoder fails.
     pub fn retire(&self) {
         self.active.store(false, Ordering::Release);

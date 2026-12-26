@@ -259,6 +259,22 @@ fn the_process_list_names_this_test_and_its_program() {
 }
 
 #[test]
+fn how_long_a_process_ran_can_be_read_after_its_end() {
+    let shell = |command| Process::shell(command, None, false, &BTreeMap::new()).unwrap();
+    let process = shell("ping -n 3 127.0.0.1 >nul");
+    let started = super::creation_time(process.pid);
+    assert!(Lifetime::watch(process.pid, started + 1).is_none());
+    let watched = Lifetime::watch(process.pid, started).unwrap();
+    assert_eq!(watched.lasted(), None);
+    process.wait(Duration::from_secs(20)).unwrap();
+    let lasted = watched.lasted().unwrap();
+    assert!((1..20).contains(&lasted.as_secs()), "{lasted:?}");
+    // However late anybody asks.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(watched.lasted(), Some(lasted));
+}
+
+#[test]
 fn dropping_the_job_terminates_the_shell_and_its_child() {
     let process = Process::shell(
         "ping -n 30 127.0.0.1 >nul",

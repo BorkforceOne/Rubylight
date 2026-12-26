@@ -48,6 +48,14 @@ fn failure(code: ErrorCode) -> Failure {
     Failure::new(code, message)
 }
 
+/// The host's own words for a refused request, where it has some.
+fn explained(code: ErrorCode, why: Option<&'static str>) -> Failure {
+    match why {
+        Some(why) => Failure::new(code, why),
+        None => failure(code),
+    }
+}
+
 async fn gate(h: &Shared, c: &Connection) -> Result<(), Failure> {
     let client = caller(h, c)?;
     require(&client, VIEW, "View streams")?;
@@ -79,6 +87,13 @@ async fn dispatch(h: Shared, c: Connection, r: Operation) -> Reply {
     {
         return Err(Failure::new(ErrorCode::InvalidValue, "This Windows child session supports one display. Select one display to apply resolution, scale and orientation.").into());
     }
+    let launched = match &r {
+        Operation::Apps(wire::AppsRequest {
+            operation: wire::AppsOperation::Launch { app_id },
+            ..
+        }) => Some(*app_id),
+        _ => None,
+    };
     let cancel = Cancellation(Arc::default());
     let flag = cancel.0.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<_, Failure> {
@@ -94,7 +109,13 @@ async fn dispatch(h: Shared, c: Connection, r: Operation) -> Reply {
             .ok_or_else(|| failure(ErrorCode::PermissionRequired))?;
         runtime
             .request(&h, &client, access_path(c.peer), r, &flag)
-            .map_err(failure)
+            .map_err(|code| {
+                // Only for the device that may start programs: any other is refused before.
+                let why = launched
+                    .filter(|_| code == ErrorCode::TemporarilyUnavailable)
+                    .and_then(|app_id| runtime.why_not_started(app_id));
+                explained(code, why)
+            })
     })
     .await
     .map_err(|_| failure(ErrorCode::Internal))??;
@@ -127,3 +148,17 @@ route!(apps, Apps);
 route!(manage, Manage);
 route!(browser, Browser);
 route!(files, Files);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_launch_says_why_and_keeps_its_code() {
+        let code = ErrorCode::TemporarilyUnavailable;
+        let why = "This app was updated on the PC.";
+        let told = explained(code, Some(why));
+        assert_eq!((told.code, told.message.as_str()), (code, why));
+        assert_eq!(explained(code, None).message, failure(code).message);
+    }
+}

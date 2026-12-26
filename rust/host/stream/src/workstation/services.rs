@@ -15,7 +15,8 @@ pub(crate) use startup::set_cleanup_pending_for_test;
 pub(super) use startup::settle_pause;
 pub use startup::{
     STALE_SETUP, StartupBlocker, blocker, check_opens_child, checking, cleanup_pending, configure,
-    host_reserved_ports, provisioning, provisioning_revision, readiness, setup_state, start,
+    host_reserved_ports, left_out, provisioning, provisioning_revision, readiness, setup_state,
+    start,
 };
 pub(crate) use startup::{Setup, cleanup_pending_at, still_closing};
 #[cfg(any(test, feature = "test-support"))]
@@ -702,6 +703,8 @@ impl DesktopServices {
             }
         }
         *self.surfaces.lock().map_err(|_| Unavailable)? = surfaces;
+        #[cfg(windows)]
+        self.worker.looked(&processes);
         Ok((Topology::decode(&displays).ok_or(Unavailable)?, processes))
     }
     fn release(&self, generation: u64, input: bool, media: bool) -> Result<()> {
@@ -1112,15 +1115,55 @@ impl Services for DesktopServices {
                 || self.started.load(Ordering::Acquire)
                 || grant.as_ref().is_some_and(|check| check())
         };
-        let answer = self.rpc(s, first, &allowed)?;
-        let sequence = first_picture(answer, || {
+        // The worker opens this one by itself. An app from the Store is asked about as one that the
+        // device picks.
+        #[cfg(windows)]
+        let opens = match first {
+            Operation::First => {
+                self.worker.forget_first_words();
+                opens_by_itself(
+                    self.worker.first_store_app(),
+                    || Ok(self.snapshot(s)?.1),
+                    self.terminal_id,
+                )
+            }
+            _ => None,
+        };
+        let desktop = || {
             require(returning && self.desktop_verified.load(Ordering::Acquire))?;
             let desktop = Operation::Desktop {
                 app: self.desktop_id,
                 generation: s.generation,
             };
             self.rpc(s, desktop, &allowed)
-        })?;
+        };
+        #[cfg(target_os = "linux")]
+        let sequence = first_picture(self.rpc(s, first, &allowed)?, desktop)?;
+        #[cfg(windows)]
+        let sequence = match opens.filter(|&id| !self.worker.may_start(id)) {
+            Some(id) => held_picture(
+                desktop,
+                || self.worker.unasked(id),
+                || self.worker.hold_first(id),
+            )?,
+            None => {
+                let request = opens.map(Operation::FirstStore).unwrap_or(first);
+                let answer = self.rpc(s, request, &allowed)?;
+                if let Some(id) = opens {
+                    self.worker.has_started(id);
+                }
+                let sequence = first_picture(answer, desktop);
+                if sequence.is_err()
+                    && let Some(id) = opens
+                    && self
+                        .snapshot(s)
+                        .is_ok_and(|(_, running)| !running.iter().any(|p| p.app == id))
+                {
+                    self.worker.first_closed(id);
+                }
+                sequence?
+            }
+        };
         require(sequence != 0)?;
         self.started.store(true, Ordering::Release);
         Ok(ProviderFrame {
@@ -1234,7 +1277,7 @@ impl Services for DesktopServices {
         }
         let transfers = self.transfers.lock().map_err(|_| Unavailable)?;
         let left_out = self.worker.left_out();
-        for &id in self.apps.keys().filter(|id| !left_out.contains(id)) {
+        for &id in self.apps.keys().filter(|id| !left_out.contains_key(id)) {
             let running = processes.iter().find(|p| p.app == id);
             inv.apps.push(wire::WorkApp {
                 app_id: id,
@@ -1376,6 +1419,8 @@ impl Services for DesktopServices {
             Action::Displays(op) => return self.set_display(s, &topology, op, allowed),
             Action::RestartApps => {
                 require(allowed())?;
+                #[cfg(windows)]
+                require(self.worker.may_restart(&processes))?;
                 self.browser.interrupt();
                 return require(matches!(
                     self.rpc(
@@ -1404,6 +1449,14 @@ impl Services for DesktopServices {
             )?,
             Answer::Done
         ))
+    }
+    #[cfg(windows)]
+    fn why_not_started(&self, app_id: u64) -> Option<&'static str> {
+        self.worker.why_not_started(app_id)
+    }
+    #[cfg(windows)]
+    fn why_not_opened(&self) -> Option<&'static str> {
+        self.worker.first_words()
     }
     fn windows(&self, publisher: &Attachment, member: &Attachment) -> Result<Vec<Application>> {
         require(
@@ -2372,6 +2425,53 @@ impl Drop for Microphone {
     }
 }
 
+/// The Store app `first` that the worker is about to start by itself. The list can be refused while
+/// a window changes, and then there is nothing to ask: a device that comes back must not pay for it.
+#[cfg(any(windows, test))]
+fn opens_by_itself(
+    first: Option<u64>,
+    list: impl FnOnce() -> Result<Vec<workstation::supervisor::service::Process>>,
+    terminal: u64,
+) -> Option<u64> {
+    first.and_then(|id| first_to_start(&list().ok()?, Some(id), terminal))
+}
+
+/// The first picture where that app is held back. A device that comes back still gets in by the
+/// session's own `desktop`, where it can end Work or open something else; nobody read the question,
+/// so it isn't asked yet. Otherwise the words of the hold are kept for the device.
+#[cfg(any(windows, test))]
+fn held_picture(
+    desktop: impl FnOnce() -> Result<Answer>,
+    unasked: impl FnOnce(),
+    hold: impl FnOnce(),
+) -> Result<u64> {
+    match desktop() {
+        Ok(Answer::Frame(sequence)) => {
+            unasked();
+            Ok(sequence)
+        }
+        _ => {
+            hold();
+            Err(ProviderError::NoPicture)
+        }
+    }
+}
+
+/// The program the worker is going to start for the first picture: its first one, unless a program
+/// of Work already has a window or this one runs.
+#[cfg(any(windows, test))]
+fn first_to_start(
+    running: &[workstation::supervisor::service::Process],
+    first: Option<u64>,
+    terminal: u64,
+) -> Option<u64> {
+    let first = first?;
+    let shows = running
+        .iter()
+        .any(|p| p.app == first || p.app != terminal && p.size.is_some());
+    (!shows).then_some(first)
+}
+
 /// The number of the picture that lets a device into Work. Without one of a program's window the
 /// session's own `desktop` proves as much, and the device then waits for the next window.
 fn first_picture(answer: Answer, desktop: impl FnOnce() -> Result<Answer>) -> Result<u64> {
@@ -2396,6 +2496,47 @@ fn first_picture(answer: Answer, desktop: impl FnOnce() -> Result<Answer>) -> Re
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn work_starts_its_first_program_only_when_nothing_of_it_shows() {
+        let process = |app, size| workstation::supervisor::service::Process {
+            app,
+            pid: 5,
+            created: 1,
+            size,
+            additional: vec![],
+        };
+        let window = Some((10, 10));
+        assert_eq!(first_to_start(&[], Some(1), 9), Some(1));
+        assert_eq!(first_to_start(&[], None, 9), None);
+        // A terminal is nobody's picture, a program that runs without a window is not started twice.
+        assert_eq!(first_to_start(&[process(9, window)], Some(1), 9), Some(1));
+        assert_eq!(first_to_start(&[process(1, None)], Some(1), 9), None);
+        assert_eq!(first_to_start(&[process(2, window)], Some(1), 9), None);
+    }
+
+    #[test]
+    fn a_list_that_is_refused_asks_nothing_and_only_a_store_app_looks() {
+        let refused = || Err(ProviderError::Unavailable);
+        assert_eq!(opens_by_itself(Some(1), refused, 9), None);
+        assert_eq!(opens_by_itself(Some(1), || Ok(vec![]), 9), Some(1));
+        let unused = || panic!("no list without an app from the Store");
+        assert_eq!(opens_by_itself(None, unused, 9), None);
+    }
+
+    #[test]
+    fn a_device_that_comes_back_gets_in_though_its_first_app_is_held() {
+        let told = std::cell::Cell::new("");
+        let held = |desktop: Result<Answer>| {
+            told.set("");
+            let picture = held_picture(|| desktop, || told.set("not asked"), || told.set("asked"));
+            (picture, told.get())
+        };
+        assert_eq!(held(Ok(Answer::Frame(4))), (Ok(4), "not asked"));
+        let none = (Err(ProviderError::NoPicture), "asked");
+        assert_eq!(held(Err(ProviderError::Unavailable)), none);
+        assert_eq!(held(Ok(Answer::Done)), none);
+    }
+
     use super::*;
 
     #[test]

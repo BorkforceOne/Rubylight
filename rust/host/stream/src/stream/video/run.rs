@@ -194,11 +194,12 @@ impl SessionThread<'_> {
             }
         });
         let progress = crate::stall_watch::register("session", &s.launch.id, Some(probe));
-        progress.follow_card(gpu);
+        let pictures = progress.follow_card(gpu);
         progress.set_period(stream_period);
         // Since when encoding has failed without a frame getting through.
         let mut recovery = EncoderRecovery {
             progress: Some(progress.clone()),
+            pictures,
             shown,
             queries: trace_send.then(Vec::new),
             ..Default::default()

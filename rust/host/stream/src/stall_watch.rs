@@ -7,6 +7,7 @@
 pub(crate) mod gpu;
 
 use butterpollo_media_policy::stall_watch::{Event, Silence, Watch};
+pub(crate) use gpu::Pictures;
 use gpu::{Card, Gpu};
 pub use gpu::{Cards, GpuProbe};
 use std::{
@@ -119,14 +120,18 @@ impl Progress {
         }
     }
     /// The stream encodes on `gpu` from now on.
-    pub(crate) fn follow_card(&self, card: anyhow::Result<Gpu>) {
+    pub(crate) fn follow_card(&self, card: anyhow::Result<Gpu>) -> Pictures {
         match (&self.gpu, card) {
-            (Some(gpu), Ok(card)) => gpu.follow(card),
+            (Some(gpu), Ok(card)) => {
+                gpu.follow(card);
+                return gpu.pictures();
+            }
             (Some(_), Err(error)) => {
                 tracing::info!(error = %format!("{error:#}"), stream_id = %self.stream, "GPU stall probe unavailable");
             }
             (None, _) => {}
         }
+        Pictures::default()
     }
     /// Windows composed a new picture at `captured`, which a hung card cannot do.
     pub(crate) fn picture(&self, captured: Instant) {

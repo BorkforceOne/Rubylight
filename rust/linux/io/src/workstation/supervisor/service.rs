@@ -23,7 +23,7 @@ pub struct WorkerLink {
     pub(super) profile: PathBuf,
     pub(super) video: Option<AppVideo>,
     pub(super) card: Option<super::card::Offer>,
-    missing: Arc<Mutex<Vec<u64>>>,
+    missing: Arc<Mutex<LeftOut>>,
     current: Arc<Mutex<Weak<Client>>>,
 }
 pub(super) struct Client {
@@ -185,11 +185,11 @@ impl WorkerLink {
     pub fn for_game(self, _app: u32) -> Self {
         self
     }
-    pub fn left_out(&self) -> Vec<u64> {
+    pub fn left_out(&self) -> LeftOut {
         self.missing.lock().unwrap().clone()
     }
-    pub fn leave_out(&self, ids: &[u64]) {
-        *self.missing.lock().unwrap() = ids.to_owned();
+    pub fn leave_out(&self, ids: LeftOut) {
+        *self.missing.lock().unwrap() = ids;
     }
     pub(super) fn connect(
         &self,
@@ -425,3 +425,6 @@ pub(super) fn clock_us() -> u64 {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     (t.tv_sec as u64) * 1_000_000 + (t.tv_nsec as u64) / 1000
 }
+
+type LeftOut =
+    std::collections::BTreeMap<u64, Option<butterpollo_session::workstation::store_app::Refusal>>;

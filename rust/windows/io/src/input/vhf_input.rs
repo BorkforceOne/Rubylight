@@ -569,6 +569,12 @@ fn inspect_hid_child_problem(vendor_id: u16, product_id: u16) -> Option<(bool, u
     None
 }
 
+/// If the list grew between the count and the read, Windows supplied a new size, not
+/// evidence that the keyboard or mouse is attached. Retry on the next readiness poll.
+fn failed_raw_input_read(required: u32, supplied: usize) -> Option<bool> {
+    (required as usize > supplied).then_some(false)
+}
+
 /// Checks whether `win32k` Raw Input lists a live keyboard/mouse device matching `VID/PID`.
 /// Returns `None` if `GetRawInputDeviceList` itself failed so callers fail open to PnP state.
 fn raw_input_device_present(
@@ -591,7 +597,7 @@ fn raw_input_device_present(
     let written =
         unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut capacity, entry_size) };
     if written == u32::MAX {
-        return None;
+        return failed_raw_input_read(capacity, list.len());
     }
     for device in &list[..(written as usize).min(list.len())] {
         if device.dwType != expected_type {
@@ -2023,6 +2029,16 @@ mod tests {
             VENDOR_ID,
             KEYBOARD_PRODUCT_ID,
         ));
+    }
+
+    #[test]
+    fn a_growing_raw_input_list_cannot_verify_a_new_keyboard() {
+        let read = failed_raw_input_read(19, 18);
+        assert_eq!(
+            evaluate_child_probe(DevnodeState::Started, true, read, None),
+            ChildProbe::Pending
+        );
+        assert_eq!(failed_raw_input_read(18, 18), None);
     }
 
     #[test]

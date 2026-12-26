@@ -12,7 +12,7 @@ use std::{
 
 mod launchers;
 pub(crate) mod registry;
-mod store;
+pub(crate) mod store;
 
 #[cfg(test)]
 use launchers::gog_registered;

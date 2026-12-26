@@ -19,7 +19,7 @@ use windows::{
 };
 
 mod workstation;
-pub(crate) use workstation::{ApplicationJob, lifetime};
+pub(crate) use workstation::{ApplicationJob, SuspendedCopy, lifetime};
 
 struct Environment(*mut std::ffi::c_void);
 impl Drop for Environment {

@@ -176,9 +176,10 @@ pub struct WorkerLink(
     Arc<Mutex<Option<Arc<Owner>>>>,
     pub(super) Option<butterpollo_media_policy::workstation::app_video::AppVideo>,
     pub(super) Option<u32>,
-    Arc<Mutex<Vec<u64>>>,
+    Arc<Mutex<super::LeftOut>>,
     /// How many pictures a second its session is opened for.
     pub(super) u32,
+    pub(super) Arc<Mutex<super::starts::StoreApps>>,
 );
 struct Owner {
     keys: Arc<crate::workstation::webauthn::Bridge>,
@@ -207,12 +208,12 @@ impl WorkerLink {
         self
     }
     /// The approved programs that the newest session goes on without.
-    pub fn left_out(&self) -> Vec<u64> {
+    pub fn left_out(&self) -> super::LeftOut {
         self.4.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
     /// Replaces the list of the session before.
-    pub fn leave_out(&self, ids: &[u64]) {
-        *self.4.lock().unwrap_or_else(|e| e.into_inner()) = ids.to_vec();
+    pub fn leave_out(&self, programs: super::LeftOut) {
+        *self.4.lock().unwrap_or_else(|e| e.into_inner()) = programs;
     }
     pub(super) fn display_owner(
         &self,
@@ -803,6 +804,7 @@ mod tests {
                 generation: 1,
             },
             Operation::Restart { generation: 1 },
+            Operation::Rehearse { app: 1, hold: true },
             Operation::Clipboard,
             Operation::ClearClipboard { pending: None },
             Operation::Playback { route: 1, limit: 1 },

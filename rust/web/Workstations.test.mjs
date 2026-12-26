@@ -1468,6 +1468,94 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
 });
 
 
+const PAINT = 'C:\\Program Files\\WindowsApps\\Microsoft.Paint_11.2508.361.0_x64__8wekyb3d8bbwe\\PaintApp\\mspaint.exe';
+
+test('a Microsoft Store app stays the same app in every version, and other paths are none', () => {
+  const { executableKey, storePackage } = workstations;
+  const updated = PAINT.replace('11.2508.361.0_x64', '12.0.1.0_arm64').toUpperCase();
+  assert.equal(storePackage(PAINT), 'Microsoft.Paint');
+  assert.equal(executableKey(PAINT), executableKey(updated));
+  assert.notEqual(executableKey(PAINT), executableKey(PAINT.replace('8wekyb3d8bbwe', '1234567890abc')));
+  assert.notEqual(executableKey(PAINT), executableKey(PAINT.replace('mspaint', 'other')));
+  for (const path of ['C:\\Windows\\notepad.exe', 'C:\\Users\\me\\WindowsApps\\Microsoft.Paint_1.0.0.0_x64__8wekyb3d8bbwe\\a.exe', '']) {
+    assert.equal(storePackage(path), null);
+    assert.equal(executableKey(path), path.toLowerCase());
+  }
+});
+
+test('the list of Microsoft Store apps keeps only what can be approved or explained', () => {
+  const icon = 'data:image/png;base64,iVBORw==';
+  assert.deepEqual(
+    workstations.normalizeStoreApps({
+      apps: [
+        { name: ' Paint ', path: PAINT, icon, unsupported: null },
+        { name: 'Calculator', path: null, icon: 'https://example.com/a.png', unsupported: 'shared_window' },
+        { name: 'Elsewhere', path: 'C:\\Windows\\notepad.exe', icon: null, unsupported: null },
+        { name: 'New reason', path: null, icon: null, unsupported: 'toString' },
+        { name: '', path: PAINT },
+        null,
+      ],
+    }),
+    [{ name: 'Paint', path: PAINT, icon }, { name: 'Calculator', unsupported: 'shared_window' }],
+  );
+  assert.deepEqual(workstations.normalizeStoreApps(null), []);
+  const status = workstations.normalizeStatus({
+    access: { revision: 1, profile: 'balanced', devices: [] },
+    left_out: [{ id: 3, reason: 'missing' }, { id: 4, reason: null }, { id: 5, reason: 'not_started' }, { id: 'x', reason: 'missing' }],
+  });
+  assert.deepEqual(status.left_out, { 3: 'missing', 5: 'not_started' });
+});
+
+test('Microsoft Store apps are chosen by name, and those that can’t open say why once', async () => {
+  const StoreApps = (await server.ssrLoadModule('/src/components/workstations/StoreApps.svelte')).default;
+  const { body } = render(StoreApps, {
+    props: {
+      id: 'store',
+      approved: new Set([workstations.executableKey(PAINT.replace('11.2508.361.0', '10.0.0.0'))]),
+      full: false,
+      initial: [
+        { name: 'Calculator', unsupported: 'shared_window' },
+        { name: 'Notepad', path: PAINT.replace('Microsoft.Paint', 'Microsoft.WindowsNotepad') },
+        { name: 'Paint', path: PAINT, icon: 'data:image/png;base64,iVBORw==' },
+        { name: 'Settings', unsupported: 'shared_window' },
+      ],
+      onadd: () => {},
+    },
+  });
+  // Approved in an older version: it is the same app.
+  assert.equal([...body.matchAll(/Added/g)].length, 1);
+  assert.match(body, /src="data:image\/png;base64,iVBORw=="/);
+  assert.equal([...body.matchAll(/a window that belongs to another program/g)].length, 1);
+  assert.doesNotMatch(body, /WindowsApps/);
+});
+
+test('an approved Microsoft Store app shows its package instead of a path, and why it did not open', () => {
+  const entry = { id: 7, name: 'Paint', path: PAINT };
+  const provisioning = { ...workstations.DEFAULT_WORKSTATION_PROVISIONING, enabled: true, applications: [entry] };
+  const panel = (draft) =>
+    render(SetupPanel, {
+      props: {
+        saved: provisioning,
+        draft,
+        checks: [],
+        setupState: 'ready',
+        leftOut: { 7: 'missing' },
+        open: true,
+        onsave: () => {},
+        onreset: () => {},
+      },
+    }).body;
+  const body = panel(provisioning);
+  assert.match(body, /Microsoft Store app<\/span>/);
+  assert.match(body, /Microsoft\.Paint<\/p>/);
+  assert.doesNotMatch(body, /WindowsApps/);
+  assert.match(body, /an update moved its program/);
+  // Another program under the same number has not been tried yet.
+  const changed = panel({ ...provisioning, applications: [{ ...entry, path: PAINT.replace('Paint_', 'Photos_') }] });
+  assert.doesNotMatch(changed, /an update moved its program/);
+});
+
+
 test('Wave 19B-Fix H10: saved unsupported microphone value is shown honestly and blocked until cleared', () => {
   const savedWithMic = {
     ...workstations.DEFAULT_WORKSTATION_PROVISIONING,

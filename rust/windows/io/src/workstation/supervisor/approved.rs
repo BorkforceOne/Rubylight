@@ -5,16 +5,27 @@
 //! replace one: the host holds the file, and the worker opens and holds it
 //! again under its own limited account. A background game's program is opened
 //! once, by the order to start it, and stays open until the game ends.
+//!
+//! An approved Store app means the version that is installed when the session
+//! starts, so its path is looked up each time.
 
-use super::super::{identity::ApprovedExecutable, identity::FileStamp, refusal};
+use super::super::{
+    identity::{ApprovedExecutable, FileStamp},
+    refusal,
+    store_apps::{self, Found},
+};
 use super::{LaunchTarget, Login};
 use anyhow::{Result, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{rtsp::Negotiated, workstation::app_video::AppVideo};
-use butterpollo_session::workstation::supervisor::approved;
-use std::path::Path;
+use butterpollo_session::workstation::store_app::{self, StoreProgram};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
+
+/// The programs a session goes on without, with the reason where it is known.
+pub type LeftOut = BTreeMap<u64, Option<store_app::Refusal>>;
 
 /// How long a session's start waits for an updater or a virus scanner to finish
 /// with a program, for all of them together.
@@ -31,9 +42,11 @@ pub struct ApprovedApplication {
 }
 
 impl ApprovedApplication {
-    /// `image` is only looked at. The next session opens the program again.
+    /// `image`, the program `approved` means now, is only looked at. The next
+    /// session looks `approved` up and opens its program again.
     pub fn new(
         id: u64,
+        approved: &Path,
         image: &ApprovedExecutable,
         negotiated: &Negotiated,
         config: &Config,
@@ -42,7 +55,7 @@ impl ApprovedApplication {
         Ok(Self {
             console: LaunchTarget::owner()?.console,
             id,
-            program: Program::seen(image)?,
+            program: Program::seen(approved, image)?,
             video: AppVideo::project(negotiated, config)?,
         })
     }
@@ -50,22 +63,93 @@ impl ApprovedApplication {
     pub fn id(&self) -> u64 {
         self.id
     }
+
+    /// Whether it is approved as a program of a package from the Store.
+    pub fn is_store_app(&self) -> bool {
+        self.program
+            .approved
+            .to_str()
+            .is_some_and(|path| StoreProgram::parse(path).is_some())
+    }
 }
 
-pub(super) type Program = approved::Program<ApprovedExecutable, FileStamp>;
+/// One approved file: what it was at the last look, and the hold on it.
+#[derive(Clone)]
+pub(super) struct Program {
+    pub(super) approved: PathBuf,
+    seen: FileStamp,
+    /// The package it is held from, for an app from the Store.
+    pub(super) package: Option<StoreProgram>,
+    pub(super) held: Option<ApprovedExecutable>,
+}
 
-impl approved::Image<FileStamp> for ApprovedExecutable {
-    fn describe(&self) -> Result<(&Path, FileStamp)> {
-        Ok((self.path(), self.stamp()?))
+/// What opening a program for a session found.
+#[derive(Debug, PartialEq, Eq)]
+enum Opened {
+    AsBefore,
+    /// Another file, or the same one written since the last look.
+    Changed,
+}
+
+/// Why a session goes on without a program.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Refused {
+    /// Known for a Store app.
+    reason: Option<store_app::Refusal>,
+    /// Windows' number.
+    status: Option<i32>,
+}
+
+impl From<store_app::Refusal> for Refused {
+    fn from(reason: store_app::Refusal) -> Self {
+        Self {
+            reason: Some(reason),
+            status: None,
+        }
     }
-    fn reopen(path: &Path, until: Instant) -> Result<Self> {
-        patiently(path, until)
+}
+
+impl From<anyhow::Error> for Refused {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            reason: None,
+            status: refusal::status(&error),
+        }
     }
-    fn same_file(a: &FileStamp, b: &FileStamp) -> bool {
-        a.same_file(b)
+}
+
+impl Program {
+    fn seen(approved: &Path, image: &ApprovedExecutable) -> Result<Self> {
+        Ok(Self {
+            approved: approved.into(),
+            seen: image.stamp()?,
+            package: None,
+            held: None,
+        })
     }
-    fn status(error: &anyhow::Error) -> Option<i32> {
-        refusal::status(error)
+
+    pub(super) fn same_file(&self, other: &Self) -> bool {
+        self.seen.same_file(&other.seen)
+    }
+
+    /// Every check of [`ApprovedExecutable::pin`] runs again. A file that is
+    /// only in use at the moment is worth waiting for until `until`.
+    fn open(&mut self, until: Instant) -> std::result::Result<Opened, Refused> {
+        self.held = None;
+        let program = store_apps::installed_program(&self.approved).map_err(|reason| Refused {
+            reason,
+            status: None,
+        })?;
+        let image = patiently(&program, until)?;
+        self.package = program.into_package();
+        let seen = image.stamp()?;
+        let before = std::mem::replace(&mut self.seen, seen);
+        self.held = Some(image);
+        Ok(if before == seen {
+            Opened::AsBefore
+        } else {
+            Opened::Changed
+        })
     }
 }
 
@@ -74,11 +158,11 @@ pub fn patience_ends() -> Instant {
     Instant::now() + PATIENCE
 }
 
-/// [`ApprovedExecutable::pin`], waiting until `until` for a program that is only
-/// in use: an updater or a virus scanner has it for a moment.
-pub fn patiently(path: &Path, until: Instant) -> Result<ApprovedExecutable> {
+/// Open a program that was just looked up, waiting until `until` for one that is only in use: an
+/// updater or a virus scanner has it for a moment.
+pub fn patiently(program: &Found, until: Instant) -> Result<ApprovedExecutable> {
     loop {
-        match ApprovedExecutable::pin(path) {
+        match ApprovedExecutable::pin_found(program) {
             Err(error) if in_use(&error) && Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -92,12 +176,42 @@ fn in_use(error: &anyhow::Error) -> bool {
 }
 
 /// Open every program for a new session. Returns those it goes on without.
-pub(super) fn open(apps: &mut [ApprovedApplication]) -> Vec<u64> {
+pub(super) fn open(apps: &mut [ApprovedApplication]) -> LeftOut {
     open_programs(apps.iter_mut().map(|app| (app.id, &mut app.program)))
 }
 
-fn open_programs<'a>(programs: impl Iterator<Item = (u64, &'a mut Program)>) -> Vec<u64> {
-    approved::open_programs(programs, patience_ends())
+fn open_programs<'a>(programs: impl Iterator<Item = (u64, &'a mut Program)>) -> LeftOut {
+    let until = patience_ends();
+    let mut open: Vec<&Program> = vec![];
+    let mut missing = LeftOut::new();
+    for (id, program) in programs {
+        let refused = match program.open(until) {
+            Ok(opened) if !open.iter().any(|other| other.same_file(program)) => {
+                if opened == Opened::Changed {
+                    tracing::info!(
+                        application = id,
+                        "an approved program has changed since Work last opened it"
+                    );
+                }
+                open.push(program);
+                continue;
+            }
+            // Two entries that became the same file. One running copy is one entry's.
+            Ok(_) => {
+                program.held = None;
+                Refused::default()
+            }
+            Err(refused) => refused,
+        };
+        tracing::warn!(
+            application = id,
+            status = refused.status,
+            reason = refused.reason.map(store_app::Refusal::code),
+            "Work starts without a program it can't open now"
+        );
+        missing.insert(id, refused.reason);
+    }
+    missing
 }
 
 /// Let go, so that the apps can be updated until the next session starts.
@@ -111,9 +225,12 @@ pub(super) fn release(apps: &mut [ApprovedApplication]) {
 mod tests {
     use super::super::{Installed, WorkerLink};
     use super::*;
-    use approved::Opened;
-    use butterpollo_session::workstation::supervisor::{Launcher, RefusalReason};
-    use std::{fs, path::PathBuf};
+    use butterpollo_session::workstation::{
+        SessionIdentity,
+        provider::ProviderSession,
+        supervisor::{Launcher, RefusalReason},
+    };
+    use std::fs;
 
     struct Folder {
         _temp: tempfile::TempDir,
@@ -132,7 +249,7 @@ mod tests {
         fn program(&self, name: &str) -> (PathBuf, Program) {
             let path = self.path.join(name);
             fs::write(&path, b"MZ old").unwrap();
-            let program = Program::seen(&ApprovedExecutable::pin(&path).unwrap()).unwrap();
+            let program = Program::seen(&path, &ApprovedExecutable::pin(&path).unwrap()).unwrap();
             (path, program)
         }
     }
@@ -149,7 +266,10 @@ mod tests {
         let (path, mut program) = folder.program("app.exe");
         update(&path).unwrap();
         for _ in 0..2 {
-            assert_eq!(open_programs([(7, &mut program)].into_iter()), [0; 0]);
+            assert_eq!(
+                open_programs([(7, &mut program)].into_iter()),
+                LeftOut::new()
+            );
             assert!(update(&path).is_err());
             assert_eq!(fs::read(&path).unwrap(), b"MZ a newer version");
             program.held = None;
@@ -197,7 +317,7 @@ mod tests {
         let mut work = installed(vec![first, second], link.clone(), true);
         for _ in 0..2 {
             work.open_programs().unwrap();
-            assert_eq!(link.left_out(), [0; 0]);
+            assert_eq!(link.left_out(), LeftOut::new());
             assert!(update(&mail).is_err() && update(&notes).is_err());
             work.finish_applications();
             update(&mail).unwrap();
@@ -206,7 +326,7 @@ mod tests {
 
         fs::remove_file(&mail).unwrap();
         work.open_programs().unwrap();
-        assert_eq!(link.left_out(), [7]);
+        assert_eq!(link.left_out(), LeftOut::from([(7, None)]));
         assert!(update(&notes).is_err());
         work.finish_applications();
 
@@ -216,7 +336,31 @@ mod tests {
         assert_eq!(work.open_programs(), refused);
         work.needs_one = false;
         assert_eq!(work.open_programs(), Ok(()));
-        assert_eq!(link.left_out(), [7, 8]);
+        assert_eq!(link.left_out(), LeftOut::from([(7, None), (8, None)]));
+    }
+
+    #[test]
+    fn an_app_that_changed_during_the_check_is_not_refused_by_windows() {
+        let folder = Folder::new();
+        let (_, mut program) = folder.program("gone.exe");
+        let gone = r"C:\Program Files\WindowsApps\Contoso.Gone_1.0.0.0_x64__8wekyb3d8bbwe\gone.exe";
+        program.approved = gone.into();
+        program.package = StoreProgram::parse(gone);
+        let work = installed(vec![program], WorkerLink::default(), true);
+        let session = ProviderSession {
+            generation: 1,
+            identity: SessionIdentity {
+                provider: String::new(),
+                session_id: 1,
+                account: String::new(),
+                logon_id: 1,
+                desktop: String::new(),
+                worker_pid: 1,
+                worker_created: 1,
+            },
+        };
+        let tried = work.link.rehearse(&session, &work.apps[0], &|| true);
+        assert!(tried.is_err(), "an interrupted check cannot verify this app");
     }
 
     #[test]
@@ -234,12 +378,12 @@ mod tests {
     #[test]
     fn a_program_that_is_gone_or_doubled_is_left_out_and_the_others_open() {
         let folder = Folder::new();
-        let (mail_path, mut mail) = folder.program("mail.exe");
+        let (_, mut mail) = folder.program("mail.exe");
         let (gone, mut notes) = folder.program("notes.exe");
         let (twin, mut paint) = folder.program("paint.exe");
         fs::remove_file(&gone).unwrap();
         fs::remove_file(&twin).unwrap();
-        fs::hard_link(&mail_path, &twin).unwrap();
+        fs::hard_link(&mail.approved, &twin).unwrap();
         let mut session = || {
             let programs = [(1, &mut mail), (2, &mut notes), (3, &mut paint)];
             let missing = open_programs(programs.into_iter());
@@ -249,12 +393,15 @@ mod tests {
             }
             (missing, held)
         };
-        assert_eq!(session(), (vec![2, 3], [true, false, false]));
+        assert_eq!(
+            session(),
+            ([(2, None), (3, None)].into(), [true, false, false])
+        );
         // The update is through: the next session has it again.
         fs::write(&gone, b"MZ new").unwrap();
         fs::remove_file(&twin).unwrap();
         fs::write(&twin, b"MZ new").unwrap();
-        assert_eq!(session(), (vec![], [true; 3]));
+        assert_eq!(session(), (LeftOut::new(), [true; 3]));
     }
 
     #[test]
@@ -278,7 +425,8 @@ mod tests {
         let folder = Folder::new();
         let (path, mut program) = folder.program("app.exe");
         let writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
-        assert!(in_use(&program.open(Instant::now()).unwrap_err()));
+        let busy = Some(ERROR_SHARING_VIOLATION.to_hresult().0);
+        assert_eq!(program.open(Instant::now()).unwrap_err().status, busy);
         let updater = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
             drop(writer);
@@ -292,6 +440,22 @@ mod tests {
         fs::remove_file(&path).unwrap();
         let started = Instant::now();
         let error = program.open(started + Duration::from_secs(30)).unwrap_err();
-        assert!(!in_use(&error) && started.elapsed() < Duration::from_secs(10));
+        assert!(error.status.is_some_and(|status| Some(status) != busy));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Nobody has this package installed, whatever file was looked at before.
+    #[test]
+    fn a_store_app_is_looked_up_again_and_says_why_it_is_missing() {
+        let folder = Folder::new();
+        let (_, mut app) = folder.program("app.exe");
+        app.approved =
+            r"C:\Program Files\WindowsApps\Contoso.Notes_1.4.0.0_x64__8wekyb3d8bbwe\Notes.exe"
+                .into();
+        assert_eq!(
+            open_programs([(7, &mut app)].into_iter()),
+            LeftOut::from([(7, Some(store_app::Refusal::Missing))])
+        );
+        assert!(app.held.is_none());
     }
 }

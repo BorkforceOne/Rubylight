@@ -11,7 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::{
-    ApplicationModel::Package, Management::Deployment::PackageManager, Win32::Storage::FileSystem,
+    ApplicationModel::{Package, PackageSignatureKind},
+    Management::Deployment::PackageManager,
+    Win32::Storage::FileSystem,
     core::HSTRING,
 };
 
@@ -24,37 +26,47 @@ pub struct Scan {
     pub signed_out: bool,
 }
 
-/// A registered package that can hold a game.
-struct Installed {
-    family: String,
-    display_name: String,
-    root: PathBuf,
+/// A registered package that can hold a game or an app.
+pub(crate) struct Installed {
+    /// `Name_PublisherId`.
+    pub(crate) family: String,
+    /// `Name_Version_Architecture_Resource_PublisherId`.
+    pub(crate) full_name: String,
+    /// Installed with a signature Windows trusts, and not in developer mode. Only Work asks.
+    pub(crate) signed: bool,
+    pub(crate) display_name: String,
+    /// The folder Windows runs it from.
+    pub(crate) root: PathBuf,
 }
 
 /// `GetDriveTypeW` for a fixed disk.
 const DRIVE_FIXED: u32 = 3;
 const CONFIG: &str = "MicrosoftGame.config";
 
-/// The packages registered for the signed-in user. Frameworks, resources and bundles are never
-/// games and are skipped.
-fn packages() -> Result<Vec<Installed>> {
+/// The packages registered for the signed-in user, or only those of one `family`. Frameworks,
+/// resources and bundles are never games or apps and are skipped.
+pub(crate) fn packages(family: Option<&str>) -> Result<Vec<Installed>> {
     // Windows Runtime needs the thread to be in an apartment. A thread that already is in one
     // of the other kind still activates, so a failure here is not the end of the scan.
     let _com = crate::os_helpers::ComGuard::new();
     let manager = PackageManager::new().context("Windows could not open the package manager")?;
     // For SYSTEM the user is named; without a name the call would list another account's
     // packages (or none), which would look like an empty library.
-    let sid = package_user(crate::process::user_sid())?;
-    let found = manager
-        .FindPackagesByUserSecurityId(&HSTRING::from(sid))
-        .map_err(|error| {
-            // The account is known but not signed in (its logon session is gone).
-            if error.code() == NO_SUCH_LOGON_SESSION {
-                anyhow::Error::new(SignedOut)
-            } else {
-                anyhow::Error::new(error).context("Windows could not list the user's packages")
-            }
-        })?;
+    let sid = HSTRING::from(package_user(crate::process::user_sid())?);
+    let found = match family {
+        None => manager.FindPackagesByUserSecurityId(&sid),
+        Some(family) => {
+            manager.FindPackagesByUserSecurityIdPackageFamilyName(&sid, &HSTRING::from(family))
+        }
+    }
+    .map_err(|error| {
+        // The account is known but not signed in (its logon session is gone).
+        if error.code() == NO_SUCH_LOGON_SESSION {
+            anyhow::Error::new(SignedOut)
+        } else {
+            anyhow::Error::new(error).context("Windows could not list the user's packages")
+        }
+    })?;
     let mut installed = vec![];
     for package in found {
         let skip = |what: windows::core::Result<bool>| what.unwrap_or(true);
@@ -97,7 +109,16 @@ fn package_user(sid: Option<String>) -> Result<String> {
 }
 
 fn installed_of(package: &Package) -> Option<Installed> {
-    let family = package.Id().ok()?.FamilyName().ok()?.to_string();
+    let id = package.Id().ok()?;
+    let family = id.FamilyName().ok()?.to_string();
+    let full_name = id.FullName().ok()?.to_string();
+    // Windows installs no package with a signature it doesn't trust. No answer counts as no.
+    let signed = package
+        .SignatureKind()
+        .is_ok_and(|kind| kind != PackageSignatureKind::None)
+        && package
+            .IsDevelopmentMode()
+            .is_ok_and(|development| !development);
     let root = PathBuf::from(package.InstalledPath().ok()?.to_string());
     let display_name = package
         .DisplayName()
@@ -105,6 +126,8 @@ fn installed_of(package: &Package) -> Option<Installed> {
         .unwrap_or_default();
     (!family.is_empty() && !root.as_os_str().is_empty()).then_some(Installed {
         family,
+        full_name,
+        signed,
         display_name,
         root,
     })
@@ -121,7 +144,7 @@ fn config_in(root: &Path) -> Option<(PathBuf, PathBuf)> {
 
 /// A config or manifest as text: UTF-8, or UTF-16 with its byte order mark, as an editor may
 /// save a `MicrosoftGame.config`.
-fn text(path: &Path) -> Result<String> {
+pub(crate) fn text(path: &Path) -> Result<String> {
     decode(bytes(path)?).with_context(|| format!("{} is not UTF-8 or UTF-16", path.display()))
 }
 
@@ -195,7 +218,7 @@ fn fixed_drives() -> Vec<PathBuf> {
 }
 
 pub fn discover() -> Scan {
-    discover_from(packages(), &fixed_drives())
+    discover_from(packages(None), &fixed_drives())
 }
 
 fn discover_from(packages: Result<Vec<Installed>>, drives: &[PathBuf]) -> Scan {
@@ -260,6 +283,8 @@ mod tests {
     fn installed(root: &Path) -> Installed {
         Installed {
             family: "Contoso.Racing_8wekyb3d8bbwe".into(),
+            full_name: "Contoso.Racing_1.4.0.0_x64__8wekyb3d8bbwe".into(),
+            signed: true,
             display_name: "ms-resource:AppName".into(),
             root: root.into(),
         }
@@ -397,7 +422,7 @@ mod tests {
     #[test]
     #[ignore = "reads the PC's installed packages"]
     fn real_package_list() {
-        let listed = packages().expect("the package list");
+        let listed = packages(None).expect("the package list");
         println!("{} packages that are not frameworks", listed.len());
         assert!(!listed.is_empty(), "a Windows user has packages");
         let scan = discover();

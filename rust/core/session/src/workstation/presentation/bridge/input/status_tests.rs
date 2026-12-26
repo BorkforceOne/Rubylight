@@ -71,6 +71,7 @@ fn opened(actions: impl IntoIterator<Item = Action>) -> (Worker, Script, Box<dyn
         Reply::InputOpened {
             stream: STREAM,
             supported: true,
+            stop: None,
         },
     )];
     scripted.extend(actions);

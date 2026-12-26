@@ -500,6 +500,13 @@ pub trait Launcher {
     /// The approved programs this session goes on without.
     fn left_out(&mut self, _ids: &[u64]) {}
     fn forget_application(&mut self, _id: u64) {}
+    /// Asked before the worker prepares an approved program. `false` holds this one start back
+    /// and changes nothing else. It never replaces a proof of the worker.
+    fn may_start(&mut self, _id: u64) -> bool {
+        true
+    }
+    /// The worker let the program run.
+    fn has_started(&mut self, _id: u64) {}
     /// Retire the worker's approvals. A launcher with separate persistent
     /// local policy can provision fresh pins at the next sign-in.
     fn finish_applications(&mut self) {
@@ -704,6 +711,11 @@ impl<L: VideoLauncher> SupervisedDesktop<L> {
             }
             return Ok(LaunchReply::Unavailable {});
         }
+        if matches!(request, LaunchRequest::Prepare { .. })
+            && !self.launcher.may_start(request.application_id())
+        {
+            return Ok(LaunchReply::Unavailable {});
+        }
         let worker = self.worker.as_mut().ok_or(ProviderError::Unavailable)?;
         let status = worker.call(Command::ApplicationLaunch { request })?;
         if let Status::ApplicationLaunch { reply } = status {
@@ -715,6 +727,9 @@ impl<L: VideoLauncher> SupervisedDesktop<L> {
                     self.pending_launch = None
                 }
                 _ => {}
+            }
+            if matches!(reply, LaunchReply::Started { .. }) {
+                self.launcher.has_started(request.application_id());
             }
         }
         require(self.session_evidence(provider.generation)?.target == provider.identity)?;

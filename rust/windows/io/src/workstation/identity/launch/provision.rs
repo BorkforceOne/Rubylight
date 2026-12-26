@@ -9,6 +9,10 @@
 //! once, validates it, independently pins the same executable under its own
 //! token, and rechecks its identity before the duplicate is closed. No path,
 //! command, network location or user-selected executable is accepted here.
+//!
+//! The digest also says whether the host found the program as an app from the
+//! Store. The worker never decides that by itself, whatever the path looks
+//! like or Windows refuses.
 
 use super::super::{ensure_no_thread_impersonation, owned, raw};
 use super::{ApprovedExecutable, FileIdentity, inspect_regular_file, same_path};
@@ -23,6 +27,7 @@ use windows::Win32::{
 
 const HANDOFF_ACCESS: u32 = FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0;
 const HANDOFF_DIGEST_DOMAIN: &[u8] = b"rubylight.workstation.approved-executable.v1\0";
+const STORE_DIGEST_DOMAIN: &[u8] = b"rubylight.workstation.approved-store-app.v1\0";
 
 impl ApprovedExecutable {
     /// Duplicate this pinned executable into exactly one host-launched worker
@@ -40,7 +45,7 @@ impl ApprovedExecutable {
     ) -> Result<(u64, [u8; 32])> {
         ensure_no_thread_impersonation("launcher")?;
         self.verify()?;
-        let digest = executable_digest(&self.inner.nt_path, self.inner.identity);
+        let digest = self.digest();
         let target = HANDLE(worker.as_raw_handle());
         ensure!(
             !target.is_invalid() && valid_handoff_handle(target.0 as usize as u64),
@@ -85,8 +90,8 @@ impl ApprovedExecutable {
         let duplicate = owned(HANDLE(handle as usize as *mut c_void));
         ensure_no_thread_impersonation("worker")?;
         let (identity, launch_path, nt_path) = inspect_regular_file(&duplicate)?;
-        validate_handoff_digest(digest, executable_digest(&nt_path, identity))?;
-        let pinned = Self::pin(Path::new(&launch_path))?;
+        let store = marked_store(digest, &nt_path, identity)?;
+        let pinned = Self::open(Path::new(&launch_path), store, true)?;
         validate_pinned_handoff(&pinned, identity, &launch_path, &nt_path, digest)?;
         let (retained_identity, retained_launch_path, retained_nt_path) =
             inspect_regular_file(&duplicate)?;
@@ -98,17 +103,32 @@ impl ApprovedExecutable {
         );
         validate_handoff_digest(
             digest,
-            executable_digest(&retained_nt_path, retained_identity),
+            executable_digest(store, &retained_nt_path, retained_identity),
         )?;
         pinned.verify()?;
         drop(duplicate);
         Ok(pinned)
     }
+
+    fn digest(&self) -> [u8; 32] {
+        executable_digest(self.inner.store, &self.inner.nt_path, self.inner.identity)
+    }
 }
 
-fn executable_digest(nt_path: &[u16], identity: FileIdentity) -> [u8; 32] {
+/// Whether the host marked the program as an app from the Store. A digest for neither is refused.
+fn marked_store(digest: [u8; 32], nt_path: &[u16], identity: FileIdentity) -> Result<bool> {
+    let store = digest == executable_digest(true, nt_path, identity);
+    validate_handoff_digest(digest, executable_digest(store, nt_path, identity))?;
+    Ok(store)
+}
+
+fn executable_digest(store: bool, nt_path: &[u16], identity: FileIdentity) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(HANDOFF_DIGEST_DOMAIN);
+    hasher.update(if store {
+        STORE_DIGEST_DOMAIN
+    } else {
+        HANDOFF_DIGEST_DOMAIN
+    });
     hasher.update((nt_path.len() as u64).to_le_bytes());
     for unit in nt_path {
         hasher.update(unit.to_le_bytes());
@@ -153,10 +173,7 @@ fn validate_pinned_handoff(
             && pinned.inner.nt_path.as_slice() == nt_path,
         "workstation executable handoff identity changed"
     );
-    validate_handoff_digest(
-        digest,
-        executable_digest(&pinned.inner.nt_path, pinned.inner.identity),
-    )
+    validate_handoff_digest(digest, pinned.digest())
 }
 
 #[cfg(test)]
@@ -201,7 +218,7 @@ mod tests {
     #[test]
     fn executable_digest_uses_domain_canonical_path_utf16le_and_file_identity() {
         let path = sample_path_wide();
-        let digest = executable_digest(&path, SAMPLE_IDENTITY);
+        let digest = executable_digest(false, &path, SAMPLE_IDENTITY);
         assert_eq!(
             digest,
             [
@@ -210,13 +227,13 @@ mod tests {
                 0xa4, 0x3e, 0xde, 0xd3,
             ]
         );
-        assert_eq!(digest, executable_digest(&path, SAMPLE_IDENTITY));
+        assert_eq!(digest, executable_digest(false, &path, SAMPLE_IDENTITY));
 
         let mut changed_path = path.clone();
         changed_path[0] ^= 1;
         assert_ne!(
             digest,
-            executable_digest(&changed_path, SAMPLE_IDENTITY),
+            executable_digest(false, &changed_path, SAMPLE_IDENTITY),
             "path changes must change the digest"
         );
 
@@ -226,7 +243,7 @@ mod tests {
         };
         assert_ne!(
             digest,
-            executable_digest(&path, changed_volume),
+            executable_digest(false, &path, changed_volume),
             "volume changes must change the digest"
         );
 
@@ -234,14 +251,32 @@ mod tests {
         changed_id.id[15] ^= 1;
         assert_ne!(
             digest,
-            executable_digest(&path, changed_id),
+            executable_digest(false, &path, changed_id),
             "file id changes must change the digest"
         );
         assert_ne!(
             digest,
-            executable_digest(&[], SAMPLE_IDENTITY),
+            executable_digest(false, &[], SAMPLE_IDENTITY),
             "path length must change the digest"
         );
+    }
+
+    #[test]
+    fn only_the_hosts_digest_marks_a_store_app() {
+        let path = sample_path_wide();
+        let [ordinary, store] =
+            [false, true].map(|store| executable_digest(store, &path, SAMPLE_IDENTITY));
+        assert_ne!(ordinary, store);
+        assert!(!marked_store(ordinary, &path, SAMPLE_IDENTITY).unwrap());
+        assert!(marked_store(store, &path, SAMPLE_IDENTITY).unwrap());
+        // The mark belongs to this file and path alone.
+        let other = FileIdentity {
+            volume: SAMPLE_IDENTITY.volume ^ 1,
+            ..SAMPLE_IDENTITY
+        };
+        assert!(marked_store(store, &path, other).is_err());
+        assert!(marked_store(store, &path[1..], SAMPLE_IDENTITY).is_err());
+        assert!(marked_store([7; 32], &path, SAMPLE_IDENTITY).is_err());
     }
 
     #[test]
