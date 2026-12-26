@@ -450,15 +450,23 @@ fn worker_privacy_loss_between_pieces_blocks_delivery_and_releases_input() {
 fn interleaving_does_not_extend_either_clipboard_deadline() {
     let mut p = paired_timeout(127, SHORT);
     let (board, _) = p.bind_interleaved();
-    let (speaker, play) = p.bind(Service::Playback);
+    let playback = p.bind(Service::Playback);
+    let microphone = p.bind(Service::Microphone);
     p.start_download(&board, rev(1));
     let sender = p.member.transport().receive_deadline();
     let receiver = p.channels.transport().receive_deadline();
-    p.deliver_playback(&speaker, &play, Some(rev(1)));
-    assert!(!p.host.flush_clipboard(&mut p.member, &board).unwrap());
-    p.deliver_playback(&speaker, &play, Some(rev(1)));
-    assert_eq!(p.member.transport().receive_deadline(), sender);
-    assert_eq!(p.channels.transport().receive_deadline(), receiver);
+
+    // A playback block can expire silently after 50 ms. Ordered stops always
+    // produce an event, so the second one also proves the next fragment arrived.
+    for (index, (host, client)) in [playback, microphone].into_iter().enumerate() {
+        if index == 1 {
+            assert!(!p.host.flush_clipboard(&mut p.member, &board).unwrap());
+        }
+        p.host.stop_channel(&mut p.member, &host).unwrap();
+        assert!(matches!(p.client_event(Some(rev(1))), Event::Stopped(r) if r == client));
+        assert_eq!(p.member.transport().receive_deadline(), sender);
+        assert_eq!(p.channels.transport().receive_deadline(), receiver);
+    }
     expire_partial(Some(sender.unwrap().max(receiver.unwrap())));
     assert!(p.host.flush_clipboard(&mut p.member, &board).is_err());
     assert!(
