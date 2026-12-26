@@ -55,7 +55,12 @@ fn the_graphics_card_setting_names_one_gpu_of_a_hybrid_pc() {
         (0x1_0001, 0)
     );
     twins[0].pnp_id = twins[1].pnp_id.clone();
-    assert!(select_gpu(&twins, "", gpus[1].pnp_id.as_deref().unwrap()).is_err());
+    assert!(select_gpu(&twins, "", &identity).is_err());
+    twins[0].luid = twins[1].luid;
+    assert_eq!(
+        select_gpu(&twins, "", &identity).unwrap().unwrap().luid,
+        twins[1].luid
+    );
 }
 fn gpu_renders_the_display(owner: &str, owner_vendor: u32, selected: &str) -> GpuMismatch {
     GpuMismatch {

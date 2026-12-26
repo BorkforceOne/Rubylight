@@ -299,7 +299,7 @@ impl Device {
             let adapter = if adapter_name.is_empty() && pnp_id.is_empty() {
                 adapter
             } else {
-                let mut matches = Vec::new();
+                let mut found = None;
                 for index in 0..32 {
                     let Ok(candidate) = factory.EnumAdapters1(index) else {
                         break;
@@ -315,18 +315,26 @@ impl Device {
                         from_wide(&desc.Description) == adapter_name
                     };
                     if matched {
-                        matches.push(candidate);
+                        let id = (desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+                        if let Some((previous, _)) = &found {
+                            if *previous != id {
+                                bail!(
+                                    "configured GPU adapter was not resolved uniquely: {adapter_name} {pnp_id}"
+                                );
+                            }
+                            continue;
+                        }
+                        found = Some((id, candidate));
                         if pnp_id.is_empty() {
                             break;
                         }
                     }
                 }
-                if matches.len() != 1 {
-                    bail!(
-                        "configured GPU adapter was not resolved uniquely: {adapter_name} {pnp_id}"
-                    );
-                }
-                matches.remove(0)
+                found
+                    .with_context(|| {
+                        format!("the configured GPU adapter was not found: {adapter_name} {pnp_id}")
+                    })?
+                    .1
             };
             display.adapter = from_wide(&adapter.GetDesc1()?.Description);
             Self::create(&adapter, output, display)
@@ -365,6 +373,17 @@ impl Device {
                     bail!("the configured GPU adapter was not found: {adapter_name} {pnp_id}");
                 }
                 bail!("{}", encoder_gpu::Refusal::NoGpu);
+            }
+            if !pnp_id.is_empty() {
+                let first = candidates[0].2.AdapterLuid;
+                if candidates.iter().any(|c| {
+                    let id = c.2.AdapterLuid;
+                    (id.LowPart, id.HighPart) != (first.LowPart, first.HighPart)
+                }) {
+                    bail!(
+                        "configured GPU adapter was not resolved uniquely: {adapter_name} {pnp_id}"
+                    );
+                }
             }
             // With no GPU chosen, the adapter a stream pins to (on a PC with
             // several GPUs an AMD or NVIDIA one when available, else Intel),

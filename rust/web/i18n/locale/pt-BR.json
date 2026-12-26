@@ -2054,6 +2054,7 @@
 "Graphics card check": "Teste da placa de vídeo",
 "Graphics card device ID": "ID de dispositivo da placa de vídeo",
 "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings.": "“Placa de vídeo” está em “Automático”, então o Rubylight transmite de {gpu}, e não da GPU que o Windows lista primeiro, a menos que a tela transmitida esteja conectada a outra GPU AMD, NVIDIA ou Intel. Para transmitir em outra GPU, escolha-a em “Placa de vídeo”, em Configurações.",
+"Graphics cards that share a device ID cannot be selected separately. Choose Automatic.": "Não é possível selecionar separadamente placas de vídeo com o mesmo ID de dispositivo. Escolha Automático.",
 "Graphics driver": "Driver de vídeo",
 "Graphics driver profile for this game on this device. Off leaves driver settings unchanged.": "Perfil do driver de vídeo para este jogo neste dispositivo. “Desativado” não altera as configurações do driver.",
 "Guest": "Convidado",

@@ -28,23 +28,31 @@
 
   /** The device ID choices of an adapter control are this prefix and the ID. */
   const PNP = 'pnp:';
-  /** A repeated device ID cannot be selected separately. Keep the first spelling. */
-  const adapters = $derived.by(() => {
-    const seen = new Set<string>();
-    return (session.metadata?.gpus ?? []).filter((gpu) => {
+  /** The same Windows adapter can occur twice. Different adapters with
+   * one device ID cannot be pinned, even if they have different names. */
+  const inventory = $derived.by(() => {
+    const seen = new Map<string, string>();
+    const ambiguous = new Set<string>();
+    const cards = (session.metadata?.gpus ?? []).filter((gpu) => {
       if (!gpu.name) return false;
       const id = gpu.pnp_id?.toLowerCase();
       if (!id) return true;
-      if (seen.has(id)) return false;
-      seen.add(id);
+      const local = gpu.luid.join(',');
+      if (seen.has(id)) {
+        if (seen.get(id) !== local) ambiguous.add(id);
+        return false;
+      }
+      seen.set(id, local);
       return true;
     });
+    return { cards, ambiguous };
   });
+  const adapters = $derived(inventory.cards.filter((card) => !inventory.ambiguous.has(card.pnp_id?.toLowerCase() ?? '')));
   /** The card names more than one listed GPU has: those are told apart by device ID. */
   const sharedNames = $derived.by(() => {
     const seen = new Set<string>();
     const shared = new Set<string>();
-    for (const gpu of adapters) {
+    for (const gpu of inventory.cards) {
       const name = gpu.name.toLowerCase();
       if (seen.has(name)) shared.add(name);
       seen.add(name);
@@ -137,6 +145,9 @@
     if (!meta) return '';
     if (control.kind === 'display') {
       return meta.capture_status?.error ? `Could not list displays: ${meta.capture_status.error}` : '';
+    }
+    if (control.kind === 'adapter' && inventory.ambiguous.size) {
+      return 'Graphics cards that share a device ID cannot be selected separately. Choose Automatic.';
     }
     if (control.kind === 'adapter') return meta.gpu_error ? `Could not list graphics cards: ${meta.gpu_error}` : '';
     if (control.kind === 'audio') return meta.audio_error ? `Could not list audio devices: ${meta.audio_error}` : '';

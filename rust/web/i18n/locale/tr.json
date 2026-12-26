@@ -2054,6 +2054,7 @@
 "Graphics card check": "Ekran kartı testi",
 "Graphics card device ID": "Ekran kartı cihaz kimliği",
 "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings.": "“Ekran kartı” “Otomatik” olarak ayarlı; bu yüzden yayınlanan ekran başka bir AMD, NVIDIA veya Intel GPU’ya bağlı değilse Rubylight, Windows’un ilk listelediği GPU yerine şundan yayın yapar: {gpu}. Başka bir GPU’dan yayın yapmak için onu “Ayarlar”da “Ekran kartı” altından seçin.",
+"Graphics cards that share a device ID cannot be selected separately. Choose Automatic.": "Aynı aygıt kimliğine sahip ekran kartları ayrı ayrı seçilemez. Otomatik seçeneğini belirleyin.",
 "Graphics driver": "Grafik sürücüsü",
 "Graphics driver profile for this game on this device. Off leaves driver settings unchanged.": "Bu oyunun bu cihazdaki grafik sürücüsü profili. “Kapalı”, sürücü ayarlarını değiştirmez.",
 "Guest": "Konuk",

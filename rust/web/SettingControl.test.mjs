@@ -96,6 +96,14 @@ test('a repeated device ID gives one card, even when saved with a different spel
   }
 });
 
+test('different graphics cards sharing a device ID cannot be selected by that ID', () => {
+  const card = (id, index) => ({ ...gpu(radeon), pnp_id: id, luid: [index, 0] });
+  const html = graphicsControl({ gpus: [card('PCI-A', 1), card('pci-a', 2), card('PCI-B', 3)] }, '');
+  assert.doesNotMatch(html, /pnp:pci-a/i);
+  assert.match(html, /share a device ID/);
+  assert.match(html, /Automatic/);
+});
+
 test('a temporarily unavailable saved GPU is preserved', () => {
   const html = graphicsControl({ gpus: [] }, radeon);
   assert.match(html, /value="AMD Radeon R7 M370"/);

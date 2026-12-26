@@ -2054,6 +2054,7 @@
 "Graphics card check": "Kiểm tra card đồ họa",
 "Graphics card device ID": "ID thiết bị của card đồ họa",
 "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings.": "“Card đồ họa” đang để “Tự động” nên Rubylight stream từ {gpu} thay vì GPU mà Windows xếp đầu tiên, trừ khi màn hình được stream nối với một GPU AMD, NVIDIA hoặc Intel khác. Để stream bằng GPU khác, hãy chọn trong mục “Card đồ họa” ở Cài đặt.",
+"Graphics cards that share a device ID cannot be selected separately. Choose Automatic.": "Không thể chọn riêng các cạc đồ họa có cùng mã thiết bị. Hãy chọn Tự động.",
 "Graphics driver": "Trình điều khiển đồ họa",
 "Graphics driver profile for this game on this device. Off leaves driver settings unchanged.": "Hồ sơ trình điều khiển đồ họa cho trò chơi này trên thiết bị này. “Tắt” giữ nguyên cài đặt trình điều khiển.",
 "Guest": "Khách",

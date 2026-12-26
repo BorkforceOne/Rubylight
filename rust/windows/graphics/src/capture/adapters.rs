@@ -289,11 +289,14 @@ pub fn select_gpu<'a>(
                 .is_some_and(|id| id.eq_ignore_ascii_case(pnp_id))
         }
     });
-    let gpu = matches.next();
-    if gpu.is_none() || (!pnp_id.is_empty() && matches.next().is_some()) {
-        bail!("configured GPU adapter was not resolved uniquely: {adapter_name} {pnp_id}");
+    // DXGI may list one adapter more than once. A PnP ID is ambiguous
+    // only if Windows gave the matching adapters different local IDs.
+    if let Some(gpu) = matches.next()
+        && (pnp_id.is_empty() || matches.all(|other| other.luid == gpu.luid))
+    {
+        return Ok(Some(gpu));
     }
-    Ok(gpu)
+    bail!("configured GPU adapter was not resolved uniquely: {adapter_name} {pnp_id}")
 }
 pub fn gpus() -> Result<Vec<Gpu>> {
     // SAFETY: The factory and adapters are live COM objects returned by these calls, and GetDesc1

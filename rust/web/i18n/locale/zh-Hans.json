@@ -2054,6 +2054,7 @@
 "Graphics card check": "显卡测试",
 "Graphics card device ID": "显卡设备 ID",
 "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings.": "“显卡”设为“自动”，因此 Rubylight 从 {gpu} 串流，而不是 Windows 首先列出的 GPU，除非串流的显示器连接到另一个 AMD、NVIDIA 或 Intel GPU。如需从其他 GPU 串流，请在“设置”的“显卡”中选择。",
+"Graphics cards that share a device ID cannot be selected separately. Choose Automatic.": "无法单独选择设备 ID 相同的显卡。请选择“自动”。",
 "Graphics driver": "显卡驱动程序",
 "Graphics driver profile for this game on this device. Off leaves driver settings unchanged.": "此游戏在此设备上的显卡驱动程序配置。选择“关闭”则不更改驱动程序设置。",
 "Guest": "访客",

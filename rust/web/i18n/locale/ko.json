@@ -2054,6 +2054,7 @@
 "Graphics card check": "그래픽 카드 테스트",
 "Graphics card device ID": "그래픽 카드 장치 ID",
 "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings.": "‘그래픽 카드’가 ‘자동’이므로, 스트리밍하는 디스플레이가 다른 AMD, NVIDIA, Intel GPU에 연결되어 있지 않으면 Rubylight는 Windows가 첫 번째로 표시하는 GPU 대신 {gpu}에서 스트리밍합니다. 다른 GPU에서 스트리밍하려면 설정의 ‘그래픽 카드’에서 선택하세요.",
+"Graphics cards that share a device ID cannot be selected separately. Choose Automatic.": "장치 ID가 같은 그래픽 카드는 개별적으로 선택할 수 없습니다. 자동을 선택하세요.",
 "Graphics driver": "그래픽 드라이버",
 "Graphics driver profile for this game on this device. Off leaves driver settings unchanged.": "이 기기에서 이 게임에 적용할 그래픽 드라이버 프로필입니다. ‘사용 안함’은 드라이버 설정을 바꾸지 않습니다.",
 "Guest": "게스트",
