@@ -86,7 +86,11 @@ pub(crate) fn create_for(new: &Path, target: &Path) -> std::io::Result<File> {
 }
 
 fn create_plain(new: &Path) -> std::io::Result<File> {
-    File::options().create_new(true).write(true).open(new)
+    let mut options = File::options();
+    // Keys and device records are the user's alone, also in a folder others may read.
+    #[cfg(target_os = "macos")]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.create_new(true).write(true).open(new)
 }
 
 /// A save that Windows won't restrict isn't lost: the file takes the rights of its folder then.

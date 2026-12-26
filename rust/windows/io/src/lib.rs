@@ -1,5 +1,6 @@
 //! Windows audio, input, process/service lifecycle, launchers, networking, and system I/O.
 //!
+//! On macOS this crate re-exports `rubylight-mac-io`.
 //! On Linux this crate re-exports `rubylight-linux-io`, which offers the same API over the
 //! Linux system services, so the host crates name one path on both platforms.
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -7,6 +8,8 @@
 
 #[cfg(target_os = "linux")]
 pub use rubylight_linux_io::*;
+#[cfg(target_os = "macos")]
+pub use rubylight_mac_io::*;
 
 #[cfg(windows)]
 pub mod audio;

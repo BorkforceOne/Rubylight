@@ -180,25 +180,28 @@ fn what_sleep_pc_counts_as_busy_blocks_it_too() {
     assert_eq!(fake.sleeps(), 0, "a WebRTC transport");
     f.host.webrtc_links.discard("x");
     // A controller session a stream still holds.
-    let (f, fake, start) = armed();
-    let controller = f
-        .host
-        .controller_sessions
-        .acquire(
-            &f.launch(f.client(0), Role::Stream),
-            &Default::default(),
-            false,
-        )
-        .unwrap();
-    tick_at(&f.host, start + 11 * MINUTE);
-    assert_eq!(fake.sleeps(), 0, "a controller session");
-    drop(controller);
-    // The quiet interval counts from when it let go.
-    tick_at(&f.host, start + 12 * MINUTE);
-    tick_at(&f.host, start + 20 * MINUTE);
-    assert_eq!(fake.sleeps(), 0);
-    tick_at(&f.host, start + 23 * MINUTE);
-    assert_eq!(fake.sleeps(), 1);
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let (f, fake, start) = armed();
+        let controller = f
+            .host
+            .controller_sessions
+            .acquire(
+                &f.launch(f.client(0), Role::Stream),
+                &Default::default(),
+                false,
+            )
+            .unwrap();
+        tick_at(&f.host, start + 11 * MINUTE);
+        assert_eq!(fake.sleeps(), 0, "a controller session");
+        drop(controller);
+        // The quiet interval counts from when it let go.
+        tick_at(&f.host, start + 12 * MINUTE);
+        tick_at(&f.host, start + 20 * MINUTE);
+        assert_eq!(fake.sleeps(), 0);
+        tick_at(&f.host, start + 23 * MINUTE);
+        assert_eq!(fake.sleeps(), 1);
+    }
 }
 
 #[test]

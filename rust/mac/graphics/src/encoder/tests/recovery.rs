@@ -1,0 +1,171 @@
+//! Events, keyframes on request, and sessions that end.
+use super::{pictures::*, *};
+use crate::capture::GpuImage;
+
+fn key_units(codec: u8) -> &'static [u8] {
+    // Parameter sets before an instantaneous refresh, which a client can start from.
+    if codec == 0 {
+        &[7, 8, 5]
+    } else {
+        &[32, 33, 34]
+    }
+}
+
+#[test]
+fn a_keyframe_comes_with_the_very_next_picture_and_only_then() {
+    let _alone = alone();
+    for (width, height, fps) in [(1280, 720, 60), (2560, 1440, 120)] {
+        for codec in [0, 1] {
+            let config = Negotiated {
+                fps,
+                ..stream(codec, width, height)
+            };
+            let images = [0, 1].map(|turn| upload(&numbered(width, height, turn)));
+            let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+            for turn in 0..14 {
+                // The first is a keyframe without being asked for.
+                let asked = matches!(turn, 5 | 6 | 11);
+                let out = encode(&mut encoder, &images[turn % 2], asked);
+                assert_eq!(
+                    out[0].idr,
+                    asked || turn == 0,
+                    "codec {codec} picture {turn}"
+                );
+                let units = units(codec, &out[0].bytes);
+                let refreshes = units.iter().any(|unit| {
+                    if codec == 0 {
+                        *unit == 5
+                    } else {
+                        matches!(unit, 19 | 20)
+                    }
+                });
+                assert_eq!(refreshes, out[0].idr, "{units:?}");
+                for unit in key_units(codec) {
+                    assert_eq!(units.contains(unit), out[0].idr, "{units:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_event_tells_of_output_and_rests_once_it_is_taken() {
+    let _alone = alone();
+    let image = upload(&bars(640, 368));
+    let mut encoder = Encoder::new_gpu(&stream(1, 640, 368), &image).unwrap();
+    let timer = crate::timing::Timer::new().unwrap();
+    for _ in 0..3 {
+        let mut out = encoder.encode_gpu(&image, false, 0).unwrap();
+        while out.is_empty() {
+            assert!(encoder.pending());
+            let event = encoder.output_event().unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            assert!(timer.until_or_signal(until, event).unwrap(), "no output");
+            out = encoder.poll().unwrap();
+        }
+        assert!(!encoder.pending() && encoder.backlog() == 0);
+        let event = encoder.output_event().unwrap();
+        let until = Instant::now() + Duration::from_millis(20);
+        assert!(!timer.until_or_signal(until, event).unwrap());
+    }
+}
+
+#[test]
+fn a_session_that_macos_ends_is_an_error_and_a_new_encoder_goes_on() {
+    let _alone = alone();
+    for (width, height, fps) in [(1280, 720, 60), (2560, 1440, 120)] {
+        let config = Negotiated {
+            fps,
+            ..stream(1, width, height)
+        };
+        let image = upload(&bars(width, height));
+        let plan = Plan::new(&config, &Config::default()).unwrap();
+        let session = session::Session::open(&plan).unwrap();
+        let handle = session.handle();
+        let mut encoder = start(plan, session, &image.gpu, false).unwrap();
+        assert_eq!(encode(&mut encoder, &image, false).len(), 1);
+        // SAFETY: Ends the session as macOS does; later calls answer that it is invalid.
+        unsafe { handle.invalidate() };
+        encoder.encode_gpu(&image, false, 0).unwrap();
+        let timer = crate::timing::Timer::new().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let event = encoder.output_event().unwrap();
+        assert!(
+            timer.until_or_signal(until, event).unwrap(),
+            "nothing told of it"
+        );
+        let error = encoder.poll().err().expect("a lost session gave no error");
+        assert!(
+            format!("{error:#}").contains("macOS ended the video encoder"),
+            "{error:#}"
+        );
+        assert_eq!(encoder.backlog(), 0);
+        // It stays refused, and is not taken for a lost graphics device.
+        assert!(encoder.encode_gpu(&image, false, 0).is_err());
+        assert!(encoder.device_removed().is_none());
+        drop(encoder);
+        let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+        assert!(encode(&mut encoder, &image, false)[0].idr);
+    }
+}
+
+#[test]
+fn a_captured_picture_is_given_back_once_it_is_encoded() {
+    let _alone = alone();
+    let mut converter =
+        convert::Converter::new(Plan::new(&stream(1, 1280, 720), &Config::default()).unwrap())
+            .unwrap();
+    let buffer = converter.surface(&upload(&bars(1280, 720))).unwrap();
+    let before = buffer.retain_count();
+    let now = Instant::now();
+    let image = GpuImage::from_pixel_buffer(Device::none(), buffer.clone(), now, now).unwrap();
+    let mut encoder = Encoder::new_gpu(&stream(1, 1280, 720), &image).unwrap();
+    let out = encode(&mut encoder, &image, true);
+    let picture = decode::Decoder::default().decode(1, false, &out[0].bytes);
+    assert!(picture.at(40, 360)[0] > 230 && picture.at(1000, 360)[0] < 80);
+    drop(image);
+    assert_eq!(
+        buffer.retain_count(),
+        before,
+        "the encoder kept the capture's picture"
+    );
+}
+
+#[test]
+fn closing_with_a_picture_under_way_is_quick() {
+    let _alone = alone();
+    let image = upload(&bars(2560, 1440));
+    for fps in [60, 120] {
+        let config = Negotiated {
+            fps,
+            ..stream(1, 2560, 1440)
+        };
+        let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+        encoder.encode_gpu(&image, false, 0).unwrap();
+        let closing = Instant::now();
+        drop(encoder);
+        assert!(
+            closing.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            closing.elapsed()
+        );
+    }
+}
+
+#[test]
+fn a_slow_moment_refuses_pictures_without_losing_count() {
+    let _alone = alone();
+    let image = upload(&bars(1280, 720));
+    let mut encoder = Encoder::new_gpu(&stream(1, 1280, 720), &image).unwrap();
+    let mut out = Vec::new();
+    let mut accepted = 0;
+    for _ in 0..40 {
+        let before = encoder.last_submitted();
+        out.extend(encoder.encode_gpu(&image, false, 0).unwrap());
+        accepted += usize::from(encoder.last_submitted() != before);
+        assert!(encoder.backlog() <= encoder.backlog_limit() + 1);
+    }
+    out.extend(encoder.finish().unwrap());
+    assert!(accepted < 40);
+    assert_eq!(out.len(), accepted);
+}

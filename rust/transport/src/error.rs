@@ -12,7 +12,7 @@ pub(super) use windows::Win32::Networking::WinSock::{
     WSAEACCES as DENIED, WSAEFAULT as BAD_ADDRESS, WSAENOTSOCK as NOT_SOCKET,
 };
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod posix {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(crate) struct Code(pub i32);
@@ -39,5 +39,5 @@ mod posix {
     // An earlier ICMP port-unreachable arrives as a refused connection on Linux.
     pub(crate) const PORT_UNREACHABLE: Code = Code(libc::ECONNREFUSED);
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) use posix::*;

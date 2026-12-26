@@ -151,7 +151,7 @@ pub fn expand(path: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<Pat
 /// Windows paths compare without regard to ASCII case. Preserve the case
 /// of native Linux names, also when a leading variable supplies the root.
 pub(super) fn normal(path: &str) -> String {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if path.trim().starts_with('/') || (path.trim().starts_with('%') && path.contains('/')) {
         return path.trim().replace('\\', "/");
     }

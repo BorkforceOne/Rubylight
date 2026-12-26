@@ -699,6 +699,7 @@ mod tests {
     use super::*;
     use butterpollo_session::session::Role;
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn another_clients_parked_controllers_are_released_when_a_client_connects() {
         let f = crate::state::test_support::Fixture::new();
@@ -738,6 +739,7 @@ mod tests {
     /// app that starts its own .exe and a Nucleus Co-op launch of the Steam game do not. The
     /// answer reaches the pool through [`acquire_for`], and the client's parked controllers are
     /// not handed to a launch with the other answer.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn controllers_know_whether_the_launch_starts_through_steam() {
         use butterpollo_session::{session::Seat, state::App, steam};
@@ -817,6 +819,7 @@ mod tests {
     /// #164 / H3: a running game's owner keeps its parked player-1 pad while reconnecting even
     /// if a guest device connects meanwhile, whereas a profile change unplugs the old pad before
     /// opening the replacement.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn running_app_owner_keeps_parked_controllers_when_guest_connects() {
         let f = crate::state::test_support::Fixture::new();
@@ -871,6 +874,7 @@ mod tests {
 
     /// #56: a desktop stream's parked controller held XInput slot 0, and the
     /// background game that started next read it instead of the player's.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn parked_controllers_are_released_for_a_nucleus_launch_and_held_ones_stay() {
         let f = crate::state::test_support::Fixture::new();
@@ -1002,6 +1006,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn prepared_controllers_guard_unplugs_on_drop_and_unplug_device_clears_all_roles() {
         let f = crate::state::test_support::Fixture::new();
@@ -1072,6 +1077,7 @@ mod tests {
 
     /// Lifting the lock screen's curtain takes up to 4.4 s. In the pads' own time it used up the
     /// 1.2 s stock Moonlight's have, and they were thrown away.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_launch_raises_the_sign_in_screen_before_it_asks_for_new_controllers() {
         let f = crate::state::test_support::Fixture::new();
@@ -1137,6 +1143,7 @@ mod tests {
         gate.open();
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn acquire_wakes_registered_control_socket_for_abandoned_launch_expiry() {
         let f = crate::state::test_support::Fixture::new();

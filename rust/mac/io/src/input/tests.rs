@@ -1,0 +1,1794 @@
+//! Behavioral tests for the macOS `CGEvent` input backend without posting live events, plus one
+//! ignored live pointer round-trip test for the coordinator.
+
+use super::{
+    Injector, capabilities,
+    display_rect::{OutputInfo, parse_display_id, resolve_output_geometry},
+    keymap::{
+        KVK_ANSI_0, KVK_ANSI_A, KVK_ANSI_KEYPAD_5, KVK_ANSI_KEYPAD_CLEAR, KVK_ANSI_KEYPAD_ENTER,
+        KVK_ANSI_MINUS, KVK_ANSI_Z, KVK_CAPS_LOCK, KVK_COMMAND, KVK_CONTEXTUAL_MENU, KVK_CONTROL,
+        KVK_DELETE, KVK_ESCAPE, KVK_F1, KVK_F12, KVK_F13, KVK_F14, KVK_F15, KVK_F20,
+        KVK_FORWARD_DELETE, KVK_HELP, KVK_HOME, KVK_ISO_SECTION, KVK_JIS_EISU, KVK_JIS_KANA,
+        KVK_JIS_KEYPAD_COMMA, KVK_JIS_UNDERSCORE, KVK_JIS_YEN, KVK_LEFT_ARROW, KVK_MUTE,
+        KVK_OPTION, KVK_PAGE_UP, KVK_RETURN, KVK_RIGHT_COMMAND, KVK_RIGHT_CONTROL,
+        KVK_RIGHT_OPTION, KVK_RIGHT_SHIFT, KVK_SHIFT, KVK_SPACE, KVK_UP_ARROW, KVK_VOLUME_DOWN,
+        KVK_VOLUME_UP, NX_DEVICE_LALT_MASK, NX_DEVICE_LCMD_MASK, NX_DEVICE_LCTL_MASK,
+        NX_DEVICE_LSHIFT_MASK, NX_DEVICE_RALT_MASK, NX_DEVICE_RCMD_MASK, NX_DEVICE_RCTL_MASK,
+        NX_DEVICE_RSHIFT_MASK, mac_keycode, vk_to_mac,
+    },
+    pointing_fallback,
+    sink::{CgEventSink, EventSink, MouseMoveKind, PostedEvent, system_double_click_interval},
+};
+use anyhow::Result;
+use butterpollo_config::config::Config;
+use butterpollo_input_policy::input::Input as Event;
+use butterpollo_session::input_dispatch::{Key, Rect};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType};
+use std::{
+    cell::Cell,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// Serializes tests that drive `Injector` so `input_dispatch`'s process-global `HELD` map
+/// never interferes across concurrent test threads.
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_tests() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Default)]
+struct MockSinkState {
+    events: Vec<PostedEvent>,
+    cursor: Option<(f64, f64)>,
+    /// When true, `post(MouseMove)` leaves `cursor` pinned to simulate a game capturing the mouse
+    /// (`CGAssociateMouseAndMouseCursorPosition(false)`) or WindowServer lag.
+    pin_cursor: bool,
+    visible: bool,
+    initial_caps_lock: bool,
+}
+
+#[derive(Clone)]
+struct MockSink {
+    shared: Arc<Mutex<MockSinkState>>,
+}
+
+impl MockSink {
+    fn new(cursor: (f64, f64)) -> Self {
+        Self {
+            shared: Arc::new(Mutex::new(MockSinkState {
+                events: Vec::new(),
+                cursor: Some(cursor),
+                pin_cursor: false,
+                visible: true,
+                initial_caps_lock: false,
+            })),
+        }
+    }
+
+    fn take_events(&self) -> Vec<PostedEvent> {
+        std::mem::take(&mut self.shared.lock().unwrap().events)
+    }
+
+    fn set_cursor(&self, pos: (f64, f64)) {
+        self.shared.lock().unwrap().cursor = Some(pos);
+    }
+
+    fn set_pinned(&self, pinned: bool) {
+        self.shared.lock().unwrap().pin_cursor = pinned;
+    }
+
+    fn set_visible(&self, visible: bool) {
+        self.shared.lock().unwrap().visible = visible;
+    }
+
+    fn set_initial_caps_lock(&self, on: bool) {
+        self.shared.lock().unwrap().initial_caps_lock = on;
+    }
+}
+
+impl EventSink for MockSink {
+    fn post(&mut self, event: &PostedEvent) -> Result<()> {
+        let mut state = self.shared.lock().unwrap();
+        if let PostedEvent::MouseMove { position, .. } = *event
+            && !state.pin_cursor
+        {
+            state.cursor = Some(position);
+        }
+        state.events.push(event.clone());
+        Ok(())
+    }
+
+    fn cursor_location(&self) -> Option<(f64, f64)> {
+        self.shared.lock().unwrap().cursor
+    }
+
+    fn cursor_visible(&self) -> bool {
+        self.shared.lock().unwrap().visible
+    }
+
+    fn initial_caps_lock(&self) -> bool {
+        self.shared.lock().unwrap().initial_caps_lock
+    }
+}
+
+thread_local! {
+    static TEST_NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn test_clock() -> Instant {
+    TEST_NOW.with(|cell| cell.get().unwrap_or_else(Instant::now))
+}
+
+fn set_test_clock(now: Instant) {
+    TEST_NOW.with(|cell| cell.set(Some(now)));
+}
+
+fn clear_test_clock() {
+    TEST_NOW.with(|cell| cell.set(None));
+}
+
+fn dual_displays() -> Result<Vec<OutputInfo>> {
+    Ok(vec![
+        OutputInfo {
+            id: 1,
+            primary: true,
+            // 1920x1080 logical points (e.g. 2x HiDPI 3840x2160 physical).
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+        },
+        OutputInfo {
+            id: 2,
+            primary: false,
+            // Secondary monitor to the left of primary (negative X origin).
+            rect: Rect {
+                left: -1440,
+                top: 100,
+                right: 0,
+                bottom: 1000,
+            },
+        },
+    ])
+}
+
+fn retina_16_10_display() -> Result<Vec<OutputInfo>> {
+    Ok(vec![OutputInfo {
+        id: 10,
+        primary: true,
+        // MacBook Pro 14" logical points (3024x1964 pixels at 2x).
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1512,
+            bottom: 982,
+        },
+    }])
+}
+
+fn make_injector(
+    output: &str,
+    config_text: &str,
+    sink: MockSink,
+    enumerate: super::display_rect::DisplayEnumerator,
+    double_click: Duration,
+) -> Injector {
+    let config = Config::parse(config_text).unwrap();
+    let mut injector = Injector::open_with(
+        output,
+        "disabled",
+        &config,
+        Default::default(),
+        || true,
+        move || Ok(Box::new(sink)),
+        enumerate,
+        double_click,
+        test_clock,
+        Duration::ZERO,
+    )
+    .unwrap();
+    injector.settle_lookup(true);
+    injector
+}
+
+fn key_event(key: u16, down: bool) -> Event {
+    Event::Keyboard {
+        key,
+        modifiers: 0,
+        flags: 0,
+        down,
+    }
+}
+
+#[test]
+fn opening_without_permission_fails_with_one_plain_sentence_and_never_opens_sink() {
+    let _guard = lock_tests();
+    let sink_opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opened_flag = sink_opened.clone();
+    let err = match Injector::open_with(
+        "",
+        "disabled",
+        &Config::default(),
+        Default::default(),
+        || false,
+        move || {
+            opened_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(Box::new(MockSink::new((0.0, 0.0))))
+        },
+        dual_displays,
+        Duration::from_millis(500),
+        Instant::now,
+        Duration::ZERO,
+    ) {
+        Ok(_) => panic!("opening without Accessibility permission must fail"),
+        Err(err) => err,
+    };
+    assert!(!sink_opened.load(std::sync::atomic::Ordering::SeqCst));
+    let msg = format!("{err:#}");
+    assert_eq!(msg, crate::permission::ACCESSIBILITY);
+    assert!(msg.contains("System Settings, Privacy & Security, Accessibility"));
+}
+
+#[test]
+fn capabilities_and_pointing_fallback_tell_the_truth() {
+    let config = Config::parse("mouse=true\nnative_pen_touch=true\nnative_touchpad=true").unwrap();
+    assert_eq!(capabilities(&config), 0);
+    let fallback = pointing_fallback();
+    assert!(fallback.contains("mouse mode"));
+    assert!(!fallback.contains("Experimental"));
+    assert!(!fallback.contains("Pointer input isn't available"));
+}
+
+#[test]
+fn relative_mouse_clamps_to_streamed_display_and_preserves_raw_deltas() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((1910.0, 500.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    // Moving past the right edge clamps cursor to 1919.0 while keeping the full raw delta +25.
+    injector.apply(&Event::Relative { x: 25, y: -10 }).unwrap();
+    let events = sink.take_events();
+    assert_eq!(
+        events,
+        vec![PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (1919.0, 490.0),
+            delta: (25, -10),
+            click_state: 0,
+            flags: 0,
+        }]
+    );
+
+    // Simulate a game capturing/disassociating the pointer (cursor stays pinned at (960, 540)).
+    let now = Instant::now();
+    set_test_clock(now);
+    sink.set_cursor((960.0, 540.0));
+    sink.set_pinned(true);
+    injector.apply(&Event::Relative { x: 14, y: -7 }).unwrap();
+    // Advance past the 20 ms lag window so the backend re-syncs to the game's pinned cursor.
+    set_test_clock(now + Duration::from_millis(30));
+    injector.apply(&Event::Relative { x: -9, y: 12 }).unwrap();
+    let events = sink.take_events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events[0],
+        PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (974.0, 533.0),
+            delta: (14, -7),
+            click_state: 0,
+            flags: 0,
+        }
+    );
+    assert_eq!(
+        events[1],
+        PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (951.0, 552.0),
+            delta: (-9, 12),
+            click_state: 0,
+            flags: 0,
+        }
+    );
+
+    // At 1000 Hz (1 ms apart) while WindowServer hasn't updated cursor_location yet,
+    // deltas accumulate smoothly instead of snapping back to the stale location.
+    let burst = now + Duration::from_millis(100);
+    set_test_clock(burst);
+    sink.set_cursor((500.0, 500.0));
+    sink.set_pinned(true);
+    injector.apply(&Event::Relative { x: 5, y: 0 }).unwrap();
+    set_test_clock(burst + Duration::from_millis(1));
+    injector.apply(&Event::Relative { x: 6, y: 0 }).unwrap();
+    let events = sink.take_events();
+    assert_eq!(events.len(), 2);
+    match (&events[0], &events[1]) {
+        (
+            PostedEvent::MouseMove {
+                position: p0,
+                delta: d0,
+                ..
+            },
+            PostedEvent::MouseMove {
+                position: p1,
+                delta: d1,
+                ..
+            },
+        ) => {
+            assert_eq!((*p0, *d0), ((505.0, 500.0), (5, 0)));
+            assert_eq!((*p1, *d1), ((511.0, 500.0), (6, 0)));
+        }
+        other => panic!("unexpected events: {other:?}"),
+    }
+    clear_test_clock();
+}
+
+#[test]
+fn absolute_mouse_maps_hidpi_pixels_to_display_points_and_handles_negative_origin_and_letterbox() {
+    let _guard = lock_tests();
+    clear_test_clock();
+
+    // 1. HiDPI Retina display: 3840x2160 stream pixels onto 1920x1080 CoreGraphics points.
+    let sink = MockSink::new((0.0, 0.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    injector.set_stream_size(3840, 2160);
+    injector
+        .apply(&Event::Absolute {
+            x: 1920,
+            y: 1080,
+            width: 3840,
+            height: 2160,
+        })
+        .unwrap();
+    injector
+        .apply(&Event::Absolute {
+            x: 3840,
+            y: 2160,
+            width: 3840,
+            height: 2160,
+        })
+        .unwrap();
+    let events = sink.take_events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        events[0],
+        PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (960.0, 540.0),
+            delta: (0, 0),
+            click_state: 0,
+            flags: 0,
+        }
+    );
+    assert_eq!(
+        events[1],
+        PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (1919.0, 1079.0),
+            delta: (0, 0),
+            click_state: 0,
+            flags: 0,
+        }
+    );
+
+    // 2. Secondary display with negative origin (`display-2`: -1440..0, 100..1000).
+    let sink2 = MockSink::new((0.0, 0.0));
+    let mut injector2 = make_injector(
+        "display-2",
+        "",
+        sink2.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    injector2
+        .apply(&Event::Absolute {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+        })
+        .unwrap();
+    injector2
+        .apply(&Event::Absolute {
+            x: 1440,
+            y: 900,
+            width: 1440,
+            height: 900,
+        })
+        .unwrap();
+    let events2 = sink2.take_events();
+    assert_eq!(
+        events2,
+        vec![
+            PostedEvent::MouseMove {
+                kind: MouseMoveKind::Moved,
+                button: 0,
+                position: (-1440.0, 100.0),
+                delta: (0, 0),
+                click_state: 0,
+                flags: 0,
+            },
+            PostedEvent::MouseMove {
+                kind: MouseMoveKind::Moved,
+                button: 0,
+                position: (-1.0, 999.0),
+                delta: (0, 0),
+                click_state: 0,
+                flags: 0,
+            },
+        ]
+    );
+
+    // 3. Letterboxed 16:10 Retina display (1512x982 pts) inside a 16:9 1920x1080 stream:
+    // clicking in the left black pillarbox bar clamps to x = 0 on the display.
+    let sink3 = MockSink::new((0.0, 0.0));
+    let mut injector3 = make_injector(
+        "display-10",
+        "",
+        sink3.clone(),
+        retina_16_10_display,
+        Duration::from_millis(500),
+    );
+    injector3.set_stream_size(1920, 1080);
+    injector3
+        .apply(&Event::Absolute {
+            x: 10,
+            y: 540,
+            width: 1920,
+            height: 1080,
+        })
+        .unwrap();
+    let events3 = sink3.take_events();
+    assert_eq!(
+        events3,
+        vec![PostedEvent::MouseMove {
+            kind: MouseMoveKind::Moved,
+            button: 0,
+            position: (0.0, 491.0),
+            delta: (0, 0),
+            click_state: 0,
+            flags: 0,
+        }]
+    );
+}
+
+#[test]
+fn all_five_mouse_buttons_emit_proper_drag_and_button_numbers() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((200.0, 200.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    // Verify Moonlight button -> CG button mapping and drag event kind for all 5 buttons.
+    for (ml_btn, cg_btn, drag_kind) in [
+        (1u8, 0u32, MouseMoveKind::LeftDragged),
+        (3, 1, MouseMoveKind::RightDragged),
+        (2, 2, MouseMoveKind::OtherDragged),
+        (4, 3, MouseMoveKind::OtherDragged),
+        (5, 4, MouseMoveKind::OtherDragged),
+    ] {
+        let errors = injector.apply_all(&[
+            Event::MouseButton {
+                button: ml_btn,
+                down: true,
+            },
+            Event::Relative { x: 10, y: 0 },
+            Event::MouseButton {
+                button: ml_btn,
+                down: false,
+            },
+        ]);
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+        let events = sink.take_events();
+        assert_eq!(events.len(), 3, "button {ml_btn}");
+        let down_num = match &events[0] {
+            PostedEvent::MouseButton {
+                button,
+                down,
+                click_state,
+                event_number,
+                ..
+            } => {
+                assert_eq!(*button, cg_btn);
+                assert!(*down);
+                assert_eq!(*click_state, 1);
+                *event_number
+            }
+            other => panic!("expected MouseButton down, got {other:?}"),
+        };
+        match &events[1] {
+            PostedEvent::MouseMove {
+                kind,
+                button,
+                delta,
+                click_state,
+                ..
+            } => {
+                assert_eq!(*kind, drag_kind);
+                assert_eq!(*button, cg_btn);
+                assert_eq!(*delta, (10, 0));
+                assert_eq!(*click_state, 1);
+            }
+            other => panic!("expected MouseMove drag, got {other:?}"),
+        }
+        match &events[2] {
+            PostedEvent::MouseButton {
+                button,
+                down,
+                click_state,
+                event_number,
+                ..
+            } => {
+                assert_eq!(*button, cg_btn);
+                assert!(!*down);
+                assert_eq!(*click_state, 1);
+                assert_eq!(*event_number, down_num);
+            }
+            other => panic!("expected MouseButton up, got {other:?}"),
+        }
+    }
+
+    // Holding Right + Left prioritizes LeftDragged, then releasing Left reverts to RightDragged.
+    assert!(
+        injector
+            .apply_all(&[
+                Event::MouseButton {
+                    button: 3,
+                    down: true,
+                },
+                Event::MouseButton {
+                    button: 1,
+                    down: true,
+                },
+                Event::Relative { x: 2, y: 0 },
+                Event::MouseButton {
+                    button: 1,
+                    down: false,
+                },
+                Event::Relative { x: 2, y: 0 },
+                Event::MouseButton {
+                    button: 3,
+                    down: false,
+                },
+                Event::Relative { x: 2, y: 0 },
+            ])
+            .is_empty()
+    );
+    let moves: Vec<_> = sink
+        .take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            PostedEvent::MouseMove { kind, button, .. } => Some((kind, button)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        vec![
+            (MouseMoveKind::LeftDragged, 0),
+            (MouseMoveKind::RightDragged, 1),
+            (MouseMoveKind::Moved, 0),
+        ]
+    );
+}
+
+#[test]
+fn click_counts_increment_within_double_click_interval_and_reset_on_timeout_slop_or_button_change()
+{
+    let _guard = lock_tests();
+    let t0 = Instant::now();
+    set_test_clock(t0);
+    let sink = MockSink::new((300.0, 300.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(400),
+    );
+
+    let click_at = |inj: &mut Injector, button: u8, at: Instant| {
+        set_test_clock(at);
+        assert!(
+            inj.apply_all(&[
+                Event::MouseButton { button, down: true },
+                Event::MouseButton {
+                    button,
+                    down: false,
+                },
+            ])
+            .is_empty()
+        );
+    };
+
+    // Click 1, 2, 3 within 400 ms -> click_state 1, 2, 3 (matching on down and up).
+    click_at(&mut injector, 1, t0);
+    click_at(&mut injector, 1, t0 + Duration::from_millis(150));
+    click_at(&mut injector, 1, t0 + Duration::from_millis(300));
+    // Wait past 400 ms -> resets to 1.
+    click_at(&mut injector, 1, t0 + Duration::from_millis(800));
+    // Move past 5 pt slop -> resets to 1 even within 400 ms.
+    set_test_clock(t0 + Duration::from_millis(850));
+    injector.apply(&Event::Relative { x: 20, y: 0 }).unwrap();
+    click_at(&mut injector, 1, t0 + Duration::from_millis(900));
+    // Different button within 400 ms -> resets to 1.
+    click_at(&mut injector, 3, t0 + Duration::from_millis(950));
+
+    let states: Vec<(u32, bool, i64)> = sink
+        .take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            PostedEvent::MouseButton {
+                button,
+                down,
+                click_state,
+                ..
+            } => Some((button, down, click_state)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            (0, true, 1),
+            (0, false, 1),
+            (0, true, 2),
+            (0, false, 2),
+            (0, true, 3),
+            (0, false, 3),
+            (0, true, 1),
+            (0, false, 1),
+            (0, true, 1),
+            (0, false, 1),
+            (1, true, 1),
+            (1, false, 1),
+        ]
+    );
+    clear_test_clock();
+}
+
+#[test]
+fn scroll_wheel_handles_vertical_horizontal_signs_high_res_and_discrete_lines() {
+    let _guard = lock_tests();
+    clear_test_clock();
+
+    // High-resolution continuous pixel scrolling (default).
+    let sink = MockSink::new((100.0, 100.0));
+    let mut injector = make_injector(
+        "display-1",
+        "high_resolution_scrolling=true",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    // Hold Command while scrolling to verify flags propagate to scroll events.
+    injector.apply(&key_event(0x5B, true)).unwrap();
+    let _ = sink.take_events();
+    assert!(
+        injector
+            .apply_all(&[
+                // Two small 2-unit ticks accumulate to 4 units = 1 pixel (30 px per 120 units).
+                Event::Scroll {
+                    amount: 2,
+                    horizontal: false,
+                },
+                Event::Scroll {
+                    amount: 2,
+                    horizontal: false,
+                },
+                // Full downward notch = -30 px.
+                Event::Scroll {
+                    amount: -120,
+                    horizontal: false,
+                },
+                // Horizontal right (+120 in Moonlight/Windows) -> negative in CoreGraphics (-30).
+                Event::Scroll {
+                    amount: 120,
+                    horizontal: true,
+                },
+                // Horizontal left (-60 in Moonlight/Windows) -> positive in CoreGraphics (+15).
+                Event::Scroll {
+                    amount: -60,
+                    horizontal: true,
+                },
+            ])
+            .is_empty()
+    );
+    let cmd_flags = CGEventFlags::MaskCommand.bits() | NX_DEVICE_LCMD_MASK;
+    assert_eq!(
+        sink.take_events(),
+        vec![
+            PostedEvent::Scroll {
+                continuous: true,
+                vertical: 1,
+                horizontal: 0,
+                flags: cmd_flags,
+            },
+            PostedEvent::Scroll {
+                continuous: true,
+                vertical: -30,
+                horizontal: 0,
+                flags: cmd_flags,
+            },
+            PostedEvent::Scroll {
+                continuous: true,
+                vertical: 0,
+                horizontal: -30,
+                flags: cmd_flags,
+            },
+            PostedEvent::Scroll {
+                continuous: true,
+                vertical: 0,
+                horizontal: 15,
+                flags: cmd_flags,
+            },
+        ]
+    );
+    injector.release_all();
+
+    // Discrete line scrolling (`high_resolution_scrolling=false`).
+    let sink2 = MockSink::new((100.0, 100.0));
+    let mut injector2 = make_injector(
+        "display-1",
+        "high_resolution_scrolling=false",
+        sink2.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    assert!(
+        injector2
+            .apply_all(&[
+                Event::Scroll {
+                    amount: 60,
+                    horizontal: false,
+                },
+                Event::Scroll {
+                    amount: 60,
+                    horizontal: false,
+                },
+                Event::Scroll {
+                    amount: 120,
+                    horizontal: true,
+                },
+            ])
+            .is_empty()
+    );
+    assert_eq!(
+        sink2.take_events(),
+        vec![
+            PostedEvent::Scroll {
+                continuous: false,
+                vertical: 3,
+                horizontal: 0,
+                flags: 0,
+            },
+            PostedEvent::Scroll {
+                continuous: false,
+                vertical: 0,
+                horizontal: -3,
+                flags: 0,
+            },
+        ]
+    );
+}
+
+#[test]
+fn non_normalized_keys_and_synthetic_modifiers_work_end_to_end() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((0.0, 0.0));
+    let mut injector = make_injector(
+        "display-1",
+        "always_send_scancodes=false",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    // Non-normalized key (flags=1) with always_send_scancodes=false uses Key::Virtual -> vk_to_mac,
+    // and client-reported Shift modifier bit wraps the press with FlagsChanged down/up.
+    let lshift = CGEventFlags::MaskShift.bits() | NX_DEVICE_LSHIFT_MASK;
+    assert!(
+        injector
+            .apply_all(&[
+                Event::Keyboard {
+                    key: 0x41,
+                    modifiers: 0x01,
+                    flags: 1,
+                    down: true,
+                },
+                Event::Keyboard {
+                    key: 0x41,
+                    modifiers: 0x01,
+                    flags: 1,
+                    down: false,
+                },
+            ])
+            .is_empty()
+    );
+    assert_eq!(
+        sink.take_events(),
+        vec![
+            PostedEvent::FlagsChanged {
+                keycode: KVK_SHIFT,
+                flags: lshift,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: false,
+                flags: lshift,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_SHIFT,
+                flags: 0,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: false,
+                autorepeat: false,
+                flags: 0,
+            },
+        ]
+    );
+}
+
+#[test]
+fn windows_virtual_keys_map_to_macos_keycodes_by_position() {
+    let cases: &[(u16, bool, u16)] = &[
+        (0x08, false, KVK_DELETE),
+        (0x09, false, 0x30), // Tab
+        (0x0D, false, KVK_RETURN),
+        (0x0D, true, KVK_ANSI_KEYPAD_ENTER),
+        (0x10, false, KVK_SHIFT),
+        (0xA0, false, KVK_SHIFT),
+        (0xA1, false, KVK_RIGHT_SHIFT),
+        (0x11, false, KVK_CONTROL),
+        (0xA2, false, KVK_CONTROL),
+        (0xA3, true, KVK_RIGHT_CONTROL),
+        (0x12, false, KVK_OPTION),
+        (0xA4, false, KVK_OPTION),
+        (0xA5, true, KVK_RIGHT_OPTION),
+        (0x13, false, KVK_F15), // Pause
+        (0x14, false, KVK_CAPS_LOCK),
+        (0x1B, false, KVK_ESCAPE),
+        (0x20, false, KVK_SPACE),
+        (0x21, true, KVK_PAGE_UP),
+        (0x24, true, KVK_HOME),
+        (0x25, true, KVK_LEFT_ARROW),
+        (0x26, true, KVK_UP_ARROW),
+        (0x2C, true, KVK_F13),  // PrintScreen
+        (0x2D, true, KVK_HELP), // Insert
+        (0x2E, true, KVK_FORWARD_DELETE),
+        (0x30, false, KVK_ANSI_0),
+        (0x41, false, KVK_ANSI_A),
+        (0x5A, false, KVK_ANSI_Z),
+        (0x5B, true, KVK_COMMAND),       // LWin -> LCommand
+        (0x5C, true, KVK_RIGHT_COMMAND), // RWin -> RCommand
+        (0x5D, true, KVK_CONTEXTUAL_MENU),
+        (0x65, false, KVK_ANSI_KEYPAD_5),
+        (0x70, false, KVK_F1),
+        (0x7B, false, KVK_F12),
+        (0x7C, false, KVK_F13),
+        (0x83, false, KVK_F20),
+        (0x90, true, KVK_ANSI_KEYPAD_CLEAR),
+        (0x91, false, KVK_F14), // Scroll Lock
+        (0xAD, true, KVK_MUTE),
+        (0xAE, true, KVK_VOLUME_DOWN),
+        (0xAF, true, KVK_VOLUME_UP),
+        (0xBD, false, KVK_ANSI_MINUS),
+        (0xC1, false, KVK_JIS_UNDERSCORE),
+        (0xC2, false, KVK_JIS_KEYPAD_COMMA),
+        (0xE2, false, KVK_ISO_SECTION),
+        (0x15, false, KVK_JIS_KANA),
+        (0x19, false, KVK_JIS_EISU),
+    ];
+    for &(vk, ext, expected) in cases {
+        assert_eq!(
+            vk_to_mac(vk, ext),
+            Some(expected),
+            "VK 0x{vk:02X} ext={ext}"
+        );
+    }
+    // Every US letter and digit maps via both `Key::Virtual` and `Key::Scan(SCANCODES[vk])`.
+    for vk in (0x30u16..=0x39).chain(0x41..=0x5A) {
+        let scan = u16::from(crate::keylayout::SCANCODES[usize::from(vk)]);
+        assert_eq!(
+            mac_keycode(Key::Scan(scan), false),
+            mac_keycode(Key::Virtual(vk), false),
+            "VK 0x{vk:02X} scan 0x{scan:02X}"
+        );
+    }
+    assert_eq!(mac_keycode(Key::Scan(0x7D), false), Some(KVK_JIS_YEN));
+}
+
+#[test]
+fn modifiers_emit_flags_changed_distinguish_left_right_and_carry_onto_all_events() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((100.0, 100.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    let lshift = CGEventFlags::MaskShift.bits() | NX_DEVICE_LSHIFT_MASK;
+    let both_shift = CGEventFlags::MaskShift.bits() | NX_DEVICE_LSHIFT_MASK | NX_DEVICE_RSHIFT_MASK;
+    let rshift = CGEventFlags::MaskShift.bits() | NX_DEVICE_RSHIFT_MASK;
+
+    // Overlapping Left + Right Shift keeps MaskShift until both are released.
+    assert!(
+        injector
+            .apply_all(&[
+                key_event(0xA0, true),  // LShift down
+                key_event(0xA1, true),  // RShift down
+                key_event(0x41, true),  // 'A' down
+                key_event(0x41, false), // 'A' up
+                key_event(0xA0, false), // LShift up (RShift still held!)
+                Event::MouseButton {
+                    button: 1,
+                    down: true,
+                },
+                Event::MouseButton {
+                    button: 1,
+                    down: false,
+                },
+                key_event(0xA1, false), // RShift up
+            ])
+            .is_empty()
+    );
+    let events = sink.take_events();
+    assert_eq!(
+        events,
+        vec![
+            PostedEvent::FlagsChanged {
+                keycode: KVK_SHIFT,
+                flags: lshift,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_RIGHT_SHIFT,
+                flags: both_shift,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: false,
+                flags: both_shift,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: false,
+                autorepeat: false,
+                flags: both_shift,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_SHIFT,
+                flags: rshift,
+            },
+            PostedEvent::MouseButton {
+                button: 0,
+                down: true,
+                position: (100.0, 100.0),
+                click_state: 1,
+                event_number: 1,
+                flags: rshift,
+            },
+            PostedEvent::MouseButton {
+                button: 0,
+                down: false,
+                position: (100.0, 100.0),
+                click_state: 1,
+                event_number: 1,
+                flags: rshift,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_RIGHT_SHIFT,
+                flags: 0,
+            },
+        ]
+    );
+
+    // Win -> Command, Alt -> Option, Ctrl -> Control (both left and right).
+    for (vk, expected_code, expected_flags) in [
+        (
+            0x5B,
+            KVK_COMMAND,
+            CGEventFlags::MaskCommand.bits() | NX_DEVICE_LCMD_MASK,
+        ),
+        (
+            0x5C,
+            KVK_RIGHT_COMMAND,
+            CGEventFlags::MaskCommand.bits() | NX_DEVICE_RCMD_MASK,
+        ),
+        (
+            0xA4,
+            KVK_OPTION,
+            CGEventFlags::MaskAlternate.bits() | NX_DEVICE_LALT_MASK,
+        ),
+        (
+            0xA5,
+            KVK_RIGHT_OPTION,
+            CGEventFlags::MaskAlternate.bits() | NX_DEVICE_RALT_MASK,
+        ),
+        (
+            0xA2,
+            KVK_CONTROL,
+            CGEventFlags::MaskControl.bits() | NX_DEVICE_LCTL_MASK,
+        ),
+        (
+            0xA3,
+            KVK_RIGHT_CONTROL,
+            CGEventFlags::MaskControl.bits() | NX_DEVICE_RCTL_MASK,
+        ),
+    ] {
+        assert!(
+            injector
+                .apply_all(&[key_event(vk, true), key_event(vk, false)])
+                .is_empty()
+        );
+        assert_eq!(
+            sink.take_events(),
+            vec![
+                PostedEvent::FlagsChanged {
+                    keycode: expected_code,
+                    flags: expected_flags,
+                },
+                PostedEvent::FlagsChanged {
+                    keycode: expected_code,
+                    flags: 0,
+                },
+            ],
+            "VK 0x{vk:02X}"
+        );
+    }
+
+    // Arrow key carries MaskNumericPad | MaskSecondaryFn; F1 carries MaskSecondaryFn.
+    assert!(
+        injector
+            .apply_all(&[
+                key_event(0x25, true),
+                key_event(0x25, false),
+                key_event(0x70, true),
+                key_event(0x70, false),
+            ])
+            .is_empty()
+    );
+    let nav = sink.take_events();
+    let arrow_flags = CGEventFlags::MaskNumericPad.bits() | CGEventFlags::MaskSecondaryFn.bits();
+    assert_eq!(
+        nav[0],
+        PostedEvent::Key {
+            keycode: KVK_LEFT_ARROW,
+            down: true,
+            autorepeat: false,
+            flags: arrow_flags,
+        }
+    );
+    assert_eq!(
+        nav[2],
+        PostedEvent::Key {
+            keycode: KVK_F1,
+            down: true,
+            autorepeat: false,
+            flags: CGEventFlags::MaskSecondaryFn.bits(),
+        }
+    );
+}
+
+#[test]
+fn caps_lock_toggles_on_press_only_and_sets_alpha_shift_flag() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((0.0, 0.0));
+    sink.set_initial_caps_lock(false);
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    let alpha = CGEventFlags::MaskAlphaShift.bits();
+
+    assert!(
+        injector
+            .apply_all(&[
+                key_event(0x14, true),  // CapsLock down -> ON
+                key_event(0x14, false), // CapsLock up -> stays ON
+                key_event(0x41, true),  // 'A' sees MaskAlphaShift
+                key_event(0x41, false),
+                key_event(0x14, true),  // CapsLock down -> OFF
+                key_event(0x14, false), // CapsLock up -> stays OFF
+                key_event(0x41, true),  // 'A' sees flags = 0
+                key_event(0x41, false),
+            ])
+            .is_empty()
+    );
+    assert_eq!(
+        sink.take_events(),
+        vec![
+            PostedEvent::FlagsChanged {
+                keycode: KVK_CAPS_LOCK,
+                flags: alpha,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_CAPS_LOCK,
+                flags: alpha,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: false,
+                flags: alpha,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: false,
+                autorepeat: false,
+                flags: alpha,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_CAPS_LOCK,
+                flags: 0,
+            },
+            PostedEvent::FlagsChanged {
+                keycode: KVK_CAPS_LOCK,
+                flags: 0,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: false,
+                flags: 0,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: false,
+                autorepeat: false,
+                flags: 0,
+            },
+        ]
+    );
+}
+
+#[test]
+fn key_repeat_fires_with_autorepeat_flag_and_cancels_on_suspend_or_release() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((0.0, 0.0));
+    let mut injector = make_injector(
+        "display-1",
+        "key_repeat_delay=15\nkey_repeat_frequency=100",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    injector.apply(&key_event(0x41, true)).unwrap();
+    assert!(injector.next_due().is_some());
+    std::thread::sleep(Duration::from_millis(25));
+    injector.due().unwrap();
+
+    let events = sink.take_events();
+    assert_eq!(
+        events,
+        vec![
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: false,
+                flags: 0,
+            },
+            PostedEvent::Key {
+                keycode: KVK_ANSI_A,
+                down: true,
+                autorepeat: true,
+                flags: 0,
+            },
+        ]
+    );
+
+    // Quick Suspend (`flush_suspended`) clears pending repeats so `next_due()` never spins.
+    injector.flush_suspended().unwrap();
+    assert!(injector.next_due().is_none());
+    injector.due().unwrap();
+    assert!(sink.take_events().is_empty());
+
+    // Releasing the key emits KeyUp.
+    injector.apply(&key_event(0x41, false)).unwrap();
+    assert_eq!(
+        sink.take_events(),
+        vec![PostedEvent::Key {
+            keycode: KVK_ANSI_A,
+            down: false,
+            autorepeat: false,
+            flags: 0,
+        }]
+    );
+}
+
+#[test]
+fn unicode_text_delivers_bmp_and_surrogate_pair_characters() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((0.0, 0.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    injector.apply(&Event::Text("é🚀".into())).unwrap();
+    assert_eq!(
+        sink.take_events(),
+        vec![
+            PostedEvent::Unicode {
+                units: [0x00E9, 0],
+                len: 1,
+                down: true,
+            },
+            PostedEvent::Unicode {
+                units: [0x00E9, 0],
+                len: 1,
+                down: false,
+            },
+            PostedEvent::Unicode {
+                units: [0xD83D, 0xDE80],
+                len: 2,
+                down: true,
+            },
+            PostedEvent::Unicode {
+                units: [0xD83D, 0xDE80],
+                len: 2,
+                down: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn releasing_on_stream_end_and_drop_releases_all_keys_modifiers_and_buttons() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((100.0, 100.0));
+    {
+        let mut injector = make_injector(
+            "display-1",
+            "",
+            sink.clone(),
+            dual_displays,
+            Duration::from_millis(500),
+        );
+        assert!(
+            injector
+                .apply_all(&[
+                    key_event(0x5B, true), // Command
+                    key_event(0x41, true), // A
+                    Event::MouseButton {
+                        button: 1,
+                        down: true,
+                    },
+                    Event::MouseButton {
+                        button: 4,
+                        down: true,
+                    },
+                ])
+                .is_empty()
+        );
+        let _ = sink.take_events();
+        // Dropping `injector` must release every held key, modifier, and button.
+    }
+    let released = sink.take_events();
+    assert!(released.iter().any(|e| matches!(
+        e,
+        PostedEvent::Key {
+            keycode: KVK_ANSI_A,
+            down: false,
+            ..
+        }
+    )));
+    assert!(released.iter().any(|e| matches!(
+        e,
+        PostedEvent::FlagsChanged {
+            keycode: KVK_COMMAND,
+            flags: 0,
+        }
+    )));
+    assert!(released.iter().any(|e| matches!(
+        e,
+        PostedEvent::MouseButton {
+            button: 0,
+            down: false,
+            ..
+        }
+    )));
+    assert!(released.iter().any(|e| matches!(
+        e,
+        PostedEvent::MouseButton {
+            button: 3,
+            down: false,
+            ..
+        }
+    )));
+
+    // `release_mouse` releases only mouse buttons while preserving held keys and modifiers.
+    let sink2 = MockSink::new((100.0, 100.0));
+    let mut injector2 = make_injector(
+        "display-1",
+        "",
+        sink2.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    assert!(
+        injector2
+            .apply_all(&[
+                key_event(0xA0, true),
+                key_event(0x41, true),
+                Event::MouseButton {
+                    button: 1,
+                    down: true,
+                },
+            ])
+            .is_empty()
+    );
+    let _ = sink2.take_events();
+    injector2.release_mouse();
+    let after_mouse_release = sink2.take_events();
+    assert_eq!(after_mouse_release.len(), 1);
+    assert!(matches!(
+        after_mouse_release[0],
+        PostedEvent::MouseButton {
+            button: 0,
+            down: false,
+            ..
+        }
+    ));
+    // Releasing keyboard + mouse releases both the held key and Left Shift modifier.
+    injector2.release_keyboard_mouse();
+    let after_kbd_release = sink2.take_events();
+    assert!(after_kbd_release.iter().any(|e| matches!(
+        e,
+        PostedEvent::Key {
+            keycode: KVK_ANSI_A,
+            down: false,
+            ..
+        }
+    )));
+    assert!(after_kbd_release.iter().any(|e| matches!(
+        e,
+        PostedEvent::FlagsChanged {
+            keycode: KVK_SHIFT,
+            flags: 0,
+        }
+    )));
+}
+
+#[test]
+fn os_cursor_and_pointer_in_stream_follow_display_geometry_and_visibility() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((960.0, 540.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    injector.set_stream_size(3840, 2160);
+
+    let pt = injector.pointer_in_stream().unwrap();
+    assert!((pt.0 - 0.5).abs() < 1e-3 && (pt.1 - 0.5).abs() < 1e-3);
+
+    let reading = injector.os_cursor().unwrap();
+    assert!(reading.showing);
+    let pos = reading.position.unwrap();
+    assert!((pos.0 - 0.5).abs() < 1e-3 && (pos.1 - 0.5).abs() < 1e-3);
+    assert_eq!(reading.clip, None);
+
+    // Hidden cursor still reports showing=false.
+    sink.set_visible(false);
+    assert!(!injector.os_cursor().unwrap().showing);
+
+    // Cursor moved onto secondary display (-500, 500) is off display-1 -> None.
+    sink.set_cursor((-500.0, 500.0));
+    assert_eq!(injector.pointer_in_stream(), None);
+    assert_eq!(injector.os_cursor().unwrap().position, None);
+
+    // While resizing (`hold_positions(true)`), `os_cursor` returns None.
+    sink.set_cursor((960.0, 540.0));
+    injector.hold_positions(true);
+    assert_eq!(injector.os_cursor(), None);
+    injector.hold_positions(false);
+    assert!(injector.os_cursor().is_some());
+}
+
+#[test]
+fn set_output_switches_display_mapping_and_clamping_while_streaming() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((500.0, 500.0));
+    let mut injector = make_injector(
+        "display-1",
+        "",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    // Switch live to display-2 (-1440..0, 100..1000).
+    injector.set_output("display-2");
+    injector.settle_lookup(true);
+
+    // Relative motion immediately clamps into display-2's bounds.
+    injector.apply(&Event::Relative { x: 1, y: 0 }).unwrap();
+    match &sink.take_events()[0] {
+        PostedEvent::MouseMove { position, .. } => {
+            assert_eq!(*position, (-1.0, 500.0));
+        }
+        other => panic!("expected clamped relative move, got {other:?}"),
+    }
+
+    // Absolute move maps onto display-2.
+    injector
+        .apply(&Event::Absolute {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+        })
+        .unwrap();
+    match &sink.take_events()[0] {
+        PostedEvent::MouseMove { position, .. } => {
+            assert_eq!(*position, (-1440.0, 100.0));
+        }
+        other => panic!("expected absolute move on display-2, got {other:?}"),
+    }
+
+    // Display id parsing accepts `display-<id>`, `cg:<id>`, and bare `<id>`.
+    assert_eq!(parse_display_id("display-42"), Some(42));
+    assert_eq!(parse_display_id("cg:42"), Some(42));
+    assert_eq!(parse_display_id("42"), Some(42));
+    let geom = resolve_output_geometry("", dual_displays).unwrap();
+    assert_eq!(
+        (
+            geom.display.left,
+            geom.display.top,
+            geom.display.right,
+            geom.display.bottom
+        ),
+        (0, 0, 1920, 1080)
+    );
+    assert_eq!(
+        (
+            geom.screen.left,
+            geom.screen.top,
+            geom.screen.right,
+            geom.screen.bottom
+        ),
+        (-1440, 0, 1920, 1080)
+    );
+}
+
+#[test]
+fn touch_and_pen_refuse_plainly_unless_shared_touch_profile_translates_to_mouse() {
+    let _guard = lock_tests();
+    clear_test_clock();
+    let sink = MockSink::new((0.0, 0.0));
+    let mut injector = make_injector(
+        "display-1",
+        "touch_mode=client",
+        sink.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+
+    let touch = Event::Touch {
+        event: 1,
+        id: 1,
+        x: 0.5,
+        y: 0.5,
+        pressure: 0.5,
+        major: 0.0,
+        minor: 0.0,
+        rotation: u16::MAX,
+    };
+    let pen = Event::Pen {
+        event: 1,
+        tool: 1,
+        buttons: 0,
+        x: 0.5,
+        y: 0.5,
+        pressure: 0.5,
+        rotation: u16::MAX,
+        tilt: u8::MAX,
+        roll: u16::MAX,
+    };
+    let touch_err = injector.apply(&touch).unwrap_err().to_string();
+    let pen_err = injector.apply(&pen).unwrap_err().to_string();
+    assert!(touch_err.contains("Native touch input isn't available on macOS"));
+    assert!(pen_err.contains("Native pen input isn't available on macOS"));
+    assert!(sink.take_events().is_empty());
+
+    // With shared `touch_mode=mouse`, single-finger touch translates to mouse move + left down/up.
+    let sink2 = MockSink::new((0.0, 0.0));
+    let mut injector2 = make_injector(
+        "display-1",
+        "touch_mode=mouse",
+        sink2.clone(),
+        dual_displays,
+        Duration::from_millis(500),
+    );
+    let touch_up = Event::Touch {
+        event: 2,
+        id: 1,
+        x: 0.5,
+        y: 0.5,
+        pressure: 0.0,
+        major: 0.0,
+        minor: 0.0,
+        rotation: u16::MAX,
+    };
+    assert!(injector2.apply_all(&[touch, touch_up]).is_empty());
+    let events = sink2.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, PostedEvent::MouseMove { .. }))
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        PostedEvent::MouseButton {
+            button: 0,
+            down: true,
+            ..
+        }
+    )));
+    // Wait for deferred absolute left-button release (2 ms) and verify it releases cleanly.
+    std::thread::sleep(Duration::from_millis(5));
+    injector2.flush_suspended().unwrap();
+    assert!(sink2.take_events().iter().any(|e| matches!(
+        e,
+        PostedEvent::MouseButton {
+            button: 0,
+            down: false,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn cg_event_builder_populates_coregraphics_fields_without_posting() {
+    // Constructs real `CGEvent` objects in memory and reads every field back; NEVER calls post().
+    let sink = CgEventSink::open().expect("CGEventSource::new(Private) must succeed");
+
+    // 1. Relative MouseMove with raw delta fields and flags.
+    let flags = CGEventFlags::MaskCommand.bits() | NX_DEVICE_LCMD_MASK;
+    let mv = sink
+        .build_cg_event(&PostedEvent::MouseMove {
+            kind: MouseMoveKind::LeftDragged,
+            button: 0,
+            position: (320.0, 240.0),
+            delta: (17, -9),
+            click_state: 2,
+            flags,
+        })
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&mv)), CGEventType::LeftMouseDragged);
+    let loc = CGEvent::location(Some(&mv));
+    assert_eq!((loc.x, loc.y), (320.0, 240.0));
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&mv), CGEventField::MouseEventDeltaX),
+        17
+    );
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&mv), CGEventField::MouseEventDeltaY),
+        -9
+    );
+    assert_eq!(
+        CGEvent::double_value_field(Some(&mv), CGEventField::EventUnacceleratedPointerMovementX),
+        17.0
+    );
+    assert_eq!(
+        CGEvent::double_value_field(Some(&mv), CGEventField::EventUnacceleratedPointerMovementY),
+        -9.0
+    );
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&mv), CGEventField::MouseEventClickState),
+        2
+    );
+    assert_eq!(CGEvent::flags(Some(&mv)).bits(), flags);
+
+    // 2. Back button (CG button 3) -> OtherMouseDown with MouseEventButtonNumber = 3.
+    let back = sink
+        .build_cg_event(&PostedEvent::MouseButton {
+            button: 3,
+            down: true,
+            position: (100.0, 200.0),
+            click_state: 1,
+            event_number: 42,
+            flags: 0,
+        })
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&back)), CGEventType::OtherMouseDown);
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&back), CGEventField::MouseEventButtonNumber),
+        3
+    );
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&back), CGEventField::MouseEventNumber),
+        42
+    );
+
+    // 3. Continuous horizontal scroll wheel.
+    let scroll = sink
+        .build_cg_event(&PostedEvent::Scroll {
+            continuous: true,
+            vertical: 0,
+            horizontal: -30,
+            flags: 0,
+        })
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&scroll)), CGEventType::ScrollWheel);
+    assert_ne!(
+        CGEvent::integer_value_field(Some(&scroll), CGEventField::ScrollWheelEventIsContinuous),
+        0
+    );
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&scroll), CGEventField::ScrollWheelEventPointDeltaAxis2),
+        -30
+    );
+
+    // 4. Autorepeat KeyDown.
+    let key = sink
+        .build_cg_event(&PostedEvent::Key {
+            keycode: KVK_ANSI_A,
+            down: true,
+            autorepeat: true,
+            flags: CGEventFlags::MaskShift.bits() | NX_DEVICE_LSHIFT_MASK,
+        })
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&key)), CGEventType::KeyDown);
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&key), CGEventField::KeyboardEventKeycode),
+        i64::from(KVK_ANSI_A)
+    );
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&key), CGEventField::KeyboardEventAutorepeat),
+        1
+    );
+
+    // 5. Modifier-only FlagsChanged.
+    let fc = sink
+        .build_cg_event(&PostedEvent::FlagsChanged {
+            keycode: KVK_RIGHT_OPTION,
+            flags: CGEventFlags::MaskAlternate.bits() | NX_DEVICE_RALT_MASK,
+        })
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&fc)), CGEventType::FlagsChanged);
+    assert_eq!(
+        CGEvent::integer_value_field(Some(&fc), CGEventField::KeyboardEventKeycode),
+        i64::from(KVK_RIGHT_OPTION)
+    );
+    assert_eq!(
+        CGEvent::flags(Some(&fc)).bits(),
+        CGEventFlags::MaskAlternate.bits() | NX_DEVICE_RALT_MASK
+    );
+
+    // 6. Unicode surrogate pair round-trips via CGEventKeyboardGetUnicodeString.
+    let uni = sink
+        .build_cg_event(&PostedEvent::Unicode {
+            units: [0xD83D, 0xDE80],
+            len: 2,
+            down: true,
+        })
+        .unwrap();
+    let mut actual_len = 0;
+    let mut out = [0u16; 4];
+    // SAFETY: `actual_len` and `out` are valid stack buffers matching `out.len()`.
+    unsafe {
+        CGEvent::keyboard_get_unicode_string(
+            Some(&uni),
+            out.len() as _,
+            &mut actual_len,
+            out.as_mut_ptr(),
+        );
+    }
+    assert_eq!(actual_len, 2);
+    assert_eq!(&out[..2], &[0xD83D, 0xDE80]);
+
+    // 7. System double-click interval is read cleanly without prompting.
+    let interval = system_double_click_interval();
+    assert!((Duration::from_millis(50)..=Duration::from_secs(5)).contains(&interval));
+}
+
+#[test]
+#[ignore = "posts live CGEvent pointer moves on this Mac; run manually by coordinator"]
+fn live_move_pointer_and_restore() {
+    assert!(
+        crate::permission::post_events(),
+        "{}",
+        crate::permission::ACCESSIBILITY
+    );
+    let read_cursor = || {
+        let ev = CGEvent::new(None).expect("CGEvent::new(None)");
+        let pt = CGEvent::location(Some(&ev));
+        (pt.x, pt.y)
+    };
+    let before = read_cursor();
+    let outputs = super::display_rect::live_outputs().expect("live CoreGraphics displays");
+    let target = outputs
+        .iter()
+        .find(|o| {
+            before.0 >= f64::from(o.rect.left)
+                && before.0 < f64::from(o.rect.right)
+                && before.1 >= f64::from(o.rect.top)
+                && before.1 < f64::from(o.rect.bottom)
+        })
+        .map(|o| format!("display-{}", o.id))
+        .unwrap_or_default();
+    let mut injector = Injector::new(&target, "disabled").expect("Injector::new");
+    injector.settle_lookup(true);
+    let rect = injector.rect.expect("target display rectangle");
+    let dx: i16 = if before.0 + 16.0 < f64::from(rect.right - 1) {
+        12
+    } else {
+        -12
+    };
+    let dy: i16 = if before.1 + 16.0 < f64::from(rect.bottom - 1) {
+        8
+    } else {
+        -8
+    };
+    injector.apply(&Event::Relative { x: dx, y: dy }).unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+    let moved = read_cursor();
+    // Always restore the user's pointer to its exact original position before asserting.
+    let _ = objc2_core_graphics::CGWarpMouseCursorPosition(objc2_core_foundation::CGPoint::new(
+        before.0, before.1,
+    ));
+    std::thread::sleep(Duration::from_millis(30));
+    let after = read_cursor();
+
+    assert!(
+        (moved.0 - before.0).abs() >= 1.0 || (moved.1 - before.1).abs() >= 1.0,
+        "pointer did not move: before={before:?} moved={moved:?}"
+    );
+    assert!(
+        (after.0 - before.0).abs() <= 2.0 && (after.1 - before.1).abs() <= 2.0,
+        "pointer did not restore: before={before:?} after={after:?}"
+    );
+}

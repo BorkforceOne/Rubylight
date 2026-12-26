@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { texts } from './i18n/plugin.mjs';
-import { linux, targetDefines } from './vite.target';
+import { linux, macos, targetDefines } from './vite.target';
 
 // `npm run dev` proxies the API to a running host. The host only accepts
 // writes from its own origin, so the proxy presents that origin.
@@ -12,11 +12,11 @@ export default defineConfig({
   plugins: [
     texts(),
     svelte(),
-    // Linux staging must not package the default console after a Windows build.
-    linux && {
-      name: 'linux-package-target',
+    // Linux staging and the macOS start check must not take the default console after a Windows build.
+    (linux || macos) && {
+      name: 'package-target',
       generateBundle() {
-        this.emitFile({ type: 'asset', fileName: '.rubylight-target', source: 'linux' });
+        this.emitFile({ type: 'asset', fileName: '.rubylight-target', source: linux ? 'linux' : 'macos' });
       },
     },
   ],

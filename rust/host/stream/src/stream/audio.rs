@@ -330,7 +330,16 @@ impl Media {
             matches!(capture_mode, "system" | "game" | "display"),
             "unknown Audio source; choose System audio, Game only or Display app in Settings, Sound & controls"
         );
-        let muted = !super::config::audio_stream_enabled(&config)
+        // The stream keeps its sound track, silent: clients expect one beside the picture.
+        let uncaptured = cfg!(target_os = "macos");
+        if uncaptured {
+            s.launch.warnings.set(
+                "audio_capture",
+                "Sound isn't available on macOS yet; the stream is silent.",
+            );
+        }
+        let muted = uncaptured
+            || !super::config::audio_stream_enabled(&config)
             || (s.launch.role == Role::RemoteMonitor
                 && super::config::remote_monitor_audio_muted(&config));
         // A GameStream client may pick PCM, AC3 or E-AC3 in its ANNOUNCE; WebRTC is Opus.
@@ -657,7 +666,7 @@ impl Media {
                     // driver reset, format change or temporary disconnect.
                     if capture.is_none() && (!private_game || !sink.is_empty()) {
                         let formatted = route.set_channels(capture_channels);
-                        #[cfg(target_os = "linux")]
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
                         let opened =
                             route.open_capture(capture_channels, target_rate, &sink, trace);
                         #[cfg(windows)]

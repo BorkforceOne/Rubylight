@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, windowsHost } from '../../lib/platform';
   import { onMount } from 'svelte';
   import Panel from '../Panel.svelte';
   import StatusPill from '../StatusPill.svelte';
@@ -36,7 +36,7 @@
   {/snippet}
   {#if limiter}
     <div class="stack">
-      {#if !linuxHost}
+      {#if windowsHost}
       <dl class="facts">
         <dt>Configured</dt>
         <dd>{provider(limiter.configured_provider)}</dd>

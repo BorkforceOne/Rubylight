@@ -14,6 +14,13 @@ use crate::state::{Launch, Shared};
 /// configuration. Its AC3 and E-AC3 bits are FFmpeg's stereo probes as last
 /// run: [`probe_serverinfo_audio`] runs them first.
 pub fn offered(h: &Shared, config: &Config) -> Offered {
+    if cfg!(target_os = "macos") {
+        return Offered {
+            bandwidth_probe: bandwidth_probe(h, config),
+            pake_pairing: config.boolean("enable_pairing", true),
+            ..Offered::default()
+        };
+    }
     let dolby = std::env::current_exe()
         .ok()
         .and_then(|exe| crate::stream::audio_encoder::dolby_codecs_probed(exe.parent()?, 2));
@@ -23,6 +30,9 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
 /// Runs the FFmpeg probes serverinfo's [`offered`] reads, off the async task,
 /// when none is kept or a failure's retry is due.
 pub async fn probe_serverinfo_audio(_config: &Config) -> anyhow::Result<()> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
     let directory = crate::stream::audio_encoder::ffmpeg_directory()?;
     if crate::stream::audio_encoder::dolby_codecs_probed(&directory, 2).is_none() {
         tokio::task::spawn_blocking(move || {
@@ -500,6 +510,9 @@ fn rate_change(options: &std::collections::BTreeMap<String, String>) -> bool {
 /// `GET /capabilities`. The caller holds the host configuration's read lock:
 /// don't take `h.config` again.
 pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
+    if cfg!(target_os = "macos") {
+        return folders_features(h, config);
+    }
     [
         usb_feature(h, config),
         clipboard_image_feature(h, config),

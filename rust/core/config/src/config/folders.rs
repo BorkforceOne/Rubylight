@@ -19,7 +19,7 @@ pub fn valid_folder_id(id: &str) -> bool {
 /// verbatim path (`\\.\`, `\\?\`), a relative path, `.` or `..`, and a
 /// colon past the drive (an alternate data stream) are refused.
 pub fn valid_folder_root(path: &str) -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(local) = path.strip_prefix('/') {
         // Use the spelling the user supplied. Path::components erases some
         // repeated separators and dots. Never grant the whole filesystem.

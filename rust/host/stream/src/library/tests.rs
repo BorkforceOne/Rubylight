@@ -87,7 +87,8 @@ fn wait_for(condition: impl Fn() -> bool) {
 
 #[test]
 fn a_scan_runs_in_the_background_once_and_is_cached_until_stale() {
-    let directory = std::env::temp_dir().join(format!("scan-{}", uuid::Uuid::new_v4()));
+    let directory =
+        crate::state::test_support::test_temp_dir().join(format!("scan-{}", uuid::Uuid::new_v4()));
     // The scan is blocked, yet the requests return at once, and a second
     // request does not start a second scan.
     assert_eq!(refresh(&directory, gated_scan), None);
@@ -113,7 +114,8 @@ fn failing_scan() -> Scan {
 
 #[test]
 fn a_failed_scan_is_retried_in_thirty_seconds_and_keeps_the_last_good_result() {
-    let directory = std::env::temp_dir().join(format!("scan-{}", uuid::Uuid::new_v4()));
+    let directory =
+        crate::state::test_support::test_temp_dir().join(format!("scan-{}", uuid::Uuid::new_v4()));
     // Nothing yet: the failure leaves no result and no five-minute hold.
     assert_eq!(refresh(&directory, failing_scan), None);
     wait_for(|| !lock_caches()[&directory].running);
@@ -448,7 +450,8 @@ fn imports_persist_without_replacing_document_metadata_or_existing_customization
 
 #[test]
 fn the_cover_sweep_removes_only_unreferenced_own_covers_past_the_grace() {
-    let directory = std::env::temp_dir().join(format!("rubylight-sweep-{}", uuid::Uuid::new_v4()));
+    let directory = crate::state::test_support::test_temp_dir()
+        .join(format!("rubylight-sweep-{}", uuid::Uuid::new_v4()));
     let covers = directory.join("covers");
     std::fs::create_dir_all(&covers).unwrap();
     for name in [
@@ -554,8 +557,8 @@ fn tiny_bmp() -> Vec<u8> {
 #[test]
 fn a_launcher_cover_is_reconverted_when_its_source_changes() {
     let f = Fixture::new();
-    let directory =
-        std::env::temp_dir().join(format!("rubylight-launcher-stamp-{}", uuid::Uuid::new_v4()));
+    let directory = crate::state::test_support::test_temp_dir()
+        .join(format!("rubylight-launcher-stamp-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let source = directory.join("boxart.bmp");
     std::fs::write(&source, tiny_bmp()).unwrap();

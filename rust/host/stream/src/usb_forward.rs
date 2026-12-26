@@ -65,7 +65,7 @@ impl Vhci for Usbip {
         // socket must still work without reopening a privileged control node.
         #[cfg(target_os = "linux")]
         return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, Some(port));
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         usbip()?.detach(port, tcp_port, busid)
     }
     fn stop(&self, tcp_port: u16, busid: &str) -> Result<()> {
@@ -73,7 +73,7 @@ impl Vhci for Usbip {
         // socket must still work without reopening a privileged control node.
         #[cfg(target_os = "linux")]
         return butterpollo_win_io::input::UsbipDriver::close_owned(tcp_port, busid, None);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         usbip()?.stop(tcp_port, busid)
     }
 }

@@ -179,10 +179,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         .to_string_lossy();
     let tmp = parent.join(format!(".{name}.{}.tmp", hex::encode(random::<8>())));
     let result = (|| -> Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&tmp)?;
+        let mut options = std::fs::OpenOptions::new();
+        // Private keys are the user's alone, also in a folder others may read.
+        #[cfg(target_os = "macos")]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut f = options.create_new(true).write(true).open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);

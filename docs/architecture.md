@@ -31,6 +31,21 @@ Both hosts, the Moonlight protocol implementation, native helpers, the Windows s
 
 The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.com/RamazanKara/Rubylight/tree/2.0.0-rc.23) keeps its sources. The [Rust build](building.md) uses the workspace at the repository root; the service and the display and virtual gamepad drivers build as workspaces of their own, and Nightjar's protocol crate comes from `client/protocol` by path.
 
+## macOS host
+
+`rust/mac/` is the third platform implementation behind the same interfaces. The host streams
+H.264 and 8-bit HEVC with keyboard and mouse: ScreenCaptureKit captures, VideoToolbox encodes, and
+CoreGraphics events carry the input. Sound, controllers, HDR, Work, clips, streams to a browser,
+power controls and updates report that they aren't available; a stream is silent and says so.
+
+The host runs as the signed-in user, never as root. macOS has to allow it to record the screen and
+to control the Mac. It asks when a stream starts, never at startup, and a stream wakes the screen.
+
+Virtual displays use CoreGraphics' private `CGVirtualDisplay`, resolved when needed, so a macOS
+without it streams the Mac's own screen. One thread owns them all. macOS removes one only while the
+screen output is awake, so the owner holds it awake until the removal is seen. From 3840 pixels in
+width a virtual display is at double density, because macOS halves it otherwise.
+
 ## Linux frame and session ownership
 
 The host, stream loop and console API are shared. Cargo selects the platform implementation of

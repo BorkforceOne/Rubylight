@@ -9,8 +9,9 @@ import { settings as library } from './schema/library';
 import { settings as extensions } from './schema/extensions';
 import { ALWAYS_ON, DIAGNOSTICS, TRAILING_GROUPS, DEBUG_GROUP, asDebugSwitch, asDiagnostic } from './schema/main';
 import { AUTOMATIC_KEYS, GAMES_PAGE_KEY_SET, tierOf } from './schema/tiers';
-import { linuxHost } from './platform';
+import { linuxHost, macHost } from './platform';
 import { linuxSettings } from './schema/linux';
+import { macSettings } from './schema/macos';
 
 // Topics for search: a setting is found by its topic's name too. What people
 // see is the settings tabs below, which gather these topics.
@@ -78,7 +79,7 @@ const basicKeys = new Set([
 ]);
 
 const catalog = [...basics, ...video, ...display, ...library, ...extensions];
-const available = linuxHost ? linuxSettings(catalog) : catalog.filter(({ key }) => !key.startsWith('gamescope'));
+const available = macHost ? macSettings(catalog) : linuxHost ? linuxSettings(catalog) : catalog.filter(({ key }) => !key.startsWith('gamescope'));
 
 /** A known setting in a profile moved from the other host is never a custom key. */
 export const otherPlatform = new Set(catalog.map(({ key }) => key));

@@ -214,6 +214,10 @@ impl<'a> Host<'a> {
         })
     }
     fn steam(&self, argument: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        let started: anyhow::Result<()> = Err(anyhow::anyhow!(
+            "Steam account switching isn't available on macOS yet."
+        ));
         #[cfg(target_os = "linux")]
         let started = account::ask(&self.root, argument);
         #[cfg(windows)]
@@ -685,6 +689,12 @@ pub fn list(h: &Shared) -> Value {
     let left = left(h, account::user().as_deref(), account::marks());
     let answer = |accounts: Vec<Value>, problem: Option<&str>| json!({"status": true, "accounts": accounts, "problem": problem, "left": left});
     let Some(root) = account::installation() else {
+        #[cfg(target_os = "macos")]
+        return answer(
+            vec![],
+            Some("Steam account switching isn't available on macOS yet."),
+        );
+        #[cfg(not(target_os = "macos"))]
         return answer(vec![], Some("Steam was not found on this PC."));
     };
     let read = account::list(&root).and_then(|text| accounts::accounts(&text).ok());

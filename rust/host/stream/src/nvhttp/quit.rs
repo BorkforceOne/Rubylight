@@ -50,8 +50,8 @@ pub(crate) fn release_parked_pads(
     };
     #[cfg(windows)]
     return pads::released(&mut pads::System::open()?, release);
-    // evdev and UHID have no numbered XInput slots to wait for.
-    #[cfg(target_os = "linux")]
+    // evdev, UHID and macOS have no numbered XInput slots to wait for.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     release().map(|_| ())
 }
 /// Stop just this player's stream. The co-op slot stays available for a

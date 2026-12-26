@@ -313,7 +313,7 @@ impl RunningApp {
         let mut owned = if let Some(child) = &self.child {
             #[cfg(target_os = "linux")]
             let ids = child.group().members_in(processes);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let ids = child.process_ids()?;
             job_suspend_roots(&ids, processes, inspect_job_pid)
         } else {
@@ -391,7 +391,7 @@ impl RunningApp {
             let mut owned: BTreeMap<u32, u64> = if let Some(child) = &self.child {
                 #[cfg(target_os = "linux")]
                 let ids = child.group().members_in(processes);
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 let ids = child.process_ids()?;
                 processes
                     .iter()
@@ -830,7 +830,7 @@ impl RunningApp {
             }
         }
         if let Some(action) = imported {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 running.child = butterpollo_win_io::library::launch(
                     &action,
@@ -861,7 +861,7 @@ impl RunningApp {
             if ((cfg!(windows)
                 && target.to_ascii_lowercase().ends_with(".exe")
                 && !target.contains(['%', '!', '^']))
-                || (cfg!(target_os = "linux")
+                || (cfg!(any(target_os = "linux", target_os = "macos"))
                     && !target.contains(['$', '\\', '`', '*', '?', '[', ';', '|', '&', '>', '<'])))
                 && Path::new(target).is_absolute()
                 && butterpollo_win_io::files::local_volume(Path::new(target))
@@ -1013,7 +1013,7 @@ fn job_suspend_roots(
 /// through `cmd /c start` instead of having a leading `(` break scheme parsing.
 pub(crate) fn redirected_command(cmd: &str, output: &str) -> String {
     let inner = butterpollo_win_io::process::shell_command(cmd);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         // POSIX shells still perform substitutions in double quotes.
         let output = output.replace('\'', "'\\''");

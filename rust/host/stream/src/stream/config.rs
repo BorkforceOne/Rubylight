@@ -614,6 +614,10 @@ const APP_WINDOW_METHOD: &str = "capture_app_window_method";
 /// only method that captures one window; one set to another method uses WGC
 /// and says so (Automatic already is WGC for this).
 fn app_window_capture(config: &mut Config, warnings: &butterpollo_session::session::Warnings) {
+    if cfg!(target_os = "macos") {
+        warnings.clear(APP_WINDOW_METHOD);
+        return;
+    }
     if butterpollo_media_policy::app_window::settings(config).is_none() {
         warnings.clear(APP_WINDOW_METHOD);
         return;
@@ -1035,7 +1039,11 @@ mod tests {
             .insert("native-pen-touch".into(), serde_json::json!(true));
         let config = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
         assert!(config.boolean("native_pen_touch", false));
-        assert!(crate::extensions::offered(&f.host, &config).pen_barrel_roll);
+        // Overrides still resolve on macOS, but there is no pen injector to offer.
+        assert_eq!(
+            crate::extensions::offered(&f.host, &config).pen_barrel_roll,
+            !cfg!(target_os = "macos")
+        );
         let policy = butterpollo_input_policy::input_policy::Policy::resolve(&config).unwrap();
         assert!(policy.native_pen_touch);
     }

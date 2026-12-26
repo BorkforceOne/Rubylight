@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, windowsHost } from '../../lib/platform';
   import { returnFocus } from '../../lib/design/focus';
   import Badge from '../Badge.svelte';
   import Banner from '../Banner.svelte';
@@ -69,7 +69,7 @@
   const allowed = $derived(grantAllowedForDevice(device.enabled, saved, currentDraft) && diff.added.every(available));
   // Keep old grants visible for revocation even when the current host can't offer them.
   function available(key: GrantKey): boolean {
-    if (!linuxHost) return true;
+    if (windowsHost) return true;
     if (key === 'playback' || key === 'microphone' || key === 'terminal') return provisionable?.[key] === true;
     if (key === 'require_approval') return provisionable?.local_approval === true;
     return !['webcam', 'printer', 'usb', 'tablet', 'security_key'].includes(key);

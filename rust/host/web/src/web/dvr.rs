@@ -150,10 +150,14 @@ fn open_folder(h: &Shared) -> Response {
     if !dvr_store::writable(&dir) {
         return refused(Reason::IoError);
     }
-    let windows =
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let program = PathBuf::from("/usr/bin/open");
+    #[cfg(not(target_os = "macos"))]
+    let program = std::env::var_os("SystemRoot")
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from)
+        .join("explorer.exe");
     match butterpollo_win_io::process::Process::spawn_detached(
-        &windows.join("explorer.exe"),
+        &program,
         &[dir.into_os_string()],
         butterpollo_win_io::process::Target::User { elevated: false },
     ) {

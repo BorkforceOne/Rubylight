@@ -172,6 +172,11 @@ fn big_and_garbage_datagrams_on_the_real_socket_do_not_end_the_session() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let (mut handle, local) = real_handle(events.clone());
     let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
+    // Darwin limits each outgoing datagram to the socket's send buffer.
+    #[cfg(target_os = "macos")]
+    socket2::SockRef::from(&stranger)
+        .set_send_buffer_size(60_000)
+        .unwrap();
     // 3000 bytes overflowed the old 2 KB buffer, and Windows then fails the receive.
     for size in [3000, 9000, 60_000, 1, 40] {
         stranger.send_to(&vec![0x5a; size], local).unwrap();

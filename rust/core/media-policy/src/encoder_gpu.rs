@@ -18,6 +18,9 @@ pub const NVIDIA_VENDOR: u32 = 0x10de;
 pub const INTEL_VENDOR: u32 = 0x8086;
 /// What a Moonlight client sees when a launch finds no encoder: the host
 /// console has the specific reason.
+#[cfg(target_os = "macos")]
+pub const NO_ENCODER_LAUNCH: &str = "No video encoder is ready on this Mac. Another app may be using it; try again. If it keeps failing, restart Rubylight or the Mac. The Rubylight console says what went wrong.";
+#[cfg(not(target_os = "macos"))]
 pub const NO_ENCODER_LAUNCH: &str = "No video encoder is ready. Sign in at the PC and unlock it, then try again. If it keeps failing, set Video encoder in Settings, Picture on the PC to Automatic, or update the graphics driver. Rubylight needs an AMD (AMF), NVIDIA (NVENC) or Intel (Quick Sync) graphics card.";
 
 pub fn is_amd(vendor: u32) -> bool {
@@ -695,13 +698,18 @@ mod tests {
             assert!(!text.contains("or newer"), "{text}");
             assert!(!text.contains("2.6"), "{text}");
         }
-        assert!(NO_ENCODER_LAUNCH.starts_with("No video encoder is ready."));
-        assert!(NO_ENCODER_LAUNCH.contains("AMF"));
-        assert!(NO_ENCODER_LAUNCH.contains("NVENC"));
-        assert!(NO_ENCODER_LAUNCH.contains("Quick Sync"));
-        assert!(!NO_ENCODER_LAUNCH.contains("releases/tag"));
-        // At the Windows sign-in screen the encoder check fails with a good driver too.
-        let at = |step: &str| NO_ENCODER_LAUNCH.find(step).expect(step);
-        assert!(at("Sign in") < at("driver"));
+        #[cfg(target_os = "macos")]
+        assert!(!NO_ENCODER_LAUNCH.contains("AMD") && !NO_ENCODER_LAUNCH.contains("driver"));
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(NO_ENCODER_LAUNCH.starts_with("No video encoder is ready."));
+            assert!(NO_ENCODER_LAUNCH.contains("AMF"));
+            assert!(NO_ENCODER_LAUNCH.contains("NVENC"));
+            assert!(NO_ENCODER_LAUNCH.contains("Quick Sync"));
+            assert!(!NO_ENCODER_LAUNCH.contains("releases/tag"));
+            // At the Windows sign-in screen the encoder check fails with a good driver too.
+            let at = |step: &str| NO_ENCODER_LAUNCH.find(step).expect(step);
+            assert!(at("Sign in") < at("driver"));
+        }
     }
 }

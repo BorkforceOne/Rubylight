@@ -1,9 +1,8 @@
-//! Where the host keeps its profile on Windows.
+//! Where the host keeps its profile on each platform.
 use anyhow::{Context, Result};
-use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
+#[cfg(any(not(target_os = "macos"), test))]
+use std::{ffi::OsStr, path::Path};
 
 /// Rubylight's machine-wide folder, `%ProgramData%\Butterpollo`: the
 /// installed service's profile and what every profile on this PC shares.
@@ -28,14 +27,33 @@ fn xdg(variable: &str, default: &str) -> Option<PathBuf> {
             .join("rubylight"),
     )
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn data_root() -> PathBuf {
     PathBuf::from(std::env::var_os("PROGRAMDATA").unwrap_or_else(|| r"C:\ProgramData".into()))
         .join("Butterpollo")
 }
 
+#[cfg(target_os = "macos")]
+fn mac_profile() -> Result<PathBuf> {
+    let home = std::env::home_dir()
+        .filter(|path| path.is_absolute())
+        .context("The home directory is unavailable. Pass --config-dir to choose a profile.")?;
+    Ok(home.join("Library/Application Support/Rubylight"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn data_root() -> PathBuf {
+    mac_profile().unwrap_or_else(|_| PathBuf::from("/Library/Application Support/Rubylight"))
+}
+
 /// The installed service's profile, `%ProgramData%\Butterpollo\config`; on Linux
 /// `$XDG_CONFIG_HOME/rubylight`.
+#[cfg(target_os = "macos")]
+pub fn installed_profile() -> PathBuf {
+    data_root()
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn installed_profile() -> PathBuf {
     #[cfg(target_os = "linux")]
     if let Some(profile) = xdg("XDG_CONFIG_HOME", ".config") {
@@ -46,6 +64,12 @@ pub fn installed_profile() -> PathBuf {
 
 /// A portable host uses an existing `config` folder beside its executable,
 /// or `%LocalAppData%\ButterpolloRust\config` otherwise.
+#[cfg(target_os = "macos")]
+pub fn portable_profile() -> Result<PathBuf> {
+    mac_profile()
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn portable_profile() -> Result<PathBuf> {
     #[cfg(target_os = "linux")]
     if std::env::var_os("LOCALAPPDATA").is_none() {
@@ -62,6 +86,7 @@ pub fn portable_profile() -> Result<PathBuf> {
     )
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn portable_profile_at(executable: &Path, local_app_data: Option<&OsStr>) -> Result<PathBuf> {
     let directory = executable
         .parent()

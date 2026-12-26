@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { linuxHost } from '../../lib/platform';
+  import { posixHost } from '../../lib/platform';
   import type { LibraryDiscovery, LibrarySource } from '../../lib/api';
   import { LAUNCHER_GROUPS } from '../../lib/schema/library';
   import { groupAnchor } from '../../lib/settings-schema';
@@ -30,7 +30,7 @@
     rom: 'library_rom_auto_sync',
   };
   /** Shown order: the big launchers first, game folders and ROM folders last. */
-  export const LAUNCHER_ORDER: LibrarySource[] = linuxHost ? ['steam', 'epic', 'gog', 'local', 'rom'] : ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
+  export const LAUNCHER_ORDER: LibrarySource[] = posixHost ? ['steam', 'epic', 'gog', 'local', 'rom'] : ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
   /** Settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
   /** A launcher's options: its own group in Settings › Games, as Steam's. */
@@ -124,7 +124,7 @@
       const [found, stored, plugin] = await Promise.all([
         api.library.discovery(),
         api.config.get(),
-        linuxHost ? null : api.playnite.status().catch(() => null),
+        posixHost ? null : api.playnite.status().catch(() => null),
       ]);
       // A host that has not read its launchers yet answers without lists.
       catalog = { ...found, sources: found.sources ?? [], games: found.games ?? [] };

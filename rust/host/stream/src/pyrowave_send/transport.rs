@@ -406,7 +406,7 @@ static SEND_BUFFER_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) struct SendBuffer {
     /// Payload bytes the socket can hold. The socket starts at the floor.
     size: usize,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     capped: bool,
     /// The first resize is logged at info, a refused size once at warn.
     logged: bool,
@@ -416,7 +416,7 @@ pub(crate) struct SendBuffer {
 impl Default for SendBuffer {
     fn default() -> Self {
         Self {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             capped: false,
             size: butterpollo_win_io::net::SEND_BUFFER_DEFAULT,
             logged: false,
@@ -487,9 +487,8 @@ impl SendBuffer {
     }
 
     fn apply(&mut self, socket: &std::net::UdpSocket, bps: u64, size: usize) {
-        // Linux silently clamps SO_SNDBUF to net.core.wmem_max. Once a successful
-        // resize proved this ceiling, avoid two syscalls per picture for this stream.
-        #[cfg(target_os = "linux")]
+        // Once a resize found the kernel ceiling, avoid probing it every picture.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.capped {
             return;
         }
@@ -518,19 +517,30 @@ impl SendBuffer {
         // Record the size only once the kernel took it and read-back confirms the
         // resulting size: recording first or on read-back error would mask a partial
         // or failed resize and prevent retrying.
-        match socket.set_send_buffer_size(size) {
+        #[cfg(target_os = "macos")]
+        let resized = butterpollo_win_io::net::grow_send_buffer(&socket, kernel, size);
+        #[cfg(any(windows, target_os = "linux"))]
+        let resized = socket.set_send_buffer_size(size);
+        match resized {
             Ok(()) => {
                 let Ok(actual) = payload_capacity(&socket) else {
                     return;
                 };
                 self.size = actual;
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if actual < size {
                     self.capped = true;
+                    #[cfg(target_os = "linux")]
                     tracing::debug!(
                         requested = size,
                         granted = actual,
                         "video send buffer limited by net.core.wmem_max"
+                    );
+                    #[cfg(target_os = "macos")]
+                    tracing::debug!(
+                        requested = size,
+                        granted = actual,
+                        "Darwin limited the video send buffer"
                     );
                 }
                 if !self.logged {
@@ -739,6 +749,18 @@ mod tests {
             let socket = socket2::SockRef::from(&socket);
             socket.set_send_buffer_size(requested).unwrap();
             socket.send_buffer_size().unwrap() / 2
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let socket = socket2::SockRef::from(&socket);
+            // Probe independently from the floor upwards, stopping at Darwin's cap.
+            for mib in 1..=(requested >> 20) {
+                if socket.set_send_buffer_size(mib << 20).is_err() {
+                    break;
+                }
+            }
+            socket.send_buffer_size().unwrap()
         }
         #[cfg(windows)]
         {

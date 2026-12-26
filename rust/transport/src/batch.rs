@@ -87,7 +87,7 @@ pub struct Batch {
 impl Default for Batch {
     fn default() -> Self {
         Self {
-            offload: true,
+            offload: !cfg!(target_os = "macos"),
             gso_fallback_batches: None,
             unsegmented: None,
             warned_offload: false,
@@ -137,7 +137,7 @@ impl Batch {
         wait: std::time::Duration,
         enobufs_wait: std::time::Duration,
     ) {
-        self.offload = true;
+        self.offload = !cfg!(target_os = "macos");
         self.frame = Some(FrameRetryBudget::new(wait, enobufs_wait));
     }
 
@@ -542,7 +542,7 @@ impl Batch {
         } else {
             0
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let accepted = 0;
         let mut sent = 0;
         for (index, packet) in packets.enumerate() {
@@ -636,7 +636,7 @@ pub struct Segments {
 impl Default for Segments {
     fn default() -> Self {
         Self {
-            offload: true,
+            offload: !cfg!(target_os = "macos"),
             system_calls: 0,
             segmented: None,
         }
@@ -799,6 +799,7 @@ impl Segmented {
             .is_none_or(|s| s.peer != peer || s.size != size || s.source != source)
         {
             let mut control = Ancillary::default();
+            #[cfg(not(target_os = "macos"))]
             control.segment(size);
             if let Some(ip) = source {
                 control.source(ip);
@@ -828,6 +829,8 @@ pub(super) fn send_from(
             .map_err(|e| Code(e.raw_os_error().unwrap_or(INVALID.0)));
     };
     let mut control = Ancillary::default();
+    #[cfg(target_os = "macos")]
+    crate::platform::check_source(source)?;
     control.source(source);
     send_message(
         socket,

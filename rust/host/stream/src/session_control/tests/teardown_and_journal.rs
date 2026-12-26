@@ -520,7 +520,7 @@ fn prevent_delete(path: &std::path::Path, _share: u32) -> impl FnOnce() {
             .unwrap();
         move || drop(held)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::fs::PermissionsExt;
         let folder = path.parent().unwrap();

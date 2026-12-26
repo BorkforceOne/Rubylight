@@ -1,7 +1,7 @@
 <script lang="ts">
   import { linuxWindowHint } from '../../lib/schema/linux';
   import { virtualDisplayLayouts, VIRTUAL_DISPLAY_MODES } from '../../lib/virtual-display';
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, posixHost, windowsHost } from '../../lib/platform';
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
   import DisplayLayoutPreview from '../settings/DisplayLayoutPreview.svelte';
@@ -167,7 +167,7 @@
           class="input mono"
           autocomplete="off"
           spellcheck="false"
-          placeholder={linuxHost ? 'game' : 'game.exe'}
+          placeholder={posixHost ? 'game' : 'game.exe'}
           bind:value={() => draft.text('capture-window-exe'), (value) => draft.setText('capture-window-exe', value)}
         />
       </Field>
@@ -187,7 +187,7 @@
         hint="Action to take if no matching window reopens within 5 seconds."
         options={CLOSED}
       />
-      {#if !linuxHost}
+      {#if windowsHost}
         <ChoiceField
           {draft}
           key="capture-window-frame"

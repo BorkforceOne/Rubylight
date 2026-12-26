@@ -1,6 +1,6 @@
 <script lang="ts">
   import FailureText from '../components/FailureText.svelte';
-  import { linuxHost } from '../lib/platform';
+  import { linuxHost, macHost, posixHost } from '../lib/platform';
   import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Icon from '../components/Icon.svelte';
@@ -544,8 +544,8 @@
     // Only poll /api/metadata while encoder probing is pending; once finished, stop polling
     // so Home does not trigger periodic DXGI/WASAPI/VDD enumeration during gaming.
     if (metadataNeedsPoll() || !(session.live?.streams ?? 0)) startMetadataPoll();
-    const stopCoop = linuxHost ? undefined : poll(refreshCoop, 3000);
-    const stopGuests = poll(refreshDeviceGuests, 2000);
+    const stopCoop = posixHost ? undefined : poll(refreshCoop, 3000);
+    const stopGuests = macHost ? undefined : poll(refreshDeviceGuests, 2000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !live && !stopMetadata) {
         void marked(loadMetadata).then(syncMetadataPoll);
@@ -558,7 +558,7 @@
       stopSessions();
       stopMetadataPoll();
       stopCoop?.();
-      stopGuests();
+      stopGuests?.();
     };
   });
 </script>
@@ -675,7 +675,7 @@
   <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} browserReady={Boolean(metadata?.webrtc?.running && !unavailable)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
-{#if sessions && !sessionsError && !streams.length && !firstRun}
+{#if !macHost && sessions && !sessionsError && !streams.length && !firstRun}
   <RecentClips justFinished={playedHere} />
   <StreamTipCard />
 {/if}
@@ -743,7 +743,7 @@
   </nav>
 {/snippet}
 
-{#if workFirst}{@render workstations()}{/if}
+{#if workFirst && !macHost}{@render workstations()}{/if}
 
 <section class="games" aria-label="Games">
   <div class="games-heading">
@@ -778,7 +778,7 @@
 {#if invites && paired}
   <InviteCard {invites} onchange={syncInvites} />
 {/if}
-{#if !workFirst}{@render workstations()}{/if}
+{#if !workFirst && !macHost}{@render workstations()}{/if}
 
 <style>
   .anchor {

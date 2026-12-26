@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost } from '../../lib/platform';
+  import { linuxHost, windowsHost, macHost } from '../../lib/platform';
   import { onMount, tick, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
@@ -96,7 +96,7 @@
       draft.perm = withAccess(draft.perm, next);
       // A preset decides co-op too (Play games and Everything join, Watch only does not),
       // except that a device turned off stays off.
-      if (!linuxHost) draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
+      if (windowsHost) draft.coop_join = coopJoinAfterAccess(draft.coop_join, draft.perm);
     }
   }
 
@@ -170,6 +170,8 @@
   }
 
   onMount(() => {
+    loadHostConfig();
+    if (macHost) return;
     api.displays
       .devices()
       .then((list) => (displays = list))
@@ -177,14 +179,13 @@
         displays = [];
         displaysError = `Could not list displays: ${reason(error)}`;
       });
-    if (!linuxHost) api.clients
+    if (windowsHost) api.clients
       .hdrProfiles()
       .then((result) => (profiles = result.profiles.map((profile) => profile.filename)))
       .catch((error: unknown) => {
         profiles = [];
         profilesError = `Could not list color profiles: ${reason(error)}`;
       });
-    loadHostConfig();
   });
 
   const profileOptions = $derived.by(() => {
@@ -353,7 +354,7 @@
   <section>
     <h3>Permissions</h3>
     <AccessChoice legend="This device can" custom value={access} onchange={chooseAccess} />
-    {#if !linuxHost}
+    {#if windowsHost}
       <Toggle
         label="Can join co-op games"
         hint={launches
@@ -379,6 +380,7 @@
   </section>
   </details>
 
+  {#if !macHost}
   <details class="override" bind:open={displayOpen}><summary>Display for this device {#if modeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} onarrange={applyDisplayArrangement} />
@@ -487,7 +489,7 @@
   </section>
   </details>
 
-  {#if !linuxHost || draft.ltr_frames}
+  {#if windowsHost || draft.ltr_frames}
   <details class="override" bind:open={encoderOpen}><summary>Encoder for this device {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
@@ -538,7 +540,7 @@
   </section>
   </details>
 
-  {#if !linuxHost || draft.background_stream}
+  {#if windowsHost || draft.background_stream}
   <details class="override" bind:open={backgroundOpen}><summary>Play in the background</summary>
   <section>
     <Toggle
@@ -561,7 +563,7 @@
         hint="Sends 10-bit SDR instead of HDR when this device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
         bind:value={draft.prefer_10bit_sdr}
       />
-      {#if !linuxHost}
+      {#if windowsHost}
       <Field
         label="HDR color profile"
         id="{uid}-profile"
@@ -600,6 +602,8 @@
     </p>
   </section>
   </details>
+
+  {/if}
 
   <!-- Nothing to save, no bar, as on a game's page. -->
   {#if hasEdits || saving}

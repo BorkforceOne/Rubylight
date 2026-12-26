@@ -1,6 +1,7 @@
 <script lang="ts">
   import FailureText from '../FailureText.svelte';
-  import { linuxHost } from '../../lib/platform';
+  import Unavailable from '../Unavailable.svelte';
+  import { windowsHost, MAC_UNAVAILABLE, macHost } from '../../lib/platform';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
@@ -38,7 +39,7 @@
   const idle = $derived(power ? idleSleep(power) : null);
   const notes = $derived(power ? systemNotes(power) : []);
   const changes = $derived(power?.fix.changes ?? []);
-  const offered = $derived(!linuxHost && power?.fix.fast_startup_off_offered === true);
+  const offered = $derived(windowsHost && power?.fix.fast_startup_off_offered === true);
   const pending = $derived(power?.fix.running === true || awaiting !== null);
   const last = $derived(power?.fix.last ?? null);
 
@@ -100,6 +101,7 @@
     await load(refresh);
   }
   onMount(() => {
+    if (macHost) return;
     const visibility = () => {
       clearTimeout(timer);
       if (document.hidden) requestId++;
@@ -111,6 +113,9 @@
   });
 </script>
 
+{#if macHost}
+  <Unavailable {title} {id} text={MAC_UNAVAILABLE.power} />
+{:else}
 <Panel {title} {id} level={3} description="Wake this PC from a device, and let it sleep when nobody uses it.">
   {#snippet actions()}
     {#if ready}<StatusPill status={ready.status} label={ready.label} />{/if}
@@ -189,7 +194,7 @@
 
       <dl class="facts">
         <dt>Sleep</dt><dd>{sleepState(power)}</dd>
-        {#if !linuxHost}<dt>Fast Startup</dt><dd>{fastStartup(power)}</dd>{/if}
+        {#if windowsHost}<dt>Fast Startup</dt><dd>{fastStartup(power)}</dd>{/if}
         <dt>Sleep after idle</dt>
         <dd>
           <span class="tone-{idle.tone}">{idle.title}</span>
@@ -206,6 +211,7 @@
     </div>
   {:else}<LoadState error={loadError} what="the wake status" slow="The first check reads every network adapter and can take half a minute." onretry={() => load(true)} />{/if}
 </Panel>
+{/if}
 
 <style>
   /* Setting rows reach the panel's edges, above the status. */

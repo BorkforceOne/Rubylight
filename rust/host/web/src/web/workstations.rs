@@ -35,10 +35,12 @@ pub(super) const STORE_APPS: &str = "/api/workstations/store-apps";
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
+    #[cfg(any(test, not(target_os = "macos")))]
     Pass,
     Blocked,
     #[cfg(any(windows, test))]
     Unknown,
+    #[cfg(any(test, not(target_os = "macos")))]
     Pending,
 }
 
@@ -69,6 +71,19 @@ struct ProviderHints {
     children: Option<bool>,
     child_busy: Option<bool>,
     listener: Option<bool>,
+}
+
+#[cfg(target_os = "macos")]
+fn discover(_: &Shared) -> (ProviderHints, Vec<Check>) {
+    (
+        ProviderHints::default(),
+        vec![Check::new(
+            "provider",
+            State::Blocked,
+            "Work",
+            butterpollo_stream::workstation::MACOS_UNAVAILABLE,
+        )],
+    )
 }
 
 #[cfg(windows)]
@@ -589,6 +604,9 @@ enum EndBackgroundGameAction {
 /// Whether a game can start in the background on this PC, and why not. The console locks the
 /// switches for it by this answer, and a launch goes by the same one.
 pub(super) fn background_start(h: &Shared) -> Value {
+    if cfg!(target_os = "macos") {
+        return json!({"open": false, "closed": "not_ready", "reason": "Background games aren't available on macOS yet."});
+    }
     json!(mode::Offer::from(
         butterpollo_stream::workstation::games::closed(h)
     ))
@@ -963,6 +981,22 @@ pub(super) async fn store_apps(method: Method) -> Response {
 }
 
 pub(super) async fn handle(h: Shared, mut method: Method, mut body: Bytes) -> Response {
+    if cfg!(target_os = "macos") {
+        if method != Method::GET || !body.is_empty() {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                butterpollo_stream::workstation::MACOS_UNAVAILABLE,
+            );
+        }
+        let (_, checks) = discover(&h);
+        return response(
+            StatusCode::OK,
+            json!({
+                "enabled": false, "checks": checks, "background_start": background_start(&h),
+                "setup_state": "blocked", "setup_message": butterpollo_stream::workstation::MACOS_UNAVAILABLE,
+            }),
+        );
+    }
     let mut guidance = None;
     if method == Method::POST
         && body.len() <= 1024
@@ -1663,6 +1697,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn an_open_session_is_no_leftover_and_its_missing_application_is_named() {
         use butterpollo_stream::state::test_support::Fixture;
@@ -1761,6 +1796,7 @@ mod tests {
         rows.iter().find(|row| row["id"] == id).unwrap()
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn before_a_start_nothing_that_only_the_start_answers_offers_a_repair() {
         let policy = WorkstationProvisioning {
@@ -1784,6 +1820,7 @@ mod tests {
 
     /// Step 2 of the setup asks for an application. A check that failed for another reason,
     /// such as a child session in use, must not ask for one too.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn no_check_asks_for_an_application() {
         let blocked = Discovery {
@@ -1838,6 +1875,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn no_new_check_is_offered_before_windows_has_signed_out() {
         let f = with_setup(&WorkstationProvisioning {
@@ -1856,6 +1894,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_refused_setup_always_leaves_a_way_into_it() {
         let f = with_setup(&WorkstationProvisioning {
@@ -1893,6 +1932,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn the_child_session_of_the_running_check_is_no_stranger() {
         let f = with_setup(&one_application());
@@ -1937,6 +1977,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_refused_start_names_its_reason_on_top_and_on_the_row() {
         let policy = WorkstationProvisioning {
@@ -1973,6 +2014,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_setup_that_cannot_be_read_is_not_mistaken_for_an_empty_one() {
         let f = with_setup(&one_application());
@@ -2007,6 +2049,7 @@ mod tests {
     }
 
     /// Work without sound makes sure that nothing can be heard, and can fail at that too.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_start_refused_over_sound_that_is_off_is_not_shown_as_passed() {
         let f = with_setup(&WorkstationProvisioning {
@@ -2020,6 +2063,7 @@ mod tests {
         assert_eq!(check(&page, "audio")["detail"], reason);
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn a_session_that_lost_its_isolation_is_named_on_its_row() {
         let f = with_setup(&one_application());
@@ -2032,6 +2076,7 @@ mod tests {
         assert_eq!(check(&page, "isolation")["detail"], page["setup_message"]);
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn workstations_endpoint_exposes_agent_controls_without_active_work_session() {
         use butterpollo_session::mcp_bridge::unix_time_ms;

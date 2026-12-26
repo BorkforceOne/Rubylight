@@ -600,6 +600,28 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn serverinfo_names_the_mac_without_offering_uncapturable_audio_or_input() {
+        let f = crate::state::test_support::Fixture::new();
+        let plain = f.client(u32::MAX);
+        for client in [None, Some(&plain)] {
+            let body = serverinfo_xml(&f.host, client).await;
+            assert!(
+                body.contains("<HostPlatform>macos</HostPlatform>"),
+                "{body}"
+            );
+            for field in [
+                rubylight_protocol::audio_ext::CODECS_SERVERINFO_FIELD,
+                rubylight_protocol::gamepad_override::GAMEPAD_OVERRIDE_SERVERINFO_FIELD,
+                rubylight_protocol::keyboard_layout::SERVERINFO_FIELD,
+            ] {
+                assert!(!body.contains(&format!("<{field}>")), "{body}");
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn serverinfo_always_advertises_audio_passthrough_codecs() {
         let tag = format!(

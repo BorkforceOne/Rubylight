@@ -176,6 +176,10 @@ fn a_batch_goes_out_in_order_in_fewer_writes_than_datagrams() {
         sizes.len(),
         batch.segments.system_calls
     );
+    // Darwin has no UDP segmentation. Its fallback sends one datagram per call.
+    #[cfg(target_os = "macos")]
+    assert_eq!(batch.segments.system_calls, sizes.len() as u64);
+    #[cfg(any(windows, target_os = "linux"))]
     assert_eq!(batch.segments.system_calls, 4);
 }
 

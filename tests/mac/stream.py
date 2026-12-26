@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""End-to-end streams on macOS: a private host on loopback, driven by rust/tests/interop.py with a decoding client.
+
+usage: stream.py HOST_EXE CLIENT_EXE [--codec h264] [--mode 1920x1080x60] [--seconds 10] [--config KEY=VALUE]
+
+CLIENT_EXE is nightjar-cli, built from client/protocol with `--features ffmpeg`. It wakes the Mac's screen. The Mac
+has to be unlocked, and the program this runs from (a terminal) needs Screen Recording. A window that changes with
+every refresh (motion.m) keeps the pictures coming; the host's own settings and other running hosts stay untouched.
+"""
+import argparse, os, pathlib, re, subprocess, sys, tempfile, time
+import requests, urllib3
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from start import ROOT, start, stop, write_profile  # noqa: E402
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+def cpu(pid):
+    """Seconds of processor time a process has used."""
+    parts = [float(p) for p in subprocess.check_output(['ps', '-o', 'cputime=', '-p', str(pid)], text=True).strip().split(':')]
+    return sum(p * 60 ** i for i, p in enumerate(reversed(parts)))
+
+
+def main():
+    p = argparse.ArgumentParser(); p.add_argument('exe'); p.add_argument('client')
+    p.add_argument('--codec', action='append'); p.add_argument('--mode', action='append'); p.add_argument('--config', action='append', default=[])
+    p.add_argument('--seconds', type=int, default=10); p.add_argument('--bitrate', type=int, default=30000)
+    p.add_argument('--port', type=int, default=42689); p.add_argument('--min-fps-share', type=float, default=.9)
+    p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
+    a = p.parse_args(); failed = 0
+    work = a.keep or pathlib.Path(tempfile.mkdtemp(prefix='rl-stream-')); work.mkdir(parents=True, exist_ok=True); work = work.resolve()
+    motion = work / 'motion'
+    subprocess.run(['cc', '-fobjc-arc', '-O2', '-framework', 'AppKit', '-framework', 'QuartzCore', str(pathlib.Path(__file__).with_name('motion.m')), '-o', str(motion)], check=True)
+    profile = work / 'config'; write_profile(profile, a.port)
+    with (profile / 'sunshine.conf').open('a') as conf: conf.writelines(line.replace('=', ' = ', 1) + '\n' for line in a.config)
+    log = work / 'host.log'; print('logs in', work, flush=True)
+    with log.open('w') as out:
+        host, took = start(str(pathlib.Path(a.exe).resolve(strict=True)), profile, a.port, out)
+        moving = subprocess.Popen([str(motion)])
+        try:
+            for codec in a.codec or ['h264', 'hevc']:
+                for mode in a.mode or ['1920x1080x60']:
+                    w, h, fps = mode.split('x'); case = work / f'{codec}-{mode}'; case.mkdir()
+                    env = dict(os.environ, BUTTERPOLLO_TEST_HOST='127.0.0.1', BUTTERPOLLO_TEST_PORT=str(a.port), BUTTERPOLLO_TEST_MATCH_DISPLAY='1',
+                               BUTTERPOLLO_TEST_CLIENT_EXE=str(pathlib.Path(a.client).resolve(strict=True)), BUTTERPOLLO_TEST_TIMING_CSV=str(case / 'frames.csv'),
+                               BUTTERPOLLO_TEST_MIN_FPS=str(round(int(fps) * a.min_fps_share)), BUTTERPOLLO_TEST_FIRST_FRAME=str(case / 'first.yuv'))
+                    used, began = cpu(host.pid), time.monotonic()
+                    run = subprocess.run([sys.executable, str(ROOT / 'rust/tests/interop.py'), str(case), codec, w, h, fps, str(a.seconds), str(a.bitrate), '4'],
+                                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=a.seconds + 90)
+                    (case / 'interop.log').write_text(run.stdout); alive = host.poll() is None
+                    ok = run.returncode == 0 and alive; failed += not ok
+                    load = round((cpu(host.pid) - used) / (time.monotonic() - began) * 100) if alive else None
+                    print(f"{'PASS' if ok else 'FAIL'} {codec} {mode}, host CPU {load}% of one core", flush=True)
+                    print('\n'.join(run.stdout.splitlines()[-25:]), flush=True)
+                    if not alive: raise RuntimeError(f'the host ended with {host.returncode}')
+            print(f'stopped in {stop(host):.2f} s')
+        finally:
+            moving.kill(); moving.wait()
+            if host.poll() is None: host.kill(); host.wait()
+    text = log.read_text(errors='replace') + ''.join(f.read_text(errors='replace') for f in profile.rglob('*.log'))
+    print('warnings and errors in the log:'); print('\n'.join(sorted({re.sub(r'^\S+\s+', '', l)[:300] for l in text.splitlines() if ' WARN ' in l or ' ERROR ' in l or 'panicked' in l})) or '  none')
+    sys.exit(bool(failed))
+
+
+if __name__ == '__main__': main()

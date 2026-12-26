@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { linuxHost } from '../lib/platform';
+  import Unavailable from '../components/Unavailable.svelte';
+  import { linuxHost, windowsHost, MAC_UNAVAILABLE, macHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Badge from '../components/Badge.svelte';
   import Banner from '../components/Banner.svelte';
@@ -230,7 +231,7 @@
   const suggestAccess = $derived(
     Boolean(
       status?.enabled &&
-        (!linuxHost || status.setup_state === 'ready') &&
+        (windowsHost || status.setup_state === 'ready') &&
         !stale &&
         !status.access.emergency &&
         status.checks.length &&
@@ -445,6 +446,7 @@
   }
 
   onMount(() => {
+    if (macHost) return;
     const initialLoad = () => {
       if (document.hidden) return;
       document.removeEventListener('visibilitychange', initialLoad);
@@ -963,6 +965,12 @@
   }
 </script>
 
+{#if macHost}
+<div class="page">
+  <PageHeader title="Workstations" />
+  <Unavailable text={MAC_UNAVAILABLE.work} />
+</div>
+{:else}
 <div class="page">
   {#snippet openWork()}
     {#if workUrl}<Button icon="external" href={workUrl}>Open Work</Button>{/if}
@@ -1181,7 +1189,7 @@
     </section>
 
     <div class="options">
-      {#if !linuxHost && !stale}
+      {#if windowsHost && !stale}
         <BackgroundGames
           mode={status.background_mode}
           start={status.background_start}
@@ -1192,7 +1200,7 @@
           onstop={handleStopBackgroundGame}
         />
       {/if}
-      {#if !linuxHost}
+      {#if windowsHost}
         <ProfilePanel
           saved={status.access.profile}
           bind:draft={profileDraft}
@@ -1391,6 +1399,7 @@
     </Button>
   {/snippet}
 </Dialog>
+{/if}
 
 <style>
   .page {

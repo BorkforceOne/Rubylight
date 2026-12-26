@@ -84,6 +84,7 @@ External SDKs are not a port of the original host:
 - NVIDIA RTX Video SDK 1.1.0 (NVIDIA RTX Video SDK License, proprietary), only in the NVIDIA component (`rust/build.ps1 -Nvidia`; unsigned, `rubylight-nvidia-component-<version>.zip` on each release, downloaded only at the user's request): archive SHA-256 `abf4f34e2b5a618e355b0d5a0365d8ecc3db4396e756e4c850a867e1ae2ed69e` from NVIDIA NGC. The adapter `rust/truehdr-runtime` (`butterpollo_truehdr.dll`, GPL-3.0, ours) links NVIDIA's NGX import library, and the component ships `nvngx_truehdr.dll` and `nvngx_vsr.dll` unmodified beside it with the SDK licence. The signed build contains none of it ([code signing policy](../docs/code-signing-policy.md#the-nvidia-component)). The per-application design of the image enhancements, the pre-encode slot RTX HDR takes first, and the scaled bilinear downsample proxy and matched-sample residual resolve for RTX Video enhancement (`rust/core/media-policy/src/nvidia_enhance.rs`, `rust/host/stream/src/nvidia_enhance.rs`, `rust/windows/graphics/src/rtx_video.rs`, `rust/windows/abi/src/shaders/rtx_video.hlsl`) follow [AlkaidLab/foundation-sunshine](https://github.com/AlkaidLab/foundation-sunshine)'s `src/platform/windows/image_enhancement/` (including `dlss_nr/hdr_filter.cpp`, GPL-3.0, Foundation Sunshine authors); the NVIDIA component's design (`rust/core/media-policy/src/nvidia_component.rs`, `rust/host/stream/src/nvidia_component.rs`, `rust/windows/graphics/src/nvidia_enhance.rs`) follows its `docs/native_sideload_components.md`, and the adapter's NGX set-up (data and feature paths, multithread protection, scratch-memory check, 400 to 2000 nit peak) its `src/platform/windows/image_enhancement/rtx_hdr/adapter/src/truehdr_adapter.cpp`.
 - usbip-win2 0.9.8.1 (BSD-2-Clause, Copyright 2021-2026 Vadym Hrynchyshyn), https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1. The original `USBip-0.9.8.1-x64.exe` is bundled unchanged with SHA-256 `38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a`. Its Authenticode signature is verified before packaging and installation. It contains the upstream Microsoft-signed drivers and original bundled runtime/license materials. The full BSD notice is shipped in `drivers/usbip/LICENSE.txt` and `licenses/usbip-win2.txt`. Rubylight's optional setup wrapper was added on 2026-10-13; the third-party installer is not modified or re-signed.
 - Windows GPU, audio, input, service and security APIs are imported through Microsoft's Rust `windows` crate. Vulkan headers define the PyroWave ABI; Vulkan is supplied by the installed graphics driver.
+- The macOS host calls Apple's ScreenCaptureKit, VideoToolbox, CoreGraphics, CoreMedia, CoreVideo and Foundation through the [objc2](https://github.com/madsmtm/objc2) crates (`objc2-*`, `block2`, `dispatch2`; Zlib, Apache-2.0 or MIT; `objc2` itself MIT, Mads Marquart and contributors). The frameworks are part of macOS and are not shipped.
 - The host compiles its embedded HLSL GPU conversion shaders through Windows' D3DCompiler API. These shaders are part of Rubylight's source; the Windows compiler and GPU driver remain system dependencies.
 
 The standalone C programs under `rust/tests` are independent interoperability fixtures. Moonlight-common-c, nanors, FFmpeg decoding, OpenSSL and Opus are used by these fixtures and are not compiled as original host implementation code.
@@ -608,6 +609,12 @@ The Linux conversion shader uses the same Sunshine HLG curve as the Windows host
 built DRM module is GPL-2.0-only. See [NOTICE](../NOTICE) for file credits and the
 [Punktfunk](https://github.com/punktfunk/punktfunk) and [Moonshine](https://github.com/hgaiser/moonshine)
 design references.
+
+The macOS host (`rust/mac`, 2026-12-26) shares and adapts files of the Linux host, and so builds on
+the same work by [Joar Fogler](https://github.com/RamazanKara/Rubylight/pull/337) and
+ouryuk ([#366](https://github.com/RamazanKara/Rubylight/pull/366),
+[#365](https://github.com/RamazanKara/Rubylight/pull/365)) under GPL-3.0-only. See
+[NOTICE](../NOTICE).
 
 ## NVIDIA Optical Flow interface
 

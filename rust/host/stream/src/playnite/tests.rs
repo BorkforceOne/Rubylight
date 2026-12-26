@@ -464,8 +464,8 @@ fn fullscreen_connection_sets_environment_without_starting_a_second_game() {
 
 #[test]
 fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
-    let target =
-        std::env::temp_dir().join(format!("butterpollo-playnite-{}", uuid::Uuid::new_v4()));
+    let target = crate::state::test_support::test_temp_dir()
+        .join(format!("butterpollo-playnite-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&target).unwrap();
     assert!(needs_update("0.4.14", &target));
     std::fs::write(target.join("extension.yaml"), "Version: 0.4.14").unwrap();
@@ -484,7 +484,8 @@ fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
 
 #[test]
 fn plugin_copy_publishes_the_version_only_after_the_module() {
-    let root = std::env::temp_dir().join(format!("butterpollo-playnite-{}", uuid::Uuid::new_v4()));
+    let root = crate::state::test_support::test_temp_dir()
+        .join(format!("butterpollo-playnite-{}", uuid::Uuid::new_v4()));
     let source = root.join("packaged");
     let target = root.join("Çağrı/Extensions/SunshinePlaynite");
     std::fs::create_dir_all(&source).unwrap();
@@ -618,7 +619,7 @@ const PNG_1X1: &[u8] = &[
 #[test]
 fn artwork_conversion_waits_when_the_pass_budget_is_spent() {
     let f = crate::state::test_support::Fixture::new();
-    let source = std::env::temp_dir().join(format!(
+    let source = crate::state::test_support::test_temp_dir().join(format!(
         "rubylight-playnite-png-{}.png",
         uuid::Uuid::new_v4()
     ));
@@ -664,15 +665,15 @@ mod artwork_tests {
     #[test]
     fn playnite_png_rejects_reparse_junction_and_oversized_files_and_caches_valid_cover() {
         let f = crate::state::test_support::Fixture::new();
-        let temp =
-            std::env::temp_dir().join(format!("rubylight-playnite-hsc07-{}", uuid::Uuid::new_v4()));
+        let temp = crate::state::test_support::test_temp_dir()
+            .join(format!("rubylight-playnite-hsc07-{}", uuid::Uuid::new_v4()));
         let real_dir = temp.join("RealArt");
         std::fs::create_dir_all(&real_dir).unwrap();
         let real_art = real_dir.join("cover.png");
         std::fs::write(&real_art, PNG_1X1).unwrap();
 
         let junction = temp.join("JunctionArt");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         std::os::unix::fs::symlink(&real_dir, &junction).unwrap();
         #[cfg(windows)]
         {

@@ -1,5 +1,6 @@
 //! Windows physical/virtual display topology, arrangement, recovery, and HDR calibration profiles.
 //!
+//! On macOS this crate re-exports `rubylight-mac-display`.
 //! On Linux this crate re-exports `rubylight-linux-display`, which offers the same API over the
 //! Linux system services, so the host crates name one path on both platforms.
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -7,6 +8,8 @@
 
 #[cfg(target_os = "linux")]
 pub use rubylight_linux_display::*;
+#[cfg(target_os = "macos")]
+pub use rubylight_mac_display::*;
 
 #[cfg(windows)]
 pub(crate) mod desktop;

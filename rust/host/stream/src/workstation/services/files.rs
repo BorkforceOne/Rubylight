@@ -61,6 +61,11 @@ fn staging(h: &Shared) -> anyhow::Result<File> {
     )?)
 }
 
+#[cfg(target_os = "macos")]
+fn staging(_: &Shared) -> anyhow::Result<File> {
+    anyhow::bail!("Work file transfers aren't available on macOS yet.")
+}
+
 #[cfg(windows)]
 fn staging(h: &Shared) -> anyhow::Result<File> {
     let _pin = workstation::supervisor::setup::pin_policy(&h.directory, true)?;
@@ -159,6 +164,10 @@ fn transfer_name(path: &std::path::Path) -> anyhow::Result<String> {
 /// The host and worker may see different names for the same file. Only
 /// the host knows the approved shares. Never put its paths on the wire.
 pub(super) struct ClipboardFiles<'a> {
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "Work opens no files on macOS")
+    )]
     expected: &'a ExpectedUser,
     #[cfg(target_os = "linux")]
     documents: Arc<share::Documents>,
@@ -177,6 +186,12 @@ impl DesktopServices {
     }
 }
 impl ClipboardFiles<'_> {
+    #[cfg(target_os = "macos")]
+    pub(super) fn destination(&self, _: &str) -> anyhow::Result<Destination> {
+        anyhow::bail!("Work clipboard files aren't available on macOS yet.")
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn destination(&self, name: &str) -> anyhow::Result<Destination> {
         butterpollo_session::file_transfer::check_name(name)?;
         let user = UserContext::open(self.expected)?;
@@ -216,6 +231,16 @@ impl ClipboardFiles<'_> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn source(
+        &self,
+        _: &WorkstationProvisioning,
+        _: &std::path::Path,
+    ) -> anyhow::Result<(File, ShareId)> {
+        anyhow::bail!("Work clipboard files aren't available on macOS yet.")
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn source(
         &self,
         policy: &WorkstationProvisioning,
@@ -280,6 +305,7 @@ fn pin(file: File, share: ShareId, entry: u64, version: u64) -> anyhow::Result<P
     .map_err(|_| anyhow::anyhow!("source changed"))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn clipboard_path<'a>(
     policy: &'a WorkstationProvisioning,
     path: &std::path::Path,
@@ -319,7 +345,7 @@ impl Staged {
         self.destination.user.verify()?;
         let name = self.upload.publish_pending()?;
         self.destination.user.verify()?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let folder = self.destination.folder.path();
         #[cfg(target_os = "linux")]
         let folder = std::path::Path::new(bulk::DOCUMENTS);
@@ -377,6 +403,10 @@ impl Published {
 }
 impl PendingFiles {
     fn publish(self) -> anyhow::Result<Published> {
+        ensure!(
+            !cfg!(target_os = "macos"),
+            "Work file transfers aren't available on macOS yet."
+        );
         let mut staged = self
             .staged
             .into_iter()
@@ -452,6 +482,10 @@ fn directory_page<T>(
     allowed: &dyn Fn() -> bool,
     mut project: impl FnMut(DirectoryEntry) -> Option<T>,
 ) -> anyhow::Result<(Vec<T>, Option<usize>)> {
+    ensure!(
+        !cfg!(target_os = "macos"),
+        "Work folder browsing isn't available on macOS yet."
+    );
     ensure!(allowed());
     let directory = folder.resolve_relative(parent)?;
     let user = UserContext::open(expected_user)?;
@@ -1033,6 +1067,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     fn test_share() -> anyhow::Result<(TempDir, SharedFolderConfig)> {
         let temp = TempDir(std::env::temp_dir().join(format!("rl-files-{}", uuid::Uuid::new_v4())));
         std::fs::create_dir_all(&temp.0)?;
@@ -1079,6 +1114,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn directory_pages_recheck_host_grants_and_stop_on_revocation() -> anyhow::Result<()> {
         let (_temp, folder) = test_share()?;
@@ -1109,6 +1145,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn list_directory_stat_and_prepare_upload_succeed_on_real_share_directory() -> anyhow::Result<()>
     {

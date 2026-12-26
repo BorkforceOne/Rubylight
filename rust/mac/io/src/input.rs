@@ -1,0 +1,273 @@
+//! macOS keyboard and mouse input injection over CoreGraphics `CGEvent`.
+//!
+//! Opening an injector checks `CGPreflightPostEventAccess` and never prompts for Accessibility.
+
+use anyhow::{Result, bail};
+use butterpollo_input_policy::{
+    input::Input as Event,
+    input_policy::{Policy, gamepad_profile},
+};
+use butterpollo_session::input_dispatch::{self, Dispatch, Record, Rect, State};
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub mod agent;
+mod backend;
+mod delivery;
+#[path = "../../../linux/io/src/input/desktop.rs"]
+mod desktop;
+mod display_rect;
+mod gamepads;
+mod keymap;
+mod sink;
+
+pub use butterpollo_session::gamepad_thread::PadReport;
+pub use desktop::*;
+pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, set_rect_hooks};
+pub use gamepads::{GamepadThread, Gamepads};
+
+use backend::Backend;
+use display_rect::{DisplayEnumerator, Lookup};
+use sink::{CgEventSink, EventSink, system_double_click_interval};
+
+pub fn remove_virtual_devices_at_host_end(_: Duration) {}
+
+pub fn check_controller(_pad: &str) -> Result<()> {
+    bail!("Controller input isn't available on macOS yet")
+}
+
+/// Advertised input capability bits: macOS delivers mouse and keyboard via `CGEvent`, with no
+/// native pen/touch, native touchpad, or controller motion yet.
+pub fn capabilities(_config: &butterpollo_config::config::Config) -> u32 {
+    0
+}
+
+/// Explanation shown when native touch, pen, or touchpad capabilities are absent.
+pub fn pointing_fallback() -> &'static str {
+    "Touch, pen and touchpad gestures use mouse mode on macOS; native touch and pen input isn't available."
+}
+
+type InputState = State<Record, crate::keylayout::Layout, Gamepads>;
+
+/// Per-stream macOS input injector backed by `input_dispatch::State` and CoreGraphics `CGEvent`.
+pub struct Injector {
+    input: InputState,
+    backend: Backend,
+    rect: Option<Rect>,
+    virtual_screen: Option<Rect>,
+    output: String,
+    stream: Option<(u32, u32)>,
+    resizing: bool,
+    rect_read: Instant,
+    lookup: Option<Lookup>,
+    display_warned: Option<Instant>,
+    absolute_at: Option<[i32; 2]>,
+    enumerate: DisplayEnumerator,
+}
+
+impl Injector {
+    pub fn new(output: &str, profile: &str) -> Result<Self> {
+        Self::new_options(
+            output,
+            profile,
+            &butterpollo_config::config::Config::default(),
+        )
+    }
+
+    pub fn new_options(
+        output: &str,
+        profile: &str,
+        config: &butterpollo_config::config::Config,
+    ) -> Result<Self> {
+        Self::new_options_reported(output, profile, config, Default::default())
+    }
+
+    pub fn new_options_reported(
+        output: &str,
+        profile: &str,
+        config: &butterpollo_config::config::Config,
+        warnings: Arc<butterpollo_session::session::Warnings>,
+    ) -> Result<Self> {
+        Self::open_with(
+            output,
+            profile,
+            config,
+            warnings,
+            crate::permission::post_events,
+            || Ok(Box::new(CgEventSink::open()?)),
+            display_rect::live_outputs,
+            system_double_click_interval(),
+            Instant::now,
+            input_dispatch::DEFAULT_SYNTHETIC_TAP_HOLD,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_with(
+        output: &str,
+        profile: &str,
+        config: &butterpollo_config::config::Config,
+        warnings: Arc<butterpollo_session::session::Warnings>,
+        has_permission: fn() -> bool,
+        make_sink: impl FnOnce() -> Result<Box<dyn EventSink>>,
+        enumerate: DisplayEnumerator,
+        double_click_interval: Duration,
+        now: fn() -> Instant,
+        synthetic_tap_hold: Duration,
+    ) -> Result<Self> {
+        let profile = gamepad_profile(profile);
+        let policy = Policy::resolve(config)?;
+        if (policy.keyboard || policy.mouse) && !has_permission() {
+            bail!("{}", crate::permission::ACCESSIBILITY);
+        }
+        let high_res_scroll = policy.high_resolution_scrolling;
+        let sink = make_sink()?;
+        let backend = Backend::new(sink, high_res_scroll, double_click_interval, now);
+        let mut injector = Self {
+            input: State::new(
+                policy,
+                profile,
+                warnings,
+                crate::text_focus::tapped,
+                synthetic_tap_hold,
+            ),
+            backend,
+            rect: None,
+            virtual_screen: None,
+            output: output.to_owned(),
+            stream: None,
+            resizing: false,
+            rect_read: Instant::now(),
+            lookup: None,
+            display_warned: None,
+            absolute_at: None,
+            enumerate,
+        };
+        injector.resolve_rect();
+        Ok(injector)
+    }
+
+    pub fn note_client_cursor_enabled(&self) {}
+
+    pub fn set_client_controller_allowed(&mut self, allowed: bool) {
+        self.input.set_client_controller_allowed(allowed)
+    }
+
+    pub fn set_keyboard_layout(&mut self, layout: Option<crate::keylayout::Layout>) {
+        self.input.set_keyboard_layout(layout)
+    }
+
+    pub fn follow_keyboard_layout(&mut self) {
+        Dispatch(self).follow_keyboard_layout()
+    }
+
+    pub fn flush_virtual_left_release(&mut self) -> Result<()> {
+        Dispatch(self).flush_virtual_left_release()
+    }
+
+    pub fn flush_suspended(&mut self) -> Result<()> {
+        Dispatch(self).flush_suspended()
+    }
+
+    pub fn controller_audio(&self, id: u16, kind: u16, payload: &[u8]) {
+        self.input.controller_audio(id, kind, payload)
+    }
+
+    pub fn controller_audio_ready(&self, id: u16) -> bool {
+        self.input.controller_audio_ready(id)
+    }
+
+    pub fn gamepad_reports(&self) -> impl Iterator<Item = PadReport> + '_ {
+        self.input.gamepad_reports()
+    }
+
+    pub fn set_feedback_waker(&mut self, waker: Arc<std::net::UdpSocket>) {
+        self.input.set_feedback_waker(waker)
+    }
+
+    pub fn feedback_allowed(&self, kind: u16) -> bool {
+        self.input.feedback_allowed(kind)
+    }
+
+    pub fn use_gamepads(&mut self, gamepads: Arc<GamepadThread>) {
+        self.input.use_gamepads(gamepads)
+    }
+
+    pub fn detach_gamepads(&mut self) {
+        self.input.detach_gamepads()
+    }
+
+    pub fn release_mouse(&mut self) {
+        Dispatch(self).release_mouse()
+    }
+
+    pub fn release_keyboard_mouse(&mut self) {
+        Dispatch(self).release_keyboard_mouse()
+    }
+
+    pub fn release_all(&mut self) {
+        Dispatch(self).release_all()
+    }
+
+    pub fn apply(&mut self, e: &Event) -> Result<()> {
+        self.settle_lookup(false);
+        Dispatch(self).apply(e)
+    }
+
+    pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        self.settle_lookup(false);
+        Dispatch(self).apply_all(events)
+    }
+
+    pub fn next_due(&self) -> Option<Instant> {
+        self.input.next_due()
+    }
+
+    pub fn due(&mut self) -> Result<()> {
+        Dispatch(self).due()
+    }
+
+    pub fn refresh(&mut self) -> Result<()> {
+        self.refresh_rect();
+        self.due()
+    }
+}
+
+impl Drop for Injector {
+    fn drop(&mut self) {
+        if let Err(error) = Dispatch(&mut *self).release_pointers() {
+            tracing::warn!(%error, "input cleanup incomplete during teardown");
+        }
+    }
+}
+
+pub struct UsbipDriver(std::convert::Infallible);
+impl UsbipDriver {
+    pub fn find() -> Option<Self> {
+        None
+    }
+    pub fn connected(_peer: SocketAddr, _server: SocketAddr) -> Result<bool> {
+        bail!("USB/IP attachment isn't available on macOS yet")
+    }
+    pub fn attach(&self, _tcp_port: u16, _busid: &str) -> Result<u32> {
+        bail!("USB/IP attachment isn't available on macOS yet")
+    }
+    pub fn detach(&self, _port: u32, _tcp_port: u16, _busid: &str) -> Result<()> {
+        bail!("USB/IP attachment isn't available on macOS yet")
+    }
+    pub fn stop(&self, _tcp_port: u16, _busid: &str) -> Result<()> {
+        bail!("USB/IP attachment isn't available on macOS yet")
+    }
+    pub fn revoke() {}
+    pub fn close_owned(_tcp_port: u16, _busid: &str, _expected: Option<u32>) -> Result<()> {
+        bail!("USB/IP attachment isn't available on macOS yet")
+    }
+}
+
+pub fn invalidate_usbip_cache() {}
+
+#[cfg(test)]
+mod tests;

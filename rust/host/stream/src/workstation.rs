@@ -1070,6 +1070,9 @@ impl WindowVideo {
     }
 }
 
+/// Refusal shared by Work startup and the console.
+pub const MACOS_UNAVAILABLE: &str = "Work isn't available on macOS yet.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

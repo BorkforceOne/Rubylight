@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(any(windows, target_os = "linux"))]
 use anyhow::bail;
 fn sample(pid: u32, path: &str, cpu_time: u64, memory_mb: u64) -> Sample {
     Sample {
@@ -403,6 +404,7 @@ fn target_prefilter_and_image_path_cache_skip_redundant_lookups() {
     assert_eq!(reused.as_deref(), Some(r"C:\Game\reused.exe"));
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn recover_from_journal_caps_size_and_requires_matching_session() {
     let dir = std::env::temp_dir().join(format!("lossless-nb5-{}", uuid::Uuid::new_v4()));
@@ -473,6 +475,7 @@ fn recover_from_journal_caps_size_and_requires_matching_session() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn recover_from_journal_skips_while_session_is_active() {
     let dir = std::env::temp_dir().join(format!("lossless-active-{}", uuid::Uuid::new_v4()));
@@ -591,6 +594,7 @@ fn recover_from_journal_skips_while_session_is_active() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn apply_settings_and_journal_rolls_back_applied_on_write_failure() {
     let dir = std::env::temp_dir().join(format!("lossless-nb6-{}", uuid::Uuid::new_v4()));
@@ -1042,6 +1046,7 @@ fn a_device_learns_the_cause_and_never_the_users_name() {
     assert!(logged.contains("settings file missing"), "{logged}");
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn lossless_scaling_that_was_never_opened_is_told_as_that() {
     let directory = std::env::temp_dir().join(format!("lossless-never-{}", std::process::id()));
@@ -1105,9 +1110,11 @@ fn nobody_waits_for_ever_after_the_switch_was_pressed() {
 
 mod hsc10_tests {
     use super::super::*;
+    #[cfg(any(windows, target_os = "linux"))]
     use super::shared;
     use std::sync::atomic::AtomicUsize;
 
+    #[cfg(any(windows, target_os = "linux"))]
     const SETTINGS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <Settings>
   <Hotkey>S</Hotkey>
@@ -1270,6 +1277,7 @@ mod hsc10_tests {
         );
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn session_drop_and_crash_journal_restore_settings_idempotently() {
         let dir = std::env::temp_dir().join(format!("lossless-hsc10-{}", std::process::id()));

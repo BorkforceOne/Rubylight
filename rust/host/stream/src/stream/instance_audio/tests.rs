@@ -21,6 +21,7 @@ fn game(pid: u32) -> Option<Result<Route>> {
 
 /// A co-op launch plays game-only audio whatever the host's default: its
 /// instance moves unless the stream plays on the PC.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn a_coop_player_plays_on_the_pc_only_when_they_ask() {
     assert!(!plays_on_pc(&Config::default(), false));

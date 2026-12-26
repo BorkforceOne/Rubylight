@@ -1,5 +1,6 @@
 <script lang="ts">
   import FailureText from '../components/FailureText.svelte';
+  import { macHost } from '../lib/platform';
   import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
@@ -88,6 +89,7 @@
 
   // Its own request and error, so a host without USB forwarding still lists its devices.
   async function loadUsb() {
+    if (macHost) return;
     const id = ++latestUsbLoad;
     try {
       const result = await api.usb.list();
@@ -422,7 +424,7 @@
 </Panel>
 
 {#if usbError || showUsb(clients, usbDevices)}
-  <UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} onretry={loadUsb} />
+  {#if !macHost}<UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} onretry={loadUsb} />{/if}
 {/if}
 
 <style>

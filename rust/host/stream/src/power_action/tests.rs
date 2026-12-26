@@ -563,7 +563,7 @@ async fn a_reset_after_the_answer_left_still_suspends_once() {
 async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspend() {
     let f = Fixture::new();
     let fake = fake(&f);
-    let client = device(&f, true);
+    let _client = device(&f, true);
     // Neither takes the lifecycle gate the accepted request holds.
     let token = capabilities(&f).await.field("SleepToken");
     let end = ConnectionEnd::default();
@@ -577,19 +577,22 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
     f.host.webrtc_links.discard("guest");
-    let token = capabilities(&f).await.field("SleepToken");
-    let end = ConnectionEnd::default();
-    let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
-    assert_eq!(accepted.status, StatusCode::ACCEPTED);
-    let controller = f
-        .host
-        .controller_sessions
-        .acquire(&f.launch(client, Role::Stream), &Default::default(), false)
-        .unwrap();
-    end.finish(true);
-    wait_for_gate(&f);
-    assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
-    drop(controller);
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let token = capabilities(&f).await.field("SleepToken");
+        let end = ConnectionEnd::default();
+        let accepted = answer(call_ending(&f, true, &end, sleep_request(&token)).await).await;
+        assert_eq!(accepted.status, StatusCode::ACCEPTED);
+        let controller = f
+            .host
+            .controller_sessions
+            .acquire(&f.launch(_client, Role::Stream), &Default::default(), false)
+            .unwrap();
+        end.finish(true);
+        wait_for_gate(&f);
+        assert_eq!(fake.suspends.load(Ordering::SeqCst), 0);
+        drop(controller);
+    }
     let token = capabilities(&f).await.field("SleepToken");
     assert_eq!(sleep(&f, &token).await.status, StatusCode::ACCEPTED);
     wait_for_gate(&f);
@@ -600,7 +603,7 @@ async fn a_guest_or_controller_session_during_the_delivery_wait_stops_the_suspen
 async fn every_busy_reason_refuses_sleep() {
     let f = Fixture::new();
     let fake = fake(&f);
-    let client = device(&f, true);
+    let _client = device(&f, true);
     let token = capabilities(&f).await.field("SleepToken");
     let busy = "End all applications and sessions before requesting sleep";
     // A stream still tearing down.
@@ -626,14 +629,17 @@ async fn every_busy_reason_refuses_sleep() {
     assert_eq!(sleep(&f, &token).await.message(), busy);
     f.host.monitors.lock().unwrap().clear();
     // A controller session in use; a parked one does not count.
-    let controller = f
-        .host
-        .controller_sessions
-        .acquire(&f.launch(client, Role::Stream), &Default::default(), false)
-        .unwrap();
-    assert_eq!(sleep(&f, &token).await.message(), busy);
-    drop(controller);
-    assert!(!f.host.controller_sessions.in_use());
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        let controller = f
+            .host
+            .controller_sessions
+            .acquire(&f.launch(_client, Role::Stream), &Default::default(), false)
+            .unwrap();
+        assert_eq!(sleep(&f, &token).await.message(), busy);
+        drop(controller);
+        assert!(!f.host.controller_sessions.in_use());
+    }
     assert_eq!(sleep(&f, &token).await.status, StatusCode::ACCEPTED);
     wait_for_gate(&f);
     assert_eq!(fake.suspends.load(Ordering::SeqCst), 1);

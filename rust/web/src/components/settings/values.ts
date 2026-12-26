@@ -18,7 +18,7 @@ import {
 } from '../../lib/settings-types';
 import { covered } from '../../lib/stream-presets';
 import { percent } from '../../lib/i18n';
-import { linuxHost } from '../../lib/platform';
+import { posixHost } from '../../lib/platform';
 import { readFolders, storedFolders } from '../../lib/shared-folders';
 import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
@@ -357,7 +357,7 @@ export function withHostGates(values: Record<string, ConfigValue>, metadata: Met
  * virtual display driver, AMD Direct Capture a Radeon. What is chosen stays listed, and so does
  * everything while the host does not say.
  */
-export function offeredHere(setting: Setting, value: unknown, metadata: Metadata | null | undefined, linux = linuxHost): Setting {
+export function offeredHere(setting: Setting, value: unknown, metadata: Metadata | null | undefined, linux = posixHost): Setting {
   const { control } = setting;
   if (setting.key !== 'capture' || control.kind !== 'select' || linux) return setting;
   const left: string[] = [];

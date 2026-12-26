@@ -538,6 +538,40 @@ async fn console_pairing_decisions_apply_only_to_the_displayed_wait() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn work_is_private_and_refuses_changes_on_macos() {
+    const ROUTE: &str = "/api/workstations";
+    let f = Fixture::new();
+    signed_up(&f);
+    let response = console_request(&f, "GET", ROUTE, &[], None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(!token_catalog().iter().any(|scope| scope.path == ROUTE));
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-CSRF-Token", login["csrf_token"].as_str().unwrap()),
+    ];
+    let response = console_request(&f, "GET", ROUTE, &headers, None).await;
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let status = value(response, StatusCode::OK).await;
+    assert_eq!(status["enabled"], false);
+    assert_eq!(status["setup_state"], "blocked");
+    assert_eq!(
+        status["setup_message"],
+        butterpollo_stream::workstation::MACOS_UNAVAILABLE
+    );
+    assert_eq!(status["background_start"]["open"], false);
+    let change = json!({"op":"profile","expected_revision":0,"profile":"protect_local_gaming"});
+    let response = console_request(&f, "POST", ROUTE, &headers, Some(change)).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn workstation_setup_is_private_and_writes_need_csrf_and_current_revision() {
     const ROUTE: &str = "/api/workstations";

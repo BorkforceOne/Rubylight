@@ -231,8 +231,8 @@ fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
     Ok(pictures)
 }
 
-/// Linux uploads the same scenes through the encoder's ordinary system-memory path.
-#[cfg(target_os = "linux")]
+/// Linux and macOS upload the same scenes through the encoder's ordinary system-memory path.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn pictures(gpu: &Device, width: u32, height: u32) -> Result<Vec<GpuImage>> {
     (0..SCENES)
         .map(|scene| {

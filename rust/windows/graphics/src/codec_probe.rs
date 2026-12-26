@@ -26,8 +26,10 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// A packed probe takes about 0.4 s per mode; a hardware encoder call over 2 s
 /// has hung. PyroWave's Vulkan probe takes about 2 s when healthy and is not
 /// judged.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const HANG: Duration = Duration::from_secs(2);
 const FLAGS: u32 = 0x0780_0000;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const STATUS_DLL_INIT_FAILED: u32 = 0xC000_0142;
 
 /// The probe could not run in the signed-in user's session yet: nobody is
@@ -108,6 +110,7 @@ impl Crashed {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn early_exit(code: u32) -> anyhow::Error {
     let message = format!("optional codec probe exited before replying (0x{code:08x})");
     if code == STATUS_DLL_INIT_FAILED {
@@ -119,6 +122,7 @@ fn early_exit(code: u32) -> anyhow::Error {
 /// A pipe that breaks before the reply means the worker ended. Its exit code
 /// says how; the pipe's own error ("The pipe has been ended") said neither,
 /// which left issue #94 without the code of the fault.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn ended(worker: &dyn UserChild, error: anyhow::Error) -> anyhow::Error {
     match worker.wait(Duration::from_secs(1)) {
         Ok(code) => early_exit(code),
@@ -129,9 +133,11 @@ fn ended(worker: &dyn UserChild, error: anyhow::Error) -> anyhow::Error {
 /// or before the request. A worker still running [`HANG`] after it when a
 /// stream stops it may hold an encoder call that hung, and the stream opens
 /// the encoder at once: that is warned about.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn hang_watch(packed: Option<&Negotiated>) -> Option<Instant> {
     packed.map(|_| Instant::now())
 }
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn check_worker(
     exit_code: Option<u32>,
     now: Instant,
@@ -330,62 +336,80 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     if stop() {
         return Err(Interrupted.into());
     }
-    // The pipe admits only the signed-in user, so it fails before sign-in.
-    let (pipe, name) = launcher
-        .pipe_server(PIPE_PREFIX)
-        .map_err(|error| SessionNotReady(format!("{error:#}")))?;
-    let program = std::env::current_exe()?;
-    let worker = launcher
-        .spawn_user(
-            &program,
-            &[
-                "--codec-probe-worker".into(),
-                name.into(),
-                "--codec-probe-parent".into(),
-                std::process::id().to_string().into(),
-            ],
-        )
-        .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
-    let pid = worker.pid();
-    let deadline = Instant::now() + TIMEOUT;
-    let check = |requested: Option<Instant>| -> Result<()> {
-        check_worker(
-            worker.exit_code()?,
-            Instant::now(),
-            deadline,
-            stop(),
-            requested,
-        )?;
-        std::thread::sleep(Duration::from_millis(5));
-        Ok(())
-    };
-    while !pipe.connected(pid)? {
-        check(None)?;
+    // macOS has no video encoder yet; answer honestly without spawning helper processes.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = launcher;
+        Ok(if request.check.is_some() {
+            Reply::Error {
+                message: "Video encoding isn't available on macOS yet".into(),
+            }
+        } else {
+            Reply::Done {
+                flags: 0,
+                errors: vec!["Video encoding isn't available on macOS yet".into()],
+            }
+        })
     }
-    pipe.send_json(request)
-        .map_err(|error| ended(&*worker, error))?;
-    let requested = hang_watch(request.packed.as_ref());
-    let reply = loop {
-        match pipe.receive_json::<Reply>() {
-            Ok(Some(reply)) => break reply,
-            Ok(None) => check(requested)?,
-            Err(error) => return Err(ended(&*worker, error)),
+    #[cfg(not(target_os = "macos"))]
+    {
+        // The pipe admits only the signed-in user, so it fails before sign-in.
+        let (pipe, name) = launcher
+            .pipe_server(PIPE_PREFIX)
+            .map_err(|error| SessionNotReady(format!("{error:#}")))?;
+        let program = std::env::current_exe()?;
+        let worker = launcher
+            .spawn_user(
+                &program,
+                &[
+                    "--codec-probe-worker".into(),
+                    name.into(),
+                    "--codec-probe-parent".into(),
+                    std::process::id().to_string().into(),
+                ],
+            )
+            .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
+        let pid = worker.pid();
+        let deadline = Instant::now() + TIMEOUT;
+        let check = |requested: Option<Instant>| -> Result<()> {
+            check_worker(
+                worker.exit_code()?,
+                Instant::now(),
+                deadline,
+                stop(),
+                requested,
+            )?;
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(())
+        };
+        while !pipe.connected(pid)? {
+            check(None)?;
         }
-    };
-    // Record a fatal reply before acknowledging it, even if the worker
-    // then crashes or the pipe closes during shutdown.
-    #[cfg(target_os = "linux")]
-    if matches!(reply, Reply::Lost { fatal: true, .. }) {
-        crate::device_loss::DeviceLost::latch();
+        pipe.send_json(request)
+            .map_err(|error| ended(&*worker, error))?;
+        let requested = hang_watch(request.packed.as_ref());
+        let reply = loop {
+            match pipe.receive_json::<Reply>() {
+                Ok(Some(reply)) => break reply,
+                Ok(None) => check(requested)?,
+                Err(error) => return Err(ended(&*worker, error)),
+            }
+        };
+        // Record a fatal reply before acknowledging it, even if the worker
+        // then crashes or the pipe closes during shutdown.
+        #[cfg(target_os = "linux")]
+        if matches!(reply, Reply::Lost { fatal: true, .. }) {
+            crate::device_loss::DeviceLost::latch();
+        }
+        pipe.send_json(&())?;
+        ensure!(
+            worker.wait(Duration::from_secs(1))? == 0,
+            "optional codec probe failed during shutdown"
+        );
+        #[cfg(target_os = "linux")]
+        crate::device_loss::DeviceLost::check()?;
+        Ok(reply)
     }
-    pipe.send_json(&())?;
-    ensure!(
-        worker.wait(Duration::from_secs(1))? == 0,
-        "optional codec probe failed during shutdown"
-    );
-    #[cfg(target_os = "linux")]
-    crate::device_loss::DeviceLost::check()?;
-    Ok(reply)
 }
 
 /// The settings the packed probe's encoder reads: the encoder choice and
@@ -637,7 +661,7 @@ fn end_without_teardown(open: Vec<Encoder>) -> ! {
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::process_info::exit_worker();
     #[cfg(windows)]
     std::process::exit(0)

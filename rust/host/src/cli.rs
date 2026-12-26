@@ -303,6 +303,16 @@ pub fn run() -> Result<()> {
         {
             return prefix.join("share/rubylight/assets/web");
         }
+        #[cfg(target_os = "macos")]
+        if !beside.join("index.html").is_file()
+            && package.ends_with("Contents/MacOS")
+            && let Some(contents) = package.parent()
+        {
+            let bundled = contents.join("Resources/assets/web");
+            if bundled.join("index.html").is_file() {
+                return bundled;
+            }
+        }
         beside
     });
     let workers = tokio_worker_threads(

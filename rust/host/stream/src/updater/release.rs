@@ -66,6 +66,9 @@ async fn releases(client: &reqwest::Client) -> Result<reqwest::Response> {
 }
 
 pub fn installer(release: &Value) -> Result<Installer> {
+    if cfg!(target_os = "macos") {
+        bail!(super::MACOS_UNAVAILABLE);
+    }
     named_installer(release, names)
 }
 

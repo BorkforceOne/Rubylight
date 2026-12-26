@@ -10,6 +10,7 @@ use butterpollo_win_io::workstation::{identity::WorkerIdentity, supervisor::Play
 /// A signaled handle for the original process is conclusive even when
 /// it exits during a token, image or audio check. A failed exit query
 /// or a failed check on a running process still rejects the observation.
+#[cfg(any(test, not(target_os = "macos")))]
 fn while_running<T>(
     exited: impl Fn() -> Result<bool>,
     read: impl FnOnce() -> Result<T>,
@@ -25,6 +26,15 @@ fn while_running<T>(
 }
 
 impl WindowOffers {
+    #[cfg(target_os = "macos")]
+    pub(in crate::workstation) fn verified_playback_sources(
+        &mut self,
+        _: &WorkerIdentity,
+    ) -> Result<Vec<PlaybackSource>> {
+        anyhow::bail!("Work playback isn't available on macOS yet.")
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(in crate::workstation) fn verified_playback_sources(
         &mut self,
         w: &WorkerIdentity,

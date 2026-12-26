@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn newer_apps_find_their_portrait_in_the_hashed_folder_and_on_the_cdn() {
-    let root = std::env::temp_dir().join(format!("rubylight-steam-art-{}", std::process::id()));
+    let root = crate::test_temp_dir().join(format!("rubylight-steam-art-{}", std::process::id()));
     let hash = "0123456789abcdef0123456789abcdef01234567";
     let folder = root
         .join("appcache")

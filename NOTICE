@@ -1212,6 +1212,13 @@ are under their own SPDX licences (GPL-2.0-only). The Gamescope session, applica
 cleanup and bounded UDP backpressure handling in rust/linux/io/, rust/host/stream/ and
 rust/transport/ adapt ouryuk's work in #366 and #365.
 
+macOS host backend, 2026-12-26. rust/mac/ and the macOS parts of the host, console and
+rust/transport/ are adapted from Rubylight by RamazanKara (formerly Butterpollo),
+https://github.com/RamazanKara/Rubylight, GPL-3.0-only, and stay under that licence. rust/mac/io/
+adapts or shares files of rust/linux/io/, and so builds on Joar Fogler's work in #337 and
+ouryuk's in #366 and #365; rust/mac/graphics/ and rust/mac/display/ adapt rust/linux/graphics/
+and rust/linux/display/.
+
 Design references (no source copied): PipeWire cursor metadata, sync timelines, pixel format negotiation
 and paced packet batches in Punktfunk (Enrico Bühler, MIT, c52f2e06, pf-capture/src/linux/
 and punktfunk-host/src/gamestream/stream.rs), and Linux UDP segmentation and socket sizing

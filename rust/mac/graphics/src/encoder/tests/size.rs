@@ -1,0 +1,116 @@
+//! Bitrates and the cap on one picture.
+use super::{pictures::*, *};
+
+/// Encodes at the stream's own pace, as the rate control counts by time.
+pub fn paced(
+    encoder: &mut Encoder,
+    images: &[GpuImage],
+    fps: u32,
+    count: u32,
+    idr: impl Fn(u32) -> bool,
+) -> Vec<Encoded> {
+    let timer = crate::timing::Timer::new().unwrap();
+    let (began, mut out) = (Instant::now(), Vec::new());
+    for turn in 0..count {
+        timer.until_precise(began + Duration::from_secs(1) * turn / fps);
+        // The host offers a picture again that found the encoder full.
+        loop {
+            let before = encoder.last_submitted();
+            let image = &images[turn as usize % images.len()];
+            out.extend(encoder.encode_gpu(image, idr(turn), 0).unwrap());
+            if encoder.last_submitted() != before {
+                break;
+            }
+            let event = encoder.output_event().unwrap();
+            let until = Instant::now() + Duration::from_millis(5);
+            timer.until_or_signal(until, event).unwrap();
+        }
+    }
+    out.extend(encoder.finish().unwrap());
+    out
+}
+
+pub fn there_and_back(width: u32, height: u32) -> Vec<GpuImage> {
+    let turns = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1];
+    turns
+        .map(|turn| upload(&busy(width, height, turn, 0)))
+        .into()
+}
+
+fn mbps(out: &[Encoded], fps: u32) -> f64 {
+    let bytes: usize = out.iter().map(|picture| picture.bytes.len()).sum();
+    bytes as f64 * 8. * f64::from(fps) / out.len() as f64 / 1e6
+}
+
+#[test]
+fn a_new_bitrate_holds_at_once_and_without_a_keyframe() {
+    let _alone = alone();
+    let images = there_and_back(1280, 720);
+    for codec in [0, 1] {
+        let mut encoder = Encoder::new_gpu(&stream(codec, 1280, 720), &images[0]).unwrap();
+        encoder.set_frame_cap(120_000, 0);
+        let fast = paced(&mut encoder, &images, 60, 60, |_| false);
+        encoder.encode_gpu(&images[0], false, 6_000).unwrap();
+        let slow = paced(&mut encoder, &images, 60, 60, |_| false);
+        assert!(slow.iter().all(|picture| !picture.idr));
+        let (fast, slow) = (mbps(&fast[20..], 60), mbps(&slow[10..], 60));
+        assert!(
+            (15. ..24.).contains(&fast),
+            "codec {codec}: {fast:.1} of 20 Mbps"
+        );
+        assert!(
+            (4. ..7.5).contains(&slow),
+            "codec {codec}: {slow:.1} of 6 Mbps"
+        );
+    }
+}
+
+#[test]
+fn keyframes_and_scene_cuts_keep_to_the_cap() {
+    let _alone = alone();
+    let (width, height) = (1920, 1080);
+    let images = there_and_back(width, height);
+    let cut: Vec<_> = (0..4)
+        .map(|turn| upload(&busy(width, height, turn, 7)))
+        .collect();
+    let share = 20_000_000 / 8 / 60;
+    for codec in [0, 1] {
+        for shares in [2, 4, 8] {
+            let cap = share * shares;
+            let mut encoder = Encoder::new_gpu(&stream(codec, width, height), &images[0]).unwrap();
+            assert_eq!(encoder.set_frame_cap(cap, 0), Some(cap));
+            let mut out = paced(&mut encoder, &images, 60, 30, |turn| turn == 20);
+            out.extend(paced(&mut encoder, &cut, 60, 20, |_| false));
+            for (turn, picture) in out.iter().enumerate() {
+                let most = if picture.idr { cap * 5 / 4 } else { cap * 2 };
+                assert!(
+                    picture.bytes.len() as u64 <= most,
+                    "codec {codec} picture {turn}: {} over {most}, keyframe {}",
+                    picture.bytes.len(),
+                    picture.idr
+                );
+                assert_eq!(picture.frame_cap_target, Some(cap));
+            }
+            assert!(out[0].idr && out[20].idr);
+        }
+    }
+}
+
+/// Few bits for each pixel. A coarse keyframe once led to one large picture, that to another
+/// keyframe, and so on: half the bitrate went into pictures nobody saw.
+#[test]
+fn a_low_bitrate_does_not_make_picture_after_picture_again() {
+    let _alone = alone();
+    let images = there_and_back(2560, 1440);
+    let share = 20_000_000 / 8 / 60;
+    for codec in [0, 1] {
+        let mut encoder = Encoder::new_gpu(&stream(codec, 2560, 1440), &images[0]).unwrap();
+        encoder.set_frame_cap(share * 4, 0);
+        let out = paced(&mut encoder, &images, 60, 120, |turn| turn == 60);
+        let keyframes = out.iter().filter(|picture| picture.idr).count();
+        assert!(keyframes <= 4, "codec {codec}: {keyframes} keyframes");
+        // The first, the one asked for, and one scene cut at most a half second.
+        let again = encoder.reencoded_cuts();
+        assert!(again <= 5, "codec {codec}: {again} pictures made again");
+    }
+}

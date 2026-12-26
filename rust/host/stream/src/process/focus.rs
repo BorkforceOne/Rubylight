@@ -32,7 +32,7 @@ impl RunningApp {
             steam_tracked: self.steam.as_ref().map(|t| t.tracked.clone()),
             #[cfg(target_os = "linux")]
             group: self.child.as_ref().map(|child| child.group()),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             child_pids: self
                 .child
                 .as_ref()
@@ -68,7 +68,7 @@ impl RunningApp {
         if !self.game_seen && !is_launcher && owns(self) {
             self.game_seen = true;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.game_seen && self.child.is_some() || is_launcher {
             return None;
         }
@@ -94,7 +94,7 @@ impl RunningApp {
         self.foreground_check = Some(pid);
         Some(ForegroundCheck {
             pid,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             group: self.child.as_ref().map(|child| child.group()),
             program: program.to_owned(),
             #[cfg(any(windows, test))]
@@ -110,7 +110,7 @@ impl RunningApp {
         self.foreground_check = None;
         let ForegroundCheck { pid, program, .. } = check;
         let created = match verdict {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             ForegroundVerdict::Owned => {
                 self.game_seen = true;
                 return;
@@ -277,7 +277,7 @@ pub(super) fn exit_action(
     }
 }
 pub(super) fn missing_command(code: u32) -> bool {
-    code == 9009 || cfg!(target_os = "linux") && matches!(code, 126 | 127)
+    code == 9009 || cfg!(any(target_os = "linux", target_os = "macos")) && matches!(code, 126 | 127)
 }
 /// The PC's processes read for a Steam game's tracker, with the program paths
 /// of the ones it has not looked at ([`RunningApp::unlooked`]), all read
@@ -339,7 +339,7 @@ impl ProcessLookup {
 /// without `current_app` held, then given to [`RunningApp::finish_foreground`].
 pub struct ForegroundCheck {
     pub pid: u32,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     group: Option<butterpollo_win_io::process::Group>,
     program: String,
     #[cfg(any(windows, test))]
@@ -349,7 +349,7 @@ pub struct ForegroundCheck {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ForegroundVerdict {
     /// The program belongs to the job we already control.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Owned,
     /// The process (pid → creation time) is the app's game.
     Foreign(u64),
@@ -361,9 +361,9 @@ pub enum ForegroundVerdict {
 }
 impl ForegroundCheck {
     pub fn run(&self) -> ForegroundVerdict {
-        // An unowned Proton process can have the same executable name and parent
-        // as a desktop game. The Linux launcher's tracker is the source of ownership.
-        #[cfg(target_os = "linux")]
+        // On Unix only the launch group can establish ownership. A name and
+        // a parent alone can also match an unrelated desktop program.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             if self
                 .group
@@ -496,7 +496,7 @@ pub struct FocusSnapshot {
     steam_tracked: Option<BTreeMap<u32, u64>>,
     #[cfg(target_os = "linux")]
     group: Option<butterpollo_win_io::process::Group>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     child_pids: Vec<u32>,
     foreign: BTreeMap<u32, u64>,
 }
@@ -518,7 +518,7 @@ impl FocusSnapshot {
                 .group
                 .as_ref()
                 .map_or_else(Vec::new, |group| group.members_in(processes));
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             let child_pids = &self.child_pids;
             let mut map: BTreeMap<u32, u64> = processes
                 .iter()

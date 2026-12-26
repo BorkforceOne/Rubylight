@@ -74,6 +74,9 @@ pub fn bind(address: SocketAddr) -> Result<UdpSocket> {
         socket.set_only_v6(false)?;
     }
     socket.set_reuse_address(true)?;
+    // Darwin requires SO_REUSEPORT on both UDP listeners for the same address.
+    #[cfg(target_os = "macos")]
+    socket.set_reuse_port(true)?;
     socket
         .bind(&address.into())
         .with_context(|| format!("UDP {address}"))?;
