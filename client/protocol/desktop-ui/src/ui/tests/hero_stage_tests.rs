@@ -812,6 +812,18 @@ fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
             && seen.width() < at.width() * 1.5
     });
     assert!(drawn, "no cover reaches the screen's bottom");
+    let pointer = pos2(at.center().x, f.size.y - frame::hints_at(&f.ctx).unwrap());
+    f.click_at(pointer, egui::PointerButton::Primary);
+    assert_eq!(
+        f.l.screen,
+        Screen::Home,
+        "a click in the hints opens nothing"
+    );
+    f.click_at(pointer, egui::PointerButton::Secondary);
+    assert!(
+        matches!(f.l.dialog, Dialog::None),
+        "no menu under the hints"
+    );
 }
 
 fn shoot_page(f: &mut Frames, name: &str) {
@@ -1057,17 +1069,72 @@ fn back_on_a_tv_goes_to_the_top_before_it_leaves() {
             Screen::Home => matches!(f.l.dialog, Dialog::ConfirmExit),
             _ => f.l.screen == Screen::Home,
         };
-        pad_press(&mut f, Key::Escape);
+        let back = f.l.controller_key(&f.ctx, Key::Escape);
+        f.frame(back);
         if tv {
-            for _ in 0..60 {
-                f.settle();
-            }
             assert!(!left(&f), "{what}: the first press stays");
             assert_eq!(f.l.screen, screen, "{what}");
             assert!(f.l.page_scrolled < 1.0, "{what}: {}", f.l.page_scrolled);
-            assert_eq!(f.l.focused_key.as_deref(), Some("top-Games"), "{what}");
-            pad_press(&mut f, Key::Escape);
+            assert_eq!(focused(&f), Some(Id::unique(("nav", "Games"))), "{what}");
+            let back = f.l.controller_key(&f.ctx, Key::Escape);
+            f.frame(back);
         }
         assert!(left(&f), "{what}: at the top it leaves");
+    }
+}
+
+/// Artwork itself may have no text. Both grids keep the focused game's name on screen.
+#[test]
+fn a_tv_names_a_cover_after_the_heading_has_scrolled_away() {
+    for pc in [false, true] {
+        let mut f = if pc {
+            app_grid(80, 0)
+        } else {
+            home_with_games(80)
+        };
+        f.size = vec2(960.0, 540.0);
+        f.l.tv = true;
+        f.l.input_source = crate::input_source::InputSource::Remote;
+        let art = demo_art(&f.ctx, 0);
+        let Art::Ready(texture) = &art else {
+            unreachable!()
+        };
+        let host = &mut f.hosts.list[0];
+        let covers = Arc::make_mut(&mut host.art);
+        if pc {
+            covers.extend((1..=80).map(|id| (id, art.clone())));
+        } else {
+            let library = Arc::make_mut(host.native.library.as_mut().unwrap());
+            library.revision = "covers".into();
+            for entry in &mut library.games {
+                entry.artwork.cover = Some("cover".into());
+                covers.insert(entry.app_id as i32, art.clone());
+            }
+            f.l.open(Screen::AllGames);
+        }
+        rest(&mut f);
+        for _ in 0..4 {
+            pad_press(&mut f, Key::ArrowDown);
+            rest(&mut f);
+        }
+        let slot = focused_rect(&f);
+        assert!(f.l.page_scrolled > 200.0, "pc {pc}: {}", f.l.page_scrolled);
+        assert!(
+            meshes_drawn(&f).iter().any(|(m, _)| {
+                m.texture_id == texture.id() && slot.contains(m.calc_bounds().center())
+            }),
+            "pc {pc}: the focused cover has art"
+        );
+        let prefix = if pc { "App " } else { "Game " };
+        assert!(
+            visible(&f).iter().any(|(name, at)| {
+                name.starts_with(prefix)
+                    && slot.contains(at.center())
+                    && at.top() >= slot.top() + cover_height(slot.width())
+                    && at.bottom() <= frame::page_rect(&f.ctx).bottom()
+            }),
+            "pc {pc}: {slot:?} {:?}",
+            visible(&f)
+        );
     }
 }

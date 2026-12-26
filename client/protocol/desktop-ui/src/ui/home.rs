@@ -383,13 +383,7 @@ impl Launcher {
         if entries.is_empty() {
             if loading {
                 ui.add_space(gap + 12.0);
-                loading_covers(
-                    ui,
-                    tr("Loading the games…"),
-                    1,
-                    true,
-                    self.shelf_cover(&ctx),
-                );
+                loading_covers(ui, tr("Loading the games…"), 1, self.shelf_cover(&ctx));
             }
             return;
         }
@@ -430,7 +424,7 @@ impl Launcher {
         let id = Id::unique(("shelf", heading.key));
         self.shelf_heading(ui, heading, gap);
         let top = ui.cursor().top() - shelves::HEAD_H;
-        let caption = Caption::for_row(false, items.iter().map(|item| item.badge));
+        let caption = Caption::for_row(items.iter().map(|item| item.badge));
         let width = self.shelf_cover(ui.ctx());
         let size = vec2(width, cover_height(width) + caption.height());
         let wants_first = std::mem::take(first);
@@ -519,7 +513,7 @@ impl Launcher {
         };
         let caption = |line: usize| {
             let shown = &row.game_indices[grid.row(line, count)];
-            Caption::for_row(false, shown.iter().map(|&idx| badge_of(&entries[idx])))
+            Caption::for_row(shown.iter().map(|&idx| badge_of(&entries[idx])))
         };
         let height = |line: usize| {
             if list {

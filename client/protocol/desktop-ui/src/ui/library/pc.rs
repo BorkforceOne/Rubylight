@@ -135,10 +135,9 @@ impl Launcher {
                 .and_then(|id| shown.iter().position(|app| app.id == id));
             push_pinned_row(&mut pinned, at.map(|at| at / grid.columns));
         }
-        let tv = self.tv;
         let caption = |row: usize| {
             let badges = standings[grid.row(row, shown.len())].iter();
-            Caption::for_row(tv, badges.map(|(badge, _)| *badge))
+            Caption::for_row(badges.map(|(badge, _)| *badge))
         };
         ui.spacing_mut().item_spacing.y = grid.row_gap;
         draw_culled_rows(
@@ -237,7 +236,7 @@ impl Launcher {
         if saved.is_empty() {
             let words = tr("Loading the library…");
             let least = self.grid_cover(ui.ctx());
-            loading_covers(ui, words, LOADING_ROWS, !self.tv, least);
+            loading_covers(ui, words, LOADING_ROWS, least);
         } else {
             self.saved_list(ui, view, host.id, &saved, commands);
         }

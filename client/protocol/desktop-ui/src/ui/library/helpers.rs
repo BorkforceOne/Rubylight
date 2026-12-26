@@ -82,26 +82,20 @@ pub(super) fn count_chips(
     nightjar_policy::console::filters::recount_filters(chips, matching, hidden_count);
 }
 
-/// The places of `rows` lines of covers while the games are on their way, `captioned` and at least
+/// The places of `rows` lines of covers while the games are on their way, at least
 /// `least` wide as the covers that will land there are, under one chip of `words` with a spinner. A
 /// screen reader hears the words.
-pub(in crate::ui) fn loading_covers(
-    ui: &mut Ui,
-    words: &str,
-    rows: usize,
-    captioned: bool,
-    least: f32,
-) {
+pub(in crate::ui) fn loading_covers(ui: &mut Ui, words: &str, rows: usize, least: f32) {
     let grid = CoverGrid::on(ui, least);
     let top = ui.cursor().min;
-    let row_h = cover_height(grid.width) + caption_height(u8::from(captioned));
+    let row_h = cover_height(grid.width) + Caption::NAME.height();
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = grid.row_gap;
         for _ in 0..rows {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = grid.gap;
                 for _ in 0..grid.columns {
-                    cover_placeholder(ui, grid.width, captioned);
+                    cover_placeholder(ui, grid.width);
                 }
             });
         }

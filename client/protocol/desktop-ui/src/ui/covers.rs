@@ -25,15 +25,6 @@ pub(super) fn cover_height(width: f32) -> f32 {
     (width / t::COVER_ASPECT).floor()
 }
 
-/// The room under a cover for `lines` of words.
-pub(super) fn caption_height(lines: u8) -> f32 {
-    if lines == 0 {
-        0.0
-    } else {
-        CAPTION_GAP + f32::from(lines) * CAPTION_LINE
-    }
-}
-
 /// How covers stand in a grid: as many side by side as fit at their least width, from one edge of the page
 /// to the other.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -415,9 +406,9 @@ fn update_state(line: console::UpdateLine) -> &'static str {
 }
 
 /// The words under a cover: its name, then how it stands on its PC. A whole row keeps the same room for them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Caption {
-    /// None on a TV, where the stage or the page's heading names the focused game.
+    /// At least the name, even on a TV where the heading can scroll out of sight.
     pub lines: u8,
 }
 
@@ -426,10 +417,7 @@ impl Caption {
     pub(super) const NAME: Caption = Caption { lines: 1 };
 
     /// Under a row of covers: a second line where some of them run or are missing (`badges`) and say so.
-    pub(super) fn for_row(tv: bool, badges: impl IntoIterator<Item = Badge>) -> Caption {
-        if tv {
-            return Caption::default();
-        }
+    pub(super) fn for_row(badges: impl IntoIterator<Item = Badge>) -> Caption {
         let said = badges.into_iter().any(|badge| badge != Badge::None);
         Caption {
             lines: 1 + u8::from(said),
@@ -438,7 +426,7 @@ impl Caption {
 
     /// The height of the words and the air over them.
     pub(super) fn height(self) -> f32 {
-        caption_height(self.lines)
+        CAPTION_GAP + f32::from(self.lines) * CAPTION_LINE
     }
 }
 
@@ -477,10 +465,6 @@ pub(super) fn poster(
     ctx.data_mut(|d| d.insert_temp(response.id.with("shown"), shown));
     let mut shapes = Vec::new();
     cover_art(ui, &mut shapes, shown, width, r, cover_id, name, art, true);
-    // Until the art comes the placeholder says the name, unless it stands under it.
-    if caption.lines == 0 && matches!(art, Some(Art::Loading | Art::Dropped)) {
-        placeholder_title(ui, &mut shapes, shown, name);
-    }
     if badge == Badge::NotInstalled {
         glass::solid(&mut shapes, &ctx, shown, r, NIGHT.gamma_multiply(0.55));
     } else if badge == Badge::Running && caption.lines < 2 {
@@ -494,9 +478,7 @@ pub(super) fn poster(
         glass::defer_focused(ui, ring);
     }
     let at = pos2(rect.left(), rect.top() + height + CAPTION_GAP);
-    if caption.lines > 0 {
-        caption_name(ui, &response, at, name, width);
-    }
+    caption_name(ui, &response, at, name, width);
     if caption.lines > 1
         && let Some(words) = badge.words()
     {
@@ -648,11 +630,10 @@ pub(super) fn cover_dots(ui: &mut Ui, cover: &Response, image: Rect) -> Option<R
 }
 
 /// A place in a grid while the list is on its way: where a cover will land, so nothing moves. Its
-/// fill is the cover's own placeholder, with a soft light running down it while motion is on; a
-/// `captioned` one keeps the room of the name under it, a short bar there.
-pub(super) fn cover_placeholder(ui: &mut Ui, width: f32, captioned: bool) {
+/// fill shows a soft light while motion is on. A short bar holds the place of the name below.
+pub(super) fn cover_placeholder(ui: &mut Ui, width: f32) {
     let height = cover_height(width);
-    let size = vec2(width, height + caption_height(u8::from(captioned)));
+    let size = vec2(width, height + Caption::NAME.height());
     let (slot, _) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(slot) {
         return;
@@ -669,19 +650,17 @@ pub(super) fn cover_placeholder(ui: &mut Ui, width: f32, captioned: bool) {
     );
     glass::cover_finish(&mut shapes, ui.ctx(), rect, r);
     shimmer(&mut shapes, ui.ctx(), rect, r);
-    if captioned {
-        let bar = Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() + CAPTION_GAP + 4.0),
-            vec2(width * CAPTION_BAR_SHARE, CAPTION_BAR_H),
-        );
-        glass::solid(
-            &mut shapes,
-            ui.ctx(),
-            bar,
-            CAPTION_BAR_H / 2.0,
-            shade::COVER_PLACEHOLDER.get(),
-        );
-    }
+    let bar = Rect::from_min_size(
+        pos2(rect.left(), rect.bottom() + CAPTION_GAP + 4.0),
+        vec2(width * CAPTION_BAR_SHARE, CAPTION_BAR_H),
+    );
+    glass::solid(
+        &mut shapes,
+        ui.ctx(),
+        bar,
+        CAPTION_BAR_H / 2.0,
+        shade::COVER_PLACEHOLDER.get(),
+    );
     ui.painter().extend(shapes);
 }
 
@@ -726,22 +705,6 @@ fn shimmer(out: &mut Vec<Shape>, ctx: &egui::Context, rect: Rect, r: f32) {
 /// its top to below its foot, so it comes in and leaves whole.
 pub(super) fn shimmer_middle(along: f32) -> f32 {
     -SHIMMER_BAND + along.clamp(0.0, 1.0) * (1.0 + 2.0 * SHIMMER_BAND)
-}
-
-/// The placeholder's words: a game's name until its art says it, where a tile has its own.
-fn placeholder_title(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, name: &str) {
-    let inset = rect.width() * t::TILE_INSET_SCALE;
-    let mut job = egui::text::LayoutJob::simple(
-        name.to_owned(),
-        semibold(text::LABEL),
-        *ON_SURFACE_VARIANT,
-        rect.width() - 2.0 * inset,
-    );
-    job.wrap.max_rows = 3;
-    job.wrap.overflow_character = Some('\u{2026}');
-    let galley = ui.painter().layout_job(job);
-    let at = pos2(rect.left() + inset, rect.bottom() - inset - galley.size().y);
-    out.push(Shape::galley(at, galley, *ON_SURFACE_VARIANT));
 }
 
 /// Asks for a cover when it is on screen and the PC can send it.

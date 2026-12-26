@@ -299,7 +299,7 @@ impl Launcher {
         if listed.chips.chips.is_empty() {
             let words = tr("Loading the games…");
             let least = self.grid_cover(ui.ctx());
-            loading_covers(ui, words, LOADING_ROWS, true, least);
+            loading_covers(ui, words, LOADING_ROWS, least);
             return;
         }
         want_facts(ui.ctx(), &listed.library, view, commands);
@@ -337,7 +337,7 @@ impl Launcher {
         // The page heading scrolls away, so every cover needs its own name.
         let caption = |row: usize| {
             let badges = line_of(row).iter().map(|&n| home::badge_of(&pool[n]));
-            Caption::for_row(false, badges)
+            Caption::for_row(badges)
         };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = grid.row_gap;

@@ -665,6 +665,13 @@ fn hints_shade<R>(ui: &Ui, list: &egui::scroll_area::ScrollAreaOutput<R>, canvas
     frame::set_under_hints(ui.ctx(), left);
     let shade = canvas.gamma_multiply(HINTS_SHADE * left);
     let line = list.inner_rect.bottom();
+    // The widened clip also extends hit targets. Keep the footer out of the focus
+    // order and catch pointer presses before they reach a cover underneath.
+    ui.interact(
+        window.with_min_y(line),
+        ui.id().with("hint-footer"),
+        Sense::CLICK | Sense::DRAG,
+    );
     let mut mesh = egui::Mesh::default();
     for (y, colour) in [
         (line - frame::HINTS_FADE, Color32::TRANSPARENT),

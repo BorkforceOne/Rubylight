@@ -299,7 +299,7 @@ pub struct Launcher {
     #[cfg(any(test, feature = "demo-library"))]
     demo_video: Option<egui::TextureHandle>,
     /// The focus went up into the chrome: Home goes back to its start beneath it.
-    page_to_top: bool,
+    page_to_top: ToTop,
     /// Back was used on the page header this frame.
     back_pressed: bool,
     /// The PC whose empty list is being read again: its page holds still until the answer.
@@ -561,7 +561,7 @@ impl Launcher {
             demo_menu: None,
             #[cfg(any(test, feature = "demo-library"))]
             demo_video: None,
-            page_to_top: false,
+            page_to_top: ToTop::No,
             back_pressed: false,
             refreshing_empty: None,
             from_moonlight: None,
@@ -1126,11 +1126,7 @@ impl Launcher {
 
     /// Focus that went up into the chrome brings the page back to its top.
     fn chrome_to_top(&mut self) -> ToTop {
-        if std::mem::take(&mut self.page_to_top) {
-            ToTop::Glide
-        } else {
-            ToTop::No
-        }
+        std::mem::replace(&mut self.page_to_top, ToTop::No)
     }
 }
 

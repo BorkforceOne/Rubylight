@@ -109,7 +109,7 @@ impl Launcher {
         self.pending_play = None;
         self.restore_key = None;
         self.focus_screen = true;
-        self.page_to_top = true;
+        self.page_to_top = ToTop::Glide;
         commands.push(Command::RememberHome { host, work });
         ui.ctx().request_repaint();
     }

@@ -648,7 +648,7 @@ impl Launcher {
             if !work && self.screen != Screen::Home {
                 self.go_destination(Screen::Home, commands);
             } else {
-                self.page_to_top = true;
+                self.page_to_top = ToTop::Glide;
             }
         } else if here && let Some(host) = self.work_offer {
             self.select_side(ui, host, work, commands);
@@ -664,7 +664,7 @@ impl Launcher {
         // Focus moved by the arrow keys never reads as gained: a new key is what tells.
         if response.has_focus() && self.focused_key.as_deref() != Some(key) {
             self.focused_key = Some(key.to_owned());
-            self.page_to_top = true;
+            self.page_to_top = ToTop::Glide;
         }
         if self.restore_key.as_deref() == Some(key) {
             self.restore_key = None;

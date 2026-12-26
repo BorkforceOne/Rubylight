@@ -826,8 +826,10 @@ impl Launcher {
         if !self.lets_bar_slide() || self.page_scrolled < 1.0 {
             return false;
         }
+        // The next Back must leave even when it arrives on the very next frame.
         self.restore_key = Some(chrome::Place::Games.focus_key());
-        self.page_to_top = true;
+        self.page_scrolled = 0.0;
+        self.page_to_top = ToTop::Now;
         true
     }
 
@@ -882,7 +884,7 @@ impl Launcher {
             // The app checks the offer again before it keeps the choice. The next frame reads it and drops
             // the other side's private panel state.
             self.pending_play = None;
-            self.page_to_top = true;
+            self.page_to_top = ToTop::Glide;
             commands.push(Command::RememberHome { host, work });
             ctx.request_repaint();
         } else {
