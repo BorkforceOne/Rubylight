@@ -275,9 +275,11 @@ fn timed_out_handoff_keeps_its_copy_executable_after_teardown() -> Result<()> {
 fn reader_values_belong_to_a_fence_not_the_shared_device() -> Result<()> {
     let _com = crate::capture::ComGuard::new()?;
     let gpu = crate::capture::Device::new("")?;
-    let old = Compute::for_device(&gpu.device)?;
+    let adapter = Compute::for_device(&gpu.device)?;
     // SAFETY: Querying a live device does not change its state.
-    let new = Compute::new(unsafe { old.device.GetAdapterLuid() })?;
+    let luid = unsafe { adapter.device.GetAdapterLuid() };
+    let old = Compute::new(luid)?;
+    let new = Compute::new(luid)?;
     assert_eq!(
         old.device, new.device,
         "D3D12 should reuse the adapter device"
@@ -306,6 +308,38 @@ fn reader_values_belong_to_a_fence_not_the_shared_device() -> Result<()> {
         readers.load(Ordering::Acquire),
         old_value,
         "new fence value entered the old timeline"
+    );
+    let ring = Arc::new(RingReads::default());
+    let ready = Ready::on(&old, old.fence.clone(), old_value).with_ring_reads(&old, ring.clone());
+    assert!(ready.accepts_reader(&old));
+    assert!(!ready.accepts_reader(&new));
+    old.wait_ready(&ready)?;
+    new.wait_ready(&ready)?;
+    let last = old.signal()?;
+    ready.read_by(&old, last)?;
+    old.wait(last)?;
+    assert!(
+        ring.needs_signal(&old),
+        "another reader is still unaccounted for"
+    );
+    let foreign = new.signal()?;
+    ready.read_by(&new, foreign)?;
+    assert!(new.completed(foreign));
+    assert!(
+        !ring.needs_signal(&old),
+        "the foreign fence value must stay off the ring timeline"
+    );
+    // The submission is known but its completion has not reached the GPU yet.
+    ready.mark_compute_read();
+    ready.read_by(&old, last + 1)?;
+    assert!(ring.needs_signal(&old));
+    assert_eq!(old.signal()?, last + 1);
+    old.wait(last + 1)?;
+    assert!(!ring.needs_signal(&old));
+    old.retire();
+    assert!(
+        ring.needs_signal(&old),
+        "a retired queue cannot prove completion"
     );
     Ok(())
 }

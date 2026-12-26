@@ -1,6 +1,5 @@
 //! Native driver-transport checks using two GPU devices; no driver installation.
 use super::*;
-use std::sync::atomic::AtomicBool;
 
 /// The driver's half of the fence ring, on a second D3D11 device as WUDFHost has: the
 /// ring's textures and fences opened from their NT handles.
@@ -166,17 +165,7 @@ fn a_fence_ring_carries_frames_both_ways_without_keyed_mutexes() -> Result<()> {
             assert_eq!(claimed, seq);
             consumer.consumed(u64::from(seq));
             let image = if in_place {
-                let compute_read = Arc::new(AtomicBool::new(false));
-                let lent = Lent {
-                    fences: fences.clone(),
-                    slot: index,
-                    seq,
-                    d3d11: Mutex::new(false),
-                    compute_read: compute_read.clone(),
-                };
-                let ready =
-                    crate::compute::Ready::on(&compute, fences.written.clone(), u64::from(seq))
-                        .with_compute_read(compute_read);
+                let (lent, ready) = Lent::new(&fences, index, seq);
                 let image = lend_fenced(&gpu, &ring.slots[index].texture, index, lent, ready)?;
                 // The compute conversion waits for the driver's copy on the GPU.
                 let opened = compute.open(&image.texture)?;
@@ -206,6 +195,7 @@ fn a_fence_ring_carries_frames_both_ways_without_keyed_mutexes() -> Result<()> {
             let ring::SlotState::Free { release } = header.slot_state(index) else {
                 bail!("slot {index} still held: {:?}", header.slot_state(index));
             };
+            assert_ne!(release, 0, "the D3D11 reader still needs its release fence");
             until("the released fence", || driver.released() >= release)?;
         }
     }
@@ -219,16 +209,7 @@ fn claim_image(gpu: &Device, ring: &Ring, consumer: &mut Consumer) -> Result<Gpu
         .claim(&header)
         .context("claim newest fenced frame")?;
     consumer.consumed(u64::from(seq));
-    let compute_read = Arc::new(AtomicBool::new(false));
-    let lent = Lent {
-        fences: fences.clone(),
-        slot: index,
-        seq,
-        d3d11: Mutex::new(false),
-        compute_read: compute_read.clone(),
-    };
-    let ready = crate::compute::Ready::on(&fences.compute, fences.written.clone(), u64::from(seq))
-        .with_compute_read(compute_read);
+    let (lent, ready) = Lent::new(fences, index, seq);
     lend_fenced(gpu, &ring.slots[index].texture, index, lent, ready)
 }
 
@@ -373,6 +354,16 @@ fn a_returned_slot_waits_for_gpu_completion_before_the_driver_reuses_it() -> Res
 #[test]
 #[ignore = "requires native shared GPU fences; verifies unread slots avoid compute-queue Signals"]
 fn an_unread_fence_slot_frees_immediately_without_signalling_the_compute_queue() -> Result<()> {
+    immediate_release(false)
+}
+
+#[test]
+#[ignore = "requires native shared GPU fences; runs two real conversions before gating the queue"]
+fn completed_reads_free_the_slot_even_if_later_compute_work_is_blocked() -> Result<()> {
+    immediate_release(true)
+}
+
+fn immediate_release(convert: bool) -> Result<()> {
     use windows::Win32::Graphics::Direct3D12::{D3D12_FENCE_FLAG_NONE, ID3D12Fence};
 
     struct Gate(ID3D12Fence);
@@ -409,6 +400,15 @@ fn an_unread_fence_slot_frees_immediately_without_signalling_the_compute_queue()
     let first = claim_image(&gpu, &ring, &mut consumer)?;
     anyhow::ensure!(driver.push(&header, &source.texture)?.is_some());
     let second = claim_image(&gpu, &ring, &mut consumer)?;
+    if convert {
+        let opened = compute.open(&first.texture)?;
+        let mut converter = crate::compute::Converter::new(compute.clone(), 16, 16, false)?;
+        for _ in 0..2 {
+            converter
+                .convert(&opened, DXGI_FORMAT_B8G8R8A8_UNORM, None, &first)?
+                .wait()?;
+        }
+    }
     // Gate the compute queue so any GPU Signal would remain pending.
     // SAFETY: the new fence belongs to the compute queue's device.
     let gate = Gate(unsafe { compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? });
@@ -420,10 +420,10 @@ fn an_unread_fence_slot_frees_immediately_without_signalling_the_compute_queue()
             ring::SlotState::Free { release } => Some(release),
             _ => None,
         })
-        .context("the unread image returns its metadata slot")?;
+        .context("the idle image returns its metadata slot")?;
     assert_eq!(
         release, 0,
-        "an unread frame must release with fence value 0 without queueing a GPU Signal"
+        "no outstanding readers should require a GPU signal"
     );
     assert_eq!(driver.released(), 0);
     // The driver can reclaim the slot immediately despite the gated compute queue.
