@@ -69,6 +69,7 @@ OLD = {
     '8.1.2': 'f4d88c260a5babcb6986e43a65eacd4a466f0a6789933271e93cf73ac2c69191',
     '8.1.3': '43a22cb38fb58ad9ebee3c09099466a6dbd690a4fd556ef9b7d73cf5ecead0c8',
     '8.1.4': '3fa37698db07238be9370fe183d249a397105dbed9e2d37a1f59b9f8aeb41da2',
+    '8.1.5': '219a32fe01aded75cdfb6c08535bdf70366b147b259c8ca1b07328d62d396e24',
 }
 # The workflow's jobs. All of them have to pass.
 PARTS = {'fresh', *(f'update from {old}' for old in OLD)}
