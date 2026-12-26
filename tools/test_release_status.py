@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ci
 import release_prep as prep
 import release_status as status
 from release_host import e2e_result
@@ -38,7 +39,7 @@ class Handoff(unittest.TestCase):
                              steps=dict(audit=dict(ok=True, final_notes=True, gh_used=True),
                                         gates=dict(ok=True, skipped=False)))
         self.batch = dict(branch="main", sha=self.head, head_sha=self.head, ready=True, readiness="ready",
-                          expected=["Rubylight Windows", "Nightjar Android", "Nightjar Windows", "Nightjar webOS"],
+                          expected=[ci.WORKFLOW_NAMES[k] for k in ("host", "android", "windows", "webos")],
                           optional={"Nightjar macOS": "failure"}, exit_code=1)
         self.host = (False, self.head, [
             dict(id="host_signing", status="passed", artifact_id=8),
@@ -86,6 +87,7 @@ class Handoff(unittest.TestCase):
             prep.main(["--status", "--skip-gates"])
 
     def test_recheck_on_resume_and_never_approve(self):
+        self.assertEqual(status.RELEASE_BUILDS, set(self.batch["expected"]))
         result = self.snapshot()
         self.assertEqual(result["status"], "awaiting_approval")
         self.assertIn("approval", result["next"])

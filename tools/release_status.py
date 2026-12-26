@@ -5,10 +5,13 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-import ci
 import release_host
 import release_nightjar
 import release_prep as prep
+
+# These are required even if a push filter skipped them. Consume the JSON contract
+# without importing the CI runner (which can also dispatch and retry work).
+RELEASE_BUILDS = {"Rubylight Windows", "Nightjar Android", "Nightjar Windows", "Nightjar webOS"}
 
 
 def _object(value):
@@ -35,7 +38,8 @@ def _get(repo, path):
 def _ci(root):
     # The poll can exit 1 for an optional Mac job. Only the verified batch verdict counts.
     try:
-        result = prep.run_cmd([sys.executable, "-B", ci.__file__, "main", "--no-wait", "--json"], root, timeout=120)
+        command = [sys.executable, "-B", str(prep.ROOT / "tools/ci.py"), "main", "--no-wait", "--json"]
+        result = prep.run_cmd(command, root, timeout=120)
         return _object(json.loads(result.stdout))
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
@@ -82,8 +86,7 @@ def builds(batch, head):
     if batch.get("ready") is not True or verdict != "ready":
         status = {"in_progress": "pending", "failed": "failed", "missing": "missing"}.get(verdict, "unverified")
         return check("main_ci", status, f"Required checks {verdict or 'unknown'}.", action)
-    required = {ci.WORKFLOW_NAMES[k] for k in ("host", "android", "windows", "webos")}
-    missing = required.difference(batch.get("expected", []))
+    missing = RELEASE_BUILDS.difference(batch.get("expected", []))
     if missing:
         return check("main_ci", "missing", "Release needs " + ", ".join(sorted(missing)), action)
     return check("main_ci", "passed", ", ".join(batch["expected"]), action)
