@@ -336,18 +336,19 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     if stop() {
         return Err(Interrupted.into());
     }
-    // macOS has no video encoder yet; answer honestly without spawning helper processes.
+    // The other probes ask about modes macOS does not have here yet; no helper process is needed
+    // to say so.
     #[cfg(target_os = "macos")]
     {
         let _ = launcher;
         Ok(if request.check.is_some() {
             Reply::Error {
-                message: "Video encoding isn't available on macOS yet".into(),
+                message: "This video mode isn't available on macOS yet".into(),
             }
         } else {
             Reply::Done {
                 flags: 0,
-                errors: vec!["Video encoding isn't available on macOS yet".into()],
+                errors: vec!["This video mode isn't available on macOS yet".into()],
             }
         })
     }

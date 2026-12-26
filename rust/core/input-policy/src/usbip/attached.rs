@@ -254,7 +254,7 @@ impl<H: Importer, S: Slot> DualSensePad<H, S> {
                     "Linux"
                 };
                 anyhow::bail!(
-                    "{system} has not finished enumerating the DualSense HID/audio interfaces"
+                    "{system} has not finished enumerating the DualSense's USB interfaces"
                 );
             }
             std::thread::sleep(Duration::from_millis(20));

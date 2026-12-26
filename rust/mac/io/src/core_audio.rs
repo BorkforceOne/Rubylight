@@ -16,6 +16,7 @@ use std::{
     ffi::c_void,
     ptr::{NonNull, null},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
@@ -42,6 +43,9 @@ pub(crate) trait Outputs: Send + Sync {
     fn set_muted(&self, uid: &str, muted: bool) -> Result<()>;
     fn set_default(&self, uid: &str) -> Result<()>;
 }
+
+/// How long a new default output gets to show.
+const DEFAULT_WAIT: Duration = Duration::from_millis(500);
 
 pub(crate) struct CoreAudio;
 impl Outputs for CoreAudio {
@@ -89,11 +93,16 @@ impl Outputs for CoreAudio {
         )
     }
     fn set_default(&self, uid: &str) -> Result<()> {
-        set(
-            SYSTEM,
-            global(kAudioHardwarePropertyDefaultOutputDevice),
-            find(uid)?,
-        )
+        let id = find(uid)?;
+        let default = || global(kAudioHardwarePropertyDefaultOutputDevice);
+        set(SYSTEM, default(), id)?;
+        // Core Audio answers before the change shows. The next look at the devices would take the
+        // old default for one somebody chose.
+        let deadline = Instant::now() + DEFAULT_WAIT;
+        while number(SYSTEM, default()).ok() != Some(id) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 }
 

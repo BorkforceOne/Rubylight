@@ -155,6 +155,9 @@ fn route_upkeep(
 ) -> String {
     match route.maintain_default() {
         Ok(()) => warnings.clear("audio_default"),
+        #[cfg(target_os = "macos")]
+        Err(error) => warnings.set("audio_default", format!("Could not keep the Mac quiet ({error:#}); it may play the stream's sound too. Check the sound output in System Settings.")),
+        #[cfg(not(target_os = "macos"))]
         Err(error) => warnings.set("audio_default", format!("Could not keep the streaming playback device as default ({error:#}); game audio may go to another device. Check the Windows default playback device.")),
     }
     match route.capture_sink(config) {
@@ -722,7 +725,12 @@ impl Media {
                             Err(error) => {
                                 let detail = format!("{error:#}");
                                 if audio_error.as_ref() != Some(&detail) {
-                                    s.launch.warnings.set("audio_capture", format!("Audio capture failed ({detail}); sending silence while retrying. Check that the playback device is available and reconnect if it does not recover."));
+                                    let check = if cfg!(target_os = "macos") {
+                                        "Check that Rubylight may record the screen and system audio in System Settings, Privacy & Security"
+                                    } else {
+                                        "Check that the playback device is available"
+                                    };
+                                    s.launch.warnings.set("audio_capture", format!("Audio capture failed ({detail}); sending silence while retrying. {check} and reconnect if it does not recover."));
                                     audio_error = Some(detail);
                                 }
                             }

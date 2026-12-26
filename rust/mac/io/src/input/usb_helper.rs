@@ -25,7 +25,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The app's bundle identifier, which its signature carries.
+/// The app's bundle identifier, which its signature carries. Read from release 0.1.58 with
+/// `codesign -dv`: the author's name is spelled this way in it.
 pub const BUNDLE_ID: &str = "com.tarekwqasfy.usbip";
 /// The Developer ID team that signs MacUSBIP's releases.
 const TEAM_ID: &str = "9NND3237CS";
@@ -40,13 +41,16 @@ const PEER_WAIT: Duration = Duration::from_secs(2);
 const RECORDS: &str = "usb-helpers";
 
 /// Ends the helper when the host's end of the pipe on its standard input closes: when the host
-/// closes it, exits or is killed. The helper removes its device on SIGTERM.
+/// closes it, exits or is killed. The helper removes its device on SIGTERM. Once the helper is gone
+/// its number may be another process's, so the watch ends with it.
 const WATCHED: &str = r#"exec 3<&0
 "$@" </dev/null 3<&- &
 p=$!
 echo "HELPER_PID $p"
 { read -r _ <&3; kill -TERM "$p"; } >/dev/null 2>&1 &
+w=$!
 wait "$p"
+kill "$w" 2>/dev/null
 "#;
 
 /// What this module asks of other processes. Tests answer for them.

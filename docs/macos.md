@@ -49,7 +49,7 @@ A stream wakes the Mac's screen output, which can turn on a monitor or TV connec
 display is the main display meanwhile, so the menu bar, new windows and the lock screen's password
 field are on it. Your own arrangement returns when the stream ends.
 
-Sound plays on your device and the Mac is quiet. Monitors and TVs can't be muted by the Mac: Rubylight
+Sound plays on your device and the Mac is quiet. The Mac can't mute most monitors and TVs: Rubylight
 then moves sound to the Mac's own speakers, muted, and back to the monitor after the stream. To hear it
 in both places, turn on **Keep PC audio playing**.
 
@@ -69,7 +69,7 @@ and tells you what is missing.
 
 - **Black picture or no stream:** check both permissions, then restart Rubylight.
 - **The Mac stays silent after Rubylight crashed:** start Rubylight again, which puts the sound output
-  back, or unmute the Mac.
+  back. Or unmute the Mac, and choose your monitor or TV again under **Sound** in System Settings.
 - **A second display is left in System Settings:** macOS removes it when the screen next turns on.
 
 [How it works](architecture.md#macos-host) · [Where the code is](code-map.md#macos-host)

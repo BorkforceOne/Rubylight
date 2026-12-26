@@ -663,6 +663,11 @@ fn prepare_with_timeout(
     // Release our strong reference before returning an error so dropping `prepared` removes and stops
     // a newly created session instead of seeing `strong_count > 1`.
     drop(pads);
+    if refused && cfg!(target_os = "macos") {
+        // The app that makes controllers is separate there. The stream starts with keyboard and
+        // mouse, and its card says what to install.
+        return Ok(None);
+    }
     if refused {
         bail!(NEEDS_ADMINISTRATOR);
     }
@@ -979,6 +984,25 @@ mod tests {
         assert!(!f.host.controller_sessions.has_entries());
         // What the device sends is still checked.
         assert!(prepare(&f.host, &launch, "16:1:4096:0").is_err());
+    }
+
+    /// A handheld could not start a stream at all on a Mac without the separate app.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_launch_goes_on_without_controllers_when_the_mac_has_no_helper_app() {
+        if butterpollo_win_io::input::check_controller("auto").is_ok() {
+            eprintln!("skipped: this Mac has MacUSBIP, and the test would attach a controller");
+            return;
+        }
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let started = std::time::Instant::now();
+        assert!(prepare(&f.host, &launch, "0:1:4096:0").unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(6), "it waited");
+        assert!(!f.host.controller_sessions.has_entries());
+        let warnings = launch.warnings.snapshot();
+        let said = warnings.iter().find(|w| w.code == "input_gamepad");
+        assert!(said.is_some_and(|w| w.message.contains("MacUSBIP")));
     }
 
     #[test]

@@ -80,6 +80,13 @@ impl Inbox {
         drop(waiting);
         self.ready.notify_one();
     }
+    /// macOS had these frames and they could not be read.
+    fn lose(&self, frames: usize) {
+        let mut waiting = self.lock();
+        waiting.position += frames as u64;
+        waiting.heard = Instant::now();
+        waiting.lost += frames as u64;
+    }
     fn fail(&self, error: String) {
         self.lock().failure.get_or_insert(error);
         self.ready.notify_one();

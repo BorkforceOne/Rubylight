@@ -70,7 +70,12 @@ impl Receiver {
         let mut room = self.room.lock().unwrap_or_else(PoisonError::into_inner);
         let (raw, turns) = &mut *room;
         raw.resize(frames * CHANNELS, 0.);
-        copy(sample, raw, frames, interleaved)?;
+        if let Err(error) = copy(sample, raw, frames, interleaved) {
+            // One bad buffer is a gap. A reopened capture would lose more.
+            tracing::debug!(error = format!("{error:#}"), frames, "sound lost");
+            self.inbox.lose(frames);
+            return Ok(());
+        }
         if interleaved {
             self.inbox.push(raw);
             return Ok(());
