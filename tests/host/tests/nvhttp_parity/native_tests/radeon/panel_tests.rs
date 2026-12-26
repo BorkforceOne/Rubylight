@@ -226,6 +226,7 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "audio.night_mode",
             "audio.headphone_surround",
             "session.mic_only",
+            "session.speakers_only",
             "session.continue_here",
             "power.restart",
             "power.shutdown",
