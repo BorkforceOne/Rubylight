@@ -186,9 +186,7 @@ struct Sending {
     dequeued: Instant,
     /// When the first part was ready, which the send queue is counted from.
     prepared: Instant,
-    bps: u64,
-    /// The small-buffer cap this picture skips, while it leaves at the route's pace.
-    capped_bps: Option<u64>,
+    picture: recovery::PicturePace,
     /// The stream's wire demand when the first batch may hold an average picture
     /// ([`network_pacing::opening_burst_payload_limit`]).
     opening_burst: Option<u64>,
@@ -363,7 +361,7 @@ impl Transport<'_> {
             steady
         };
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let (bps, capped_bps) = recovery::picture_pace(
+        let picture = recovery::picture_pace(
             s,
             pace,
             steady.burst_bps.filter(|_| !recovery_frame),
@@ -378,13 +376,13 @@ impl Transport<'_> {
             recovery::report_selected_pacing(
                 s,
                 route,
-                capped_bps.unwrap_or(bps),
-                pace.needed,
+                picture.capped_bps.unwrap_or(picture.bps),
+                pace,
                 configured_kbps,
                 &mut self.reported_pacing,
             );
         }
-        self.send_buffer.fit(&self.socket, bps);
+        self.send_buffer.fit(&self.socket, picture.bps);
         // Only where the adaptive controller found room above the demand for a client it knows is
         // behind an access point. Keyframes and repairs stay spread.
         let opening_burst = (cfg!(target_os = "linux")
@@ -424,8 +422,7 @@ impl Transport<'_> {
             wire_frame: frame.wire_frame,
             dequeued,
             prepared: frame.prepared,
-            bps,
-            capped_bps,
+            picture,
             opening_burst,
             packets: 0,
             wire_bytes: 0,
@@ -573,7 +570,7 @@ impl Transport<'_> {
         let ipv6 = super::peer_is_ipv6(peer.ip());
         let wire_overhead = super::peer_wire_overhead(ipv6, peer);
         let tunnelled = crate::network::tunnelled_ip(peer.ip());
-        let bps = cur.bps;
+        let bps = cur.picture.bps;
         // The datagram size, pace and batch cap are constant for the frame,
         // so the batch payload limit is computed once, not for every batch.
         let max_batch =
@@ -734,8 +731,13 @@ impl Transport<'_> {
                     };
                 self.pacer
                     .sent(finished, paced_bytes, sent_packets, ipv6, bps);
-                self.recv_burst
-                    .sent(finished, paced_bytes, sent_packets, ipv6, cur.capped_bps);
+                self.recv_burst.sent(
+                    finished,
+                    paced_bytes,
+                    sent_packets,
+                    ipv6,
+                    cur.picture.capped_bps,
+                );
                 if frame.idr {
                     cur.remaining_wire_bytes =
                         cur.remaining_wire_bytes.saturating_sub(batch_wire_bytes);
@@ -797,7 +799,7 @@ impl Transport<'_> {
         let Sending {
             dequeued,
             prepared,
-            bps,
+            picture,
             packets: packet_count,
             wire_bytes,
             drops_before,
@@ -814,6 +816,7 @@ impl Transport<'_> {
             sent_bytes,
             ..
         } = cur;
+        let bps = picture.bps;
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) =
             super::reached_socket(sent_packets, frame_drops.dropped, sent_bytes, frame.peer);
@@ -851,6 +854,7 @@ impl Transport<'_> {
                 fec_limited: frame.fec_limited,
                 wire_bytes: wire_bytes as u64,
                 pace_bps: bps,
+                receiver_limited: picture.receiver_limited,
                 elapsed,
                 lost: unrecoverable,
             },
@@ -1139,7 +1143,10 @@ fn only_ordinary_pictures_skip_the_small_buffer_cap() {
     let ordinary = picture(false, false);
     let (_, wire) = ordinary.planned_frame.unwrap();
     let mut cur = transport.begin(&ordinary);
-    assert_eq!((cur.bps, cur.capped_bps), (800_000_000, Some(CAP)));
+    assert_eq!(
+        (cur.picture.bps, cur.picture.capped_bps),
+        (800_000_000, Some(CAP))
+    );
     let began = Instant::now();
     assert!(!transport.send_blocks(&ordinary, &mut cur).unwrap());
     transport.finish(&ordinary, cur);
@@ -1148,8 +1155,8 @@ fn only_ordinary_pictures_skip_the_small_buffer_cap() {
     for (idr, after_invalidation) in [(false, true), (true, false)] {
         let recovery = picture(idr, after_invalidation);
         let cur = transport.begin(&recovery);
-        assert_eq!(cur.capped_bps, None, "idr {idr}");
-        assert!(cur.bps <= CAP, "idr {idr}: {}", cur.bps);
+        assert_eq!(cur.picture.capped_bps, None, "idr {idr}");
+        assert!(cur.picture.bps <= CAP, "idr {idr}: {}", cur.picture.bps);
         assert!(
             transport.pacer.due() + network_pacing::SEND_SLACK >= began + capped,
             "idr {idr} starts before the picture ahead of it would have left at the cap"

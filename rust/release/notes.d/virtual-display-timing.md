@@ -1,0 +1,1 @@
+- **Less work per picture on D3D12 virtual displays.** The driver now measures a sample of fast copies and resumes timing every copy when the graphics card falls behind.

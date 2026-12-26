@@ -459,6 +459,43 @@ fn only_nvidia_and_the_copy_queue_ask_for_realtime() {
 }
 
 #[test]
+fn fast_copies_skip_queries_until_due_but_pressure_resumes_them_immediately() {
+    let now = Instant::now();
+    let next = now + Duration::from_millis(100);
+    assert!(!sample_due(now, next, 300, false));
+    assert!(sample_due(next, next, 300, false));
+    assert!(sample_due(now, next, 4_000, false));
+    assert!(sample_due(now, next, 300, true));
+}
+
+#[test]
+fn untimed_copies_still_advance_the_next_samples_ordinal() {
+    let device = device();
+    let mut copier = Copier::new(&device, CopyQueue::Compute, false).unwrap();
+    let format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    let from = texture(&device, format, IN_TURNS);
+    let to = texture(&device, format, IN_TURNS);
+    let mut outside = Outside::new(&device);
+    for index in 1..=LISTS + 2 {
+        let bytes = outside.fill(&from, index as u32);
+        // Force a quick queue and a deterministic interval even on a slow software device.
+        copier.run.micros = 300;
+        let sample = index == 1 || index == LISTS + 2;
+        copier.clock.as_mut().unwrap().next_sample = if sample {
+            Instant::now()
+        } else {
+            Instant::now() + Duration::from_secs(60)
+        };
+        copier.copy(&[(&to, &from)], None).unwrap();
+        assert!(copier.drain_gpu(&device));
+        copier.release_completed();
+        let expected = if sample { index as u32 } else { 1 };
+        assert_eq!(copier.run().unwrap().count, expected);
+        assert!(outside.read(&to) == bytes);
+    }
+}
+
+#[test]
 fn ticks_become_microseconds_and_a_clock_that_ran_backwards_says_nothing() {
     assert_eq!(ticks_to_micros(1_000, 28_000, 27_000_000), Some(1_000));
     assert_eq!(ticks_to_micros(5, 5, 100_000_000), Some(0));

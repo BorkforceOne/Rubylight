@@ -155,6 +155,16 @@ pub(crate) struct Pace {
     /// does not report its port's speed (a roam forgets it), and for a stream whose
     /// pictures would only sometimes fit ([`network_pacing::recv_burst_suits`]).
     pub burst_bps: Option<u64>,
+    /// Under fixed pacing, the pace when this picture cannot burst (#291, #339).
+    pub fixed_cap_bps: Option<u64>,
+}
+
+/// The actual pace and the receiver budget to charge when this picture bursts.
+#[derive(Clone, Copy)]
+pub(crate) struct PicturePace {
+    pub bps: u64,
+    pub capped_bps: Option<u64>,
+    pub receiver_limited: bool,
 }
 
 /// Static per-stream pacing configuration read once at sender startup instead
@@ -344,7 +354,9 @@ pub(crate) fn raised_kbps(
     let pace = preview_pace_with(session, pacing, &ordinary, period, peer, route);
     // `needed` is for the session's bitrate, which a client's own FEC share
     // keeps above the encoder's: the longer time of the two.
-    network_pacing::raised_kbps(bitrate, pace.needed, pace.bps, period)
+    // A larger picture may no longer fit the receiver's fast burst.
+    let bps = pace.fixed_cap_bps.unwrap_or(pace.bps);
+    network_pacing::raised_kbps(bitrate, pace.needed, bps, period)
 }
 
 #[cfg(test)]
@@ -467,18 +479,26 @@ fn select_with_outer(
         && !session.keyframe_loss_active())
     .then(|| session.adaptive_pacing_bps(uncapped))
     .filter(|&burst| burst > base);
+    let bps = session.keyframe_loss_rate_bps(base, safe);
+    let fixed_cap_bps = if pacing.manual_pacing_kbps > 0 {
+        network_pacing::recv_buf_pace_cap_bps(session.config.client_recv_buf_kib, bitrate, needed)
+            .filter(|&cap| cap < bps)
+    } else {
+        None
+    };
     Pace {
-        bps: session.keyframe_loss_rate_bps(base, safe),
+        fixed_cap_bps,
+        bps,
         needed,
         safe,
         burst_bps,
     }
 }
 
-/// The rate of one picture, for the sender thread and the inline sender alike. An ordinary one
-/// of `wire_bytes` that fits the client's small receive buffer leaves at `burst_bps`, the steady
-/// [`Pace::burst_bps`]; any other waits out the bursts before it. Returns the rate and, for a
-/// burst, the capped rate it skipped.
+/// The sender thread and the inline sender charge the same receive window.
+/// Under automatic pacing only selected ordinary pictures can burst. A fixed
+/// limit permits a burst up to that rate for any picture the receiver can fit,
+/// even on an unknown link. Unknown-size slices keep the lower pace.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn picture_pace(
     session: &Session,
@@ -489,7 +509,11 @@ pub(crate) fn picture_pace(
     now: Instant,
     recv_burst: &mut network_pacing::RecvBurst,
     pacer: &mut network_pacing::Pacer,
-) -> (u64, Option<u64>) {
+) -> PicturePace {
+    let (base, burst_bps) = match pace.fixed_cap_bps {
+        Some(cap) => (cap, Some(pace.bps)),
+        None => (pace.bps, burst_bps),
+    };
     let burst_bps =
         burst_bps.filter(|_| wire_bytes.is_some_and(|wire| recv_burst.admit(now, pacer, wire)));
     if burst_bps.is_none() {
@@ -497,16 +521,16 @@ pub(crate) fn picture_pace(
     }
     // The loss guard judges the rate this picture really leaves at. If a loss slowed the
     // stream in between, the cap applies as well.
-    let bps = match session.keyframe_loss_bps(
-        burst_bps.unwrap_or(pace.bps),
-        pace.safe,
-        wire_frame,
-        idr,
-    ) {
-        slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(pace.bps),
+    let bps = match session.keyframe_loss_bps(burst_bps.unwrap_or(base), pace.safe, wire_frame, idr)
+    {
+        slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(base),
         chosen => chosen,
     };
-    (bps, burst_bps.map(|_| pace.bps))
+    PicturePace {
+        bps,
+        capped_bps: burst_bps.map(|_| base),
+        receiver_limited: pace.fixed_cap_bps.is_some() && burst_bps.is_none(),
+    }
 }
 
 /// Report and log a newly selected pacing rate for the current stream route.
@@ -514,14 +538,21 @@ pub(crate) fn report_selected_pacing(
     session: &Session,
     route: Link,
     bps: u64,
-    needed: u64,
+    pace: Pace,
     configured_kbps: i64,
     reported_pacing: &mut Option<u64>,
 ) {
+    // The rolling receive budget does not change the configured ceiling.
+    let bps = if pace.fixed_cap_bps.is_some() {
+        pace.bps
+    } else {
+        bps
+    };
+    let needed = pace.needed;
     network_pacing::report_rate(&session.launch.warnings, bps, needed, configured_kbps);
     if *reported_pacing != Some(bps) {
         let recv_buf_cap_bps = if configured_kbps > 0 {
-            None
+            pace.fixed_cap_bps
         } else {
             network_pacing::recv_buf_pace_cap_bps(
                 session.config.client_recv_buf_kib,
@@ -547,7 +578,7 @@ pub(crate) fn report_selected_pacing(
 /// Size and send recovery pictures with the same route classification and
 /// packetized demand. Previewing the recovery packetizer leaves the sender's
 /// steady-state adaptation window intact.
-pub(crate) fn recovery_pace_with(
+fn preview_recovery_pace(
     session: &Session,
     pacing: PacingConfig,
     packetizer: &VideoPacketizer,
@@ -564,6 +595,55 @@ pub(crate) fn recovery_pace_with(
         session.client_wireless(),
         session.remote_unknown_link(),
     );
+    pace
+}
+
+/// The encoder's automatic target uses the receiver's budget even at a fixed
+/// packet rate. An explicit encoder frame limit still takes precedence.
+pub(crate) fn recovery_target(
+    session: &Session,
+    pacing: PacingConfig,
+    packetizer: &VideoPacketizer,
+    period: Duration,
+    peer: SocketAddr,
+    route: Link,
+    bitrate: u32,
+) -> u64 {
+    let pace = preview_recovery_pace(session, pacing, packetizer, period, peer, route);
+    let ipv6 = peer.ip().to_canonical().is_ipv6();
+    let cap = network_pacing::recovery_frame_cap_for_receiver(
+        pace.bps,
+        bitrate,
+        period,
+        packetizer.fec_percent,
+        packetizer.packet_size,
+        ipv6,
+        session.config.client_recv_buf_kib,
+    );
+    if pacing.manual_pacing_kbps <= 0 && session.send_refusal.recent(Instant::now()) {
+        network_pacing::recovery_cap_after_refusal(
+            cap,
+            pace.bps,
+            bitrate,
+            period,
+            packetizer.fec_percent,
+            packetizer.packet_size,
+            ipv6,
+        )
+    } else {
+        cap
+    }
+}
+
+pub(crate) fn recovery_pace_with(
+    session: &Session,
+    pacing: PacingConfig,
+    packetizer: &VideoPacketizer,
+    period: Duration,
+    peer: SocketAddr,
+    route: Link,
+) -> Pace {
+    let mut pace = preview_recovery_pace(session, pacing, packetizer, period, peer, route);
     if pacing.manual_pacing_kbps <= 0 && session.send_refusal.recent(Instant::now()) {
         pace.bps = network_pacing::recovery_pace_after_refusal(pace.bps, pace.safe);
     }
@@ -615,6 +695,7 @@ pub(crate) struct RecoveryFrame {
     pub fec_limited: bool,
     pub wire_bytes: u64,
     pub pace_bps: u64,
+    pub receiver_limited: bool,
     pub elapsed: Duration,
     pub lost: bool,
 }
@@ -648,7 +729,11 @@ pub(crate) fn report(session: &Session, config: &Config, frame: RecoveryFrame) {
             .keyframes_past_fec
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let pacing_reason = pacing_reason(session, config);
+    let pacing_reason = if frame.receiver_limited {
+        "client receive buffer"
+    } else {
+        pacing_reason(session, config)
+    };
     match session.log_recovery_frame(Instant::now()) {
         Some(suppressed) => tracing::info!(
             stream_id = %session.launch.id,

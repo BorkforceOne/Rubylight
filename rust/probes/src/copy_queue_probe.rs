@@ -8,7 +8,7 @@
 //!
 //! usage: copy_queue_probe [--seconds PER_STEP] [--gpu NUMBER] [--no-wait] [--study | --cost]
 //!
-//! `--study` compares ways to copy on the compute queue instead (`gpu::study`).
+//! `--study` compares compute queue copies at 1440p60 and 4K120 (`gpu::study`).
 //! `--cost` finds what each way takes from the game for one picture: a slow copy leaves time for
 //! fewer pictures, so the game's speed alone flatters it.
 #[cfg(windows)]
@@ -145,11 +145,13 @@ mod windows_main {
         println!("{} {}, driver {}", card.name, card.ids, card.driver);
         let mut bench = gpu::Bench::new(card)?;
         let study = Study::new(&bench)?;
+        let rate = bench.rate;
         let time = Duration::from_secs_f64(options.seconds);
         println!("ms, p50/p95: copy until heard of | copy, card's clock | the pass that reads it");
         for busy in [false, true] {
             let game = busy.then(|| Game::start(options.gpu)).transpose()?;
-            for size in [Size::FourK, Size::FourKHdr] {
+            for size in [Size::Qhd, Size::FourK, Size::FourKHdr] {
+                bench.rate = if size == Size::Qhd { 60 } else { rate };
                 let order = Variant::ALL.iter().chain(Variant::ALL.iter().rev());
                 for (index, &variant) in order.enumerate() {
                     let began = Instant::now();
@@ -162,6 +164,10 @@ mod windows_main {
                         continue;
                     };
                     for times in [&figures.wait, &figures.copy, &figures.read] {
+                        if times.is_empty() {
+                            print!("    -     | ");
+                            continue;
+                        }
                         print!(
                             "{:.3}/{:.3} | ",
                             percentile(times, 50),

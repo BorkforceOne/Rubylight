@@ -225,10 +225,7 @@ impl InlineSender {
         }
     }
 
-    /// Updates route/link state on roams, computes the current pacing budget,
-    /// emits link/pacing diagnostics, and returns `(bps, capped_bps, link_lookup_duration)`.
-    /// `wire_bytes` is the picture's size on the wire where it is known; `capped_bps` the cap it
-    /// skipped because it fits the client's small receive buffer.
+    /// Updates the route on roams and returns this picture's pace and link lookup time.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn select_route_and_pace(
         &mut self,
@@ -239,7 +236,7 @@ impl InlineSender {
         recovery_frame: bool,
         wire_bytes: Option<u64>,
         precomputed: Option<RoutePace>,
-    ) -> (u64, Option<u64>, Duration) {
+    ) -> (crate::video_send::recovery::PicturePace, Duration) {
         // A client that roamed takes another route.
         if crate::video_send::recovery::new_route(&mut self.routed, peer) {
             self.link = None;
@@ -288,7 +285,7 @@ impl InlineSender {
             crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
         }
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
-        let (bps, capped_bps) = crate::video_send::recovery::picture_pace(
+        let picture = crate::video_send::recovery::picture_pace(
             ctx.s,
             pace,
             burst_bps,
@@ -299,21 +296,21 @@ impl InlineSender {
             &mut self.network_pacer,
         );
         // The stream's own rate, which a burst does not change.
-        let stream_bps = capped_bps.unwrap_or(bps);
+        let stream_bps = picture.capped_bps.unwrap_or(picture.bps);
         if Instant::now() >= self.pacing_report_due {
             self.pacing_report_due = Instant::now() + Duration::from_secs(2);
             crate::video_send::recovery::report_selected_pacing(
                 ctx.s,
                 route,
                 stream_bps,
-                pace.needed,
+                pace,
                 configured_kbps,
                 &mut self.reported_pacing,
             );
         }
         self.inline_paced |=
             butterpollo_media_policy::network_pacing::paced(stream_bps, pace.needed);
-        (bps, capped_bps, link_time)
+        (picture, link_time)
     }
 
     pub(super) fn send_frames(
@@ -469,6 +466,9 @@ impl InlineSender {
             || loss_paced
             || large_frame
             || automatic_pacing
+            // Keep the fixed stream's receive window on one sender from
+            // the first picture, even when that picture can burst.
+            || pace.fixed_cap_bps.is_some()
             || self.send_jitter_set
             || wifi_keepawake
             || butterpollo_media_policy::network_pacing::paced(bps, needed)

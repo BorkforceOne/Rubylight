@@ -1,0 +1,1 @@
+- **Fewer bursts on devices with a small receive buffer.** With a fixed **Packet pacing** rate, Rubylight now asks for smaller recovery pictures in H.264, HEVC and AV1 streams. Pictures that fit can still use your chosen rate. Large or closely spaced pictures may take longer to send so the device has time to read the packets.

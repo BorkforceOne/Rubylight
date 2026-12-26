@@ -97,7 +97,7 @@ impl InlineSender {
                 header_bytes,
             )
         });
-        let (bps, capped_bps, link_time) = self.select_route_and_pace(
+        let (picture, link_time) = self.select_route_and_pace(
             ctx,
             peer,
             wire_frame,
@@ -106,6 +106,7 @@ impl InlineSender {
             wire_bytes,
             precomputed_pace,
         );
+        let bps = picture.bps;
         // A frame beyond Moonlight's packet limit (very high
         // bitrates) costs that frame and a keyframe, not the
         // session.
@@ -289,7 +290,7 @@ impl InlineSender {
                     (chunk, stride),
                     (bytes, sent_count, sent_mask),
                     peer,
-                    (bps, capped_bps),
+                    (bps, picture.capped_bps),
                     send_started,
                     finished,
                 );
@@ -373,6 +374,7 @@ impl InlineSender {
                 fec_limited,
                 wire_bytes,
                 pace_bps: bps,
+                receiver_limited: picture.receiver_limited,
                 elapsed: sent.saturating_duration_since(frame_started),
                 lost: unrecoverable,
             },
