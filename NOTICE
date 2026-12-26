@@ -9,7 +9,7 @@ updated how Nightjar receives spaced and burst UDP packets on Linux in
 client/protocol/client/src/session/net.rs, net/batch.rs, net/mmsg.rs and
 net/tests/batch.rs. Nightjar also reduced the work of receiving video in
 client/protocol/client/src/video/mod.rs, depacketizer.rs, queue.rs,
-queue/tests.rs and tests/early_chunks.rs.
+queue/tests.rs, tests/early_chunks.rs and tests/multi_block.rs.
 The moonlight-common-c attribution below applies.
 
 Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0, GPL-3.0) is shipped

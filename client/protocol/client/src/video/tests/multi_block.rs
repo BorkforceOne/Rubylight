@@ -313,6 +313,31 @@ fn a_three_packet_reorder_within_a_large_two_block_frame_is_lossless() {
 }
 
 #[test]
+fn a_whole_burst_can_overtake_a_repair_within_the_grace() {
+    // Two 96-packet blocks with 20% parity. Lose the last original of block 0,
+    // and let all the data of block 1 overtake its first repair.
+    let key = idr(193_000);
+    let blocks = Blocks::new().frame(&key, 2, 2);
+    let mut rx = VideoReceiver::new(config(0x1));
+    let mut events = Vec::new();
+    for packet in &blocks[0][..95] {
+        rx.receive(packet, 0, &mut events);
+    }
+    for (i, packet) in blocks[1][..96].iter().enumerate() {
+        rx.receive(packet, 100 + i as u64 * 10, &mut events);
+    }
+    assert_eq!(rx.reorder_deadline_us(), Some(1100));
+    rx.receive(&blocks[0][96], 1100, &mut events);
+    let got = frames(&events);
+    assert_eq!(got.len(), 1);
+    assert_eq!(&got[0].data()[..key.len()], key);
+    assert_eq!(rx.stats().packets_recovered, 1);
+    assert_eq!(rx.stats().frame_drops, 0);
+    assert!(signals(&events).is_empty());
+    assert_eq!(rx.reorder_deadline_us(), None);
+}
+
+#[test]
 fn a_three_packet_reorder_between_frames_delivers_both_in_order() {
     let key = idr(3700);
     let p = h264_p(2600);
@@ -377,6 +402,10 @@ fn chained_reordering_across_three_frames_drains_every_ready_shard() {
             let mut events = Vec::new();
             for (i, index) in order.into_iter().enumerate() {
                 rx.receive(&packets[index], i as u64 * 40, &mut events);
+                if i == 3 {
+                    // The oldest arrival can belong to frame 3, behind frame 2.
+                    assert_eq!(rx.reorder_deadline_us(), Some(1040));
+                }
             }
             let got = frames(&events);
             assert_eq!(got.len(), 3, "GF16 {gf16}, order {order:?}");
@@ -429,8 +458,15 @@ fn a_held_key_frame_is_released_on_idle_or_at_the_packet_limit() {
             host.fec_percent = 0;
             (host.frame(&key, 2), host.frame(&key, 2))
         };
-        for idle in [false, true] {
-            let mut rx = VideoReceiver::new(config(0x1));
+        for (idle, packet_size, limit) in [
+            (true, PACKET_SIZE, LOOKAHEAD_PACKETS),
+            (false, PACKET_SIZE, LOOKAHEAD_PACKETS),
+            (false, 8192, 64),
+        ] {
+            let mut rx = VideoReceiver::new(VideoConfig {
+                packet_size,
+                ..config(0x1)
+            });
             if gf16 {
                 rx.enable_gf16();
             }
@@ -445,9 +481,12 @@ fn a_held_key_frame_is_released_on_idle_or_at_the_packet_limit() {
                 rx.expire_reorder(1020, &mut events);
             } else {
                 // A stream of duplicate packets cannot extend the wait or grow the queue.
-                for _ in next.len()..LOOKAHEAD_PACKETS {
+                for _ in next.len()..limit - 1 {
                     rx.receive(&next[0], 21, &mut events);
                 }
+                assert!(frames(&events).is_empty());
+                assert_eq!(rx.reorder_deadline_us(), Some(1020));
+                rx.receive(&next[0], 21, &mut events);
             }
             let got = frames(&events);
             assert_eq!(got.len(), 1);
