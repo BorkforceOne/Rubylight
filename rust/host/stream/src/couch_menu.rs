@@ -8,10 +8,10 @@
 //!
 //! While the menu is closed the video loop does one atomic load per frame and
 //! the control loop one branch per batch; nothing else runs.
+mod i18n;
 pub(crate) mod items;
 
 use crate::{
-    locale as i18n,
     session_actions::{self, Failure},
     state::{Session, Shared},
 };
