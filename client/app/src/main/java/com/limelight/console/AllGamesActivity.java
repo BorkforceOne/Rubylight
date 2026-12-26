@@ -111,7 +111,6 @@ public class AllGamesActivity extends LibraryActivity {
         // All games belongs to Home: Games in the bar is the page it came from, so it closes this one.
         ShellBar.install(this, ShellBar.Destination.HOME);
         findViewById(R.id.shell_home).setOnClickListener(v -> finish());
-        ShellBar.installBackToTop(this, () -> list.canScrollVertically(-1), () -> list.smoothScrollToPosition(0));
 
         loading = findViewById(R.id.all_games_loading);
         empty = findViewById(R.id.all_games_empty);
@@ -123,6 +122,7 @@ public class AllGamesActivity extends LibraryActivity {
         head = findViewById(R.id.all_games_header);
         head.setTitle(getString(R.string.console_all_games_title));
         list = findViewById(R.id.all_games_grid);
+        ShellBar.installBackToTop(this, list);
 
         feed = new HostFeed(this, this);
         env = new ShelfAdapter.Env(this, null, feed::host, new ConsoleHomeAdapter.Listener() {

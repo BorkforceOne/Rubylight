@@ -14,7 +14,9 @@ import android.widget.PopupMenu;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.IdRes;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.ViewCompat;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.limelight.R;
 import com.limelight.console.ConsoleHomeActivity;
@@ -23,8 +25,6 @@ import com.limelight.console.PcPicker;
 import com.limelight.console.ShellPc;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.preferences.StreamSettings;
-
-import java.util.function.BooleanSupplier;
 
 /**
  * The shell bar of the frame ({@link ShellFrame}): Games, Work, PCs and Settings, the same on every page. It also holds the
@@ -360,25 +360,26 @@ public final class ShellBar {
         });
     }
 
-    /**
-     * On a TV, Back on a page that has {@code scrolled} takes it {@code toTop}, with the focus on the bar's current tab. The next
-     * press goes where Back went before. Callbacks added later, such as a search's, still come first.
-     */
-    public static void installBackToTop(ComponentActivity activity, BooleanSupplier scrolled, Runnable toTop) {
+    /** Back on a TV returns to Games in the bar. A second press leaves even during the scroll.
+     * Later callbacks, such as a search's, still come first. */
+    public static void installBackToTop(ComponentActivity activity, RecyclerView list) {
         if (GlassForm.of(activity) != GlassForm.TELEVISION) return;
         activity.getOnBackPressedDispatcher().addCallback(activity, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (!scrolled.getAsBoolean()) {
+                View bar = activity.findViewById(R.id.shell_bar);
+                View tab = bar == null ? null : ShellFocus.currentTab(bar);
+                if (!list.isShown() || !list.canScrollVertically(-1)) {
                     setEnabled(false);
                     activity.getOnBackPressedDispatcher().onBackPressed();
                     setEnabled(true);
                     return;
                 }
-                View bar = activity.findViewById(R.id.shell_bar);
-                View tab = bar == null ? null : ShellFocus.currentTab(bar);
                 if (tab != null) tab.requestFocus();
-                toTop.run();
+                // scrollToPosition takes effect on the next layout. Until then, let a second Back through.
+                setEnabled(false);
+                list.scrollToPosition(0);
+                OneShotPreDrawListener.add(list, () -> setEnabled(true));
             }
         });
     }

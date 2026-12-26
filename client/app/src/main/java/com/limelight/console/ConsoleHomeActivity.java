@@ -257,14 +257,14 @@ public class ConsoleHomeActivity extends LibraryActivity {
         TopAppBar.configure(this, R.id.console_toolbar, getString(R.string.console_title), 0);
         ShellBar.install(this, ShellBar.Destination.HOME);
         ShellBar.installBack(this, ShellBar.Destination.HOME);
-        ShellBar.installBackToTop(this, () -> list.isShown() && list.canScrollVertically(-1), this::toTop);
+        list = findViewById(R.id.console_list);
+        ShellBar.installBackToTop(this, list);
         getOnBackPressedDispatcher().addCallback(this, unmarkBack);
 
         loading = findViewById(R.id.console_loading);
         empty = findViewById(R.id.console_empty);
         recovery = findViewById(R.id.library_recovery);
 
-        list = findViewById(R.id.console_list);
         // A RecyclerView makes itself focusable in touch mode whatever its layout says. A finger that ends key navigation then
         // hands the keys' focus to the list, which gives it to the first shelf strip below Play; that shelf's snap starts a
         // scroll, and the list takes the finger's down to stop it, so the tap never reached Play. Keys still focus the list.
