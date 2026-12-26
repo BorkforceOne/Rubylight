@@ -15,8 +15,14 @@ use crate::input::packets::{InputEvent, MAX_CONTROLLERS};
 /// When to look again while the host is silent or the socket is gone.
 const SILENT: Duration = Duration::from_millis(100);
 
+/// The host retries failed controller removals on later reports. Keep a refresh
+/// from an idle pad that is still reporting, without waking it up or inventing input.
+pub(super) const IDLE_REFRESH: Duration = Duration::from_millis(100);
+
 pub(super) struct Repeat {
     sender: Sender,
+    /// Earliest time to forward another identical neutral report for each connected pad.
+    pub(super) next_idle: [Instant; MAX_CONTROLLERS as usize],
     /// The last datagram, the last time one could not go out, or the messages that go before one.
     last: Option<Instant>,
     /// The last one could not go out.
@@ -33,6 +39,7 @@ impl Repeat {
     pub(super) fn new() -> Self {
         Self {
             sender: Sender::default(),
+            next_idle: [Instant::now(); MAX_CONTROLLERS as usize],
             last: None,
             refused: false,
             armed: None,
@@ -172,9 +179,28 @@ impl InputQueue {
             .flatten()
     }
 
+    /// An idle pad still carries outstanding input. A due refresh goes after those
+    /// retries and must never replace a report the host has yet to confirm.
+    pub(super) fn send_idle_pad(&mut self, event: &InputEvent, slot: usize, now: Instant) -> bool {
+        let Some(repeat) = &mut self.repeat else {
+            return false;
+        };
+        if now < repeat.next_idle[slot]
+            || repeat.sender.unconfirmed(StreamKey::Controller(slot as u8))
+        {
+            return !repeat.sender.pending() || self.send_repeat(now);
+        }
+        repeat.next_idle[slot] = now + IDLE_REFRESH;
+        self.send_state_with_repeat(event, false)
+    }
+
     /// Sends a continuous event as the newest state, with everything unconfirmed. False when no
     /// datagram can go out; the event then belongs in the queue.
     pub(super) fn send_state(&mut self, event: &InputEvent) -> bool {
+        self.send_state_with_repeat(event, !matches!(event, InputEvent::ControllerMotion { .. }))
+    }
+
+    fn send_state_with_repeat(&mut self, event: &InputEvent, lasting: bool) -> bool {
         let Some(repeat) = &mut self.repeat else {
             return false;
         };
@@ -184,7 +210,6 @@ impl InputQueue {
                 repeat.sender.motion(i32::from(dx), i32::from(dy));
             }
             _ => {
-                let lasting = !matches!(event, InputEvent::ControllerMotion { .. });
                 if !repeat
                     .sender
                     .state(event.channel(), &self.direct_scratch, lasting)
@@ -197,6 +222,15 @@ impl InputQueue {
             }
         }
         if self.send_repeat(Instant::now()) {
+            if !lasting
+                && let InputEvent::Controller { number, .. } = *event
+                && self
+                    .repeat
+                    .as_ref()
+                    .is_some_and(|r| !r.sender.wrote_refresh(number))
+            {
+                return true;
+            }
             note_sent(self.frame_warp.as_deref(), event);
             return true;
         }

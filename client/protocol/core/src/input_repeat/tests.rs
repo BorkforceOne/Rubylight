@@ -723,6 +723,35 @@ fn a_report_number_used_again_hides_nothing() {
     }
 }
 
+/// Other devices can report many times while an idle pad is silent. Its first
+/// stick movement after a release must not look like the one before it.
+#[test]
+fn another_pad_cannot_wrap_an_idle_sticks_report_number() {
+    let (mut sender, mut receiver) = (Sender::default(), Receiver::default());
+    let mut body = Vec::new();
+    let mut host = Hands::default();
+    let held = Pad {
+        buttons: 0,
+        stick: 700,
+    };
+    let mut deliver = |sender: &mut Sender, seq| {
+        assert!(sender.write(seq, &mut body));
+        receiver.datagram(seq, &body, |p| host.apply(p)).unwrap();
+        sender.confirmed(receiver.confirmed());
+        host.pads[0]
+    };
+    assert!(sender.state(GAMEPAD, &pad_packet(0, held), true));
+    assert_eq!(deliver(&mut sender, 1), held);
+    let release = pad_packet(0, Pad::default());
+    assert!(sender.transition(GAMEPAD, &release, &mut Vec::new()));
+    assert_eq!(deliver(&mut sender, 2), Pad::default());
+    for _ in 0..126 {
+        assert!(sender.state(GAMEPAD + 1, &pad_packet(1, held), true));
+    }
+    assert!(sender.state(GAMEPAD, &pad_packet(0, held), true));
+    assert_eq!(deliver(&mut sender, 3), held);
+}
+
 /// An event ENet alone carries, two datagrams with the stick after it that swap places, and the
 /// event between them: the later one is passed over, so it must not be confirmed.
 #[test]
