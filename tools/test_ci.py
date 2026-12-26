@@ -1121,6 +1121,75 @@ class NightjarProfiles(unittest.TestCase):
         self.assertGreaterEqual(len(found), 6, found)
 
 
+class ForkWorkflows(unittest.TestCase):
+    def _workflow(self, name, *, client=False):
+        root = ci.ROOT / 'client' if client else ci.ROOT
+        workflow = yaml.safe_load((root / '.github/workflows' / f'{name}.yml').read_text(encoding='utf-8'))
+        return workflow.get('on', workflow.get(True)), workflow['jobs']
+
+    def test_a_fork_pr_checks_shared_code_in_either_repository(self):
+        for client, names in ((False, ('rust-windows', 'nightjar-android', 'nightjar-windows',
+                                       'nightjar-webos', 'nightjar-macos', 'nightjar-ios')),
+                              (True, ('android', 'macos', 'ios'))):
+            source = ('' if client else 'client/') + 'protocol/core/src/lib.rs'
+            for name in names:
+                with self.subTest(workflow=name):
+                    events, _ = self._workflow(name, client=client)
+                    self.assertNotIn('pull_request_target', events)
+                    self.assertIn('pull_request', events)
+                    pr = events['pull_request']
+                    self.assertTrue(ci.triggers(pr.get('paths'), [source]))
+                    self.assertFalse(ci.triggers(pr.get('paths-ignore', []), [source]))
+
+    def test_host_signing_and_publication_require_a_release_run(self):
+        events, jobs = self._workflow('rust-windows')
+        self.assertEqual(events['push']['tags'], ['v[0-9]*'])
+        self.assertIs(events['workflow_dispatch']['inputs']['publish']['default'], False)
+        self.assertEqual(jobs['tag']['if'],
+                         "startsWith(github.ref, 'refs/tags/') || (inputs.publish && github.ref == 'refs/heads/main')")
+        for name in ('certum', 'publish'):
+            self.assertIn("needs.tag.result == 'success'", jobs[name]['if'], name)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", jobs['rc']['if'])
+        signing, _ = self._workflow('signing-check')
+        self.assertEqual(set(signing), {'workflow_dispatch'})
+
+    def test_nightjar_pr_builds_debug_and_only_dispatch_can_request_a_prerelease(self):
+        events, jobs = self._workflow('android', client=True)
+        self.assertEqual(set(events), {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(events['workflow_dispatch']['inputs']['prerelease_tag']['default'], '')
+        steps = {step.get('name'): step for step in jobs['build']['steps']}
+        self.assertEqual(steps['Build single-ABI debug APK']['if'], "github.event_name != 'workflow_dispatch'")
+        self.assertEqual(steps['Build debug and release APKs']['if'], "github.event_name == 'workflow_dispatch'")
+        self.assertEqual(steps['Publish pre-release']['if'], 'inputs.prerelease_tag')
+
+    def test_nightjar_release_and_signing_take_only_version_tags_or_dispatch(self):
+        events, jobs = self._workflow('release', client=True)
+        self.assertEqual(set(events), {'push', 'workflow_dispatch'})
+        self.assertEqual(events['push'], {'tags': ['v*']})
+        self.assertIs(events['workflow_dispatch']['inputs']['dry_run']['default'], True)
+        self.assertEqual(jobs['sign-windows']['env']['SIGN'],
+                         "${{ vars.CERTUM_SIGNING == 'true' && (github.ref == 'refs/heads/main' || "
+                         "startsWith(github.ref, 'refs/tags/v')) }}")
+
+    def test_mirror_and_apple_jobs_ignore_completed_fork_pr_runs_even_from_a_branch_named_main(self):
+        # A completed pull_request run can match the branch filter. Check the original event too.
+        events, jobs = self._workflow('nightjar-mirror')
+        self.assertEqual(set(events), {'push', 'workflow_dispatch', 'workflow_run'})
+        self.assertEqual(events['push']['branches'], ['main'])
+        self.assertEqual(events['workflow_run']['branches'], ['main'])
+        self.assertEqual(' '.join(jobs['mirror']['if'].split()),
+                         "github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && "
+                         "github.event.workflow_run.conclusion == 'success')")
+        events, jobs = self._workflow('nightjar-apple')
+        self.assertEqual(set(events), {'workflow_run'})
+        self.assertEqual(events['workflow_run']['branches'], ['main'])
+        self.assertEqual(jobs['report']['if'], "github.event.workflow_run.event == 'push'")
+        for name, event in (('rc', 'rc'), ('release-apple', 'apple')):
+            events, _ = self._workflow(name, client=True)
+            self.assertEqual(set(events), {'repository_dispatch', 'workflow_dispatch'}, name)
+            self.assertEqual(events['repository_dispatch']['types'], [event], name)
+
+
 class NightjarPlayWorkflow(unittest.TestCase):
     def test_release_calls_play_workflow_for_ci_published_non_prereleases(self):
         client_wf = ci.ROOT / 'client' / '.github' / 'workflows'
