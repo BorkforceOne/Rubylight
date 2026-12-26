@@ -62,9 +62,8 @@ pub struct LaunchPlan {
     pub joined: bool,
     /// Input-only on a PC without its own mode: an ordinary small stream, shown and played nowhere.
     pub small_stream_input_only: bool,
-    /// An input-only session that carries only this device's microphone (`Feature::MicOnly`):
-    /// nothing is shown or played, and no input goes to the PC.
-    pub mic_only: bool,
+    /// A one-way audio session carries neither a picture nor input.
+    pub audio_only: Option<AudioOnly>,
     pub settings: Settings,
     pub identity: Arc<ClientIdentity>,
     pub display: Display,
@@ -150,7 +149,30 @@ pub enum StartBitrate {
     Kept(u32),
 }
 
+/// The direction of a pictureless, audio-only session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioOnly {
+    Microphone,
+    Speakers,
+}
+
 impl LaunchPlan {
+    pub(super) fn role(&self) -> AppRole {
+        if self.audio_only.is_some() {
+            AppRole::InputOnly
+        } else {
+            self.app.role(self.small_stream_input_only)
+        }
+    }
+
+    pub fn mic_only(&self) -> bool {
+        self.audio_only == Some(AudioOnly::Microphone)
+    }
+
+    pub fn speakers_only(&self) -> bool {
+        self.audio_only == Some(AudioOnly::Speakers)
+    }
+
     /// A reconnect may be the first time this stream loses PyroWave.
     pub fn pyrowave_notice<'a>(&mut self, fallback: Option<&'a str>) -> Option<&'a str> {
         let text = fallback?;

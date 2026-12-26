@@ -1169,7 +1169,7 @@ pub(crate) fn stream_sleep(duration: Duration, pad_wait: Option<Duration>) -> St
 fn controllers_allowed_for(s: &Streaming, window: *mut SDL_Window) -> bool {
     // SAFETY: the window lives as long as the app.
     let focused = launcher::controllers_focused(unsafe { SDL_GetWindowFlags(window) });
-    s.sends_controllers() && !s.mic_only() && controller_focus_allows(&s.settings, focused)
+    s.sends_controllers() && !s.audio_only() && controller_focus_allows(&s.settings, focused)
 }
 
 fn controller_focus_allows(settings: &config::Settings, focused: bool) -> bool {

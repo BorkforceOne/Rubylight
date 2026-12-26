@@ -30,7 +30,7 @@ impl Streaming {
             && facts.cursor_shapes
             && facts.cursor_position
             && facts.role != AppRole::RemoteMonitor
-            && !plan.mic_only;
+            && plan.audio_only.is_none();
         offered.then(|| {
             let size = |v: i32| u32::try_from(v).unwrap_or(0);
             if let Some(lock) = lock {
@@ -483,7 +483,7 @@ impl Streaming {
             && self.focused
             && !self.menu_visible
             && !self.curtain_down()
-            && !self.plan.mic_only
+            && !self.audio_only()
             && self.absolute;
         let auto_clip = (active_absolute && self.cursor.automatic)
             .then(|| {

@@ -353,7 +353,7 @@ impl Streaming {
                 pq_output,
                 planes_direct,
                 nothing_else: self.facts.role != nightjar_core::http::AppRole::InputOnly
-                    && !self.mic_only()
+                    && !self.audio_only()
                     && (!ui_draws
                         || (pq_output && planes_direct && self.texture.ui_draws_pq(renderer))),
                 read_back,
@@ -465,7 +465,7 @@ impl Streaming {
             self.quick_suspend.banner().is_some(),
             self.menu_visible,
             self.curtain_down(),
-            self.mic_only(),
+            self.audio_only(),
             self.interactive_hud_visible(),
             !self.menu_visible
                 && (self.software_badge().is_some()
@@ -477,7 +477,7 @@ impl Streaming {
     /// Notes a once-a-second stats update so it rides the next video frame instead of stealing a
     /// vblank mid-refresh, with a 100 ms fallback when the stream has no incoming pictures.
     pub fn note_overlay_updated(&mut self) {
-        let immediate = self.facts.role == AppRole::InputOnly || self.plan.mic_only;
+        let immediate = self.facts.role == AppRole::InputOnly || self.audio_only();
         if schedule_overlay_redraw(
             self.overlay_visible,
             immediate,

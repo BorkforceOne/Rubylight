@@ -792,7 +792,7 @@ impl StreamOverlay {
                 s.is_focused(),
                 s.menu_visible,
                 curtain,
-                s.mic_only(),
+                s.audio_only(),
             )
     }
 
@@ -1601,7 +1601,7 @@ pub(crate) fn draw_overlay(
         .or_else(|| s.quick_suspend.banner().map(str::to_owned));
     let input_only = s.facts.role == nightjar_core::http::AppRole::InputOnly;
     let small_stream = s.small_stream_input_only();
-    let mic_only = s.mic_only();
+    let audio_only = s.audio_only();
     if !s.menu_visible && overlay.menu_was_visible {
         s.settle_bitrate_slider(
             nightjar_desktop_ui::stream_overlay_widgets::take_pending_bitrate_slider(&gui.ctx),
@@ -1623,7 +1623,7 @@ pub(crate) fn draw_overlay(
         && s.onscreen_pad_shown(pads)
         && !s.menu_visible
         && curtain.is_none()
-        && !mic_only
+        && !audio_only
         && !overlay.osc_editor.active
         && !overlay.pc_keyboard.visible;
     if s.mobile.osc_was_active && !osc_visible {
@@ -1658,7 +1658,7 @@ pub(crate) fn draw_overlay(
         && !osc_visible
         && !overlay.osc_editor.active
         && !overlay.pc_keyboard.visible
-        && !mic_only
+        && !audio_only
         && !input_only;
     let software_badge = s.software_badge().is_some();
     if !s.overlay_visible
@@ -1668,7 +1668,7 @@ pub(crate) fn draw_overlay(
         && !s.menu_visible
         && !leaving
         && curtain.is_none()
-        && !mic_only
+        && !audio_only
         && !floating_orb_shown
         && !osc_visible
         && !overlay.osc_editor.active
@@ -1768,7 +1768,7 @@ pub(crate) fn draw_overlay(
         || overlay.split_panel_shown()
         || other_hud.is_some()
         || overlay.split_connecting.is_some()
-        || mic_only
+        || audio_only
         || input_only
         || curtain.is_some()
         || overlay.floating_orb.dragging
@@ -1868,7 +1868,15 @@ pub(crate) fn draw_overlay(
             }
         }
         // The prompts of a stream without a picture stand on the HUD's surface, as the statistics do.
-        if mic_only {
+        if s.plan.speakers_only() {
+            ui::stream_hud::prompt(&ctx, "speakers-only", |ui| {
+                ui::stream_hud::heading(ui, tr("Speakers only"));
+                ui::stream_hud::line(ui, &s.facts.host_name);
+                if ui.button(tr("Stop")).clicked() {
+                    s.exit = Some(Exit::User);
+                }
+            });
+        } else if audio_only {
             ui::stream_hud::prompt(&ctx, "mic-only", |ui| {
                 ui::stream_hud::heading(
                     ui,

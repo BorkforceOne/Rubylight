@@ -313,7 +313,7 @@ impl Streaming {
                 }
                 let has_video = !self.texture.texture.is_null()
                     && self.facts.role != AppRole::InputOnly
-                    && !self.mic_only();
+                    && !self.audio_only();
                 (has_video, output_changed)
             };
             #[cfg(windows)]

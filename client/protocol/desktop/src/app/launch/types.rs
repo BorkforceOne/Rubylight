@@ -332,18 +332,22 @@ pub(crate) enum LaunchKind {
     Stream,
     /// Input-only through a small ordinary stream, on a PC without its own mode.
     SmallInputOnly,
-    /// Only this device's microphone, on a PC that lists `Feature::MicOnly`.
-    MicOnly,
+    /// A one-way audio session with no app to start or resume.
+    AudioOnly(stream::AudioOnly),
     /// A resume of the game the PC runs, also another device's (`LaunchPlan::join`).
     JoinRunning,
 }
 
 impl LaunchKind {
-    /// The kind of a start a plan made: a join, input only through a small stream, microphone
+    /// The kind of a start a plan made: a join, input only through a small stream, audio
     /// only, else an ordinary stream.
-    pub(crate) fn of_plan(join: bool, small_stream_input_only: bool, mic_only: bool) -> Self {
-        if mic_only {
-            LaunchKind::MicOnly
+    pub(crate) fn of_plan(
+        join: bool,
+        small_stream_input_only: bool,
+        audio_only: Option<stream::AudioOnly>,
+    ) -> Self {
+        if let Some(direction) = audio_only {
+            LaunchKind::AudioOnly(direction)
         } else if small_stream_input_only {
             LaunchKind::SmallInputOnly
         } else if join {
@@ -357,7 +361,8 @@ impl LaunchKind {
         match self {
             LaunchKind::Stream => "",
             LaunchKind::SmallInputOnly => ", input only through a small stream",
-            LaunchKind::MicOnly => ", microphone only",
+            LaunchKind::AudioOnly(stream::AudioOnly::Microphone) => ", microphone only",
+            LaunchKind::AudioOnly(stream::AudioOnly::Speakers) => ", speakers only",
             LaunchKind::JoinRunning => ", joining the running game",
         }
     }
@@ -399,18 +404,24 @@ pub(crate) fn select_step(
     }
 }
 
-/// A microphone-only session's settings: the microphone on, no controllers, and the PC keeps
-/// its own sound.
-pub(crate) fn mic_only_settings(settings: &mut config::Settings) {
-    settings.microphone = true;
+/// Only change the settings for this launch. Keep the PC on its current output.
+pub(crate) fn audio_only_settings(settings: &mut config::Settings, direction: stream::AudioOnly) {
+    settings.microphone = direction == stream::AudioOnly::Microphone;
+    if direction == stream::AudioOnly::Speakers {
+        settings.mute_audio = false;
+        settings.mute_on_focus_loss = false;
+    }
+    settings.virtual_display = false;
+    settings.host_display = config::HostDisplay::HostDefault;
+    settings.vrr = false;
     settings.controllers = false;
     settings.play_audio_on_host = true;
     settings.clipboard_sync = false;
     settings.usb_forwarding = false;
 }
 
-/// The app id a microphone-only launch sends: it names no app, and the PC starts none.
-pub(crate) const MIC_ONLY_APP_ID: i32 = 0;
+/// An audio-only launch names no app, and the PC starts none.
+pub(crate) const AUDIO_ONLY_APP_ID: i32 = 0;
 
 pub(crate) fn launch_line(from: LaunchFrom, app_id: i32, resume: bool, busy: bool) -> String {
     format!(

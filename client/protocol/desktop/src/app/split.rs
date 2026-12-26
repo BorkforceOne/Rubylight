@@ -380,7 +380,7 @@ impl App {
         let offered = ui::split_screen::OFFERED
             && s.menu_visible
             && s.facts.role == nightjar_core::http::AppRole::Stream
-            && !s.mic_only()
+            && !s.audio_only()
             && !second_screen::this_process();
         if !offered {
             self.overlay.split_add = None;
@@ -2135,7 +2135,7 @@ impl App {
         let end = if matches!(exit, Exit::CloseWindow) {
             End::Window
         } else if matches!(exit, Exit::Reconnect)
-            || exit.retryable(current.video_started() || current.mic_only())
+            || exit.retryable(current.video_started() || current.audio_only())
         {
             End::Drops
         } else {

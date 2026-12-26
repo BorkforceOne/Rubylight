@@ -44,6 +44,7 @@ pub enum HostOption {
     CheckAgain,
     Remove,
     MicOnly,
+    SpeakersOnly,
     Manage,
     Power,
     Back,
@@ -73,6 +74,7 @@ impl HostOption {
             Self::CheckAgain => Icon::Refresh,
             Self::Remove => Icon::Trash,
             Self::MicOnly => Icon::Mic,
+            Self::SpeakersOnly => Icon::Speaker,
             Self::Manage => Icon::Sliders,
             Self::Power => Icon::Power,
             Self::Back => Icon::Back,
@@ -159,6 +161,7 @@ impl HostOption {
             Self::CheckAgain => en("Check again"),
             Self::Remove => en("Remove PC"),
             Self::MicOnly => en("Microphone only"),
+            Self::SpeakersOnly => en("Speakers only"),
             Self::Manage => en("Manage PC"),
             Self::Power => en("Power"),
             Self::Back => en("Back"),
@@ -287,8 +290,17 @@ pub fn host_options(host: &Host) -> Vec<HostOption> {
     if !online {
         options.push(HostOption::Details);
     }
-    if crate::device::HAS_MICROPHONE && offers_mic_only(host) {
-        options.push(HostOption::MicOnly);
+    if online
+        && host.paired()
+        && let Some(info) = &host.info
+    {
+        use nightjar_policy::http::Feature;
+        if crate::device::HAS_MICROPHONE && info.capabilities.has(Feature::MicOnly) {
+            options.push(HostOption::MicOnly);
+        }
+        if info.capabilities.has(Feature::SpeakersOnly) {
+            options.push(HostOption::SpeakersOnly);
+        }
     }
     if crate::device::HAS_FILES && files::offers_files(host) {
         options.push(HostOption::Files);
@@ -304,16 +316,6 @@ pub fn host_options(host: &Host) -> Vec<HostOption> {
         options.push(HostOption::QuitApp);
     }
     options
-}
-
-/// Microphone only on a paired, online PC whose native capabilities offer it to this device.
-pub fn offers_mic_only(host: &Host) -> bool {
-    host.paired()
-        && host.reach == Reach::Online
-        && host
-            .info
-            .as_ref()
-            .is_some_and(|i| i.capabilities.has(nightjar_policy::http::Feature::MicOnly))
 }
 
 /// The option that selecting the PC's card does ([`host_clicked`]): its row shows Enter.
@@ -760,6 +762,7 @@ impl Launcher {
             }
             HostOption::Remove => return Some(Dialog::ConfirmRemove { host: id, name }),
             HostOption::MicOnly => commands.push(Command::MicOnly { host: id }),
+            HostOption::SpeakersOnly => commands.push(Command::SpeakersOnly { host: id }),
         }
         None
     }

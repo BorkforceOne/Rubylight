@@ -330,7 +330,7 @@ impl StreamMagnifier {
         let scale = Scale::of(window);
         let (mut draw, mut placed) = (None, None);
         if !s.curtain_down()
-            && !s.mic_only()
+            && !s.audio_only()
             && let Some((rect, area)) = s.mobile.last_video_rect
         {
             let surface = Rect::new(0.0, 0.0, area.0 as f32, area.1 as f32);

@@ -144,7 +144,7 @@ impl Streaming {
             // Switched on again, a buried monitor gets another chance.
             self.monitor.buried = Buried::default();
         }
-        let has_video = self.facts.role != AppRole::InputOnly && !self.mic_only();
+        let has_video = self.facts.role != AppRole::InputOnly && !self.audio_only();
         let now = self.started.elapsed().as_millis() as u64;
         let ui_window = crate::ios_bridge::uikit_window(window);
         // Said at once, so a reconnect this pass asks for starts at the size of the right screen.

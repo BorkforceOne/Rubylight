@@ -26,7 +26,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         join: false,
         joined: false,
         small_stream_input_only: false,
-        mic_only: false,
+        audio_only: None,
         settings: Settings::default(),
         identity: Arc::new(ClientIdentity::generate().expect("an identity")),
         display: Display {
@@ -603,40 +603,32 @@ fn sibling_launch_keeps_the_local_key_but_rejects_it_as_a_server_id() {
 }
 
 #[test]
-fn microphone_only_reconnects_minimized_and_is_no_recent_game() {
+fn audio_only_reconnects_minimized_and_is_no_recent_game() {
+    use crate::stream::AudioOnly;
     let mut plan = launch_plan();
     plan.record.unique_id = "uid".into();
     assert!(recent_game(&plan).is_some());
-    plan.mic_only = true;
-    assert!(
-        recent_game(&plan).is_none(),
-        "Microphone only is no game to continue"
-    );
-    plan.mic_only = false;
     plan.listed = false;
     assert!(
         recent_game(&plan).is_none(),
         "a resume with no name to list is no game to continue"
     );
     plan.listed = true;
-    plan.mic_only = true;
-    // It runs minimized or behind other windows by design.
-    let rejoined = automatic_rejoin(&plan, AppRole::InputOnly, true, true, 60_000, false, false)
-        .expect("a plan");
-    assert!(rejoined.mic_only && !rejoined.resume);
-    assert!(
-        automatic_rejoin(
-            &plan,
-            AppRole::InputOnly,
-            false,
-            false,
-            60_000,
-            false,
-            false
-        )
-        .is_none(),
-        "the setting is off"
-    );
+    for direction in [AudioOnly::Microphone, AudioOnly::Speakers] {
+        plan.audio_only = Some(direction);
+        assert!(recent_game(&plan).is_none());
+        assert_eq!(plan.role(), AppRole::InputOnly);
+        let rejoined = automatic_rejoin(&plan, plan.role(), true, true, 60_000, false, false)
+            .expect("an audio-only session reconnects even when minimized");
+        assert_eq!(rejoined.audio_only, Some(direction));
+        assert_eq!(rejoined.mic_only(), direction == AudioOnly::Microphone);
+        assert_eq!(rejoined.speakers_only(), direction == AudioOnly::Speakers);
+        assert!(!rejoined.resume);
+        assert!(
+            automatic_rejoin(&plan, plan.role(), false, false, 60_000, false, false).is_none(),
+            "the setting is off"
+        );
+    }
 }
 
 #[test]

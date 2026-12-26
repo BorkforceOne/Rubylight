@@ -330,7 +330,7 @@ mod tests {
             pace: None,
             bitrate_limit_kbps: 0,
             small_stream_input_only: false,
-            mic_only: false,
+            audio_only: None,
             microphone_muted: false,
             listed: true,
             negotiated_packet_size: 0,

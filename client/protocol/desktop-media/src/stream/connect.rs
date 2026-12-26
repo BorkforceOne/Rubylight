@@ -414,6 +414,7 @@ pub(super) fn session_config(
         location,
         network_grace: Duration::from_millis(u64::from(settings.network_grace_ms)),
         input_only: role == AppRole::InputOnly,
+        speakers_only: false,
         remote_monitor: role == AppRole::RemoteMonitor,
         unbatched_input: true,
         network_priority: true,
@@ -537,7 +538,7 @@ pub(crate) fn automatic_rejoin(
     retry_now: bool,
     had_video: bool,
 ) -> Option<LaunchPlan> {
-    let on_its_own = if plan.mic_only {
+    let on_its_own = if plan.audio_only.is_some() {
         auto_reconnect
     } else {
         reconnects_automatically(auto_reconnect, away, role)

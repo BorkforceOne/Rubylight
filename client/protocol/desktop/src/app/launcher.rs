@@ -61,7 +61,7 @@ impl App {
             return;
         }
         let plan = connecting.plan();
-        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.mic_only);
+        let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.audio_only);
         // An automatic reconnect doesn't join, so the PC says that no game of this device runs. The
         // game may well run: Reconnect joins it, and finds out.
         let body = if plan.joined && !plan.join && body == nightjar_policy::continue_here::APP_GONE
@@ -1940,7 +1940,7 @@ impl App {
                 hint: {
                     let plan = c.plan();
                     let role = plan.app.role(plan.small_stream_input_only);
-                    (!plan.mic_only)
+                    (plan.audio_only.is_none())
                         .then(|| self.connecting_hint(&c.settings, role))
                         .flatten()
                 },

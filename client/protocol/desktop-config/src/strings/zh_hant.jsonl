@@ -372,6 +372,7 @@
 ["Mute audio", "靜音"]
 ["Microphone", "麥克風"]
 ["Microphone only", "僅麥克風"]
+["Speakers only", "僅喇叭"]
 ["Microphone on", "麥克風已開啟"]
 ["Microphone muted", "麥克風已靜音"]
 ["Microphone unavailable", "麥克風無法使用"]

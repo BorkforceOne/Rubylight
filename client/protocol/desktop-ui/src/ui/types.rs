@@ -55,6 +55,10 @@ pub enum Command {
     MicOnly {
         host: u64,
     },
+    /// Play only the PC's sound on this device.
+    SpeakersOnly {
+        host: u64,
+    },
     /// Local navigation only. No stream or session action accompanies this choice.
     RememberHome {
         host: u64,

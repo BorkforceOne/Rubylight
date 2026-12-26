@@ -77,7 +77,7 @@ impl Streaming {
             eprintln!("nightjar: text field: could not ask for notices: {error}");
         }
         let settings = connecting.settings.clone();
-        let mic_refused = connecting.plan.mic_only && !session.microphone_available();
+        let mic_refused = connecting.plan.mic_only() && !session.microphone_available();
         let facts_host = facts.host_name.clone();
         let mut muted_before_lock = None;
         let microphone_muted = input::lock_mutes(
@@ -91,33 +91,36 @@ impl Streaming {
                 .background_muted
                 .store(true, Ordering::Relaxed);
         }
-        let microphone =
-            if settings.microphone && !microphone_muted && facts.role != AppRole::RemoteMonitor {
-                if session.microphone_available() {
-                    match microphone::Microphone::open(
-                        connecting.shared.clone(),
-                        microphone::echo_for(connecting.plan.mic_only, settings.mic_echo_cancel),
-                        settings.mic_gain,
-                        mic_dsp::Choice::of(&settings),
-                        &settings.mic_input_device,
-                    ) {
-                        Ok(microphone) => Some(microphone),
-                        Err(error) => {
-                            connecting.shared.notify(Notice::MicrophoneFailed(error));
-                            None
-                        }
+        let microphone = if !connecting.plan.speakers_only()
+            && settings.microphone
+            && !microphone_muted
+            && facts.role != AppRole::RemoteMonitor
+        {
+            if session.microphone_available() {
+                match microphone::Microphone::open(
+                    connecting.shared.clone(),
+                    microphone::echo_for(connecting.plan.mic_only(), settings.mic_echo_cancel),
+                    settings.mic_gain,
+                    mic_dsp::Choice::of(&settings),
+                    &settings.mic_input_device,
+                ) {
+                    Ok(microphone) => Some(microphone),
+                    Err(error) => {
+                        connecting.shared.notify(Notice::MicrophoneFailed(error));
+                        None
                     }
-                } else if !settings.controller_audio && !mic_refused {
-                    connecting.shared.notify(Notice::MicrophoneFailed(
-                        "The PC did not offer an encrypted microphone stream.".into(),
-                    ));
-                    None
-                } else {
-                    None
                 }
+            } else if !settings.controller_audio && !mic_refused {
+                connecting.shared.notify(Notice::MicrophoneFailed(
+                    "The PC did not offer an encrypted microphone stream.".into(),
+                ));
+                None
             } else {
                 None
-            };
+            }
+        } else {
+            None
+        };
         let bitrate_kbps = facts.bitrate_kbps.max(1) as u32;
         let mode = Reconfigure {
             width: facts.width as u16,

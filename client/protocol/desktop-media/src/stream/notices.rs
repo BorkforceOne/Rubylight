@@ -74,7 +74,7 @@ impl Streaming {
                     self.microphone = None;
                     self.microphone_muted = true;
                     // Microphone only says so where it says "Microphone on", not as muted.
-                    self.microphone_unavailable = self.plan.mic_only;
+                    self.microphone_unavailable = self.plan.mic_only();
                     // One toast per stream, like EchoCancelOff: the failure state above is
                     // reapplied per notice, the words only once.
                     if !self

@@ -310,12 +310,12 @@ pub use state::OverlayCaptureState;
 #[cfg(test)]
 pub(crate) use state::controller_gate;
 use state::*;
-use types::*;
 #[cfg(feature = "test-support")]
 pub use types::joined_toast;
+use types::*;
 pub use types::{
-    Display, Exit, Facts, HostDiagnostics, LATENCY_CSV, LaunchPlan, MenuSettings, Overlay,
-    OverlayChange, Sheet, SheetChord, StartBitrate, Teardown, Wait, host_client_for,
+    AudioOnly, Display, Exit, Facts, HostDiagnostics, LATENCY_CSV, LaunchPlan, MenuSettings,
+    Overlay, OverlayChange, Sheet, SheetChord, StartBitrate, Teardown, Wait, host_client_for,
     prune_teardowns, reap_session, sheet_chord, spawn_background, spawn_background_checked,
 };
 
@@ -1179,7 +1179,7 @@ impl Streaming {
             self.focused,
             self.menu_visible,
             self.text_field.active(),
-            self.plan.mic_only,
+            self.audio_only(),
         );
         self.ime_guard.sync(want_suspended);
     }
@@ -1320,7 +1320,7 @@ impl Streaming {
     /// Whether local in-stream playback volume / mute controls apply to this stream (works on
     /// every host whenever local audio playback is active).
     pub fn local_audio_available(&self) -> bool {
-        !self.plan.mic_only
+        !self.audio_only()
             && !self.settings.mute_audio
             && self.facts.role != AppRole::InputOnly
             && self.facts.role != AppRole::RemoteMonitor

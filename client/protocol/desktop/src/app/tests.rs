@@ -898,7 +898,12 @@ fn retry_reads_a_failed_list_only_when_the_same_launch_needs_it() {
         "the PC already reports this running session"
     );
     assert!(!retry_needs_apps(pc, 7, true, LaunchKind::JoinRunning));
-    assert!(!retry_needs_apps(pc, 0, false, LaunchKind::MicOnly));
+    assert!(!retry_needs_apps(
+        pc,
+        0,
+        false,
+        LaunchKind::AudioOnly(stream::AudioOnly::Microphone)
+    ));
     pc.apps = Apps::Loading;
     assert!(!retry_needs_apps(pc, 7, false, LaunchKind::Stream));
     pc.apps = Apps::Loaded(Arc::new(Vec::new()));
@@ -1396,7 +1401,7 @@ pub(super) fn launch_plan(settings: config::Settings) -> LaunchPlan {
         join: false,
         joined: false,
         small_stream_input_only: false,
-        mic_only: false,
+        audio_only: None,
         settings,
         identity: Arc::new(ClientIdentity::generate().expect("identity")),
         display: Display {
