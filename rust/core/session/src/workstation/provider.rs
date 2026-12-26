@@ -462,6 +462,12 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
 }
 
 impl<P: WorkstationProvider> Coordinator<P> {
+    /// The pairing includes the certificate and binding, even if a device reuses its UUID.
+    pub(super) fn controller_key(&self, publisher: &Attachment) -> Option<&str> {
+        let (id, access) = self.start_access.as_ref()?;
+        (*id == publisher.id && access.current()).then(|| access.device_key())
+    }
+
     /// The window ends with the grant this controller came in with, and has its profile.
     fn follow_grant<S: WindowSource>(&self, publisher: &Attachment, feed: &mut Feed<S>) {
         if let Some((id, access)) = &self.start_access

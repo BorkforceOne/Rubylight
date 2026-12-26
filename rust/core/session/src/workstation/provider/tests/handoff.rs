@@ -661,6 +661,9 @@ fn viewer_withdrawal_during_final_window_check_preserves_other_recipients() {
     let withdraw = std::cell::Cell::new(false);
     let close = std::cell::Cell::new(None);
     let surface = Surface::open(&mut host, &owner, owner.presentation).unwrap();
+    assert_eq!(surface.controller_device(), desk.access(0).device_key());
+    assert_ne!(surface.controller_device(), desk.access(1).device_key());
+    assert_ne!(surface.controller_device(), owner.device);
     let mut feed = Feed::new(
         surface,
         Window {
