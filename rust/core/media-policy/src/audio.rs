@@ -4,7 +4,9 @@ use rubylight_protocol::audio_ext;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+mod couch_mirror;
 mod mix;
+pub use couch_mirror::CouchMirrorRing;
 pub(crate) use mix::can_exceed;
 pub use mix::{Limiter, SpeakerMix};
 
