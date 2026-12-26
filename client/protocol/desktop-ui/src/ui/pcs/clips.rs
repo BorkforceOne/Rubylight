@@ -1,6 +1,7 @@
 //! Recordings kept on a PC: the list, saving one here and deleting one, for the page of its details.
 
 use super::super::*;
+use crate::host_page::{Browser, BrowserState, Progress as ClipDownloadProgress, Requests};
 
 /// Host DVR clip API calls for the Host Details Clips browser; implemented for `HostClient` in
 /// `nightjar-desktop` and fakes in unit tests.
@@ -18,29 +19,6 @@ pub trait DvrClipSource: Send + Sync {
     ) -> Result<(std::path::PathBuf, u64), String>;
     fn delete(&self, id: &str) -> Result<(), String>;
     fn cancel(&self);
-}
-
-/// Live atomic byte progress of an in-flight DVR clip download.
-#[derive(Default)]
-pub struct ClipDownloadProgress {
-    done: std::sync::atomic::AtomicU64,
-    total: std::sync::atomic::AtomicU64,
-}
-
-impl ClipDownloadProgress {
-    pub fn get(&self) -> (u64, u64) {
-        use std::sync::atomic::Ordering;
-        (
-            self.done.load(Ordering::Relaxed),
-            self.total.load(Ordering::Relaxed),
-        )
-    }
-
-    pub fn set(&self, done: u64, total: u64) {
-        use std::sync::atomic::Ordering;
-        self.done.store(done, Ordering::Relaxed);
-        self.total.store(total, Ordering::Relaxed);
-    }
 }
 
 /// Active clip download shown with a progress bar on Host Details.
@@ -67,17 +45,12 @@ enum ClipAnswer {
 }
 
 /// Async Host Details browser for Stream DVR clips (list, Save to device, Delete).
-#[derive(Default)]
-pub struct DvrClips {
-    open: Option<OpenDvrClips>,
-    failed: Option<(u64, String)>,
-}
+pub type DvrClips = Browser<OpenDvrClips>;
 
 pub struct OpenDvrClips {
     pub host: u64,
-    source: std::sync::Arc<dyn DvrClipSource>,
+    requests: Requests<dyn DvrClipSource, ClipAnswer>,
     dest_dir: Result<std::path::PathBuf, String>,
-    waker: crate::hosts::Waker,
     pub clips: Vec<rubylight_native_api::dvr::ClipSummary>,
     pub next_cursor: Option<String>,
     pub quota_used_bytes: u64,
@@ -92,13 +65,17 @@ pub struct OpenDvrClips {
     pub done: Option<String>,
     /// The clip `done` tells of, when it was saved on this device.
     pub saved: Option<std::path::PathBuf>,
-    sender: std::sync::mpsc::Sender<ClipAnswer>,
-    answers: std::sync::mpsc::Receiver<ClipAnswer>,
+}
+
+impl BrowserState for OpenDvrClips {
+    fn host(&self) -> u64 {
+        self.host
+    }
 }
 
 impl Drop for OpenDvrClips {
     fn drop(&mut self) {
-        self.source.cancel();
+        self.requests.source.cancel();
     }
 }
 
@@ -113,13 +90,10 @@ impl DvrClips {
         dest_dir: Result<std::path::PathBuf, String>,
         waker: crate::hosts::Waker,
     ) {
-        let (sender, answers) = std::sync::mpsc::channel();
-        self.failed = None;
-        self.open = Some(OpenDvrClips {
+        *self = Self::Open(OpenDvrClips {
             host,
-            source,
+            requests: Requests::new(source, waker),
             dest_dir,
-            waker,
             clips: Vec::new(),
             next_cursor: None,
             quota_used_bytes: 0,
@@ -133,41 +107,18 @@ impl DvrClips {
             action_error: None,
             done: None,
             saved: None,
-            sender,
-            answers,
         });
         self.list(false);
     }
 
-    pub fn fail(&mut self, host: u64, error: String) {
-        self.open = None;
-        self.failed = Some((host, error));
-    }
-
-    pub fn close(&mut self) {
-        self.open = None;
-        self.failed = None;
-    }
-
-    pub fn failure_for(&self, host: u64) -> Option<&str> {
-        self.failed
-            .as_ref()
-            .filter(|(h, _)| *h == host)
-            .map(|(_, e)| e.as_str())
-    }
-
-    pub fn state_for(&self, host: u64) -> Option<&OpenDvrClips> {
-        self.open.as_ref().filter(|open| open.host == host)
-    }
-
     pub fn request_confirm_delete(&mut self, host: u64, clip_id: Option<String>) {
-        if let Some(open) = self.open.as_mut().filter(|o| o.host == host) {
+        if let Some(open) = self.for_host(host) {
             open.confirm_delete_id = clip_id;
         }
     }
 
     pub fn list(&mut self, append: bool) {
-        let Some(open) = &mut self.open else { return };
+        let Self::Open(open) = self else { return };
         let cursor = if append {
             match open.next_cursor.clone() {
                 Some(c) if !c.is_empty() => Some(c),
@@ -179,22 +130,13 @@ impl DvrClips {
         open.ask += 1;
         open.loading = true;
         open.error = None;
-        let (ask, source, sender, waker) = (
-            open.ask,
-            open.source.clone(),
-            open.sender.clone(),
-            open.waker.clone(),
-        );
-        if let Err(e) = std::thread::Builder::new()
-            .name("dvr-clips-list".into())
-            .spawn(move || {
-                let result = source.list(Self::PAGE_LIMIT, cursor.as_deref());
-                let _ = sender.send(ClipAnswer::Listed {
-                    ask,
-                    append,
-                    result,
-                });
-                waker();
+        let ask = open.ask;
+        if let Err(e) = open
+            .requests
+            .start("dvr-clips-list", move |source, _| ClipAnswer::Listed {
+                ask,
+                append,
+                result: source.list(Self::PAGE_LIMIT, cursor.as_deref()),
             })
         {
             open.loading = false;
@@ -204,7 +146,7 @@ impl DvrClips {
 
     /// Downloads `clip` into OS Videos/`Nightjar Clips` on a background thread.
     pub fn save_clip(&mut self, host: u64, clip: &rubylight_native_api::dvr::ClipSummary) {
-        let Some(open) = self.open.as_mut().filter(|o| o.host == host) else {
+        let Some(open) = self.for_host(host) else {
             return;
         };
         if open.downloading.is_some() {
@@ -234,18 +176,15 @@ impl DvrClips {
         open.action_error = None;
         open.done = None;
         open.saved = None;
-        let (source, sender, waker) =
-            (open.source.clone(), open.sender.clone(), open.waker.clone());
-        if let Err(e) = std::thread::Builder::new()
-            .name("dvr-clip-download".into())
-            .spawn(move || {
-                let mut on_progress = |done: u64, total: u64| {
+        if let Err(e) = open
+            .requests
+            .start("dvr-clip-download", move |source, waker| {
+                let mut on_progress = |done, total| {
                     progress.set(done, total);
                     waker();
                 };
                 let result = source.download(&id, &dest, &mut on_progress);
-                let _ = sender.send(ClipAnswer::Downloaded { id, result });
-                waker();
+                ClipAnswer::Downloaded { id, result }
             })
         {
             open.downloading = None;
@@ -255,7 +194,7 @@ impl DvrClips {
 
     /// Deletes a saved DVR clip on the host asynchronously (caller checks `host_control`).
     pub fn delete_clip(&mut self, host: u64, id: String) {
-        let Some(open) = self.open.as_mut().filter(|o| o.host == host) else {
+        let Some(open) = self.for_host(host) else {
             return;
         };
         if open.deleting_id.is_some() {
@@ -266,16 +205,10 @@ impl DvrClips {
         open.action_error = None;
         open.done = None;
         open.saved = None;
-        let (source, sender, waker) =
-            (open.source.clone(), open.sender.clone(), open.waker.clone());
-        if let Err(e) = std::thread::Builder::new()
-            .name("dvr-clip-delete".into())
-            .spawn(move || {
-                let result = source.delete(&id);
-                let _ = sender.send(ClipAnswer::Deleted { id, result });
-                waker();
-            })
-        {
+        if let Err(e) = open.requests.start("dvr-clip-delete", move |source, _| {
+            let result = source.delete(&id);
+            ClipAnswer::Deleted { id, result }
+        }) {
             open.deleting_id = None;
             open.action_error = Some(e.to_string());
         }
@@ -283,29 +216,15 @@ impl DvrClips {
 
     /// Whether a clip is being saved on this device, which leaving the PC's page cancels.
     pub fn downloading(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.downloading.is_some())
+        matches!(self, Self::Open(open) if open.downloading.is_some())
     }
 
     /// Polls async results and closes the browser cleanly when leaving its Host Details page.
     /// Returns an optional toast message for completed saves or deletes.
     pub fn poll(&mut self, page: Option<u64>) -> Option<String> {
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|open| page != Some(open.host))
-        {
-            self.open = None;
-        }
-        if self.failed.as_ref().is_some_and(|(h, _)| page != Some(*h)) {
-            self.failed = None;
-        }
-        let Some(open) = &mut self.open else {
-            return None;
-        };
+        let open = self.for_page(page)?;
         let mut toast = None;
-        while let Ok(answer) = open.answers.try_recv() {
+        while let Ok(answer) = open.requests.answers.try_recv() {
             match answer {
                 ClipAnswer::Listed {
                     ask,

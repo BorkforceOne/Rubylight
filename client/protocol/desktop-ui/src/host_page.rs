@@ -1,10 +1,11 @@
-//! A PC's details page: the host software, its web UI, and the remote access check of Android's
+//! A PC's details page: its software, web UI, browsers and remote access check from Android's
 //! RemoteSetupActivity. The check runs on a worker thread and ends early when it is cancelled or
 //! its page is left.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use nightjar_policy::http::{
     Error, Family, Feature, HostApiError, HostCapabilities, NetworkPath, RemoteCheck,
@@ -298,6 +299,126 @@ impl RemoteAccess {
         };
         self.check = None;
         self.state = Some((host, state));
+    }
+}
+
+/// A browser belongs to one PC's details page. Dropping its open state cancels its requests.
+#[derive(Default)]
+pub enum Browser<T> {
+    #[default]
+    Closed,
+    Failed(u64, String),
+    Open(T),
+}
+
+pub trait BrowserState {
+    fn host(&self) -> u64;
+}
+
+impl<T: BrowserState> Browser<T> {
+    pub fn fail(&mut self, host: u64, error: String) {
+        *self = Self::Failed(host, error);
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::Closed;
+    }
+
+    pub fn failure_for(&self, host: u64) -> Option<&str> {
+        match self {
+            Self::Failed(id, error) if *id == host => Some(error),
+            _ => None,
+        }
+    }
+
+    pub fn state_for(&self, host: u64) -> Option<&T> {
+        match self {
+            Self::Open(open) if open.host() == host => Some(open),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn for_host(&mut self, host: u64) -> Option<&mut T> {
+        match self {
+            Self::Open(open) if open.host() == host => Some(open),
+            _ => None,
+        }
+    }
+
+    /// Keep a failure or a running request only while its page is open or on the way back.
+    pub(crate) fn for_page(&mut self, page: Option<u64>) -> Option<&mut T> {
+        let host = match self {
+            Self::Closed => return None,
+            Self::Failed(host, _) => *host,
+            Self::Open(open) => open.host(),
+        };
+        if page != Some(host) {
+            self.close();
+            return None;
+        }
+        self.for_host(host)
+    }
+}
+
+/// Each opening has its own channel so late answers cannot reach the next PC.
+pub(crate) struct Requests<S: ?Sized, A> {
+    pub source: Arc<S>,
+    waker: Waker,
+    sender: Sender<A>,
+    pub answers: Receiver<A>,
+}
+
+impl<S: ?Sized + Send + Sync + 'static, A: Send + 'static> Requests<S, A> {
+    pub fn new(source: Arc<S>, waker: Waker) -> Self {
+        let (sender, answers) = channel();
+        Self {
+            source,
+            waker,
+            sender,
+            answers,
+        }
+    }
+
+    pub fn start(
+        &self,
+        name: &str,
+        work: impl FnOnce(&S, &Waker) -> A + Send + 'static,
+    ) -> std::io::Result<()> {
+        let source = self.source.clone();
+        let sender = self.sender.clone();
+        let waker = self.waker.clone();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let _ = sender.send(work(&source, &waker));
+                waker();
+            })
+            .map(drop)
+    }
+}
+
+pub(crate) fn request_error(error: std::io::Error) -> String {
+    trf("Could not start the request: {}", &[&error])
+}
+
+/// Bytes transferred and total bytes, shared with the worker.
+#[derive(Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Progress {
+    pub fn get(&self) -> (u64, u64) {
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn set(&self, done: u64, total: u64) {
+        self.done.store(done, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
     }
 }
 

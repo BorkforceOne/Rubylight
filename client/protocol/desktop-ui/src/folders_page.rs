@@ -5,14 +5,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use nightjar_policy::http::{
     Error, FileError, FileRefusal, FolderEntries, SharedFolder, TransferCancel, Uploaded,
     child_path, parent_path,
 };
 
+use crate::host_page::{Browser, BrowserState, Requests, request_error};
 use crate::hosts::Waker;
 use crate::strings::{en, tr, trf};
 
@@ -50,21 +49,7 @@ pub enum Place {
     Dir { folder: SharedFolder, path: String },
 }
 
-/// Bytes done and in all of a transfer, as the worker reports them.
-#[derive(Default)]
-pub struct Progress {
-    done: AtomicU64,
-    total: AtomicU64,
-}
-
-impl Progress {
-    pub fn get(&self) -> (u64, u64) {
-        (
-            self.done.load(Ordering::Relaxed),
-            self.total.load(Ordering::Relaxed),
-        )
-    }
-}
+pub use crate::host_page::Progress;
 
 pub struct Transfer {
     pub upload: bool,
@@ -76,22 +61,15 @@ pub struct Transfer {
 enum Answer {
     Folders(u64, Result<Vec<SharedFolder>, FileError>),
     Entries(u64, Result<FolderEntries, FileError>),
-    /// A finished transfer: what to say, and whether the directory changed.
-    Done(Result<String, FileError>, bool),
+    Done(Result<String, FileError>),
 }
 
 /// The browser of the page whose PC it was opened for.
-#[derive(Default)]
-pub struct SharedFolders {
-    open: Option<Open>,
-    /// The PC whose browser could not open, and why.
-    failed: Option<(u64, String)>,
-}
+pub type SharedFolders = Browser<Open>;
 
 pub struct Open {
     pub host: u64,
-    source: Arc<dyn FolderSource>,
-    waker: Waker,
+    requests: Requests<dyn FolderSource, Answer>,
     pub place: Place,
     pub folders: Vec<SharedFolder>,
     /// The listed directory of `place`, once it came.
@@ -107,8 +85,12 @@ pub struct Open {
     pub transfer_error: Option<String>,
     /// What the last transfer did.
     pub done: Option<String>,
-    answers: Receiver<Answer>,
-    sender: Sender<Answer>,
+}
+
+impl BrowserState for Open {
+    fn host(&self) -> u64 {
+        self.host
+    }
 }
 
 impl Drop for Open {
@@ -116,19 +98,16 @@ impl Drop for Open {
         if let Some(transfer) = &self.transfer {
             transfer.stop.cancel();
         }
-        self.source.cancel();
+        self.requests.source.cancel();
     }
 }
 
 impl SharedFolders {
     /// Opens the browser for `host` on its list of folders.
     pub fn open(&mut self, host: u64, source: Arc<dyn FolderSource>, waker: Waker) {
-        let (sender, answers) = channel();
-        self.failed = None;
-        self.open = Some(Open {
+        *self = Self::Open(Open {
             host,
-            source,
-            waker,
+            requests: Requests::new(source, waker),
             place: Place::Folders,
             folders: Vec::new(),
             entries: None,
@@ -138,70 +117,34 @@ impl SharedFolders {
             error: None,
             transfer_error: None,
             done: None,
-            answers,
-            sender,
         });
         self.list();
     }
 
-    /// The browser could not open: says why on the page.
-    pub fn fail(&mut self, host: u64, error: String) {
-        self.open = None;
-        self.failed = Some((host, error));
-    }
-
-    pub fn close(&mut self) {
-        self.open = None;
-        self.failed = None;
-    }
-
-    /// Why the browser of `host` could not open.
-    pub fn failure_for(&self, host: u64) -> Option<&str> {
-        self.failed
-            .as_ref()
-            .filter(|(h, _)| *h == host)
-            .map(|(_, e)| e.as_str())
-    }
-
-    pub fn state_for(&self, host: u64) -> Option<&Open> {
-        self.open.as_ref().filter(|open| open.host == host)
-    }
-
-    fn for_host(&mut self, host: u64) -> Option<&mut Open> {
-        self.open.as_mut().filter(|open| open.host == host)
-    }
-
     /// Lists the place the browser is at again.
     pub fn list(&mut self) {
-        let Some(open) = &mut self.open else { return };
+        let Self::Open(open) = self else { return };
         open.ask += 1;
         open.loading = true;
         open.error = None;
-        let (ask, source, sender, waker) = (
-            open.ask,
-            open.source.clone(),
-            open.sender.clone(),
-            open.waker.clone(),
-        );
+        let ask = open.ask;
         let place = open.place.clone();
-        let started = spawn("shared folders", move || {
-            let answer = match place {
+        if let Err(e) = open
+            .requests
+            .start("shared folders", move |source, _| match place {
                 Place::Folders => Answer::Folders(ask, source.folders()),
                 Place::Dir { folder, path } => {
                     Answer::Entries(ask, source.entries(&folder.id, &path))
                 }
-            };
-            let _ = sender.send(answer);
-            waker();
-        });
-        if let Err(e) = started {
+            })
+        {
             open.loading = false;
-            open.error = Some(e);
+            open.error = Some(request_error(e));
         }
     }
 
     fn go(&mut self, place: Place) {
-        if let Some(open) = &mut self.open {
+        if let Self::Open(open) = self {
             open.place = place;
             open.entries = None;
             open.done = None;
@@ -263,34 +206,25 @@ impl SharedFolders {
             return false;
         };
         // Only a directory lists files to pick.
-        let Place::Dir { folder, path } = at.clone() else {
+        let Place::Dir { folder, path } = at else {
             return true;
         };
         if refuse_second_transfer(open) {
             return true;
         }
-        let remote = child_path(&path, name);
+        let id = folder.id.clone();
+        let remote = child_path(path, name);
         start_transfer(
             open,
             false,
             name.to_owned(),
-            Box::new(
-                move |source: &dyn FolderSource,
-                      progress: &mut dyn FnMut(u64, u64),
-                      stop: &TransferCancel| {
-                    source
-                        .save(&folder.id, &remote, size, &dir, progress, stop)
-                        .map(|saved| {
-                            (
-                                trf(
-                                    "Saved to {}",
-                                    &[&nightjar_desktop_config::shown_path(&saved)],
-                                ),
-                                false,
-                            )
-                        })
-                },
-            ),
+            move |source, progress, stop| {
+                let saved = source.save(&id, &remote, size, &dir, progress, stop)?;
+                Ok(trf(
+                    "Saved to {}",
+                    &[&nightjar_desktop_config::shown_path(&saved)],
+                ))
+            },
         );
         true
     }
@@ -302,7 +236,7 @@ impl SharedFolders {
             return false;
         };
         // Only a directory with a write grant offers an upload.
-        let Place::Dir { folder, path } = at.clone() else {
+        let Place::Dir { folder, path } = at else {
             return true;
         };
         if refuse_second_transfer(open) {
@@ -320,27 +254,19 @@ impl SharedFolders {
             ));
             return true;
         };
-        let remote = child_path(&path, &name);
-        start_transfer(
-            open,
-            true,
-            name,
-            Box::new(
-                move |source: &dyn FolderSource,
-                      progress: &mut dyn FnMut(u64, u64),
-                      stop: &TransferCancel| {
-                    let sent = std::fs::File::open(&local)
-                        .and_then(|file| Ok((file.metadata()?.len(), file)))
-                        .map_err(FileError::Local)
-                        .and_then(|(length, mut file)| {
-                            source.upload(&folder.id, &remote, &mut file, length, progress, stop)
-                        });
-                    // Sending it again asks for the file again.
-                    nightjar_desktop_config::discard_picked_copy(&local);
-                    sent.map(|up| (trf("Uploaded as {}", &[&up.name]), true))
-                },
-            ),
-        );
+        let id = folder.id.clone();
+        let remote = child_path(path, &name);
+        start_transfer(open, true, name, move |source, progress, stop| {
+            let sent = std::fs::File::open(&local)
+                .and_then(|file| Ok((file.metadata()?.len(), file)))
+                .map_err(FileError::Local)
+                .and_then(|(length, mut file)| {
+                    source.upload(&id, &remote, &mut file, length, progress, stop)
+                });
+            // Sending it again asks for the file again.
+            nightjar_desktop_config::discard_picked_copy(&local);
+            sent.map(|up| trf("Uploaded as {}", &[&up.name]))
+        });
         true
     }
 
@@ -352,32 +278,17 @@ impl SharedFolders {
 
     /// Whether a file goes to or from a shared folder, which leaving the PC's page cancels.
     pub fn transferring(&self) -> bool {
-        self.open
-            .as_ref()
-            .is_some_and(|open| open.transfer.is_some())
+        matches!(self, Self::Open(open) if open.transfer.is_some())
     }
 
     /// Takes in what the workers found. `page` is the PC whose details page is open or on the
     /// way back: leaving it closes the browser, which cancels what is running.
     pub fn poll(&mut self, page: Option<u64>) {
-        if self
-            .failed
-            .as_ref()
-            .is_some_and(|(host, _)| page != Some(*host))
-        {
-            self.failed = None;
-        }
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|open| page != Some(open.host))
-        {
-            self.open = None;
+        let Some(open) = self.for_page(page) else {
             return;
-        }
+        };
         let mut relist = false;
-        let Some(open) = &mut self.open else { return };
-        while let Ok(answer) = open.answers.try_recv() {
+        while let Ok(answer) = open.requests.answers.try_recv() {
             match answer {
                 Answer::Folders(ask, _) | Answer::Entries(ask, _) if ask != open.ask => {}
                 Answer::Folders(_, result) => {
@@ -394,13 +305,13 @@ impl SharedFolders {
                         Err(e) => open.error = Some(folder_error(&e)),
                     }
                 }
-                Answer::Done(result, changed) => {
-                    open.transfer = None;
+                Answer::Done(result) => {
+                    let upload = open.transfer.take().is_some_and(|t| t.upload);
                     match result {
                         Ok(said) => {
                             open.done = Some(said);
                             open.transfer_error = None;
-                            relist |= changed;
+                            relist |= upload;
                         }
                         Err(e) => open.transfer_error = Some(folder_error(&e)),
                     }
@@ -413,47 +324,41 @@ impl SharedFolders {
     }
 }
 
-type Job = dyn FnOnce(
+fn start_transfer(
+    open: &mut Open,
+    upload: bool,
+    name: String,
+    job: impl FnOnce(
         &dyn FolderSource,
         &mut dyn FnMut(u64, u64),
         &TransferCancel,
-    ) -> Result<(String, bool), FileError>
-    + Send;
-
-fn start_transfer(open: &mut Open, upload: bool, name: String, job: Box<Job>) {
+    ) -> Result<String, FileError>
+    + Send
+    + 'static,
+) {
     let transfer = Transfer {
         upload,
         name,
         progress: Arc::default(),
         stop: Arc::new(TransferCancel::new()),
     };
-    let (source, sender, waker, progress, stop) = (
-        open.source.clone(),
-        open.sender.clone(),
-        open.waker.clone(),
-        transfer.progress.clone(),
-        transfer.stop.clone(),
-    );
+    let progress = transfer.progress.clone();
+    let stop = transfer.stop.clone();
     open.transfer_error = None;
     open.done = None;
     open.transfer = Some(transfer);
-    let started = spawn("shared folder transfer", move || {
-        let mut report = |done, total| {
-            progress.done.store(done, Ordering::Relaxed);
-            progress.total.store(total, Ordering::Relaxed);
-            waker();
-        };
-        let result = job(source.as_ref(), &mut report, &stop);
-        let (said, changed) = match result {
-            Ok((said, changed)) => (Ok(said), changed),
-            Err(e) => (Err(e), false),
-        };
-        let _ = sender.send(Answer::Done(said, changed));
-        waker();
-    });
+    let started = open
+        .requests
+        .start("shared folder transfer", move |source, waker| {
+            let mut report = |done, total| {
+                progress.set(done, total);
+                waker();
+            };
+            Answer::Done(job(source, &mut report, &stop))
+        });
     if let Err(e) = started {
         open.transfer = None;
-        open.transfer_error = Some(e);
+        open.transfer_error = Some(request_error(e));
     }
 }
 
@@ -465,15 +370,6 @@ fn refuse_second_transfer(open: &mut Open) -> bool {
     open.done = None;
     open.transfer_error = Some(tr("Another transfer is still running.").to_owned());
     true
-}
-
-/// Runs `work` on its own thread; why it could not start, as the page says it.
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(work)
-        .map(drop)
-        .map_err(|e| trf("Could not start the request: {}", &[&e]))
 }
 
 /// What failed, in the page's words, then the error as it came.

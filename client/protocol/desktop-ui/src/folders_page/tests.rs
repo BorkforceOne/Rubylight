@@ -1,6 +1,7 @@
 use super::*;
 use nightjar_policy::http::{EntryKind, FolderAccess, FolderEntry};
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 #[derive(Default)]
 pub struct Fake {
@@ -262,6 +263,22 @@ fn refusals_and_local_failures_are_shown_by_name() {
         folder_error(&FileError::Host(Error::Cancelled)),
         "Transfer cancelled."
     );
+}
+
+#[test]
+fn a_failed_open_replaces_the_old_pc_and_clears_on_retry() {
+    let old = Arc::new(Fake::default());
+    let mut folders = SharedFolders::default();
+    folders.open(7, old.clone(), waker());
+    folders.fail(8, "offline".into());
+    assert!(old.cancelled.load(Ordering::SeqCst));
+    folders.poll(Some(8));
+    assert!(folders.state_for(7).is_none());
+    assert_eq!(folders.failure_for(8), Some("offline"));
+
+    folders.open(8, Arc::new(Fake::default()), waker());
+    assert_eq!(folders.failure_for(8), None);
+    assert!(folders.state_for(8).is_some());
 }
 
 #[test]
