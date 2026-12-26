@@ -49,6 +49,7 @@ use std::{
 };
 use windows::{
     Win32::{
+        Foundation::WAIT_OBJECT_0,
         Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
             FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
@@ -65,7 +66,7 @@ use windows::{
                 EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetProcessId,
                 PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_NATIVE,
                 QueryFullProcessImageNameW, ResumeThread, STARTUPINFOW, SuspendThread,
-                TerminateProcess,
+                TerminateProcess, WaitForSingleObject,
             },
             WindowsProgramming::DRIVE_FIXED,
         },
@@ -424,6 +425,20 @@ impl WorkerIdentity {
 }
 
 impl PreparedApplication {
+    /// End the worker's inert Store copy before the next rehearsal. A failed check
+    /// leaves an unexpectedly running copy alone and stops the rehearsal.
+    pub fn end_rehearsal(mut self) -> Result<()> {
+        ensure!(
+            self.suspended && self.rollback.is_none(),
+            "not a suspended Store copy"
+        );
+        self.suspended = false;
+        end_suspended_copy(
+            self.thread.as_ref().context("missing rehearsal thread")?,
+            self.process.as_ref().context("missing rehearsal process")?,
+        )
+    }
+
     /// The pinned process identity created by `prepare_application`. Call
     /// [`WorkerIdentity::recheck_process`] before using it.
     pub fn process(&self) -> &BoundProcess {
@@ -527,7 +542,7 @@ impl Drop for PreparedApplication {
             if let Some(job) = &self.rollback {
                 let _ = job.preserve();
             }
-            abort_still_suspended(thread, process);
+            let _ = abort_still_suspended(thread, process);
         }
     }
 }
@@ -549,23 +564,49 @@ fn classify_resume(previous: u32) -> ResumeState {
     }
 }
 
-fn abort_still_suspended(thread: &OwnedHandle, process: &OwnedHandle) {
+/// Require proof of exit on both sides before Windows is asked to create another copy.
+pub(crate) fn end_suspended_copy(thread: &OwnedHandle, process: &OwnedHandle) -> Result<()> {
+    abort_still_suspended(thread, process)?;
+    // SAFETY: this is the same owned handle used to request termination.
+    let wait = unsafe { WaitForSingleObject(raw(process), 2000) };
+    ensure!(
+        wait == WAIT_OBJECT_0,
+        "Store rehearsal exit was not confirmed"
+    );
+    Ok(())
+}
+
+fn abort_still_suspended(thread: &OwnedHandle, process: &OwnedHandle) -> Result<()> {
     // SAFETY: `thread` is the live owned primary thread handle of this child.
     // SuspendThread returns the previous suspend count; zero means the thread
     // was running, so immediately restore it and never terminate the process.
     let previous = unsafe { SuspendThread(raw(thread)) };
-    if previous == 0 {
-        // SAFETY: the probe above just suspended this running thread once;
-        // resume exactly that one count.
-        let _ = unsafe { ResumeThread(raw(thread)) };
-        return;
+    abort_if_suspended(
+        previous,
+        || {
+            // SAFETY: the probe just suspended this running thread once. Restore that count.
+            let _ = unsafe { ResumeThread(raw(thread)) };
+        },
+        || {
+            // SAFETY: a positive previous count proves this owned child was still suspended.
+            unsafe { TerminateProcess(raw(process), 1) }.context("could not end suspended process")
+        },
+    )
+}
+
+fn abort_if_suspended(
+    previous: u32,
+    restore: impl FnOnce(),
+    terminate: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    match previous {
+        0 => {
+            restore();
+            bail!("workstation application was already running")
+        }
+        u32::MAX => bail!("cannot establish application suspension"),
+        _ => terminate(),
     }
-    if previous == u32::MAX {
-        return;
-    }
-    // SAFETY: `previous` was nonzero, so the thread was still suspended before
-    // our probe; `process` is this child's own live process handle.
-    let _ = unsafe { TerminateProcess(raw(process), 1) };
 }
 
 fn verify_launched_process(
@@ -1239,6 +1280,16 @@ mod tests {
         assert!(ApprovedExecutable::open(path, true, true).is_err());
         assert!(!ApprovedExecutable::pin(path)?.inner.store);
         Ok(())
+    }
+
+    #[test]
+    fn cleanup_requires_a_suspended_thread_and_successful_termination() {
+        let mut restored = false;
+        assert!(abort_if_suspended(0, || restored = true, || panic!("running")).is_err());
+        assert!(restored);
+        assert!(abort_if_suspended(u32::MAX, || panic!("unknown"), || panic!("unknown")).is_err());
+        assert!(abort_if_suspended(1, || panic!("suspended"), || bail!("refused")).is_err());
+        assert!(abort_if_suspended(1, || panic!("suspended"), || Ok(())).is_ok());
     }
 
     #[test]

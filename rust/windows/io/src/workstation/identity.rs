@@ -30,6 +30,7 @@ mod supervised;
 mod window;
 
 pub(super) use launch::FileStamp;
+pub(crate) use launch::end_suspended_copy;
 pub use launch::{ApprovedExecutable, PreparedApplication};
 pub(super) use package::verify as verify_package;
 pub use peer::WorkerPeer;

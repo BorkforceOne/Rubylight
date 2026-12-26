@@ -48,16 +48,16 @@ pub fn rehearse<S: Stage>(stage: &mut S) -> Result<Result<(), Refused>, S::Lost>
 }
 
 fn one_order<S: Stage>(stage: &mut S, order: [Side; 2]) -> Result<Result<(), Refused>, S::Lost> {
-    let mut result = Ok(());
+    let mut result = Ok(Ok(()));
     for side in order {
-        if result.is_ok() {
-            result = stage.create(side)?;
+        if matches!(result, Ok(Ok(()))) {
+            result = stage.create(side);
         }
     }
     // Both, even without a copy: what a refused request left behind goes too.
     let ended = order.map(|side| stage.end(side));
     ended.into_iter().collect::<Result<(), _>>()?;
-    Ok(result)
+    result
 }
 
 #[cfg(test)]
@@ -75,6 +75,7 @@ mod tests {
         /// The next this many are refused.
         busy: usize,
         lost: bool,
+        unconfirmed: Option<Side>,
         open: Vec<Side>,
         created: Vec<(Side, bool)>,
         pauses: usize,
@@ -100,11 +101,31 @@ mod tests {
         }
         fn end(&mut self, side: Side) -> Result<(), Self::Lost> {
             self.open.retain(|open| *open != side);
+            if self.unconfirmed == Some(side) {
+                return Err("unconfirmed exit");
+            }
             Ok(())
         }
         fn pause(&mut self) {
             assert!(self.open.is_empty(), "nothing is left while it waits");
             self.pauses += 1;
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_exit_ends_both_sides_without_trying_another_copy() {
+        for side in [Pc, Work] {
+            for busy in [0, 1] {
+                let mut windows = Windows {
+                    unconfirmed: Some(side),
+                    busy,
+                    ..Default::default()
+                };
+                assert_eq!(rehearse(&mut windows), Err("unconfirmed exit"));
+                assert!(windows.open.is_empty());
+                assert_eq!(windows.pauses, 0);
+                assert_eq!(windows.created.len(), if busy == 0 { 2 } else { 0 });
+            }
         }
     }
 

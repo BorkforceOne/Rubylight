@@ -510,7 +510,9 @@ impl WindowOffers {
             }
             #[cfg(windows)]
             Operation::Rehearse { app, hold } => {
-                self.local.rehearsed = None;
+                if let Some(copy) = self.local.rehearsed.take() {
+                    copy.end_rehearsal()?;
+                }
                 if hold {
                     let approval = self
                         .approved
