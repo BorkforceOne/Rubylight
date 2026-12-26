@@ -30,8 +30,7 @@ pub(super) struct Window {
     pub(super) at: Instant,
     pub(super) counts: butterpollo_media_policy::pipeline_rates::Counts,
     pub(super) enhancement: Option<butterpollo_media_policy::enhancement_cost::Cost>,
-    pub(super) logged: bool,
-    pub(super) claims: super::ClaimSamples,
+    pub(super) claims: Option<super::ClaimSamples>,
     pub(super) checks: crate::video_send::link_watch::CheckTimes,
     pub(super) link_lookup: Duration,
     pub(super) reencoded_cuts: u64,
@@ -359,9 +358,7 @@ impl Reporter {
             }
         }
         let focus = window.focus;
-        if window.logged {
-            self.log_timings(window, pipeline.as_ref());
-        }
+        self.log_timings(window, pipeline.as_ref());
         if let Some((mode, stats)) = focus {
             tracing::info!(
                 mode,
@@ -380,6 +377,9 @@ impl Reporter {
         mut window: Window,
         pipeline: Option<&butterpollo_media_policy::pipeline_rates::PipelineRates>,
     ) {
+        let Some(claims) = &mut window.claims else {
+            return;
+        };
         let s = &self.follower.session;
         // Sorted after the lock the sender records into is released.
         let (pictures, send_gaps) = {
@@ -407,7 +407,6 @@ impl Reporter {
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {
                 pipeline.and_then(pick).map(|mhz| f64::from(mhz) / 1000.)
             };
-        let claims = &mut window.claims;
         let mut sorted = Vec::with_capacity(claims.ages.len());
         let mut split = |pick: fn(&(u64, u64)) -> u64| {
             sorted.clear();
