@@ -36,7 +36,7 @@ GET /api/native/v1/capabilities
   "api_version": 1,
   "host": { "name": "GAMING-PC", "version": "4.3.3", "unique_id": "5E0F4B1C-..." },
   "features": ["library", "session", "session.close_game", "session.launcher", "session.launch_step", "wake",
-               "audio.night_mode", "audio.headphone_surround", "session.mic_only",
+               "audio.night_mode", "audio.headphone_surround", "session.mic_only", "session.speakers_only",
                "session.continue_here", "power.restart", "power.shutdown",
                "radeon.read", "radeon.write", "radeon.profile", "session.couch_menu",
                "update", "pairing.approve", "clipboard.image"],
@@ -53,7 +53,7 @@ GET /api/native/v1/capabilities
 
 | Feature | Listed | Section |
 | --- | --- | --- |
-| `library`, `session`, `session.close_game`, `session.launcher`, `session.launch_step`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
+| `library`, `session`, `session.close_game`, `session.launcher`, `session.launch_step`, `session.mic_only`, `session.speakers_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
 | `library.updates` | never, at present: Steam does not act on the request | [Updates of games](#updates-of-games-libraryupdates) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
@@ -221,6 +221,8 @@ A game whose store wants to update it first makes the player wait after Play. `u
 `POST /library/update` asks the store to start the update, without a stream: the host opens `steam://install/<id>` as the signed-in user. Seen once, on 23 December 2026: Steam logged the link for an installed game with a waiting update and did nothing for two minutes. So hosts don't list `library.updates`, and Nightjar shows no **Update now**. `asked` means only that Steam has the request; the `update` of the next `GET /library` says whether it acts on it. `asked` is false, and nothing is opened, for a game that is up to date or updating already. Refusals: 404 `not_found` for a game that is not in the library, 409 `update_unavailable` for a game the host has no store to ask for, 409 `host_in_use` while a game or stream runs, 409 `no_console_user` when nobody is signed in to Windows.
 
 ## Session
+
+With `session.speakers_only`, a device with View streams and Launch apps can use `/launch?appid=0&input_only=1&rlSpeakersOnly=1` to receive system audio. This requires audio streaming and the System audio source. The session keeps the PC's sound on, starts no app or display, sends no picture and accepts no microphone or input. It cannot be combined with a remote action, `rlMicOnly=1` or `/resume`.
 
 With the feature `session.mic_only`, `/launch` takes `input_only=1&rlMicOnly=1` with an `appid` that names no remote session action (`0` names no app): a microphone-only session. Remote session tiles (Resume, Remote Input, the running game) are resolved before this flag and refused with it, as is `/resume`. It needs Launch apps but not the host's input-only mode (`enable_input_only_mode`); a device that may only view streams cannot start one. It runs no app, device commands or streaming adjustments, has no video or audio stream at all (the PC's sound stays on the PC), and refuses all input. The device's microphone plays on Steam Streaming Microphone as in a stream, with the same level clamp: the host keeps that device's recording level at or below 0 dB while it plays. One microphone plays at a time; another device's waits until the playing one has been quiet for a second. Meanwhile `GET /session` answers that device with `"microphone_busy": true` (absent otherwise; Nightjar asks every few seconds during Microphone only and says "Microphone in use on another device"), and the host console shows a `microphone_busy` warning on its session. It is an input-only session otherwise (`/session` and the couch menu treat it as one) but never holds Remote Input, and a new one from the same device replaces it.
 

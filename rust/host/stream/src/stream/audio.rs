@@ -301,6 +301,11 @@ impl Media {
         let audio_s = s.clone();
         Ok(thread::Builder::new().name("audio".into()).spawn(move || {
             if let Err(e) = audio_m.audio(audio_h, audio_s.clone(), webrtc) {
+                if audio_s.launch.speakers_only() {
+                    tracing::warn!(error = %format!("{e:#}"), "speakers-only audio stopped");
+                    audio_s.stop();
+                    return;
+                }
                 audio_s.launch.warnings.set("audio_stopped", format!("Audio stopped ({e:#}); video is still running without sound. Check the playback device and network, then reconnect."));
             }
         })?)
@@ -314,6 +319,9 @@ impl Media {
         let _com = ComGuard::new()?;
         let _priority = Priority::input();
         let config = effective_config(&h, &s.launch)?;
+        if s.launch.speakers_only() {
+            super::check_speakers(&config)?;
+        }
         let capture_mode = super::config::audio_capture_mode_setting(&config);
         // Gamescope's output is already scoped to this game, including store and Proton children.
         let private_game = crate::gamescope::held(&s.launch);

@@ -122,7 +122,20 @@ public class HostMenuMicOnlyTest {
             ActionSheet without = HostMenu.build(screen, pc("pc"), PcGridAdapter.RowState.READY, null, chosen::add);
             without.show();
             assertNull(row(without.findViewById(android.R.id.content), label));
+            String speakers = screen.getString(R.string.speakers_only_action);
+            assertNull(row(without.findViewById(android.R.id.content), speakers));
             without.dismiss();
+
+            read("pc", capabilities("\"session.speakers_only\"", true));
+            ActionSheet playback = HostMenu.build(screen, pc("pc"), PcGridAdapter.RowState.READY, null, chosen::add);
+            playback.show();
+            MaterialButton playbackEntry = row(playback.findViewById(android.R.id.content), speakers);
+            assertNotNull(playbackEntry);
+            assertNull(row(playback.findViewById(android.R.id.content), label));
+            playbackEntry.performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(List.of(HostMenu.SPEAKERS_ONLY), chosen);
+            chosen.clear();
 
             read("pc", capabilities("\"session.mic_only\"", true));
             ActionSheet menu = HostMenu.build(screen, pc("pc"), PcGridAdapter.RowState.READY, null, chosen::add);

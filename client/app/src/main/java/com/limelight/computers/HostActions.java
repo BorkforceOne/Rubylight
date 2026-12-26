@@ -17,6 +17,7 @@ import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.console.HostWaker;
 import com.limelight.mic.MicOnlyActivity;
+import com.limelight.mic.MicOnlyService;
 import com.limelight.nativeapi.HostEndpoint;
 import com.limelight.nativeapi.JniNativeApiTransport;
 import com.limelight.nativeapi.KnownUpdates;
@@ -681,6 +682,17 @@ public final class HostActions {
     }
 
     // Mic only, co-op, unpair, rename, pin, remove
+
+    public void speakersOnly(final ComputerDetails computer) {
+        if (MicOnlyService.playingSpeakers(computer.uuid)) {
+            MicOnlyService.stop(activity);
+            return;
+        }
+        ComputerManagerService.ComputerManagerBinder binder = binderForOnline(computer, R.string.speakers_only_action, false);
+        if (binder != null && !MicOnlyService.startSpeakers(activity, computer, binder.getUniqueId())) {
+            showError(R.string.speakers_only_action, activity.getString(R.string.mic_only_failed, computer.displayName()), null);
+        }
+    }
 
     public void micOnly(final ComputerDetails computer) {
         ComputerManagerService.ComputerManagerBinder binder = requireBinder(R.string.mic_only_action);

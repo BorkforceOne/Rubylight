@@ -215,6 +215,7 @@ The options depend on the PC's state and what its host offers this device:
 | --- | --- |
 | **Open library**, **Resume**, **Quit** | Paired and online; Resume and Quit while a game runs |
 | **Join co-op** | The host runs [co-op sessions](#join-co-op) |
+| **Speakers only** | [Listen to the PC](#speakers-only) with the screen off |
 | **Microphone only** | [Below](#microphone-only); the host lets this device start apps |
 | **Shared folders**, **Files** | The host offers them; see [sharing](sharing.md) |
 | **Pair**, **Pair with one-time PIN** | Not paired; one-time PIN on hosts that offer it |
@@ -239,6 +240,12 @@ The same **Rename**, **Unpair** and **Remove PC** actions are in the PC's settin
 On a host that offers them and allows them for this device, the PC's options can put the PC to sleep, restart it or shut it down, on Android and on Windows and Linux. Each asks first; before a shutdown Nightjar warns when the PC may not wake from off, and when Windows refuses it shows Windows' reason.
 
 **Update the PC's streaming app** installs the host's update and waits until the PC is back on the new version. It says when the update waits for another device's stream to end, and shows the PC's reason when it fails. While an automatic update on the PC waits for the PC to be idle, the entry stays in the menu.
+
+### Speakers only
+
+Choose **Speakers only** in the PC menu to hear the PC without starting a game or sharing your microphone or controls. On Android you can turn the screen off. To stop, use **Stop** in the notification or **Stop playback** in the PC menu.
+
+The PC must allow this device to view streams and launch apps. Turn on audio streaming and choose **System audio** as the source on the PC. Its own speakers stay on.
 
 ### Microphone only
 

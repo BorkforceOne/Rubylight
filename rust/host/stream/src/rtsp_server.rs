@@ -345,7 +345,7 @@ async fn connection(
                     }
                     // Video encryption is offered unless turned off for this
                     // network, and audio and video are required where mandatory.
-                    let mic = takes_mic(&config, &media);
+                    let mic = !launch.speakers_only() && takes_mic(&config, &media);
                     // Probes are answered only for sessions offered roaming here.
                     launch
                         .roaming_offered
@@ -457,6 +457,7 @@ async fn connection(
                     } else if req.target.contains("=control") {
                         ports.control
                     } else if req.target.contains("=mic")
+                        && !launch.speakers_only()
                         && takes_mic(&crate::stream::effective_config(&h, &launch)?, &media)
                     {
                         mics.lock().unwrap().insert(launch.id.clone());

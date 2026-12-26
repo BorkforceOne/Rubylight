@@ -11,4 +11,6 @@
     <string name="mic_only_unavailable">Мікрофон недоступний</string>
     <string name="mic_only_not_accepted">%1$s не приймає мікрофон</string>
     <string name="mic_only_busy">Мікрофон використовується на іншому пристрої</string>
+    <string name="speakers_only_action">Лише динаміки</string>
+    <string name="speakers_only_stop">Зупинити відтворення</string>
 </resources>

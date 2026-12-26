@@ -200,6 +200,14 @@ impl<P, A> Launch<P, A> {
                 .get(crate::mic::ONLY_OPTION)
                 .is_some_and(|v| v == "1")
     }
+    /// Receive the PC's sound without a display, microphone, app or input.
+    pub fn speakers_only(&self) -> bool {
+        self.role == Role::InputOnly && self.options.get("rlSpeakersOnly").is_some_and(|v| v == "1")
+    }
+    /// Neither direction of a sound-only session takes ownership of remote input.
+    pub fn sound_only(&self) -> bool {
+        self.mic_only() || self.speakers_only()
+    }
     /// RTSP may wait for network input after authorization. Its identity
     /// snapshot must not keep a canceled launch's display, limiter or audio
     /// route alive while a replacement launch prepares new resources.

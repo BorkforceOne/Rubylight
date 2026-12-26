@@ -294,6 +294,10 @@ final class HostCapsule {
             case HostMenu.COOP:
                 actions.joinCoop(details);
                 break;
+            case HostMenu.SPEAKERS_ONLY:
+                actions.speakersOnly(details);
+                break;
+
             case HostMenu.MIC_ONLY:
                 actions.micOnly(details);
                 break;

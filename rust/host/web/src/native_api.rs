@@ -644,6 +644,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             feature::AUDIO_HEADPHONE_SURROUND,
             // Microphone-only sessions; launching one needs Launch apps.
             feature::MIC_ONLY,
+            feature::SPEAKERS_ONLY,
             // Taking over the game's stream; pressing it needs View and Launch apps.
             feature::CONTINUE_HERE,
             // Each device needs its own Restart and shut down PC grant.

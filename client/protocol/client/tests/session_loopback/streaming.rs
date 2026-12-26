@@ -397,6 +397,15 @@ fn packed_chroma_recovers_packet_loss_and_key_frames_with_logical_decoder_geomet
 
 #[test]
 fn stop_disconnects_the_control_stream() {
+    without_video(false);
+}
+
+#[test]
+fn speakers_only_plays_audio_without_a_decoder_or_input() {
+    without_video(true);
+}
+
+fn without_video(speakers_only: bool) {
     let host = start_host(None);
     let record = Arc::new(Mutex::new(Record::default()));
     let make = || {
@@ -419,6 +428,7 @@ fn stop_disconnects_the_control_stream() {
             },
             location: Location::Local,
             input_only: true,
+            speakers_only,
             ..Default::default()
         },
         make(),
@@ -431,16 +441,23 @@ fn stop_disconnects_the_control_stream() {
     )
     .unwrap();
     assert_eq!(session.outcome().config.packet_size, 1392);
-    session
-        .input(|q| q.send_keyboard(0x41, true, 0, 0))
-        .unwrap();
+    let key = session.input(|q| q.send_keyboard(0x41, true, 0, 0));
+    if speakers_only {
+        assert!(key.is_err());
+        let client = host.peer(Media::Audio);
+        send_initial_audio(&host, client, &session, &record, 0, &audio_stream(200));
+        assert!(host.input_arrivals.lock().unwrap().is_empty());
+    } else {
+        key.unwrap();
+    }
     session.stop();
     until("the disconnect", || {
         host.control_disconnected.load(Ordering::SeqCst)
     });
     let r = record.lock().unwrap();
     assert_eq!(r.terminated, None);
-    assert!(r.setup.is_none() && r.audio_setup.is_none());
+    assert!(r.setup.is_none());
+    assert_eq!(r.audio_setup.is_some(), speakers_only);
 }
 
 /// Regression for nightjar#366: a stalled decoder cleanup must not keep ENet connected and leave

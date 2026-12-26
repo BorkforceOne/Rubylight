@@ -20,5 +20,10 @@ public class MicOnlyNotificationIconTest {
         String service = new String(Files.readAllBytes(
                 new File("src/main/java/com/limelight/mic/MicOnlyService.java").toPath()), StandardCharsets.UTF_8);
         assertTrue(service.contains("setSmallIcon(R.drawable.ic_stat_mic)"));
+        String speaker = new String(Files.readAllBytes(new File("src/main/res/drawable/ic_stat_speaker.xml").toPath()),
+                StandardCharsets.UTF_8);
+        assertFalse(speaker, speaker.contains("?attr/"));
+        assertTrue(speaker, speaker.contains("#FFFFFFFF"));
+        assertTrue(service.contains("setSmallIcon(R.drawable.ic_stat_speaker)"));
     }
 }

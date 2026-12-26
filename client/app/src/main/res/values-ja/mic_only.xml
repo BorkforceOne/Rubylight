@@ -11,4 +11,6 @@
     <string name="mic_only_unavailable">マイクを使用できません</string>
     <string name="mic_only_not_accepted">%1$s がマイクを受け付けませんでした</string>
     <string name="mic_only_busy">別のデバイスがマイクを使用中</string>
+    <string name="speakers_only_action">スピーカーのみ</string>
+    <string name="speakers_only_stop">再生を停止</string>
 </resources>

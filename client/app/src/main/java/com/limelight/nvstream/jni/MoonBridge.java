@@ -539,7 +539,7 @@ public class MoonBridge implements MoonBridgeConstants {
                                       int videoCapabilities,
                                       int colorSpace, int colorRange,
                                       boolean unbatchedInput, boolean networkPriority, int hostFeatures,
-                                      boolean inputOnly, boolean remoteMonitor, boolean enableMic,
+                                      boolean inputOnly, boolean remoteMonitor, boolean speakersOnly, boolean enableMic,
                                       boolean hapticsPcm,
                                       int pyrowaveLinkMbps, int pyrowavePaceMbps, boolean clientWireless) {
         // There is one engine: a stream it cannot start fails here, on the connecting screen, saying why.
@@ -566,7 +566,7 @@ public class MoonBridge implements MoonBridgeConstants {
                 width, height, fps, bitrate, packetSize, streamingRemotely, audioConfiguration,
                 supportedVideoFormats, clientRefreshRateX100, riAesKey, riAesIv, videoCapabilities,
                 colorSpace, colorRange,
-                hostFeatures, inputOnly, enableMic, hapticsPcm,
+                hostFeatures, inputOnly, speakersOnly, enableMic, hapticsPcm,
                 pyrowaveLinkMbps, pyrowavePaceMbps, clientWireless, networkGracePeriodMs, packed444Requested, packedModes,
                 remoteMonitor, unbatchedInput, networkPriority, roamingRequested, roamingMeteredRequested,
                 audioPassthroughRequested, hdrFormatRequested, videoFecRequested, pyrowaveEarlyRequested,

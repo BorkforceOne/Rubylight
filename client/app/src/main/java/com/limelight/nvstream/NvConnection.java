@@ -587,7 +587,7 @@ public class NvConnection {
     }
 
     static boolean launchesBesideRunningGame(NvApp app) {
-        return app.getControl() != NvApp.Control.NONE || app.isMicOnly();
+        return app.getControl() != NvApp.Control.NONE || app.isMicOnly() || app.isSpeakersOnly();
     }
 
     static boolean launchApp(NvHTTP http, ConnectionContext context, String verb)

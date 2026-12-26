@@ -765,6 +765,15 @@ pub(super) fn audio_stream_enabled(config: &Config) -> bool {
     config.boolean("stream_audio", true)
 }
 
+/// Never broaden a game-only audio policy to capture the whole PC.
+pub(crate) fn check_speakers(config: &Config) -> Result<()> {
+    anyhow::ensure!(
+        audio_stream_enabled(config) && audio_capture_mode_setting(config) == "system",
+        "Speakers only needs audio streaming turned on and System audio selected on the PC"
+    );
+    Ok(())
+}
+
 /// Whether a remote monitor session is muted (`remote_monitor_mute_audio`).
 pub(super) fn remote_monitor_audio_muted(config: &Config) -> bool {
     config.boolean("remote_monitor_mute_audio", false)

@@ -263,7 +263,8 @@ final class NvConnectionLaunch {
                         + (app.getControl() == NvApp.Control.RESUME && app.getRole() == NvApp.Role.REMOTE_MONITOR)
                         + ","
                 + "\"small_stream_input_only\":" + app.isSmallStreamInputOnly() + ","
-                + "\"mic_only\":" + app.isMicOnly()
+                + "\"mic_only\":" + app.isMicOnly() + ","
+                + "\"speakers_only\":" + app.isSpeakersOnly()
                 + "}";
     }
 

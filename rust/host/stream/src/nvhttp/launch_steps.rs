@@ -195,6 +195,19 @@ pub fn resolve_launch_app(
     // A microphone-only session sends no input, so the administrator's
     // input-only switch does not apply; it needs the launch permission alone.
     let mic_only = mic_only_requested(args);
+    if speakers_only_requested(args) {
+        ensure!(
+            role == Role::InputOnly && !mic_only && !resume && control.is_none(),
+            "Speakers only needs a new session without a microphone or remote action"
+        );
+        ensure!(
+            client.allows(
+                butterpollo_session::state::LAUNCH_APPS | butterpollo_session::state::VIEW_STREAMS
+            ),
+            "Speakers only needs permission to view streams and launch apps"
+        );
+        return Ok((role, None, 0, None));
+    }
     if mic_only && role != Role::InputOnly {
         bail!("a microphone-only session must be input-only");
     }
@@ -327,6 +340,9 @@ pub(super) fn mic_only_requested(args: &Args) -> bool {
     args.get(butterpollo_session::mic::ONLY_OPTION)
         .is_some_and(|v| v == "1")
 }
+pub(super) fn speakers_only_requested(args: &Args) -> bool {
+    args.get("rlSpeakersOnly").is_some_and(|v| v == "1")
+}
 pub fn build_launch(
     peer: std::net::IpAddr,
     args: &Args,
@@ -336,7 +352,7 @@ pub fn build_launch(
     key: [u8; 16],
     key_id: u32,
 ) -> Launch {
-    if role == Role::InputOnly && mic_only_requested(args) {
+    if role == Role::InputOnly && (mic_only_requested(args) || speakers_only_requested(args)) {
         // Its input is refused like a device's without the permission.
         client.perm &= butterpollo_session::mic::ONLY_PERMISSION;
     }
@@ -363,7 +379,8 @@ pub fn build_launch(
         vrr_requested: args.get("vrr").is_some_and(|s| s == "1")
             || args.get("client_vrr").is_some_and(|s| s == "1")
             || args.get("clientVrrRequested").is_some_and(|s| s == "1"),
-        host_audio: args.get("localAudioPlayMode").is_some_and(|s| s == "1"),
+        host_audio: speakers_only_requested(args)
+            || args.get("localAudioPlayMode").is_some_and(|s| s == "1"),
         requested_rate: args
             .get("mode")
             .and_then(|mode| mode.rsplit('x').next())

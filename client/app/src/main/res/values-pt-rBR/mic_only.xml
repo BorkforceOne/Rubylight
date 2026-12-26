@@ -11,4 +11,6 @@
     <string name="mic_only_unavailable">Microfone indisponível</string>
     <string name="mic_only_not_accepted">%1$s não aceitou o microfone</string>
     <string name="mic_only_busy">Microfone em uso em outro dispositivo</string>
+    <string name="speakers_only_action">Somente alto-falantes</string>
+    <string name="speakers_only_stop">Parar reprodução</string>
 </resources>

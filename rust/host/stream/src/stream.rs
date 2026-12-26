@@ -39,7 +39,7 @@ pub(crate) mod slices;
 mod video;
 use audio_sink::{AudioPace, AudioSink, GameStreamAudio, WebRtcAudio};
 use butterpollo_media_policy::audio_passthrough::Codec;
-pub(crate) use config::{after_stream_overrides, console_sdl_gamepad, library_app};
+pub(crate) use config::{after_stream_overrides, check_speakers, console_sdl_gamepad, library_app};
 #[cfg(test)]
 use config::{apply_overrides, sets_peak};
 pub use config::{

@@ -172,13 +172,13 @@ pub fn remote_owner(h: &Shared, client: &str) -> butterpollo_session::remote::Ow
     } else if sessions
         .pending
         .values()
-        // Microphone only holds no remote input: the device's game stays its own.
-        .any(|s| s.client.uuid == client && s.role == Role::InputOnly && !s.mic_only())
+        // A sound-only session holds no remote input: the device's game stays its own.
+        .any(|s| s.client.uuid == client && s.role == Role::InputOnly && !s.sound_only())
         || sessions.active.values().any(|s| {
             !s.stopping()
                 && s.launch.client.uuid == client
                 && s.launch.role == Role::InputOnly
-                && !s.launch.mic_only()
+                && !s.launch.sound_only()
         })
     {
         Owner::Input

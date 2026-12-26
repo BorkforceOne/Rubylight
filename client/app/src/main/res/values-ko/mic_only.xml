@@ -11,4 +11,6 @@
     <string name="mic_only_unavailable">마이크를 사용할 수 없음</string>
     <string name="mic_only_not_accepted">%1$s에서 마이크를 받지 않았습니다</string>
     <string name="mic_only_busy">다른 기기에서 마이크 사용 중</string>
+    <string name="speakers_only_action">스피커만 사용</string>
+    <string name="speakers_only_stop">재생 중지</string>
 </resources>

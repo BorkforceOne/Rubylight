@@ -251,7 +251,7 @@ public class NvConnectionHapticsFlagTest {
                                           int videoCapabilities,
                                           int colorSpace, int colorRange,
                                           boolean unbatchedInput, boolean networkPriority, int hostFeatures,
-                                          boolean inputOnly, boolean remoteMonitor, boolean enableMic,
+                                          boolean inputOnly, boolean remoteMonitor, boolean speakersOnly, boolean enableMic,
                                           boolean hapticsPcm, int pyrowaveLinkMbps, int pyrowavePaceMbps,
                                           boolean clientWireless) {
             CapturingBridge.hapticsPcm = hapticsPcm;

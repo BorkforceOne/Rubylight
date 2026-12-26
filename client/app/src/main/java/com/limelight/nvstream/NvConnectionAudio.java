@@ -41,7 +41,7 @@ final class NvConnectionAudio {
     }
 
     static boolean microphoneWanted(PreferenceConfiguration prefs, NvApp app) {
-        return NightjarSessionJni.microphoneWanted(
+        return !app.isSpeakersOnly() && NightjarSessionJni.microphoneWanted(
                 prefs.enableMic, app.isMicOnly(), app.getRole() == NvApp.Role.REMOTE_MONITOR);
     }
 

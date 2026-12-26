@@ -736,7 +736,7 @@ final class NvConnectionPreflight {
                             context.streamConfig.getApp().getRole() == NvApp.Role.INPUT_ONLY
                                     && !context.streamConfig.getApp().isSmallStreamInputOnly(),
                             context.streamConfig.getApp().getRole() == NvApp.Role.REMOTE_MONITOR,
-                            conn.micPermitted,
+                            context.streamConfig.getApp().isSpeakersOnly(), conn.micPermitted,
                             hintPrefs.usbDualSenseHaptics
                                     || hintPrefs.waveformRumbleFallback
                                     || com.limelight.binding.input.haptics.UsbWaveformCompanion.hasEligibleKishiAttached(appContext),

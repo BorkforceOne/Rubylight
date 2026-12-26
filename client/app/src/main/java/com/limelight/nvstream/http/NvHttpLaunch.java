@@ -98,6 +98,7 @@ final class NvHttpLaunch {
                 .put("app_uuid", app != null ? app.getAppUuid() : "")
                 .put("role", role.name())
                 .put("small_stream_input_only", app != null && app.isSmallStreamInputOnly())
+                .put("speakers_only", app != null && app.isSpeakersOnly())
                 .put("mic_only", app != null && app.isMicOnly())
                 .put("width", ctx.negotiatedWidth).put("height", ctx.negotiatedHeight)
                 .put("fps", sc.getLaunchRefreshRate())

@@ -284,7 +284,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
     };
     // A guest streams the running game, also when it named the game in a `/launch`.
     let required_permission = Some(
-        if resume
+        if crate::nvhttp::launch_steps::speakers_only_requested(&args) {
+            butterpollo_session::state::VIEW_STREAMS | butterpollo_session::state::LAUNCH_APPS
+        } else if resume
             || invited_view
             || guest.is_some()
             || matches!(control, Some(Control::Resume | Control::RunningGame))
@@ -328,6 +330,9 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
                 butterpollo_session::multiclient::LAUNCH_OPTION.into(),
                 id.to_string(),
             );
+        }
+        if launch.speakers_only() {
+            crate::stream::check_speakers(&crate::stream::effective_config(&h, &launch)?)?;
         }
         // A refused `rlFecPercentage` fails the launch rather than streaming
         // with protection the client did not ask for.

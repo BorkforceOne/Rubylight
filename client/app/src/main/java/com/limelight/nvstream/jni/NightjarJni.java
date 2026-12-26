@@ -112,7 +112,7 @@ public final class NightjarJni {
             int audioConfiguration, int supportedVideoFormats,
             int clientRefreshRateX100, byte[] riAesKey, byte[] riAesIv,
             int videoCapabilities, int colorSpace, int colorRange,
-            int hostFeatures, boolean inputOnly, boolean enableMic,
+            int hostFeatures, boolean inputOnly, boolean speakersOnly, boolean enableMic,
             boolean hapticsPcm, int pyrowaveLinkMbps, int pyrowavePaceMbps,
             boolean clientWireless, int networkGracePeriodMs, boolean packed444,
             int packed444Modes, boolean remoteMonitor, boolean unbatchedInput,

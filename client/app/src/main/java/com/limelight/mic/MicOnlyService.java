@@ -28,6 +28,7 @@ import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.binding.audio.MicRoute;
 import com.limelight.binding.audio.SilentAudioRenderer;
+import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.video.DiscardingDecoderRenderer;
 import com.limelight.nativeapi.HostEndpoint;
 import com.limelight.nativeapi.JniNativeApiTransport;
@@ -50,11 +51,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Microphone only: this device's microphone on the PC, with no picture or sound, while the screen is off or another
- * app is in front. A foreground service of type microphone with an ongoing notification and its Stop. The session is an
- * input-only one that sends nothing but the microphone ({@link NvApp#micOnly}); a call on this device pauses it until
- * the call ends. One session at a time: starting one for another PC ends the first, and starting a stream ends it
- * ({@link #stop}), since the device has a single connection to a PC.
+ * One sound-only session at a time, including when the screen is off. Speakers only uses a media playback
+ * foreground service. Microphone only uses a microphone service and pauses for calls. Starting a game
+ * stops either session because Nightjar shares one native connection.
  */
 public class MicOnlyService extends Service {
     private static final String ACTION_START = BuildConfig.APPLICATION_ID + ".mic.START";
@@ -78,6 +77,26 @@ public class MicOnlyService extends Service {
 
     // Whether a session runs in this process; a stream start asks it to end only then.
     private static volatile boolean running;
+    private static volatile String speakersPc;
+    private boolean speakers;
+    private static final String EXTRA_SPEAKERS = "speakersOnly";
+
+    public static boolean playingSpeakers(String uuid) {
+        return uuid != null && uuid.equals(speakersPc);
+    }
+
+    /** Started by a visible PC menu. Playback needs no microphone permission. */
+    public static boolean startSpeakers(Context context, ComputerDetails computer, String uniqueId) {
+        Intent service = startIntent(context, computer, uniqueId);
+        if (service == null) return false;
+        try {
+            ContextCompat.startForegroundService(context, service.putExtra(EXTRA_SPEAKERS, true));
+            return true;
+        } catch (RuntimeException e) {
+            LimeLog.warning("Speakers only: the playback service was refused: " + e);
+            return false;
+        }
+    }
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private MicOnlySession session;
@@ -163,6 +182,7 @@ public class MicOnlyService extends Service {
         lastMessage = null;
         pcName = intent.getStringExtra(EXTRA_PC_NAME);
         if (pcName == null) pcName = "";
+        speakers = intent.getBooleanExtra(EXTRA_SPEAKERS, false);
         session = new MicOnlySession();
         if (!enterForeground()) {
             Toast.makeText(this, getString(R.string.mic_only_failed, pcName), Toast.LENGTH_LONG).show();
@@ -174,6 +194,7 @@ public class MicOnlyService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
+        if (speakers) speakersPc = intent.getStringExtra(EXTRA_PC_UUID);
         X509Certificate cert = null;
         byte[] der = intent.getByteArrayExtra(EXTRA_SERVER_CERT);
         if (der != null) {
@@ -188,7 +209,8 @@ public class MicOnlyService extends Service {
         }
         StreamConfiguration config = new StreamConfiguration.Builder()
                 .setHostIdentity(intent.getStringExtra(EXTRA_PC_UUID), intent.getStringExtra(EXTRA_SERVER_ID))
-                .setApp(NvApp.micOnly(getString(R.string.mic_only_action)))
+                .setApp(speakers ? NvApp.speakersOnly(getString(R.string.speakers_only_action))
+                        : NvApp.micOnly(getString(R.string.mic_only_action)))
                 // The host negotiates a stream it never sends; these are the input-only defaults.
                 .setResolution(1280, 720)
                 .setLaunchRefreshRate(30)
@@ -205,9 +227,15 @@ public class MicOnlyService extends Service {
                 intent.getIntExtra(EXTRA_HTTPS_PORT, 0), intent.getStringExtra(EXTRA_UNIQUE_ID), config,
                 PlatformBinding.getCryptoProvider(this), cert);
         PreferenceConfiguration prefs = PreferenceConfiguration.readPreferences(this);
+        acquireLocks();
+        if (speakers) {
+            connection.start(new AndroidAudioRenderer(this, false, null,
+                            prefs.audioOutputDevice, true),
+                    new DiscardingDecoderRenderer(), new Listener(connection));
+            return START_NOT_STICKY;
+        }
         MicRoute.InputMode micMode = MicRoute.InputMode.fromKey(prefs.micInputDevice);
         connection.setMicrophoneInputSelection(micMode.key, effectiveAllowBluetoothMic(micMode, prefs.micAllowBluetooth));
-        acquireLocks();
         watchCalls();
         LimeLog.info("Microphone only: connecting to " + pcName);
         NvConnection started = connection;
@@ -227,7 +255,9 @@ public class MicOnlyService extends Service {
     private boolean enterForeground() {
         try {
             ServiceCompat.startForeground(this, NOTIFICATION, notification(session.phase()),
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+                    speakers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                            : Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
             return true;
         } catch (RuntimeException e) {
             LimeLog.warning("Microphone only: the foreground service was refused: " + e);
@@ -270,7 +300,7 @@ public class MicOnlyService extends Service {
         if (reason != null) {
             if (androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
                 notifications().notify(ENDED_NOTIFICATION, builder()
-                        .setContentTitle(getString(R.string.mic_only_stopped))
+                        .setContentTitle(getString(speakers ? R.string.speakers_only_action : R.string.mic_only_stopped))
                         .setContentText(reason)
                         .setAutoCancel(true)
                         .build());
@@ -303,6 +333,7 @@ public class MicOnlyService extends Service {
         lastMessage = null;
         if (session != null) session.end();
         running = false;
+        speakersPc = null;
         if (closing != null) {
             LimeLog.info("Microphone only: ending" + (reason != null ? " (" + reason + ")" : ""));
             // Stopping waits for the native connection to close.
@@ -414,10 +445,15 @@ public class MicOnlyService extends Service {
         notifications().notify(NOTIFICATION, notification(session.phase()));
     }
 
+    private String channel() {
+        return speakers ? "speakers_only" : CHANNEL;
+    }
+
     private NotificationManager notifications() {
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.mic_only_action),
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(channel()) == null) {
+            manager.createNotificationChannel(new NotificationChannel(channel(),
+                    getString(speakers ? R.string.speakers_only_action : R.string.mic_only_action),
                     NotificationManager.IMPORTANCE_LOW));
         }
         return manager;
@@ -426,17 +462,17 @@ public class MicOnlyService extends Service {
     private NotificationCompat.Builder builder() {
         notifications();
         Intent open = new Intent(this, PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return new NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_mic)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, channel())
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setCategory(NotificationCompat.CATEGORY_SERVICE);
+        return speakers ? builder.setSmallIcon(R.drawable.ic_stat_speaker) : builder.setSmallIcon(R.drawable.ic_stat_mic);
     }
 
     private Notification notification(MicOnlySession.Phase phase) {
         int title;
         switch (phase) {
             case LIVE:
-                title = R.string.mic_only_on;
+                title = speakers ? R.string.speakers_only_action : R.string.mic_only_on;
                 break;
             case PAUSED_FOR_CALL:
                 title = R.string.mic_only_paused_call;
@@ -544,6 +580,10 @@ public class MicOnlyService extends Service {
         public void connectionStarted() {
             onMain(() -> {
                 if (!session.connected()) return;
+                if (speakers) {
+                    showPhase();
+                    return;
+                }
                 // The PC took the session but not the microphone: nothing would reach it.
                 int mic = MoonBridge.getMicrophoneState();
                 if (mic != MoonBridge.MIC_STATE_READY) {

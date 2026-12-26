@@ -998,10 +998,13 @@ impl Media {
                         workers.fixture_preparation = s.launch.preparation.lock().unwrap().take();
                         return fixture.stream(&m, &h, &s);
                     }
-                    if s.launch.mic_only() {
+                    if s.launch.sound_only() {
+                        if s.launch.speakers_only() {
+                            workers.audio = Some(m.spawn_audio(&h, &s)?);
+                        }
                         let _process_priority =
                             butterpollo_win_graphics::timing::ProcessPriorityScope::enter();
-                        session.wait_mic_only();
+                        session.wait_sound_only();
                         return Ok(());
                     }
                     leases.com = Some(ComGuard::new()?);

@@ -83,10 +83,9 @@ impl SessionThread<'_> {
         }
     }
 
-    /// A microphone-only session: no display, input, device commands or streaming tweaks
-    /// (priority, timer, Mouse Keys, Wi-Fi media mode). The microphone plays on its own
-    /// receiver while the session lasts, even on a locked desktop.
-    pub(super) fn wait_mic_only(&self) {
+    /// Wait for the microphone receiver or audio sender without preparing a display,
+    /// input devices, commands or streaming tweaks.
+    pub(super) fn wait_sound_only(&self) {
         let SessionThread { h, s, .. } = *self;
         while !s.stopping() && !h.stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(10));

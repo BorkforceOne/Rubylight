@@ -11,4 +11,6 @@
     <string name="mic_only_unavailable">Mikrofon kullanılamıyor</string>
     <string name="mic_only_not_accepted">%1$s mikrofonu kabul etmedi</string>
     <string name="mic_only_busy">Mikrofon başka bir cihazda kullanılıyor</string>
+    <string name="speakers_only_action">Yalnızca hoparlör</string>
+    <string name="speakers_only_stop">Çalmayı durdur</string>
 </resources>

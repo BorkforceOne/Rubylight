@@ -830,3 +830,73 @@ mod xml_escape_tests {
         );
     }
 }
+
+#[test]
+fn speakers_only_requires_view_and_launch_and_never_takes_input() {
+    use super::{
+        Args,
+        launch_steps::{build_launch, resolve_launch_app},
+    };
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::{
+        remote::Owner,
+        session::Role,
+        state::{LAUNCH_APPS, VIEW_STREAMS},
+    };
+    let f = Fixture::new();
+    let mut args = Args::from([
+        ("input_only".into(), "1".into()),
+        ("rlSpeakersOnly".into(), "1".into()),
+    ]);
+    let resolve = |args: &Args, permission, resume| {
+        resolve_launch_app(
+            &f.host,
+            args,
+            &f.client(permission),
+            123,
+            None,
+            Owner::None,
+            resume,
+        )
+    };
+    for perm in [0, VIEW_STREAMS, LAUNCH_APPS] {
+        assert!(resolve(&args, perm, false).is_err());
+    }
+    let (role, app, id, coop) = resolve(&args, LAUNCH_APPS | VIEW_STREAMS, false).unwrap();
+    assert_eq!(role, Role::InputOnly);
+    assert!(app.is_none() && coop.is_none() && id == 0);
+    let launch = build_launch(
+        "127.0.0.1".parse().unwrap(),
+        &args,
+        f.client(u32::MAX),
+        id,
+        role,
+        [0; 16],
+        1,
+    );
+    assert!(launch.speakers_only() && launch.sound_only() && !launch.mic_only());
+    assert_eq!(
+        launch.client.perm,
+        butterpollo_session::mic::ONLY_PERMISSION
+    );
+    assert!(launch.host_audio);
+    assert!(resolve(&args, u32::MAX, true).is_err());
+    args.insert(butterpollo_session::mic::ONLY_OPTION.into(), "1".into());
+    assert!(resolve(&args, u32::MAX, false).is_err());
+    args.remove(butterpollo_session::mic::ONLY_OPTION);
+    args.remove("input_only");
+    assert!(resolve(&args, u32::MAX, false).is_err());
+}
+
+#[test]
+fn speakers_only_respects_the_pcs_audio_source_and_mute() {
+    use butterpollo_config::config::Config;
+    assert!(crate::stream::check_speakers(&Config::default()).is_ok());
+    for line in [
+        "stream_audio=false",
+        "audio_capture_mode=game",
+        "audio_capture_mode=display",
+    ] {
+        assert!(crate::stream::check_speakers(&Config::parse(line).unwrap()).is_err());
+    }
+}
