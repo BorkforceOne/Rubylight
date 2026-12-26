@@ -169,7 +169,7 @@ fn a_program_another_program_started_is_checked_off_the_stream_thread() {
         let mut game = butterpollo_session::state::App::desktop();
         game.cmd = "exec sleep 30".into();
         let app = crate::process::RunningApp::with_environment(&game, Default::default()).unwrap();
-        // exec preserves the child PID. The first /proc scan may race the shell's exec.
+        // exec preserves the child PID.
         let pid = app.child.as_ref().unwrap().pid;
         (app, String::from("sleep"), pid)
     };
@@ -184,13 +184,21 @@ fn a_program_another_program_started_is_checked_off_the_stream_thread() {
             .launch_progress()
             .map(|(up, _)| up)
     };
-    // Each look hands a check off and returns, as the stream's once-a-second
-    // look does: the process list is read and the result applied on the
-    // check's own thread.
     let deadline = Instant::now() + Duration::from_secs(10);
+    // Observe the game only once the shell has replaced itself with sleep.
+    #[cfg(target_os = "linux")]
+    while !std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .is_ok_and(|name| name.trim() == program)
+    {
+        assert!(Instant::now() < deadline, "the game never started");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Submit once. A second observation could race the worker holding
+    // current_app to publish its verdict and correctly report a busy app.
+    assert_eq!(game_up(), Some(false));
+    assert!(observe_foreground_game(&f.host, "client", &program, pid));
     while game_up() != Some(true) {
         assert!(Instant::now() < deadline, "the check never found the game");
-        assert!(observe_foreground_game(&f.host, "client", &program, pid));
         thread::sleep(Duration::from_millis(5));
     }
 }
