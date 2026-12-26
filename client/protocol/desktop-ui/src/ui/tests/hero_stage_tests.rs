@@ -914,3 +914,104 @@ fn a_tvs_bar_scrolls_away_with_the_games() {
         assert_eq!(rect_of(&f, bar), shown, "{screen:?}");
     }
 }
+/// The ring round a heading keeps clear of the covers under it and of what is over it.
+#[test]
+fn a_headings_focus_ring_touches_nothing() {
+    let mut f = on_an_apple_tv();
+    rest(&mut f);
+    let on_heading = |f: &Frames| {
+        let key = f.l.focused_key.as_deref();
+        key.is_some_and(|key| key.starts_with("heading:"))
+    };
+    for _ in 0..8 {
+        if on_heading(&f) {
+            break;
+        }
+        f.press(Key::ArrowDown);
+        rest(&mut f);
+    }
+    assert!(on_heading(&f), "{:?}", f.l.focused_key);
+    if let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
+        f.shoot(&dir, "heading-ring");
+    }
+    let row = rect_of(&f, focused(&f).expect("a focus"));
+    let rings = meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get());
+    let ring = rings
+        .iter()
+        .find(|ring| ring.contains(row.center()) && ring.height() < row.height() * 1.5)
+        .expect("a ring round the heading");
+    assert!(
+        ring.top() >= row.top() + 4.0 && ring.bottom() <= row.bottom() - 4.0,
+        "{ring:?} in {row:?}"
+    );
+}
+
+/// The focus ring round `id`, once the focus is on it.
+fn ring_round(f: &mut Frames, id: Id) -> Rect {
+    f.ctx.memory_mut(|m| m.request_focus(id));
+    rest(f);
+    assert_eq!(focused(f), Some(id));
+    let at = rect_of(f, id);
+    meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get())
+        .into_iter()
+        .find(|ring| ring.contains(at.center()) && ring.height() < at.height() * 1.5)
+        .expect("a ring")
+}
+
+
+/// The ring round the stage's title keeps clear of the words over and under it and of Play.
+#[test]
+fn the_titles_focus_ring_touches_nothing() {
+    for title in ["Hades", "The Witcher 3: Wild Hunt \u{2014} Remastered"] {
+        let mut f = on_an_apple_tv();
+        let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
+        library.revision = "ring".into();
+        let game = library
+            .games
+            .iter_mut()
+            .find(|g| g.app_id == HERO_APP as u32);
+        game.unwrap().title = title.into();
+        rest(&mut f);
+        let ring = ring_round(&mut f, Id::unique("hero-cover"));
+        shoot_page(&mut f, &format!("title-ring-{}", title.len()));
+        let at = placed(&f);
+        assert!(ring.bottom() < at.actions.top(), "{ring:?} {at:?}");
+        assert!(ring.top() > frame::bar_band(&f.ctx).max, "{ring:?}");
+        let stage = Id::unique("home-stage");
+        let mut lines = 0;
+        for id in [stage.with("status"), stage.with(("line", 0_usize))] {
+            if let Some(line) = f.ctx.read_response(id) {
+                lines += 1;
+                assert!(!ring.intersects(line.rect), "{ring:?} {:?}", line.rect);
+            }
+        }
+        assert!(lines > 0, "no line by the title");
+    }
+}
+
+/// The ring round the button that sets how Home looks keeps clear of the covers under it.
+#[test]
+fn the_view_buttons_focus_ring_touches_nothing() {
+    use crate::config::HomeLayout;
+    for layout in [HomeLayout::Rows, HomeLayout::Grid, HomeLayout::List] {
+        let mut f = on_an_apple_tv();
+        f.l.settings.home_layout = layout;
+        rest(&mut f);
+        for _ in 0..8 {
+            if f.ctx.read_response(Id::unique("home-view")).is_some() {
+                break;
+            }
+            f.press(Key::ArrowDown);
+            rest(&mut f);
+        }
+        let id = Id::unique("home-view");
+        let ring = ring_round(&mut f, id);
+        shoot_page(&mut f, &format!("view-ring-{layout:?}"));
+        let row = rect_of(&f, id);
+        assert!(
+            ring.top() >= row.top() + 4.0 && ring.bottom() <= row.bottom() - 4.0,
+            "{layout:?}: {ring:?} in {row:?}"
+        );
+    }
+}
