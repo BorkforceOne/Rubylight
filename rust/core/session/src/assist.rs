@@ -27,6 +27,7 @@ use std::{
 };
 
 pub mod doctor;
+mod keys;
 pub mod measured;
 pub mod privacy;
 pub mod tunables;

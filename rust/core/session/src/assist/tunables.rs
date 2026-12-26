@@ -5,35 +5,10 @@
 //!
 //! Their words and choices come from the settings catalog, so an assistant and
 //! the console explain a setting the same way.
+pub use super::keys::KEYS;
 use butterpollo_config::config::Config;
 use serde::Serialize;
-use std::{collections::BTreeMap, sync::LazyLock};
-
-const CATALOG: &str = crate::mcp_bridge::SETTINGS_TOML;
-
-/// In the order an assistant reads them.
-pub const KEYS: [&str; 20] = [
-    "stream_preset",
-    "max_bitrate",
-    "bitrate_adaptation",
-    "packet_pacing",
-    "fec_percentage",
-    "dscp_tagging",
-    "max_stream_resolution",
-    "limit_framerate",
-    "frame_pacing",
-    "phase_lock",
-    "minimum_fps_target",
-    "capture",
-    "virtual_display_refresh",
-    "frame_limiter_enable",
-    "amd_quality",
-    "amd_preanalysis",
-    "nvenc_preset",
-    "dd_hdr_option",
-    "hdr_dynamic_metadata",
-    "stream_audio",
-];
+use std::sync::LazyLock;
 
 /// The lowest bitrate cap an assistant may propose: less is no picture.
 const MIN_MAX_BITRATE_KBPS: u32 = 2_000;
@@ -66,82 +41,56 @@ enum Kind {
     Text,
 }
 
-/// A one-line `name = "text"` or `name = value` of a catalog block.
-fn line<'a>(block: &'a str, name: &str) -> Option<&'a str> {
-    block
-        .lines()
-        .find_map(|line| line.strip_prefix(name)?.trim_start().strip_prefix('='))
-        .map(str::trim)
-}
-
-/// The text behind a TOML string or bare value on one line.
-fn plain(value: &str) -> String {
-    let inner = value
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .unwrap_or(value);
-    inner.replace("\\\"", "\"").replace("\\\\", "\\")
-}
-
-/// Each `{ value = "x", label = "y" }` of a control line.
-fn choices(control: &str) -> Vec<Choice> {
-    let quoted = |text: &str, name: &str| -> Option<String> {
-        let rest = &text[text.find(name)? + name.len()..];
-        let rest = &rest[rest.find('"')? + 1..];
-        Some(rest[..rest.find('"')?].to_owned())
-    };
-    let Some(options) = control.split_once("options = [").map(|(_, rest)| rest) else {
-        return Vec::new();
-    };
-    options
-        .split('{')
-        .skip(1)
-        .filter_map(|option| {
-            Some(Choice {
-                value: quoted(option, "value")?,
-                means: quoted(option, "label")?,
-            })
-        })
-        .collect()
+/// The build keeps only the labels and choices for the settings in KEYS.
+struct Definition {
+    setting: &'static str,
+    kind: &'static str,
+    label: &'static str,
+    about: &'static str,
+    default: &'static str,
+    options: &'static [(&'static str, &'static str)],
 }
 
 static TUNABLES: LazyLock<Vec<Tunable>> = LazyLock::new(|| {
-    let blocks: BTreeMap<String, &str> = CATALOG
-        .split("[[setting]]")
-        .skip(1)
-        .filter_map(|block| Some((plain(line(block, "key ")?), block)))
-        .collect();
-    KEYS.iter()
-        .filter_map(|&setting| {
-            let block = blocks.get(setting)?;
-            let text = |name: &str| line(block, name).map(plain).unwrap_or_default();
-            let choices = if setting == butterpollo_media_policy::stream_preset::SETTING {
-                butterpollo_media_policy::stream_preset::table()
-                    .presets
-                    .iter()
-                    .map(|preset| Choice {
-                        value: preset.id.clone(),
-                        means: preset.label.clone(),
-                    })
-                    .collect()
-            } else {
-                choices(line(block, "control ").unwrap_or_default())
-            };
-            let kind = match text("type ").as_str() {
+    const DEFINITIONS: &[Definition] = include!(concat!(env!("OUT_DIR"), "/tunables.rs"));
+    DEFINITIONS
+        .iter()
+        .map(|def| {
+            let setting = def.setting;
+            let choices: Vec<Choice> =
+                if setting == butterpollo_media_policy::stream_preset::SETTING {
+                    butterpollo_media_policy::stream_preset::table()
+                        .presets
+                        .iter()
+                        .map(|preset| Choice {
+                            value: preset.id.clone(),
+                            means: preset.label.clone(),
+                        })
+                        .collect()
+                } else {
+                    def.options
+                        .iter()
+                        .map(|&(value, means)| Choice {
+                            value: value.to_owned(),
+                            means: means.to_owned(),
+                        })
+                        .collect()
+                };
+            let kind = match def.kind {
                 "bool" => Kind::Switch,
                 "int" => Kind::Whole,
                 _ if !choices.is_empty() => Kind::Choice,
                 _ => Kind::Text,
             };
-            Some(Tunable {
+            Tunable {
                 setting,
-                label: text("label "),
-                about: text("description "),
-                default: text("default "),
+                label: def.label.to_owned(),
+                about: def.about.to_owned(),
+                default: def.default.to_owned(),
                 choices,
                 per_device: butterpollo_config::config::override_allowed(setting),
                 kind,
-            })
+            }
         })
         .collect()
 });

@@ -666,7 +666,10 @@ fn a_devices_own_value_counts_and_is_listed_by_mark() {
 #[test]
 fn the_catalog_explains_every_setting() {
     let all = tunables::all();
-    assert_eq!(all.len(), tunables::KEYS.len(), "a key left the catalog");
+    assert!(
+        all.iter().map(|t| t.setting).eq(tunables::KEYS),
+        "the catalogue must follow the assistant allowlist in order"
+    );
     for tunable in all {
         assert!(!tunable.label.is_empty() && !tunable.about.is_empty());
         assert!(

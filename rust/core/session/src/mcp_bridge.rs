@@ -3281,30 +3281,13 @@ pub fn build_hotkey_sequence(keys: &[String]) -> Result<Vec<(u16, bool)>, McpIpc
     Ok(seq)
 }
 
-/// The settings catalog as text.
-pub(crate) const SETTINGS_TOML: &str = include_str!("../../config/settings.toml");
-
-/// The `[[setting]]` blocks of `rust/core/config/settings.toml`.
-fn catalogue_blocks() -> impl Iterator<Item = &'static str> {
-    SETTINGS_TOML.split("[[setting]]").skip(1)
-}
-
-/// The text value of `field` in a block of the catalogue.
-fn catalogue_field(block: &'static str, field: &str) -> Option<&'static str> {
-    block.lines().find_map(|raw| {
-        let value = raw.trim().strip_prefix(field)?.strip_prefix(" = \"")?;
-        value.strip_suffix('"')
-    })
-}
+/// Key, category and type of each setting, read from settings.toml at build time.
+const SETTINGS: &[(&str, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/settings.rs"));
 
 /// Canonical set of host setting keys declared in `rust/core/config/settings.toml`.
 pub fn known_config_keys() -> &'static BTreeSet<&'static str> {
     static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
-    KEYS.get_or_init(|| {
-        catalogue_blocks()
-            .filter_map(|block| catalogue_field(block, "key"))
-            .collect()
-    })
+    KEYS.get_or_init(|| SETTINGS.iter().map(|&(key, _, _)| key).collect())
 }
 
 /// Returns `true` if `key` is a known canonical setting or a supported renamed/folded alias.
@@ -3368,17 +3351,15 @@ fn dev_config_keys() -> &'static BTreeSet<&'static str> {
     ];
     static KEYS: OnceLock<BTreeSet<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        catalogue_blocks()
-            .filter(|block| {
-                let within = |field, names: &[&str]| {
-                    catalogue_field(block, field).is_some_and(|value| names.contains(&value))
-                };
-                within("key", &ALSO)
-                    || (within("category", &CATEGORIES)
-                        && within("type", &["bool", "enum", "float", "int"])
-                        && !within("key", &NOT))
+        SETTINGS
+            .iter()
+            .filter(|&&(key, category, kind)| {
+                ALSO.contains(&key)
+                    || (CATEGORIES.contains(&category)
+                        && matches!(kind, "bool" | "enum" | "float" | "int")
+                        && !NOT.contains(&key))
             })
-            .filter_map(|block| catalogue_field(block, "key"))
+            .map(|&(key, _, _)| key)
             .collect()
     })
 }
@@ -6670,14 +6651,10 @@ mod tests {
             assert!(allowed.contains(key), "{key}");
         }
         // A new text setting is out until somebody has looked at what it can name.
-        let text: BTreeSet<&str> = catalogue_blocks()
-            .filter(|block| {
-                !matches!(
-                    catalogue_field(block, "type"),
-                    Some("bool" | "enum" | "float" | "int")
-                )
-            })
-            .filter_map(|block| catalogue_field(block, "key"))
+        let text: BTreeSet<&str> = SETTINGS
+            .iter()
+            .filter(|&&(_, _, kind)| !matches!(kind, "bool" | "enum" | "float" | "int"))
+            .map(|&(key, _, _)| key)
             .filter(|key| allowed.contains(key))
             .collect();
         assert_eq!(
