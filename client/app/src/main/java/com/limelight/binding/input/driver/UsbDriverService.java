@@ -52,6 +52,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     private final UsbDriverBinder binder = new UsbDriverBinder();
 
     private final CopyOnWriteArrayList<AbstractController> controllers = new CopyOnWriteArrayList<>();
+    // InputDevice gives us only the USB model. Keep the attached devices off the event path
+    // so we can leave Android's events alone if another unit of that model is not ours.
+    private final CopyOnWriteArraySet<UsbDevice> steamDevices = new CopyOnWriteArraySet<>();
     private final CopyOnWriteArraySet<AbstractController> readyControllers = new CopyOnWriteArraySet<>();
     private final Set<Integer> claimedControllerIds = ConcurrentHashMap.newKeySet();
     private final ReentrantReadWriteLock reportLock = new ReentrantReadWriteLock();
@@ -224,6 +227,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
             // Initial attachment broadcast
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                rememberSteamDevice(device);
 
                 // shouldClaimDevice() looks at the kernel's enumerated input
                 // devices to make its decision about whether to prompt to take
@@ -241,6 +245,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                 }, 1000);
             }
             else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                steamDevices.remove(device);
                 String key = deviceKey(device);
                 forwardedDevices.remove(key);
                 waveformPermittedDevices.remove(key);
@@ -524,8 +529,14 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         return false;
     }
 
+    private void rememberSteamDevice(UsbDevice device) {
+        if (SteamController2026Driver.isSc26Device(device.getVendorId(), device.getProductId())) {
+            steamDevices.add(device);
+        }
+    }
+
     /**
-     * Whether one of our drivers has the Steam Controller (2026) with these ids, on a cable or behind its wireless
+     * Whether our drivers have every attached Steam Controller (2026) with these ids, on a cable or behind its wireless
      * puck. The driver takes the controller's own interface alone, so Android keeps the keyboard and the mouse the
      * firmware plays, and their events still arrive whenever that mode comes back for a moment. The stream drops
      * them, as {@code jlobue10/moonlight-android} ({@code Game.java}, GPL-3.0) does.
@@ -536,19 +547,30 @@ public class UsbDriverService extends Service implements UsbDriverListener {
                         && productId != SteamController2026Driver.PRODUCT_ID_PUCK)) {
             return false;
         }
+        boolean found = false;
         for (UsbDriverService service : activeServices) {
-            for (AbstractController controller : service.controllers) {
-                if (controller instanceof SteamController2026Driver && controller.getProductId() == productId) {
-                    return true;
+            for (UsbDevice device : service.steamDevices) {
+                if (device.getProductId() != productId) continue;
+                boolean linked = false;
+                for (AbstractController controller : service.controllers) {
+                    if (controller instanceof SteamController2026Driver) {
+                        SteamController2026Driver steam = (SteamController2026Driver) controller;
+                        if (steam.usesDevice(device) && steam.isLinked()) {
+                            linked = true;
+                            break;
+                        }
+                    }
                 }
+                if (!linked) return false;
+                found = true;
             }
         }
-        return false;
+        return found;
     }
 
     private static boolean isControllerForDevice(AbstractController controller, UsbDevice device) {
         return (controller instanceof SteamController2026Driver &&
-                ((SteamController2026Driver)controller).getUsbDeviceId() == device.getDeviceId()) ||
+                ((SteamController2026Driver)controller).usesDevice(device)) ||
                 (controller instanceof GameSirHidController &&
                 ((GameSirHidController)controller).getUsbDeviceId() == device.getDeviceId()) ||
                 (controller instanceof DualSenseController &&
@@ -861,6 +883,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
         // Enumerate existing devices
         for (UsbDevice dev : usbManager.getDeviceList().values()) {
+            rememberSteamDevice(dev);
             if (shouldClaimDevice(this, dev, prefConfig) || isOpenForRumble(dev) || isWantedForRumble(dev)) {
                 // Start the process of claiming this device
                 handleUsbDeviceState(dev);
@@ -870,6 +893,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
     private void stop() {
         activeServices.remove(this);
+        steamDevices.clear();
         forwardedDevices.clear();
         waveformPermittedDevices.clear();
         reportLock.writeLock().lock();

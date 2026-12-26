@@ -866,6 +866,8 @@ public class SteamController2026DriverTest {
             assertTrue(driver.isPuckStillOpen());
             assertEquals(0, UsbPads.Connection.closes.get());
 
+            assertEquals(0, driver.buttonFlags);
+
             // It stays released while it is silent, and its next state report announces it
             // again, with lizard mode turned off again.
             for (int i = 0; i < 10; i++) {
@@ -890,6 +892,7 @@ public class SteamController2026DriverTest {
             driver.onRead(back, back.length, 4);
             assertTrue(driver.isLinked());
             assertEquals(3, listener.count("added"));
+            assertEquals("a connect event alone must not bring A back", 0, driver.buttonFlags);
 
             // One the puck announced that never sends a state report is released too.
             driver.onRead(nothing, 0, 1000);
@@ -1314,6 +1317,12 @@ public class SteamController2026DriverTest {
             binder.start();
             UsbPads.await(UsbPads.Connection.readHeld::get);
 
+            if (productId == SteamController2026Driver.PRODUCT_ID_PUCK) {
+                assertFalse("a receiver alone has no live controller", isLizardEvent(game, lizard));
+                List<AbstractController> controllers = ReflectionHelpers.getField(service.get(), "controllers");
+                ((SteamController2026Driver) controllers.get(0)).handleReport(wirelessState(0),
+                        SteamController2026Driver.INPUT_REPORT_WIRELESS_SIZE);
+            }
             assertTrue(UsbDriverService.drivesSteamController(SteamController2026Driver.VALVE_VENDOR_ID, productId));
             assertTrue(isLizardEvent(game, lizard));
             // Only that controller: not the other connection, not Bluetooth without its link, not another maker.
@@ -1322,6 +1331,16 @@ public class SteamController2026DriverTest {
                     SteamController2026Driver.PRODUCT_ID_BLE)));
             assertFalse(isLizardEvent(game, inputDevice("other", 0x045E, productId)));
             assertFalse(isLizardEvent(game, null));
+
+            // Android cannot distinguish an unclaimed second unit of this model by InputDevice.
+            UsbDevice other = sc26Device("/dev/bus/usb/001/082", productId);
+            UsbDriverService.UsbEventReceiver events = service.get().new UsbEventReceiver();
+            events.onReceive(app, new Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                    .putExtra(UsbManager.EXTRA_DEVICE, other));
+            assertFalse(isLizardEvent(game, lizard));
+            events.onReceive(app, new Intent(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                    .putExtra(UsbManager.EXTRA_DEVICE, other));
+            assertTrue(isLizardEvent(game, lizard));
 
             // Given up, for USB forwarding here: the controller is Android's mouse and keyboard again.
             UsbDriverService.releaseActiveDevice(pad);

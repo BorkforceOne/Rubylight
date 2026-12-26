@@ -294,6 +294,10 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         return device.getDeviceId();
     }
 
+    boolean usesDevice(UsbDevice candidate) {
+        return device.equals(candidate);
+    }
+
     public static boolean isPuckDevice(int vendorId, int productId) {
         return vendorId == VALVE_VENDOR_ID && productId == PRODUCT_ID_PUCK;
     }
@@ -1449,6 +1453,11 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             clearHapticQueueLocked();
             outputLock.notify();
         }
+        // A puck can announce a new link before its first state report. Retire the
+        // previous controller's buttons and axes along with its contacts.
+        buttonFlags = 0;
+        leftStickX = leftStickY = rightStickX = rightStickY = 0;
+        leftTrigger = rightTrigger = 0;
         forgetTouches();
         resetBatteryState();
         if (wasAdded) {
