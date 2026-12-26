@@ -648,6 +648,8 @@ def infer_merged_prs_from_commits(commits: list[dict[str, Any]]) -> list[dict[st
             # Keep track only if commit author itself is external or Co-authored-by is external.
             for line in c.get("body", "").splitlines():
                 cm = re.match(r"(?i)^Co-authored-by:\s*([^<]+?)\s*<([^>]+)>", line.strip())
+                if cm and is_assistant_author(cm.group(1), cm.group(2)):
+                    continue
                 if cm and not is_maintainer_author(None, cm.group(1), cm.group(2)):
                     author_name = cm.group(1).strip()
                     author_email = cm.group(2).strip()

@@ -556,6 +556,22 @@ class ReleasePrepUnitTests(unittest.TestCase):
             [("Bob Example", "Nightjar", 1)],
         )
 
+    def test_offline_pr_inference_keeps_human_coauthors_after_an_assistant(self):
+        assistant = "Co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>"
+        human = "Co-authored-by: Alice Example <alice@example.invalid>"
+
+        def commit(number, body, name="RamazanKara", email="mail@r-kara.de"):
+            return dict(sha=str(number), date="2026-12-26", subject=f"Fix (#{number})",
+                        author_name=name, author_email=email, body=body)
+
+        inferred = release_prep.infer_merged_prs_from_commits([
+            commit(315, assistant),
+            commit(341, assistant + "\n" + human),
+            commit(385, "", "Don", "63401186+donny110@users.noreply.github.com"),
+        ])
+        self.assertEqual([(pr["number"], pr["author_name"]) for pr in inferred if pr["is_external"]],
+                         [(341, "Alice Example"), (385, "Don")])
+
     def test_commit_authors_leave_out_assistants_and_find_co_authors_in_outside_prs(self):
         def found(body="", files=("rust/a.rs",), author=("RamazanKara", "mail@r-kara.de"), prs=(), numbers=(), sha="c1"):
             commit = dict(sha=sha, short_sha=sha, author_name=author[0], author_email=author[1], body=body,
