@@ -53,6 +53,16 @@ class BuildTimes(unittest.TestCase):
         self.assertEqual(cancelled['cancelled_wait_seconds'], 19)
         self.assertEqual(retried['start_delay_seconds'], 11)
 
+    def test_batch_uses_instants_across_time_zones(self):
+        a = bt.summarize('Rubylight', run(), [job('test', 3, 21)])
+        early = dict(job('test', 2, 6), completed_at='2026-12-25T11:00:06+01:00')
+        b = bt.summarize('nightjar', dict(run(), created_at='2026-12-25T09:00:01-01:00'),
+                         [early, job('package', 12, 19)])
+        result = bt.batch([b, a])
+        self.assertEqual(result['start_at'], at(0))
+        self.assertEqual(result['last_job_at'], at(21))
+        self.assertEqual(b[0]['last_job_at'], at(19))
+
     def test_missing_or_unfinished_attempt_is_unavailable(self):
         for metadata in [run(2), dict(run(), status='in_progress')]:
             with self.assertRaises(ValueError):
@@ -122,6 +132,85 @@ class BuildTimes(unittest.TestCase):
                 self.assertEqual(bt.main(['--log', str(path)]), 0)
             self.assertIn('unavailable', output.getvalue())
             self.assertNotIn('private', output.getvalue())
+
+
+class Comparison(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.paths = []
+        for day, seconds in enumerate([38, 40, 40, 42, 59, 29, 30, 30, 30, 31], 1):
+            # Overlapping jobs, including a failed attempt and its replacement.
+            host = bt.summarize('Rubylight', dict(run(2), id=day),
+                                [job('test', 2, 6, conclusion='failure'), job('test', 17, 26, attempt=2)])
+            client = bt.summarize('nightjar', dict(run(), id=day + 10), [job('package', 3, 25)])
+            approval = at(55) if day % 2 == 0 else None
+            data = bt.batch([host, client], at(0), at(seconds), approval)
+            path = pathlib.Path(directory.name) / f'{day}.json'
+            path.write_text(json.dumps(data).replace('2026-12-25', f'2026-12-{day:02}'), encoding='utf-8')
+            self.paths.append(str(path))
+        self.args = ['--before', *self.paths[:5], '--after', *reversed(self.paths[5:])]
+
+    def invoke(self, args, expected=0):
+        output = io.StringIO()
+        with mock.patch.object(bt, 'fetch', side_effect=AssertionError), contextlib.redirect_stdout(output):
+            self.assertEqual(bt.main(args), expected, output.getvalue())
+        return output.getvalue()
+
+    def test_compare_saved_batches_by_wall_time_without_approval_or_double_counting_retries(self):
+        report = json.loads(self.invoke(self.args + ['--json']))
+        self.assertEqual(report['before'], dict(batches=5, median_to_ready_seconds=40,
+                                               approvals=2, median_approval_seconds=14))
+        self.assertEqual(report['after'], dict(batches=5, median_to_ready_seconds=30,
+                                              approvals=3, median_approval_seconds=25))
+        self.assertEqual(report['reduction_percent'], 25)
+        self.assertTrue(report['timing_target_met'])
+        self.assertIn('coverage', report['limits'])
+        self.assertIn('25%', self.invoke(self.args))
+
+    def test_offsets_are_compared_as_instants_and_missing_approvals_remain_unknown(self):
+        for path in self.paths:
+            p = pathlib.Path(path)
+            data = json.loads(p.read_text(encoding='utf-8'))
+            data.update(approved_at=None, approval_seconds=None)
+            data['start_at'] = data['start_at'].replace('10:00:00Z', '11:00:00+01:00')
+            p.write_text(json.dumps(data), encoding='utf-8')
+        report = json.loads(self.invoke(self.args + ['--json']))
+        self.assertIsNone(report['before']['median_approval_seconds'])
+        self.assertEqual(report['before']['approvals'], 0)
+
+    def test_a_slowdown_is_a_negative_reduction(self):
+        for path in self.paths[5:]:
+            p = pathlib.Path(path)
+            data = json.loads(p.read_text(encoding='utf-8'))
+            data.update(ready_at=data['start_at'][:-3] + '44Z', to_ready_seconds=44,
+                        approval_seconds=11 if data['approved_at'] else None)
+            p.write_text(json.dumps(data), encoding='utf-8')
+        report = json.loads(self.invoke(self.args + ['--json']))
+        self.assertEqual(report['reduction_percent'], -10)
+        self.assertFalse(report['timing_target_met'])
+
+    def test_reject_incomplete_duplicated_or_overlapping_samples(self):
+        for args in [self.args[:-1], self.args[:6], self.args + [self.paths[0]],
+                     ['--before', self.paths[0], *self.args],
+                     ['--before', *self.paths[5:], '--after', *self.paths[:5]]]:
+            self.assertIn('unavailable', json.loads(self.invoke(args + ['--json'], 1)))
+        p = pathlib.Path(self.paths[-1])
+        original = p.read_text(encoding='utf-8')
+        for invalid in [original.replace('2026-12-10', '2026-12-09'), original.replace('10:00:00Z', '10:00:00'),
+                        original.replace('10:00:00Z', '10:00:00+01:70'), original.replace('"id": 10', '"id": 1'),
+                        original.replace('"started_at": "2026-12-10T10:00:02Z"', '"started_at": null'),
+                        original.replace('"retries": 1', '"retries": 2'), '[]', '{}', 'invalid']:
+            p.write_text(invalid, encoding='utf-8')
+            self.assertIn('unavailable', json.loads(self.invoke(self.args + ['--json'], 1)))
+        data = json.loads(original)
+        for changes in [dict(start_source='first run created'), dict(ready_at=None), dict(runs=data['runs'][:1]),
+                        dict(runs=[data['runs'][0], dict(data['runs'][1], conclusion='failure')]),
+                        dict(ready_at='2026-12-10T10:00:24Z', to_ready_seconds=24, approval_seconds=31),
+                        dict(to_ready_seconds=29), dict(approval_seconds=9), dict(start_at=123)]:
+            with self.subTest(changes=changes):
+                p.write_text(json.dumps(dict(data, **changes)), encoding='utf-8')
+                self.assertIn('unavailable', json.loads(self.invoke(self.args + ['--json'], 1)))
 
 
 if __name__ == '__main__':

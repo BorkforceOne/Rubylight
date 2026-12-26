@@ -1,8 +1,9 @@
 """Measure a batch of completed Actions runs, including retries. Reads metadata only.
 
 python3 tools/build_times.py 51838080664 51839611090 nightjar:51840253716 --json
+python3 tools/build_times.py --before before/*.json --after after/*.json
 """
-import argparse, datetime, json, pathlib, re, subprocess, sys
+import argparse, datetime, json, pathlib, re, statistics, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 import log_digest
 
@@ -33,9 +34,11 @@ def fetch(spec):
 
 
 def timestamp(value):
+    if not isinstance(value, str) or not re.search(r'(?:Z|[+-]\d\d(?::?[0-5]\d)?)$', value):
+        raise ValueError('include a valid time zone in each timestamp')
     dt = datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
     if dt.tzinfo is None:
-        raise ValueError('include a time zone in each timestamp')
+        raise ValueError('include a date, time and time zone in each timestamp')
     return int(dt.timestamp())
 
 
@@ -64,7 +67,7 @@ def summarize(repo, run, jobs):
         duration = 0 if unassigned else elapsed(start, end)
         if duration is None or elapsed(run['created_at'], end if unassigned else start) is None:
             raise ValueError(f"{repo} run {run['id']} has incomplete job times")
-        ends[attempt] = max(ends.get(attempt, ''), end)
+        ends[attempt] = max(ends.get(attempt, end), end, key=timestamp)
         if not unassigned:
             intervals.append((timestamp(start), timestamp(end)))
         phases = {s['name']: elapsed(s.get('started_at'), s.get('completed_at'))
@@ -75,7 +78,7 @@ def summarize(repo, run, jobs):
                          cancelled_wait_seconds=delay if unassigned else None, phases_seconds=phases))
     if run['status'] != 'completed' or set(ends) != set(range(1, run['run_attempt'] + 1)):
         raise ValueError(f"{repo} run {run['id']} needs completed jobs for every attempt")
-    last = max(ends.values())
+    last = max(ends.values(), key=timestamp)
     return dict(repo=repo, id=run['id'], sha=run['head_sha'], conclusion=run['conclusion'],
                 created_at=run['created_at'], last_job_at=last, elapsed_seconds=elapsed(run['created_at'], last),
                 retries=run['run_attempt'] - 1, retry_seconds=elapsed(ends[1], last), jobs=rows), intervals
@@ -84,8 +87,8 @@ def summarize(repo, run, jobs):
 def batch(results, pushed_at=None, ready_at=None, approved_at=None):
     """The selected runs may overlap. Retry time is included in elapsed time."""
     runs = [run for run, _ in results]
-    first = min(run['created_at'] for run in runs)
-    last = max(run['last_job_at'] for run in runs)
+    first = min((run['created_at'] for run in runs), key=timestamp)
+    last = max((run['last_job_at'] for run in runs), key=timestamp)
     if pushed_at and elapsed(pushed_at, first) is None:
         raise ValueError('push must precede the selected runs')
     start = pushed_at or first
@@ -102,6 +105,81 @@ def batch(results, pushed_at=None, ready_at=None, approved_at=None):
                 first_start_delay_seconds=intervals[0][0] - timestamp(first) if intervals else None,
                 ready_at=ready_at, approved_at=approved_at, to_ready_seconds=ready, approval_seconds=approval,
                 runs=runs)
+
+
+def check_attempts(run, first, last):
+    """Keep the original retry window, including cancelled jobs that never got a runner."""
+    ends = {}
+    for job in run['jobs']:
+        end = timestamp(job['completed_at'])
+        unassigned = job['started_at'] is None and job['conclusion'] == 'cancelled'
+        start = end if unassigned else timestamp(job['started_at'])
+        if not first <= start <= end <= last or end - start != job['execution_seconds']:
+            raise ValueError(f"inconsistent job times for run {run['id']}")
+        attempt = job['attempt']
+        ends[attempt] = max(ends.get(attempt, end), end)
+    if (not ends or sorted(ends) != list(range(1, len(ends) + 1)) or len(ends) != run['retries'] + 1
+            or max(ends.values()) != last or last - ends[1] != run['retry_seconds']):
+        raise ValueError(f"inconsistent retry history for run {run['id']}")
+
+
+def sample(data, seen):
+    """Recheck a saved batch. Count each repository's runs once across both groups."""
+    start, ready = timestamp(data['start_at']), timestamp(data['ready_at'])
+    approval = None if data['approved_at'] is None else timestamp(data['approved_at']) - ready
+    if data['start_source'] != 'push' or ready <= start or data['to_ready_seconds'] != ready - start:
+        raise ValueError('need an observed push and a later ready time matching the saved duration')
+    if approval != data['approval_seconds'] or (approval is not None and approval < 0):
+        raise ValueError('inconsistent approval wait')
+    projects, ends = set(), []
+    for run in data['runs']:
+        repo, number = run['repo'], run['id']
+        if repo not in ('Rubylight', 'nightjar') or type(number) is not int or number <= 0:
+            raise ValueError('invalid project or run ID')
+        if (repo, number) in seen:
+            raise ValueError(f'duplicate run {repo} {number}')
+        seen.add((repo, number))
+        first, last = timestamp(run['created_at']), timestamp(run['last_job_at'])
+        if not start <= first <= last <= ready or last - first != run['elapsed_seconds']:
+            raise ValueError(f'inconsistent times for {repo} run {number}')
+        check_attempts(run, first, last)
+        ends.append(last)
+        if run['conclusion'] == 'success':
+            projects.add(repo)
+    if projects != {'Rubylight', 'nightjar'}:
+        raise ValueError('need a successful run from each project')
+    if max(ends) != timestamp(data['last_job_at']) or max(ends) - start != data['elapsed_seconds']:
+        raise ValueError('inconsistent batch end')
+    return start, ready, approval
+
+
+def compare(before, after):
+    """Measure push to ready, including retries, without adding overlapping job durations."""
+    if min(len(before), len(after)) < 5:
+        raise ValueError('need at least five saved batches each for --before and --after')
+    seen, previous = set(), None
+    report = {}
+    for label, paths in [('before', before), ('after', after)]:
+        samples, waits, approvals = [], [], []
+        for path in paths:
+            try:
+                samples.append(sample(json.loads(path.read_text(encoding='utf-8-sig')), seen))
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f'{path}: {error}') from error
+        for start, ready, approval in sorted(samples, key=lambda row: row[0]):
+            if previous is not None and start < previous:
+                raise ValueError('batches must be disjoint, with --before preceding --after')
+            previous = ready
+            waits.append(ready - start)
+            if approval is not None:
+                approvals.append(approval)
+        report[label] = dict(batches=len(waits), median_to_ready_seconds=statistics.median(waits),
+                             approvals=len(approvals),
+                             median_approval_seconds=statistics.median(approvals) if approvals else None)
+    baseline = report['before']['median_to_ready_seconds']
+    reduction = 100 * (baseline - report['after']['median_to_ready_seconds']) / baseline
+    return dict(report, reduction_percent=round(reduction, 2), target_percent=25, timing_target_met=reduction >= 25,
+                limits='Includes retries. Verify comparable workloads, complete history and equivalent check coverage.')
 
 
 def local_times(path):
@@ -128,6 +206,15 @@ def display(report):
     def fmt(seconds):
         return f'{seconds}s' if seconds is not None else 'unavailable'
 
+    if 'before' in report:
+        for label in ('before', 'after'):
+            group = report[label]
+            print(f"{label} ({group['batches']} batches) median push to ready {fmt(group['median_to_ready_seconds'])}, "
+                  f"median approval wait {fmt(group['median_approval_seconds'])} ({group['approvals']} approvals)")
+        print(f"Median wait reduction {report['reduction_percent']}% "
+              f"({report['target_percent']}% timing target {'met' if report['timing_target_met'] else 'missed'})")
+        print(report['limits'])
+        return
     if report.get('runs'):
         print(f"From {report['start_source']} to last job {fmt(report['elapsed_seconds'])}, "
               f"jobs active {fmt(report['active_seconds'])}, "
@@ -156,18 +243,27 @@ def main(argv=None):
     parser.add_argument('--pushed-at', help='first batch push (ISO 8601), defaults to first run creation')
     parser.add_argument('--ready-at', help='observed time both projects were ready for approval (ISO 8601)')
     parser.add_argument('--approved-at', help='observed approval time (ISO 8601)')
+    for group in ('before', 'after'):
+        parser.add_argument('--' + group, action='extend', nargs='+', type=pathlib.Path, default=[], metavar='REPORT',
+                            help=f'offline comparison, at least five saved JSON batches {group} the change')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
-    if not args.runs and (not args.log or args.pushed_at or args.ready_at or args.approved_at):
+    comparing = args.before or args.after
+    if comparing and (args.runs or args.log or args.pushed_at or args.ready_at or args.approved_at):
+        parser.error('compare saved JSON reports separately from gathering timings')
+    if not comparing and not args.runs and (not args.log or args.pushed_at or args.ready_at or args.approved_at):
         parser.error('specify completed runs for CI timings or --log alone for local timings')
     try:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            results = list(pool.map(fetch, dict.fromkeys(args.runs)))
-        report = batch(results, args.pushed_at, args.ready_at, args.approved_at) if results else {}
-        report['local_logs'] = [local_times(path) for path in args.log]
-        report['limits'] = ('Actions steps bundle compilation, linking and tests or packaging. '
-                            'Separate timings are unavailable from job metadata. '
-                            'Local samples are separate from CI totals. Cargo build times include linking.')
+        if comparing:
+            report = compare(args.before, args.after)
+        else:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                results = list(pool.map(fetch, dict.fromkeys(args.runs)))
+            report = batch(results, args.pushed_at, args.ready_at, args.approved_at) if results else {}
+            report['local_logs'] = [local_times(path) for path in args.log]
+            report['limits'] = ('Actions steps bundle compilation, linking and tests or packaging. '
+                                'Separate timings are unavailable from job metadata. '
+                                'Local samples are separate from CI totals. Cargo build times include linking.')
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if args.json:
             print(json.dumps(dict(unavailable=str(error))))

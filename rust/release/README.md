@@ -30,6 +30,21 @@ Manual results appear as `recorded`. The report cannot authenticate those refere
 
 Pass `--log <file>` for local Cargo, nextest or lld-link `/time` samples. Cargo includes linking. GitHub's composite steps combine several operations, so their times alone cannot isolate compilation or linking.
 
+To compare a change, save one `--json` report per batch outside the checkout.
+Include the first push, the time both projects were ready for approval, and
+all relevant runs from both repositories. Include approval time when known.
+Keep the required jobs, hardware checks and signing scope comparable.
+
+```sh
+python3 tools/build_times.py --before ../before/*.json --after ../after/*.json --json
+```
+
+This offline comparison needs at least five distinct batches in each group.
+Use nonoverlapping push-to-ready windows with every baseline batch first.
+The 25% goal applies to the change in median push-to-ready time. Human
+approval waits appear separately. Check the original evidence for equivalent
+coverage before attributing a difference to the change.
+
 ## The order of a release
 
 A release is a pushed tag. It publishes files that were signed and tested before it:
