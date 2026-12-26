@@ -61,13 +61,27 @@ impl Axis {
     fn weights(&self, at: usize) -> &[i16] {
         &self.weights[at * self.taps..][..self.taps]
     }
+
+    /// Keep the original fixed-point rounding, skipping any zero padding.
+    fn active(&self, at: usize) -> (usize, &[i16]) {
+        let mut first = self.first[at] as usize;
+        let mut weights = self.weights(at);
+        while let [0, rest @ ..] = weights {
+            first += 1;
+            weights = rest;
+        }
+        while let [rest @ .., 0] = weights {
+            weights = rest;
+        }
+        (first, weights)
+    }
 }
 
 pub(crate) struct Scaler {
     columns: Axis,
     rows: Axis,
     #[cfg(target_arch = "x86_64")]
-    groups: Option<Vec<packed::Group>>,
+    groups: Option<packed::Plan>,
     from_width: usize,
     width: usize,
 }
@@ -82,7 +96,7 @@ impl Scaler {
         let columns = Axis::new(from_width, width);
         Self {
             #[cfg(target_arch = "x86_64")]
-            groups: packed::groups(&columns, from_width),
+            groups: packed::plan(&columns, from_width),
             columns,
             rows: Axis::new(from_height, height),
             from_width,
@@ -106,81 +120,154 @@ mod packed {
     use super::{Axis, Rgb, SHIFT};
     use std::arch::x86_64::*;
 
-    #[derive(Default)]
-    pub(super) struct Group {
-        base: usize,
-        mask: [u8; 16],
-        low: [i16; 8],
-        high: [i16; 8],
+    // A group selects pairs of 16-bit samples, producing one output per pair.
+    // SSSE3 holds eight words and AVX-512BW holds thirty-two.
+    pub(super) enum Plan {
+        Narrow(Table<8>),
+        Wide(Table<32>),
     }
 
-    pub(super) fn groups(axis: &Axis, width: usize) -> Option<Vec<Group>> {
+    // Only plan() can issue a table for a particular CPU feature.
+    pub(super) struct Table<const N: usize>(Vec<Group<N>>);
+
+    struct Group<const N: usize> {
+        base: usize,
+        mask: [u16; N],
+        low: [i16; N],
+        high: [i16; N],
+    }
+
+    pub(super) fn plan(axis: &Axis, width: usize) -> Option<Plan> {
+        if is_x86_feature_detected!("avx512bw")
+            && let Some(table) = groups(axis, width)
+        {
+            Some(Plan::Wide(table))
+        } else if is_x86_feature_detected!("ssse3") {
+            groups(axis, width).map(Plan::Narrow)
+        } else {
+            None
+        }
+    }
+
+    fn groups<const N: usize>(axis: &Axis, width: usize) -> Option<Table<N>> {
+        let lanes = N / 2;
         let n = axis.first.len();
-        if width < 10 || n < 4 || axis.taps > 5 || !is_x86_feature_detected!("ssse3") {
+        if width < N + 2 || n < lanes || axis.taps > 5 {
             return None;
         }
-        let mut groups = Vec::with_capacity(n.div_ceil(4));
-        for x in (0..n).step_by(4) {
-            // If fewer than four outputs remain, repeat some in the last group.
-            let x = x.min(n - 4);
-            let base = (axis.first[x] as usize).min(width - 10);
+        let mut groups = Vec::with_capacity(n.div_ceil(lanes));
+        for x in (0..n).step_by(lanes) {
+            // A partial last vector overlaps the one before it.
+            let x = x.min(n - lanes);
+            let base = (axis.first[x] as usize).min(width - (N + 2));
             let mut group = Group {
                 base,
-                ..Group::default()
+                mask: [0; N],
+                low: [0; N],
+                high: [0; N],
             };
-            for i in 0..4 {
-                let first = axis.first[x + i] as usize;
-                let weights = axis.weights(x + i);
-                // The filter sometimes pads with zeroes, including at the edges.
-                let start = (first + weights.iter().position(|&w| w != 0)?).min(width - 4);
+            for i in 0..lanes {
+                let (first, weights) = axis.active(x + i);
+                let start = first.min(width - 4);
                 // One shuffle selects taps 0,1 and then 2,3 in a second window
-                // two pixels to the right. All four must fit within ten words.
-                if start < base || start - base > 6 {
+                // two pixels to the right. All four must fit in the two windows.
+                if start < base || start - base > N - 2 {
                     return None;
                 }
                 let mut taps = [0; 4];
-                for (p, &w) in (first..).zip(weights) {
-                    if w != 0 {
-                        *taps.get_mut(p - start)? = w;
-                    }
-                }
-                for b in 0..4 {
-                    group.mask[4 * i + b] = (2 * (start - base) + b) as u8;
+                let offset = first - start;
+                taps.get_mut(offset..offset + weights.len())?
+                    .copy_from_slice(weights);
+                for j in 0..2 {
+                    let word = (start - base + j) as u16;
+                    // SSSE3 indexes bytes, AVX-512 indexes words.
+                    group.mask[2 * i + j] = if N == 8 {
+                        let byte = (2 * word) as u8;
+                        u16::from_le_bytes([byte, byte + 1])
+                    } else {
+                        word
+                    };
                 }
                 group.low[i * 2..][..2].copy_from_slice(&taps[..2]);
                 group.high[i * 2..][..2].copy_from_slice(&taps[2..]);
             }
             groups.push(group);
         }
-        Some(groups)
+        Some(Table(groups))
+    }
+
+    pub(super) fn filter(plan: &Plan, from: &Rgb, out: &mut Rgb) {
+        // SAFETY: plan checks the feature required by each variant.
+        unsafe {
+            match plan {
+                Plan::Narrow(Table(groups)) => narrow(groups, from, out),
+                Plan::Wide(Table(groups)) => wide(groups, from, out),
+            }
+        }
+    }
+
+    // Samples are at most 10 bits and weights sum to 2^14. Sums fit in i32
+    // and packing to signed i16 is lossless.
+    #[inline(always)]
+    fn apply<const N: usize>(
+        groups: &[Group<N>],
+        from: &Rgb,
+        out: &mut Rgb,
+        filter: impl Fn(&Group<N>, &[u16], &mut [u16]),
+    ) {
+        let n = out.planes[0].len();
+        let width = from.planes[0].len();
+        let from = from.planes.each_ref().map(|p| &p[..width]);
+        let mut out = out.planes.each_mut().map(|p| &mut p[..n]);
+        let lanes = N / 2;
+        for (i, group) in groups.iter().enumerate() {
+            let at = (i * lanes).min(n - lanes);
+            let start = group.base.min(width - (N + 2));
+            for (p, dest) in from.iter().zip(&mut out) {
+                filter(group, &p[start..][..N + 2], &mut dest[at..][..lanes]);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512bw")]
+    fn wide(groups: &[Group<32>], from: &Rgb, out: &mut Rgb) {
+        apply(groups, from, out, |group, p, dest| {
+            // SAFETY: apply supplies 34 words for two 32-word loads and 16 output words.
+            unsafe {
+                let mask = _mm512_loadu_si512(group.mask.as_ptr().cast());
+                let lo = _mm512_permutexvar_epi16(mask, _mm512_loadu_si512(p.as_ptr().cast()));
+                let hi =
+                    _mm512_permutexvar_epi16(mask, _mm512_loadu_si512(p.as_ptr().add(2).cast()));
+                let lower = _mm512_madd_epi16(lo, _mm512_loadu_si512(group.low.as_ptr().cast()));
+                let upper = _mm512_madd_epi16(hi, _mm512_loadu_si512(group.high.as_ptr().cast()));
+                let sum = _mm512_add_epi32(
+                    _mm512_set1_epi32(1 << (SHIFT - 1)),
+                    _mm512_add_epi32(lower, upper),
+                );
+                let scaled = _mm512_srai_epi32::<SHIFT>(sum);
+                _mm256_storeu_si256(dest.as_mut_ptr().cast(), _mm512_cvtepi32_epi16(scaled));
+            }
+        });
     }
 
     #[target_feature(enable = "ssse3")]
-    pub(super) fn filter(groups: &[Group], from: &Rgb, out: &mut Rgb) {
-        for (i, group) in groups.iter().enumerate() {
-            let at = (i * 4).min(out.planes[0].len() - 4);
-            for (p, dest) in from.planes.iter().zip(&mut out.planes) {
-                let p = &p[group.base..][..10];
-                let dest = &mut dest[at..][..4];
-                // Samples have at most 10 bits and weights sum to 2^14, so
-                // sums fit in i32 and packing to signed i16 is lossless.
-                // SAFETY: two 8-word windows at offsets 0 and 2 fit in p,
-                // all table entries are 16 bytes, and dest holds 4 words.
-                unsafe {
-                    let mask = _mm_loadu_si128(group.mask.as_ptr().cast());
-                    let lo = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().cast()), mask);
-                    let hi = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().add(2).cast()), mask);
-                    let lower = _mm_madd_epi16(lo, _mm_loadu_si128(group.low.as_ptr().cast()));
-                    let upper = _mm_madd_epi16(hi, _mm_loadu_si128(group.high.as_ptr().cast()));
-                    let sum = _mm_add_epi32(
-                        _mm_set1_epi32(1 << (SHIFT - 1)),
-                        _mm_add_epi32(lower, upper),
-                    );
-                    let scaled = _mm_srai_epi32::<{ SHIFT as i32 }>(sum);
-                    _mm_storel_epi64(dest.as_mut_ptr().cast(), _mm_packs_epi32(scaled, scaled));
-                }
+    fn narrow(groups: &[Group<8>], from: &Rgb, out: &mut Rgb) {
+        apply(groups, from, out, |group, p, dest| {
+            // SAFETY: apply supplies 10 words for two 8-word loads and 4 output words.
+            unsafe {
+                let mask = _mm_loadu_si128(group.mask.as_ptr().cast());
+                let lo = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().cast()), mask);
+                let hi = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().add(2).cast()), mask);
+                let lower = _mm_madd_epi16(lo, _mm_loadu_si128(group.low.as_ptr().cast()));
+                let upper = _mm_madd_epi16(hi, _mm_loadu_si128(group.high.as_ptr().cast()));
+                let sum = _mm_add_epi32(
+                    _mm_set1_epi32(1 << (SHIFT - 1)),
+                    _mm_add_epi32(lower, upper),
+                );
+                let scaled = _mm_srai_epi32::<{ SHIFT as i32 }>(sum);
+                _mm_storel_epi64(dest.as_mut_ptr().cast(), _mm_packs_epi32(scaled, scaled));
             }
-        }
+        });
     }
 }
 
@@ -258,9 +345,9 @@ pub(crate) fn row(
     left: usize,
     unpack: impl Fn(&[u8], &mut Rgb),
 ) {
-    let first = scaler.rows.first[at] as usize;
+    let (first, weights) = scaler.rows.active(at);
     let taps = scaler.rows.taps;
-    for y in first..first + taps {
+    for y in first..first + weights.len() {
         let slot = &mut cache.rows[y % taps];
         if slot.0 == y {
             continue;
@@ -269,8 +356,7 @@ pub(crate) fn row(
         unpack(source.row(y), &mut cache.unpacked);
         #[cfg(target_arch = "x86_64")]
         if let Some(groups) = &scaler.groups {
-            // SAFETY: groups are built only on CPUs with SSSE3.
-            unsafe { packed::filter(groups, &cache.unpacked, &mut slot.1) };
+            packed::filter(groups, &cache.unpacked, &mut slot.1);
             continue;
         }
         for colour in 0..3 {
@@ -288,14 +374,13 @@ pub(crate) fn row(
             }
         }
     }
-    let weights = scaler.rows.weights(at);
     for colour in 0..3 {
         let out = &mut out.planes[colour][left..left + scaler.width];
         let row = |i: usize| &cache.rows[(first + i) % taps].1.planes[colour][..];
-        match taps {
+        match weights.len() {
+            2 => blend::<2>(std::array::from_fn(row), weights, out),
             3 => blend::<3>(std::array::from_fn(row), weights, out),
             4 => blend::<4>(std::array::from_fn(row), weights, out),
-            5 => blend::<5>(std::array::from_fn(row), weights, out),
             _ => {
                 let mut sums = [0i32; 256];
                 for (block, out) in out.chunks_mut(sums.len()).enumerate() {
@@ -322,8 +407,8 @@ fn scaled_rows_match_scalar_filter_at_edges_and_interior() {
 
     let kernel = kernel::all()[0];
     let layout = Layout::of(XBGR2101010).unwrap();
-    // Include tiny inputs, each four-pixel tail, upsampling, exact 2:1, and
-    // reductions wide enough to need the general filter.
+    // Include tiny inputs, every four- and sixteen-pixel tail, upsampling,
+    // exact 2:1 and reductions wide enough to need the general filter.
     for (w, h, width, height) in [
         (2, 1, 5, 3),
         (9, 8, 4, 4),
@@ -332,11 +417,16 @@ fn scaled_rows_match_scalar_filter_at_edges_and_interior() {
         (16, 11, 7, 4),
         (31, 12, 32, 13),
         (31, 12, 49, 18),
+        (33, 8, 17, 4),
+        (34, 8, 17, 4),
         (64, 12, 48, 9),
         (69, 13, 46, 9),
         (70, 14, 35, 7),
         (1280, 17, 347, 5),
-    ] {
+    ]
+    .into_iter()
+    .chain((24..40).map(|width| (48, 12, width, 9)))
+    {
         let bytes: Vec<_> = (0..w * h)
             .flat_map(|i| (i as u32).wrapping_mul(0x9e37_79b9).to_le_bytes())
             .collect();
@@ -345,6 +435,9 @@ fn scaled_rows_match_scalar_filter_at_edges_and_interior() {
         #[cfg(target_arch = "x86_64")]
         if is_x86_feature_detected!("ssse3") && w >= 10 && w <= width * 2 {
             assert!(scaler.groups.is_some(), "{w} -> {width}");
+            if w >= 34 && width >= 16 && is_x86_feature_detected!("avx512bw") {
+                assert!(matches!(scaler.groups, Some(packed::Plan::Wide(_))));
+            }
         }
 
         let mut line = Rgb::new(w);
