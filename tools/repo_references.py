@@ -22,6 +22,8 @@ WORKFLOW_OWNER = re.compile(r"""^\s*owner:\s*["']?ramazankara["']?\s*(?:#.*)?$""
 
 
 def targets(path, text):
+    # URL assertions in JavaScript regular expressions escape the path separators.
+    text = text.replace(r"\/", "/")
     projects = set(PROJECT.findall(text.lower()))
     if TEMPLATE.search(text) or PREFIX.search(text) or (".github/" in path and WORKFLOW_OWNER.match(text)):
         projects.add("owner")

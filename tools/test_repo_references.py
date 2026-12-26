@@ -21,6 +21,7 @@ class References(unittest.TestCase):
     def test_exact_slugs_pages_and_shared_owner_templates(self):
         for text, projects in [
             ("git@github.com:" + CLIENT + ".git", ["nightjar"]),
+            (r"/github\.com\/" + OWNER + r"\/Rubylight\/issues/", ["rubylight"]),
             ("https://raw.githubusercontent.com/" + HOST.lower() + "/main/a", ["rubylight"]),
             ("https://api.github.com/repos/" + CLIENT + "/releases/latest", ["nightjar"]),
             (OWNER.lower() + ".github.io/Nightjar/flatpak/repo", ["nightjar"]),

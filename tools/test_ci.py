@@ -1128,7 +1128,8 @@ class ForkWorkflows(unittest.TestCase):
         return workflow.get('on', workflow.get(True)), workflow['jobs']
 
     def test_a_fork_pr_checks_shared_code_in_either_repository(self):
-        for client, names in ((False, ('rust-windows', 'nightjar-android', 'nightjar-windows',
+        for client, names in ((False, ('rust-windows', 'developer-tools', 'nightjar-android',
+                                       'nightjar-windows', 'nightjar-windows-arm64',
                                        'nightjar-webos', 'nightjar-macos', 'nightjar-ios')),
                               (True, ('android', 'macos', 'ios'))):
             source = ('' if client else 'client/') + 'protocol/core/src/lib.rs'
@@ -1138,6 +1139,8 @@ class ForkWorkflows(unittest.TestCase):
                     self.assertNotIn('pull_request_target', events)
                     self.assertIn('pull_request', events)
                     pr = events['pull_request']
+                    self.assertTrue(ci.triggers(pr.get('branches'), ['main']))
+                    self.assertFalse(ci.triggers(pr.get('branches-ignore', []), ['main']))
                     self.assertTrue(ci.triggers(pr.get('paths'), [source]))
                     self.assertFalse(ci.triggers(pr.get('paths-ignore', []), [source]))
 
