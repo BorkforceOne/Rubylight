@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::{
     ffi::{CStr, c_void},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -98,9 +98,72 @@ pub fn is_console_session_for_virtual_hid_quiet() -> bool {
     recent().is_some_and(|login| login.on_console)
 }
 
+/// Tells when another user is switched to, until it is dropped. A locked screen is not one.
+pub struct SeatWatch(Option<(mpsc::Sender<()>, std::thread::JoinHandle<()>)>);
+impl SeatWatch {
+    pub fn start(on_leave: impl Fn() + Send + 'static) -> Result<Self> {
+        Self::watch(Duration::from_millis(500), console_moved_on, on_leave)
+    }
+    fn watch(
+        every: Duration,
+        away: impl Fn() -> bool + Send + 'static,
+        on_leave: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
+        let (stop, stopped) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("login-seat".into())
+            .spawn(move || {
+                let mut was_away = away();
+                while stopped.recv_timeout(every) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    let now_away = away();
+                    if now_away && !was_away {
+                        on_leave();
+                    }
+                    was_away = now_away;
+                }
+            })?;
+        Ok(Self(Some((stop, thread))))
+    }
+}
+impl Drop for SeatWatch {
+    fn drop(&mut self) {
+        if let Some((stop, thread)) = self.0.take() {
+            drop(stop);
+            let _ = thread.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[test]
+    fn each_switch_to_another_user_is_told_once() {
+        const TICK: Duration = Duration::from_millis(5);
+        let away = Arc::new(AtomicBool::new(false));
+        let (told, left) = mpsc::channel();
+        let reads = away.clone();
+        let watch = SeatWatch::watch(
+            TICK,
+            move || reads.load(Ordering::Acquire),
+            move || told.send(()).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            assert!(left.recv_timeout(TICK * 10).is_err());
+            away.store(true, Ordering::Release);
+            left.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(left.recv_timeout(TICK * 10).is_err());
+            away.store(false, Ordering::Release);
+        }
+        drop(watch);
+        assert_eq!(left.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
 
     #[test]
     fn a_missing_session_record_is_none_and_releases_nothing() {

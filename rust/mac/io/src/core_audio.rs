@@ -332,7 +332,12 @@ mod tests {
             let _ = &kept;
         };
         drop(Watch::new(Arc::new(wake)).unwrap());
-        assert_eq!(Arc::strong_count(&held), 1, "an ended watch leaves nothing");
+        // A call under way may hold it for a moment.
+        let until = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&held) > 1 {
+            assert!(Instant::now() < until, "an ended watch leaves nothing");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

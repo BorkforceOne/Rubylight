@@ -80,6 +80,21 @@ pub(crate) enum PostedEvent {
     },
 }
 
+impl PostedEvent {
+    /// Lets go of something, which never acts on what another user has open.
+    fn is_release(&self) -> bool {
+        /// Shift, Control, Option and Command (`CGEventFlags`).
+        const MODIFIERS: u64 = 0x1e_0000;
+        match self {
+            Self::MouseButton { down, .. }
+            | Self::Key { down, .. }
+            | Self::Unicode { down, .. } => !down,
+            Self::FlagsChanged { flags, .. } => flags & MODIFIERS == 0,
+            Self::MouseMove { .. } | Self::Scroll { .. } => false,
+        }
+    }
+}
+
 /// Low-level event sink abstracted behind a trait so tests inspect exact events without posting.
 pub(crate) trait EventSink: Send {
     fn post(&mut self, event: &PostedEvent) -> Result<()>;
@@ -290,6 +305,10 @@ impl CgEventSink {
 
 impl EventSink for CgEventSink {
     fn post(&mut self, event: &PostedEvent) -> Result<()> {
+        anyhow::ensure!(
+            event.is_release() || !crate::process::console_moved_on(),
+            "another user is using this Mac"
+        );
         let cg = self.build_cg_event(event)?;
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&cg));
         Ok(())

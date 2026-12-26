@@ -45,6 +45,14 @@ without it streams the Mac's own screen. One thread owns them all. macOS removes
 screen output is awake, so the owner holds it awake until the removal is seen. From 3840 pixels in
 width a virtual display is at double density, because macOS halves it otherwise.
 
+The stream's display is the main one, where macOS shows the lock screen and new windows. A process
+that changes the arrangement never again sees displays come and go, so a helper process
+(`--hold-main-display`) does it, and macOS undoes it when the helper ends with the stream or the
+host. When it can't, the stream goes on without.
+
+One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the
+streams, removes their controllers and stops their input; a locked screen does not.
+
 Sound is everything the Mac plays, in stereo, on whichever output: ScreenCaptureKit takes it before
 the output's volume and mute, under the permission the picture has already, and delivers 20 ms at a
 time. The host therefore keeps the Mac quiet by muting its default output. A screen or TV has no

@@ -116,6 +116,10 @@ impl Pad for UsbDualSense {
 type Plug = dyn Fn(u16, u16, Arc<AtomicBool>) -> Result<Box<dyn Pad>> + Send + Sync;
 
 fn plug_usb(id: u16, capabilities: u16, cancel: Arc<AtomicBool>) -> Result<Box<dyn Pad>> {
+    anyhow::ensure!(
+        !crate::process::console_moved_on(),
+        "another user is using this Mac"
+    );
     let mut driver = UsbipDriver::find().context(MISSING)?;
     driver.cancel = cancel.clone();
     let slot = Slot::reserve()?;
@@ -289,7 +293,9 @@ impl Gamepads {
             remove(attached.pad);
         }
         self.states.remove(&id);
-        if self.failed.remove(&id).is_some() && self.failed.is_empty() {
+        self.failed.remove(&id);
+        // Also after an arrival took the failure back to try again.
+        if self.failed.is_empty() {
             self.warnings.clear(START_FAILED);
         }
         if self.guide_override == Some(id) {

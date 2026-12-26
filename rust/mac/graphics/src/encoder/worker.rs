@@ -401,9 +401,6 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                             shared,
                         )
                     });
-                    if keyframe && matches!(made, Ok(None)) {
-                        shared.owes_keyframe.store(true, Ordering::Release);
-                    }
                     let failed = made.is_err();
                     shared.end(made);
                     if failed {
@@ -446,6 +443,10 @@ fn bounded(
             let _ = send.send(answer);
         })?;
         let Some(made) = wait(&answers, shared)? else {
+            // Also when it only became one here: the picture it replaces was never sent.
+            if keyframe {
+                shared.owes_keyframe.store(true, Ordering::Release);
+            }
             return Ok(None);
         };
         let bytes = made.bytes.len() as u64;

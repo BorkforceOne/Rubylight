@@ -202,6 +202,26 @@ fn signed(app: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Whether only this user and the Mac's administrators can change `file`, going by the owner and
+/// mode of it and every folder above: another user could swap the app between check and start.
+fn protected(file: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    const ADMINS: [u32; 2] = [0, 80];
+    // SAFETY: geteuid has no preconditions.
+    let own = unsafe { libc::geteuid() };
+    let Ok(real) = file.canonicalize() else {
+        return false;
+    };
+    real.ancestors().all(|path| {
+        path.metadata().is_ok_and(|meta| {
+            let (mode, sticky) = (meta.mode(), meta.is_dir() && meta.mode() & 0o1000 != 0);
+            (meta.uid() == 0 || meta.uid() == own)
+                && (sticky
+                    || mode & 0o002 == 0 && (mode & 0o020 == 0 || ADMINS.contains(&meta.gid())))
+        })
+    })
+}
+
 /// What a file is now, to notice a replaced app.
 fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -225,8 +245,12 @@ fn binary() -> Option<PathBuf> {
             .find(|(path, was, _)| *path == binary && *was == now)
             .map(|(.., good)| *good);
         let good = known.unwrap_or_else(|| {
-            let good = signed(&app);
-            if !good {
+            let safe = protected(&binary);
+            if !safe {
+                tracing::warn!(app = %app.display(), "other users of this Mac can change this app; controllers do not use it");
+            }
+            let good = safe && signed(&app);
+            if safe && !good {
                 tracing::warn!(app = %app.display(), "this app is not MacUSBIP as its author signed it; controllers do not use it");
             }
             checked.retain(|(path, ..)| *path != binary);
@@ -437,7 +461,10 @@ impl UsbipDriver {
         );
         // Again right before it runs: the app may have been replaced since it was found.
         let app = self.binary.ancestors().nth(3).context("no app folder")?;
-        ensure!(signed(app), "MacUSBIP's signature no longer holds");
+        ensure!(
+            protected(&self.binary) && signed(app),
+            "MacUSBIP is no longer as its author signed it"
+        );
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (running, ready) = start(&self.binary, id, tcp_port, busid)?;
         let deadline = Instant::now() + ATTACH_WAIT;
@@ -459,6 +486,11 @@ impl UsbipDriver {
         match outcome {
             Ok(()) => {
                 ATTACHED.lock().unwrap().insert(key, running);
+                // Another user was switched to meanwhile, after the controllers were removed.
+                if crate::process::console_moved_on() {
+                    Self::close_owned(tcp_port, busid, Some(id))?;
+                    bail!("another user is using this Mac");
+                }
                 Ok(id)
             }
             Err(why) => {
@@ -604,6 +636,25 @@ mod tests {
         cell::RefCell,
         net::{Ipv4Addr, TcpListener, TcpStream},
     };
+
+    #[test]
+    fn an_app_other_users_can_change_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("helper");
+        std::fs::write(&file, "").unwrap();
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(&file, 0o755);
+        assert!(protected(&file));
+        mode(&file, 0o757);
+        assert!(!protected(&file));
+        mode(&file, 0o755);
+        mode(folder.path(), 0o777);
+        assert!(!protected(&file));
+        assert!(!protected(&folder.path().join("missing")));
+    }
 
     #[test]
     fn looks_beside_the_host_then_in_both_applications_folders() {

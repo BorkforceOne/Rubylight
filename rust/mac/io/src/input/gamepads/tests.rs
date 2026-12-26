@@ -240,8 +240,12 @@ fn a_controller_that_left_after_a_failure_leaves_nothing_for_the_next() {
     b.asked.recv_timeout(WAIT).unwrap();
     b.finish(Err("the USB helper took too long to attach the device"));
     assert!(b.warning());
+    // It arrives again, and leaves before that attempt ends.
+    b.pads.apply(&arrival(0, 0)).unwrap();
+    b.asked.recv_timeout(WAIT).unwrap();
     b.pads.apply(&state(0, 0, 0)).unwrap();
     assert!(!b.warning());
+    b.answer.send(Err("nobody waits for it")).unwrap();
     b.pads.apply(&arrival(0, 0)).unwrap();
     b.asked.recv_timeout(WAIT).unwrap();
     let seen = Arc::new(Seen::default());

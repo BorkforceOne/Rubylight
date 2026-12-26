@@ -328,6 +328,9 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         };
         butterpollo_stream::timing_record::set_directory(resolved);
     }
+    // Before anything reads or changes the profile.
+    #[cfg(target_os = "macos")]
+    butterpollo_win_display::display_recovery::own(&directory)?;
     let startup_writer = StartupWriter::new();
     {
         use tracing_subscriber::prelude::*;
@@ -442,6 +445,24 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+/// Ends the streams once another user has the screen.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stop_inactive_login(h: &state::Shared) -> impl Fn() + Send + 'static {
+    let host = Arc::downgrade(h);
+    move || {
+        butterpollo_win_io::input::UsbipDriver::revoke();
+        if let Some(host) = host.upgrade() {
+            let canceled = host
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .request_stop(None);
+            drop(canceled);
+            tracing::info!("the graphical login became inactive, stopping its streams");
+        }
+    }
 }
 
 /// The boot service has no desktop environment. Let systemd supply it on
@@ -689,19 +710,7 @@ async fn run_logged(
         wait_for_desktop(&h)?;
         None
     } else {
-        let host = Arc::downgrade(&h);
-        let watch = butterpollo_win_io::process::SeatWatch::start(move || {
-            butterpollo_win_io::input::UsbipDriver::revoke();
-            if let Some(host) = host.upgrade() {
-                let canceled = host
-                    .sessions
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .request_stop(None);
-                drop(canceled);
-                tracing::info!("the graphical login became inactive, stopping its streams");
-            }
-        });
+        let watch = butterpollo_win_io::process::SeatWatch::start(stop_inactive_login(&h));
         if butterpollo_win_io::process::boot::needs_seat() {
             Some(watch.context("The boot service requires an active local desktop")?)
         } else {
@@ -710,6 +719,10 @@ async fn run_logged(
             }).ok()
         }
     };
+    #[cfg(target_os = "macos")]
+    let _seat = butterpollo_win_io::process::SeatWatch::start(stop_inactive_login(&h))
+        .inspect_err(|error| tracing::warn!(%error, "switching to another user does not end streams"))
+        .ok();
     let media = stream::Media::new(h.clone(), bind)?;
     #[cfg(windows)]
     log_encoder_gpu_check();

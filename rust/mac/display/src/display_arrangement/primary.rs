@@ -42,7 +42,8 @@ struct Active {
     target: String,
     /// None when the stream's display was the main one already.
     helper: Option<Helper>,
-    replacements: u8,
+    /// How often a helper ended by itself.
+    ended: u8,
     users: usize,
     /// Dropping it ends the watch.
     _watch: mpsc::Sender<()>,
@@ -188,14 +189,7 @@ fn lost_its_helper(target: &str) -> bool {
     let Some(active) = state.as_mut().filter(|active| active.target == target) else {
         return false;
     };
-    if !active.helper.as_mut().is_some_and(Helper::ended) {
-        return false;
-    }
-    active.helper = None;
-    let again = active.replacements < REPLACEMENTS;
-    active.replacements += u8::from(again);
-    tracing::warn!(again, "the main display helper ended by itself");
-    again
+    active.note_ended() && active.ended <= REPLACEMENTS
 }
 
 /// Whether the main display had to be changed. An error when it still is another one.
@@ -208,6 +202,19 @@ fn take_back(target: &str) -> Result<bool> {
 }
 
 impl Active {
+    fn note_ended(&mut self) -> bool {
+        if !self.helper.as_mut().is_some_and(Helper::ended) {
+            return false;
+        }
+        self.helper = None;
+        self.ended = self.ended.saturating_add(1);
+        tracing::warn!(
+            times = self.ended,
+            "the main display helper ended by itself"
+        );
+        true
+    }
+
     fn make_main(&mut self) -> Result<bool> {
         let id = display::monitors()?
             .iter()
@@ -217,6 +224,11 @@ impl Active {
         if CGMainDisplayID() == id {
             return Ok(false);
         }
+        self.note_ended();
+        ensure!(
+            self.ended <= REPLACEMENTS,
+            "its helper keeps ending by itself"
+        );
         // What an earlier one did is undone already.
         self.helper = None;
         let until = Instant::now() + HELPER_BUDGET;
@@ -266,7 +278,7 @@ impl Primary {
                 let mut active = Active {
                     target: target.clone(),
                     helper: None,
-                    replacements: 0,
+                    ended: 0,
                     users: 1,
                     _watch: watch(target.clone()),
                 };
@@ -290,7 +302,20 @@ impl Primary {
         let Some(target) = self.target.clone() else {
             return Ok(false);
         };
-        display::on_owner(move || take_back(&target))
+        display::on_owner(move || {
+            ensure!(
+                display::monitors()?.iter().any(|m| m.device_id == target),
+                "the stream's display is not on"
+            );
+            // As at the start: the stream goes on with another main display.
+            Ok(take_back(&target).unwrap_or_else(|error| {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the stream's display is not the main one"
+                );
+                false
+            }))
+        })
     }
 
     pub fn end(mut self, remains: impl Send + 'static) {
@@ -433,6 +458,29 @@ mod tests {
             assert!(Instant::now() < until);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_helper_that_keeps_ending_is_given_up() {
+        let mut active = Active {
+            target: "stream".into(),
+            helper: None,
+            ended: 0,
+            users: 1,
+            _watch: mpsc::channel().0,
+        };
+        assert!(!active.note_ended());
+        for times in 1..=REPLACEMENTS + 1 {
+            active.helper = Some(helper("echo done", SETTLE).unwrap());
+            let until = Instant::now() + SETTLE;
+            while !active.note_ended() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(active.ended, times);
+            assert!(!active.note_ended(), "each end counts once");
+        }
+        assert!(active.ended > REPLACEMENTS);
     }
 
     #[test]
