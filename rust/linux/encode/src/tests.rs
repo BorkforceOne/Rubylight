@@ -182,6 +182,39 @@ fn hevc_and_av1_decode_with_colour_and_hdr() {
     }
 }
 #[test]
+fn av1_defaults_to_nine_and_honours_the_low_delay_override() {
+    let mut s = Settings {
+        threads: 8,
+        ..settings(Codec::Av1, 512, 512)
+    };
+    let keyframe = |s: &Settings| {
+        let mut encoder = Encoder::open(s).unwrap();
+        draw(&mut encoder, s, 1);
+        encode(&mut encoder, 0, true)
+    };
+    assert_eq!(s.preset(), Some("9"));
+    let default = keyframe(&s);
+    s.preset = Some("9".into());
+    assert!(default == keyframe(&s));
+    s.preset = Some("10".into());
+    assert_eq!(s.preset(), Some("10"));
+    let fast = keyframe(&s);
+    assert!(default != fast);
+    s.preset = Some("9".into());
+    s.options = Some("aom-params=cpu-used=10".into());
+    assert!(fast == keyframe(&s));
+}
+#[test]
+fn av1_tile_rows_decode_across_the_size_boundary() {
+    for (width, height) in [(512, 512), (514, 510), (1026, 578)] {
+        let s = Settings {
+            threads: 8,
+            ..settings(Codec::Av1, width, height)
+        };
+        stream(&s, 6, "av1-tiles");
+    }
+}
+#[test]
 fn av1_speed_nine_decodes_with_a_shifted_keyframe() {
     let mut s = Settings {
         preset: Some("9".into()),

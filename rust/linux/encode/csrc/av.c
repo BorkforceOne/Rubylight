@@ -145,7 +145,7 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 	c->bit_rate = c->rc_max_rate = (int64_t)s->bitrate_kbps * 1000;
 	if (e->kind != SOFTWARE || strcmp(e->codec->name, "libx265")) c->rc_min_rate = c->bit_rate;
 	c->rc_buffer_size = s->vbv_kbits * 1000;
-	c->rc_initial_buffer_occupancy = c->rc_buffer_size * 3 / 4;
+	c->rc_initial_buffer_occupancy = (int64_t)c->rc_buffer_size * 3 / 4;
 	/* VA-API keeps the length of a group in 16 bits. */
 	c->gop_size = e->kind == VAAPI ? INT16_MAX : INT_MAX;
 	c->keyint_min = c->gop_size;
@@ -207,23 +207,29 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 			set(c->priv_data, "forced-idr", "1");
 			set(c->priv_data, "x265-params", text);
 		} else if (!strcmp(e->codec->name, "libaom-av1")) {
+			if (!e->preset) { ret = AVERROR(EINVAL); goto failed; }
+			/* Custom option sets can replace cpu-used. */
+			const int tune = !e->options && !strcmp(e->preset, "9");
+			const char *tiles = s->threads > 3 ? "2x2" : s->threads > 1 ? "2x1" : "1x1";
+			/* Give eight workers a tile each, keeping at least 128 lines per row. */
+			if (tune && s->threads >= 8 && s->width >= 512 && s->height >= 512)
+				tiles = "2x4";
 			/* Not SVT-AV1: libavcodec asks that for output only when the next picture comes. */
 			set(c->priv_data, "usage", "realtime");
 			/* libavcodec's own option ends at 8, and refuses more; libaom goes on to 10. */
-			snprintf(text, sizeof(text), "cpu-used=%s", e->preset ? e->preset : "10");
+			snprintf(text, sizeof(text), "cpu-used=%s", e->preset);
 			set(c->priv_data, "cpu-used", "8");
 			set(c->priv_data, "aom-params", text);
 			set(c->priv_data, "lag-in-frames", "0");
 			set(c->priv_data, "row-mt", "1");
-			set(c->priv_data, "tiles", s->threads > 3 ? "2x2" : s->threads > 1 ? "2x1" : "1x1");
+			set(c->priv_data, "tiles", tiles);
 			set(c->priv_data, "aq-mode", "3");
 			set(c->priv_data, "error-resilience", "0");
 			set(c->priv_data, "enable-cdef", "1");
 			set(c->priv_data, "enable-global-motion", "0");
 			/* At speed 9, refining intra prediction angles can stall a keyframe on
-			 * sharp edges between block boundaries. Keep the base directions and
-			 * leave custom option sets (which can replace cpu-used) alone. */
-			if (!e->options && e->preset && !strcmp(e->preset, "9"))
+			 * sharp edges between block boundaries. Keep the base directions. */
+			if (tune)
 				set(c->priv_data, "enable-angle-delta", "0");
 		}
 		break;
@@ -312,12 +318,13 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	e->s = *s;
 	e->codec_name = av_strdup(s->codec);
 	e->device_name = s->device ? av_strdup(s->device) : NULL;
-	if (!e->codec_name || (s->device && !e->device_name)) {
+	e->preset = s->preset ? av_strdup(s->preset) : NULL;
+	e->options = s->options && s->options[0] ? av_strdup(s->options) : NULL;
+	if (!e->codec_name || (s->device && !e->device_name) || (s->preset && !e->preset) ||
+	    (s->options && s->options[0] && !e->options)) {
 		fail(error, room, "copying encoder settings", AVERROR(ENOMEM));
 		goto fail;
 	}
-	e->preset = s->preset ? av_strdup(s->preset) : NULL;
-	e->options = s->options && s->options[0] ? av_strdup(s->options) : NULL;
 	if (!strcmp(s->codec, "pyrowave")) {
 		if (rl_gpu_stopped()) { stopped(error, room); goto fail; }
 		e->kind = VULKAN;
