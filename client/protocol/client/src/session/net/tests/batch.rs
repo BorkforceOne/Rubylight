@@ -35,6 +35,33 @@ fn a_batch_delivers_every_queued_datagram_in_order() {
     assert_eq!(batch.receive(&socket).unwrap(), 0, "then the poll timeout");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn isolated_datagrams_keep_stamps_and_wire_lengths_then_resume_batching() {
+    let socket = media_socket();
+    let mut batch = BatchReceiver::new(&socket, 128, false);
+    // Install timestamps before sending, then allow time for loopback delivery under load.
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(batch.receive(&socket).unwrap(), 0);
+    socket.set_nonblocking(false).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    for size in [16, 16, 512] {
+        send_numbered(&socket, 1, size, size);
+        assert_eq!(batch.receive(&socket).unwrap(), 1);
+        assert_eq!(batch.length(0), size);
+        assert_eq!(batch.datagram_mut(0).len(), size.min(128));
+        assert!(batch.arrival_us(0).is_some());
+    }
+    let sent = send_numbered(&socket, 16, 80, 16);
+    let (received, counts) = receive_all(&mut batch, &socket, sent.len());
+    assert_eq!(received, sent);
+    assert!(counts.iter().any(|&count| count > 1), "{counts:?}");
+    assert!(batch.arrival_us(0).is_some());
+    assert!(batch.take_fallback().is_none());
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_kernel_without_batches_takes_one_datagram_per_call() {

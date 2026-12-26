@@ -2,6 +2,13 @@
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.
 
+Modifications to ported code on 2026-12-26
+
+RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
+updated how Nightjar receives spaced and burst UDP packets on Linux in
+client/protocol/client/src/session/net/batch.rs, mmsg.rs and tests/batch.rs.
+The moonlight-common-c attribution below applies.
+
 Modifications to ported code on 2026-12-24
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
