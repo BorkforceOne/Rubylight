@@ -478,10 +478,13 @@ def audit_port_credits(
     """Detect leaked port credits across release notes texts."""
     # An upstream author may also contribute directly. Only the handle in a
     # structured local PR credit is theirs to use, never free text or a port URL.
-    names = {a["author_name"].casefold() for a in authors or []}
+    identities = {
+        ((a.get("author_name") or a.get("author_login") or "").casefold(), (a.get("author_login") or "").casefold())
+        for a in authors or []
+    }
     contributors = root / "CONTRIBUTORS.md"
     roster = ""
-    if names and contributors.is_file():
+    if identities and contributors.is_file():
         roster = contributors.read_text(encoding="utf-8").partition("## Pull requests\n")[2].split("\n## ", 1)[0]
     upstream_slugs = collect_notice_upstream_slugs(root)
     token_re = re.compile(
@@ -512,7 +515,7 @@ def audit_port_credits(
             direct_handles = {
                 credit.span("login")
                 for credit in thanks_credits(line)
-                if credit[1].casefold() in names
+                if any((credit[1].casefold(), login) in identities for login in ("", credit["login"].casefold()))
                 and re.search(r"https://github\.com/RamazanKara/(?:Rubylight|nightjar)/pull/\d+\)\)?$", credit[0])
                 and f"[{credit[1]}](https://github.com/{credit['login']})" in roster
             }
@@ -1674,7 +1677,8 @@ def run_release_prep(
             f"(@{author['author_login'] or '<login>'}, #N).` above the fold"
         )
 
-    port_credit_leaks = audit_port_credits(notes_sources, root, commit_authors)
+    direct_authors = commit_authors + [pr for pr in merged_prs if pr.get("credited_above_fold")]
+    port_credit_leaks = audit_port_credits(notes_sources, root, direct_authors)
     if port_credit_leaks:
         for leak in port_credit_leaks:
             errors.append(

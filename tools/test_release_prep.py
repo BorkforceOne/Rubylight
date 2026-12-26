@@ -660,6 +660,7 @@ class ReleasePrepUnitTests(unittest.TestCase):
 
             self.assertEqual(leaks(credit), [])
             self.assertTrue(leaks(credit, ()))
+            self.assertTrue(leaks(credit, [dict(author, author_login="someone-else")]))
             self.assertTrue(leaks(credit.replace("Jane Doe", "Jo Doe")))
             self.assertTrue(leaks(credit.replace("/pull/", "/issues/")))
             self.assertTrue(leaks(credit + " Ported from jlobue10/moonlight-android."))
@@ -667,6 +668,24 @@ class ReleasePrepUnitTests(unittest.TestCase):
             self.assertTrue(leaks(credit + " @jlobue10"))
             (root / "CONTRIBUTORS.md").write_text("## Testers\n[Jane Doe](https://github.com/jlobue10)\n")
             self.assertTrue(leaks(credit))
+
+    def test_direct_contributor_credit_survives_a_regular_merge_as_well_as_a_cherry_pick(self):
+        sha = self._add_commit("rust/gamepad.rs", "//! Input\n", "Fix input (#80)", author_name="Jane Doe",
+                               author_email="jane@example.test")
+        pr = {"number": 80, "title": "Fix input", "author_name": "Jane Doe", "author_login": "jlobue10",
+              "merge_commit": sha, "is_external": True, "source": "gh"}
+        (self.root / "CONTRIBUTORS.md").write_text(
+            "## Pull requests\n\n[Jane Doe](https://github.com/jlobue10)\n", encoding="utf-8"
+        )
+        (self.root / "rust/release/notes.d/a.md").write_text(
+            "- Fix input. Thanks to **Jane Doe** (@jlobue10, https://github.com/RamazanKara/Rubylight/pull/80).\n",
+            encoding="utf-8",
+        )
+        result = release_prep.run_release_prep(
+            root=self.root, version=self.next_ver, manifest_path=self.manifest, audit_only=True,
+            skip_gates=True, pr_fetcher=lambda *_: (True, [pr], None),
+        )
+        self.assertTrue(result["steps"]["audit"]["ok"], result["errors"])
 
     def test_three_tier_draft_never_hides_contributor_credit_in_details(self):
         bullets = [
