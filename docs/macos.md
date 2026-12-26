@@ -2,7 +2,8 @@
 
 Rubylight runs on a Mac and streams its desktop and games to Nightjar or Moonlight. There is no
 package yet: build it and start it yourself. It was made and tried on one Mac, a Mac mini with an M6
-and macOS 27.3. Other Macs, Intel ones included, are untested.
+and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
+[Experimental](hardware-matrix.md) for now.
 
 | Works | Not yet |
 | --- | --- |
