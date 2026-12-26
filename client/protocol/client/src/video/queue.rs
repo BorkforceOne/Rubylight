@@ -102,13 +102,13 @@ pub(super) struct RtpQueue {
     next_contiguous_seq: u16,
     missing_packets: u32,
     use_fast_queue_path: bool,
-    /// One bit per `data + parity` offset of the block, so that a duplicate costs no scan:
-    /// 57 words cover the 3,632 packets of the largest block.
+    /// One bit per offset for packets after the first gap. The largest block has
+    /// 3,632 data and parity packets.
     seen: [u64; 57],
     /// High-water mark of `seen` words touched by the current block, cleared on the next.
     seen_words: usize,
-    /// For early chunks: maps data packet offset to its index in `pending` (`u16::MAX` if absent),
-    /// making [`Self::forward_ready`] O(1) when a hole fills.
+    /// For early chunks after a gap, map data packet offsets to their indices in `pending`
+    /// (`u16::MAX` if absent). The in-order prefix has already been forwarded.
     pending_slot: Vec<u16>,
     /// The pending block's first timestamp and its presentation time.
     block_timestamp: u32,
@@ -301,25 +301,29 @@ impl RtpQueue {
     }
 
     /// Adds a packet to the pending block; hands it back if it duplicates a queued one.
-    fn queue_packet(
-        &mut self,
-        mut packet: Packet,
-        is_parity: bool,
-    ) -> Result<(), Packet> {
-        // The block's offsets are a contiguous run, so a bitmap covers them all.
+    #[inline(always)]
+    fn queue_packet(&mut self, mut packet: Packet, is_parity: bool) -> Result<(), Packet> {
         let offset = usize::from(packet.seq.wrapping_sub(self.buffer_lowest_seq));
-        let word = offset / 64;
-        let bit = 1u64 << (offset % 64);
-        if self.seen.get(word).is_some_and(|w| w & bit != 0) {
-            return Err(packet);
-        }
-        if let Some(w) = self.seen.get_mut(word) {
-            *w |= bit;
-            self.seen_words = self.seen_words.max(word + 1);
-        }
         if self.use_fast_queue_path && packet.seq == self.next_contiguous_seq {
             self.next_contiguous_seq = packet.seq.wrapping_add(1);
         } else {
+            // The contiguous prefix needs no bitmap entries. Its end stops moving at
+            // the first gap, so use the bitmap only for the rest of the block.
+            let prefix = self
+                .next_contiguous_seq
+                .wrapping_sub(self.buffer_lowest_seq);
+            if offset < usize::from(prefix) {
+                return Err(packet);
+            }
+            let word = offset / 64;
+            let bit = 1u64 << (offset % 64);
+            if let Some(w) = self.seen.get_mut(word) {
+                if *w & bit != 0 {
+                    return Err(packet);
+                }
+                *w |= bit;
+                self.seen_words = self.seen_words.max(word + 1);
+            }
             self.use_fast_queue_path = false;
         }
 
@@ -327,15 +331,14 @@ impl RtpQueue {
         // All packets of a block share the timestamp: divide once per block, when the first
         // arrives (a recovered packet takes the head's timestamp, so it matches too).
         if self.pending.is_empty() {
-            self.block_presentation_us = self.rtp_unwrap.unwrap_us(packet.timestamp);
-            self.block_timestamp = packet.timestamp;
+            self.block_presentation_us = self.rtp_unwrap.unwrap_us(packet.rtp_timestamp);
+            self.block_timestamp = packet.rtp_timestamp;
         }
-        packet.presentation_time_us = if packet.timestamp == self.block_timestamp {
+        packet.presentation_time_us = if packet.rtp_timestamp == self.block_timestamp {
             self.block_presentation_us
         } else {
-            self.rtp_unwrap.unwrap_us(packet.timestamp)
+            self.rtp_unwrap.unwrap_us(packet.rtp_timestamp)
         };
-        packet.rtp_timestamp = packet.timestamp;
 
         if self.wrong_prediction_us.is_some_and(|at| {
             packet.receive_time_us > at.saturating_add(SPECULATIVE_RFI_COOLDOWN_PERIOD_US)
@@ -343,9 +346,12 @@ impl RtpQueue {
             self.wrong_prediction_us = None;
         }
 
+        // The depacketizer uses a single receive time for the whole block.
+        packet.receive_time_us = self.buffer_first_recv_time_us;
         let slot = self.pending.len();
         self.pending.push(packet);
-        if self.early && !is_parity && offset < self.pending_slot.len() {
+        if self.early && !self.use_fast_queue_path && !is_parity && offset < self.pending_slot.len()
+        {
             self.pending_slot[offset] = slot as u16;
         }
         Ok(())
@@ -506,7 +512,7 @@ impl RtpQueue {
         }
 
         let head_header = self.pending[0].buf[0];
-        let head_timestamp = self.pending[0].timestamp;
+        let head_timestamp = self.pending[0].rtp_timestamp;
         self.fec_staged.clear();
         for index in 0..data_packets {
             if !self.fec_missing[index] {
@@ -521,10 +527,9 @@ impl RtpQueue {
                 buf,
                 len: 0,
                 seq: (index as u16).wrapping_add(self.buffer_lowest_seq),
-                timestamp: head_timestamp,
+                rtp_timestamp: head_timestamp,
                 receive_time_us: 0,
                 presentation_time_us: 0,
-                rtp_timestamp: 0,
                 is_parity: false,
             };
             recovered.buf[0] = head_header;
@@ -580,8 +585,7 @@ impl RtpQueue {
         // In-order arrival is the last one queued.
         let mut index = self.pending.len() - 1;
         loop {
-            let packet = &mut self.pending[index];
-            packet.receive_time_us = self.buffer_first_recv_time_us;
+            let packet = &self.pending[index];
             depacketizer.queue_early_packet(packet, io);
             self.forwarded += 1;
             let next_offset = self.forwarded as usize;
@@ -606,31 +610,33 @@ impl RtpQueue {
         depacketizer: &mut Depacketizer,
         io: &mut Io<S>,
     ) {
-        let lowest = self.buffer_lowest_seq;
-        let start = self.completed.len();
-        let in_order = self.use_fast_queue_path;
-        for mut packet in self.pending.drain(..) {
-            if packet.is_parity {
-                io.pools.recycle_packet(packet.buf);
-                continue;
-            }
-            // One receive time per block: the depacketizer only needs the first.
-            packet.receive_time_us = self.buffer_first_recv_time_us;
-            self.completed.push(packet);
+        if self.received_parity_packets > 0 {
+            self.pending.retain_mut(|packet| {
+                if packet.is_parity {
+                    io.pools.recycle_packet(std::mem::take(&mut packet.buf));
+                }
+                !packet.is_parity
+            });
         }
-        // A block that arrived in order is sorted already.
-        if !in_order {
-            self.completed[start..].sort_unstable_by_key(|p| p.seq.wrapping_sub(lowest));
+        if !self.use_fast_queue_path {
+            let lowest = self.buffer_lowest_seq;
+            self.pending
+                .sort_unstable_by_key(|p| p.seq.wrapping_sub(lowest));
         }
         if self.early {
             let forwarded = std::mem::take(&mut self.forwarded) as usize;
-            for (index, packet) in self.completed.drain(start..).enumerate() {
-                if index < forwarded {
-                    io.pools.recycle_packet(packet.buf);
-                } else {
-                    depacketizer.queue_rtp_packet(packet, io);
-                }
+            let mut packets = self.pending.drain(..);
+            for packet in packets.by_ref().take(forwarded) {
+                io.pools.recycle_packet(packet.buf);
             }
+            for packet in packets {
+                depacketizer.queue_rtp_packet(packet, io);
+            }
+        } else if self.completed.is_empty() {
+            // Most frames fit in one block. Hand over its allocation intact.
+            std::mem::swap(&mut self.completed, &mut self.pending);
+        } else {
+            self.completed.append(&mut self.pending);
         }
     }
 
@@ -931,10 +937,9 @@ mod wrap_tests {
             buf: vec![0u8; 64].into_boxed_slice(),
             len: 32,
             seq,
-            timestamp,
+            rtp_timestamp: timestamp,
             receive_time_us: 0,
             presentation_time_us: 0,
-            rtp_timestamp: 0,
             is_parity: false,
         }
     }

@@ -216,10 +216,7 @@ impl FrameBytes {
     /// The unshared `storage`, with the padding written after its bytes. Storage that is shared
     /// after all (never the pool's) is copied rather than written.
     fn seal(mut storage: Arc<Vec<u8>>) -> Self {
-        if Arc::get_mut(&mut storage).is_none() {
-            storage = Arc::new(storage.as_ref().clone());
-        }
-        let bytes = Arc::get_mut(&mut storage).expect("unshared above");
+        let bytes = Arc::make_mut(&mut storage);
         bytes.reserve(FRAME_PADDING);
         bytes.spare_capacity_mut()[..FRAME_PADDING].fill(std::mem::MaybeUninit::new(0));
         Self(storage)
@@ -431,7 +428,6 @@ struct Packet {
     buf: Box<[u8]>,
     len: usize,
     seq: u16,
-    timestamp: u32,
     receive_time_us: u64,
     presentation_time_us: u64,
     rtp_timestamp: u32,
@@ -934,12 +930,11 @@ impl VideoReceiver {
         };
         let packet = Packet {
             seq: u16::from_be_bytes([buf[2], buf[3]]),
-            timestamp: u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]),
+            rtp_timestamp: u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]),
             buf,
             len,
             receive_time_us: now_us,
             presentation_time_us: 0,
-            rtp_timestamp: 0,
             is_parity: false,
         };
         if self.would_retire(&packet.buf[..len]) {

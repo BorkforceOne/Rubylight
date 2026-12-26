@@ -12,7 +12,6 @@ fn packet(seq: u16) -> Packet {
         buf: vec![0u8; 64].into_boxed_slice(),
         len: 32,
         seq,
-        timestamp: 0,
         receive_time_us: 0,
         presentation_time_us: 0,
         rtp_timestamp: 0,
@@ -60,6 +59,18 @@ fn a_duplicate_is_rejected_under_reordering() {
     assert_eq!(queue.pending.len(), 2);
 }
 
+#[test]
+fn duplicates_on_both_sides_of_a_gap_are_rejected_across_sequence_wrap() {
+    let mut queue = queue_at(0xfffe);
+    for seq in [0xfffe, 0xffff, 0, 2, 1] {
+        assert!(queue.queue_packet(packet(seq), false).is_ok());
+    }
+    for seq in [0xfffe, 0xffff, 0, 1, 2] {
+        assert!(queue.queue_packet(packet(seq), false).is_err());
+    }
+    assert_eq!(queue.pending.len(), 5);
+}
+
 /// The presentation time is the timestamp's, whether computed for the block's first packet
 /// or reused for the rest; a packet with another timestamp gets its own.
 #[test]
@@ -67,7 +78,7 @@ fn a_blocks_packets_share_one_presentation_time() {
     let mut queue = queue_at(10);
     for (seq, timestamp) in [(10u16, 9000u32), (11, 9000), (12, 18000)] {
         let mut p = packet(seq);
-        p.timestamp = timestamp;
+        p.rtp_timestamp = timestamp;
         assert!(queue.queue_packet(p, false).is_ok());
     }
     let times: Vec<u64> = queue
