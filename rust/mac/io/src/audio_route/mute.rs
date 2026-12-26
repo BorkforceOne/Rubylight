@@ -140,14 +140,16 @@ impl Mute {
         let mut failed = None;
         // The default first, so nothing sounds on the stand-in as its mute goes.
         if let Some(moved) = &journal.moved {
-            let ours = outputs.iter().any(|o| o.default && o.uid == moved.to);
+            // None while macOS names no default: nobody chose another one then.
+            let playing = outputs.iter().find(|o| o.default);
+            let ours = playing.is_some_and(|o| o.uid == moved.to);
             let back = outputs.iter().any(|o| o.uid == moved.from);
             if ours && back {
                 match devices.set_default(&moved.from) {
                     Ok(()) => journal.moved = None,
                     Err(error) => failed = Some(error),
                 }
-            } else if !ours {
+            } else if playing.is_some() && !ours {
                 journal.moved = None;
             }
         }
@@ -339,6 +341,15 @@ mod tests {
         assert_eq!(playing(), "speakers");
         assert!(!devices.is_muted("speakers"));
         devices.change("tv", |device| device.3 = true);
+        Mute::release(folder.path(), &devices).unwrap();
+        assert_eq!(playing(), "tv");
+
+        // macOS names no default for a moment: the TV is not forgotten.
+        mute.hold(&devices).unwrap();
+        devices.play_on("nothing");
+        Mute::release(folder.path(), &devices).unwrap();
+        assert!(folder.path().join(JOURNAL).exists());
+        devices.play_on("speakers");
         Mute::release(folder.path(), &devices).unwrap();
         assert_eq!(playing(), "tv");
 

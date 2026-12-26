@@ -29,65 +29,83 @@ use std::{
 const WATCH: Duration = Duration::from_millis(250);
 /// How long after a login or the stream's start macOS may still put its own arrangement back.
 const SETTLE: Duration = Duration::from_secs(10);
-const HELPER_BUDGET: Duration = Duration::from_secs(2);
+/// A display macOS does not make the main one is tried again less and less often, up to this.
+const LONGEST_WATCH: Duration = Duration::from_secs(5);
+/// For the helper's answer and the new main display together.
+const HELPER_BUDGET: Duration = Duration::from_secs(3);
+/// How long a killed helper holds up the display owner before another thread waits for it.
+const END_BUDGET: Duration = Duration::from_millis(500);
+/// How often a helper that ended by itself is replaced in one stream.
+const REPLACEMENTS: u8 = 3;
 
 struct Active {
     target: String,
     /// None when the stream's display was the main one already.
     helper: Option<Helper>,
+    replacements: u8,
     users: usize,
     /// Dropping it ends the watch.
     _watch: mpsc::Sender<()>,
 }
 
 /// Holds a display as the main one until it is dropped.
-struct Helper(Child);
+struct Helper(Option<Child>);
 
 impl Helper {
-    fn start(display: u32) -> Result<Self> {
-        let mut helper = Self(
-            Command::new(std::env::current_exe()?)
-                .args(["--hold-main-display", &display.to_string()])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .context("could not start the main display helper")?,
-        );
-        let mut answers = helper.0.stdout.take().context("the helper has no output")?;
+    /// Runs `command` until it says that it changed the main display.
+    fn start(command: &mut Command, until: Instant) -> Result<Self> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("could not start the main display helper")?;
+        let answers = child.stdout.take();
+        // Ends the helper when the rest fails.
+        let helper = Self(Some(child));
+        let mut answers = answers.context("the helper has no output")?;
         let mut wait = libc::pollfd {
             fd: answers.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
+        let left = until.saturating_duration_since(Instant::now()).as_millis() as i32;
         // SAFETY: `wait` is one live pollfd and its descriptor is open through the call.
-        let ready = unsafe { libc::poll(&mut wait, 1, HELPER_BUDGET.as_millis() as i32) };
+        let ready = unsafe { libc::poll(&mut wait, 1, left) };
         ensure!(ready > 0, "the main display helper did not answer in time");
         let mut answer = [0; 256];
         let length = answers.read(&mut answer)?;
         let answer = String::from_utf8_lossy(&answer[..length]);
         ensure!(
             answer.trim() == DONE,
-            "macOS could not change the main display: {}",
+            "the main display helper could not do it: {}",
             answer.trim()
         );
-        let until = Instant::now() + HELPER_BUDGET;
-        while CGMainDisplayID() != display {
-            if Instant::now() >= until {
-                // Another program holds the main display, or macOS is slow. The stream starts all
-                // the same, and the watch tries again.
-                tracing::warn!("macOS has not made the stream's display the main one yet");
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
         Ok(helper)
+    }
+
+    /// Whether it ended by itself, which undid what it did.
+    fn ended(&mut self) -> bool {
+        self.0
+            .as_mut()
+            .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
     }
 }
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let Some(mut child) = self.0.take() else {
+            return;
+        };
+        let _ = child.kill();
+        let until = Instant::now() + END_BUDGET;
+        while let Ok(None) = child.try_wait() {
+            if Instant::now() >= until {
+                tracing::warn!("the main display helper has not ended yet");
+                std::thread::spawn(move || child.wait());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -129,22 +147,30 @@ fn watch(target: String) -> mpsc::Sender<()> {
             let mut logins = Logins {
                 until: Instant::now() + SETTLE,
             };
-            while held.recv_timeout(WATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let mut wait = WATCH;
+            while held.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
                 let screen = crate::awake::state();
                 // Nobody logs in on a sleeping screen, and nothing here may wake it.
-                if !logins.settling(screen.locked, Instant::now()) || screen.asleep {
+                if screen.asleep {
+                    continue;
+                }
+                let settling = logins.settling(screen.locked, Instant::now());
+                if !lost_its_helper(&target) && !settling {
                     continue;
                 }
                 let target = target.clone();
                 match display::on_owner(move || take_back(&target)) {
-                    Ok(true) => {
-                        tracing::info!("macOS moved the main display; it is the stream's again")
+                    Ok(taken) => {
+                        wait = WATCH;
+                        if taken {
+                            tracing::info!("the main display is the stream's again");
+                        }
                     }
-                    Ok(false) => {}
                     Err(error) => {
+                        wait = (wait * 2).min(LONGEST_WATCH);
                         tracing::debug!(
                             error = format!("{error:#}"),
-                            "the main display was not checked"
+                            "the main display is not the stream's"
                         );
                     }
                 }
@@ -156,6 +182,23 @@ fn watch(target: String) -> mpsc::Sender<()> {
     hold
 }
 
+/// Whether the helper ended although nobody asked it to, and another one may take over.
+fn lost_its_helper(target: &str) -> bool {
+    let mut state = crate::lock(&PRIMARY);
+    let Some(active) = state.as_mut().filter(|active| active.target == target) else {
+        return false;
+    };
+    if !active.helper.as_mut().is_some_and(Helper::ended) {
+        return false;
+    }
+    active.helper = None;
+    let again = active.replacements < REPLACEMENTS;
+    active.replacements += u8::from(again);
+    tracing::warn!(again, "the main display helper ended by itself");
+    again
+}
+
+/// Whether the main display had to be changed. An error when it still is another one.
 fn take_back(target: &str) -> Result<bool> {
     match crate::lock(&PRIMARY).as_mut() {
         Some(active) if active.target == target => active.make_main(),
@@ -176,7 +219,18 @@ impl Active {
         }
         // What an earlier one did is undone already.
         self.helper = None;
-        self.helper = Some(Helper::start(id)?);
+        let until = Instant::now() + HELPER_BUDGET;
+        let mut command = Command::new(std::env::current_exe()?);
+        command.args(["--hold-main-display", &id.to_string()]);
+        self.helper = Some(Helper::start(&mut command, until)?);
+        while CGMainDisplayID() != id {
+            // Another program holds the main display, or macOS is slow.
+            ensure!(
+                Instant::now() < until,
+                "macOS has not made it the main display yet"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Ok(true)
     }
 }
@@ -212,10 +266,17 @@ impl Primary {
                 let mut active = Active {
                     target: target.clone(),
                     helper: None,
+                    replacements: 0,
                     users: 1,
                     _watch: watch(target.clone()),
                 };
-                active.make_main()?;
+                // The stream shows this display all the same, and the watch tries again.
+                if let Err(error) = active.make_main() {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "the stream's display is not the main one"
+                    );
+                }
                 *state = Some(active);
                 HELD.store(true, Ordering::Release);
             }
@@ -347,6 +408,41 @@ mod tests {
         assert!(logins.settling(true, after(500)));
         assert!(logins.settling(false, after(509)));
         assert!(!logins.settling(false, after(510)));
+    }
+
+    fn helper(script: &str, budget: Duration) -> Result<Helper> {
+        let mut command = Command::new("/bin/sh");
+        Helper::start(command.args(["-c", script]), Instant::now() + budget)
+    }
+
+    #[test]
+    fn a_helper_lives_until_it_is_dropped() {
+        let mut held = helper("echo done; exec cat", SETTLE).unwrap();
+        assert!(!held.ended());
+        let pid = held.0.as_ref().unwrap().id() as i32;
+        drop(held);
+        // SAFETY: signal 0 only asks whether the process is there.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+
+    #[test]
+    fn a_helper_that_ends_by_itself_is_noticed() {
+        let mut held = helper("echo done", SETTLE).unwrap();
+        let until = Instant::now() + SETTLE;
+        while !held.ended() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_helper_that_refuses_ends_or_hangs_is_an_error_in_time() {
+        let error = |script, budget| helper(script, budget).err().unwrap().to_string();
+        assert!(error("echo the display is not on; exec cat", SETTLE).contains("is not on"));
+        assert!(error("exit 1", SETTLE).contains("could not do it"));
+        let began = Instant::now();
+        assert!(error("exec sleep 60", Duration::from_millis(100)).contains("in time"));
+        assert!(began.elapsed() < SETTLE);
     }
 
     #[test]

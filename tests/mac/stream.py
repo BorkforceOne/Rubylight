@@ -35,8 +35,9 @@ def main():
     log = work / 'host.log'; print('logs in', work, flush=True)
     with log.open('w') as out:
         host, took = start(str(pathlib.Path(a.exe).resolve(strict=True)), profile, a.port, out)
-        moving = subprocess.Popen([str(motion)])
+        moving = None
         try:
+            moving = subprocess.Popen([str(motion)])
             for codec in a.codec or ['h264', 'hevc']:
                 for mode in a.mode or ['1920x1080x60']:
                     w, h, fps = mode.split('x'); case = work / f'{codec}-{mode}'; case.mkdir()
@@ -54,8 +55,13 @@ def main():
                     if not alive: raise RuntimeError(f'the host ended with {host.returncode}')
             print(f'stopped in {stop(host):.2f} s')
         finally:
-            moving.kill(); moving.wait()
-            if host.poll() is None: host.kill(); host.wait()
+            if moving: moving.kill(); moving.wait()
+            # Asked to end, it puts the Mac's sound output back.
+            try:
+                if host.poll() is None: stop(host)
+            finally:
+                if (profile / 'audio-recovery.json').exists():
+                    print(f'the sound output was not put back; start the host once with --config-dir {profile}', file=sys.stderr)
     text = log.read_text(errors='replace') + ''.join(f.read_text(errors='replace') for f in profile.rglob('*.log'))
     print('warnings and errors in the log:'); print('\n'.join(sorted({re.sub(r'^\S+\s+', '', l)[:300] for l in text.splitlines() if ' WARN ' in l or ' ERROR ' in l or 'panicked' in l})) or '  none')
     sys.exit(bool(failed))

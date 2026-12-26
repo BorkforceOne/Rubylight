@@ -234,6 +234,22 @@ fn a_failed_attachment_says_so_and_is_tried_again_when_the_controller_arrives() 
 }
 
 #[test]
+fn a_controller_that_left_after_a_failure_leaves_nothing_for_the_next() {
+    let mut b = bench();
+    b.pads.apply(&state(0, 1, 0x1000)).unwrap();
+    b.asked.recv_timeout(WAIT).unwrap();
+    b.finish(Err("the USB helper took too long to attach the device"));
+    assert!(b.warning());
+    b.pads.apply(&state(0, 0, 0)).unwrap();
+    assert!(!b.warning());
+    b.pads.apply(&arrival(0, 0)).unwrap();
+    b.asked.recv_timeout(WAIT).unwrap();
+    let seen = Arc::new(Seen::default());
+    b.finish(Ok(seen.clone()));
+    assert!(seen.events.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_pad_macos_dropped_is_attached_again_with_its_state() {
     let mut b = bench();
     b.pads.apply(&state(0, 1, 0x40)).unwrap();

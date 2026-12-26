@@ -28,7 +28,8 @@ const UTF8: u32 = 0x0800_0100;
 struct Owned(Ref);
 impl Owned {
     fn new(value: Ref) -> Option<Self> {
-        (!value.is_null()).then_some(Self(value))
+        // Lazily: an `Owned` made from null would release it.
+        (!value.is_null()).then(|| Self(value))
     }
 }
 impl Drop for Owned {
@@ -95,4 +96,14 @@ pub fn console_moved_on() -> bool {
 }
 pub fn is_console_session_for_virtual_hid_quiet() -> bool {
     recent().is_some_and(|login| login.on_console)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_session_record_is_none_and_releases_nothing() {
+        assert!(Owned::new(std::ptr::null()).is_none());
+    }
 }

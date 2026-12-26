@@ -3,19 +3,22 @@ use anyhow::{Context, Result, ensure};
 use objc2_core_audio::{
     AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
     AudioObjectHasProperty, AudioObjectID, AudioObjectIsPropertySettable,
-    AudioObjectPropertyAddress, AudioObjectRemovePropertyListener, AudioObjectSetPropertyData,
-    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyMute, kAudioDevicePropertyStreams,
-    kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeBuiltIn,
-    kAudioDeviceTransportTypeVirtual, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioHardwarePropertyDevices, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyManufacturer, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    AudioObjectPropertyAddress, AudioObjectSetPropertyData, kAudioDevicePropertyDeviceUID,
+    kAudioDevicePropertyMute, kAudioDevicePropertyStreams, kAudioDevicePropertyTransportType,
+    kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeVirtual,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
+    kAudioObjectPropertyElementMain, kAudioObjectPropertyManufacturer, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
 };
 use objc2_core_foundation::{CFRetained, CFString};
 use std::{
+    collections::BTreeMap,
     ffi::c_void,
     ptr::{NonNull, null},
-    sync::Arc,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -246,69 +249,66 @@ fn find(uid: &str) -> Result<AudioObjectID> {
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
-/// Calls `wake` whenever a sound device comes or goes, or another one becomes the default.
-pub(crate) struct Watch {
-    /// Core Audio may still be inside a call as the listener is removed, so what it uses is
-    /// never freed: a watch lives as long as a stream or the host.
-    wake: &'static Wake,
-    selectors: Vec<u32>,
-}
+/// Who hears of a change. Core Audio may still be inside a call as a listener is removed, so one
+/// listener per property stays for the host's life, and the watches come and go here.
+static WATCHES: Mutex<BTreeMap<u64, Wake>> = Mutex::new(BTreeMap::new());
+/// The properties that have their listener.
+static LISTENING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static NEXT_WATCH: AtomicU64 = AtomicU64::new(1);
 const WATCHED: [u32; 2] = [
     kAudioHardwarePropertyDefaultOutputDevice,
     kAudioHardwarePropertyDevices,
 ];
+
+/// Calls `wake` whenever a sound device comes or goes, or another one becomes the default.
+pub(crate) struct Watch(u64);
 impl Watch {
     pub(crate) fn new(wake: Wake) -> Result<Self> {
-        let mut watch = Self {
-            wake: Box::leak(Box::new(wake)),
-            selectors: Vec::new(),
-        };
+        let mut listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
         for selector in WATCHED {
-            // SAFETY: The callback matches the type Core Audio calls, and its data is never freed.
+            if listening.contains(&selector) {
+                continue;
+            }
+            // SAFETY: The callback matches the type Core Audio calls, and uses no data.
             let status = unsafe {
                 AudioObjectAddPropertyListener(
                     SYSTEM,
                     NonNull::from(&mut global(selector)),
                     Some(changed),
-                    watch.data(),
+                    std::ptr::null_mut(),
                 )
             };
             ensure!(
                 status == 0,
                 "Core Audio does not report device changes (error {status})"
             );
-            watch.selectors.push(selector);
+            listening.push(selector);
         }
+        let watch = Self(NEXT_WATCH.fetch_add(1, Ordering::Relaxed));
+        watches().insert(watch.0, wake);
         Ok(watch)
-    }
-    fn data(&self) -> *mut c_void {
-        std::ptr::from_ref(self.wake).cast_mut().cast()
     }
 }
 impl Drop for Watch {
     fn drop(&mut self) {
-        for &selector in &self.selectors {
-            // SAFETY: The same address, callback and data as when it was added.
-            unsafe {
-                AudioObjectRemovePropertyListener(
-                    SYSTEM,
-                    NonNull::from(&mut global(selector)),
-                    Some(changed),
-                    self.data(),
-                )
-            };
-        }
+        let wake = watches().remove(&self.0);
+        // Not under the lock: it may own anything.
+        drop(wake);
     }
+}
+fn watches() -> MutexGuard<'static, BTreeMap<u64, Wake>> {
+    WATCHES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 unsafe extern "C-unwind" fn changed(
     _object: AudioObjectID,
     _count: u32,
     _addresses: NonNull<AudioObjectPropertyAddress>,
-    data: *mut c_void,
+    _data: *mut c_void,
 ) -> i32 {
-    // SAFETY: `data` is the leaked `Wake` the listener was added with.
-    let wake = unsafe { &*data.cast::<Wake>() };
-    wake();
+    let wakes: Vec<Wake> = watches().values().cloned().collect();
+    for wake in wakes {
+        wake();
+    }
     0
 }
 
@@ -326,7 +326,13 @@ mod tests {
             CoreAudio.muted(&output.uid).unwrap();
         }
         assert!(CoreAudio.muted("no such device").is_err());
-        drop(Watch::new(Arc::new(|| {})).unwrap());
+        let held = Arc::new(());
+        let kept = held.clone();
+        let wake = move || {
+            let _ = &kept;
+        };
+        drop(Watch::new(Arc::new(wake)).unwrap());
+        assert_eq!(Arc::strong_count(&held), 1, "an ended watch leaves nothing");
     }
 
     #[test]

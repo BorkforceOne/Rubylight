@@ -212,7 +212,7 @@ type Checked = (PathBuf, (u64, std::time::SystemTime), bool);
 static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
 
 /// The helper's program, when the app is installed and its signature holds. The signature is
-/// checked once for each app as it is on disk (50 ms).
+/// checked once for each app as it is on disk (50 ms), and again before the app runs.
 fn binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -435,6 +435,9 @@ impl UsbipDriver {
             !ATTACHED.lock().unwrap().contains_key(&key),
             "USB/IP connection already attached"
         );
+        // Again right before it runs: the app may have been replaced since it was found.
+        let app = self.binary.ancestors().nth(3).context("no app folder")?;
+        ensure!(signed(app), "MacUSBIP's signature no longer holds");
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (running, ready) = start(&self.binary, id, tcp_port, busid)?;
         let deadline = Instant::now() + ATTACH_WAIT;

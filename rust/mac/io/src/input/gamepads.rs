@@ -20,7 +20,7 @@ use butterpollo_session::{
     session::Warnings,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     sync::{
         Arc, Condvar, Mutex,
@@ -289,7 +289,9 @@ impl Gamepads {
             remove(attached.pad);
         }
         self.states.remove(&id);
-        self.failed.remove(&id);
+        if self.failed.remove(&id).is_some() && self.failed.is_empty() {
+            self.warnings.clear(START_FAILED);
+        }
         if self.guide_override == Some(id) {
             self.guide_override = None;
         }
@@ -428,10 +430,13 @@ impl Gamepads {
                 }
             }
             Event::Controller { id, active, .. } => {
-                let gone: Vec<u16> = self
+                // Also one whose pad never connected: its buttons and failure are not the next one's.
+                let gone: BTreeSet<u16> = self
                     .pads
                     .keys()
                     .chain(self.attaching.keys())
+                    .chain(self.failed.keys())
+                    .chain(self.states.keys())
                     .copied()
                     .filter(|pad| active & (1 << pad) == 0)
                     .collect();
