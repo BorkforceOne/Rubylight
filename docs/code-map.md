@@ -15,6 +15,8 @@ What a file does stands in its own header, where `find` and `index` read it. `py
 | What else changes when this file changes? | `python tools/code_map.py with rust/core/config/src/config.rs` |
 | Where have bugs been found? | `python tools/code_map.py hot rust/windows` lists fix commits per file |
 | Which checks cover my change? | `python3 tools/dev.py check --local --dry-run` or `tools\dev.ps1 check -Local -DryRun` |
+| Where do I start a fix? | `python3 tools/dev.py plan controller deadzone` suggests files and tests. The diff selects checks. Add `--json` for scripts. |
+| What did the last agent check? | `python3 tools/dev.py handoff` shows the latest local results and outstanding work, and checks whether the checkout changed. Pass the run folder for an older run. |
 | Check one folder? | `python3 tools/dev.py check --local --paths rust/core/session/src/library` accepts files and directories together |
 | Run one Cargo command in a warm target slot? | `python tools/dev.py cargo -- <args>` ([dev_cargo.py](../tools/dev_cargo.py)) |
 | Does the Windows code compile, asked on Linux or a Mac? | `python3 tools/dev.py wincheck` ([wincheck.py](../tools/wincheck.py)); stand-ins for its tools: [wincheck_standin.py](../tools/wincheck_standin.py), for the Windows SDK: `rust/windows/abi/include/check`; test: `tools/test_wincheck.py` |

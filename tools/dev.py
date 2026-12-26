@@ -1,6 +1,7 @@
 """Run the smallest set of checks for what changed in this worktree.
 
-usage: python tools/dev.py handoff [RUN] [--json]
+usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
+       python tools/dev.py handoff [RUN] [--json]
        python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
@@ -2094,6 +2095,9 @@ def check_lane(check):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ['plan']:
+        import dev_plan
+        return dev_plan.main(argv[1:])
     if argv[:1] == ['handoff']:
         import dev_handoff
         return dev_handoff.main(argv[1:])
@@ -2107,7 +2111,7 @@ def main(argv=None):
         import maccheck
         return maccheck.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0],
-                                     epilog='See also: handoff [run], cargo, wincheck, maccheck.')
+                                     epilog='See also: plan [topic], handoff [run], cargo, wincheck, maccheck.')
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
     parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')

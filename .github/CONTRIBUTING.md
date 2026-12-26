@@ -2,6 +2,28 @@
 
 Rubylight is a Windows Moonlight host for AMD Radeon and NVIDIA GPUs. Changes that make streaming faster, smoother or more reliable on them are the priority; for other GPUs, [Vibepollo](https://github.com/Nonary/Vibepollo) is the better home.
 
+## Your first change
+
+Fork [Rubylight](https://github.com/RamazanKara/Rubylight) for either project. Clone your fork and create a branch from `main`. Nightjar's source is in [client/](../client/). The [Nightjar repository](https://github.com/RamazanKara/nightjar) mirrors that folder.
+
+Try either example from the root of your clone with Git, Python 3.11+, rustup and a C toolchain. Use `python` if that's your Python 3 command. These tests run without a controller, paired PC or signing key.
+
+**Rubylight** — Check how the host handles a [short button press](../rust/core/input-policy/src/pad_taps.rs) when the release arrives at the same time. On Windows, follow the [Windows setup](../docs/building.md#windows-prerequisites) and [fetch the host SDKs](#building-and-checking) first.
+
+```sh
+python3 tools/dev.py plan short controller press
+python3 tools/dev.py cargo -- test --locked -p butterpollo-input-policy --lib pad_taps::tests
+```
+
+**Nightjar** — Check how the client handles [stick and trigger deadzones](../client/protocol/policy/src/controller/deadzone.rs).
+
+```sh
+python3 tools/dev.py plan controller deadzone
+python3 tools/dev.py cargo --client -- test --locked -p nightjar-policy --lib controller::deadzone::tests
+```
+
+Add a test for the behavior you want, then rerun the focused command before and after the fix. Run `python3 tools/dev.py plan` to see which checks your diff needs (`--json` for agents). Run `python3 tools/dev.py check --local` and report any skipped checks in your pull request.
+
 ## Reporting problems
 
 Search the existing issues first, then use the bug or crash form. Attach the support bundle from the console (**Logs → Download support bundle**); it holds the logs and diagnostics needed to reproduce most problems. [Troubleshooting](../docs/troubleshooting.md) covers the common cases.

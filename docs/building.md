@@ -141,6 +141,13 @@ The same for Nightjar on Macs, on Linux only: `python3 tools/dev.py maccheck` ([
 
 ### Faster local builds
 
+From a fresh clone, try `python3 tools/dev.py plan controller deadzone`.
+The topic helps you find the relevant files and a first command. Change some
+code, then run `python3 tools/dev.py plan` to see which checks the diff selects.
+Add `--json` for an agent or script. Both forms work offline. The
+[contributor walkthrough](../.github/CONTRIBUTING.md#your-first-change)
+has a focused test for each project.
+
 From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
 
 ```sh
@@ -184,7 +191,23 @@ another), with one log per check and `summary.json` with the commit, worktree,
 selected paths, results and each stage's lock wait (`wait`). Below each check
 the table names its steps of 10 seconds and more. The Cargo stages build in a warm slot of the
 target pool `C:\src\rl-target-pool` (`-Pool` chooses another; `-TargetDir` one folder instead). These are
-development results, not release approval; uncommitted changes may be included.
+development results and may include uncommitted changes.
+
+#### Pick up a check run
+
+Run `python3 tools/dev.py handoff` for the latest run in this checkout, or pass
+the run folder printed beside `Logs` when you used a custom log directory.
+The report shows the scope of the run, time spent, outstanding checks and the
+next step. Each completed check updates the summary, so an interrupted run
+keeps its results. Full logs stay in the run folder.
+
+For automation use `python3 tools/dev.py handoff --json`. It exits zero only
+when the selected scope passed and still matches this checkout. `status` is
+`partial` for skips, including work assigned with `--elsewhere`, even when
+the older `passed` field is true. An unfinished run is `incomplete`. Changes
+to HEAD, the merge base or dirty files make the result `stale`. A dirty
+submodule can make it `unverified`. A focused or compile-only pass covers
+only that selection. Inspect `scope`, `checks` and `remaining` before using it.
 
 For the workflow's own Python tests, install the test dependencies
 once with `python -m pip install -r tools/requirements-test.txt`. The
@@ -276,21 +299,33 @@ changes and verify the combined commit before pushing main.
 
 #### Other lanes: GitHub CI and the laptop
 
-Pushes to `wip/**` branches run the host, Nightjar and tools workflows with
-main's path filters (docs-only pushes run nothing; only main saves the
-compiled-dependency caches), except the Mac ones: start those once per finished
-batch with `-Dispatch macos,ios`. When main gets a commit that passed on a
-branch, it takes over the result: Nightjar's workflows as a whole, the host's
-tests, Clippy and console checks if all three passed in one run of that very
-commit. main always builds its own host package. The `checks` job says what the
+Pushes to `wip/**` branches run the host, Nightjar, tools and website checks
+selected by the changed paths. Markdown goes through the website checks.
+Only main mirrors `client/` and saves the compiled-dependency caches.
+Start the Mac checks once per finished batch with `-Dispatch macos,ios`.
+When main gets a commit that passed on a
+branch, it takes over Nightjar's workflows as a whole. For the host, tests,
+Clippy, console checks and Linux checks must all have passed in one run on
+that commit. Main always builds its own host package. The `checks` job says what the
 results rest on, links the earlier run, and fails for anything skipped, partial
 or from another commit; release candidates and releases need it. Every Monday
 main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
 watches the runs of the branch's head on origin and prints the result, or stops at the first
 red job and names it while the rest still runs (`python3 tools/ci.py --keep-going` waits for all;
 `gh run cancel <id>` saves the remaining runners);
-`-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
-push touched only docs, since GitHub filters each push by its own changes.
+`-Dispatch host,android,macos,ios,webos,windows,tools` starts them on the branch
+when the last push touched only docs. You can also name `www` or `windows-arm64`
+explicitly. GitHub filters each push by its own changes.
+
+For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`.
+Check `sha` and `ready` before advancing a batch. Polling can exit zero while
+checks are still running. `readiness` explains missing evidence, a moved branch
+or an unknown diff. Each run lists any `missing_jobs` or a verified earlier
+run under `reused_from`. Allow log reads for reuse verification. A dispatch
+alone covers only the requested workflows, so check the branch separately.
+The overall `status` includes failures in optional checks, listed separately
+under `optional`. Resolve those failures even if the required checks passed.
+This verdict covers CI only. Release approval and device checks remain separate.
 
 GitHub keeps 10 GB of caches and drops the ones unused the longest first. After
 main's runs, [trim-caches.yml](../.github/workflows/trim-caches.yml) deletes
