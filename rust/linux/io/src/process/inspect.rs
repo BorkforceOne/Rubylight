@@ -218,7 +218,8 @@ pub fn shell_command(command: &str) -> String {
     format!("xdg-open {link}{rest}")
 }
 
-/// `name` on this process's `PATH`.
+/// Search PATH first. Debian's Steam launcher can be outside the user
+/// service's PATH, for both launch and graceful shutdown.
 pub fn find_program(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let executable = |path: &PathBuf| {
@@ -231,6 +232,7 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(name))
+        .chain((name == "steam").then(|| PathBuf::from("/usr/games/steam")))
         .find(executable)
 }
 

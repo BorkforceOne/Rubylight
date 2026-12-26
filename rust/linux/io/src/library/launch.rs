@@ -101,11 +101,7 @@ pub(crate) fn command(action: &Launch, contained: bool) -> Result<(PathBuf, Vec<
             // The launcher itself where it is installed: a desktop without a handler for its
             // addresses would open a browser.
             let mut arguments = vec![];
-            let program = if let Some(native) = crate::process::find_program(scheme).or_else(|| {
-                (scheme == "steam")
-                    .then(|| crate::process::find_program("/usr/games/steam"))
-                    .flatten()
-            }) {
+            let program = if let Some(native) = crate::process::find_program(scheme) {
                 native
             } else if let Some(flatpak) = flatpak(package) {
                 arguments.extend(["run".to_owned(), package.to_owned()]);

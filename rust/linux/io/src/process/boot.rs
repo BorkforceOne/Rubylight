@@ -54,6 +54,15 @@ pub fn initialize() -> Result<()> {
         output.stdout.trim_ascii(),
         b"active" | b"activating" | b"reloading"
     );
+    // A lingering user manager can retain the previous login's ID. Use
+    // logind's "auto" for the first check, readiness and the seat watcher.
+    if boot && std::env::var_os("XDG_SESSION_ID").is_some() {
+        return Err(Command::new(std::env::current_exe()?)
+            .args(std::env::args_os().skip(1))
+            .env_remove("XDG_SESSION_ID")
+            .exec()
+            .into());
+    }
     let display = ["WAYLAND_DISPLAY", "DISPLAY"]
         .iter()
         .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()));
@@ -70,7 +79,6 @@ pub fn initialize() -> Result<()> {
             "XAUTHORITY",
             "XDG_CURRENT_DESKTOP",
             "XDG_SESSION_TYPE",
-            "XDG_SESSION_ID",
             "GAMESCOPE_WAYLAND_DISPLAY",
             "SWAYSOCK",
             "HYPRLAND_INSTANCE_SIGNATURE",

@@ -1087,6 +1087,7 @@ class Signing(unittest.TestCase):
                 tree = pathlib.Path(folder) / version / 'usr'
                 for source, target in (('rubylight-home.sh', 'lib/rubylight/rubylight-home'),
                                        ('rubylight.service', 'lib/systemd/user/rubylight.service'),
+                                       ('rubylight-boot.target', 'lib/systemd/user/rubylight-boot.target'),
                                        ('rubylight.desktop', 'share/applications/rubylight.desktop'),
                                        ('rubylight-host.desktop', 'share/applications/rubylight-host.desktop'),
                                        ('../../www/public/favicon.svg', 'share/icons/hicolor/scalable/apps/rubylight.svg'),
@@ -1108,6 +1109,8 @@ class Signing(unittest.TestCase):
             self.assertNotEqual(run(command, 'back').returncode, 0)
             # Every file in a fixed place names this copy: none is left with a path of the package.
             data = home / '.local/share'
+            target = data / 'systemd/user/rubylight-boot.target'
+            self.assertEqual(target.read_bytes(), (linux / 'rubylight-boot.target').read_bytes())
             for name in ('systemd/user/rubylight.service', 'applications/rubylight.desktop',
                          'applications/rubylight-host.desktop', 'vulkan/implicit_layer.d/VkLayer_rubylight_limiter.json'):
                 text = (data / name).read_text()
