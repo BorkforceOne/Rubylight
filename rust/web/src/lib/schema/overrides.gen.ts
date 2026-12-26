@@ -141,6 +141,7 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'dd_manual_rotation',
   'privacy_curtain_mode',
   'privacy_curtain_image',
+  'gamescope',
   'steam_big_picture',
   'steam_account',
 ];

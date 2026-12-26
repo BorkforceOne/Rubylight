@@ -60,6 +60,15 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'gamescope',
+    label: 'Run games in a private Gamescope display',
+    description: 'Leave the desktop free while you play at the streaming device’s resolution. Requires Gamescope, PipeWire and libei, and a launcher that can run in the private display.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'steam_big_picture',
     label: 'Open Steam Big Picture for Steam games',
     description: 'Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam.',

@@ -138,7 +138,7 @@
             <span class="unit muted">fps</span>
           </span>
         </Field>
-        {#if !linuxHost || !draft.flag('gamescope')}
+        {#if !linuxHost || draft.tristate('gamescope') !== 'on'}
           <Field
             label="What to stream"
             id="{uid}-{device}-capture"

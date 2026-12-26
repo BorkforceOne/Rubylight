@@ -77,11 +77,11 @@ const basicKeys = new Set([
 ]);
 
 const catalog = [...basics, ...video, ...display, ...library, ...extensions];
-const available = linuxHost ? linuxSettings(catalog) : catalog;
+const available = linuxHost ? linuxSettings(catalog) : catalog.filter(({ key }) => !key.startsWith('gamescope'));
 
 /** A known setting in a profile moved from the other host is never a custom key. */
-export const otherPlatform = new Set(linuxHost ? catalog.map(({ key }) => key) : []);
-if (linuxHost) for (const { key } of available) otherPlatform.delete(key);
+export const otherPlatform = new Set(catalog.map(({ key }) => key));
+for (const { key } of available) otherPlatform.delete(key);
 
 export const schema: Schema = {
   categories,

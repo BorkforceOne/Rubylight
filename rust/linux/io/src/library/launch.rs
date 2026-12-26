@@ -118,7 +118,11 @@ pub(crate) fn command(action: &Launch, contained: bool) -> Result<(PathBuf, Vec<
             } else if scheme == "heroic" {
                 arguments.push("--no-gui".to_owned());
             }
-            arguments.push(uri.clone());
+            if contained && uri == butterpollo_session::steam_big_picture::OPEN_URI {
+                arguments.push("-gamepadui".to_owned());
+            } else {
+                arguments.push(uri.clone());
+            }
             (program, arguments)
         }
         Launch::Program { program, arguments } => {

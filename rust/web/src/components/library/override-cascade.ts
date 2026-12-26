@@ -6,6 +6,7 @@
  * layer wins, so the chain reads winner first: game on device, game, device, host. The keys are
  * the ones the catalog marks `override_allowed` (rust/core/config/settings.toml).
  */
+import { linuxHost } from '../../lib/platform';
 import { schema } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
 import { accountText, steamAccounts } from '../../lib/steam-accounts.svelte';
@@ -34,6 +35,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
     id: 'display',
     title: 'Display',
     keys: [
+      ...(linuxHost ? ['gamescope'] : []),
       'dd_resolution_option',
       'dd_manual_resolution',
       'dd_refresh_rate_option',

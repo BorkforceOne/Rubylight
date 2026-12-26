@@ -996,6 +996,13 @@ the PC user keeps the physical desktop.
 
 Games with anti-cheat that refuses virtual machines will not start in the VM.
 
+## Private games on Linux
+
+Set `gamescope = true` in **Settings → Games** to give games a [private display](linux.md#gamescope).
+The default is off. A device can choose its own default. On a game, **Always** or **Never** overrides
+both defaults. Desktop and entries without a game command keep using the desktop, except for the
+built-in Steam Big Picture entry, which can run Steam’s controller interface in the private display.
+
 ## Steam account per device
 
 Several people can play on one PC, each with their own Steam account. Choose it under **Devices → the device → Stream settings → Steam**, or for one game, or for one game on one device. When that device starts a Steam game or Steam itself, the PC closes Steam, starts it signed in with that account and then starts the game. If the account is signed in already, nothing restarts. It works with every Moonlight client; Nightjar also says what it waits for.
@@ -1496,6 +1503,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | App behavior: Game exit grace delay | `game_exit_grace_secs` | `5` s | Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately. |
 | App behavior: Quick Suspend | `quick_suspend` | `off` (Off) | Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected. |
 | App behavior: Launch curtain | `launch_curtain` | `false` | Show the game's cover art on Nightjar while launching instead of the desktop and splash screens, and bring the game window to front. |
+| App behavior: Run games in a private Gamescope display | `gamescope` | `false` | Leave the desktop free while you play at the streaming device’s resolution. Requires Gamescope, PipeWire and libei, and a launcher that can run in the private display. |
 | App behavior: Open Steam Big Picture for Steam games | `steam_big_picture` | `false` | Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam. |
 | App behavior: Steam account | `steam_account` | empty | Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game. |
 | App behavior: Bring back the earlier Steam account | `steam_account_return` | `true` | Two minutes after the last stream, Steam restarts with the account it had before a device changed it. |

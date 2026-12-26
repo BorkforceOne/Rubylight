@@ -1,0 +1,1 @@
+- **A private display for Linux games.** Turn on Gamescope for the PC or one device, including games added later and Steam Big Picture. Choose Always or Never for individual games. Desktop still shows the real desktop.

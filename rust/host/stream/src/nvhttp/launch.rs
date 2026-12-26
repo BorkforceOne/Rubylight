@@ -467,6 +467,14 @@ fn launch_back_half(
     let id = launch.id.clone();
     card_answers(h, role)?;
     #[cfg(target_os = "linux")]
+    let mut app = app;
+    #[cfg(target_os = "linux")]
+    if let Some(game) = app.as_mut() {
+        let config =
+            crate::stream::gamescope_config(&h.config.read().unwrap(), Some(&launch.client), game)?;
+        crate::gamescope::prepare(game, &config);
+    }
+    #[cfg(target_os = "linux")]
     let gamescope = crate::gamescope::requested(h, &launch, app.as_ref(), coop.is_some(), resume)?;
     // Before anything of this launch reaches Windows as input.
     h.steam_account.launching();

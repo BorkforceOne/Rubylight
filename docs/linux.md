@@ -46,14 +46,17 @@ other monitors during a stream on X11 and on compositors with layer shell.
 
 ## Gamescope
 
-Install Gamescope, libei and XWayland. In the console, enable Gamescope on an app with
+Install Gamescope, libei and XWayland. In **Settings → Games**, choose **Run games in a private
+Gamescope display** to include future imports, or set it for one device. Choose **Always** or
+**Never** under a game's **Display** settings to override that default. Desktop still streams the
+desktop. For a custom entry, use
 a command that stays alive until the game exits. Close any copy of its launcher already
 running on the desktop. Launch it from the client. Rubylight gives the game a headless
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
 A Steam game from the library starts there with Steam's desktop client, whose own questions
-show in the stream too. For Steam's controller interface add an app with `steam -gamepadui`.
+show in the stream too. For Steam’s controller interface choose the built-in Steam Big Picture entry.
 The picture is black until the first window opens. Without the controller interface, a window
 that opens later comes to the front, so close a chat or news window of Steam to get back to the
 game.

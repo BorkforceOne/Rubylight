@@ -329,6 +329,34 @@ fn gamepad_chosen(
     .is_some_and(|choice| choice != "auto")
 }
 
+/// Before display preparation use the exact game selected under the launch lock.
+/// Its device-specific block has already been folded in by `for_device`.
+#[cfg(target_os = "linux")]
+pub fn gamescope_config(
+    host: &Config,
+    client: Option<&butterpollo_session::state::Client>,
+    app: &butterpollo_session::state::App,
+) -> Result<Config> {
+    let mut config = host.clone();
+    if let Some(client) = client {
+        device_layer(&mut config, client)?;
+    }
+    if let Some(value) = app.extra.get("gamescope") {
+        apply_overrides(
+            &mut config,
+            &serde_json::Map::from_iter([("gamescope".into(), value.clone())]),
+        )?;
+    }
+    if let Some(values) = app
+        .extra
+        .get("config-overrides")
+        .and_then(serde_json::Value::as_object)
+    {
+        apply_overrides(&mut config, values)?;
+    }
+    Ok(config)
+}
+
 /// A game started in the console has no client or prepared controllers.
 /// An explicit On in the host or app settings still covers a later connection.
 pub(crate) fn console_sdl_gamepad(

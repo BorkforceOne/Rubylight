@@ -14,6 +14,8 @@ pub(crate) mod client_refresh;
 pub mod clipboard_blobs;
 pub mod clipboard_sync;
 mod config;
+#[cfg(target_os = "linux")]
+pub use config::gamescope_config;
 mod control;
 mod couch_audio;
 #[cfg(target_os = "linux")]
