@@ -11,6 +11,34 @@ fn catalog_test() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
+fn background_play_requires_a_complete_snapshot_and_a_known_file_action() {
+    let _catalog = catalog_test();
+    let id = "550e8400-e29b-41d4-a716-446655440000";
+    for (complete, play, args, allowed) in [
+        (false, true, json!(""), false),
+        (true, false, json!(""), false),
+        (true, true, json!(["-server"]), false),
+        (true, true, json!(""), true),
+    ] {
+        let line = json!({"type":"games", "payload":[{
+            "id":id, "installed":true, "installDir":r"D:\Games\Duck",
+            "exe":r"D:\Games\Duck\Duck.exe", "args":args, "filePlay":play
+        }]});
+        let Message::Games(games) = playnite::parse(&line.to_string()) else {
+            panic!("expected a games batch");
+        };
+        *CATALOG.lock().unwrap() = Catalog {
+            games,
+            can_prune: complete,
+            ..Default::default()
+        };
+        let result = background_game(id, r"C:\Windows");
+        *CATALOG.lock().unwrap() = Catalog::default();
+        assert_eq!(result.is_ok(), allowed);
+    }
+}
+
+#[test]
 fn last_played_is_per_game_zero_for_never_and_absent_when_unknown() {
     let _catalog = catalog_test();
     let game = |id: &str, at: Option<i64>| Game {

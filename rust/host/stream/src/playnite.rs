@@ -591,6 +591,9 @@ pub(crate) fn background_game(
     windows: &str,
 ) -> Result<String, butterpollo_session::workstation::game::refusal::Refusal> {
     let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
+    if !catalog.can_prune {
+        return Err(butterpollo_session::workstation::game::refusal::Refusal::NoExecutable);
+    }
     butterpollo_session::workstation::game::fit::playnite_game(id, &catalog.games, windows)
 }
 

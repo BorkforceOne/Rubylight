@@ -8,6 +8,8 @@ pub struct Game {
     pub name: String,
     pub exe: String,
     pub args: String,
+    /// The connector identified a File play action, with known arguments.
+    pub file_play: bool,
     pub working_dir: String,
     pub install_dir: String,
     pub categories: Vec<String>,
@@ -147,6 +149,7 @@ fn game(value: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Option<Game> {
         name: text(value, "name"),
         exe: text(value, "exe"),
         args: text(value, "args"),
+        file_play: value["filePlay"] == true && value["args"].is_string(),
         working_dir: text(value, "workingDir"),
         install_dir: text(value, "installDir"),
         categories: value

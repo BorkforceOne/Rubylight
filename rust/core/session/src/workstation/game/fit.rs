@@ -78,7 +78,7 @@ pub fn playnite_game(
 ) -> Result<String, Refusal> {
     let mut matches = games.iter().filter(|game| game.id.eq_ignore_ascii_case(id));
     let game = matches.next().ok_or(Refusal::NoExecutable)?;
-    if matches.next().is_some() || !game.installed {
+    if matches.next().is_some() || !game.installed || !game.file_play {
         return Err(Refusal::NoExecutable);
     }
     let exe = Entry {
@@ -248,6 +248,7 @@ mod tests {
     fn playnite_must_name_one_installed_game_inside_its_own_folder() {
         let mut game = crate::playnite::Game {
             id: "DUCK".into(),
+            file_play: true,
             installed: true,
             install_dir: "d:/games/duck/".into(),
             exe: r"D:\Games\Duck\bin\Duck.exe".into(),
@@ -260,6 +261,12 @@ mod tests {
             resolve(&[game.clone(), game.clone()]),
             Err(Refusal::NoExecutable)
         );
+        game.file_play = false;
+        assert_eq!(
+            resolve(std::slice::from_ref(&game)),
+            Err(Refusal::NoExecutable)
+        );
+        game.file_play = true;
         game.installed = false;
         assert_eq!(
             resolve(std::slice::from_ref(&game)),

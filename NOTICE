@@ -11,6 +11,10 @@ net/tests/batch.rs. Nightjar also reduced the work of receiving video in
 client/protocol/client/src/video/mod.rs, queue.rs and queue/tests.rs.
 The moonlight-common-c attribution below applies.
 
+Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0, GPL-3.0) is shipped
+as source. On 2026-12-26 Rubylight added a file play action flag to
+SunshinePlaynite.psm1 and updated extension.yaml via rust/release/playnite_action.py.
+
 Rubylight sped up packet packing and forward error correction planning for
 PyroWave in rust/core/media-policy/src/packet.rs, pyrowave/encode.rs,
 pyrowave/fec.rs, pyrowave/framing.rs, pyrowave/pack.rs and pyrowave/tests.rs.

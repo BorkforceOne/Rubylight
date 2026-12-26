@@ -456,10 +456,13 @@ try {
             $playnitePlugin = Join-Path (Split-Path -Parent $DriverRoot) 'plugins\playnite\SunshinePlaynite'
             if (Test-Path -LiteralPath $playnitePlugin) {
                 New-Item -ItemType Directory -Path "$distribution\plugins\playnite" -Force | Out-Null
-                Copy-Item -LiteralPath $playnitePlugin -Destination "$distribution\plugins\playnite\SunshinePlaynite" -Recurse -Force
+                $stagedPlugin = "$distribution\plugins\playnite\SunshinePlaynite"
+                Copy-Item -LiteralPath $playnitePlugin -Destination $stagedPlugin -Recurse -Force
+                & python "$PSScriptRoot\release\playnite_action.py" $stagedPlugin
+                if ($LASTEXITCODE) { throw 'Could not mark Playnite play actions' }
             }
             @(
-                'Playnite plugin (plugins\playnite): Sunshine Playnite Connector from the Vibepollo 2.0.0 release (GPL-3.0).',
+                'Playnite plugin (plugins\playnite): Sunshine Playnite Connector by Nonary, Vibepollo 2.0.0 (GPL-3.0). Modified 2026-12-26 to mark file play actions by https://github.com/RamazanKara/Rubylight.',
                 'nefconc.exe: https://github.com/nefarius/nefcon by Nefarius Software Solutions.'
             ) | Set-Content -LiteralPath "$distribution\licenses\drivers.txt" -Encoding utf8
         }
