@@ -9,24 +9,23 @@ import dev_handoff
 
 class Handoff(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        base = pathlib.Path(tmp.name).resolve()
+        base = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.logs = base / 'logs'
         self.root = base / 'checkout'
         self.root.mkdir()
         self.file = self.root / 'file.py'
         self.file.write_bytes(b'old')
         dev.git('init', '-q', root=self.root)
+        self.commit()
+        self.file.write_bytes(b'new')
+        self.enterContext(mock.patch.object(dev, 'ROOT', self.root))
+        self.enterContext(mock.patch.object(dev, 'default_log_root', return_value=self.logs))
+        self.enterContext(mock.patch.object(dev.build_lock, 'end_children_with_me'))
+
+    def commit(self):
         dev.git('add', '.', root=self.root)
         dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
                 '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture', root=self.root)
-        self.file.write_bytes(b'new')
-        for patch in (mock.patch.object(dev, 'ROOT', self.root),
-                      mock.patch.object(dev, 'default_log_root', return_value=self.logs),
-                      mock.patch.object(dev.build_lock, 'end_children_with_me')):
-            patch.start()
-            self.addCleanup(patch.stop)
 
     def check(self, *args, execute=None, checks=None, select=None):
         planned = checks or [dev.Check('tools-py', 'tools')]
@@ -145,20 +144,15 @@ class Handoff(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(body)
 
-        def commit():
-            dev.git('add', '.', root=self.root)
-            dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-                    '-c', 'commit.gpgSign=false', 'commit', '-qm', 'change', root=self.root)
-
         write('Cargo.toml', '[workspace]\nmembers=["rust/host/stream","tests/host"]')
         write('rust/host/stream/Cargo.toml', '[package]\nname="stream"')
         write('tests/host/Cargo.toml', '[package]\nname="integration"\n[dependencies.stream]\npath="../../rust/host/stream"')
         write('tests/interop/Cargo.toml')
-        commit()
+        self.commit()
         base = dev.git('rev-parse', 'HEAD', root=self.root).strip()
         for path in ('rust/host/stream/src/lib.rs', 'rust/service/src/main.rs', *extra_paths):
             write(path)
-        commit()
+        self.commit()
         plan = dev.plan
         for platform, ref in [('linux', 'HEAD^'), ('win32', base)]:
             with mock.patch.object(dev_handoff, 'sys', platform=platform):

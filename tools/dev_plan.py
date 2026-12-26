@@ -84,6 +84,7 @@ def related(path, exclude, root):
 
 def command(*args):
     # Commands run from the root, in a POSIX shell or Windows PowerShell.
+    args = ('tools/dev.py', *args)
     if sys.platform == 'win32':
         return 'python ' + ' '.join(a if re.fullmatch(r'[\w./-]+', a) else "'" + a.replace("'", "''") + "'"
                                     for a in args)
@@ -100,20 +101,20 @@ def first_check(path, checks, root):
         check = next((c for c in checks if package in c.items), None)
         if check:
             if check.skip:
-                return command('tools/dev.py', 'wincheck', '-p', package), 'Windows compile and lint only'
+                return command('wincheck', '-p', package), 'Windows compile and lint only'
             args = ['--client'] if client else []
             args += ['--', 'test', '--locked', '-p', package]
             if check.binary:
                 args += ['--bin', check.binary]
             if check.features:
                 args += ['--features', ','.join(check.features)]
-            return command('tools/dev.py', 'cargo', *args), f'test the owning crate {package}'
+            return command('cargo', *args), f'test the owning crate {package}'
     for check in checks:
         if check.kind == 'service':
             manifest = ['--manifest-path', f'{dev.SERVICE_WORKSPACE}/Cargo.toml']
             if check.skip:
-                return command('tools/dev.py', 'wincheck', *manifest), 'Windows compile and lint only'
-            return command('tools/dev.py', 'cargo', '--', 'test', '--locked', *manifest), 'test the Windows service'
+                return command('wincheck', *manifest), 'Windows compile and lint only'
+            return command('cargo', '--', 'test', '--locked', *manifest), 'test the Windows service'
         if check.kind in ('tools', 'python') and not check.skip:
             folder = 'tools' if check.kind == 'tools' else 'rust/release'
             suites = dev.tool_suites(root) if check.items == ['tools/test_*.py'] else check.items
@@ -121,10 +122,10 @@ def first_check(path, checks, root):
             preferred = source.name if source.name.startswith('test_') else f'test_{source.stem}.py'
             suite = preferred if preferred in suites else suites[0] if len(suites) == 1 else None
             if suite:
-                return command('tools/dev.py', 'test-suite', folder, '--pattern', suite), f'{check.name} for {path}'
+                return command('test-suite', folder, '--pattern', suite), f'{check.name} for {path}'
     if any(not c.skip or c.name == 'app' for c in checks):
         why = 'after Android SDK setup' if any(c.name == 'app' and c.skip for c in checks) else f'checks for {path}'
-        return command('tools/dev.py', 'check', '--local', '--paths', path), why
+        return command('check', '--local', '--paths', path), why
     return '', ''
 
 

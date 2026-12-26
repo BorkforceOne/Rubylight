@@ -77,30 +77,24 @@ class Report:
                        merge_base=merge_base, local=args.local, fast=args.fast),
             paths=paths, unchecked=unchecked, elsewhere=sorted(set(args.elsewhere)),
             targets={}, finished=False, status='incomplete',
-            checks=[dict(selection(c, args.fast), result='PENDING', time='', wait='', detail='') for c in checks])
-
-    def _row(self, idx, row):
-        _, result, took, wait, detail = row
-        self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
-
-    def start(self, rows):
-        for i, row in enumerate(rows):
-            if row:
-                self._row(i, row)
+            checks=[dict(selection(c, args.fast), result='SKIP' if c.skip else 'PENDING',
+                         time='', wait='', detail=c.skip) for c in checks])
         self._save()
 
-    def record(self, idx, row):
+    def record(self, idx, result, took, wait, detail):
         with self.lock:
-            self._row(idx, row)
+            self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
             self._save()
 
-    def finish(self, rows, targets):
-        for i, row in enumerate(rows):
-            self._row(i, row)
+    def finish(self, targets):
+        for row in self.data['checks']:
+            if row['result'] == 'PENDING':
+                row.update(result='NOT RUN', detail='earlier check failed')
         self.data.update(finished=True, targets=targets)
         if self.data['fingerprint'] and not current(self.data, self.root, self.run):
             self.data['status'] = 'stale'
         self._save()
+        return self.data
 
     def _save(self):
         data = self.data

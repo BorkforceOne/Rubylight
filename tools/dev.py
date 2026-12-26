@@ -29,7 +29,7 @@ is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -2192,7 +2192,6 @@ def main(argv=None):
     log_dir.mkdir(parents=True, exist_ok=True)
     report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
                                 merge_base if args.paths is None else None)
-    rows = [None] * len(checks)
     targets = {}
     print_lock = threading.Lock()
     targets_lock = threading.Lock()
@@ -2206,21 +2205,21 @@ def main(argv=None):
 
     def run_one(idx, check):
         log = log_dir / f'{check.name}.log'
-        if stop_event.is_set() and not args.keep_going:
-            rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-            return False
+        if stop_event.is_set():
+            return
         safe_say(f'-- {check.name}: {check.describe()}', flush=True)
         log.write_text('', encoding='utf-8')
         waited, start = 0.0, time.monotonic()
         try:
             # Each stage takes its own lanes; pure Python/static suites take none.
             groups = stage_groups(check, root, args)
-            if groups:
-                with StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
-                                args.lock_timeout, say=safe_say) as lease:
-                    if stop_event.is_set() and not args.keep_going:
-                        rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-                        return False
+            stage = StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
+                               args.lock_timeout, say=safe_say) if groups else contextlib.nullcontext()
+            with stage as lease:
+                target = None
+                if lease:
+                    if stop_event.is_set():
+                        return
                     waited, start = lease.waited, time.monotonic()
                     target = stage_target(check, lease.taken, root, args.target_dir)
                     if target is not None:
@@ -2228,11 +2227,7 @@ def main(argv=None):
                             targets[check.name] = str(target)
                         with log.open('a', encoding='utf-8') as out:
                             out.write(f'== target {target}\n')
-                    ok = execute(check, root, log, target, args.fresh_dependencies,
-                                 fast=args.fast, lock_directory=args.lock_directory,
-                                 local=args.local, incremental=use_incremental(args))
-            else:
-                ok = execute(check, root, log, None, args.fresh_dependencies,
+                ok = execute(check, root, log, target, args.fresh_dependencies,
                              fast=args.fast, lock_directory=args.lock_directory,
                              local=args.local, incremental=use_incremental(args))
         except (OSError, RuntimeError) as error:
@@ -2241,17 +2236,12 @@ def main(argv=None):
             ok = False
         if not ok and not args.keep_going:
             stop_event.set()
-        rows[idx] = (check.name, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
-                     f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
-        report.record(idx, rows[idx])
-        return ok
+        report.record(idx, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
+                      f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
 
     def run_cargo(idx, check):
-        if stop_event.is_set() and not args.keep_going:
-            rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-            return False
         with cargo_sem:
-            return run_one(idx, check)
+            run_one(idx, check)
 
     def run_lane(items):
         for idx, check in items:
@@ -2261,7 +2251,6 @@ def main(argv=None):
     lane_queues = {}
     for idx, check in enumerate(checks):
         if check.skip:
-            rows[idx] = (check.name, 'SKIP', '', '', check.describe())
             continue
         lane = check_lane(check)
         if lane == 'cargo':
@@ -2269,7 +2258,6 @@ def main(argv=None):
         else:
             lane_queues.setdefault(lane, []).append((idx, check))
 
-    report.start(rows)
     workers = max(1, len(lane_queues) + min(len(cargo_items), cargo_limit))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(run_lane, items) for items in lane_queues.values()]
@@ -2277,19 +2265,20 @@ def main(argv=None):
         for future in futures:
             future.result()
 
-    failed = any(row[1] == 'FAIL' for row in rows)
+    summary = report.finish(targets)
+    failed = []
     print()
     print(f'{"check":<16} {"result":<7} {"time":>6} {"wait":>6}  detail')
-    for name, result, took, wait, detail in rows:
-        print(f'{name:<16} {result:<7} {took:>6} {wait:>6}  {detail}')
-        log = log_dir / f'{name}.log'
-        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if took and log.is_file() else ''
+    for check, row in zip(checks, summary['checks']):
+        print('{name:<16} {result:<7} {time:>6} {wait:>6}  {detail}'.format(**row))
+        log = log_dir / f'{check.name}.log'
+        if row['result'] == 'FAIL':
+            failed.append((check, log))
+        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if row['time'] and log.is_file() else ''
         if steps:
             print(f'{"":<16} {steps}')
     if failed:
-        failed_items = [(checks[idx], log_dir / f'{checks[idx].name}.log')
-                        for idx, row in enumerate(rows) if row[1] == 'FAIL']
-        digest = format_failure_digest(failed_items)
+        digest = format_failure_digest(failed)
         if digest:
             print()
             for line in digest:
@@ -2297,10 +2286,9 @@ def main(argv=None):
     print(f'Logs: {log_dir}')
     if args.elsewhere:
         print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
-    report.finish(rows, targets)
-    if report.data['status'] != 'passed':
-        print(f"Next: {report.data['next']}")
-    return int(failed or report.data['status'] == 'stale')
+    if summary['status'] != 'passed':
+        print(f"Next: {summary['next']}")
+    return int(summary['status'] in ('failed', 'stale'))
 
 
 if __name__ == '__main__':

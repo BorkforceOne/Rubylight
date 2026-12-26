@@ -1,5 +1,5 @@
 """Offline checks for topic advice and change coverage in dev.py plan."""
-import contextlib, dataclasses, io, json, pathlib, subprocess, sys, tempfile, unittest
+import contextlib, dataclasses, io, json, pathlib, sys, tempfile, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -17,11 +17,9 @@ def cli(*args):
 
 class Topic(unittest.TestCase):
     def setUp(self):
-        tree = tempfile.TemporaryDirectory()
-        self.addCleanup(tree.cleanup)
-        self.root = pathlib.Path(tree.name).resolve()
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(mock.patch.object(dev, 'ROOT', self.root))
-        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        dev.git('init', '-q', root=self.root)
         for name in ('tools/parse.py', 'tools/test_parse.py', 'tools/test_other.py', 'README.md',
                      'client/app/src/main/java/ui/Card.java', 'client/app/src/test/java/ui/CardTest.java',
                      '.agents/skills/nightjar-parity/SKILL.md'):
