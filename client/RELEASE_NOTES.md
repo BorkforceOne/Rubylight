@@ -34,7 +34,9 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 <details><summary>Under the hood</summary>
 
-Nightjar spends less time putting received video packets together. In our measurements, assembling a 30-packet HEVC picture took 7.9% less CPU time and reading the first part of a PyroWave picture took 12.5% less. These figures cover packet handling alone.
+Nightjar skips extra work when packets arrive in order or a PyroWave block is already complete. In our measurements, this step cut processing time by 8.8% for a 30-packet HEVC picture and by 12.3% for early delivery of a PyroWave picture. These figures cover packet handling alone.
+
+On Android, Nightjar can match timing reports that arrive before the picture without searching the entire frame history.
 
 </details>
 

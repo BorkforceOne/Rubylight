@@ -54,6 +54,8 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 Rubylight spends less CPU time resizing video on Linux and packing most PyroWave frames. In our measurements, resizing took 20.6% less time. Packing 4K 4:4:4 frames took 10.5% less time, while wide 1080p records took 2.5% longer. These figures describe individual processing steps.
 
+Rubylight does less work preparing packets that help recover lost video. On Windows, AMF and PyroWave now reuse the output list for each batch of pictures. Quick Sync counts padding once for both bitrate reporting and stall detection. The stream still carries the same bytes.
+
 D3D12 virtual displays sample fast copies and time every copy when the GPU falls behind. The optional RTSS limit can still respond when AMD briefly stops reporting load.
 
 </details>

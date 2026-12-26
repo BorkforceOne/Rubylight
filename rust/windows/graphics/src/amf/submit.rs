@@ -434,7 +434,7 @@ impl Encoder {
         {
             iterations += 1;
             let queried = Instant::now();
-            output.extend(self.poll_now()?);
+            self.poll_into(&mut output)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             // One lock for the count and, while the driver owns every
             // input, the wait for its release notification. Output can be
@@ -861,10 +861,9 @@ impl Encoder {
                 // drop the ones it may name.
                 self.preparing = true;
                 let queried = Instant::now();
-                let polled = self.poll_now();
+                let polled = self.poll_into(&mut output);
                 self.preparing = false;
-                let polled = polled?;
-                output.extend(polled);
+                polled?;
                 if Instant::now() >= deadline {
                     let elapsed = wait_started.elapsed();
                     let _ = self
@@ -981,7 +980,7 @@ impl Encoder {
             // Before the poll, so the frame it returns carries the newest
             // finished sample; the frames already collected stay either way.
             self.sample_dynamic();
-            output.extend(self.poll()?);
+            self.poll_into(&mut output)?;
             Ok(output)
         }
     }

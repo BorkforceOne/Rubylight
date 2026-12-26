@@ -94,10 +94,11 @@ fn affine(matrix: u64, value: u8) -> u8 {
 /// The GFNI matrices multiply in nanors' field, on any CPU.
 #[test]
 fn the_gfni_matrices_multiply_in_the_fec_field() {
-    for coefficient in 0..=255u8 {
+    for (key, &matrix) in AFFINE.iter().enumerate() {
+        let coefficient = inverse(key as u8);
         for value in 0..=255u8 {
             assert_eq!(
-                affine(AFFINE[coefficient as usize], value),
+                affine(matrix, value),
                 gf_mul(coefficient, value),
                 "{coefficient} * {value}"
             );
@@ -145,7 +146,7 @@ fn gfni_parity_matches_the_avx2_parity() {
 }
 
 /// The GFNI path's arithmetic, emulated in software on any CPU: parity built
-/// from the per-coefficient matrices matches the shipped parity, with and
+/// from the Cauchy matrices matches the shipped parity, with and
 /// without the 32-byte offset.
 #[test]
 fn parity_from_the_gfni_matrices_matches_the_shipped_parity() {
@@ -156,16 +157,16 @@ fn parity_from_the_gfni_matrices_matches_the_shipped_parity() {
         state ^= state << 17;
         state as u8
     };
-    let table: Vec<[u8; 256]> = (0..=255u8)
-        .map(|coeff| std::array::from_fn(|value| affine(AFFINE[coeff as usize], value as u8)))
+    let table: Vec<[u8; 256]> = AFFINE
+        .iter()
+        .map(|&matrix| std::array::from_fn(|value| affine(matrix, value as u8)))
         .collect();
     let emulated = |shards: &mut [Vec<u8>], data: usize, parity: usize, offset: usize| {
         let (source, dest) = shards.split_at_mut(data);
         for (row, out) in dest.iter_mut().enumerate() {
             out[offset..].fill(0);
             for (i, input) in source.iter().enumerate() {
-                let row_table =
-                    &table[INVERSES[((parity + i) as u8 ^ row as u8) as usize] as usize];
+                let row_table = &table[(parity + i) ^ row];
                 for (out, &value) in out[offset..].iter_mut().zip(&input[offset..]) {
                     *out ^= row_table[value as usize];
                 }
@@ -235,8 +236,7 @@ fn assert_parity_matches_the_scalar_reference<const OFFSET: usize>(
     }
 }
 
-/// Every row group size (4, and 1 to 3 for the rest), every tail (256-, 64-, and 32-byte
-/// chunks, then 16, 8 and single bytes), at both offsets, for every offset-32 shard length
+/// Every row group size, vector tile and partial tail at both offsets, for every offset-32 shard length
 /// from 32 to 1500 plus offset-0 remainder/tile/wire boundary lengths.
 /// Skipped in `[profile.local]` (which runs the sampled variant below) and always run in
 /// `[profile.default]`, `[profile.ci]`, and `[profile.slow]`.

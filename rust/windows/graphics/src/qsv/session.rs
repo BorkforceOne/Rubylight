@@ -11,7 +11,7 @@ use super::{
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
     stall::Stall,
     surface::{AlignedBuffer, Shape, SurfaceSlot},
-    usage::{Usage, without_padding},
+    usage::Usage,
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
@@ -882,7 +882,8 @@ impl Session {
             crate::frame_pool::copy_with_headroom(slice, headroom)
         };
         let bitrate = self.applied_bitrate_kbps;
-        if let Some(far) = self.usage.picture(&bytes, &self.coded, bitrate) {
+        let (real, far) = self.usage.picture(&bytes, &self.coded, bitrate);
+        if let Some(far) = far {
             tracing::info!(
                 bitrate_kbps = bitrate,
                 written_kbps = far.written_kbps,
@@ -890,7 +891,6 @@ impl Session {
                 "Intel Quick Sync is far from its bitrate"
             );
         }
-        let real = without_padding(&bytes);
         self.stall.picture(real, idr, self.repeat, &self.coded);
         if told {
             let quantizer = self.submission.told.QP;

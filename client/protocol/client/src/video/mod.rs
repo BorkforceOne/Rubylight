@@ -1076,17 +1076,6 @@ impl VideoReceiver {
         };
         let prev_frame = gf16.current_frame;
         let prev_dropped = gf16.assembler.frames_dropped;
-        let prev_block_count = gf16.block_count;
-        let prev_blocks_seen = gf16.blocks_seen;
-        let prev_data = gf16.data_shards;
-        let prev_parity = gf16.parity_shards;
-        let prev_received_data = gf16.received_data_shards;
-        let prev_received_parity = gf16.received_parity_shards;
-        let prev_arrived = gf16.arrived_shards;
-        let prev_fec_percentage = gf16.fec_percentage;
-        let prev_highest_seq = gf16.highest_seq;
-        let prev_next_contiguous = gf16.next_contiguous_seq;
-        let prev_missing = gf16.missing_before_highest;
         let mut parsed_header = None;
         // Validate and ingest the shard BEFORE mutating `Gf16Receive` metadata so a malformed
         // or bogus-frame packet cannot poison `current_frame`, timestamps, or `extra_flags`.
@@ -1107,35 +1096,36 @@ impl VideoReceiver {
         if assembler_frame == Some(frame_index)
             && prev_frame.is_none_or(|cur| is_before32(cur, frame_index))
         {
+            // Only the assembler has advanced. The counters still describe the old frame.
             if gf16.assembler.frames_dropped > prev_dropped {
                 if let Some(dropped_frame) = prev_frame {
-                    if prev_data > 0 {
+                    if gf16.data_shards > 0 {
                         io.sink
                             .signal(VideoSignal::FecStatus(Self::build_gf16_fec_status(
                                 dropped_frame,
-                                prev_data,
-                                prev_parity,
-                                prev_received_data,
-                                prev_received_parity,
-                                prev_blocks_seen,
-                                prev_block_count,
-                                prev_missing,
-                                prev_highest_seq,
-                                prev_next_contiguous,
-                                prev_fec_percentage,
+                                gf16.data_shards,
+                                gf16.parity_shards,
+                                gf16.received_data_shards,
+                                gf16.received_parity_shards,
+                                gf16.blocks_seen,
+                                gf16.block_count,
+                                gf16.missing_before_highest,
+                                gf16.highest_seq,
+                                gf16.next_contiguous_seq,
+                                gf16.fec_percentage,
                                 0,
                                 true,
                             )));
                     }
-                    let total = prev_data.saturating_add(prev_parity);
+                    let total = gf16.data_shards.saturating_add(gf16.parity_shards);
                     io.sink.signal(VideoSignal::FecBlock(FecBlock {
                         frame: dropped_frame,
                         block_index: 0,
                         block_count: 1,
-                        data_shards: prev_data,
-                        parity_shards: prev_parity,
-                        arrived_shards: prev_arrived,
-                        missing_shards: total.saturating_sub(prev_arrived),
+                        data_shards: gf16.data_shards,
+                        parity_shards: gf16.parity_shards,
+                        arrived_shards: gf16.arrived_shards,
+                        missing_shards: total.saturating_sub(gf16.arrived_shards),
                         unrecovered: true,
                     }));
                     self.depacketizer.notify_frame_lost(

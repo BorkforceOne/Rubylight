@@ -182,10 +182,15 @@ impl Encoder {
     /// drains every output already queued in one call without blocking.
     pub(super) fn poll_now(&mut self) -> Result<Vec<Encoded>> {
         let mut output = Vec::new();
+        self.poll_into(&mut output)?;
+        Ok(output)
+    }
+    /// Append to the submission's earlier output, including capacity and input-full drains.
+    pub(super) fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
         loop {
             self.unit_held = false;
             let before = output.len();
-            let more = self.poll_once(&mut output)?;
+            let more = self.poll_once(output)?;
             if self.in_flight.is_empty() {
                 // The stream thread polls only while frames are in flight, so
                 // the poll that took the last one stops the output thread too;
@@ -193,7 +198,7 @@ impl Encoder {
                 if let Some(thread) = &self.output_thread {
                     thread.want(false);
                 }
-                return Ok(output);
+                return Ok(());
             }
             let drain = if self.output_thread.is_some() {
                 more
@@ -203,7 +208,7 @@ impl Encoder {
                 self.unit_held && output.len() == before
             };
             if !drain {
-                return Ok(output);
+                return Ok(());
             }
         }
     }

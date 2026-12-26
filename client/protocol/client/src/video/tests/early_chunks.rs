@@ -190,6 +190,28 @@ fn a_chunk_leaves_with_its_packet_not_with_its_block() {
 }
 
 #[test]
+fn trailing_parity_can_skip_buffering_but_the_next_blocks_repair_cannot() {
+    let mut host = Blocks::new();
+    let mut rx = records(true);
+    let mut events = Vec::new();
+    let blocks = host.frame(&[4, 4], 3);
+    for packet in &blocks[0][..4] {
+        rx.receive(packet, 7, &mut events);
+    }
+    assert!(rx.queue.rejects_datagram(&blocks[0][4]));
+    rx.receive(&blocks[1][0], 8, &mut events);
+    assert!(rx.queue.rejects_datagram(&blocks[1][0]));
+    for packet in &blocks[1][2..] {
+        assert!(!rx.queue.rejects_datagram(packet));
+        rx.receive(packet, 9, &mut events);
+    }
+    assert_eq!(rx.stats().packets_recovered, 1);
+    assert_eq!(frames(&events).len(), 1);
+    assert_chunks_make_the_frames(&events);
+    assert!(rx.queue.rejects_datagram(&blocks[1][4]));
+}
+
+#[test]
 fn a_hole_holds_the_chunks_until_parity_fills_it() {
     let mut host = Blocks::new();
     let mut rx = records(true);

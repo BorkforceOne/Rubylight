@@ -434,6 +434,11 @@ impl Depacketizer {
         }
 
         self.last_packet_in_stream = stream_packet_index;
+        // Only the first and last packets carry framing work beyond the continuity check.
+        if !first_packet && !last_packet {
+            self.queue_fragment(data);
+            return;
+        }
 
         let mut frame_header_size = 0;
         // The first packet's prefix SEI after the AUD, which the decoder gets (HDR10+ among it).
