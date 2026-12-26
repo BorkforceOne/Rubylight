@@ -2,6 +2,21 @@
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.
 
+Modifications to ported code on 2026-12-27
+
+RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
+updated Nightjar's Moonlight connection setup in client/protocol/client/src/
+session/start.rs and rtsp/{mod.rs,handshake.rs,transport.rs,tests/parallel.rs},
+and input scheduling in input/queue/{poll.rs,repeat.rs,send.rs,repeat/tests.rs,
+tests/order.rs} with control/driver/direct_input.rs. The moonlight-common-c
+attribution below applies.
+
+Nightjar added single-packet recovery to the shared decoder in
+client/protocol/wire/src/fec.rs with fec/engine.rs. The Punktfunk and
+reed-solomon-simd attributions below apply. Rubylight updated PyroWave
+packet pacing in rust/host/stream/src/pyrowave_send/transport.rs. The
+PyroWave protocol attribution below applies.
+
 Modifications to ported code on 2026-12-26
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
