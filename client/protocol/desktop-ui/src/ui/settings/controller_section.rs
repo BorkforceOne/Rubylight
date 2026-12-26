@@ -408,6 +408,8 @@ pub(super) fn draw_controller_section(
             s.stream_menu_buttons.get(&hotkey) != rows.defaults.stream_menu_buttons.get(&hotkey);
         rows.defer_reset();
         rows.custom_reset(en("Default"), differs);
+        // All four buttons share a setting, but each has its own focus and Reset.
+        rows.action(hotkey.cap());
         setting_row(
             ui,
             s,

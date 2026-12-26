@@ -239,6 +239,7 @@ pub(super) fn draw_advanced_sections(
             response
         };
         rows.action("steamgriddb_key");
+        rows.held = !game_info_keys.steamgriddb.trim().is_empty();
         setting_row(
             ui,
             s,
@@ -253,6 +254,7 @@ pub(super) fn draw_advanced_sections(
             },
         );
         rows.action("igdb_client_id");
+        rows.held = !game_info_keys.igdb_client_id.trim().is_empty();
         setting_row(
             ui,
             s,

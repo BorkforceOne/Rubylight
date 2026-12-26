@@ -10,6 +10,7 @@ import android.preference.PreferenceScreen;
 
 import com.limelight.PcViewLifecycleTest;
 import com.limelight.R;
+import com.limelight.binding.input.WheelSlots;
 
 import org.junit.After;
 import org.junit.Before;
@@ -115,6 +116,15 @@ public class SettingsCustomizedTest {
         assertTrue(changed(PreferenceConfiguration.FPS_PREF_STRING));
         assertTrue(changed(PreferenceConfiguration.BITRATE_PREF_STRING));
         assertFalse("the bitrate's row says it", changed(StreamSettings.AUTOMATIC_BITRATE_KEY));
+    }
+
+    @Test
+    public void wheelUsesItsSavedPlaces() {
+        assertFalse(changed("radial_wheel_places"));
+        prefs.edit().putString(WheelSlots.PREF, "[\"action:disconnect\"]").commit();
+        assertTrue(changed("radial_wheel_places"));
+        prefs.edit().putString(WheelSlots.PREF, "").commit();
+        assertFalse(changed("radial_wheel_places"));
     }
 
     private boolean changed(String key) {

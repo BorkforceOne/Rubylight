@@ -2456,6 +2456,38 @@ fn click_customized(f: &mut Frames) {
     click_text(f, "Customized only");
 }
 
+#[test]
+fn customized_only_keeps_one_control_center_button_after_reset() {
+    use nightjar_policy::stream_menu::{Hotkey, NO_TILE};
+    let mut f = fresh_settings(1280.0);
+    f.l.settings = Settings::default();
+    f.l.settings
+        .stream_menu_buttons
+        .insert(Hotkey::X, NO_TILE.into());
+    f.settle();
+    click_customized(&mut f);
+    f.settle();
+    assert_eq!(setting_keys(&f), ["stream_menu_buttons"]);
+    assert!(shows(&f, "X in the Control Center"));
+    click_text(&mut f, "Reset");
+    assert!(f.l.settings.stream_menu_buttons.is_empty());
+    assert_eq!(setting_keys(&f), ["stream_menu_buttons"]);
+    assert!(shows(&f, "X in the Control Center"));
+}
+
+#[test]
+fn customized_only_includes_configured_artwork_sources() {
+    let mut f = fresh_settings(1280.0);
+    f.l.settings = Settings::default();
+    f.l.game_info_keys.steamgriddb = "key".into();
+    f.l.game_info_keys.igdb_client_id = "id".into();
+    f.settle();
+    click_customized(&mut f);
+    assert!(shows(&f, "SteamGridDB API key"));
+    assert!(shows(&f, "IGDB client ID"));
+    assert!(!shows(&f, "IGDB client secret"));
+}
+
 /// The switch lists what was changed from its default, from every section and out of every fold,
 /// and nothing else. A row set back to its default stays until the switch is turned on again.
 #[test]

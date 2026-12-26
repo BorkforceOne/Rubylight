@@ -509,7 +509,8 @@ pub(in crate::ui) fn setting_row(
     );
     let id = keys.first().copied().or(action).unwrap_or_default();
     let has_reason = reason.is_some();
-    let kept_id = egui::Id::unique(("setting row in use", id));
+    let row_id = action.unwrap_or(id);
+    let kept_id = egui::Id::unique(("setting row in use", row_id));
     if !rows.accepts(id) {
         let _ = rows.preview.take();
         let _ = rows.preview_override.take();
@@ -556,7 +557,7 @@ pub(in crate::ui) fn setting_row(
         Some((_, overrides)) => !keys.is_empty() && overrides.has(keys),
         None => changed,
     };
-    if rows.left_out(id, customized) {
+    if rows.left_out(row_id, customized) {
         let _ = rows.preview.take();
         let _ = rows.preview_override.take();
         if in_use_id.is_some() {
