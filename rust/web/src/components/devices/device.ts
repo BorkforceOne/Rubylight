@@ -1,4 +1,5 @@
 // Paired-device permissions and the editable form of a device's settings.
+import type { Tristate } from '../TristateField.svelte';
 import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
 import { grantsValue, readGrants, type FolderGrants } from '../../lib/shared-folders';
@@ -83,7 +84,7 @@ export interface Draft {
   virtual_display_layout_set_by_user: boolean;
   /** The app or host layout a layout learned from a stream replaced; empty for a layout the user picked or none. */
   virtual_display_layout_learned_over: string;
-  prefer_10bit_sdr: '' | 'on' | 'off';
+  prefer_10bit_sdr: Tristate;
   hdr_profile: string;
   allow_client_commands: boolean;
   /** The controls use an empty string for "follow the host". */
@@ -91,9 +92,9 @@ export interface Draft {
   display: Record<DisplayOverride, string>;
   gamepad: string;
   ltr_frames: string;
-  audio: Record<AudioOverride, '' | 'on' | 'off'>;
+  audio: Record<AudioOverride, Tristate>;
   audio_sink: string;
-  couch: Record<CouchOverride, string>;
+  couch: Record<CouchOverride, string> & { couch_menu: Tristate };
   /** Original types and spellings for the controls above, including values this editor cannot show. */
   stored_overrides: Readonly<Record<string, unknown>>;
   /** Everything else, including the settings edited in the override cascade. */
@@ -189,7 +190,7 @@ export const AUDIO_OVERRIDES = [
 export type AudioOverride = (typeof AUDIO_OVERRIDES)[number];
 
 /** A stored sound override as its select shows it: as the host reads it, a boolean or its word. */
-function shownAudio(value: unknown): '' | 'on' | 'off' {
+function shownAudio(value: unknown): Tristate {
   const on = flag(value);
   return on === null ? '' : on ? 'on' : 'off';
 }

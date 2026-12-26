@@ -4,6 +4,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import { backgroundSwitchLocked } from '../../lib/background-start';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
@@ -404,28 +405,18 @@
   <details class="override" bind:open={soundOpen}><summary>Sound</summary>
   <section>
     <div class="form-grid">
-      <Field
+      <TristateField
         label="Stream audio"
         id="{uid}-stream-audio"
         hint="Send PC audio to this device instead of the global setting. Choose Off for video-only remote monitor streams."
-      >
-        <select id="{uid}-stream-audio" class="select" bind:value={draft.audio.stream_audio}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
-      <Field
+        bind:value={draft.audio.stream_audio}
+      />
+      <TristateField
         label="Keep PC audio playing"
         id="{uid}-play-audio-on-pc"
         hint="Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."
-      >
-        <select id="{uid}-play-audio-on-pc" class="select" bind:value={draft.audio.play_audio_on_pc}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
+        bind:value={draft.audio.play_audio_on_pc}
+      />
       <Field
         label="Audio output device"
         id="{uid}-audio-sink"
@@ -442,28 +433,18 @@
           {/each}
         </select>
       </Field>
-      <Field
+      <TristateField
         label="Night mode"
         id="{uid}-night"
         hint="Reduces loud spikes and boosts quiet dialogue for this device."
-      >
-        <select id="{uid}-night" class="select" bind:value={draft.audio.audio_night_mode}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
-      <Field
+        bind:value={draft.audio.audio_night_mode}
+      />
+      <TristateField
         label="Headphone surround"
         id="{uid}-surround"
         hint="Converts PC surround sound into directional stereo audio for headphones on this device. Turn off for speakers."
-      >
-        <select id="{uid}-surround" class="select" bind:value={draft.audio.audio_headphone_surround}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
+        bind:value={draft.audio.audio_headphone_surround}
+      />
     </div>
   </section>
   </details>
@@ -567,17 +548,12 @@
   <details class="override"><summary>HDR overrides</summary>
   <section>
     <div class="form-grid">
-      <Field
+      <TristateField
         label="Prefer 10-bit SDR"
         id="{uid}-sdr"
         hint="Sends 10-bit SDR instead of HDR when this device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
-      >
-        <select id="{uid}-sdr" class="select" bind:value={draft.prefer_10bit_sdr}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
+        bind:value={draft.prefer_10bit_sdr}
+      />
       {#if !linuxHost}
       <Field
         label="HDR color profile"

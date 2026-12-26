@@ -1,5 +1,6 @@
 <script lang="ts">
   import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import { COUCH_KEYBOARD_CHORDS, COUCH_OPEN_WITH_OPTIONS, COUCH_TEXT_SCALES, type Draft } from './device';
 
   let {
@@ -20,17 +21,12 @@
 </script>
 
 <div class="form-grid">
-  <Field
+  <TristateField
     label="Couch menu"
     id="{uid}-couch"
     hint="On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons."
-  >
-    <select id="{uid}-couch" class="select" bind:value={draft.couch.couch_menu}>
-      <option value="">Use the host setting</option>
-      <option value="on">On</option>
-      <option value="off">Off</option>
-    </select>
-  </Field>
+    bind:value={draft.couch.couch_menu}
+  />
   <Field
     label="Couch menu triggers"
     id="{uid}-couch-open"

@@ -4,7 +4,7 @@
   // it says where to download them; a feature this PC does not offer says why
   // instead of showing its controls.
   import Banner from '../Banner.svelte';
-  import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import NumberField from './NumberField.svelte';
   import type { NvidiaEnhancements } from '../../lib/api';
   import { link } from '../../lib/router.svelte';
@@ -25,17 +25,12 @@
     <section aria-labelledby="{uid}-hdr">
       <h3 id="{uid}-hdr">RTX HDR</h3>
       {#if offered.rtx_hdr}
-        <Field label="RTX HDR" id="{uid}-hdr-on" hint="Converts SDR games to HDR when streaming in HDR (adds GPU load on every frame).">
-          <select
-            id="{uid}-hdr-on"
-            class="select"
-            bind:value={() => draft.tristate('rtx-hdr'), (value) => draft.setTristate('rtx-hdr', value)}
-          >
-            <option value="">Use the host setting</option>
-            <option value="on">On</option>
-            <option value="off">Off</option>
-          </select>
-        </Field>
+        <TristateField
+          label="RTX HDR"
+          id="{uid}-hdr-on"
+          hint="Converts SDR games to HDR when streaming in HDR (adds GPU load on every frame)."
+          bind:value={() => draft.tristate('rtx-hdr'), (value) => draft.setTristate('rtx-hdr', value)}
+        />
         <div class="numbers">
           <NumberField {draft} key="rtx-hdr-sdr-brightness" label="SDR brightness" hint="Boosts SDR brightness (0 to 100; 0 is unchanged)." placeholder="Host setting" />
           <NumberField {draft} key="rtx-hdr-contrast" label="Contrast" hint="−100 to 100 (0 is neutral)." placeholder="Host setting" />
@@ -52,17 +47,12 @@
     <section aria-labelledby="{uid}-video">
       <h3 id="{uid}-video">RTX Video enhancement</h3>
       {#if offered.rtx_video}
-        <Field label="RTX Video enhancement" id="{uid}-video-on" hint="Sharpens and cleans up the stream picture before encoding. Adds delay to every picture, more at higher resolutions.">
-          <select
-            id="{uid}-video-on"
-            class="select"
-            bind:value={() => draft.tristate('rtx-video'), (value) => draft.setTristate('rtx-video', value)}
-          >
-            <option value="">Use the host setting</option>
-            <option value="on">On</option>
-            <option value="off">Off</option>
-          </select>
-        </Field>
+        <TristateField
+          label="RTX Video enhancement"
+          id="{uid}-video-on"
+          hint="Sharpens and cleans up the stream picture before encoding. Adds delay to every picture, more at higher resolutions."
+          bind:value={() => draft.tristate('rtx-video'), (value) => draft.setTristate('rtx-video', value)}
+        />
         <div class="numbers">
           <NumberField {draft} key="rtx-video-intensity" label="Strength" hint="How strongly it works, 0 to 100; 0 leaves the picture unchanged." placeholder="Host setting" />
           <NumberField {draft} key="rtx-video-scale" label="Processing scale" unit="%" hint="Model scale, 50 to 100 in 5% steps; lower reduces the delay and GPU load." placeholder="Host setting" />

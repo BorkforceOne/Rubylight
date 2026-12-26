@@ -2,6 +2,7 @@
   // Lossless Scaling for this app: scaling and frame generation in the profile
   // the host writes into Lossless Scaling while the app runs.
   import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import Toggle from '../Toggle.svelte';
   import { link } from '../../lib/router.svelte';
   import ChoiceField, { type Choice } from './ChoiceField.svelte';
@@ -152,24 +153,16 @@
         placeholder="8"
         unit="s"
       />
-      <Field label="Use Lossless Scaling auto-scale" id="{uid}-auto-detect">
-        <select
-          id="{uid}-auto-detect"
-          class="select"
-          aria-describedby="{uid}-auto-detect-hint"
-          bind:value={() => draft.tristate('lossless-scaling-legacy-auto-detect'),
-          (value) => draft.setTristate('lossless-scaling-legacy-auto-detect', value)}
-        >
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
+      <TristateField
+        label="Use Lossless Scaling auto-scale" id="{uid}-auto-detect"
+        bind:value={() => draft.tristate('lossless-scaling-legacy-auto-detect'), (value) => draft.setTristate('lossless-scaling-legacy-auto-detect', value)}
+      >
         <p class="hint" id="{uid}-auto-detect-hint">
           Lets Lossless Scaling trigger automatically instead of Rubylight pressing its hotkey (keeps its window open).
           Try On if scaling fails to activate. Host setting:
           <a href="/settings/games#lossless-scaling" use:link>Settings › Games</a>.
         </p>
-      </Field>
+      </TristateField>
     </div>
     <div class="toggles">
       <Toggle

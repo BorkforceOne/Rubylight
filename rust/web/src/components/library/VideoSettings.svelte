@@ -1,7 +1,7 @@
 <script lang="ts">
   import { linuxHost } from '../../lib/platform';
   import { linuxGamepad } from '../../lib/schema/linux';
-  import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import Toggle from '../Toggle.svelte';
   import ChoiceField, { type Choice } from './ChoiceField.svelte';
   import type { AppDraft } from './draft.svelte';
@@ -39,21 +39,12 @@
 
 <div class="video">
   <div class="form-grid">
-    <Field
+    <TristateField
       label="Prefer 10-bit SDR"
       id="{uid}-sdr"
       hint="Sends 10-bit SDR instead of HDR when a device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
-    >
-      <select
-        id="{uid}-sdr"
-        class="select"
-        bind:value={() => draft.tristate('prefer-10bit-sdr'), (value) => draft.setTristate('prefer-10bit-sdr', value)}
-      >
-        <option value="">Use the host setting</option>
-        <option value="on">On</option>
-        <option value="off">Off</option>
-      </select>
-    </Field>
+      bind:value={() => draft.tristate('prefer-10bit-sdr'), (value) => draft.setTristate('prefer-10bit-sdr', value)}
+    />
     <ChoiceField
       {draft}
       key="frame-generation-mode"
@@ -70,21 +61,12 @@
       hint="Controller model shown to games for this app. Automatic matches each client’s physical controller; choose Xbox Series or DualSense (USB/IP) if a game has phantom camera drift."
       options={linuxHost ? GAMEPADS.filter(linuxGamepad) : GAMEPADS}
     />
-    <Field
+    <TristateField
       label="Native pen and touch"
       id="{uid}-native-pen-touch"
       hint={linuxHost ? 'Send pen and touchscreen input directly to the desktop.' : 'Send stylus and touchscreen input directly to Windows as native pen and touch events. Turn off to fall back to mouse input.'}
-    >
-      <select
-        id="{uid}-native-pen-touch"
-        class="select"
-        bind:value={() => draft.tristate('native-pen-touch'), (value) => draft.setTristate('native-pen-touch', value)}
-      >
-        <option value="">Use the host setting</option>
-        <option value="on">On</option>
-        <option value="off">Off</option>
-      </select>
-    </Field>
+      bind:value={() => draft.tristate('native-pen-touch'), (value) => draft.setTristate('native-pen-touch', value)}
+    />
   </div>
 
   <div class="toggles">

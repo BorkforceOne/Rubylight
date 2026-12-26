@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
+  import TristateField from '../TristateField.svelte';
   import Icon from '../Icon.svelte';
   import PageHeader from '../PageHeader.svelte';
   import Panel from '../Panel.svelte';
@@ -563,23 +564,16 @@
             {/if}
           </div>
           <div class="form-grid behaviour-numbers">
-            <Field label="Close app on disconnect" id="{uid}-terminate">
-              <select
-                id="{uid}-terminate"
-                class="select"
-                aria-describedby="{uid}-terminate-hint"
-                bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
-              >
-                <option value="">Use the host setting</option>
-                <option value="on">On</option>
-                <option value="off">Off</option>
-              </select>
+            <TristateField
+              label="Close app on disconnect" id="{uid}-terminate"
+              bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
+            >
               <p class="hint" id="{uid}-terminate-hint">
                 On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
                 resume later. Host setting:
                 <a href={APP_BEHAVIOR} use:link>Settings › Games</a>.
               </p>
-            </Field>
+            </TristateField>
             <NumberField
               {draft}
               key="exit-timeout"
