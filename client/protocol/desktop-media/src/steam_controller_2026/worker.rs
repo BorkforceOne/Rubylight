@@ -612,7 +612,7 @@ impl DeviceActor {
     fn spawn(
         dev: WorkerDevice,
         opened: WorkerEvent,
-        shared: Arc<WorkerShared>,
+        shared: &Arc<WorkerShared>,
         epoch: u64,
         ble_keepalive_interval: Duration,
         state_silence: Duration,
@@ -621,27 +621,33 @@ impl DeviceActor {
         let seen_generation = dev.seen_generation;
         let actor = Arc::new(ActorShared::default());
         let thread_actor = Arc::clone(&actor);
+        let thread_shared = Arc::clone(shared);
+        // The reader takes the mailbox before its first read. Keep it waiting
+        // until the scanner has published Opened in device enumeration order.
+        let starting = actor.mailbox.lock().unwrap_or_else(|p| p.into_inner());
         let path = info.path.clone();
         match std::thread::Builder::new()
             .name("nightjar-sc26".into())
             .spawn(move || {
-                // The manager must know the handle before its first link or disconnect.
-                push_worker_event(&shared, opened);
                 run_device_actor(
                     dev,
-                    shared,
+                    thread_shared,
                     thread_actor,
                     epoch,
                     ble_keepalive_interval,
                     state_silence,
                 );
             }) {
-            Ok(thread) => Some(Self {
-                info,
-                seen_generation,
-                actor,
-                thread: Some(thread),
-            }),
+            Ok(thread) => {
+                push_worker_event(shared, opened);
+                drop(starting);
+                Some(Self {
+                    info,
+                    seen_generation,
+                    actor,
+                    thread: Some(thread),
+                })
+            }
             Err(error) => {
                 eprintln!("nightjar: SC26 device actor thread failed for {path}: {error}",);
                 None
@@ -1293,7 +1299,7 @@ fn run_sc26_worker(
                         initial_input: initial.initial_input,
                         initial_battery: initial.initial_battery,
                     },
-                    Arc::clone(&shared),
+                    &shared,
                     epoch,
                     ble_keepalive_interval,
                     state_silence,
