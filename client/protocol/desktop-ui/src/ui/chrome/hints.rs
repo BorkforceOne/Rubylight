@@ -1,5 +1,5 @@
 //! The button hints: what Go and More do to what has the focus, on the keys of the device in the hand.
-//! They have a line of their own at the page's foot, so they never stand over it.
+//! On a TV the page continues beneath the hints while the focused row stays above them.
 
 use super::*;
 use crate::glyphs;

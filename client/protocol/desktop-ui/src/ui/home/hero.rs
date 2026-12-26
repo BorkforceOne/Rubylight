@@ -320,7 +320,9 @@ impl Launcher {
         });
         focus_ring(
             ui,
-            placed.title.expand2(vec2(8.0, 0.0)),
+            placed
+                .title
+                .expand2(vec2(8.0, if self.tv { 0.0 } else { 2.0 })),
             &title,
             radius::CONTROL,
         );

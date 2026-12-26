@@ -825,7 +825,7 @@ fn shoot_page(f: &mut Frames, name: &str) {
 #[test]
 fn a_tv_shows_the_last_two_rows_whole() {
     use crate::config::HomeLayout;
-    for all_games in [false, true] {
+    for (all_games, search) in [(false, false), (true, false), (true, true)] {
         let mut f = on_an_apple_tv();
         let library = Arc::make_mut(f.hosts.list[0].native.library.as_mut().unwrap());
         library.revision = "end".into();
@@ -841,7 +841,7 @@ fn a_tv_shows_the_last_two_rows_whole() {
         }
         f.l.settings.home_layout = HomeLayout::Grid;
         if all_games {
-            f.l.search_open = true;
+            f.l.search_open = search;
             f.l.go(Screen::AllGames);
         }
         rest(&mut f);
@@ -861,9 +861,13 @@ fn a_tv_shows_the_last_two_rows_whole() {
             rect_of(&f, above.expect("a row")),
             rect_of(&f, last.expect("a row")),
         );
-        shoot_page(&mut f, &format!("list-end-{all_games}"));
-        let what = format!("all games {all_games}: {above:?} {last:?} {page:?}");
+        shoot_page(&mut f, &format!("list-end-{all_games}-{search}"));
+        let what = format!("all games {all_games}, search {search}: {above:?} {last:?} {page:?}");
         assert!(above.bottom() < last.top(), "{what}");
+        assert!(
+            last.height() >= cover_height(last.width()) + Caption::NAME.height() - 1.0,
+            "the last cover still has its name after the heading scrolls away: {what}"
+        );
         assert!(above.top() >= frame::room_top(&f.ctx), "{what}");
         let air = page.bottom() - last.bottom();
         assert!((air - frame::NAMES_AIR).abs() <= 1.0, "{what}");
@@ -914,6 +918,7 @@ fn a_tvs_bar_scrolls_away_with_the_games() {
         assert_eq!(rect_of(&f, bar), shown, "{screen:?}");
     }
 }
+
 /// The ring round a heading keeps clear of the covers under it and of what is over it.
 #[test]
 fn a_headings_focus_ring_touches_nothing() {
@@ -931,10 +936,7 @@ fn a_headings_focus_ring_touches_nothing() {
         rest(&mut f);
     }
     assert!(on_heading(&f), "{:?}", f.l.focused_key);
-    if let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS").map(std::path::PathBuf::from) {
-        std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
-        f.shoot(&dir, "heading-ring");
-    }
+    shoot_page(&mut f, "heading-ring");
     let row = rect_of(&f, focused(&f).expect("a focus"));
     let rings = meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get());
     let ring = rings
@@ -958,7 +960,6 @@ fn ring_round(f: &mut Frames, id: Id) -> Rect {
         .find(|ring| ring.contains(at.center()) && ring.height() < at.height() * 1.5)
         .expect("a ring")
 }
-
 
 /// The ring round the stage's title keeps clear of the words over and under it and of Play.
 #[test]

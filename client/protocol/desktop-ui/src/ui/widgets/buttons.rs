@@ -509,7 +509,7 @@ pub(in crate::ui) fn quiet_icon(
     label: &str,
     enabled: bool,
 ) -> Response {
-    contextual_icon(ui, rect, 0.0, id, glyph, label, enabled, true)
+    quiet_icon_inset(ui, rect, 0.0, id, glyph, label, enabled)
 }
 
 /// [`quiet_icon`] with no room around it: its focus ring goes round `rect` less `inset`.
@@ -520,22 +520,7 @@ pub(in crate::ui) fn quiet_icon_inset(
     id: Id,
     glyph: Icon,
     label: &str,
-) -> Response {
-    contextual_icon(ui, rect, inset, id, glyph, label, true, true)
-}
-
-/// A contextual action remains in the tab order and accessibility tree while its parent is at rest.
-/// Pointer, touch and keyboard always reveal the target.
-#[allow(clippy::too_many_arguments)]
-fn contextual_icon(
-    ui: &mut Ui,
-    rect: Rect,
-    inset: f32,
-    id: Id,
-    glyph: Icon,
-    label: &str,
     enabled: bool,
-    active: bool,
 ) -> Response {
     let sense = if enabled {
         Sense::click()
@@ -548,13 +533,6 @@ fn contextual_icon(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let feel = glass::feel(ui.ctx(), &response, 1.0, 1.0);
-    if !(active
-        || response.hovered()
-        || response.has_focus()
-        || super::super::safe_area::is_touch_device(ui.ctx()))
-    {
-        return response;
-    }
     let rect = glass::scaled_rect(rect, feel.scale);
     let mut shapes = Vec::new();
     paint_lift(

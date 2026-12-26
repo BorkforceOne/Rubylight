@@ -299,7 +299,7 @@ impl Launcher {
         if listed.chips.chips.is_empty() {
             let words = tr("Loading the games…");
             let least = self.grid_cover(ui.ctx());
-            loading_covers(ui, words, LOADING_ROWS, !self.tv, least);
+            loading_covers(ui, words, LOADING_ROWS, true, least);
             return;
         }
         want_facts(ui.ctx(), &listed.library, view, commands);
@@ -334,11 +334,10 @@ impl Launcher {
             }
         }
         let line_of = |row: usize| &shown[grid.row(row, shown.len())];
-        // A TV says the focused game's name in the page's head, unless the search has its field there.
-        let bare = self.tv && !self.search_in_head();
+        // The page heading scrolls away, so every cover needs its own name.
         let caption = |row: usize| {
             let badges = line_of(row).iter().map(|&n| home::badge_of(&pool[n]));
-            Caption::for_row(bare, badges)
+            Caption::for_row(false, badges)
         };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = grid.row_gap;
@@ -363,10 +362,9 @@ impl Launcher {
                 },
             );
         });
-        let last = grid.rows(shown.len()) - 1;
-        let names = self.tv && caption(last).lines > 0;
-        frame::ends_in_names(ui.ctx(), names);
-        if !names {
+        if self.tv {
+            frame::ends_in_names(ui.ctx(), true);
+        } else {
             ui.add_space(grid.row_gap + space::L);
         }
     }

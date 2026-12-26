@@ -216,7 +216,11 @@ impl Launcher {
         );
         shapes.extend(icons::shapes(Icon::Right, chevron, quiet));
         ui.painter().extend(shapes);
-        let inset = glass::focus_reach(ui.ctx()) + RING_AIR;
+        let inset = if self.tv {
+            glass::focus_reach(ui.ctx()) + RING_AIR
+        } else {
+            4.0
+        };
         focus_ring(
             ui,
             press.shrink2(vec2(0.0, inset)),
@@ -235,7 +239,8 @@ impl Launcher {
             );
             let said = tr("View");
             let id = Id::unique("home-view");
-            let view = quiet_icon_inset(ui, rect, inset, id, Icon::Sliders, said);
+            let inset = if self.tv { inset } else { 0.0 };
+            let view = quiet_icon_inset(ui, rect, inset, id, Icon::Sliders, said, true);
             self.focus_item(&view, "home-view", false);
             if view.clicked() {
                 self.open_menu(Dialog::HomeView, Anchor::Below(rect), "home-view".into());

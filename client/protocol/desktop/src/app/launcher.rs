@@ -1892,12 +1892,12 @@ impl App {
             }
             return;
         }
-        let once_per_refresh = cfg!(target_os = "tvos") || ios_bridge::known_foldable();
         let repaint_due = animations_seen_now && {
             let frame = Duration::from_secs_f32(1.0 / display_of(self.window).refresh_hz.max(30.0));
-            self.gui
-                .repaint_in(frame)
-                .is_some_and(|wait| repaint_is_due(wait, frame, once_per_refresh))
+            self.gui.repaint_in(frame).is_some_and(|wait| {
+                let once_per_refresh = cfg!(target_os = "tvos") || ios_bridge::known_foldable();
+                repaint_is_due(wait, frame, once_per_refresh)
+            })
         };
         if !should_run_launcher_ui(LauncherUiGate {
             shown: shown_now,
