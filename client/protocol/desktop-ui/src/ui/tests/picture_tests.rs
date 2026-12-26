@@ -323,20 +323,17 @@ fn a_choice_counts_for_the_copies_the_card_stands_for() {
         app: PLAYED_GAME,
         favourite: false,
     };
-    // One copy is hidden. The action still applies to it, even after the visible list is cached.
+    // A changed library refreshes the cache once. Its hidden copy still gets the new picture.
     let all = console::hide_keys(&sources, host.id, PLAYED_GAME);
     f.l.hidden_games = all[1..].to_vec();
-    let merged = f.l.library.get(&sources, &f.l.hidden_games);
-    assert_eq!(
-        merged
-            .shown_entry_for(host.id, PLAYED_GAME)
-            .unwrap()
-            .copies
-            .len(),
-        1
-    );
+    let before = f.l.library.merges();
     let keys = hide_keys_of(&f.l, host, game, &sources);
     assert_eq!(keys, all);
+    assert_eq!(f.l.library.merges(), before + 1);
+    let merged = f.l.library.get(&sources, &f.l.hidden_games);
+    let shown = merged.shown_entry_for(host.id, PLAYED_GAME).unwrap();
+    assert_eq!(shown.copies.len(), 1);
+    assert_eq!(f.l.library.merges(), before + 1);
     let copies = |only_here| -> Vec<(String, u32)> {
         let of = picture_of(host, game, &keys, only_here).unwrap();
         of.copies.into_iter().map(|c| (c.host, c.app_id)).collect()
