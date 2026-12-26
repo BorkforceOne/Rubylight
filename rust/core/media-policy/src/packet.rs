@@ -538,6 +538,7 @@ impl VideoPacketizer {
             Some(fec),
             None,
             options,
+            Self::fill_block,
         )?;
         let blocks = std::iter::from_fn(move || {
             let mut packets = pool.map(BlockPool::take).unwrap_or_default();
@@ -570,7 +571,7 @@ impl VideoPacketizer {
         pool: Option<&'a SlabPool>,
         options: FrameOptions,
     ) -> Result<(usize, bool, impl Iterator<Item = Result<PacketSlab>> + 'a)> {
-        let (count, limited, mut next) = self.frame_slab_blocks_with_options(
+        let (count, limited, mut next) = self.frame_blocks_with_options(
             payload.into(),
             true,
             false,
@@ -579,6 +580,7 @@ impl VideoPacketizer {
             Some(fec),
             None,
             options,
+            Self::fill_block_slab,
         )?;
         let blocks = std::iter::from_fn(move || {
             let mut slab = pool.map(SlabPool::take).unwrap_or_default();
@@ -711,6 +713,7 @@ impl VideoPacketizer {
             None,
             Some(plan),
             options,
+            Self::fill_block,
         )?;
         Ok((count, next))
     }
@@ -732,15 +735,16 @@ impl VideoPacketizer {
         options: FrameOptions,
     ) -> Result<(usize, impl FnMut(&mut PacketSlab) -> Result<usize> + 'a)> {
         self.validate_packetizer_parameters()?;
-        let (count, _, next) = self.frame_slab_blocks_with_options(
+        let (count, _, next) = self.frame_blocks_with_options(
             payload.into(),
             idr,
             after_invalidation,
             timestamp,
             latency_us,
             None,
-            Some(plan.clone()),
+            Some(plan),
             options,
+            Self::fill_block_slab,
         )?;
         Ok((count, next))
     }
@@ -765,15 +769,16 @@ impl VideoPacketizer {
         self.validate_packetizer_parameters()?;
         let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
         let plan = self.conventional_plan_for_header(payload.len(), header_len);
-        let (count, _, next) = self.frame_slab_blocks_with_options(
+        let (count, _, next) = self.frame_blocks_with_options(
             payload.into(),
             idr,
             after_invalidation,
             timestamp,
             latency_us,
             None,
-            Some(plan.clone()),
+            Some(&plan),
             options,
+            Self::fill_block_slab,
         )?;
         Ok((count, plan, next))
     }
@@ -798,15 +803,16 @@ impl VideoPacketizer {
         self.validate_packetizer_parameters()?;
         let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
         let plan = self.conventional_plan_for_header(payload.len(), header_len);
-        let (count, _, mut next) = self.frame_slab_blocks_with_options(
+        let (count, _, mut next) = self.frame_blocks_with_options(
             payload.into(),
             idr,
             after_invalidation,
             timestamp,
             latency_us,
             None,
-            Some(plan.clone()),
+            Some(&plan),
             options,
+            Self::fill_block_slab,
         )?;
         let blocks = std::iter::from_fn(move || {
             let mut slab = pool.map(SlabPool::take).unwrap_or_default();
@@ -869,6 +875,7 @@ impl VideoPacketizer {
             pyrowave,
             None,
             options,
+            Self::fill_block,
         )?;
         let mut packets = Vec::with_capacity(count);
         loop {
@@ -905,10 +912,13 @@ impl VideoPacketizer {
             pyrowave,
             conventional,
             FrameOptions::default().with_capture_start(capture_start_us),
+            Self::fill_block,
         )
     }
+    /// Both packet vectors and contiguous slabs use the same frame plan. Only the
+    /// final block writer depends on the destination storage.
     #[allow(clippy::too_many_arguments)]
-    fn frame_blocks_with_options<'a>(
+    fn frame_blocks_with_options<'a, B, F>(
         &'a mut self,
         payload: Payload<'a>,
         idr: bool,
@@ -918,11 +928,15 @@ impl VideoPacketizer {
         pyrowave: Option<PyrowaveFec>,
         conventional: Option<&ConventionalPlan>,
         options: FrameOptions,
+        fill: F,
     ) -> Result<(
         usize,
         bool,
-        impl FnMut(&mut PacketBlock) -> Result<usize> + 'a,
-    )> {
+        impl FnMut(&mut B) -> Result<usize> + 'a + use<'a, B, F>,
+    )>
+    where
+        F: Fn(&mut Self, &BlockFill<'_>, &mut PayloadCursor<'_>, &mut B) -> Result<usize> + 'a,
+    {
         self.validate_packetizer_parameters()?;
         let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
         let block_size = self.packet_size + 16;
@@ -1008,14 +1022,18 @@ impl VideoPacketizer {
                 + 8
                 + if self.key.is_some() { 32 } else { 0 };
             let extra = (pyro.wire_budget / wire_bytes).saturating_sub(baseline_packets);
-            crate::pyrowave::plan_inline(
-                total_shards,
-                critical,
-                pyro.critical_percentage,
-                minimum,
-                pyro.detail_percentage,
-                extra,
-            )?
+            if extra == 0 || pyro.detail_percentage == 0 {
+                baseline
+            } else {
+                crate::pyrowave::plan_inline(
+                    total_shards,
+                    critical,
+                    pyro.critical_percentage,
+                    minimum,
+                    pyro.detail_percentage,
+                    extra,
+                )?
+            }
         } else if let Some(plan) = conventional {
             // The precomputed plan: the block fill, block layout and
             // FEC-limited flag share it instead of recomputing it here.
@@ -1062,7 +1080,7 @@ impl VideoPacketizer {
         let frame = self.frame;
         let mut plan = plan.into_iter().enumerate();
         let mut cursor = payload.cursor();
-        let next = move |shards: &mut PacketBlock| {
+        let next = move |shards: &mut B| {
             let Some((block, planned)) = plan.next() else {
                 return Ok(0);
             };
@@ -1070,7 +1088,8 @@ impl VideoPacketizer {
                 bail!("invalid FEC block split");
             }
             let count = planned.data.min(total_shards - first_shard);
-            let filled = self.fill_block(
+            let filled = fill(
+                self,
                 &BlockFill {
                     block,
                     blocks,
@@ -1087,184 +1106,6 @@ impl VideoPacketizer {
                 },
                 &mut cursor,
                 shards,
-            )?;
-            first_shard += count;
-            Ok(filled)
-        };
-        Ok((packet_count, fec_limited, next))
-    }
-
-    /// [`Self::frame_blocks_with_options`] filling contiguous [`PacketSlab`]s instead of `Vec<Vec<u8>>`.
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    fn frame_slab_blocks_with_options<'a>(
-        &'a mut self,
-        payload: Payload<'a>,
-        idr: bool,
-        after_invalidation: bool,
-        timestamp: u32,
-        latency_us: u64,
-        pyrowave: Option<PyrowaveFec>,
-        conventional: Option<ConventionalPlan>,
-        options: FrameOptions,
-    ) -> Result<(
-        usize,
-        bool,
-        impl FnMut(&mut PacketSlab) -> Result<usize> + 'a,
-    )> {
-        self.validate_packetizer_parameters()?;
-        let header_len = crate::pyrowave::frame_header_bytes(options.capture_start_us.is_some());
-        let block_size = self.packet_size + 16;
-        let slice = block_size - 32;
-        let payload_len = payload.len();
-        if payload_len == 0 {
-            bail!("encoded frame is empty");
-        }
-        if payload_len > slice * 4092 - header_len {
-            self.frame = self.frame.wrapping_add(1);
-            bail!("encoded frame exceeds Moonlight packet limit");
-        }
-        let total = payload_len + header_len;
-        let total_shards = total.div_ceil(slice);
-        let aligned = crate::pyrowave::aligned_payload_for_header(self.packet_size, header_len);
-        let layout: Option<Cow<'a, crate::pyrowave::Layout>> =
-            match payload.stored_layout_for_header(aligned, header_len) {
-                Some(stored) if pyrowave.as_ref().is_some_and(|p| p.records) => {
-                    Some(Cow::Borrowed(stored))
-                }
-                _ => pyrowave
-                    .as_ref()
-                    .filter(|p| p.records)
-                    .map(|_| {
-                        crate::pyrowave::layout_with_header(payload, aligned, header_len)
-                            .map(Cow::Owned)
-                    })
-                    .transpose()?,
-            };
-        let critical = layout.as_ref().map_or(0, |l| l.critical_shards);
-        let minimum = if pyrowave.is_some() {
-            self.min_fec.max(2)
-        } else {
-            self.min_fec
-        };
-        let mut header = [0u8; 16];
-        header[0] = 1;
-        header[1..3].copy_from_slice(&((latency_us / 100).min(65535) as u16).to_le_bytes());
-        header[3] = if idr {
-            2
-        } else if after_invalidation {
-            5
-        } else {
-            1
-        };
-        let last = total % slice;
-        header[4..6]
-            .copy_from_slice(&((if last == 0 { slice } else { last }) as u16).to_le_bytes());
-        header[6..8].copy_from_slice(&(critical as u16).to_le_bytes());
-        if let Some(ts) = options.capture_start_us {
-            header[8..16].copy_from_slice(&ts.to_le_bytes());
-        }
-        if pyrowave.as_ref().is_some_and(|pyro| {
-            total_shards > 4000 || pyro.critical_percentage > 255 || minimum > 255
-        }) {
-            bail!("invalid PyroWave FEC plan");
-        }
-        let plan: InlineBlocks<crate::pyrowave::FecBlock> = if let Some(pyro) = pyrowave
-            .as_ref()
-            .filter(|pyro| pyro.records || pyro.critical_percentage == 0)
-        {
-            let baseline = crate::pyrowave::plan_inline(
-                total_shards,
-                critical,
-                pyro.critical_percentage,
-                minimum,
-                0,
-                0,
-            )?;
-            let baseline_packets = total_shards
-                + baseline
-                    .iter()
-                    .map(|b| crate::pyrowave::parity(b.data, b.percentage, minimum))
-                    .sum::<usize>();
-            let wire_bytes = block_size
-                + 38
-                + if pyro.ipv6 { 40 } else { 20 }
-                + 8
-                + if self.key.is_some() { 32 } else { 0 };
-            let extra = (pyro.wire_budget / wire_bytes).saturating_sub(baseline_packets);
-            crate::pyrowave::plan_inline(
-                total_shards,
-                critical,
-                pyro.critical_percentage,
-                minimum,
-                pyro.detail_percentage,
-                extra,
-            )?
-        } else if let Some(plan) = conventional {
-            plan.layout
-                .iter()
-                .map(|&(data, _)| crate::pyrowave::FecBlock {
-                    data,
-                    percentage: plan.percentage,
-                })
-                .collect()
-        } else {
-            let requested = pyrowave
-                .as_ref()
-                .map_or(self.fec_percent, |pyro| pyro.critical_percentage);
-            let (blocks, percentage) = conventional_fec(total_shards, requested, minimum);
-            let aligned = total_shards.div_ceil(blocks);
-            (0..blocks)
-                .map(|block| crate::pyrowave::FecBlock {
-                    data: total_shards.saturating_sub(block * aligned).min(aligned),
-                    percentage,
-                })
-                .collect()
-        };
-        let fec_limited = pyrowave.as_ref().is_some_and(|p| {
-            p.critical_percentage > 0
-                && if p.records {
-                    plan.iter().all(|block| block.percentage == 0)
-                } else {
-                    plan.iter()
-                        .any(|block| block.percentage < p.critical_percentage)
-                }
-        });
-        let blocks = plan.len();
-        let sealer = self.video_sealer(options.chacha_key.as_ref());
-        let extra_flags = options.extra_flags;
-        let packet_count = plan
-            .iter()
-            .map(|b| b.data + crate::pyrowave::parity(b.data, b.percentage, minimum))
-            .sum();
-        let mut first_shard = 0;
-        let frame = self.frame;
-        let mut plan = plan.into_iter().enumerate();
-        let mut cursor = payload.cursor();
-        let next = move |slab: &mut PacketSlab| {
-            let Some((block, planned)) = plan.next() else {
-                return Ok(0);
-            };
-            if first_shard >= total_shards {
-                bail!("invalid FEC block split");
-            }
-            let count = planned.data.min(total_shards - first_shard);
-            let filled = self.fill_block_slab(
-                &BlockFill {
-                    block,
-                    blocks,
-                    first_shard,
-                    count,
-                    percentage: planned.percentage,
-                    minimum,
-                    header: &header[..header_len],
-                    layout: layout.as_deref(),
-                    sealer: sealer.as_ref(),
-                    extra_flags,
-                    timestamp,
-                    frame,
-                },
-                &mut cursor,
-                slab,
             )?;
             first_shard += count;
             Ok(filled)
