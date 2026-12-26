@@ -327,6 +327,24 @@ The overall `status` includes failures in optional checks, listed separately
 under `optional`. Resolve those failures even if the required checks passed.
 This verdict covers CI only. Release approval and device checks remain separate.
 
+#### Review a repository move
+
+Run `python3 tools/repo_references.py` from Rubylight to count references in tracked
+files, including edits in `client/`. Use `--group workflows` to locate the mirror
+and dispatch targets, then `--group delivery` for installer, package and update URLs.
+`--json` includes the file, line, group and project for each match. These groups
+are hints for review. The command leaves files untouched. Preserve attributions,
+published notes and application IDs. Check external settings such as the GitHub App
+installation, Pages and the Homebrew tap separately.
+
+Run `python3 -m unittest discover -s tools -p test_repo_references.py` to check
+the inventory and `python3 -m unittest discover -s tools -p test_ci.py -k ForkWorkflows`
+to check the workflow selectors. The second command covers fork pull requests,
+the mirror and the signing and publication triggers offline. It cannot verify
+live organization permissions.
+
+#### Build caches
+
 GitHub keeps 10 GB of caches and drops the ones unused the longest first. After
 main's runs, [trim-caches.yml](../.github/workflows/trim-caches.yml) deletes
 large caches that a newer one of main has replaced and those of deleted
