@@ -75,6 +75,22 @@ GET /api/native/v1/capabilities
 
 - `permissions` belongs to the calling device. `list`, `view` and `launch` are the List apps, View streams and Launch apps bits. `host_control` is the device's **Host control** grant (see [The host control permission](#the-host-control-permission)), and `usb` and `shared_folders` are described with their features. `file_upload` and `file_download` (bits `1 << 18` and `1 << 19`) are missing from hosts before file transfer and decode as `false`. `coop_join` is whether the device may join co-op games (Launch apps and its **Can join co-op games** setting, which follows Launch apps until set), never a permission bit; hosts before 3.0 leave it out, which decodes as `false`. `restart_shutdown` is the device's **Restart and shut down PC** grant (see Power and update); older hosts leave it out. `pairing_approve` is the device's **Approve new devices** grant (see Approve a device), which is not implied by Host control and is reported apart from it; older hosts leave it out. With a feature listed but its permission off, the client shows the control disabled, with the sentence from the matching error (for example "Turn on Host control for this device in the Rubylight console").
 
+### Try discovery offline
+
+Run [the Python example](../tools/native_discovery.py) from the repository root. It uses only the standard library and makes no network requests.
+
+```sh
+python3 tools/native_discovery.py
+```
+
+Compare the four replies. A device can offer downloads only when the host lists `files.download` and the device has `permissions.file_download`. The library-only host omits the feature even though the device has the grant. The classic host omits `NativeApiVersion`, so the example skips the capabilities check.
+
+To try your own saved response bodies, pass the `/serverinfo` XML and the `/api/native/v1/capabilities` JSON from the same paired device. Keep them private. This example checks the List apps grant for `GET /library`.
+
+```sh
+python3 tools/native_discovery.py --feature library serverinfo.xml capabilities.json
+```
+
 ## Endpoints
 
 All paths start with `/api/native/v1`. "Owner" means the caller owns the current session (see Session).

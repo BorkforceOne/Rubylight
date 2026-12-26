@@ -147,23 +147,23 @@ fn h264_in_10_bits_and_444() {
         assert!(info.contains(format), "{info}");
     }
 }
+const HDR: Hdr = Hdr {
+    primaries: [[34000, 16000], [13250, 34500], [7500, 3000]],
+    white_point: [15635, 16450],
+    max_luminance: 10_000_000,
+    min_luminance: 50,
+    max_cll: 1000,
+    max_fall: 400,
+};
 #[test]
 fn hevc_and_av1_decode_with_colour_and_hdr() {
-    let hdr = Hdr {
-        primaries: [[34000, 16000], [13250, 34500], [7500, 3000]],
-        white_point: [15635, 16450],
-        max_luminance: 10_000_000,
-        min_luminance: 50,
-        max_cll: 1000,
-        max_fall: 400,
-    };
     for codec in [Codec::Hevc, Codec::Av1] {
         let info = stream(&settings(codec, 640, 360), 20, "sdr");
         assert!(info.contains("color_space=bt709"), "{info}");
         let s = Settings {
             ten_bit: true,
             colour: Colour::BT2020_PQ,
-            hdr: Some(hdr),
+            hdr: Some(HDR),
             ..settings(codec, 640, 360)
         };
         let info = stream(&s, 20, "hdr");
@@ -180,6 +180,85 @@ fn hevc_and_av1_decode_with_colour_and_hdr() {
             }
         }
     }
+}
+#[test]
+fn hevc_reuses_a_picture_across_bitrate_and_hdr_changes() {
+    let s = Settings {
+        ten_bit: true,
+        colour: Colour::BT2020_PQ,
+        hdr: Some(HDR),
+        ..settings(Codec::Hevc, 640, 360)
+    };
+    let mut encoder = Encoder::open(&s).unwrap();
+    draw(&mut encoder, &s, 0);
+    assert!(encode(&mut encoder, 0, true)[0].2);
+    // The worker sets the bitrate first. It can repeat the last picture
+    // without calling planes() again, including on an HDR-only update.
+    encoder.set_bitrate(6_000, 200).unwrap();
+    encoder.set_hdr(Hdr {
+        max_luminance: 9_000_000,
+        max_cll: 900,
+        ..HDR
+    });
+    assert!(encode(&mut encoder, 1, false)[0].2);
+    encoder.set_hdr(Hdr {
+        max_luminance: 8_000_000,
+        max_cll: 800,
+        ..HDR
+    });
+    assert!(!encode(&mut encoder, 2, false)[0].2);
+    // x265 signals mastering metadata at open, so check the next restart.
+    encoder.set_bitrate(5_000, 166).unwrap();
+    let packets = encode(&mut encoder, 3, false);
+    assert!(packets[0].2);
+    let (errors, pictures, info) = decode(s.codec, &packets[0].0, "updated-hdr");
+    assert_eq!((errors.as_str(), pictures), ("", 1));
+    assert!(info.contains("max_luminance=8000000/10000"), "{info}");
+    assert!(info.contains("max_content=800"), "{info}");
+}
+#[test]
+fn av1_defaults_to_nine_and_honours_the_low_delay_override() {
+    let mut s = Settings {
+        threads: 8,
+        ..settings(Codec::Av1, 512, 512)
+    };
+    let keyframe = |s: &Settings| {
+        let mut encoder = Encoder::open(s).unwrap();
+        draw(&mut encoder, s, 1);
+        encode(&mut encoder, 0, true)
+    };
+    assert_eq!(s.preset(), Some("9"));
+    let default = keyframe(&s);
+    s.preset = Some("9".into());
+    assert!(default == keyframe(&s));
+    s.preset = Some("10".into());
+    assert_eq!(s.preset(), Some("10"));
+    let fast = keyframe(&s);
+    assert!(default != fast);
+    s.preset = Some("9".into());
+    s.options = Some("aom-params=cpu-used=10".into());
+    assert!(fast == keyframe(&s));
+}
+#[test]
+fn av1_tile_rows_decode_across_the_size_boundary() {
+    for (width, height) in [(512, 512), (514, 510), (1026, 578)] {
+        let s = Settings {
+            threads: 8,
+            ..settings(Codec::Av1, width, height)
+        };
+        stream(&s, 6, "av1-tiles");
+    }
+}
+#[test]
+fn av1_speed_nine_decodes_with_a_shifted_keyframe() {
+    let mut s = Settings {
+        preset: Some("9".into()),
+        ..settings(Codec::Av1, 640, 360)
+    };
+    // Frame 3 requests a keyframe with edges halfway between 16-pixel boundaries.
+    stream(&s, 6, "av1-speed9");
+    s.options = Some("aom-params=cpu-used=9".into());
+    stream(&s, 6, "av1-custom");
 }
 #[test]
 fn a_lost_picture_is_left_out_without_a_keyframe() {

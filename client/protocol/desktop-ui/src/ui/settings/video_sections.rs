@@ -38,17 +38,16 @@ pub(super) fn draw_video_sections(
         let (mut choices, _) = simple_state(s, &display, &caps, vrr_capable);
         let smoothness_custom =
             simple_row_custom(s, &display, &caps, vrr_capable, SimpleRow::Smoothness);
-        let mut smoothness = choices.smoothness;
         let smoothness_text = if smoothness_custom {
             tr("Custom")
         } else {
-            tr(simple_smoothness_name(smoothness))
+            tr(simple_smoothness_name(choices.smoothness))
         };
         let pacing_pic = settings_previews::recommended_pacing_picture(s, vrr_capable, windowed);
         rows.preview_with(Preview::FramePacing, pacing_pic, smoothness_text);
         rows.custom_reset(
             simple_smoothness_name(simple::Smoothness::Auto),
-            smoothness_custom || smoothness != simple::Smoothness::Auto,
+            smoothness_custom || choices.smoothness != simple::Smoothness::Auto,
         );
         rows.defer_reset();
         setting_row(
@@ -59,26 +58,15 @@ pub(super) fn draw_video_sections(
             "Stream smoothness",
             "Auto uses VRR when available or tear-free V-Sync. Balanced paces to the stream’s rate with the newest frame. Smoothest prioritizes even motion with extra delay; Low delay turns V-Sync and VRR off to show frames immediately.",
             |ui, s| {
-                let mut picked = None;
-                let response = Combo::from_id_salt("simple-smoothness")
-                    .selected_text(smoothness_text)
-                    .show_ui(ui, |ui| {
-                        for each in simple::Smoothness::ALL {
-                            if ui
-                                .selectable_value(
-                                    &mut smoothness,
-                                    each,
-                                    tr(simple_smoothness_name(each)),
-                                )
-                                .clicked()
-                            {
-                                picked = Some(each);
-                            }
-                        }
-                    })
-                    .response;
-                if let Some(value) = picked {
-                    choices.smoothness = value;
+                let (response, picked) = widgets::choice_with_text(
+                    ui,
+                    "simple-smoothness",
+                    smoothness_text,
+                    &mut choices.smoothness,
+                    simple::Smoothness::ALL,
+                    |value| tr(simple_smoothness_name(value)),
+                );
+                if picked {
                     simple_apply_row(s, &display, &caps, choices, SimpleRow::Smoothness);
                 }
                 response
@@ -91,15 +79,14 @@ pub(super) fn draw_video_sections(
         // Picture quality
         let (mut choices, _) = simple_state(s, &display, &caps, vrr_capable);
         let picture_custom = simple_row_custom(s, &display, &caps, vrr_capable, SimpleRow::Picture);
-        let mut picture = choices.picture;
         let picture_text = if picture_custom {
             tr("Custom")
         } else {
-            tr(simple_picture_name(picture))
+            tr(simple_picture_name(choices.picture))
         };
         rows.custom_reset(
             simple_picture_name(simple::Picture::Auto),
-            picture_custom || picture != simple::Picture::Auto,
+            picture_custom || choices.picture != simple::Picture::Auto,
         );
         rows.defer_reset();
         setting_row(
@@ -110,22 +97,15 @@ pub(super) fn draw_video_sections(
             "Picture quality",
             "Controls stream bitrate. Best uses more bandwidth for a sharper image; Save data uses less and scales quality down on weak networks.",
             |ui, s| {
-                let mut picked = None;
-                let response = Combo::from_id_salt("simple-picture")
-                    .selected_text(picture_text)
-                    .show_ui(ui, |ui| {
-                        for each in simple::Picture::ALL {
-                            if ui
-                                .selectable_value(&mut picture, each, tr(simple_picture_name(each)))
-                                .clicked()
-                            {
-                                picked = Some(each);
-                            }
-                        }
-                    })
-                    .response;
-                if let Some(value) = picked {
-                    choices.picture = value;
+                let (response, picked) = widgets::choice_with_text(
+                    ui,
+                    "simple-picture",
+                    picture_text,
+                    &mut choices.picture,
+                    simple::Picture::ALL,
+                    |value| tr(simple_picture_name(value)),
+                );
+                if picked {
                     simple_apply_row(s, &display, &caps, choices, SimpleRow::Picture);
                 }
                 response
@@ -168,11 +148,10 @@ pub(super) fn draw_video_sections(
         // HDR (with contextual HDR tone ramp on deliberate interaction)
         let (mut choices, _) = simple_state(s, &display, &caps, vrr_capable);
         let hdr_custom = simple_row_custom(s, &display, &caps, vrr_capable, SimpleRow::Hdr);
-        let mut hdr = choices.hdr;
         let hdr_text = if hdr_custom {
             tr("Custom")
         } else {
-            tr(simple_hdr_name(hdr))
+            tr(simple_hdr_name(choices.hdr))
         };
         let hdr_pic =
             settings_previews::recommended_hdr_picture(s, hdr_custom, choices.hdr, ctx.hdr_display);
@@ -186,22 +165,15 @@ pub(super) fn draw_video_sections(
             "HDR",
             "Enables brighter highlights and richer color on HDR displays. Auto turns HDR on only when your screen, decoder, and PC all support it.",
             |ui, s| {
-                let mut picked = None;
-                let response = Combo::from_id_salt("simple-hdr")
-                    .selected_text(hdr_text)
-                    .show_ui(ui, |ui| {
-                        for each in simple::Hdr::ALL {
-                            if ui
-                                .selectable_value(&mut hdr, each, tr(simple_hdr_name(each)))
-                                .clicked()
-                            {
-                                picked = Some(each);
-                            }
-                        }
-                    })
-                    .response;
-                if let Some(value) = picked {
-                    choices.hdr = value;
+                let (response, picked) = widgets::choice_with_text(
+                    ui,
+                    "simple-hdr",
+                    hdr_text,
+                    &mut choices.hdr,
+                    simple::Hdr::ALL,
+                    |value| tr(simple_hdr_name(value)),
+                );
+                if picked {
                     simple_apply_row(s, &display, &caps, choices, SimpleRow::Hdr);
                 }
                 response
@@ -550,19 +522,13 @@ pub(super) fn draw_video_sections(
         "Adaptive bitrate",
         "Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.",
         |ui, s| {
-            let current = s.lower_bitrate;
-            Combo::from_id_salt("lower-bitrate")
-                .selected_text(tr(lower_bitrate_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in LowerBitrate::ALL {
-                        ui.selectable_value(
-                            &mut s.lower_bitrate,
-                            each,
-                            tr(lower_bitrate_name(each)),
-                        );
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "lower-bitrate",
+                &mut s.lower_bitrate,
+                LowerBitrate::ALL,
+                |v| tr(lower_bitrate_name(v)),
+            )
         },
     );
     if rows.ios {
@@ -760,14 +726,8 @@ pub(super) fn draw_video_sections(
         "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.",
         |ui, s| {
             let mut on = sharp_color(s);
-            let response = Combo::from_id_salt("sharp-color")
-                .selected_text(sharp_color_name(on))
-                .show_ui(ui, |ui| {
-                    for choice in [false, true] {
-                        ui.selectable_value(&mut on, choice, sharp_color_name(choice));
-                    }
-                })
-                .response;
+            let response =
+                widgets::choice(ui, "sharp-color", &mut on, [false, true], sharp_color_name);
             if on != sharp_color(s) {
                 s.prefer_yuv444 = on;
             }
@@ -894,18 +854,13 @@ pub(super) fn draw_video_sections(
         "Minimum resolution",
         "Lowest resolution Adaptive quality will drop to.",
         |ui, s| {
-            Combo::from_id_salt("quality-min-size")
-                .selected_text(short_edge_name(s.quality_min_short_edge))
-                .show_ui(ui, |ui| {
-                    for edge in nightjar_policy::quality::MIN_SHORT_EDGE_CHOICES {
-                        ui.selectable_value(
-                            &mut s.quality_min_short_edge,
-                            edge,
-                            short_edge_name(edge),
-                        );
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "quality-min-size",
+                &mut s.quality_min_short_edge,
+                nightjar_policy::quality::MIN_SHORT_EDGE_CHOICES,
+                short_edge_name,
+            )
         },
     );
     rows.unused(quality, without_quality);
@@ -917,14 +872,13 @@ pub(super) fn draw_video_sections(
         "Minimum frame rate",
         "Lowest frame rate Adaptive quality will drop to.",
         |ui, s| {
-            Combo::from_id_salt("quality-min-fps")
-                .selected_text(trf("{} fps", &[&s.quality_min_fps]))
-                .show_ui(ui, |ui| {
-                    for fps in nightjar_policy::quality::MIN_FPS_CHOICES {
-                        ui.selectable_value(&mut s.quality_min_fps, fps, trf("{} fps", &[&fps]));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "quality-min-fps",
+                &mut s.quality_min_fps,
+                nightjar_policy::quality::MIN_FPS_CHOICES,
+                |fps| trf("{} fps", &[&fps]),
+            )
         },
     );
     rows.always();
@@ -1006,14 +960,13 @@ pub(super) fn draw_video_sections(
         &window_help,
         |ui, s| {
             let modes = window_modes(cfg!(target_os = "macos"), ctx.layered);
-            Combo::from_id_salt("window")
-                .selected_text(window_name(s.window_mode))
-                .show_ui(ui, |ui| {
-                    for &mode in modes {
-                        ui.selectable_value(&mut s.window_mode, mode, window_name(mode));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "window",
+                &mut s.window_mode,
+                modes.iter().copied(),
+                window_name,
+            )
         },
     );
     // SDL takes Spaces on or off only at start: a change to or from Own Space waits for a restart.
@@ -1050,19 +1003,18 @@ pub(super) fn draw_video_sections(
         "How video fits different aspect ratios: Fit adds black bars, Fill crops edges, Stretch fills without bars, and 1:1 shows unscaled pixels.",
         |ui, s| {
             use crate::config::VideoScaling;
-            Combo::from_id_salt("video-scaling")
-                .selected_text(tr(s.video_scaling.label()))
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        VideoScaling::Fit,
-                        VideoScaling::Fill,
-                        VideoScaling::Stretch,
-                        VideoScaling::Native,
-                    ] {
-                        ui.selectable_value(&mut s.video_scaling, mode, tr(mode.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "video-scaling",
+                &mut s.video_scaling,
+                [
+                    VideoScaling::Fit,
+                    VideoScaling::Fill,
+                    VideoScaling::Stretch,
+                    VideoScaling::Native,
+                ],
+                |v| tr(v.label()),
+            )
         },
     );
     if rows.ios {
@@ -1157,14 +1109,8 @@ pub(super) fn draw_video_sections(
             if vrr_tear_free_applies() {
                 let current = vrr_choice(s);
                 let mut choice = current;
-                let response = Combo::from_id_salt("vrr")
-                    .selected_text(vrr_choice_name(current))
-                    .show_ui(ui, |ui| {
-                        for each in VrrChoice::OFFERED {
-                            ui.selectable_value(&mut choice, each, vrr_choice_name(each));
-                        }
-                    })
-                    .response;
+                let response =
+                    widgets::choice(ui, "vrr", &mut choice, VrrChoice::OFFERED, vrr_choice_name);
                 if choice != current {
                     set_vrr_choice(s, choice);
                 }
@@ -1398,14 +1344,13 @@ pub(super) fn draw_video_sections(
         "Places Fit or 1:1 video in the center or aligned to the top of the screen.",
         |ui, s| {
             let before = s.align_video_top;
-            let response = Combo::from_id_salt("video-position")
-                .selected_text(video_position_name(s.align_video_top))
-                .show_ui(ui, |ui| {
-                    for top in [false, true] {
-                        ui.selectable_value(&mut s.align_video_top, top, video_position_name(top));
-                    }
-                })
-                .response;
+            let response = widgets::choice(
+                ui,
+                "video-position",
+                &mut s.align_video_top,
+                [false, true],
+                video_position_name,
+            );
             position_changed = s.align_video_top != before;
             response
         },
@@ -1520,18 +1465,13 @@ pub(super) fn draw_video_sections(
         "PC display scaling",
         "Windows text and UI scaling on the PC's virtual display without changing resolution. Raise if text looks too small.",
         |ui, s| {
-            Combo::from_id_salt("virtual-display-dpi")
-                .selected_text(display_scale_name(s.virtual_display_dpi))
-                .show_ui(ui, |ui| {
-                    for percent in crate::config::DISPLAY_SCALES {
-                        ui.selectable_value(
-                            &mut s.virtual_display_dpi,
-                            percent,
-                            display_scale_name(percent),
-                        );
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "virtual-display-dpi",
+                &mut s.virtual_display_dpi,
+                crate::config::DISPLAY_SCALES,
+                display_scale_name,
+            )
         },
     );
     rows.always();

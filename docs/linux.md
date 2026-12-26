@@ -172,6 +172,13 @@ Work opens all the same, and Rubylight's start page says why:
   choose **Software** explicitly. Automatic reports an unavailable hardware encoder.
   **Static area sharpening** works with 8-bit H.264 in software. It checks the encoder's
   treatment of static and moving regions before applying the setting.
+- For software HEVC, Balanced gives rate control two frames’ worth of bits to
+  keep motion closer to the target bitrate. This can make keyframes larger.
+  The encoder still processes one frame at a time.
+- For software AV1, Balanced uses speed 9. With eight encoder threads and at
+  least 512 pixels in each dimension, it divides the picture into eight tiles.
+  The first picture can take longer on sharp edges. Choose **Settings → Picture
+  → Preset → Lowest latency** for AV1 speed 10 and a one-frame HEVC buffer.
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
   On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.

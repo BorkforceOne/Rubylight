@@ -142,12 +142,17 @@ pub(in crate::ui) fn open_on_start_action(
 
 /// What hiding a game menu's game stores: every copy of a library title, or the one classic entry.
 pub(in crate::ui) fn hide_keys_of(
+    launcher: &Launcher,
     host: &Host,
     game: GameTarget,
     sources: &[Source<'_>],
 ) -> Vec<crate::config::Favourite> {
     match game {
-        GameTarget::Library { app, .. } => console::hide_keys(sources, host.id, app),
+        GameTarget::Library { app, .. } => launcher
+            .library
+            .game_copies(sources, &launcher.hidden_games, host.id, app)
+            .keys
+            .clone(),
         GameTarget::Classic { app } => {
             let Apps::Loaded(apps) = &host.apps else {
                 return Vec::new();

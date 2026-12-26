@@ -160,6 +160,8 @@ Choose a `stream_preset` under **Settings → Picture → Preset**. Balanced is 
 | NVENC split encoding | Enabled where supported | Automatic | Automatic | Automatic |
 | NVENC multi-pass | Off | Quarter resolution | Quarter resolution | Quarter resolution |
 | NVENC spatial adaptive quantization | Off | On | On | On |
+| Linux software HEVC VBV buffer | One frame | Two frames | Five frames | Two frames |
+| Linux software AV1 speed | 10 | 9 | 9 | 9 |
 | D3D12 frames in flight | 1 | Up to 2 | Up to 2 | Up to 2 |
 
 Workstation Mode passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.

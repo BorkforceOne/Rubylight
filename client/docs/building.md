@@ -2,6 +2,19 @@
 
 [Nightjar docs](index.md) › [For developers](index.md#for-developers)
 
+## Try a first test
+
+To contribute, fork [Rubylight](https://github.com/RamazanKara/Rubylight) and edit its [client/](https://github.com/RamazanKara/Rubylight/tree/main/client) folder. The [contributor guide](https://github.com/RamazanKara/Rubylight/blob/main/.github/CONTRIBUTING.md#your-first-change) shows how to find the code and run a focused test from that checkout.
+
+If you cloned the standalone Nightjar mirror, try the [controller deadzone tests](../protocol/policy/src/controller/deadzone.rs) with Rust and Cargo. From the root of the clone, run this before setting up Android or signing keys.
+
+```sh
+cd protocol
+cargo test --locked -p nightjar-policy --lib controller::deadzone::tests
+```
+
+Return to the Nightjar root for the Android commands below. In a Rubylight checkout that directory is `client/`.
+
 ## Install a published or development build
 
 This page covers the Android app and the release workflow. The desktop client for Windows, Linux and macOS has its own [install](../protocol/desktop/README.md#installing) and [build](../protocol/desktop/README.md#building) steps, with the Mac's [build and verification](../protocol/desktop/README.md#macos) in the same guide.

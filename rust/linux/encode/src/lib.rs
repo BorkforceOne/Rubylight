@@ -132,6 +132,14 @@ impl Settings {
             && self.codec != Codec::PyroWave
             && !(self.backend == Backend::Software && self.codec != Codec::H264)
     }
+    /// The preset sent to the encoder, including defaults chosen here.
+    pub fn preset(&self) -> Option<&str> {
+        self.preset.as_deref().or(match (self.backend, self.codec) {
+            (Backend::Software, Codec::H264) => Some("superfast"),
+            (Backend::Software, Codec::Av1) => Some("9"),
+            _ => None,
+        })
+    }
     /// FFmpeg's name of the encoder.
     pub fn encoder_name(&self) -> &'static str {
         match (self.backend, self.codec) {
@@ -406,7 +414,7 @@ impl Encoder {
         let codec = c(Some(s.encoder_name()))?;
         let device = c(s.device.as_deref())?;
         let software_h264 = s.backend == Backend::Software && s.codec == Codec::H264;
-        let preset = c(s.preset.as_deref().or(software_h264.then_some("superfast")))?;
+        let preset = c(s.preset())?;
         let options = c(s.options.as_deref())?;
         let pointer = |text: &Option<CString>| text.as_ref().map_or(ptr::null(), |t| t.as_ptr());
         let int = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);

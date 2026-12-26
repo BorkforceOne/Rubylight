@@ -58,6 +58,15 @@ class Plan(unittest.TestCase):
                                 'rust/core/README.md', 'rust/release/e2e.py', 'www/src/lib/theme.ts')
         self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'www', 'tools-py', 'release-py', 'client-scripts'})
 
+    def test_shared_sources_select_both_io_crates(self):
+        for path in ('rust/core/src/opus.rs', 'rust/core/src/opus/tests.rs',
+                     'rust/core/src/tray/mod.rs', 'rust/core/src/tray/notifications.rs'):
+            for platform, crate in (('linux', 'rubylight-linux-io'), ('win32', 'butterpollo-win-io')):
+                with self.subTest(path=path, platform=platform):
+                    planned, unchecked = dev.plan([path], ROOT, platform=platform, local=True)
+                    self.assertEqual(unchecked, [])
+                    self.assertIn(crate, next(c.items for c in planned if c.name == 'host'))
+
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')
         crates = set(planned['host'].items)
@@ -1518,6 +1527,16 @@ class HandRunCargo(unittest.TestCase):
         self.assertFalse(host_env_mock.call_args.kwargs['incremental'])
         self.assertFalse(client_env_mock.call_args.kwargs['incremental'])
 
+    def test_later_shared_edits_require_all_suites_without_scanning_imports(self):
+        with mock.patch.object(dev, '_python_reverse_imports') as graph:
+            for folder, changed, shared in (('tools', 'ci.py', 'dev.py'),
+                                            ('rust/release', 'soak.py', 'e2e.py')):
+                paths = [f'{folder}/{name}' for name in (changed, shared)]
+                suites = ['test_a.py', 'test_b.py']
+                for edits in (paths, paths[::-1]):
+                    self.assertEqual(dev.select_python_tests(ROOT, folder, edits, suites, [shared], local=True), suites)
+            graph.assert_not_called()
+
     def test_local_mode_narrows_python_tests_while_plumbing_and_ci_run_full_suites(self):
         real_reverse = dev._python_reverse_imports
         reverse_cache = {}
@@ -1714,6 +1733,7 @@ class LinuxTier0(unittest.TestCase):
                      'rust/windows/io/src/tray.rs',
                      'rust/core/session/src/tray.rs',
                      'rust/core/session/src/tray/status.rs',
+                     'rust/core/src/tray/mod.rs',
                      'rust/linux/io/src/tray.rs',
                      'rust/core/session/src/workstation/provider/approval/text.rs',
                      'rust/core/session/src/workstation/provider/tests/consent.rs',

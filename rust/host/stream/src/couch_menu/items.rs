@@ -4,7 +4,7 @@
 //! runtime registers one [`Item`] whose `value` and `set` delegate directly to
 //! that feature's own runtime getter and setter, keeping feature logic out of
 //! the menu model. Labels live in the host catalogue (`couch_menu/items/<key>`).
-use crate::locale as i18n;
+use super::i18n;
 use crate::session_actions::{self, Failure};
 use crate::state::{Session, Shared};
 use crate::stream::dvr;

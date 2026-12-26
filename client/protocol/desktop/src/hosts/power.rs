@@ -6,6 +6,8 @@
 
 use super::*;
 
+pub use crate::hosts_model::UpdateStep;
+
 pub use nightjar_core::hosts::power::{
     Handed, PcPowerFailure, PcPowerHost, PowerHost, SleepFailure, UpdateHost, pc_power_refusal,
 };
@@ -33,16 +35,6 @@ pub enum PcPowerStep {
     Accepted,
     /// After the 202, Windows did not confirm it in time: the PC may still go down. The host's words.
     Unconfirmed(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UpdateStep {
-    /// The host is installing `version`.
-    Started(String),
-    /// The install waits for another device's stream, in the host's words.
-    Waiting(String),
-    /// The PC answers with `version` again.
-    Back(String),
 }
 
 impl SleepStep {
@@ -85,16 +77,6 @@ impl PcPowerStep {
             }
             Self::Accepted => crate::hosts_model::PcPowerStep::Accepted,
             Self::Unconfirmed(s) => crate::hosts_model::PcPowerStep::Unconfirmed(s),
-        }
-    }
-}
-
-impl UpdateStep {
-    pub(crate) fn into_ui(self) -> crate::hosts_model::UpdateStep {
-        match self {
-            Self::Started(v) => crate::hosts_model::UpdateStep::Started(v),
-            Self::Waiting(r) => crate::hosts_model::UpdateStep::Waiting(r),
-            Self::Back(v) => crate::hosts_model::UpdateStep::Back(v),
         }
     }
 }

@@ -1,4 +1,5 @@
 import contextlib, io, os, pathlib, sys, tempfile, unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import code_map  # noqa: E402
@@ -255,6 +256,36 @@ class Repository(unittest.TestCase):
         for forms in ('retry retries retried', 'release releases released releasing', 'drop drops dropped dropping', 'press presses pressed'):
             with self.subTest(forms=forms):
                 self.assertEqual(len(set(code_map.words(forms))), 1, code_map.words(forms))
+
+    def test_comment_words_count_once_per_file_across_blank_lines_and_indentation(self):
+        body = 'fn draw() {}\n\n    // retries\n\t//! retried\n\n  # retry\n\n   /* retry */\n'
+        self.assertEqual(code_map.terms('src/demo.rs', body)['retr'], 2)
+        self.assertEqual(code_map.words('retries retry retried'), ['retr'] * 3)
+        self.assertNotIn('retr', code_map.terms('src/demo.rs', 'fn draw() {} // retries\n'))
+
+    def test_first_and_consecutive_comments_are_searchable_even_without_a_final_newline(self):
+        text = '// first\n    # second\n\t/** third */\n * fourth'
+        weights = code_map.terms('demo.rs', text)
+        for word in code_map.words('first second third fourth'):
+            self.assertGreaterEqual(weights[word], 2)
+
+    def test_search_skips_files_removed_after_listing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'audio.rs').write_text('//! Sound', encoding='utf-8')
+            with mock.patch.object(code_map, 'source_paths', return_value=['gone.rs', 'audio.rs']), \
+                    mock.patch.object(pathlib.Path, 'is_file', return_value=True):
+                self.assertEqual(list(code_map.corpus(root=root)), ['audio.rs'])
+
+    def test_blocked_worker_start_still_searches_current_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / 'audio.rs').write_text('//! Sound', encoding='utf-8')
+            with mock.patch.object(code_map, 'source_paths', return_value=['audio.rs'] * 512), \
+                    mock.patch.object(os, 'process_cpu_count', create=True, return_value=2), \
+                    mock.patch('concurrent.futures.ProcessPoolExecutor', side_effect=OSError) as pool:
+                self.assertEqual(code_map.corpus(root=root), {'audio.rs': code_map.terms('audio.rs', '//! Sound')})
+                pool.assert_called_once()
 
     def test_find_puts_the_code_before_its_tests_and_leaves_out_foreign_code(self):
         with tempfile.TemporaryDirectory() as tmp:

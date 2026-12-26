@@ -69,7 +69,16 @@ impl HiddenTracker {
 /// Keys to store when hiding/unhiding `(host, app_id)` on Desktop: includes every copy of
 /// the same merged title across paired hosts with a known `unique_id`.
 pub fn hide_keys(sources: &[Source<'_>], host: u64, app_id: u32) -> Vec<Favourite> {
-    let entries = super::merge::merge_library(sources);
+    hide_keys_in(&super::merge::merge_library(sources), sources, host, app_id)
+}
+
+/// Like [`hide_keys`] when the complete merge, including hidden copies, is already in hand.
+pub fn hide_keys_in(
+    entries: &[Entry],
+    sources: &[Source<'_>],
+    host: u64,
+    app_id: u32,
+) -> Vec<Favourite> {
     let Some(entry) = entries.iter().find(|e| {
         e.copies
             .iter()

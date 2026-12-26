@@ -25,7 +25,6 @@ pub mod launch_curtain;
 pub mod launch_focus;
 pub mod launcher_watch;
 pub mod library;
-pub mod locale;
 pub mod logging;
 pub mod lossless;
 pub mod maintenance;

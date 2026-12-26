@@ -1,8 +1,10 @@
 // Paired-device permissions and the editable form of a device's settings.
+import type { Tristate } from '../TristateField.svelte';
 import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
 import { grantsValue, readGrants, type FolderGrants } from '../../lib/shared-folders';
 import { SETTING as STREAM_PRESET, presets } from '../../lib/stream-presets';
+import { virtualDisplayLayouts, VIRTUAL_DISPLAY_MODES } from '../../lib/virtual-display';
 import { linuxHost } from '../../lib/platform';
 import { linuxGamepad } from '../../lib/schema/linux';
 import { settings as basicSettings } from '../../lib/schema/basics';
@@ -50,39 +52,8 @@ export function grantedLabels(perm: number): string {
     .join(', ');
 }
 
-export const VIRTUAL_DISPLAY_MODES = [
-  { value: 'disabled', label: 'Off, stream a monitor' },
-  { value: 'per_client', label: 'One for each device' },
-  { value: 'shared', label: 'One shared by all devices' },
-];
-
-export const VIRTUAL_DISPLAY_LAYOUTS = [
-  {
-    value: 'exclusive',
-    label: 'Exclusive',
-    hint: 'Turns off physical monitors while this device streams so games open on the virtual display, then restores them afterward.',
-  },
-  {
-    value: 'extended',
-    label: 'Extend — keep PC display primary',
-    hint: 'Adds the virtual display beside your monitors while keeping your PC monitor as the main screen where games open.',
-  },
-  {
-    value: 'extended_primary',
-    label: 'Extend — make virtual display primary',
-    hint: 'Keeps physical monitors on while making the virtual display the main screen so games open on the stream.',
-  },
-  {
-    value: 'extended_isolated',
-    label: 'Isolate — keep PC display primary',
-    hint: 'Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.',
-  },
-  {
-    value: 'extended_primary_isolated',
-    label: 'Isolate — make virtual display primary',
-    hint: 'Makes the virtual display the main screen so games open on the stream, placed out of cursor reach from your monitors.',
-  },
-];
+export { VIRTUAL_DISPLAY_MODES };
+export const VIRTUAL_DISPLAY_LAYOUTS = virtualDisplayLayouts('device');
 
 export interface CommandRow {
   /** Keeps each row's inputs in place when another row is removed. */
@@ -113,38 +84,20 @@ export interface Draft {
   virtual_display_layout_set_by_user: boolean;
   /** The app or host layout a layout learned from a stream replaced; empty for a layout the user picked or none. */
   virtual_display_layout_learned_over: string;
-  prefer_10bit_sdr: '' | 'on' | 'off';
+  prefer_10bit_sdr: Tristate;
   hdr_profile: string;
   allow_client_commands: boolean;
-  /** The device's own stream preset id; empty follows the host's. An unknown saved name is kept as it is. */
+  /** The controls use an empty string for "follow the host". */
   stream_preset: string;
-  /** The preset exactly as stored (any spelling, any type), sent back while the choice is untouched. */
-  stored_preset?: unknown;
-  /** The device's display overrides (dd_rotation_option, dd_manual_rotation, dd_virtual_display_scale) as the selects show them; empty follows the host. */
   display: Record<DisplayOverride, string>;
-  /** Those overrides exactly as stored, sent back while their choice is untouched. */
-  stored_display: Partial<Record<DisplayOverride, unknown>>;
-  /** The device's controller type (`gamepad`) as the select shows it; empty follows the host. */
   gamepad: string;
-  /** The controller type exactly as stored, sent back while its choice is untouched. */
-  stored_gamepad?: unknown;
-  /** The device's long-term reference frames (`amd_ltr_frames`) as the select shows them; empty follows the host. */
   ltr_frames: string;
-  /** Those frames exactly as stored, sent back while their choice is untouched. */
-  stored_ltr_frames?: unknown;
-  /** The device's sound overrides (`stream_audio`, `play_audio_on_pc`, `audio_passthrough`, `audio_night_mode`, `audio_headphone_surround`) as the selects show them; empty follows the host. */
-  audio: Record<AudioOverride, '' | 'on' | 'off'>;
-  /** Those overrides exactly as stored, sent back while their choice is untouched. */
-  stored_audio: Partial<Record<AudioOverride, unknown>>;
-  /** The device's audio device override (`audio_sink`) as the select shows it; empty follows the host. */
+  audio: Record<AudioOverride, Tristate>;
   audio_sink: string;
-  /** That audio device exactly as stored, sent back while its choice is untouched. */
-  stored_audio_sink?: unknown;
-  /** The device's couch menu overrides as the controls show them; empty follows the host. */
-  couch: Record<CouchOverride, string>;
-  /** Those overrides exactly as stored, sent back while their control is untouched. */
-  stored_couch: Partial<Record<CouchOverride, unknown>>;
-  /** The device's other config overrides, kept and sent back untouched. */
+  couch: Record<CouchOverride, string> & { couch_menu: Tristate };
+  /** Original types and spellings for the controls above, including values this editor cannot show. */
+  stored_overrides: Readonly<Record<string, unknown>>;
+  /** Everything else, including the settings edited in the override cascade. */
   other_overrides: Record<string, unknown>;
   /** A top-level phase lock predates config_overrides and must not reappear after Reset. */
   legacyPhaseLock?: { value: unknown; nested: unknown };
@@ -237,7 +190,7 @@ export const AUDIO_OVERRIDES = [
 export type AudioOverride = (typeof AUDIO_OVERRIDES)[number];
 
 /** A stored sound override as its select shows it: as the host reads it, a boolean or its word. */
-function shownAudio(value: unknown): '' | 'on' | 'off' {
+function shownAudio(value: unknown): Tristate {
   const on = flag(value);
   return on === null ? '' : on ? 'on' : 'off';
 }
@@ -298,6 +251,16 @@ function shownCouch(key: CouchOverride, value: unknown): string {
   return typeof value === 'string' ? value.trim() : String(value);
 }
 
+function editedCouch(key: CouchOverride, value: string): string | number | boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (key === 'couch_menu') return trimmed === 'on';
+  if (key === 'couch_menu_hold_ms' || key === 'couch_menu_corner_hold_ms') {
+    return validCouchHold(key, trimmed) ? Number(trimmed) : '';
+  }
+  return trimmed;
+}
+
 /** A stored display override as its select shows it: a number as written, a choice in lower case. */
 function shownDisplay(value: unknown): string {
   return typeof value === 'number' ? String(value) : text(value).toLowerCase();
@@ -346,36 +309,17 @@ export function deviceLayer(client: Client): Record<string, unknown> {
 
 export function toDraft(client: Client): Draft {
   const sdr = flag(client.prefer_10bit_sdr);
-  const stored = client.config_overrides;
-  const { [STREAM_PRESET]: preset, ...other } = deviceLayer(client);
-  const storedDisplay: Partial<Record<DisplayOverride, unknown>> = {};
-  for (const key of DISPLAY_OVERRIDES) {
-    if (key in other) {
-      storedDisplay[key] = other[key];
-      delete other[key];
-    }
-  }
-  const storedAudio: Partial<Record<AudioOverride, unknown>> = {};
-  for (const key of AUDIO_OVERRIDES) {
-    if (key in other) {
-      storedAudio[key] = other[key];
-      delete other[key];
-    }
-  }
-  // A null is no value: sent back, it would delete the host's own for this device's streams.
-  const storedAudioSink = other.audio_sink ?? undefined;
-  delete other.audio_sink;
-  const storedCouch: Partial<Record<CouchOverride, unknown>> = {};
-  for (const key of COUCH_OVERRIDES) {
-    // A null is no value: sent back, it would delete the host's own for this device's streams.
-    if (other[key] != null) storedCouch[key] = other[key];
+  const other = deviceLayer(client);
+  const stored: Record<string, unknown> = {};
+  for (const key of [...DISPLAY_OVERRIDES, ...AUDIO_OVERRIDES, STREAM_PRESET]) {
+    if (key in other) stored[key] = other[key];
     delete other[key];
   }
-  const storedGamepad = other.gamepad ?? undefined;
-  delete other.gamepad;
-  // A null is no value: sent back, it would delete the host's own for this device's streams.
-  const storedLtrFrames = other.amd_ltr_frames ?? undefined;
-  delete other.amd_ltr_frames;
+  // These controls treat null as absent. Sending it back would delete the host's own setting.
+  for (const key of [...COUCH_OVERRIDES, 'audio_sink', 'gamepad', 'amd_ltr_frames']) {
+    if (other[key] != null) stored[key] = other[key];
+    delete other[key];
+  }
   return {
     name: client.name,
     enabled: flag(client.enabled) !== false,
@@ -394,32 +338,17 @@ export function toDraft(client: Client): Draft {
     prefer_10bit_sdr: sdr === null ? '' : sdr ? 'on' : 'off',
     hdr_profile: text(client.hdr_profile),
     allow_client_commands: flag(client.allow_client_commands) !== false,
-    stream_preset: savedPreset(preset),
-    stored_preset: preset,
-    display: Object.fromEntries(DISPLAY_OVERRIDES.map((key) => [key, shownDisplay(storedDisplay[key])])) as Record<
-      DisplayOverride,
-      string
-    >,
-    stored_display: storedDisplay,
-    gamepad: shownGamepad(storedGamepad),
-    stored_gamepad: storedGamepad,
-    ltr_frames: shownLtrFrames(storedLtrFrames),
-    stored_ltr_frames: storedLtrFrames,
-    audio: Object.fromEntries(AUDIO_OVERRIDES.map((key) => [key, shownAudio(storedAudio[key])])) as Record<
-      AudioOverride,
-      '' | 'on' | 'off'
-    >,
-    stored_audio: storedAudio,
-    audio_sink: text(storedAudioSink),
-    stored_audio_sink: storedAudioSink,
-    couch: Object.fromEntries(COUCH_OVERRIDES.map((key) => [key, shownCouch(key, storedCouch[key])])) as Record<
-      CouchOverride,
-      string
-    >,
-    stored_couch: storedCouch,
+    stream_preset: savedPreset(stored[STREAM_PRESET]),
+    display: Object.fromEntries(DISPLAY_OVERRIDES.map((key) => [key, shownDisplay(stored[key])])) as Draft['display'],
+    gamepad: shownGamepad(stored.gamepad),
+    ltr_frames: shownLtrFrames(stored.amd_ltr_frames),
+    audio: Object.fromEntries(AUDIO_OVERRIDES.map((key) => [key, shownAudio(stored[key])])) as Draft['audio'],
+    audio_sink: text(stored.audio_sink),
+    couch: Object.fromEntries(COUCH_OVERRIDES.map((key) => [key, shownCouch(key, stored[key])])) as Draft['couch'],
+    stored_overrides: stored,
     other_overrides: other,
     legacyPhaseLock: client.phase_lock == null || client.phase_lock === '' ? undefined : {
-      value: client.phase_lock, nested: (stored as Record<string, unknown> | null)?.phase_lock,
+      value: client.phase_lock, nested: (client.config_overrides as Record<string, unknown> | null)?.phase_lock,
     },
     // As the host reads it: only true and "true" are on, so 1 and "yes" stay off.
     host_control: client.host_control === true || client.host_control === 'true',
@@ -465,73 +394,37 @@ function commands(rows: CommandRow[]): Command[] {
   return rows.filter((row) => row.cmd.trim()).map((row) => ({ cmd: row.cmd.trim(), elevated: row.elevated }));
 }
 
-/**
- * The device's overrides: its other overrides plus its display overrides, controller type, long-term reference frames, touch and pen click delay and preset; null when
- * there are none. A preset or display override the user did not touch goes back as it was stored,
- * so a value this console cannot show (another type, an unknown name) is not rewritten or lost by
- * saving something else.
- */
+/** Keep an untouched control's original value, even if its select cannot represent it. */
 function overrides(draft: Draft): Record<string, unknown> | null {
-  const untouched = draft.stored_preset !== undefined && savedPreset(draft.stored_preset) === draft.stream_preset;
-  const preset = untouched ? { [STREAM_PRESET]: draft.stored_preset } : draft.stream_preset ? { [STREAM_PRESET]: draft.stream_preset } : {};
-  const display: Record<string, unknown> = {};
+  const next = { ...draft.other_overrides };
+  const legacy = draft.legacyPhaseLock;
+  if (legacy && next.phase_lock === legacy.value && (legacy.nested == null || legacy.nested === '')) {
+    if (legacy.nested === undefined) delete next.phase_lock;
+    else next.phase_lock = legacy.nested;
+  }
+
+  const stored = draft.stored_overrides;
+  function put(key: string, value: string, original: string, edited: string | number | boolean = value) {
+    if (key in stored && value === original) next[key] = stored[key];
+    else if (value !== '' && edited !== '') next[key] = edited;
+  }
+
   for (const key of DISPLAY_OVERRIDES) {
     const value = draft.display[key];
-    if (key in draft.stored_display && shownDisplay(draft.stored_display[key]) === value) {
-      display[key] = draft.stored_display[key];
-    } else if (value !== '') {
-      // The angle and the scale are numbers to the host; the option is a word.
-      display[key] = key === 'dd_rotation_option' ? value : Number(value);
-    }
+    put(key, value, shownDisplay(stored[key]), key === 'dd_rotation_option' ? value : Number(value));
   }
-  const audio: Record<string, unknown> = {};
   for (const key of AUDIO_OVERRIDES) {
     const value = draft.audio[key];
-    if (key in draft.stored_audio && shownAudio(draft.stored_audio[key]) === value) {
-      audio[key] = draft.stored_audio[key];
-    } else if (value !== '') {
-      audio[key] = value === 'on';
-    }
+    put(key, value, shownAudio(stored[key]), value === 'on');
   }
-  const audioSinkUntouched =
-    draft.stored_audio_sink !== undefined && text(draft.stored_audio_sink) === draft.audio_sink;
-  const audioSink = audioSinkUntouched
-    ? { audio_sink: draft.stored_audio_sink }
-    : draft.audio_sink.trim()
-      ? { audio_sink: draft.audio_sink.trim() }
-      : {};
-  const couch: Record<string, unknown> = {};
+  put('audio_sink', draft.audio_sink, text(stored.audio_sink), draft.audio_sink.trim());
   for (const key of COUCH_OVERRIDES) {
-    const value = draft.couch[key].trim();
-    if (key in draft.stored_couch && shownCouch(key, draft.stored_couch[key]) === draft.couch[key]) {
-      couch[key] = draft.stored_couch[key];
-    } else if (value !== '') {
-      if (key === 'couch_menu') couch[key] = value === 'on';
-      else if (key === 'couch_menu_hold_ms' || key === 'couch_menu_corner_hold_ms') {
-        if (validCouchHold(key, value)) couch[key] = Number(value);
-      } else couch[key] = value;
-    }
+    const value = draft.couch[key];
+    put(key, value, shownCouch(key, stored[key]), editedCouch(key, value));
   }
-  const gamepadUntouched = draft.stored_gamepad !== undefined && shownGamepad(draft.stored_gamepad) === draft.gamepad;
-  const gamepad = gamepadUntouched ? { gamepad: draft.stored_gamepad } : draft.gamepad ? { gamepad: draft.gamepad } : {};
-  const ltrUntouched = draft.stored_ltr_frames !== undefined && shownLtrFrames(draft.stored_ltr_frames) === draft.ltr_frames;
-  const ltr = ltrUntouched ? { amd_ltr_frames: draft.stored_ltr_frames } : draft.ltr_frames ? { amd_ltr_frames: Number(draft.ltr_frames) } : {};
-  const other = { ...draft.other_overrides };
-  const legacy = draft.legacyPhaseLock;
-  if (legacy && other.phase_lock === legacy.value && (legacy.nested == null || legacy.nested === '')) {
-    if (legacy.nested === undefined) delete other.phase_lock;
-    else other.phase_lock = legacy.nested;
-  }
-  const next = {
-    ...other,
-    ...display,
-    ...audio,
-    ...audioSink,
-    ...couch,
-    ...gamepad,
-    ...ltr,
-    ...preset,
-  };
+  put('gamepad', draft.gamepad, shownGamepad(stored.gamepad));
+  put('amd_ltr_frames', draft.ltr_frames, shownLtrFrames(stored.amd_ltr_frames), Number(draft.ltr_frames));
+  put(STREAM_PRESET, draft.stream_preset, savedPreset(stored[STREAM_PRESET]));
   return Object.keys(next).length > 0 ? next : null;
 }
 

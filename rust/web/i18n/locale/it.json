@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "Nessun gioco trovato per «{searchedFor}».",
 "No game is running.": "Nessun gioco è in esecuzione.",
 "No game on this PC has “{query}” in its name.": "Nessun gioco su questo PC ha «{query}» nel nome.",
+"No game program is among the first {limit} files in {value}.": "Nessun eseguibile di gioco trovato tra i primi {limit} file in {value}.",
 "No games installed": "Nessun gioco installato",
 "No games match “{query}”.": "Nessun gioco corrisponde a «{query}».",
 "No games or apps": "Nessun gioco o app",

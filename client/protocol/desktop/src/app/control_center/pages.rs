@@ -916,7 +916,7 @@ impl Host<'_> {
                 }
                 if controls.size_editor {
                     menu_style::fold(ui, "stream-size", tr("Stream size"), |ui| {
-                        let mut quality = s.quality_mode;
+                        let mut quality = s.quality_mode();
                         Combo::from_id_salt("stream-quality")
                             .selected_text(tr(quality.label()))
                             .show_ui(ui, |ui| {
@@ -929,10 +929,10 @@ impl Host<'_> {
                                     ui.selectable_value(&mut quality, mode, tr(mode.label()));
                                 }
                             });
-                        if quality != s.quality_mode {
+                        if quality != s.quality_mode() {
                             s.set_quality(quality);
                         }
-                        ui.add_enabled_ui(s.quality_mode == config::QualityMode::Off, |ui| {
+                        ui.add_enabled_ui(s.quality_mode() == config::QualityMode::Off, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 theme::step_value(
                                     ui,

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import Toggle from '../Toggle.svelte';
   import { api, type RadeonPanel } from '../../lib/api';
   import type { AppDraft } from './draft.svelte';
@@ -375,15 +375,7 @@
             bind:value={row.value}
           />
           {#if custom}
-            <button
-              type="button"
-              class="remove"
-              title="Remove"
-              aria-label="Remove setting {index + 1}"
-              onclick={() => remove(row)}
-            >
-              <Icon name="x" size={15} />
-            </button>
+            <RemoveButton compact label="Remove setting {index + 1}" onclick={() => remove(row)} />
           {/if}
           {#if error}<p class="error">{error}</p>{/if}
         </div>
@@ -478,21 +470,6 @@
   .error {
     grid-column: 1 / -1;
     font-size: var(--text-xs);
-    color: var(--danger);
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
     color: var(--danger);
   }
 </style>

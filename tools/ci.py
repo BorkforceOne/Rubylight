@@ -1,28 +1,31 @@
 """GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
-python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools|all] [--anyway]
+python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools,www,windows-arm64|all] [--anyway]
                     [--timeout SECONDS] [--keep-going] [--no-wait] [--json]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
 --dispatch is refused on `main`, while status and --json digests work for `main` as well as `wip/**`).
 A push to wip/** runs the host (rust-windows.yml), Nightjar (nightjar-android.yml,
-nightjar-webos.yml, nightjar-windows.yml) and tools (developer-tools.yml) workflows whose path filter
-matches what the push changed, as on main: docs-only pushes run nothing. Macs are scarce, so
+nightjar-webos.yml, nightjar-windows.yml), tools, Website and optional Windows ARM64 workflows whose
+path filters match. Website checks Markdown too. Only main mirrors client/. Macs are scarce, so
 nightjar-macos.yml and nightjar-ios.yml run by themselves on main only: start them once per finished
 batch with `--dispatch macos,ios`. They start only once Linux has compiled the same commit
 (Nightjar Android's desktop-lint job, which also checks the code for Macs): on 2026-12-22 six Mac jobs failed on one
 compile error that job had found. --anyway skips that. Main takes over what passed on the same commit. GitHub
-compares a push with the branch's previous head, so a later push that changed
-only docs starts nothing even when the branch as a whole needs CI; --dispatch
+compares a push with the branch's previous head, so a later docs push can skip
+the builds the branch as a whole needs. --dispatch
 starts the named workflows on the branch anyway (workflow_dispatch ignores path
 filters). On failures, fetches failed job log tails and emits a bounded <=40-line
 structured failure digest (and machine-readable JSON with --json). It stops at the
 first red job, while others still run, and names it; it cancels nothing
 (`gh run cancel <id>` does), and --keep-going waits for all results. Exit codes:
-0 all runs passed, 1 a run failed or was cancelled, 2 no run to watch, 3 timed out.
+0 passed or polling with --no-wait, 1 a run failed or was cancelled, 2 missing runs, 3 timed out.
+Use JSON ready and readiness for the batch verdict. Polling still reports all observed runs, including
+optional ones. A --dispatch watches only new runs, so cannot establish batch readiness.
 """
-import argparse, json, pathlib, re, subprocess, sys, time
+import argparse, functools, json, pathlib, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 import log_digest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -36,6 +39,9 @@ WORKFLOWS = {
     'webos': 'nightjar-webos.yml',
     'windows': 'nightjar-windows.yml',
     'tools': 'developer-tools.yml',
+    'www': 'www.yml',
+    'windows-arm64': 'nightjar-windows-arm64.yml',
+    'mirror': 'nightjar-mirror.yml',
 }
 WORKFLOW_NAMES = {
     'host': 'Rubylight Windows',
@@ -45,9 +51,16 @@ WORKFLOW_NAMES = {
     'webos': 'Nightjar webOS',
     'windows': 'Nightjar Windows',
     'tools': 'Developer workflow checks',
+    'www': 'Website',
+    'windows-arm64': 'Nightjar Windows ARM64',
+    'mirror': 'Nightjar mirror',
 }
+# Keep --dispatch all's original scope. The mirror publishes to another repository.
+DISPATCH = [k for k in WORKFLOWS if k != 'mirror']
+DISPATCH_ALL = [k for k in DISPATCH if k not in ('www', 'windows-arm64')]
 # The Macs, and the quick job that must have compiled the commit before one is used.
 SCARCE = ('macos', 'ios')
+OPTIONAL = (*SCARCE, 'windows-arm64')
 COMPILES = ('android', 'desktop-lint')
 _ANSI_RE = log_digest.ANSI_RE
 _ISO_TS_RE = log_digest.ISO_TS_RE
@@ -97,6 +110,7 @@ def glob_regex(pattern):
     return re.compile(out + r'\Z')
 
 
+@functools.cache
 def path_filter(workflow):
     """The push trigger's branch patterns and path patterns (None: every path)."""
     import yaml
@@ -146,19 +160,83 @@ def remote_head(branch):
     return line.split()[0] if line else None
 
 
+def changed_files(base, sha):
+    """Include both names on a rename so both paths can trigger workflows."""
+    paths = run('git', 'diff', '--name-only', '-z', '--no-renames', base, sha)
+    return [path for path in paths.split('\0') if path]
+
+
 def branch_files(sha):
     """Files the branch changes against main (a hint: GitHub filters each push on its own diff)."""
-    run('git', 'fetch', '-q', 'origin', 'main', check=False)
-    base = run('git', 'merge-base', 'origin/main', sha, check=False).strip()
-    if not base:
+    try:
+        run('git', 'fetch', '-q', 'origin', 'main')
+        base = run('git', 'merge-base', 'FETCH_HEAD', sha).strip()
+        return changed_files(base, sha)
+    except SystemExit:
+        # A stale origin/main can hide required checks.
         return None
-    return [f for f in run('git', 'diff', '--name-only', '--no-renames', base, sha).splitlines() if f]
+
+
+def api(path):
+    """Read-only GitHub evidence. Unavailable evidence cannot prove a pass."""
+    try:
+        return json.loads(run('gh', 'api', f'repos/{REPO}/{path}', again=(5, 15)))
+    except (SystemExit, ValueError):
+        return None
+
+
+def main_files(sha):
+    """A fast-forward may push several commits. The last commit alone is not the push diff."""
+    for event in api('events?per_page=100') or []:
+        push = event.get('payload', {})
+        if event['type'] == 'PushEvent' and push.get('ref') == 'refs/heads/main' and push.get('head') == sha:
+            before = push.get('before')
+            if not before:
+                return None
+            # A release often exceeds the compare API's 300-file cap. A local
+            # checkout can prove the full push diff without a second request.
+            if re.fullmatch('[a-f0-9]{40}', before):
+                try:
+                    run('git', 'merge-base', '--is-ancestor', before, sha)
+                    return changed_files(before, sha)
+                except SystemExit:
+                    pass  # The checkout may not have these commits yet.
+            diff = api(f'compare/{before}...{sha}') or {}
+            files = diff.get('files')
+            if diff.get('status') == 'ahead' and files is not None and len(files) < 300:
+                return [f[k] for f in files for k in ('filename', 'previous_filename') if k in f]
+            return None
+    return None
 
 
 def runs_for(branch, sha):
-    fields = 'databaseId,workflowName,headSha,status,conclusion,event,url,createdAt,updatedAt'
-    data = json.loads(gh('run', 'list', '--branch', branch, '--limit', '50', '--json', fields) or '[]')
-    return [r for r in data if r['headSha'] == sha]
+    fields = 'databaseId,workflowName,headSha,status,conclusion,event,url,createdAt,updatedAt,startedAt,attempt'
+    query = ('run', 'list', '--branch', branch, '--commit', sha, '--limit', '50', '--json', fields)
+    if branch == 'main':
+        # Issues and cache maintenance also run on main's HEAD and can fill
+        # the entire first page before a single build appears.
+        def by_event(event):
+            return json.loads(gh(*query, '--event', event) or '[]')
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            data = [r for group in pool.map(by_event, ('push', 'workflow_dispatch', 'workflow_run')) for r in group]
+    else:
+        data = json.loads(gh(*query) or '[]')
+    return [r for r in data if r['headSha'] == sha and (
+        r['event'] in ('push', 'workflow_dispatch') or
+        # A non-push upstream run triggers a skipped mirror. It says nothing
+        # about the real mirror push for this commit.
+        (r['event'] == 'workflow_run' and r['workflowName'] == WORKFLOW_NAMES['mirror']
+         and r.get('conclusion') != 'skipped'))]
+
+
+def run_order(r):
+    # A rerun keeps its original creation time. IDs break ties between dispatches in the same second.
+    return r.get('startedAt') or r['createdAt'], r['databaseId'], r.get('attempt', 1)
+
+
+def run_view(run_id, fields='jobs'):
+    return json.loads(gh('run', 'view', str(run_id), '--json', fields, check=False) or '{}')
 
 
 def compiled(branch, sha, earlier=()):
@@ -166,8 +244,8 @@ def compiled(branch, sha, earlier=()):
     `earlier` don't count."""
     workflow, wanted = WORKFLOW_NAMES[COMPILES[0]], COMPILES[1]
     runs = [r for r in runs_for(branch, sha) if r['workflowName'] == workflow and r['databaseId'] not in earlier]
-    for run_info in sorted(runs, key=lambda r: r['createdAt'], reverse=True):
-        jobs = json.loads(gh('run', 'view', str(run_info['databaseId']), '--json', 'jobs', check=False) or '{}').get('jobs', [])
+    for run_info in sorted(runs, key=run_order, reverse=True):
+        jobs = run_view(run_info['databaseId']).get('jobs', [])
         job = next((j for j in jobs if j.get('name') == wanted), None)
         if job and job.get('conclusion') not in ('skipped', 'cancelled'):
             return job.get('conclusion') or 'pending'
@@ -202,16 +280,15 @@ def only_lacked_a_machine(run_info):
     """Whether a failed run of the Macs has no other fault than jobs GitHub found no machine for in half an hour."""
     if run_info['conclusion'] != 'failure' or run_info['workflowName'] not in {WORKFLOW_NAMES[k] for k in SCARCE}:
         return False
-    jobs = json.loads(gh('run', 'view', str(run_info['databaseId']), '--json', 'jobs', check=False) or '{}').get('jobs', [])
+    jobs = run_view(run_info['databaseId']).get('jobs', [])
     bad = [job for job in jobs if job.get('conclusion') not in ('success', 'skipped')]
     return bool(bad) and all(job.get('conclusion') == 'cancelled' and not job.get('steps') for job in bad)
 
 
 def failed_jobs_detail(run_id):
     """Return failed jobs for a run with conclusion and failed step names."""
-    data = json.loads(gh('run', 'view', str(run_id), '--json', 'jobs', check=False) or '{}')
     out = []
-    for job in data.get('jobs', []):
+    for job in run_view(run_id).get('jobs', []):
         conclusion = job.get('conclusion')
         if conclusion not in ('success', 'skipped', None):
             steps = [
@@ -226,10 +303,6 @@ def failed_jobs_detail(run_id):
                 'failed_steps': steps,
             })
     return out
-
-
-def failed_jobs(run_id):
-    return [j['name'] for j in failed_jobs_detail(run_id)]
 
 
 def parse_failed_log(raw_text):
@@ -321,19 +394,99 @@ def format_failure_digest(failed_entries, max_lines=DIGEST_MAX_LINES):
     )
 
 
-def _run_payload(workflow_name, run_info, failed_jobs_list=None):
-    result = run_info['conclusion'] or run_info['status']
-    return {
-        'workflow': workflow_name,
-        'database_id': run_info['databaseId'],
-        'status': run_info['status'],
-        'conclusion': run_info.get('conclusion') or '',
-        'result': result,
-        'event': run_info.get('event') or '',
-        'seconds': seconds(run_info),
-        'url': run_info['url'],
-        'failed_jobs': failed_jobs_list if failed_jobs_list is not None else [],
-    }
+# The checks that must actually run (or be taken over together by already-green).
+# Conditional package, publishing and cache jobs are not tests of every branch.
+CHECKS = {
+    'host': ('test', 'lint', 'web-lint', 'linux'),
+    'tools': ('checks', 'login (windows-2022)', 'login (windows-latest)', 'linux', 'decky'),
+    'android': ('docs', 'desktop', 'desktop-lint', 'build', 'lint', 'native',
+                *(f'unit-tests ({i}/4)' for i in range(1, 5))),
+    'windows': ('Clippy and tests', 'Package and installer'),
+    'webos': ('Package for LG TVs',),
+    'www': ('Pages',),
+    'mirror': ('mirror',),
+    'windows-arm64': ('Compile',),
+    'ios': ('iOS device on xcode-27', 'iOS simulator on xcode-27', 'Apple TV'),
+    'macos': ('Desktop on macos-26', 'Universal DMG on macos-26'),
+}
+
+
+def passed_jobs(run_id, attempt):
+    """Recheck the attempt when fetching jobs. A newer attempt may already be running."""
+    data = run_view(run_id, 'attempt,status,conclusion,jobs')
+    if data.get('attempt') != attempt or data.get('status') != 'completed' or data.get('conclusion') != 'success':
+        return {}
+    return {j['name']: j for j in data.get('jobs', [])}
+
+
+def missing_jobs(jobs, required):
+    return [name for name in required if jobs.get(name, {}).get('conclusion') != 'success']
+
+
+def reused_from(key, run_info, gate):
+    """Verify the exact run named by .github/actions/already-green, not just another green run."""
+    sha = run_info['headSha']
+    prefix = f'https://github.com/{REPO}/actions/runs/'
+    notice = re.search(re.escape(f'{sha} already passed in {prefix}') + r'(\d+)\b', '\n'.join(job_log(gate)))
+    if not notice:
+        return None
+    run_id = int(notice[1])
+    source = api(f'actions/runs/{run_id}') or {}
+    if (run_id == run_info['databaseId'] or source.get('id') != run_id or source.get('head_sha') != sha
+            or source.get('path') != f'.github/workflows/{WORKFLOWS[key]}'
+            or (source.get('head_repository') or {}).get('full_name') != REPO
+            or not source.get('run_attempt') or not source.get('head_branch')
+            or source.get('event') not in ('push', 'workflow_dispatch')
+            or source.get('status') != 'completed' or source.get('conclusion') != 'success'):
+        return None
+    jobs = passed_jobs(run_id, source['run_attempt'])
+    if not missing_jobs(jobs, CHECKS[key]):
+        return {'database_id': run_id, 'attempt': source['run_attempt'], 'branch': source['head_branch'],
+                'sha': sha, 'url': f'{prefix}{run_id}'}
+
+
+def check_jobs(key, branch, run_info, payload, allow_logs):
+    jobs = passed_jobs(payload['database_id'], payload['attempt'])
+    missing = missing_jobs(jobs, CHECKS[key])
+    gate = jobs.get('gate', {})
+    # GitHub evaluates the gate before expanding a matrix. Only the source run must
+    # have all the individual shards. Never assemble a pass across partial runs.
+    if (allow_logs and run_info['event'] == 'push' and gate.get('databaseId') and gate.get('conclusion') == 'success'
+            and any(j.get('conclusion') == 'skipped' for j in jobs.values())
+            and all(n not in jobs or jobs[n].get('conclusion') == 'skipped' for n in CHECKS[key])):
+        earlier = reused_from(key, run_info, {'id': gate['databaseId']})
+        if earlier:
+            payload['reused_from'] = earlier
+            missing = []
+    if key == 'host':
+        # main must still build its own packages, even after taking over the tests.
+        local = ('checks', 'windows', 'linux-package', 'installed') if branch == 'main' else ('checks',)
+        missing.extend(missing_jobs(jobs, local))
+    if key == 'mirror' and not missing:
+        # A green gate can skip both the app token and the push step immediately after it.
+        steps = jobs['mirror'].get('steps', [])
+        if not any('actions/create-github-app-token@' in app['name'] and app['conclusion'] == push['conclusion'] == 'success'
+                   for app, push in zip(steps, steps[1:])):
+            missing.append('mirror push')
+    if missing:
+        payload['missing_jobs'] = missing
+
+
+def batch_readiness(required, missing, *, moved, dispatch, known_scope):
+    """Only verified required checks decide readiness. Polling still follows all observed runs."""
+    if moved:
+        return 'stale'
+    if any(r['failed_jobs'] or (r['status'] == 'completed' and r['result'] != 'success') for r in required):
+        return 'failed'
+    if any(r['status'] != 'completed' for r in required):
+        return 'in_progress'
+    if missing or any(r.get('missing_jobs') for r in required):
+        return 'missing'
+    if dispatch:
+        return 'dispatch_only'
+    if not known_scope:
+        return 'unknown_scope'
+    return 'ready' if required else 'not_applicable'
 
 
 def _emit_json(payload):
@@ -354,15 +507,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('branch', nargs='?', default=None,
                         help='branch on origin to inspect (defaults to the current git branch)')
-    parser.add_argument('--dispatch', default='', help='start these workflows on the branch: ' + ','.join(WORKFLOWS) + ' or all')
+    parser.add_argument('--dispatch', default='', help='start these workflows: ' + ','.join(DISPATCH) +
+                        ' or all (' + ','.join(DISPATCH_ALL) + ')')
     parser.add_argument('--anyway', action='store_true', help='start the Macs without waiting for Linux to compile the commit')
     parser.add_argument('--timeout', type=float, default=5400, help='give up watching after this many seconds')
     parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
     parser.add_argument('--poll', type=float, default=30)
     parser.add_argument('--keep-going', action='store_true', help='wait for every run, also after a job failed')
-    parser.add_argument('--no-wait', action='store_true', help='print the runs found so far and exit')
+    parser.add_argument('--no-wait', action='store_true', help='print a snapshot. Exit 0 can mean checks are still pending')
     parser.add_argument('--json', action='store_true', dest='json_output',
-                        help='emit machine-readable JSON summary with bounded failure digest')
+                        help='include the batch verdict (ready, readiness) separately from polling status and exit_code')
     parser.add_argument('--digest-lines', type=int, default=DIGEST_MAX_LINES,
                         help=f'maximum lines in failure digest (default {DIGEST_MAX_LINES}, 0 disables log fetch)')
     args = parser.parse_args(argv)
@@ -378,23 +532,28 @@ def main(argv=None):
         if not as_json:
             print(*a, **k)
 
-    sha = remote_head(branch)
-    if not sha:
-        msg = f'origin has no branch {branch}; push it first (this tool pushes nothing).'
+    def cannot_start(reason, message, code):
         if as_json:
             _emit_json({
-                'branch': branch, 'sha': None, 'status': 'no_branch', 'exit_code': 2,
-                'error': msg, 'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
+                'branch': branch, 'sha': sha, 'status': reason, 'exit_code': code,
+                'ready': False, 'readiness': reason, 'optional': {},
+                'error': message, 'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
             })
         else:
-            print(msg)
-        return 2
+            print(message)
+        return code
+
+    sha = remote_head(branch)
+    if not sha:
+        return cannot_start('no_branch', f'origin has no branch {branch}; push it first (this tool pushes nothing).', 2)
     say(f'{branch} at {sha[:9]} on origin')
-    wanted = [w for w in (WORKFLOWS if args.dispatch == 'all' else args.dispatch.split(',')) if w]
-    unknown = [w for w in wanted if w not in WORKFLOWS]
+    wanted = [w for w in (DISPATCH_ALL if args.dispatch == 'all' else args.dispatch.split(',')) if w]
+    unknown = [w for w in wanted if w not in DISPATCH]
     if unknown:
-        parser.error(f'unknown workflow {unknown[0]}; choose from {", ".join(WORKFLOWS)} or all')
+        parser.error(f'unknown workflow {unknown[0]}; choose from {", ".join(DISPATCH)} or all')
     before = set()
+    files = None
+    optional = set()
     if wanted:
         # Runs of an earlier dispatch on the same head are not this one's.
         before = {r['databaseId'] for r in runs_for(branch, sha)}
@@ -403,54 +562,48 @@ def main(argv=None):
                 # A new run was started above: an earlier one's result is no answer.
                 refused = wait_until_compiled(branch, sha, args, before if COMPILES[0] in wanted else ())
                 if refused:
-                    msg, code = refused
-                    if as_json:
-                        _emit_json({
-                            'branch': branch, 'sha': sha, 'status': 'not_compiled', 'exit_code': code, 'error': msg,
-                            'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
-                        })
-                    else:
-                        print(msg)
-                    return code
+                    return cannot_start('not_compiled', *refused)
             gh('workflow', 'run', WORKFLOWS[key], '--ref', branch)
             say(f'started {WORKFLOWS[key]} on {branch}')
         hint = wanted
     else:
-        if branch == 'main':
-            hint = []
-        else:
-            files = branch_files(sha)
-            hint = expected(branch, files) if files is not None else []
-            if not branch_matches(path_filter(WORKFLOWS['host'])[0], branch):
-                say(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
-            say('expected by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint) or 'none (docs only)'))
+        files = main_files(sha) if branch == 'main' else branch_files(sha)
+        matches = expected(branch, files) if files is not None else []
+        hint = [k for k in matches if k not in OPTIONAL]
+        optional = {WORKFLOW_NAMES[k] for k in matches if k in OPTIONAL}
+        if not branch_matches(path_filter(WORKFLOWS['host'])[0], branch):
+            say(f'{branch} is not a wip/** branch: pushes to it start no CI here; use --dispatch.')
+        say('required by the path filters: ' + (', '.join(WORKFLOWS[k] for k in hint)
+                                               or ('unknown' if files is None else 'none')))
     want_names = {WORKFLOW_NAMES[k] for k in hint}
-    expected_names = sorted(want_names)
     started = time.monotonic()
     last = None
     restarted = {}
     red = {}  # workflow name: jobs that failed while their run goes on
+    timed_out = False
+    head = sha
     while True:
         found = runs_for(branch, sha)
         if wanted:
-            found = [r for r in found if r['event'] == 'workflow_dispatch' and r['databaseId'] not in before]
+            found = [r for r in found if r['event'] == 'workflow_dispatch' and r['databaseId'] not in before
+                     and r['workflowName'] in want_names]
         # The newest run per workflow (a re-run or a later dispatch replaces it).
-        latest = {}
-        for r in sorted(found, key=lambda r: r['createdAt']):
-            latest[r['workflowName']] = r
+        latest = {r['workflowName']: r for r in sorted(found, key=run_order)}
         state = sorted((n, r['status'], r['conclusion']) for n, r in latest.items())
         if state != last:
             for n, status, conclusion in state:
                 say(f'  {n}: {conclusion or status}', flush=True)
             last = state
-        missing = want_names - set(latest)
+        missing = want_names - latest.keys()
         settled = time.monotonic() - started >= args.settle
         done = all(r['status'] == 'completed' for r in latest.values())
         # main restarts such jobs by itself (retry-apple-runner.yml), a working branch does not.
         if latest and done and not args.no_wait and branch != 'main':
             lacking = [r for r in latest.values() if restarted.get(r['databaseId'], 0) < 3 and only_lacked_a_machine(r)]
             # A branch has one Mac run at a time: an old commit's jobs would stop those of a newer one.
-            if lacking and remote_head(branch) != sha:
+            if lacking:
+                head = remote_head(branch)
+            if head != sha:
                 lacking = []
             for r in lacking:
                 # Refused, or already waiting because somebody else asked: the next look tells.
@@ -468,81 +621,109 @@ def main(argv=None):
                           and not only_lacked_a_machine(r) for r in latest.values()):
                 break
         if time.monotonic() - started >= args.timeout:
-            msg = f'timed out after {args.timeout:g} s'
-            if as_json:
-                _emit_json({
-                    'branch': branch, 'sha': sha, 'status': 'timeout', 'exit_code': 3,
-                    'error': msg, 'expected': expected_names, 'missing': sorted(missing),
-                    'runs': [_run_payload(n, r) for n, r in sorted(latest.items())],
-                    'failure_digest': [],
-                })
-            else:
-                print(msg)
-            return 3
+            timed_out = True
+            break
         time.sleep(args.poll)
-    if not latest:
-        msg = (f'No workflow ran for {sha[:9]}. GitHub filters each push by what that push changed: '
-               f'use --dispatch {",".join(hint) or "all"} to run them anyway.')
-        if as_json:
-            _emit_json({
-                'branch': branch, 'sha': sha, 'status': 'no_runs', 'exit_code': 2,
-                'error': msg, 'expected': expected_names, 'missing': sorted(missing),
-                'runs': [], 'failure_digest': [],
-            })
-        else:
-            print(msg)
-        return 2
+    error = None
+    if timed_out:
+        error = f'timed out after {args.timeout:g} s'
+    elif not latest:
+        error = f'No workflow ran for {sha[:9]}.'
+        start = [k for k in hint if k in DISPATCH]
+        if start and branch != 'main':
+            error += f' GitHub filters each push by what that push changed. Use --dispatch {",".join(start)}.'
+    if error:
+        say(error)
     going = [] if args.no_wait else sorted(n for n, r in latest.items() if r['status'] != 'completed')
-    if going:
+    if going and not timed_out:
         say('Stopped at the first red job. Still running: ' + ', '.join(going) + ' (--keep-going waits for them).')
-    elif missing and not args.no_wait:
-        say('Not started: ' + ', '.join(sorted(missing)) + ' (the last push did not touch their paths; --dispatch runs them).')
-    say()
-    say(f'{"workflow":<28} {"result":<10} {"time":>6}  url')
-    bad = False
+    if missing:
+        say('Not started: ' + ', '.join(sorted(missing)))
+    if latest:
+        say()
+        say(f'{"workflow":<28} {"result":<10} {"time":>6}  url')
     run_payloads = []
     failed_entries = []
-    for name, r in sorted(latest.items()):
-        result = r['conclusion'] or r['status']
-        is_failed = name in red or (r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral'))
-        bad |= is_failed
-        say(f'{name:<28} {result:<10} {seconds(r):>5}s  {r["url"]}')
-        jobs_detail = []
-        if is_failed:
-            jobs_detail = red.get(name) or failed_jobs_detail(r['databaseId'])
-            for job in jobs_detail:
-                say(f'    failed job: {job["name"]}')
-            logs_by_job = fetch_failed_logs(r['databaseId'], red.get(name, ())) if args.digest_lines > 0 else {}
-            failed_entries.append((name, r['url'], jobs_detail, logs_by_job))
-        run_payloads.append(_run_payload(name, r, jobs_detail))
-    digest = format_failure_digest(failed_entries, max_lines=args.digest_lines) if failed_entries else []
+    keys = {v: k for k, v in WORKFLOW_NAMES.items()}
+    if not wanted:
+        optional.update(n for n in latest if keys.get(n) in OPTIONAL)
+        # A later push may revert a file and still trigger its tests. The
+        # merge-base diff alone would omit these observed runs.
+        want_names.update(n for n in latest if n in keys and n not in optional)
+    optional_results = {name: 'missing' for name in sorted(optional)}
+
+    def inspect_run(name):
+        r = latest[name]
+        complete = r['status'] == 'completed'
+        failed = name in red or (complete and r['conclusion'] not in ('success', 'skipped', 'neutral'))
+        payload = dict(workflow=name, database_id=r['databaseId'], attempt=r.get('attempt', 1),
+                       status=r['status'], conclusion=r['conclusion'] or '', result=r['conclusion'] or r['status'],
+                       event=r.get('event') or '', seconds=seconds(r), url=r['url'], failed_jobs=[])
+        logs = {}
+        if failed and not timed_out:
+            payload['failed_jobs'] = red.get(name) or failed_jobs_detail(r['databaseId'])
+            if args.digest_lines > 0:
+                logs = fetch_failed_logs(r['databaseId'], red.get(name, ()))
+        if not wanted and name in keys and complete and r['conclusion'] == 'success':
+            check_jobs(keys[name], branch, r, payload, args.digest_lines > 0)
+        return payload, failed, logs
+
+    # Gate logs and the original jobs of each reused run are independent reads.
+    # Keep the output deterministic even when those reads finish out of order.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for payload, failed, logs in pool.map(inspect_run, sorted(latest)):
+            name, url = payload['workflow'], payload['url']
+            if name in optional:
+                optional_results[name] = 'missing' if payload.get('missing_jobs') else payload['result']
+            say(f'{name:<28} {payload["result"]:<10} {payload["seconds"]:>5}s  {url}')
+            if failed and not timed_out:
+                for job in payload['failed_jobs']:
+                    say(f'    failed job: {job["name"]}')
+                failed_entries.append((name, url, payload['failed_jobs'], logs))
+            if 'reused_from' in payload:
+                say(f'    passed in {payload["reused_from"]["url"]}')
+            if 'missing_jobs' in payload:
+                say('    missing evidence: ' + ', '.join(payload['missing_jobs']))
+            run_payloads.append(payload)
+    digest = format_failure_digest(failed_entries, max_lines=args.digest_lines)
     if digest and not as_json:
-        print()
-        for line in digest:
-            print(line)
-    in_progress = args.no_wait and not all(r['status'] == 'completed' for r in latest.values())
-    if in_progress:
-        exit_code = 0
-        overall = 'in_progress'
-    elif bad:
-        exit_code = 1
-        overall = 'failed'
-    elif missing and not args.no_wait:
-        exit_code = 2
-        overall = 'missing'
+        print('', *digest, sep='\n')
+    if head == sha:
+        head = remote_head(branch)
+    if head != sha:
+        say(f'{branch} moved from {sha[:9]} to {(head or "nothing")[:9]}. Run this again.')
+    required = [r for r in run_payloads if r['workflow'] in want_names]
+    readiness = batch_readiness(required, missing, moved=head != sha, dispatch=wanted, known_scope=files is not None)
+    if optional:
+        say('Optional: ' + ', '.join(f'{n} ({result})' for n, result in optional_results.items()))
+    say('Readiness: ' + readiness)
+    if timed_out:
+        exit_code, overall = 3, 'timeout'
+    elif not latest:
+        exit_code, overall = 2, 'no_runs'
+    elif args.no_wait and not done:
+        exit_code, overall = 0, 'in_progress'
+    elif failed_entries:
+        exit_code, overall = 1, 'failed'
+    elif readiness in ('missing', 'stale', 'failed', 'unknown_scope'):
+        exit_code, overall = (0 if args.no_wait else 2), readiness
     else:
-        exit_code = 0
-        overall = 'passed'
+        exit_code, overall = 0, 'passed'
     if as_json:
         _emit_json({
             'branch': branch,
             'sha': sha,
+            'head_sha': head,
             'status': overall,
             'exit_code': exit_code,
-            'expected': expected_names,
+            'readiness': readiness,
+            'ready': readiness == 'ready',
+            'expected': sorted(want_names),
+            'optional': optional_results,
             'missing': sorted(missing),
             'runs': run_payloads,
             'failure_digest': digest,
+            **({'error': error} if error else {}),
         })
     return exit_code
 

@@ -141,6 +141,8 @@ The same for Nightjar on Macs, on Linux only: `python3 tools/dev.py maccheck` ([
 
 ### Faster local builds
 
+Run `python3 tools/dev.py plan controller deadzone` to find files and a first test, or omit the topic to see checks for your diff. Both work offline and accept `--json`. The [contributor walkthrough](../.github/CONTRIBUTING.md#your-first-change) covers both projects.
+
 From the repository root, preview the checks for your changes, run them, or focus on a few files and directories.
 
 ```sh
@@ -184,7 +186,21 @@ another), with one log per check and `summary.json` with the commit, worktree,
 selected paths, results and each stage's lock wait (`wait`). Below each check
 the table names its steps of 10 seconds and more. The Cargo stages build in a warm slot of the
 target pool `C:\src\rl-target-pool` (`-Pool` chooses another; `-TargetDir` one folder instead). These are
-development results, not release approval; uncommitted changes may be included.
+development results and may include uncommitted changes.
+
+#### Pick up a check run
+
+Run `python3 tools/dev.py handoff` for the latest run or pass the folder printed beside `Logs`. Each check saves its result, even if a later check stops. Add `--json` to inspect `scope`, `checks` and `remaining`. Exit 0 covers only the selected scope, including any focus or compile-only limits.
+
+Skips and work assigned with `--elsewhere` give `status: partial` even if `passed` is true. Interrupted runs are `incomplete`. Changes to HEAD, the merge base or dirty files make results `stale`. Dirty submodules can make them `unverified`.
+
+To combine platforms, run `python3 tools/dev.py check --local` on clean Linux and Windows checkouts with the same commit and base. Copy the Windows `summary.json` outside the Linux checkout, then run on Linux
+
+```sh
+python3 tools/dev.py handoff --windows ../windows-summary.json --json
+```
+
+Use a trusted worker. The command reconstructs both check lists and rejects mismatched, focused or incomplete runs. It cannot authenticate the file. The report keeps the original Linux results and lists the skips covered by Windows under `windows.covered`. Both files stay unchanged.
 
 For the workflow's own Python tests, install the test dependencies
 once with `python -m pip install -r tools/requirements-test.txt`. The
@@ -276,21 +292,23 @@ changes and verify the combined commit before pushing main.
 
 #### Other lanes: GitHub CI and the laptop
 
-Pushes to `wip/**` branches run the host, Nightjar and tools workflows with
-main's path filters (docs-only pushes run nothing; only main saves the
-compiled-dependency caches), except the Mac ones: start those once per finished
-batch with `-Dispatch macos,ios`. When main gets a commit that passed on a
-branch, it takes over the result: Nightjar's workflows as a whole, the host's
-tests, Clippy and console checks if all three passed in one run of that very
-commit. main always builds its own host package. The `checks` job says what the
-results rest on, links the earlier run, and fails for anything skipped, partial
-or from another commit; release candidates and releases need it. Every Monday
-main runs the host's tests afresh. `tools\dev.ps1 ci wip/<topic>` pushes nothing: it
-watches the runs of the branch's head on origin and prints the result, or stops at the first
-red job and names it while the rest still runs (`python3 tools/ci.py --keep-going` waits for all;
-`gh run cancel <id>` saves the remaining runners);
-`-Dispatch host,android,macos,ios,webos,windows,tools|all` starts them on the branch when the last
-push touched only docs, since GitHub filters each push by its own changes.
+Pushes to `wip/**` branches run the host, Nightjar, tools and website checks
+selected by the changed paths. Markdown goes through the website checks.
+Only main mirrors `client/` and saves the compiled-dependency caches.
+Start the Mac checks once per finished batch with `-Dispatch macos,ios`.
+Main reuses Nightjar workflows that passed on the same commit. For the host, tests, Clippy, console and Linux checks must all pass in one run. Release candidates and releases require the `checks` job. It links the evidence and rejects skipped, partial or mismatched results. Main always builds its own host package and reruns the tests on Mondays.
+
+`tools\dev.ps1 ci wip/<topic>` watches the remote branch until the first failure. Use `python3 tools/ci.py --keep-going` to wait for all jobs. If the last push skipped a workflow you need, use `-Dispatch` with names from `host,android,macos,ios,webos,windows,windows-arm64,tools,www`. A dispatch watches only those workflows. Check the branch separately.
+
+For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`. Check `sha` and `ready` before advancing. Polling can exit zero while jobs run. Inspect `readiness`, `missing_jobs` and `reused_from` for the reason. Allow log reads to verify reuse. Resolve failures under `optional` too, as they affect `status`. Device checks and release approval remain separate.
+
+#### Review a repository move
+
+Run `python3 tools/repo_references.py` to inventory tracked references in both projects without editing files. Use `--group workflows` for mirror and dispatch targets, `--group delivery` for packages and updates or `--json` for locations. Preserve credits, published notes and application IDs. Check live permissions, GitHub App settings, Pages and Homebrew separately.
+
+Run `python3 tools/test_repo_references.py` for the inventory and `python3 tools/test_ci.py ForkWorkflows` for offline fork, mirror, signing and publication triggers.
+
+#### Build caches
 
 GitHub keeps 10 GB of caches and drops the ones unused the longest first. After
 main's runs, [trim-caches.yml](../.github/workflows/trim-caches.yml) deletes

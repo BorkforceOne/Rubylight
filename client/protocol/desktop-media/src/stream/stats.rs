@@ -466,8 +466,8 @@ impl Streaming {
         if self.settings.upscaling != config::Upscaling::Bilinear {
             lines.push(("Upscaling".into(), self.upscaling_line()));
         }
-        if self.quality_mode != QualityMode::Off {
-            lines.push(("Quality".into(), self.quality_mode.label().into()));
+        if let Some(policy) = &self.quality_policy {
+            lines.push(("Quality".into(), policy.mode().label().into()));
         }
         lines.push((
             "Frames".into(),
@@ -918,39 +918,34 @@ impl Streaming {
             }
         }
         let host_link_room = self.quality_policy.is_some() && self.host_link_has_room();
-        let quality_target = if let Some(policy) = &mut self.quality_policy {
+        let quality_target = self.quality_policy.as_mut().and_then(|policy| {
             if self.menu_visible || !self.focused || self.pending_mode.is_some() {
                 policy.suspend();
-                None
-            } else {
-                let has_room = self.bitrate_busy
-                    || self.bitrate_policy.as_ref().is_some_and(|p| p.has_room())
-                    || self
-                        .rate_change
-                        .as_ref()
-                        .is_some_and(|rates| rates.hint_has_room())
-                    || host_link_room;
-                policy.sample(&tick, has_room, decode_timing.as_ref())
+                return None;
             }
-        } else {
-            None
-        };
+            let has_room = self.bitrate_busy
+                || self.bitrate_policy.as_ref().is_some_and(|p| p.has_room())
+                || self
+                    .rate_change
+                    .as_ref()
+                    .is_some_and(|rates| rates.hint_has_room())
+                || host_link_room;
+            policy.sample(&tick, has_room, decode_timing.as_ref())
+        });
         if let Some(target) = quality_target {
-            let applied = if self.request_mode(target) {
-                self.quality_policy
-                    .as_mut()
-                    .expect("active quality policy")
-                    .applied(target, tick.now_ms)
-                    .map_err(|error| {
-                        eprintln!("nightjar: automatic quality: {target:?} not applied: {error}")
-                    })
-                    .is_ok()
-            } else {
-                false
-            };
+            let applied = self.request_mode(target)
+                && self.quality_policy.as_mut().is_some_and(|policy| {
+                    policy
+                        .applied(target, tick.now_ms)
+                        .inspect_err(|error| {
+                            eprintln!(
+                                "nightjar: automatic quality: {target:?} not applied: {error}"
+                            )
+                        })
+                        .is_ok()
+                });
             if !applied {
                 self.quality_policy = None;
-                self.quality_mode = QualityMode::Off;
             }
         }
         if !self.bitrate_busy

@@ -2,6 +2,40 @@
 
 Pending changes go in fragments, one file per topic: `rust/release/notes.d/<topic>.md` (see [its README](notes.d/README.md)), so parallel branches never edit `rust/RELEASE_NOTES.md` at once. The version-bump tool moves `## Unreleased` and then the fragments, in file name order, into the new release and deletes the fragments, also when `--notes` supplies additional release text. `python rust/release/fragments.py` collects the fragments into `## Unreleased` between releases. Nightjar's fragments in `client/notes.d` become its "What's new" draft and store changelogs with `tools/nightjar_notes.py`.
 
+## Resume a release
+
+Run `python3 tools/release_prep.py --status` from the release commit. The version defaults to Cargo's. Use the same `--manifest <file>` as preparation. Add `--json` for agents or `--no-gh` to stay offline with remote checks unverified. Status reads the manifest, current main CI, both tags, the mirror tree, jobs and artifact expiry. It never writes preparation files, starts jobs, signs or publishes.
+
+The candidate commit supplies `client/`. An existing host tag may point to a different commit, as it did in 8.1.4. The mirror has its own commit with the same tree as `client/`. A split or previously tagged release stays separate from a new approval request. Historical runs are checked against today's requirements, so an old driver matrix or expired packages may no longer qualify.
+
+After committing both sets of final notes, run `python3 tools/release_prep.py --audit-only` on a clean checkout with full history and the previous release tag. A draft, an older manifest, a missing range or a skipped check leaves the audit unverified.
+
+For a handoff, keep a local JSON file outside the repository and pass `--evidence <file>`. Copy the following fields from the same candidate's status JSON as evidence becomes available.
+
+| Evidence | Fields |
+| --- | --- |
+| Candidate | `version`, `candidate_sha`, `host_sha`, `client_tree`, `mirror_sha`, `audit_base` |
+| Host | `artifact_id` from `host_signing`, `sha256sums` from `signed_driver_update`, and `host_sha256` measured independently from `butterpollo.exe` inside the tested zip. Keep the full report beside the evidence file. `VALIDATION-LOCAL.json` takes precedence over `VALIDATION.json`. |
+| Nightjar | `evidence_id` from `nightjar_provenance` identifies the dry run, attempt and all required artifacts. |
+
+Add a field for each completed manual check, for example `"review": {"passed": true, "reference": "review record or URL"}`. Use `review` for independent review of the full range, notes and credits in both projects, `windows` for the interactive Windows checks, `signed_driver_update` for the verified `signed_files.py take` result, `nightjar_provenance` for the dry-run manifest, hashes and signatures, `xinput` for the real-PC driver checks and `devices` for device results and applicable soak. Use `driver_update` only if status requests manual confirmation of identical inputs. Keep private details out of references.
+
+To test signed files with `check.ps1 -Package`, preserve the directory from `signed_files.py take`. Stage byte-identical copies of the installer and zip in another directory as `butterpollo-setup-<version>.exe` and `butterpollo-rust-release.zip`.
+
+Manual results appear as `recorded`. The report cannot authenticate those references or grant approval. Exit 0 means `awaiting_approval`, 1 means blocked or already tagged and 2 means invalid arguments. Apple packages and Play approvals stay visible separately.
+
+### Measure the wait
+
+`python3 tools/build_times.py 51838080664 51839611090 nightjar:51840253716` follows the Nightjar part of 8.1.4 from branch to main to dry run. Supply completed run IDs for both projects, including replacements. The report counts overlapping job intervals once, includes retries and separates start delay from execution. Use `--pushed-at`, `--ready-at` and `--approved-at` with observed ISO timestamps including time zones to separate the wait for approval. Without them the workflow span runs from creation to the last job.
+
+Pass `--log <file>` for local Cargo, nextest or lld-link `/time` samples. Cargo includes linking. GitHub's composite steps combine several operations, so their times alone cannot isolate compilation or linking.
+
+Save one `--json` report per batch outside the checkout. Include both projects and observed push and ready times. Compare at least five baseline batches with at least five later batches, with no overlap. Keep job, hardware and signing coverage comparable. The 25% goal applies to median push-to-ready time including retries. Human approval waits appear separately.
+
+```sh
+python3 tools/build_times.py --before ../before/*.json --after ../after/*.json --json
+```
+
 ## The order of a release
 
 A release is a pushed tag. It publishes files that were signed and tested before it:

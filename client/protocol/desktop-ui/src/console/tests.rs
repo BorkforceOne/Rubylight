@@ -197,6 +197,23 @@ fn hiding_takes_every_copy_of_the_title_and_a_pc_with_no_id_hides_nothing() {
     );
     assert_eq!(away[0].copies[0].host, 1);
 
+    let memo = LibraryMemo::default();
+    let both = memo.game_copies(&sources, &keys[..1], 2, game.app_id);
+    assert_eq!(both.copies.len(), 2);
+    assert_eq!(both.keys, keys);
+    assert!(Rc::ptr_eq(
+        &both,
+        &memo.game_copies(&sources, &keys[..1], 2, game.app_id)
+    ));
+    let single = memo.game_copies(&sources[1..], &keys[..1], 2, game.app_id);
+    assert_eq!(single.copies.len(), 1);
+    assert_eq!(single.keys, keys[1..]);
+    assert!(
+        memo.game_copies(&sources[1..], &keys[..1], 2, 12345)
+            .keys
+            .is_empty()
+    );
+
     // The PC's list knows the same game by its classic UUID.
     assert!(is_hidden(
         &sources[0],
@@ -213,6 +230,28 @@ fn hiding_takes_every_copy_of_the_title_and_a_pc_with_no_id_hides_nothing() {
         game.app_id,
         &keys
     ));
+}
+
+#[test]
+fn game_menu_refreshes_when_an_install_id_becomes_ambiguous() {
+    let mut lib = library();
+    let app = lib.games[0].app_id;
+    let memo = LibraryMemo::default();
+    let menu = |lib: &Library| {
+        let pc = Source {
+            unique_id: "one",
+            ..source(1, "A", true, Some(lib), None)
+        };
+        memo.game_copies(&[pc], &[], 1, app)
+    };
+    assert_eq!(menu(&lib).keys[0].install_id, lib.games[0].install_id);
+    let mut other = lib.games[0].clone();
+    other.app_id += 1;
+    lib.games.push(other);
+    let refreshed = menu(&lib);
+    assert_eq!(refreshed.keys.len(), 1);
+    assert_eq!(refreshed.keys[0].app_id, app);
+    assert!(refreshed.keys[0].install_id.is_empty());
 }
 
 #[test]

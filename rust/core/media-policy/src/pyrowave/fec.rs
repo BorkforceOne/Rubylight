@@ -91,15 +91,20 @@ pub(crate) fn plan_inline(
         let fine = total - critical;
         let detail = detail.min(50);
         let mut extra = extra.min(parity(fine, detail, 0));
-        let capacity = |rate| {
-            (1..=255)
+        // Even before applying the minimum, data + ceil(data * rate / 100)
+        // must fit in 255 shards. Start at that upper bound.
+        let capacity = |rate: usize| {
+            (1..=25_500 / (100 + rate))
                 .rev()
                 .find(|&data| data + parity(data, rate, minimum) <= 255)
                 .unwrap_or(0)
         };
-        for percentage in (1..=detail).rev() {
+        // Splitting the fine records can only round the parity count up.
+        // Skip percentages that already exceed the budget in a single block.
+        let affordable = (100 * extra / fine.max(1)).min(detail);
+        for percentage in (1..=affordable).rev() {
             let cap = capacity(percentage);
-            if cap == 0 || fine == 0 {
+            if cap == 0 {
                 continue;
             }
             let count = fine.div_ceil(cap);
@@ -154,7 +159,7 @@ pub(crate) fn plan_inline(
                 // The first block that fits the room its parity leaves closes
                 // the block; its parity is computed once for the walk, the
                 // limit and the room it takes.
-                let mut data = remaining.min(cap);
+                let mut data = remaining.min(cap).min(100 * extra / detail);
                 let mut at_data = if data > 0 {
                     parity(data, detail, minimum)
                 } else {

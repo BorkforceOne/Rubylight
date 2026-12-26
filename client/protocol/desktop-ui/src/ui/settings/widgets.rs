@@ -3,6 +3,39 @@
 
 use super::*;
 
+/// A list that shows the selected value with the same label as in the menu.
+pub(super) fn choice<'a, T: Copy + PartialEq, L: egui::IntoAtoms<'a>>(
+    ui: &mut Ui,
+    id: &str,
+    selected: &mut T,
+    options: impl IntoIterator<Item = T>,
+    label: impl Fn(T) -> L,
+) -> Response {
+    choice_with_text(ui, id, label(*selected), selected, options, label).0
+}
+
+/// Recommended can show Custom over the saved value. A click on that same value
+/// still counts, so it can clear advanced overrides.
+pub(super) fn choice_with_text<'a, T: Copy + PartialEq, L: egui::IntoAtoms<'a>>(
+    ui: &mut Ui,
+    id: &str,
+    text: L,
+    selected: &mut T,
+    options: impl IntoIterator<Item = T>,
+    label: impl Fn(T) -> L,
+) -> (Response, bool) {
+    let mut picked = false;
+    let response = Combo::from_id_salt(id)
+        .selected_text(text)
+        .show_ui(ui, |ui| {
+            for each in options {
+                picked |= ui.selectable_value(selected, each, label(each)).clicked();
+            }
+        })
+        .response;
+    (response, picked)
+}
+
 pub(super) fn reset_id(screen: Screen) -> Id {
     Id::unique(("settings-reset", screen))
 }

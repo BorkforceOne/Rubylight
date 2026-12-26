@@ -92,9 +92,8 @@ impl Framer<'_> {
             adjust_sequence(&mut bytes)?;
             let scheme = self.config.fec_scheme();
             // Whole-frame GF(2^16) FEC protects every shard uniformly, so without beam-raced
-            // row ordering there is no reason to run per-record segment-tree bin packing on the
-            // session thread (sending the raw codec record buffer directly eliminates both the
-            // O(N log B) framing pass and piece-by-piece shard copies at 1–8 Gbps).
+            // row ordering we can send the codec buffer directly, skipping first-fit packing
+            // on the session thread and piece-by-piece shard copies at 1–8 Gbps.
             if scheme == crate::fec_gf16::FecScheme::Gf16 && !self.config.pyrowave_row_order {
                 None
             } else {

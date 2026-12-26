@@ -1,6 +1,6 @@
 /*
  * The encoders of libavcodec: VA-API, NVENC, Vulkan and Quick Sync on the GPU, and x265 and
- * SVT-AV1 on the CPU.
+ * libaom on the CPU.
  *
  * Pictures come from memory, or as DMA-BUFs that the GPU converts without a copy through the
  * CPU: DRM frame -> mapped into VA-API or Vulkan -> scaled and converted -> encoder. NVENC reads
@@ -44,6 +44,7 @@ struct rl_av {
 	enum AVPixelFormat memory_format;  /* what planes() offers */
 	AVCodecContext *ctx;
 	AVFrame *input;                    /* the picture planes() hands out */
+	int input_hdr;                     /* current metadata attached to input */
 	AVPacket *packet;
 	AVBufferRef *device;               /* the encoder's */
 	AVBufferRef *upload;               /* frames that pictures from memory go to */
@@ -145,7 +146,7 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 	c->bit_rate = c->rc_max_rate = (int64_t)s->bitrate_kbps * 1000;
 	if (e->kind != SOFTWARE || strcmp(e->codec->name, "libx265")) c->rc_min_rate = c->bit_rate;
 	c->rc_buffer_size = s->vbv_kbits * 1000;
-	c->rc_initial_buffer_occupancy = c->rc_buffer_size * 3 / 4;
+	c->rc_initial_buffer_occupancy = (int64_t)c->rc_buffer_size * 3 / 4;
 	/* VA-API keeps the length of a group in 16 bits. */
 	c->gop_size = e->kind == VAAPI ? INT16_MAX : INT_MAX;
 	c->keyint_min = c->gop_size;
@@ -207,19 +208,30 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 			set(c->priv_data, "forced-idr", "1");
 			set(c->priv_data, "x265-params", text);
 		} else if (!strcmp(e->codec->name, "libaom-av1")) {
+			if (!e->preset) { ret = AVERROR(EINVAL); goto failed; }
+			/* Custom option sets can replace cpu-used. */
+			const int tune = !e->options && !strcmp(e->preset, "9");
+			const char *tiles = s->threads > 3 ? "2x2" : s->threads > 1 ? "2x1" : "1x1";
+			/* Give eight workers a tile each, keeping at least 128 lines per row. */
+			if (tune && s->threads >= 8 && s->width >= 512 && s->height >= 512)
+				tiles = "2x4";
 			/* Not SVT-AV1: libavcodec asks that for output only when the next picture comes. */
 			set(c->priv_data, "usage", "realtime");
 			/* libavcodec's own option ends at 8, and refuses more; libaom goes on to 10. */
-			snprintf(text, sizeof(text), "cpu-used=%s", e->preset ? e->preset : "10");
+			snprintf(text, sizeof(text), "cpu-used=%s", e->preset);
 			set(c->priv_data, "cpu-used", "8");
 			set(c->priv_data, "aom-params", text);
 			set(c->priv_data, "lag-in-frames", "0");
 			set(c->priv_data, "row-mt", "1");
-			set(c->priv_data, "tiles", s->threads > 3 ? "2x2" : s->threads > 1 ? "2x1" : "1x1");
+			set(c->priv_data, "tiles", tiles);
 			set(c->priv_data, "aq-mode", "3");
 			set(c->priv_data, "error-resilience", "0");
 			set(c->priv_data, "enable-cdef", "1");
 			set(c->priv_data, "enable-global-motion", "0");
+			/* At speed 9, refining intra prediction angles can stall a keyframe on
+			 * sharp edges between block boundaries. Keep the base directions. */
+			if (tune)
+				set(c->priv_data, "enable-angle-delta", "0");
 		}
 		break;
 	}
@@ -307,12 +319,13 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 	e->s = *s;
 	e->codec_name = av_strdup(s->codec);
 	e->device_name = s->device ? av_strdup(s->device) : NULL;
-	if (!e->codec_name || (s->device && !e->device_name)) {
+	e->preset = s->preset ? av_strdup(s->preset) : NULL;
+	e->options = s->options && s->options[0] ? av_strdup(s->options) : NULL;
+	if (!e->codec_name || (s->device && !e->device_name) || (s->preset && !e->preset) ||
+	    (s->options && s->options[0] && !e->options)) {
 		fail(error, room, "copying encoder settings", AVERROR(ENOMEM));
 		goto fail;
 	}
-	e->preset = s->preset ? av_strdup(s->preset) : NULL;
-	e->options = s->options && s->options[0] ? av_strdup(s->options) : NULL;
 	if (!strcmp(s->codec, "pyrowave")) {
 		if (rl_gpu_stopped()) { stopped(error, room); goto fail; }
 		e->kind = VULKAN;
@@ -779,7 +792,9 @@ int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packe
 
 void rl_av_hdr(struct rl_av *e, const struct rl_hdr *metadata)
 {
-	if (e->s.hdr) e->s.metadata = *metadata;
+	if (!e->s.hdr) return;
+	e->s.metadata = *metadata;
+	e->input_hdr = 0;
 }
 
 static int add_hdr(const struct rl_settings *s, AVFrame *frame)
@@ -810,35 +825,30 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 {
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->wave) return fail(error, room, "PyroWave requires a frame budget", AVERROR(EINVAL));
-	AVFrame *frame = av_frame_alloc();
-	int ret;
+	if (!image && !e->input) return fail(error, room, "no picture was given", AVERROR(EINVAL));
+	if (image && e->input) return fail(error, room, "the encoder takes pictures from memory", AVERROR(EINVAL));
+
+	/* avcodec_send_frame takes its own reference. Only GPU transfers need a
+	 * separate destination. planes() makes the input writable before reuse. */
+	AVFrame *frame = image || e->upload ? av_frame_alloc() : e->input;
+	int ret = 0;
 
 	if (!frame) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
 	if (image) {
-		if (e->input) {
-			ret = fail(error, room, "the encoder takes pictures from memory", AVERROR(EINVAL));
-			goto done;
-		}
 		e->by_dmabuf = 1;
 		ret = imported(from_dmabuf(e, image, frame, error, room));
 		if (ret >= 0 && !e->ctx) ret = open_codec(e, frame->hw_frames_ctx, error, room);
 		if (ret < 0) goto done;
 	} else {
-		if (!e->input) {
-			ret = fail(error, room, "no picture was given", AVERROR(EINVAL));
-			goto done;
-		}
 		/* A failed bitrate change left the input planes but closed the codec. */
 		if (!e->ctx && (ret = open_codec(e, e->upload, error, room)) < 0) goto done;
 		if (e->upload) {
 			ret = av_hwframe_get_buffer(e->upload, frame, 0);
 			if (ret >= 0) ret = av_hwframe_transfer_data(frame, e->input, 0);
-		} else {
-			ret = av_frame_ref(frame, e->input);
-		}
-		if (ret < 0) {
-			fail(error, room, "handing over the picture", ret);
-			goto done;
+			if (ret < 0) {
+				fail(error, room, "handing over the picture", ret);
+				goto done;
+			}
 		}
 	}
 	frame->pts = number;
@@ -856,7 +866,10 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	frame->color_trc = e->s.transfer;
 	frame->colorspace = e->s.matrix;
 	frame->color_range = e->s.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
-	ret = add_hdr(&e->s, frame);
+	if (e->s.hdr && (frame != e->input || !e->input_hdr)) {
+		ret = add_hdr(&e->s, frame);
+		if (ret >= 0 && frame == e->input) e->input_hdr = 1;
+	}
 	log_line[0] = 0;
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
 	if (ret >= 0) ret = avcodec_send_frame(e->ctx, frame);
@@ -880,7 +893,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	emit(context, &(struct rl_piece){ e->packet->data, e->packet->size, 1, ret });
 	av_packet_unref(e->packet);
 done:
-	av_frame_free(&frame);
+	if (frame != e->input) av_frame_free(&frame);
 	return ret;
 }
 

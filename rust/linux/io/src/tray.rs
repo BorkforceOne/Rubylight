@@ -1,7 +1,6 @@
 //! The tray icon as a StatusNotifierItem with its menu, and desktop notifications, on the
 //! signed-in user's session bus.
 use anyhow::{Context, Result, bail};
-use butterpollo_session::tray::Icon;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -19,10 +18,15 @@ use zbus::{
 
 mod notices;
 pub use butterpollo_session::tray::{Action, status};
-pub use notices::{
-    guest_join_ended, launch_error, notices_due, notify, notify_guest_join, notify_pairing,
-    pairing_request_ended, release_overdue_notices, try_notify,
+#[path = "../../../core/src/tray/mod.rs"]
+mod shared;
+pub use notices::launch_error;
+use shared::ShownState;
+pub use shared::notifications::{
+    notices_due, notify, notify_guest_join, notify_pairing, release_overdue_notices,
+    request_ended as guest_join_ended, request_ended as pairing_request_ended, try_notify,
 };
+pub use shared::{set_live_bitrate, show_app, show_problem, show_update, show_workstation};
 pub use status::WorkStatus;
 use status::{Item, Status};
 
@@ -30,145 +34,16 @@ const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
 
-#[derive(Default)]
-struct Shown {
-    icon: Icon,
-    app: Option<String>,
-    summary: Option<String>,
-    failed: Option<String>,
-    bitrate: Option<status::LiveBitrate>,
-    work: Option<WorkStatus>,
-    /// The newer release a check found.
-    update: Option<String>,
-    /// What needs a look, in a sentence.
-    problem: Option<String>,
+static APP: std::sync::LazyLock<Mutex<ShownState>> = std::sync::LazyLock::new(Default::default);
+fn app() -> std::sync::MutexGuard<'static, ShownState> {
+    APP.lock().unwrap_or_else(PoisonError::into_inner)
 }
-impl Shown {
-    fn status(&self) -> Status {
-        Status::from_icon(self.icon, self.failed.is_some() && self.failed == self.app)
-    }
-    /// What runs, without what needs a look.
-    fn activity(&self) -> Status {
-        status::badge_status(self.status(), self.work)
-    }
-    fn badge(&self) -> Status {
-        match self.activity() {
-            Status::Idle if self.problem.is_some() => Status::Attention,
-            activity => activity,
-        }
-    }
-    fn tooltip(&self) -> String {
-        let status = self.status();
-        let app = self.app.as_deref();
-        let line = match &self.summary {
-            Some(summary) => summary.clone(),
-            None => status::header(status, app),
-        };
-        let text = match self.work {
-            None => format!("Rubylight — {line}"),
-            Some(work) if self.summary.is_none() && status == Status::Idle => {
-                format!("Rubylight — {}", status::work_header(work))
-            }
-            Some(work) => format!("Rubylight — {line} · {}", status::work_header(work)),
-        };
-        // Only at rest: what runs matters more.
-        if self.summary.is_some() || self.activity() != Status::Idle {
-            return text;
-        }
-        match (&self.problem, &self.update) {
-            (Some(problem), _) if self.work.is_none() => format!("Rubylight — {problem}"),
-            (Some(problem), _) => format!("{text} · {problem}"),
-            (None, Some(version)) => format!("{text} · version {version} is available"),
-            (None, None) => text,
-        }
-    }
-    fn menu(&self, hide_controls: bool) -> Vec<Item> {
-        let mut items = status::menu_with_work(
-            self.status(),
-            self.app.as_deref(),
-            hide_controls,
-            self.bitrate,
-            self.work,
-        );
-        if let Some(version) = &self.update {
-            status::name_update(&mut items, version);
-        }
-        if let Some(problem) = &self.problem {
-            status::name_problem(&mut items, problem);
-        }
-        items
-    }
-}
-static APP: Mutex<Option<Shown>> = Mutex::new(None);
 /// The connection the item is registered on while it is shown, and the menu's revision.
 static ITEM: Mutex<Option<Connection>> = Mutex::new(None);
 static REVISION: AtomicU32 = AtomicU32::new(1);
 /// Where actions of the menu and of notifications go.
 static ACTIONS: Mutex<Option<mpsc::Sender<Action>>> = Mutex::new(None);
 
-fn with_app<T>(change: impl FnOnce(&mut Shown) -> T) -> T {
-    let mut app = APP.lock().unwrap_or_else(PoisonError::into_inner);
-    change(app.get_or_insert_with(Shown::default))
-}
-/// Show the running app (None when none runs) in the tray: the icon's state, the tooltip and
-/// the menu's item that quits it.
-pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
-    let (changed, repaint) = with_app(|shown| {
-        let changed = shown.app.as_deref() != app;
-        if changed {
-            shown.failed = None;
-        }
-        if icon != Icon::Streaming {
-            shown.bitrate = None;
-        }
-        let repaint = changed || shown.icon != icon || shown.summary.as_deref() != summary;
-        shown.icon = icon;
-        shown.app = app.map(str::to_owned);
-        shown.summary = summary.map(str::to_owned);
-        (changed, repaint)
-    });
-    if changed {
-        notices::app_changed();
-    }
-    if repaint {
-        refresh();
-    }
-}
-/// Show Workstation Mode status (`None` when absent) in the icon, tooltip and menu.
-pub fn show_workstation(work: Option<WorkStatus>) {
-    if with_app(|shown| std::mem::replace(&mut shown.work, work) != work) {
-        refresh();
-    }
-}
-/// Name the release a check found, `None` once there is none.
-pub fn show_update(version: Option<&str>) {
-    show(|shown| &mut shown.update, version);
-}
-/// Say `problem`, a sentence on what needs a look, instead of "Ready"; `None` once nothing does.
-pub fn show_problem(problem: Option<&str>) {
-    show(|shown| &mut shown.problem, problem);
-}
-fn show(field: impl FnOnce(&mut Shown) -> &mut Option<String>, text: Option<&str>) {
-    let changed = with_app(|shown| {
-        let field = field(shown);
-        let changed = field.as_deref() != text;
-        if changed {
-            *field = text.map(str::to_owned);
-        }
-        changed
-    });
-    if changed {
-        refresh();
-    }
-}
-/// Update the live stream bitrate the menu shows when it opens.
-pub fn set_live_bitrate(bitrate: Option<status::LiveBitrate>) {
-    with_app(|shown| shown.bitrate = bitrate);
-}
-fn launch_failed(app: &str) {
-    with_app(|shown| shown.failed = Some(app.to_owned()));
-    refresh();
-}
 /// Tell the desktop that the icon, the tooltip and the menu changed.
 fn refresh() {
     let Some(bus) = ITEM.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
@@ -191,7 +66,7 @@ fn refresh() {
     );
 }
 fn item_status() -> &'static str {
-    match with_app(|shown| shown.badge()) {
+    match app().badge_status() {
         Status::Error => "NeedsAttention",
         _ => "Active",
     }
@@ -272,7 +147,7 @@ struct NotifierItem {
 }
 impl NotifierItem {
     fn pixmaps(&self) -> Pixmaps {
-        let status = with_app(|shown| shown.badge());
+        let status = app().badge_status();
         self.images
             .iter()
             .filter(|(width, _)| (16..=64).contains(width))
@@ -332,12 +207,7 @@ impl NotifierItem {
     }
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmaps, String, String) {
-        (
-            String::new(),
-            vec![],
-            with_app(|shown| shown.tooltip()),
-            String::new(),
-        )
+        (String::new(), vec![], app().tooltip(), String::new())
     }
     #[zbus(property)]
     fn item_is_menu(&self) -> bool {
@@ -463,11 +333,7 @@ fn layout(lines: &[Line], id: i32, depth: i32, names: &[String]) -> Layout {
 impl Menu {
     fn renew(&self) {
         let mut lines = vec![];
-        flatten(
-            &with_app(|shown| shown.menu(self.hide_controls)),
-            0,
-            &mut lines,
-        );
+        flatten(&app().menu(self.hide_controls), 0, &mut lines);
         *self.lines.lock().unwrap() = lines;
     }
     fn click(&self, id: i32) {

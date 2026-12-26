@@ -180,8 +180,16 @@ impl Launcher {
             app: game.app_id,
             favourite: false,
         };
+        let title = self
+            .library
+            .game_copies(sources, &self.hidden_games, host.id, game.app_id);
+        let games = if self.tv {
+            Vec::new()
+        } else {
+            title.keys.clone()
+        };
         if self.offers_pictures()
-            && let Some(of) = picture_of(host, this, sources, false)
+            && let Some(of) = picture_of(host, this, &games, false)
         {
             rows.push(GameRow {
                 key: "picture".into(),
@@ -203,10 +211,7 @@ impl Launcher {
                 brief: None,
                 said: None,
                 enabled: true,
-                act: RowAct::Hide {
-                    games: hide_keys_of(host, this, sources),
-                    on,
-                },
+                act: RowAct::Hide { games, on },
             });
         }
         if self.play_links
@@ -291,23 +296,10 @@ impl Launcher {
             });
         }
         // Hidden or not: the other PCs' copies are named either way.
-        let merged = self.library.get(sources, &self.hidden_games);
-        let others = merged
-            .all()
+        let others = title
+            .copies
             .iter()
-            .find(|e| {
-                e.copies
-                    .iter()
-                    .any(|c| c.host == host.id && c.app_id == game.app_id)
-            })
-            .map(|e| {
-                e.copies
-                    .iter()
-                    .filter(|c| !(c.host == host.id && c.app_id == game.app_id))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            .filter(|c| !(c.host == host.id && c.app_id == game.app_id));
         for copy in others {
             let same_pc = copy.host == host.id;
             let where_name = if same_pc {

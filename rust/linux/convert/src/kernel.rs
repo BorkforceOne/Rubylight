@@ -103,7 +103,7 @@ impl Rows {
 }
 
 #[inline(always)]
-fn unpack(from: &[u8], layout: Layout, to: &mut Rgb, left: usize) {
+pub(crate) fn unpack(from: &[u8], layout: Layout, to: &mut Rgb, left: usize) {
     let mask = (1u32 << layout.bits) - 1;
     let width = from.len() / 4;
     for (plane, shift) in to
@@ -122,83 +122,52 @@ fn unpack(from: &[u8], layout: Layout, to: &mut Rgb, left: usize) {
 #[inline(always)]
 fn halve(upper: &[u16], lower: &[u16], out: &mut [u16]) {
     let width = upper.len().min(lower.len());
+    let upper = &upper[..width];
+    let lower = &lower[..width];
     let sum = |x: usize| upper[x] + lower[x];
     let last = width - 1;
+    // At either edge repeat a missing neighbour.
     out[0] = 3 * sum(0) + sum(1.min(last));
-    let inner = (width - 1) / 2;
-    if inner > 0 {
-        // out[i] for i in 1..=inner reads the columns 2i-1, 2i and 2i+1.
-        let out = &mut out[1..=inner];
-        let count = out.len();
-        // The very last column may have no right neighbour.
-        let whole = if 2 * inner + 1 > last {
-            count - 1
-        } else {
-            count
-        };
-        let upper_pairs = upper[1..].as_chunks::<2>().0;
-        let lower_pairs = lower[1..].as_chunks::<2>().0;
-        let upper_next = upper[3..].as_chunks::<2>().0;
-        let lower_next = lower[3..].as_chunks::<2>().0;
-        for i in 0..whole.min(upper_next.len()) {
-            let (u, l) = (upper_pairs[i], lower_pairs[i]);
-            out[i] = u[0] + l[0] + 2 * (u[1] + l[1]) + upper_next[i][0] + lower_next[i][0];
-        }
-        for (i, out) in out.iter_mut().enumerate().skip(whole.min(upper_next.len())) {
-            let x = 2 * (i + 1);
-            *out = sum(x - 1) + 2 * sum(x) + sum((x + 1).min(last));
-        }
+    for (i, pixel) in out[..width / 2].iter_mut().enumerate().skip(1) {
+        let x = 2 * i;
+        *pixel = sum(x - 1) + 2 * sum(x) + sum(x + 1);
+    }
+    if width > 1 && width % 2 == 1 {
+        out[width / 2] = sum(last - 1) + 3 * sum(last);
     }
 }
 
-/// One row of samples, as the numbers the format holds. Blocks fit the first-level cache.
+/// Feed the destination directly. Interleaved chroma reuses each RGB sample for U and V.
 #[inline(always)]
-fn mix(
-    rgb: &Rgb,
-    from: usize,
-    c: &[i32; 3],
-    offset: i32,
-    max: i32,
-    out: &mut [u16; BLOCK],
-) -> usize {
+fn pixels(rgb: &Rgb) -> impl Iterator<Item = [i32; 3]> {
     let [red, green, blue] = &rgb.planes;
-    let count = BLOCK.min(red.len() - from);
-    let (red, green, blue) = (
-        &red[from..][..count],
-        &green[from..][..count],
-        &blue[from..][..count],
-    );
-    let (c0, c1, c2) = (c[0], c[1], c[2]);
-    for (((out, r), g), b) in out.iter_mut().zip(red).zip(green).zip(blue) {
-        let value = i32::from(*r) * c0 + i32::from(*g) * c1 + i32::from(*b) * c2;
-        *out = ((value + offset) >> SHIFT).clamp(0, max) as u16;
-    }
-    count
+    red.iter()
+        .zip(green)
+        .zip(blue)
+        .map(|((&r, &g), &b)| [i32::from(r), i32::from(g), i32::from(b)])
 }
-const BLOCK: usize = 512;
+
+#[inline(always)]
+fn mix([r, g, b]: [i32; 3], c: &[i32; 3], offset: i32, max: i32) -> u16 {
+    let value = r * c[0] + g * c[1] + b * c[2];
+    ((value + offset) >> SHIFT).clamp(0, max) as u16
+}
 
 #[inline(always)]
 fn plane(rgb: &Rgb, c: &[i32; 3], offset: i32, max: i32, format: Format, out: &mut [u8]) {
-    let width = rgb.planes[0].len();
-    let mut block = [0; BLOCK];
-    for from in (0..width).step_by(BLOCK) {
-        let count = mix(rgb, from, c, offset, max, &mut block);
-        if format.bytes_per_sample() == 1 {
-            for (out, value) in out[from..][..count].iter_mut().zip(&block) {
-                *out = *value as u8;
-            }
+    let samples = pixels(rgb).map(|pixel| mix(pixel, c, offset, max));
+    if format.bytes_per_sample() == 1 {
+        for (out, value) in out.iter_mut().zip(samples) {
+            *out = value as u8;
+        }
+    } else {
+        let shift = if matches!(format, Format::P010 | Format::I410Msb) {
+            6
         } else {
-            let shift = if matches!(format, Format::P010 | Format::I410Msb) {
-                6
-            } else {
-                0
-            };
-            for (out, value) in out[from * 2..].as_chunks_mut::<2>().0[..count]
-                .iter_mut()
-                .zip(&block)
-            {
-                *out = (*value << shift).to_le_bytes();
-            }
+            0
+        };
+        for (out, value) in out.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
+            *out = (value << shift).to_le_bytes();
         }
     }
 }
@@ -223,42 +192,19 @@ fn half_chroma(rows: &Rows, c: &Coefficients, format: Format, which: usize, out:
 }
 #[inline(always)]
 fn pair(rows: &Rows, c: &Coefficients, format: Format, out: &mut [u8]) {
-    let width = rows.halved.planes[0].len();
-    let (mut u, mut v) = ([0; BLOCK], [0; BLOCK]);
-    for from in (0..width).step_by(BLOCK) {
-        let count = mix(
-            &rows.halved,
-            from,
-            &c.half_chroma[0],
-            c.chroma_offset,
-            c.max,
-            &mut u,
-        );
-        mix(
-            &rows.halved,
-            from,
-            &c.half_chroma[1],
-            c.chroma_offset,
-            c.max,
-            &mut v,
-        );
-        if format.bytes_per_sample() == 1 {
-            // Two bytes at once: the pair as one little-endian number.
-            for ((out, u), v) in out[from * 2..].as_chunks_mut::<2>().0[..count]
-                .iter_mut()
-                .zip(&u)
-                .zip(&v)
-            {
-                *out = (*u | *v << 8).to_le_bytes();
-            }
-        } else {
-            for ((out, u), v) in out[from * 4..].as_chunks_mut::<4>().0[..count]
-                .iter_mut()
-                .zip(&u)
-                .zip(&v)
-            {
-                *out = (u32::from(*u) << 6 | u32::from(*v) << 22).to_le_bytes();
-            }
+    let pairs = pixels(&rows.halved).map(|pixel| {
+        (
+            mix(pixel, &c.half_chroma[0], c.chroma_offset, c.max),
+            mix(pixel, &c.half_chroma[1], c.chroma_offset, c.max),
+        )
+    });
+    if format.bytes_per_sample() == 1 {
+        for (out, (u, v)) in out.as_chunks_mut::<2>().0.iter_mut().zip(pairs) {
+            *out = (u | v << 8).to_le_bytes();
+        }
+    } else {
+        for (out, (u, v)) in out.as_chunks_mut::<4>().0.iter_mut().zip(pairs) {
+            *out = (u32::from(u) << 6 | u32::from(v) << 22).to_le_bytes();
         }
     }
 }
@@ -299,7 +245,7 @@ macro_rules! variant {
                     $(#[$attribute])*
                     fn inner(a: &scale::Scaler, b: &mut scale::Cache, c: &crate::Raster<'_>,
                              d: Layout, e: usize, f: &mut Rgb, g: usize) {
-                        scale::row(a, b, c, e, f, g, |from, to| unpack(from, d, to, 0))
+                        scale::row(a, b, c, d, e, f, g)
                     }
                     unsafe { inner(a, b, c, d, e, f, g) }
                 },

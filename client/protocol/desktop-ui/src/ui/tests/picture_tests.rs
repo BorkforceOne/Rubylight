@@ -8,7 +8,7 @@ use super::demo::PLAYED_GAME;
 use super::*;
 use crate::cover_choice::tests::{Fake, covers, games, steam_game};
 use crate::cover_choice::{CoverChoice, Listing, PickFailed, Picked, SearchState};
-use crate::ui::dialogs::picture_of;
+use crate::ui::dialogs::{hide_keys_of, picture_of};
 
 const LIBRARY_PC: &str = "demo-Living Room PC";
 
@@ -318,12 +318,24 @@ fn a_choice_counts_for_the_copies_the_card_stands_for() {
     let studio = f.hosts.list[1].native.library.as_mut().unwrap();
     Arc::make_mut(studio).games.push(other);
     let sources: Vec<Source<'_>> = f.hosts.list.iter().map(Source::of).collect();
+    let host = &f.hosts.list[0];
+    let game = GameTarget::Library {
+        app: PLAYED_GAME,
+        favourite: false,
+    };
+    // A changed library refreshes the cache once. Its hidden copy still gets the new picture.
+    let all = console::hide_keys(&sources, host.id, PLAYED_GAME);
+    f.l.hidden_games = all[1..].to_vec();
+    let before = f.l.library.merges();
+    let keys = hide_keys_of(&f.l, host, game, &sources);
+    assert_eq!(keys, all);
+    assert_eq!(f.l.library.merges(), before + 1);
+    let merged = f.l.library.get(&sources, &f.l.hidden_games);
+    let shown = merged.shown_entry_for(host.id, PLAYED_GAME).unwrap();
+    assert_eq!(shown.copies.len(), 1);
+    assert_eq!(f.l.library.merges(), before + 1);
     let copies = |only_here| -> Vec<(String, u32)> {
-        let game = GameTarget::Library {
-            app: PLAYED_GAME,
-            favourite: false,
-        };
-        let of = picture_of(&f.hosts.list[0], game, &sources, only_here).unwrap();
+        let of = picture_of(host, game, &keys, only_here).unwrap();
         of.copies.into_iter().map(|c| (c.host, c.app_id)).collect()
     };
     let here = (LIBRARY_PC.to_owned(), PLAYED_GAME);

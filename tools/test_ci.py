@@ -30,29 +30,54 @@ class Filters(unittest.TestCase):
         self.assertTrue(ci.glob_regex('wip/**').match('wip/faster-checks'))
         self.assertFalse(ci.glob_regex('wip/**').match('main'))
 
-    def test_wip_branches_run_what_main_runs_except_macs_and_docs_only_runs_nothing(self):
+    def test_workflow_inventory_matches_the_push_triggers_and_names(self):
+        workflows = {}
+        for path in (ci.ROOT / '.github/workflows').glob('*.yml'):
+            data = yaml.safe_load(path.read_text(encoding='utf-8'))
+            if 'push' in data[True]:
+                workflows[path.name] = data['name']
+        self.assertEqual(workflows, {v: ci.WORKFLOW_NAMES[k] for k, v in ci.WORKFLOWS.items()})
+        self.assertEqual(ci.CHECKS.keys(), ci.WORKFLOWS.keys())
+        self.assertNotIn('mirror', ci.DISPATCH)
+        self.assertEqual(ci.DISPATCH_ALL, ['host', 'android', 'macos', 'ios', 'webos', 'windows', 'tools'])
+        mirror = yaml.safe_load((ci.ROOT / '.github/workflows/nightjar-mirror.yml').read_text(encoding='utf-8'))
+        steps = mirror['jobs']['mirror']['steps']
+        app = next(i for i, step in enumerate(steps) if 'actions/create-github-app-token@' in step.get('uses', ''))
+        self.assertEqual(steps[app + 1]['id'], 'push')
+
+    def test_failed_fetch_does_not_use_a_stale_comparison_base(self):
+        with mock.patch.object(ci, 'run', side_effect=SystemExit('unavailable')) as run:
+            self.assertIsNone(ci.branch_files('abc'))
+        run.assert_called_once_with('git', 'fetch', '-q', 'origin', 'main')
+
+    def test_wip_branches_run_what_main_runs_except_macs_and_the_mirror(self):
         for key in ci.WORKFLOWS:
             branches, _ = ci.path_filter(ci.WORKFLOWS[key])
             self.assertEqual(branches[0], 'main', key)
             # Macs are scarce: a working branch gets its Mac runs by hand, once per batch.
-            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios'), key)
+            self.assertEqual(ci.branch_matches(branches, 'wip/x'), key not in ('macos', 'ios', 'mirror'), key)
             self.assertFalse(ci.branch_matches(branches, 'RamazanKara/nj-redesign'), key)
-        self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), [])
+        self.assertEqual(ci.expected('wip/x', ['docs/building.md', 'rust/RELEASE_NOTES.md', 'client/docs/settings.md']), ['www'])
+        self.assertEqual(ci.expected('main', ['client/docs/settings.md']), ['www', 'mirror'])
+        self.assertEqual(ci.expected('main', ['client/LICENSE.txt']), ['mirror'])
+        self.assertEqual(ci.expected('wip/x', ['client/LICENSE.txt']), [])
+        self.assertEqual(ci.expected('wip/x', ['.github/workflows/nightjar-windows-arm64.yml']), ['tools', 'windows-arm64'])
         self.assertEqual(ci.expected('wip/x', ['rust/core/session/src/lib.rs']), ['host', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'webos', 'windows', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'webos', 'windows', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', 'windows', 'tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', 'windows', 'tools'])
+        common = ['windows', 'tools', 'windows-arm64']
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/core/src/lib.rs']), ['host', 'android', 'webos', *common])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/desktop-ui/src/lib.rs']), ['android', 'webos', *common])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/android/src/lib.rs']), ['android', *common])
+        self.assertEqual(ci.expected('wip/x', ['client/protocol/build-android.sh']), ['android', *common])
         self.assertEqual(ci.expected('wip/x', ['client/.github/actions/webos-package/action.yml']), ['webos', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/.github/actions/windows-package/action.yml']), ['windows', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['client/app/src/main/java/A.java']), ['android', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['tools/dev.py']), ['tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/actions/setup-windows-rust/cache_keys.py']), ['host', 'tools'])
         self.assertEqual(ci.expected('wip/x', ['.github/scripts/trim_caches.py']), ['tools'])
-        self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools'])
-        self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools'])
-        self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools'])
-        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', 'windows', 'tools'])
+        self.assertEqual(ci.expected('wip/x', ['AGENTS.md']), ['tools', 'www'])
+        self.assertEqual(ci.expected('wip/x', ['client/AGENTS.md']), ['tools', 'www'])
+        self.assertEqual(ci.expected('wip/x', ['.agents/skills/merge-pr/SKILL.md']), ['tools', 'www'])
+        self.assertEqual(ci.expected('main', ['client/protocol/android/src/lib.rs']), ['android', 'macos', 'ios', *common, 'mirror'])
         self.assertEqual(ci.expected('feature/x', ['rust/core/session/src/lib.rs']), [])
 
     def test_main_keeps_its_triggers(self):
@@ -240,6 +265,7 @@ chmod +x "$2"/configure"""
         self.assertEqual(jobs['gate']['if'], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
         look = next(s for s in jobs['gate']['steps'] if s.get('id') == 'green')
         self.assertEqual(look['with']['jobs'].split(), ['test', 'lint', 'web-lint', 'linux'])
+        self.assertEqual(look['with']['jobs'].split(), list(ci.CHECKS['host']))
         self.assertEqual({name for name, job in jobs.items() if 'needs.gate.outputs' in job.get('if', '')},
                          {'wincheck', 'test', 'lint', 'web-lint', 'linux'})
         # main's own package is always built here: a branch's is for validation only.
@@ -649,7 +675,7 @@ class Watch(unittest.TestCase):
 
     lint = 'failure'
 
-    def main(self, gh_outputs, *argv):
+    def main(self, gh_outputs, *argv, files=('rust/core/session/src/lib.rs',)):
         calls = []
 
         def gh(*args, check=True):
@@ -657,12 +683,14 @@ class Watch(unittest.TestCase):
             if args[0] == 'run' and args[1] == 'list':
                 return gh_outputs.pop(0) if len(gh_outputs) > 1 else gh_outputs[0]
             if args[0] == 'run' and args[1] == 'view':
+                if 'attempt,status,conclusion,jobs' in args:
+                    return json.dumps(dict(attempt=1, status='completed', conclusion='success',
+                                           jobs=[dict(name=n, conclusion='success') for n in (*ci.CHECKS['host'], *ci.CHECKS['tools'])]))
                 return json.dumps(dict(jobs=[dict(name='lint', conclusion=self.lint), dict(name='test', conclusion='success')]))
             return ''
         out = io.StringIO()
         with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', return_value='abc'), \
-                mock.patch.object(ci, 'branch_files', getattr(ci.branch_files, 'return_value', None) and ci.branch_files
-                                  or mock.Mock(return_value=['rust/core/session/src/lib.rs'])), \
+                mock.patch.object(ci, 'branch_files', return_value=files), \
                 mock.patch.object(ci.time, 'sleep'), contextlib.redirect_stdout(out):
             code = ci.main(['wip/x', '--poll', '0', *(['--settle', '0'] if '--settle' not in argv else []), *argv])
         return code, out.getvalue(), calls
@@ -788,10 +816,12 @@ class Watch(unittest.TestCase):
         self.assertIn('python3 ../tools/dev.py maccheck', [step.get('run') for step in jobs[job]['steps']])
 
     def test_an_expected_workflow_that_did_not_run_is_no_pass(self):
-        with mock.patch.object(ci, 'branch_files', return_value=['rust/core/session/src/lib.rs', 'tools/dev.py']):
-            code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
-        self.assertEqual(code, 2, out)
-        self.assertIn('Not started: Rubylight Windows', out)
+        runs = self.runs(('Developer workflow checks', 'completed', 'success', 'push'))
+        for args, expected in [((), 2), (('--no-wait',), 0)]:
+            code, out, _ = self.main([runs], *args, files=['rust/core/session/src/lib.rs', 'tools/dev.py'])
+            self.assertEqual(code, expected, out)
+            self.assertIn('Not started: Rubylight Windows', out)
+            self.assertIn('Readiness: missing', out)
 
     def test_mac_jobs_without_a_machine_wait_again_and_real_failures_do_not(self):
         failed = self.runs(('Nightjar macOS', 'completed', 'failure', 'workflow_dispatch'))
@@ -1086,6 +1116,78 @@ class NightjarProfiles(unittest.TestCase):
                         with self.subTest(job=found[-1]):
                             self.assertEqual(env.get('CARGO_PROFILE_DEV_PANIC'), 'unwind')
         self.assertGreaterEqual(len(found), 6, found)
+
+
+class ForkWorkflows(unittest.TestCase):
+    def _workflow(self, name, *, client=False):
+        root = ci.ROOT / 'client' if client else ci.ROOT
+        workflow = yaml.safe_load((root / '.github/workflows' / f'{name}.yml').read_text(encoding='utf-8'))
+        return workflow.get('on', workflow.get(True)), workflow['jobs']
+
+    def test_a_fork_pr_checks_shared_code_in_either_repository(self):
+        for client, names in ((False, ('rust-windows', 'developer-tools', 'nightjar-android',
+                                       'nightjar-windows', 'nightjar-windows-arm64',
+                                       'nightjar-webos', 'nightjar-macos', 'nightjar-ios')),
+                              (True, ('android', 'macos', 'ios'))):
+            source = ('' if client else 'client/') + 'protocol/core/src/lib.rs'
+            for name in names:
+                with self.subTest(workflow=name):
+                    events, _ = self._workflow(name, client=client)
+                    self.assertNotIn('pull_request_target', events)
+                    self.assertIn('pull_request', events)
+                    pr = events['pull_request']
+                    self.assertTrue(ci.triggers(pr.get('branches'), ['main']))
+                    self.assertFalse(ci.triggers(pr.get('branches-ignore', []), ['main']))
+                    self.assertTrue(ci.triggers(pr.get('paths'), [source]))
+                    self.assertFalse(ci.triggers(pr.get('paths-ignore', []), [source]))
+
+    def test_host_signing_and_publication_require_a_release_run(self):
+        events, jobs = self._workflow('rust-windows')
+        self.assertEqual(events['push']['tags'], ['v[0-9]*'])
+        self.assertIs(events['workflow_dispatch']['inputs']['publish']['default'], False)
+        self.assertEqual(jobs['tag']['if'],
+                         "startsWith(github.ref, 'refs/tags/') || (inputs.publish && github.ref == 'refs/heads/main')")
+        for name in ('certum', 'publish'):
+            self.assertIn("needs.tag.result == 'success'", jobs[name]['if'], name)
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", jobs['rc']['if'])
+        signing, _ = self._workflow('signing-check')
+        self.assertEqual(set(signing), {'workflow_dispatch'})
+
+    def test_nightjar_pr_builds_debug_and_only_dispatch_can_request_a_prerelease(self):
+        events, jobs = self._workflow('android', client=True)
+        self.assertEqual(set(events), {'pull_request', 'workflow_dispatch'})
+        self.assertEqual(events['workflow_dispatch']['inputs']['prerelease_tag']['default'], '')
+        steps = {step.get('name'): step for step in jobs['build']['steps']}
+        self.assertEqual(steps['Build single-ABI debug APK']['if'], "github.event_name != 'workflow_dispatch'")
+        self.assertEqual(steps['Build debug and release APKs']['if'], "github.event_name == 'workflow_dispatch'")
+        self.assertEqual(steps['Publish pre-release']['if'], 'inputs.prerelease_tag')
+
+    def test_nightjar_release_and_signing_take_only_version_tags_or_dispatch(self):
+        events, jobs = self._workflow('release', client=True)
+        self.assertEqual(set(events), {'push', 'workflow_dispatch'})
+        self.assertEqual(events['push'], {'tags': ['v*']})
+        self.assertIs(events['workflow_dispatch']['inputs']['dry_run']['default'], True)
+        self.assertEqual(jobs['sign-windows']['env']['SIGN'],
+                         "${{ vars.CERTUM_SIGNING == 'true' && (github.ref == 'refs/heads/main' || "
+                         "startsWith(github.ref, 'refs/tags/v')) }}")
+
+    def test_mirror_and_apple_jobs_ignore_completed_fork_pr_runs_even_from_a_branch_named_main(self):
+        # A completed pull_request run can match the branch filter. Check the original event too.
+        events, jobs = self._workflow('nightjar-mirror')
+        self.assertEqual(set(events), {'push', 'workflow_dispatch', 'workflow_run'})
+        self.assertEqual(events['push']['branches'], ['main'])
+        self.assertEqual(events['workflow_run']['branches'], ['main'])
+        self.assertEqual(' '.join(jobs['mirror']['if'].split()),
+                         "github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && "
+                         "github.event.workflow_run.conclusion == 'success')")
+        events, jobs = self._workflow('nightjar-apple')
+        self.assertEqual(set(events), {'workflow_run'})
+        self.assertEqual(events['workflow_run']['branches'], ['main'])
+        self.assertEqual(jobs['report']['if'], "github.event.workflow_run.event == 'push'")
+        for name, event in (('rc', 'rc'), ('release-apple', 'apple')):
+            events, _ = self._workflow(name, client=True)
+            self.assertEqual(set(events), {'repository_dispatch', 'workflow_dispatch'}, name)
+            self.assertEqual(events['repository_dispatch']['types'], [event], name)
 
 
 class NightjarPlayWorkflow(unittest.TestCase):

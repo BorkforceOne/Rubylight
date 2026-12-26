@@ -1,6 +1,8 @@
 //! Native notification-area UI, owned by its Windows message thread.
 use anyhow::{Context, Result, bail};
-use butterpollo_session::tray::{Icon, NoticeAction};
+#[cfg(test)]
+use butterpollo_session::tray::Icon;
+use butterpollo_session::tray::NoticeAction;
 use std::{
     mem::size_of,
     path::PathBuf,
@@ -27,13 +29,19 @@ mod notices;
 pub use butterpollo_session::tray::{Action, status};
 
 use icon::Icons;
-#[cfg(test)]
-use notices::launch_error_notice;
-use notices::{NOTICES, SHOWN, show_held};
-pub use notices::{
-    guest_join_ended, launch_error, notices_due, notify, notify_guest_join, notify_pairing,
-    pairing_request_ended, release_overdue_notices, try_notify,
+#[path = "../../../core/src/tray/mod.rs"]
+mod shared;
+use notices::SHOWN;
+pub use notices::launch_error;
+use shared::ShownState;
+use shared::notifications::{NOTICES, show_held};
+pub use shared::notifications::{
+    notices_due, notify, notify_guest_join, notify_pairing, release_overdue_notices,
+    request_ended as guest_join_ended, request_ended as pairing_request_ended, try_notify,
 };
+#[cfg(test)]
+use shared::{notifications::launch_error_notice, tooltip_text_with_work};
+pub use shared::{set_live_bitrate, show_app, show_problem, show_update, show_workstation};
 pub use status::WorkStatus;
 use status::{Item, Status};
 
@@ -100,25 +108,6 @@ fn tooltip_text(summary: Option<&str>, status: Status, app: Option<&str>) -> Str
     tooltip_text_with_work(summary, status, app, None)
 }
 
-fn tooltip_text_with_work(
-    summary: Option<&str>,
-    status: Status,
-    app: Option<&str>,
-    work: Option<WorkStatus>,
-) -> String {
-    let Some(work) = work else {
-        return match summary {
-            Some(summary) => format!("Rubylight — {summary}"),
-            None => format!("Rubylight — {}", status::header(status, app)),
-        };
-    };
-    let work_line = status::work_header(work);
-    match summary {
-        Some(summary) => format!("Rubylight — {summary} · {work_line}"),
-        None if status == Status::Idle => format!("Rubylight — {work_line}"),
-        None => format!("Rubylight — {} · {work_line}", status::header(status, app)),
-    }
-}
 /// How long the taskbar may refuse the icon before the log says so again.
 const ADD_REFUSED_LONG: Duration = Duration::from_secs(60);
 /// What the log says of the attempts to add the icon: Windows refusing it, once, and again once
@@ -258,7 +247,7 @@ unsafe fn add_icon(state: &mut State, on_taskbar: bool) -> AddOutcome {
 impl State {
     /// Show the running app's state in the icon and its tooltip.
     fn show(&mut self) {
-        let app = APP.lock().unwrap();
+        let app = app();
         self.icon.hIcon = self.icons.get(app.badge_status());
         let tip = app.tooltip();
         // Cut at a character boundary: 127 UTF-16 units, never half of a
@@ -286,189 +275,12 @@ impl State {
         self.show();
     }
 }
-/// The running app as the tray shows it.
-struct Shown {
-    icon: Icon,
-    app: Option<String>,
-    summary: Option<String>,
-    /// The app whose launch failed, while it is still the running app.
-    failed: Option<String>,
-    /// Live bitrate snapshot while a stream is active; `None` when idle.
-    bitrate: Option<status::LiveBitrate>,
-}
-impl Shown {
-    fn status(&self) -> Status {
-        let failed = self.failed.is_some() && self.failed == self.app;
-        Status::from_icon(self.icon, failed)
-    }
-}
-/// Shared tray presentation state: gaming app status plus independent Workstation Mode status.
-struct ShownState {
-    shown: Shown,
-    work: Option<WorkStatus>,
-    /// The newer release the last check found.
-    update: Option<String>,
-    /// What needs a look, as a sentence: the console shows a warning.
-    problem: Option<String>,
-}
-impl ShownState {
-    const fn new() -> Self {
-        Self {
-            shown: Shown {
-                icon: Icon::Idle,
-                app: None,
-                summary: None,
-                failed: None,
-                bitrate: None,
-            },
-            work: None,
-            update: None,
-            problem: None,
-        }
-    }
-    /// What runs, without what needs a look.
-    fn activity(&self) -> Status {
-        status::badge_status(self.shown.status(), self.work)
-    }
-    fn badge_status(&self) -> Status {
-        match self.activity() {
-            Status::Idle if self.problem.is_some() => Status::Attention,
-            activity => activity,
-        }
-    }
-    fn set_app(&mut self, icon: Icon, app: Option<&str>, summary: Option<&str>) -> bool {
-        let changed = self.shown.app.as_deref() != app;
-        let failed = if changed {
-            None
-        } else {
-            self.shown.failed.take()
-        };
-        let bitrate = if icon == Icon::Streaming {
-            self.shown.bitrate
-        } else {
-            None
-        };
-        self.shown = Shown {
-            icon,
-            app: app.map(str::to_owned),
-            summary: summary.map(str::to_owned),
-            failed,
-            bitrate,
-        };
-        changed
-    }
-    fn set_work(&mut self, work: Option<WorkStatus>) -> bool {
-        if self.work == work {
-            return false;
-        }
-        self.work = work;
-        true
-    }
-    fn set_update(&mut self, version: Option<&str>) -> bool {
-        if self.update.as_deref() == version {
-            return false;
-        }
-        self.update = version.map(str::to_owned);
-        true
-    }
-    fn set_problem(&mut self, problem: Option<&str>) -> bool {
-        if self.problem.as_deref() == problem {
-            return false;
-        }
-        self.problem = problem.map(str::to_owned);
-        true
-    }
-    fn set_live_bitrate(&mut self, bitrate: Option<status::LiveBitrate>) {
-        if self.shown.bitrate != bitrate {
-            self.shown.bitrate = bitrate;
-        }
-    }
-    fn set_launch_failed(&mut self, app: &str) {
-        self.shown.failed = Some(app.to_owned());
-    }
-    fn tooltip(&self) -> String {
-        let text = tooltip_text_with_work(
-            self.shown.summary.as_deref(),
-            self.shown.status(),
-            self.shown.app.as_deref(),
-            self.work,
-        );
-        // Only at rest: what runs matters more, and the tooltip is short.
-        if self.shown.summary.is_some() || self.activity() != Status::Idle {
-            return text;
-        }
-        match (&self.problem, &self.update) {
-            (Some(problem), _) if self.work.is_none() => format!("Rubylight — {problem}"),
-            (Some(problem), _) => format!("{text} · {problem}"),
-            (None, Some(version)) => format!("{text} · version {version} is available"),
-            (None, None) => text,
-        }
-    }
-    fn menu(&self, hide_controls: bool) -> Vec<Item> {
-        let mut items = status::menu_with_work(
-            self.shown.status(),
-            self.shown.app.as_deref(),
-            hide_controls,
-            self.shown.bitrate,
-            self.work,
-        );
-        if let Some(version) = &self.update {
-            status::name_update(&mut items, version);
-        }
-        if let Some(problem) = &self.problem {
-            status::name_problem(&mut items, problem);
-        }
-        items
-    }
-}
-static APP: Mutex<ShownState> = Mutex::new(ShownState::new());
-/// Show the running app (None when none runs) in the tray: the icon's
-/// state, the tooltip and the menu's item that quits it.
-pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
-    let changed = APP.lock().unwrap().set_app(icon, app, summary);
-    if changed {
-        let held = NOTICES.lock().unwrap().app_changed();
-        show_held(held);
-    }
-    repaint();
-}
-/// Show Workstation Mode status (`None` when inactive/absent) in the tray icon,
-/// tooltip and menu without affecting gaming app state or launch notices.
-/// Repaints only when the status changes.
-pub fn show_workstation(work: Option<WorkStatus>) {
-    let changed = APP.lock().unwrap().set_work(work);
-    if changed {
-        repaint();
-    }
-}
-/// Name the newer release `version` in the menu and tooltip, without a
-/// notification; `None` once there is none.
-pub fn show_update(version: Option<&str>) {
-    let changed = APP.lock().unwrap().set_update(version);
-    if changed {
-        repaint();
-    }
-}
-/// Say `problem`, a sentence on what needs a look, instead of "Ready"; `None` once nothing does.
-pub fn show_problem(problem: Option<&str>) {
-    let changed = APP.lock().unwrap().set_problem(problem);
-    if changed {
-        repaint();
-    }
-}
-/// Update the live stream bitrate snapshot read when the tray menu opens.
-/// Does not trigger a tray icon repaint (zero Win32 overhead when idle or streaming).
-pub fn set_live_bitrate(bitrate: Option<status::LiveBitrate>) {
-    APP.lock().unwrap().set_live_bitrate(bitrate);
-}
-/// App `app` closed right after it started: the tray shows the error while it stays
-/// the running app.
-fn launch_failed(app: &str) {
-    APP.lock().unwrap().set_launch_failed(app);
-    repaint();
+static APP: std::sync::LazyLock<Mutex<ShownState>> = std::sync::LazyLock::new(Default::default);
+fn app() -> std::sync::MutexGuard<'static, ShownState> {
+    APP.lock().unwrap()
 }
 /// Have the tray's thread show the current status.
-fn repaint() {
+fn refresh() {
     if let Some(window) = *SHOWN.lock().unwrap() {
         // SAFETY: The tray publishes its HWND under SHOWN; this asynchronous message
         // contains only integer values and borrows no Rust data after the call returns.
@@ -531,13 +343,7 @@ fn confirm_destructive(action: Action) -> bool {
 fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
     let text: String = match action {
         Action::StopSessions => "Stop all streams and restore the displays?".to_owned(),
-        Action::QuitApp => {
-            let app = APP.lock().unwrap();
-            match app.shown.app.as_deref() {
-                Some(app) => format!("Quit {app}?"),
-                None => "Quit the running app?".to_owned(),
-            }
-        }
+        Action::QuitApp => app().quit_question(),
         Action::Restart => "Restart Rubylight? Running streams will end.".to_owned(),
         Action::Quit => quit_question(crate::process::is_system()),
         _ => return true,
@@ -626,7 +432,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
         enable_dark_menus(true);
         let hide_controls = (*state).hide_controls;
         if let Ok(menu) = CreatePopupMenu() {
-            let items = APP.lock().unwrap().menu(hide_controls);
+            let items = app().menu(hide_controls);
             let mut actions = Vec::new();
             populate_menu(menu, &items, &mut actions);
             // These calls can re-enter `window`; keep only copied values
@@ -1038,7 +844,7 @@ mod work_tests {
 
     #[test]
     fn shown_state_tracks_work_repaints_only_on_change_and_keeps_gaming_independent() {
-        let mut state = ShownState::new();
+        let mut state = ShownState::default();
         assert_eq!(state.badge_status(), Status::Idle);
         assert_eq!(state.tooltip(), "Rubylight — Ready");
         assert!(!state.set_work(None));
@@ -1076,11 +882,15 @@ mod work_tests {
         );
 
         // Simultaneous gaming preserves Work status and keeps both controls distinct.
-        assert!(state.set_app(
-            Icon::Streaming,
-            Some("Portal 2"),
-            Some("Portal 2 on Handheld"),
-        ));
+        assert!(
+            state
+                .set_app(
+                    Icon::Streaming,
+                    Some("Portal 2"),
+                    Some("Portal 2 on Handheld"),
+                )
+                .0
+        );
         state.set_live_bitrate(Some(status::LiveBitrate {
             current_kbps: 50_000,
             ceiling_kbps: 100_000,
@@ -1110,14 +920,14 @@ mod work_tests {
         );
 
         // Gaming paused and launch failure states are never masked by active Work.
-        assert!(!state.set_app(Icon::Paused, Some("Portal 2"), None));
+        assert!(!state.set_app(Icon::Paused, Some("Portal 2"), None).0);
         assert_eq!(state.badge_status(), Status::Attention);
         assert_eq!(
             state.tooltip(),
             "Rubylight — Needs attention: Portal 2 is paused · Work: controller, 1 viewer"
         );
 
-        assert!(!state.set_app(Icon::Streaming, Some("Portal 2"), None));
+        assert!(!state.set_app(Icon::Streaming, Some("Portal 2"), None).0);
         state.set_launch_failed("Portal 2");
         assert_eq!(state.badge_status(), Status::Error);
         assert_eq!(
@@ -1126,7 +936,7 @@ mod work_tests {
         );
 
         // Ending the gaming app leaves Work intact and hides gaming controls again.
-        assert!(state.set_app(Icon::Idle, None, None));
+        assert!(state.set_app(Icon::Idle, None, None).0);
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(state.tooltip(), "Rubylight — Work: controller, 1 viewer");
 

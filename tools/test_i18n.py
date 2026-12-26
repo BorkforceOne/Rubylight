@@ -121,6 +121,11 @@ class HostSurfaceTests(unittest.TestCase):
         self.root = pathlib.Path(self._tmp.name)
         seed_temp_repo(self.root)
 
+    def test_host_requires_locales_outside_the_couch_menu(self):
+        (self.root / i18n.HOST_REL / 'ja.json').unlink()
+        report = i18n.check_host(self.root, {})
+        self.assertIn('host/ja.json: missing locale file', report['issues'])
+
     def test_host_apply_with_glossary_cross_fill_rename_and_prune(self):
         # "Close" is a 3-way verified term in i18n_glossary.json with all host locales!
         spec = self.root / 'spec.json'

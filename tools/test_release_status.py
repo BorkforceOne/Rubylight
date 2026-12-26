@@ -1,0 +1,152 @@
+"""Release handoffs must survive interruptions without certifying a different build."""
+
+import contextlib
+import copy
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import ci
+import release_prep as prep
+import release_status as status
+from release_host import e2e_result
+from test_release_prep import _git, _init_fixture_repo
+
+
+class Handoff(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = pathlib.Path(temp.name)
+        self.root = base / "repo"
+        self.root.mkdir()
+        self.version, _ = _init_fixture_repo(self.root)
+        self.base = _git(self.root, "rev-parse", "HEAD")
+        _git(self.root, "tag", "v1.0.0")
+        _git(self.root, "commit", "--allow-empty", "-q", "-m", f"release({self.version}): candidate")
+        self.head = _git(self.root, "rev-parse", "HEAD")
+        self.tree = _git(self.root, "rev-parse", "HEAD:client")
+        self.path = base / "manifest.json"
+        self.evidence = base / "evidence.json"
+        self.report = base / "VALIDATION.json"
+        self.manifest = dict(version=self.version, head_sha=self.head, audited_sha=self.head,
+                             prev_tag="v1.0.0", audit_base=self.base,
+                             steps=dict(audit=dict(ok=True, final_notes=True, gh_used=True),
+                                        gates=dict(ok=True, skipped=False)))
+        self.batch = dict(branch="main", sha=self.head, head_sha=self.head, ready=True, readiness="ready",
+                          expected=[ci.WORKFLOW_NAMES[k] for k in ("host", "android", "windows", "webos")],
+                          optional={"Nightjar macOS": "failure"}, exit_code=1)
+        self.host = (False, self.head, [
+            dict(id="host_signing", status="passed", artifact_id=8),
+            dict(id="signed_driver_update", status="manual", sha256sums="b" * 64, next="Verify signed files.")])
+        self.client = dict(tagged=False, mirror_sha="a" * 40, follow_up=[], checks=[
+            dict(id="nightjar_provenance", status="manual", evidence_id="1:2:3", next="Verify provenance.")])
+        self.record = dict(version=self.version, host_sha=self.head, candidate_sha=self.head, client_tree=self.tree,
+                           audit_base=self.base,
+                           mirror_sha="a" * 40, evidence_id="1:2:3", artifact_id=8, sha256sums="b" * 64,
+                           host_sha256="c" * 64)
+        for key in ("review", "windows", "nightjar_provenance", "signed_driver_update", "devices", "xinput"):
+            self.record[key] = dict(passed=True, reference="evidence for " + key)
+        protocol = e2e_result.LAUNCH_CHECKS | e2e_result.PAIRING_CHECKS | e2e_result.WORKSTATION_CHECKS
+        self.validation = dict(version=self.version, host_sha256="c" * 64, profile="full", real_client="skipped", end_to_end=dict(
+            streams=[dict(case=case, passed=True, codec="hevc" if case.startswith("hevc") else case,
+                          mode="2560x1440x144" if case == "hevc-144" else "1920x1080x60",
+                          vrr=case == "hevc-vrr", recovery_requests=case == "hevc-recovery",
+                          audio_continuous=1, motion_coverage=1) for case in e2e_result.RELEASE_MATRIX],
+            skipped_streams=[], skipped_for_display=[], protocol_checks=dict.fromkeys(protocol, True)))
+
+    def snapshot(self):
+        for path, obj in ((self.path, self.manifest), (self.evidence, self.record), (self.report, self.validation)):
+            path.write_text(json.dumps(obj), encoding="utf-8")
+        with (mock.patch.object(status, "_host", return_value=copy.deepcopy(self.host)),
+              mock.patch.object(status, "_ci", return_value=self.batch),
+              mock.patch.object(status.release_nightjar, "inspect", return_value=copy.deepcopy(self.client))):
+            return status.snapshot(self.root, self.version, self.path, self.evidence)
+
+    def test_offline_cli_never_runs_preparation_or_updates_the_manifest(self):
+        for contents in (None, "[]", "{"):
+            if contents:
+                self.path.write_text(contents, encoding="utf-8")
+            output = io.StringIO()
+            args = ["--root", str(self.root), "--status", "--manifest", str(self.path), "--json", "--no-gh"]
+            with (mock.patch.object(prep, "run_release_prep", side_effect=AssertionError),
+                  mock.patch.object(status, "_get", side_effect=AssertionError),
+                  mock.patch.object(status, "_ci", side_effect=AssertionError),
+                  contextlib.redirect_stdout(output)):
+                self.assertEqual(prep.main(args), 1)
+            self.assertEqual(json.loads(output.getvalue())["status"], "blocked")
+            self.assertEqual(self.path.read_text() if contents else self.path.exists(), contents or False)
+            self.assertFalse((self.path.parent / "review-packet.json").exists())
+            self.assertEqual(prep.clean_head(self.root), self.head)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            prep.main(["--status", "--skip-gates"])
+
+    def test_recheck_on_resume_and_never_approve(self):
+        self.assertEqual(status.RELEASE_BUILDS, set(self.batch["expected"]))
+        result = self.snapshot()
+        self.assertEqual(result["status"], "awaiting_approval")
+        self.assertIn("approval", result["next"])
+        self.assertEqual(result["follow_up"][0]["detail"], "failure")
+        self.assertEqual(result["follow_up"][0]["status"], "failed")
+        self.assertIn("recorded", [row["status"] for row in result["checks"]])
+        for obj, key, new in [(self.batch, "head_sha", "d" * 40), (self.batch, "ready", False),
+                              (self.batch, "expected", ["Rubylight Windows"]),
+                              (self.manifest, "audited_sha", None), (self.manifest["steps"]["audit"], "gh_used", False),
+                              (self.manifest["steps"]["gates"], "skipped", True), (self.record["review"], "passed", False),
+                              (self.record, "windows", {}), (self.record, "audit_base", "d" * 40),
+                              (self.record, "candidate_sha", "e" * 40), (self.record, "client_tree", "e" * 40),
+                              (self.record, "mirror_sha", "e" * 40), (self.record, "artifact_id", 9),
+                              (self.record, "evidence_id", "1:3:4"), (self.record, "sha256sums", "d" * 64)]:
+            with self.subTest(key=key):
+                old, obj[key] = obj[key], new
+                self.assertEqual(self.snapshot()["status"], "blocked")
+                obj[key] = old
+        (self.root / "uncommitted").write_text("different")
+        self.assertEqual(self.snapshot()["status"], "blocked")
+
+    def test_only_a_complete_range_can_be_audited(self):
+        self.assertEqual(prep.audit_base(self.root, "v1.0.0", self.head, {self.head}), self.base)
+        self.assertIsNone(prep.audit_base(self.root, "v1.0.0", self.head, set()))
+        self.assertIsNone(prep.audit_base(self.root, "v0.0.1", self.head, {self.head}))
+        prep.run_release_prep(root=self.root, version=self.version, manifest_path=self.path, audit_only=True,
+                              prev_tag_override="v0.0.1", pr_fetcher=lambda *_: (True, [], None), gate_runner=lambda _: [])
+        self.assertNotIn("audited_sha", json.loads(self.path.read_text()))
+        self.assertEqual(status.candidate(self.root, self.version, self.base, True)["status"], "stale")
+
+    def test_hardware_report_must_still_match_the_tested_host(self):
+        for obj, key, new in [(self.validation, "host_sha256", "d" * 64), (self.validation, "version", "1.2.3"),
+                              (self.validation, "profile", "fast"), (self.validation["end_to_end"], "streams", []),
+                              (self.validation["end_to_end"], "protocol_checks", {}),
+                              (self.validation["end_to_end"]["streams"][0], "passed", False),
+                              (self.validation["end_to_end"]["streams"][0], "audio_continuous", 0),
+                              (self.validation["end_to_end"]["streams"][0], "motion_coverage", 0.9),
+                              (self.validation["end_to_end"]["streams"][0], "codec", "other")]:
+            old, obj[key] = obj[key], new
+            check = next(c for c in self.snapshot()["checks"] if c["id"] == "hardware")
+            self.assertIn(check["status"], ("stale", "unverified"))
+            obj[key] = old
+
+    def test_split_release_preserves_the_existing_tag(self):
+        self.host = (True, "43276e464ae7955f6f0516dd291d23889002e1ae", self.host[2])
+        result = self.snapshot()
+        self.assertEqual(result["status"], "split")
+        self.assertNotEqual(result["host_sha"], result["candidate_sha"])
+        self.assertEqual(result["client_tree"], self.tree)
+        self.assertEqual(result["mirror_sha"], self.client["mirror_sha"])
+        self.client["tagged"] = True
+        self.assertEqual(self.snapshot()["status"], "tagged")
+
+    def test_failed_local_smoke_takes_priority_over_an_old_published_report(self):
+        local = dict(self.validation, real_client={"passed": False})
+        self.report.with_name("VALIDATION-LOCAL.json").write_text(json.dumps(local), encoding="utf-8")
+        hardware = next(c for c in self.snapshot()["checks"] if c["id"] == "hardware")
+        self.assertEqual(hardware["status"], "failed")
+
+
+if __name__ == "__main__":
+    unittest.main()

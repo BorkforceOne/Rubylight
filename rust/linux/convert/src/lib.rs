@@ -1,8 +1,8 @@
 //! Converts captured 32-bit RGB pictures to the YUV layouts video encoders take, on the CPU.
 //!
-//! One portable kernel does the arithmetic. It is compiled again for AVX2 and AVX-512 and the
-//! best one is picked at run time, so every CPU gives the same bytes. A picture is split into
-//! bands that a few persistent threads share.
+//! Runtime CPU checks select portable, AVX2 or AVX-512 kernels and, when available,
+//! SSSE3 or AVX-512BW for resizing. All paths give the same bytes. A few persistent
+//! threads share picture bands.
 //!
 //! Chroma of the 4:2:0 layouts sits between two rows and on the even columns ("left", what
 //! H.264, HEVC and AV1 assume without a hint). A source of another size is scaled with its

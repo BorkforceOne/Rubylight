@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+aho-corasick = "1"
 anyhow.workspace = true
 butterpollo-config = { path = "../config" }
 butterpollo-crypto = { path = "../crypto" }
@@ -34,6 +35,9 @@ zip = { version = "4.6", default-features = false }
 [features]
 # Native controller fixtures only.
 test-internals = []
+
+[build-dependencies]
+toml = "1"
 
 [dev-dependencies]
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

@@ -19,13 +19,12 @@ pub const RECEIVE_BATCH: usize = 64;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 const WHOLE_DATAGRAM: usize = 65536;
 
-/// Receives every datagram already queued on a media socket with one system call, so a high
-/// packet rate does not pay a call per datagram: `recvmmsg` with `MSG_WAITFORONE` on Linux and
-/// Android, which waits (up to the socket's poll timeout) for the first datagram only and
-/// returns at once with whatever else is queued. On Windows, UDP receive coalescing
-/// (`UDP_RECV_MAX_COALESCED_SIZE`): the stack hands over consecutive datagrams of one sender
-/// in one buffer, which `WSARecvMsg` reads with their size (`UDP_COALESCED_INFO`), and the
-/// receiver splits it again. Where the kernel refuses `recvmmsg` or the system refuses
+/// Takes bursts of queued media datagrams in one system call. Linux and Android use
+/// `recvmmsg` with `MSG_WAITFORONE`, which waits for the first datagram only. On Linux,
+/// consecutive isolated datagrams use `recvmsg` to avoid probing an empty queue.
+/// On Windows, UDP receive coalescing (`UDP_RECV_MAX_COALESCED_SIZE`) hands over consecutive
+/// datagrams of one sender in one buffer. `WSARecvMsg` reads their size (`UDP_COALESCED_INFO`)
+/// and the receiver splits them. Where the kernel refuses `recvmmsg` or the system refuses
 /// coalescing (older Windows versions), one datagram per receive as `receive`; where the
 /// adapter does not coalesce, each read is one datagram all the same. (Windows' Registered I/O takes batches too, but its sockets
 /// refuse the plain sends and the clone the video socket needs.)
@@ -68,6 +67,10 @@ pub struct BatchReceiver {
     /// A writable slot borrow requires fresh kernel pointers before the next read.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     rebind_slots: bool,
+    /// The last nonblocking read had to wait for media. Already-queued lone
+    /// packets, like bursts, should keep taking the direct receive path.
+    #[cfg(target_os = "linux")]
+    pub(super) polled: bool,
     #[cfg(windows)]
     pub(super) coalesce: Option<uro::Coalesce>,
     /// The datagrams of the last coalesced read that the receives so far have not taken.
@@ -146,6 +149,8 @@ impl BatchReceiver {
                 gro_refused: refused,
                 batch: (probed && batches).then_some(batch),
                 rebind_slots: false,
+                #[cfg(target_os = "linux")]
+                polled: false,
                 fallback,
             }
         }
@@ -196,14 +201,21 @@ impl BatchReceiver {
         false
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn isolated(&self, socket: &UdpSocket) -> bool {
+        self.batch
+            .as_ref()
+            .is_some_and(|batch| batch.isolated(socket))
+    }
+
     /// Why receives stopped taking batches, once: the kernel refused `recvmmsg`, or the system
     /// refused coalescing on the socket or the roam's new one.
     pub fn take_fallback(&mut self) -> Option<io::Error> {
         self.fallback.take()
     }
 
-    /// Waits up to the socket's poll timeout for a datagram and takes it with every other one
-    /// already queued, up to [`RECEIVE_BATCH`]: their count, 0 on the timeout. ICMP
+    /// Waits up to the socket's poll timeout for a datagram. Takes up to [`RECEIVE_BATCH`]
+    /// queued messages and returns the datagram count, 0 on the timeout. ICMP
     /// port-unreachable reports are skipped as in `receive`.
     pub fn receive(&mut self, socket: &UdpSocket) -> io::Result<usize> {
         #[cfg(windows)]
@@ -249,6 +261,11 @@ impl BatchReceiver {
                     let mut stamped = 0;
                     for i in 0..count {
                         let (segment, stamp) = batch.gro_and_stamp(i);
+                        #[cfg(target_os = "linux")]
+                        if i == 0 {
+                            let lone = count == 1 && segment.is_none();
+                            batch.observe(lone, stamp, clocks.map(|(real, _)| real));
+                        }
                         let total = batch.length(i);
                         let arrival = clocks
                             .zip(stamp)

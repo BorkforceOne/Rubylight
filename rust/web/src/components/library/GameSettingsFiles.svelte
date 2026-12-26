@@ -2,7 +2,7 @@
   import { linuxHost } from '../../lib/platform';
   import { untrack } from 'svelte';
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { api, type GameSettingsStatus } from '../../lib/api';
   import { confirm } from '../../lib/feedback.svelte';
   import { textRow, type AppDraft } from './draft.svelte';
@@ -141,15 +141,7 @@
           placeholder={linuxHost ? '/home/user/.config/game/settings.ini' : '%LOCALAPPDATA%\\Game\\Saved\\Config\\GameUserSettings.ini'}
           bind:value={row.value}
         />
-        <button
-          type="button"
-          class="remove"
-          title="Remove"
-          aria-label="Remove game settings file {index + 1}"
-          onclick={() => draft.settingsFiles.splice(index, 1)}
-        >
-          <Icon name="x" size={15} />
-        </button>
+        <RemoveButton compact label="Remove game settings file {index + 1}" onclick={() => draft.settingsFiles.splice(index, 1)} />
       </div>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     {/each}
@@ -181,15 +173,7 @@
           placeholder="HKCU\Software\Company\Game"
           bind:value={row.value}
         />
-        <button
-          type="button"
-          class="remove"
-          title="Remove"
-          aria-label="Remove game settings registry key {index + 1}"
-          onclick={() => draft.settingsRegistry.splice(index, 1)}
-        >
-          <Icon name="x" size={15} />
-        </button>
+        <RemoveButton compact label="Remove game settings registry key {index + 1}" onclick={() => draft.settingsRegistry.splice(index, 1)} />
       </div>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     {/each}
@@ -299,21 +283,6 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-2);
     align-items: center;
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   .devices {
     display: grid;

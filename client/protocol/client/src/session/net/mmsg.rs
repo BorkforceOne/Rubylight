@@ -23,6 +23,18 @@ pub struct Batch {
     stamped: std::os::fd::RawFd,
     /// The kernel refused `SO_TIMESTAMPNS`: datagrams come without a receive time.
     stamps_refused: bool,
+    /// None if the kernel permits recvmmsg but refuses recvmsg.
+    #[cfg(target_os = "linux")]
+    spacing: Option<Spacing>,
+}
+
+/// For two isolated datagrams the second arrived after the first read returned.
+/// A datagram already queued at the previous read switches back to full batches.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Spacing {
+    last_read_ns: Option<u64>,
+    isolated: bool,
 }
 
 #[cfg(test)]
@@ -73,6 +85,8 @@ impl Batch {
             used: 0,
             stamped: -1,
             stamps_refused: false,
+            #[cfg(target_os = "linux")]
+            spacing: Some(Spacing::default()),
         }
     }
 
@@ -107,6 +121,23 @@ impl Batch {
             // needs the whole control buffer again.
             header.msg_hdr.msg_controllen = CONTROL as _;
         }
+        #[cfg(target_os = "linux")]
+        if self.isolated(socket) {
+            let header = &mut self.headers[0];
+            // SAFETY: same live first header, iovec, slot and control buffer as recvmmsg.
+            let n =
+                unsafe { libc::recvmsg(socket.as_raw_fd(), &mut header.msg_hdr, libc::MSG_TRUNC) };
+            if n >= 0 {
+                header.msg_len = n as _;
+                self.used = 1;
+                return Ok(1);
+            }
+            let error = io::Error::last_os_error();
+            if !unsupported(&error) {
+                return Err(error);
+            }
+            self.spacing = None;
+        }
         // SAFETY: the headers point at live iovecs, slots and control buffers of their lengths.
         let count = unsafe {
             libc::recvmmsg(
@@ -124,6 +155,21 @@ impl Batch {
         Ok(self.used)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn isolated(&self, socket: &UdpSocket) -> bool {
+        self.stamped == socket.as_raw_fd() && self.spacing.as_ref().is_some_and(|s| s.isolated)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn observe(&mut self, lone: bool, stamp: Option<u64>, now: Option<u64>) {
+        if let Some(spacing) = &mut self.spacing {
+            let times = stamp.zip(now).filter(|&(ns, read)| lone && ns <= read);
+            spacing.isolated = matches!((spacing.last_read_ns, times),
+                (Some(previous), Some((ns, _))) if previous < ns);
+            spacing.last_read_ns = times.map(|(_, read)| read);
+        }
+    }
+
     pub fn length(&self, index: usize) -> usize {
         self.headers[index].msg_len as usize
     }
@@ -135,6 +181,10 @@ impl Batch {
         let fd = socket.as_raw_fd();
         if self.stamps_refused || self.stamped == fd {
             return;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(spacing) = &mut self.spacing {
+            *spacing = Spacing::default();
         }
         let value = libc::c_int::from(true);
         // SAFETY: the option is one int, read for its size.
@@ -209,7 +259,7 @@ pub fn probe(socket: &UdpSocket) -> io::Result<()> {
     Ok(())
 }
 
-/// An error that means `recvmmsg` itself does not work here.
+/// An error that means the requested receive system call does not work here.
 pub fn unsupported(e: &io::Error) -> bool {
     matches!(
         e.raw_os_error(),
@@ -265,4 +315,24 @@ pub mod gro {
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn only_consecutive_isolated_arrivals_select_recvmsg() {
+    let mut buffer = [0; RECEIVE_BATCH];
+    let mut batch = Batch::new(&mut buffer, 1, 1);
+    let mut isolated = |lone, stamp, read| {
+        batch.observe(lone, stamp, Some(read));
+        batch.spacing.as_ref().unwrap().isolated
+    };
+    assert!(!isolated(true, Some(1), 2));
+    assert!(isolated(true, Some(3), 4));
+    assert!(!isolated(true, Some(4), 5), "already queued");
+    assert!(isolated(true, Some(6), 7));
+    assert!(!isolated(false, Some(8), 9), "batch or GRO");
+    assert!(!isolated(true, Some(10), 11));
+    assert!(!isolated(true, None, 12));
+    assert!(!isolated(true, Some(13), 14));
+    assert!(!isolated(true, Some(16), 15), "wall clock stepped back");
 }

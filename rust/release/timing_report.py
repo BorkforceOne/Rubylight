@@ -4,7 +4,8 @@
 
 CLIENT.csv is a Nightjar latency CSV (it has `receive_ns`) or a `frames.csv` (it has `wire_frame`) from the C receiver
 or nightjar-cli. --host-record is a `host-<stream_id>.csv` from BUTTERPOLLO_TIMING_RECORD, or the directory holding
-them. The formats and the join modes are in docs/timing-record.md, section 2.
+them. With several records, the client's host_present_us must identify one stream. Otherwise pass the matching
+file. The formats and the join modes are in docs/timing-record.md, section 2.
 
 Assumptions where that document leaves room:
 - Offsets follow "client = host + offset" (the sign of Nightjar's present_clock.rs). A frames.csv counts
@@ -46,7 +47,7 @@ Assumptions where that document leaves room:
   never showed counts in the error but not in the interval. They need no clock join.
 - Negative durations are kept in the percentiles (across clocks they are inside the bound) and counted per stage.
 """
-import argparse, csv, json, pathlib, sys
+import argparse, csv, json, pathlib, sys, warnings
 from soak_result import percentile
 
 RECORD_MAGIC = 'rubylight timing record 1'
@@ -104,13 +105,48 @@ def wrapped_delta(later, earlier):
     return (later - earlier + WRAP_US / 2) % WRAP_US - WRAP_US / 2
 
 
-def read_host_record(path):
+def _matches_stream(stamps, rows, *, only_file):
+    # Frame numbers restart on every connection. Only the capture present stamp is sent verbatim
+    # in 0x5536 (saturated at zero before the epoch). Nightjar derives the later stamps from durations.
+    matched = only_file  # A single record also works with legacy receivers that lack these stamps.
+    for frame, present in stamps:
+        row = rows.get(frame)
+        if row is None or row['present'] is None:
+            continue
+        if present != max(0, row['present']):
+            return False
+        if present > 0:
+            matched = True
+    return matched
+
+
+def read_host_record(path, frames=None):
     path = pathlib.Path(path)
-    if path.is_dir():
-        found = sorted(path.glob('host-*.csv'), key=lambda p: (p.stat().st_size, p.name))
-        if not found:
-            raise ValueError(f'{path}: no host-*.csv timing record in it')
-        path = found[-1]
+    files = sorted(path.glob('host-*.csv')) if path.is_dir() else [path]
+    if not files:
+        raise ValueError(f'{path}: no host-*.csv timing record in it')
+    if frames is None:  # Host-only analysis, e.g. cadence_matrix, has no client to match.
+        if len(files) > 1:
+            warnings.warn(f'{path}: multiple host records, using the largest without a client match', stacklevel=2)
+        return _read_host_file(max(files, key=lambda p: (p.stat().st_size, p.name)))
+
+    stamps = [(f['frame_number'], f['host']['present']) for f in frames if f['host']['present'] is not None]
+    if len(files) > 1 and not any(present > 0 for _, present in stamps):
+        raise ValueError(f'{path}: no positive host_present_us in the client, pass --host-record FILE')
+    selected = None
+    for file in files:
+        record = _read_host_file(file)
+        if not _matches_stream(stamps, record['rows'], only_file=len(files) == 1):
+            continue
+        if selected is not None:
+            raise ValueError(f'{path}: multiple matching streams, pass --host-record FILE')
+        selected = record
+    if selected is None:
+        raise ValueError(f'{path}: host timing does not match the client, pass the matching --host-record FILE')
+    return selected
+
+
+def _read_host_file(path):
     header, lines = {}, []
     for number_, line in enumerate(path.read_text().splitlines(), 1):
         if not line.strip():
@@ -413,7 +449,7 @@ def drop_warmup(client, record, seconds):
 
 def build_report(client_path, record_path=None, join=None, skip_first=0):
     client = read_client(client_path)
-    record = read_host_record(record_path) if record_path else None
+    record = read_host_record(record_path, client['frames']) if record_path else None
     drop_warmup(client, record, skip_first)
     frames = client['frames']
     attach_host(frames, record)
@@ -545,7 +581,7 @@ def format_table(report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('client', type=pathlib.Path, help='a Nightjar latency CSV or a frames.csv')
-    parser.add_argument('--host-record', type=pathlib.Path, help='host-<stream_id>.csv, or the directory holding it')
+    parser.add_argument('--host-record', type=pathlib.Path, help='host-<stream_id>.csv or a directory with one matching stream')
     parser.add_argument('--join', choices=JOINS, help='force a join mode instead of choosing one')
     parser.add_argument('--json', type=pathlib.Path, metavar='PATH', help='also write the report as JSON')
     parser.add_argument('--skip-first', type=float, default=0, metavar='SECONDS',

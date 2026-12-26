@@ -411,7 +411,13 @@ class FakeDataChannel extends EventTarget {
     this.closed = false;
   }
   send(data) {
-    this.sent.push(typeof data === 'string' ? JSON.parse(data) : data);
+    const frame = typeof data === 'string' ? JSON.parse(data) : data;
+    this.sent.push(frame);
+    if (frame?.type === 'file_transfer_end') this.dispatchEvent(new Event('upload-end'));
+  }
+  // Hashing is asynchronous. A host can only acknowledge an upload after its last frame.
+  nextUploadEnd() {
+    return new Promise((resolve) => this.addEventListener('upload-end', resolve, { once: true }));
   }
   close() {
     if (this.closed) return;
@@ -845,8 +851,7 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
     const progressStates = [];
     const sentOffset = hostControl.sent.length;
     let resolved = false;
-    let reachedVerifying;
-    const verifying = new Promise((r) => { reachedVerifying = r; });
+    const uploadEnd = hostControl.nextUploadEnd();
     const sendPromise = live
       .sendFile(
         {
@@ -857,7 +862,6 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
         },
         (p) => {
           progressStates.push(`${p.state}:${p.bytesTransferred}`);
-          if (p.state === 'verifying') reachedVerifying();
         },
         1024,
         { batch: 'drop-1' },
@@ -867,8 +871,7 @@ test('work-control datachannel pins single host channel, requires work-ready, ve
         return res;
       });
 
-    // Hashing runs off the main thread, so wait for the state instead of a fixed delay.
-    await Promise.race([verifying, sendPromise]);
+    await Promise.race([uploadEnd, sendPromise]);
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(resolved, false, 'upload must remain verifying until host sends file_transfer_complete');
     assert.deepEqual(progressStates, ['in_progress:1024', 'in_progress:2048', 'in_progress:2500', 'verifying:2500']);
@@ -1608,13 +1611,14 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
 
     // H1: Upload rejects on mismatched SHA-256 in file_transfer_complete.
     const upBytes = new TextEncoder().encode('hello upload');
+    const uploadEnd = control.nextUploadEnd();
     const badUploadPromise = live.sendFile({
       name: 'bad.txt',
       size: upBytes.byteLength,
       type: 'text/plain',
       arrayBuffer: async () => upBytes.buffer,
     });
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.race([uploadEnd, badUploadPromise]);
     const startFrame = control.sent.find((m) => m.type === 'file_transfer_start');
     control.deliver({
       type: 'file_transfer_complete',
@@ -2575,6 +2579,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
 
     // Uploading to an explicit shareId still succeeds when clipboardWrite is false.
     const sha = createHash('sha256').update(sampleBytes).digest('hex');
+    const uploadEnd = control.nextUploadEnd();
     const shareUpload = live.sendFile(
       {
         name: 'notes.txt',
@@ -2586,7 +2591,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
       undefined,
       { shareId: 1, path: 'docs' },
     );
-    await new Promise((r) => setTimeout(r, 10));
+    await Promise.race([uploadEnd, shareUpload]);
     const startMsg = control.sent.find((m) => m.type === 'file_transfer_start');
     assert.ok(startMsg);
     assert.equal(startMsg.share_id, 1);

@@ -188,6 +188,42 @@ fn the_vbv_is_one_picture_and_what_the_setting_adds() {
 }
 
 #[test]
+fn software_hevc_allows_two_frames_unless_the_preset_or_user_sets_a_buffer() {
+    let config = software_settings();
+    assert_eq!(vbv_increase(&config, true, 1), 100);
+    assert_eq!(vbv_increase(&config, false, 1), 0);
+    assert_eq!(vbv_increase(&config, true, 0), 50);
+    assert_eq!(vbv_increase(&config, true, 2), 0);
+    for (settings, expected) in [
+        ("stream_preset = lowest_latency", 0),
+        ("stream_preset = reference", 400),
+        ("stream_preset = workstation", 100),
+        ("nvenc_vbv_increase = 0", 0),
+        ("stream_preset = balanced\nnvenc_vbv_increase = 25", 25),
+    ] {
+        let mut config = Config::parse(settings).unwrap();
+        butterpollo_media_policy::stream_preset::fill(&mut config);
+        assert_eq!(vbv_increase(&config, true, 1), expected, "{settings}");
+    }
+}
+
+#[test]
+fn only_lowest_latency_overrides_the_software_av1_default() {
+    for name in ["", "balanced", "reference", "workstation"] {
+        let config = Config::parse(&format!("stream_preset = {name}")).unwrap();
+        assert_eq!(software_preset(&config, 2, 1920 * 1080 * 60), None);
+    }
+    let fast = Config::parse("stream_preset = lowest_latency").unwrap();
+    assert_eq!(software_preset(&fast, 2, 1920 * 1080 * 60), Some("10"));
+    assert_eq!(software_preset(&fast, 1, 1920 * 1080 * 60), None);
+    assert_eq!(software_preset(&fast, 0, 3840 * 2160 * 60), None);
+    assert_eq!(
+        software_preset(&fast, 0, 3840 * 2160 * 120),
+        Some("ultrafast")
+    );
+}
+
+#[test]
 fn nvenc_takes_its_settings_and_the_stream_preset() {
     let choices = |backend, config: &str| {
         nvenc_choices(backend, &Config::parse(config).unwrap(), &stream(1)).unwrap()

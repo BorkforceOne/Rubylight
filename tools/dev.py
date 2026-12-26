@@ -1,6 +1,8 @@
 """Run the smallest set of checks for what changed in this worktree.
 
-usage: python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
+usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
+       python tools/dev.py handoff [RUN] [--windows RUN] [--json]
+       python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
        python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
@@ -27,7 +29,7 @@ is printed with <=40-line structured failure digests and each check's output in
 <log dir>/<run>/<check>.log with summary.json.
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
-import argparse, ast, concurrent.futures, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
+import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
 import build_lock, code_map, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
@@ -96,7 +98,7 @@ WORKSTATION_INPUTS = (
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
     'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
     'rust/core/session/src/nucleus/mode.rs',
-    'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/',
+    'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',
     'rust/windows/io/src/tray.rs', 'rust/linux/io/src/tray.rs',
     'rust/windows/graphics/src/capture/wgc/exact.rs',
     'rust/windows/io/src/workstation.rs', 'rust/windows/io/src/workstation/',
@@ -236,7 +238,7 @@ def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=
     suite_set = set(full)
     shared_set = set(shared_files)
     prefix = suite_dir.rstrip('/') + '/'
-    reverse = None
+    pending = set()
     selected = set()
     for raw in edited_paths:
         path = posix(raw)
@@ -259,10 +261,15 @@ def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=
                 selected.add(rel)
                 continue
             return full
-        if reverse is None:
-            reverse = _python_reverse_imports(root_path / suite_dir)
-            if reverse is None:
-                return full
+        pending.add(rel)
+
+    # A later edit may already require every suite. Only build the graph if it can narrow the run.
+    if not pending or selected == suite_set:
+        return sorted(selected) if selected else full
+    reverse = _python_reverse_imports(root_path / suite_dir)
+    if reverse is None:
+        return full
+    for rel in pending:
         hits = set()
         stem = pathlib.PurePosixPath(rel).stem.replace('-', '_')
         candidate = f'test_{stem}.py'
@@ -535,6 +542,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
             if d.startswith('rust/core') or d.startswith('rust/host') or d == 'rust/transport':
                 interop_hit = True
+        # Both I/O crates compile these modules via #[path].
+        if under(path, ('rust/core/src/opus.rs', 'rust/core/src/opus/', 'rust/core/src/tray/')):
+            host_dirs.update({'rust/linux/io', 'rust/windows/io'} & host.keys())
         if path == 'rust/linux/limiter/src/file.rs' and 'rust/linux/io' in host:
             host_dirs.add('rust/linux/io')
         if path in SETUP_PATH_INPUTS and 'rust/setup' in host:
@@ -2093,6 +2103,12 @@ def check_lane(check):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ['plan']:
+        import dev_plan
+        return dev_plan.main(argv[1:])
+    if argv[:1] == ['handoff']:
+        import dev_handoff
+        return dev_handoff.main(argv[1:])
     if argv[:1] == ['cargo']:
         import dev_cargo  # it imports this module
         return dev_cargo.main(argv[1:])
@@ -2102,7 +2118,8 @@ def main(argv=None):
     if argv[:1] == ['maccheck']:
         import maccheck
         return maccheck.main(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0],
+                                     epilog='See also: plan [topic], handoff [run], cargo, wincheck, maccheck.')
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
     parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')
@@ -2141,8 +2158,11 @@ def main(argv=None):
             parser.error('test-suite needs a directory (e.g. tools or rust/release)')
         build_lock.end_children_with_me()
         return run_test_suite_cli(root, args.suite_dir, pattern=args.pattern, jobs=args.jobs)
+    import dev_handoff
     if not args.dry_run:
         build_lock.end_children_with_me()
+        # A file added while we select checks was never part of that selection.
+        before = dev_handoff.snapshot(root, args.paths)
     if args.paths is None:
         merge_base, paths = changed(args.base, root)
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
@@ -2159,7 +2179,7 @@ def main(argv=None):
         parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
-    run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
+    run_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + '-' + uuid.uuid4().hex[:8]
     base_log_root = (build_lock.lock_directory(args.lock_directory) / 'unified' / 'dev-check') if args.lock_directory else (
         LOG_ROOT if LOG_ROOT != _IMPORT_LOG_ROOT else default_log_root()
     )
@@ -2178,7 +2198,8 @@ def main(argv=None):
                 print(f'  {"":<16} check {", ".join(check.check_only)}')
         return 0
     log_dir.mkdir(parents=True, exist_ok=True)
-    rows = [None] * len(checks)
+    report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
+                                merge_base if args.paths is None else None)
     targets = {}
     print_lock = threading.Lock()
     targets_lock = threading.Lock()
@@ -2192,21 +2213,21 @@ def main(argv=None):
 
     def run_one(idx, check):
         log = log_dir / f'{check.name}.log'
-        if stop_event.is_set() and not args.keep_going:
-            rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-            return False
+        if stop_event.is_set():
+            return
         safe_say(f'-- {check.name}: {check.describe()}', flush=True)
         log.write_text('', encoding='utf-8')
         waited, start = 0.0, time.monotonic()
         try:
             # Each stage takes its own lanes; pure Python/static suites take none.
             groups = stage_groups(check, root, args)
-            if groups:
-                with StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
-                                args.lock_timeout, say=safe_say) as lease:
-                    if stop_event.is_set() and not args.keep_going:
-                        rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-                        return False
+            stage = StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
+                               args.lock_timeout, say=safe_say) if groups else contextlib.nullcontext()
+            with stage as lease:
+                target = None
+                if lease:
+                    if stop_event.is_set():
+                        return
                     waited, start = lease.waited, time.monotonic()
                     target = stage_target(check, lease.taken, root, args.target_dir)
                     if target is not None:
@@ -2214,11 +2235,7 @@ def main(argv=None):
                             targets[check.name] = str(target)
                         with log.open('a', encoding='utf-8') as out:
                             out.write(f'== target {target}\n')
-                    ok = execute(check, root, log, target, args.fresh_dependencies,
-                                 fast=args.fast, lock_directory=args.lock_directory,
-                                 local=args.local, incremental=use_incremental(args))
-            else:
-                ok = execute(check, root, log, None, args.fresh_dependencies,
+                ok = execute(check, root, log, target, args.fresh_dependencies,
                              fast=args.fast, lock_directory=args.lock_directory,
                              local=args.local, incremental=use_incremental(args))
         except (OSError, RuntimeError) as error:
@@ -2227,16 +2244,12 @@ def main(argv=None):
             ok = False
         if not ok and not args.keep_going:
             stop_event.set()
-        rows[idx] = (check.name, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
-                     f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
-        return ok
+        report.record(idx, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
+                      f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
 
     def run_cargo(idx, check):
-        if stop_event.is_set() and not args.keep_going:
-            rows[idx] = (check.name, 'NOT RUN', '', '', 'earlier check failed')
-            return False
         with cargo_sem:
-            return run_one(idx, check)
+            run_one(idx, check)
 
     def run_lane(items):
         for idx, check in items:
@@ -2246,7 +2259,6 @@ def main(argv=None):
     lane_queues = {}
     for idx, check in enumerate(checks):
         if check.skip:
-            rows[idx] = (check.name, 'SKIP', '', '', check.describe())
             continue
         lane = check_lane(check)
         if lane == 'cargo':
@@ -2261,19 +2273,20 @@ def main(argv=None):
         for future in futures:
             future.result()
 
-    failed = any(row[1] == 'FAIL' for row in rows)
+    summary = report.finish(targets)
+    failed = []
     print()
     print(f'{"check":<16} {"result":<7} {"time":>6} {"wait":>6}  detail')
-    for name, result, took, wait, detail in rows:
-        print(f'{name:<16} {result:<7} {took:>6} {wait:>6}  {detail}')
-        log = log_dir / f'{name}.log'
-        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if took and log.is_file() else ''
+    for check, row in zip(checks, summary['checks']):
+        print('{name:<16} {result:<7} {time:>6} {wait:>6}  {detail}'.format(**row))
+        log = log_dir / f'{check.name}.log'
+        if row['result'] == 'FAIL':
+            failed.append((check, log))
+        steps = step_times(log.read_text(encoding='utf-8', errors='replace')) if row['time'] and log.is_file() else ''
         if steps:
             print(f'{"":<16} {steps}')
     if failed:
-        failed_items = [(checks[idx], log_dir / f'{checks[idx].name}.log')
-                        for idx, row in enumerate(rows) if row[1] == 'FAIL']
-        digest = format_failure_digest(failed_items)
+        digest = format_failure_digest(failed)
         if digest:
             print()
             for line in digest:
@@ -2281,11 +2294,9 @@ def main(argv=None):
     print(f'Logs: {log_dir}')
     if args.elsewhere:
         print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
-    summary = dict(head=git('rev-parse', 'HEAD', root=root).strip(), worktree=str(root), paths=paths,
-                   targets=targets, passed=not failed, elsewhere=sorted(set(args.elsewhere)), checks=[dict(name=n, result=r, time=t, wait=w, detail=d)
-                   for n, r, t, w, d in rows])
-    (log_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
-    return 1 if failed else 0
+    if summary['status'] != 'passed':
+        print(f"Next: {summary['next']}")
+    return int(summary['status'] in ('failed', 'stale'))
 
 
 if __name__ == '__main__':

@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "Không tìm thấy trò chơi nào cho “{searchedFor}”.",
 "No game is running.": "Không có trò chơi nào đang chạy.",
 "No game on this PC has “{query}” in its name.": "Không có trò chơi nào trên PC này có “{query}” trong tên.",
+"No game program is among the first {limit} files in {value}.": "Không tìm thấy tệp thực thi trò chơi trong {limit} tệp đầu tiên ở {value}.",
 "No games installed": "Chưa cài trò chơi nào",
 "No games match “{query}”.": "Không có trò chơi nào khớp với “{query}”.",
 "No games or apps": "Không có trò chơi hoặc ứng dụng",

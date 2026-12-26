@@ -61,6 +61,16 @@ test('removed games are named from the launchers, and ones no longer installed b
   ]);
 });
 
+test('library and restore sort sequel numbers naturally and keep equivalent titles in source order', () => {
+  const games = ['Echo 10', 'Echo 2', 'ECHO 2'].map((name, id) => ({ name, source: 'steam', id: String(id) }));
+  const sorted = selection.filterApps(games, { sort: 'name' });
+  assert.deepEqual(sorted.map((game) => game.id), ['1', '2', '0']);
+  const keys = games.map((game) => 'steam:' + game.id);
+  assert.deepEqual(selection.removedGames(keys, games).map((game) => game.key), [
+    'steam:1', 'steam:2', 'steam:0',
+  ]);
+});
+
 test('a bulk remove and a restore are one request each, not one per game', async () => {
   const seen = [];
   globalThis.fetch = async (path, init) => {

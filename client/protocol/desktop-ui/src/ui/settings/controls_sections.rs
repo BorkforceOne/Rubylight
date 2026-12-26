@@ -349,14 +349,13 @@ pub(super) fn draw_controls_sections(
             "Smart routes shortcuts like Ctrl+C and Alt+Tab to the remote PC while keeping window and Nightjar shortcuts local. Pick Remote to send almost everything to the PC, or Local to keep desktop shortcuts on this device.",
         ),
         |ui, s| {
-            Combo::from_id_salt("work-shortcut-mode")
-                .selected_text(tr(s.work_shortcut_mode.label()))
-                .show_ui(ui, |ui| {
-                    for mode in crate::config::WorkShortcutMode::ALL {
-                        ui.selectable_value(&mut s.work_shortcut_mode, mode, tr(mode.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "work-shortcut-mode",
+                &mut s.work_shortcut_mode,
+                crate::config::WorkShortcutMode::ALL,
+                |v| tr(v.label()),
+            )
         },
     );
     // The PC keyboard is the same for every PC and game, so a layer has no rows for it.
@@ -558,14 +557,13 @@ pub(super) fn draw_controls_sections(
         "Echo cancellation",
         "Prevents stream audio from echoing back into your microphone. Automatic turns off for headphones; pick On if echo persists.",
         |ui, s| {
-            Combo::from_id_salt("mic-echo-cancel")
-                .selected_text(tr(s.mic_echo_cancel.label()))
-                .show_ui(ui, |ui| {
-                    for mode in crate::config::MicEcho::ALL {
-                        ui.selectable_value(&mut s.mic_echo_cancel, mode, tr(mode.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "mic-echo-cancel",
+                &mut s.mic_echo_cancel,
+                crate::config::MicEcho::ALL,
+                |v| tr(v.label()),
+            )
         },
     );
     setting_row(
@@ -628,20 +626,13 @@ pub(super) fn draw_controls_sections(
             "Auto adapts between explosions and rhythm; Game emphasizes bass impacts; Music emphasizes beats.",
             |ui, s| {
                 use nightjar_policy::audio_haptics::SceneMode as S;
-                Combo::from_id_salt("audio-haptics-scene")
-                    .selected_text(tr(super::ios::audio_haptics_scene_name(
-                        s.audio_haptics_scene,
-                    )))
-                    .show_ui(ui, |ui| {
-                        for mode in S::ALL {
-                            ui.selectable_value(
-                                &mut s.audio_haptics_scene,
-                                mode,
-                                tr(super::ios::audio_haptics_scene_name(mode)),
-                            );
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "audio-haptics-scene",
+                    &mut s.audio_haptics_scene,
+                    S::ALL,
+                    |v| tr(super::ios::audio_haptics_scene_name(v)),
+                )
             },
         );
         setting_row(
@@ -653,20 +644,13 @@ pub(super) fn draw_controls_sections(
             "Choose whether audio-to-haptics plays on this device, connected controllers, or both.",
             |ui, s| {
                 use nightjar_policy::audio_haptics::OutputTarget as T;
-                Combo::from_id_salt("audio-haptics-target")
-                    .selected_text(tr(super::ios::audio_haptics_target_name(
-                        s.audio_haptics_target,
-                    )))
-                    .show_ui(ui, |ui| {
-                        for target in T::ALL {
-                            ui.selectable_value(
-                                &mut s.audio_haptics_target,
-                                target,
-                                tr(super::ios::audio_haptics_target_name(target)),
-                            );
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "audio-haptics-target",
+                    &mut s.audio_haptics_target,
+                    T::ALL,
+                    |v| tr(super::ios::audio_haptics_target_name(v)),
+                )
             },
         );
         setting_row(
@@ -807,14 +791,13 @@ pub(super) fn draw_controls_sections(
         "Overlay position",
         "Screen corner for the performance overlay.",
         |ui, s| {
-            Combo::from_id_salt("overlay-position")
-                .selected_text(tr(s.overlay_position.label()))
-                .show_ui(ui, |ui| {
-                    for corner in crate::config::OverlayCorner::ALL {
-                        ui.selectable_value(&mut s.overlay_position, corner, tr(corner.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "overlay-position",
+                &mut s.overlay_position,
+                crate::config::OverlayCorner::ALL,
+                |v| tr(v.label()),
+            )
         },
     );
     rows.applies(s.overlay || s.dual_screen, || {
@@ -913,14 +896,9 @@ pub(super) fn draw_controls_sections(
         |ui, s| {
             let current = Roaming::from_saved(s.client_roaming, s.roaming_metered);
             let mut choice = current;
-            let response = Combo::from_id_salt("roaming")
-                .selected_text(tr(roaming_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in Roaming::ALL {
-                        ui.selectable_value(&mut choice, each, tr(roaming_name(each)));
-                    }
-                })
-                .response;
+            let response = widgets::choice(ui, "roaming", &mut choice, Roaming::ALL, |v| {
+                tr(roaming_name(v))
+            });
             if choice != current {
                 (s.client_roaming, s.roaming_metered) = choice.to_saved();
             }
@@ -1109,14 +1087,9 @@ pub(super) fn draw_controls_sections(
             "Theme",
             "Choose app appearance: System matches your OS, Light stays bright, Dark uses dark surfaces, and OLED black uses pure black.",
             |ui, s| {
-                Combo::from_id_salt("theme")
-                    .selected_text(tr(s.theme.label()))
-                    .show_ui(ui, |ui| {
-                        for theme in crate::config::Theme::ALL {
-                            ui.selectable_value(&mut s.theme, theme, tr(theme.label()));
-                        }
-                    })
-                    .response
+                widgets::choice(ui, "theme", &mut s.theme, crate::config::Theme::ALL, |v| {
+                    tr(v.label())
+                })
             },
         );
         setting_row(
@@ -1590,22 +1563,17 @@ pub(super) fn draw_controls_sections(
             "Reduce motion",
             "Disable menu animations and transitions, or follow your system preference.",
             |ui, s| {
-                Combo::from_id_salt("reduce-motion")
-                    .selected_text(reduce_motion_name(s.reduce_motion))
-                    .show_ui(ui, |ui| {
-                        for mode in [
-                            ReduceMotion::System,
-                            ReduceMotion::Reduce,
-                            ReduceMotion::Full,
-                        ] {
-                            ui.selectable_value(
-                                &mut s.reduce_motion,
-                                mode,
-                                reduce_motion_name(mode),
-                            );
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "reduce-motion",
+                    &mut s.reduce_motion,
+                    [
+                        ReduceMotion::System,
+                        ReduceMotion::Reduce,
+                        ReduceMotion::Full,
+                    ],
+                    reduce_motion_name,
+                )
             },
         );
     }

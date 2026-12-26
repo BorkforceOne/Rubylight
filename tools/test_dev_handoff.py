@@ -1,0 +1,227 @@
+"""End-to-end check summaries and handoffs with tiny Git checkouts and fake builds."""
+import contextlib, io, json, pathlib, sys, tempfile, unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import dev
+import dev_handoff
+
+
+class Handoff(unittest.TestCase):
+    def setUp(self):
+        base = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.logs = base / 'logs'
+        self.root = base / 'checkout'
+        self.root.mkdir()
+        self.file = self.root / 'file.py'
+        self.file.write_bytes(b'old')
+        dev.git('init', '-q', root=self.root)
+        self.commit()
+        self.file.write_bytes(b'new')
+        self.enterContext(mock.patch.object(dev, 'ROOT', self.root))
+        self.enterContext(mock.patch.object(dev, 'default_log_root', return_value=self.logs))
+        self.enterContext(mock.patch.object(dev.build_lock, 'end_children_with_me'))
+
+    def commit(self):
+        dev.git('add', '.', root=self.root)
+        dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture', root=self.root)
+
+    def check(self, *args, execute=None, checks=None, select=None):
+        planned = checks or [dev.Check('tools-py', 'tools')]
+        with mock.patch.object(dev, 'plan', side_effect=select, return_value=(planned, [])), \
+                mock.patch.object(dev, 'stage_groups', return_value=[]), \
+                mock.patch.object(dev, 'execute', side_effect=execute, return_value=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return dev.main(['check', '--base', 'HEAD', *args])
+
+    def handoff(self, *args, code=0):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.main(['handoff', '--json', *args]), code)
+        return json.loads(out.getvalue())
+
+    def test_same_head_changed_bytes_and_new_untracked_file_invalidate_results(self):
+        self.assertEqual(self.check('--local'), 0)
+        data = self.handoff()
+        self.assertTrue(data['passed'])
+        self.assertEqual(data['scope']['merge_base'], data['head'])
+        self.assertEqual(data['paths'], ['file.py'])
+        self.assertEqual(data['platform'], sys.platform)
+        self.file.write_bytes(b'NEW')
+        self.assertEqual(self.handoff(code=1)['status'], 'stale')
+        self.file.write_bytes(b'new')
+        self.assertEqual(self.handoff()['status'], 'passed')
+        (self.root / 'new.py').touch()
+        self.assertFalse(self.handoff(code=1)['passed'])
+
+    def test_missing_and_old_summaries_give_a_machine_readable_next_step(self):
+        self.assertEqual(self.handoff(code=2)['status'], 'unavailable')
+        path = self.root.parent / 'old.json'
+        path.write_text('{"passed": true}')
+        self.assertFalse(self.handoff(str(path), code=2)['passed'])
+
+    def test_skipped_and_compile_only_checks_stay_visible(self):
+        checks = [dev.Check('host', 'host', ['one'], check_only=['two']), dev.Check('app', 'gradle')]
+        self.assertEqual(self.check('--local', '--elsewhere', 'app', '--paths', 'file.py', checks=checks), 0)
+        data = self.handoff(code=1)
+        self.assertEqual(data['status'], 'partial')
+        self.assertEqual(data['scope']['paths'], ['file.py'])
+        self.assertEqual(data['checks'][0]['coverage'], 'test')
+        self.assertEqual(data['checks'][0]['check_only'], ['two'])
+        self.assertEqual(data['remaining'], ['app'])
+        self.assertIn('app', data['next'])
+        self.check('--fast', checks=[dev.Check('host', 'host', ['one'])])
+        self.assertEqual(self.handoff()['checks'][0]['coverage'], 'compile')
+
+    def test_an_interrupted_run_supersedes_an_old_pass_and_keeps_finished_steps(self):
+        self.check()
+        with self.assertRaises(KeyboardInterrupt):
+            self.check(checks=[dev.Check('one', 'tools'), dev.Check('two', 'tools')],
+                       execute=[True, KeyboardInterrupt()])
+        data = self.handoff(code=1)
+        self.assertEqual(data['status'], 'incomplete')
+        self.assertEqual(data['remaining'], ['two'])
+        self.assertEqual(data['checks'][0]['result'], 'PASS')
+        self.assertFalse(data['passed'])
+
+    def test_same_named_worktrees_never_share_a_pass(self):
+        self.check()
+        folder = self.logs / 'checkout'
+        other = folder / '9999' / 'summary.json'
+        other.parent.mkdir()
+        other.write_text(json.dumps(dict(self.handoff(), worktree='a different checkout')))
+        self.assertEqual(self.handoff()['worktree'], str(self.root))
+        self.assertEqual(self.handoff(str(other.parent), code=1)['status'], 'stale')
+
+    def test_edits_during_execution_mark_a_run_stale(self):
+        def edit(*args, **kwargs):
+            self.file.unlink()
+            return True
+
+        self.assertEqual(self.check(execute=edit), 1)
+        data = self.handoff(code=1)
+        self.assertEqual(data['status'], 'stale')
+        self.assertFalse(data['passed'])
+
+    def test_file_added_while_selecting_checks_does_not_inherit_their_pass(self):
+        def select(*args, **kwargs):
+            (self.root / 'late.py').touch()
+            return [dev.Check('one', 'tools')], []
+
+        self.assertEqual(self.check(select=select), 1)
+        self.assertEqual(self.handoff(code=1)['status'], 'stale')
+
+    def test_an_explicit_ignored_file_still_matters(self):
+        (self.root / '.gitignore').write_text('ignored.py\n')
+        ignored = self.root / 'ignored.py'
+        ignored.touch()
+        self.check('--paths', 'ignored.py')
+        ignored.write_bytes(b'changed')
+        self.assertEqual(self.handoff(code=1)['status'], 'stale')
+
+    def test_deleted_base_is_stale(self):
+        dev.git('branch', 'other', root=self.root)
+        self.check('--base', 'other')
+        dev.git('branch', '-d', 'other', root=self.root)
+        self.assertEqual(self.handoff(code=1)['status'], 'stale')
+
+    def test_a_nested_checkout_prevents_reuse_without_failing_the_checks(self):
+        dev.git('init', '-q', 'nested', root=self.root)
+        self.assertEqual(self.check('--paths', 'file.py'), 0)
+        self.assertEqual(self.handoff(code=1)['status'], 'unverified')
+
+    def test_failure_points_to_the_log_without_embedding_it(self):
+        self.assertEqual(self.check(execute=[False]), 1)
+        data = self.handoff(code=1)
+        self.assertEqual(data['status'], 'failed')
+        self.assertIn('tools-py.log', data['next'])
+
+    def pair(self, *extra_paths):
+        # A committed host edit with a Windows-only dependant and a service edit
+        # that also selects the Windows release tests. Run both real selectors.
+        def write(path, body=''):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(body)
+
+        write('Cargo.toml', '[workspace]\nmembers=["rust/host/stream","tests/host"]')
+        write('rust/host/stream/Cargo.toml', '[package]\nname="stream"')
+        write('tests/host/Cargo.toml', '[package]\nname="integration"\n[dependencies.stream]\npath="../../rust/host/stream"')
+        write('tests/interop/Cargo.toml')
+        self.commit()
+        base = dev.git('rev-parse', 'HEAD', root=self.root).strip()
+        for path in ('rust/host/stream/src/lib.rs', 'rust/service/src/main.rs', *extra_paths):
+            write(path)
+        self.commit()
+        plan = dev.plan
+        for platform, ref in [('linux', 'HEAD^'), ('win32', base)]:
+            with mock.patch.object(dev_handoff, 'sys', platform=platform):
+                self.assertEqual(self.check('--local', '--base', ref,
+                                            select=lambda *a, **k: plan(*a, platform=platform, **k)), 0)
+            run = max((self.logs / 'checkout').glob('*/summary.json'))
+            if platform == 'linux':
+                self.linux = run
+        self.windows = run
+        data = json.loads(run.read_text())
+        data['worktree'] = r'C:\other\checkout'
+        run.write_text(json.dumps(data))
+        return data
+
+    def test_windows_covers_its_own_skips_and_preserves_original_results(self):
+        windows = self.pair()
+        raw = self.linux.read_bytes()
+        local = self.handoff(str(self.linux), code=1)
+        report = self.handoff(str(self.linux), '--windows', str(self.windows.parent))
+        self.assertEqual(report['status'], 'passed')
+        self.assertEqual(report['local_status'], 'partial')
+        self.assertEqual(report['remaining'], [])
+        self.assertEqual(report['windows']['covered'], ['host-windows', 'interop', 'service', 'release-py-win'])
+        self.assertEqual(report['windows']['worktree'], windows['worktree'])
+        self.assertEqual(report['windows']['checks'][0]['check_only'], ['integration'])
+        self.assertEqual(report['checks'], local['checks'])
+        self.assertEqual(self.linux.read_bytes(), raw)
+        self.assertEqual(json.loads(self.windows.read_text()), windows)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.main(['handoff', str(self.linux), '--windows', str(self.windows)]), 0)
+        self.assertIn('partial', out.getvalue())
+        self.assertIn('Combined: passed', out.getvalue())
+
+    def test_windows_does_not_clear_a_missing_local_android_sdk(self):
+        with mock.patch.object(dev, 'android_sdk_dir', return_value=None):
+            self.pair('client/app/build.gradle')
+            report = self.handoff(str(self.linux), '--windows', str(self.windows), code=1)
+        self.assertEqual(report['remaining'], ['app'])
+        self.assertEqual(report['status'], 'partial')
+        self.assertIn('app', report['next'])
+
+    def test_only_matching_complete_windows_coverage_counts(self):
+        win = self.pair()
+        host, *rest = win['checks']
+        changes = [dict(head='other'), dict(platform='linux'), dict(fingerprint='different'),
+                   dict(paths=[]), dict(status='partial'), dict(finished=False), dict(passed=False),
+                   dict(remaining=['host']), dict(elsewhere=['service']), dict(checks=rest),
+                   dict(checks=[host, *rest, host])]
+        for key, value in [('fast', True), ('local', False), ('paths', win['paths']),
+                           ('base', 'other'), ('merge_base', 'other')]:
+            changes.append(dict(scope=dict(win['scope'], **{key: value})))
+        for key, value in [('coverage', 'compile'), ('features', ['extra']), ('binary', 'one'),
+                           ('items', []), ('check_only', []), ('result', 'FAIL'), ('result', 'SKIP')]:
+            changes.append(dict(checks=[dict(host, **{key: value}), *rest]))
+        for change in changes:
+            with self.subTest(field=next(iter(change))):
+                self.windows.write_text(json.dumps(dict(win, **change)))
+                self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+
+    def test_malformed_reports_and_dirty_checkouts_are_not_combined(self):
+        win = self.pair()
+        duplicate = '{"passed": false, ' + json.dumps(win)[1:]
+        for text in ('[', 'null', '{}', duplicate, json.dumps(dict(win, checks=None)), json.dumps(dict(win, scope=None))):
+            self.windows.write_text(text)
+            self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+        self.windows.write_text(json.dumps(win))
+        local = self.linux.read_bytes()
+        self.linux.write_text(json.dumps(dict(json.loads(local), checks=win['checks'])))
+        self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+        self.linux.write_bytes(local)
+        self.file.write_bytes(b'changed again')
+        self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])

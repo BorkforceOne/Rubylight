@@ -125,28 +125,6 @@ fn a_launch_error_does_not_wait_for_windows_to_show_it() {
 }
 
 #[test]
-fn a_failed_launch_shows_while_its_app_still_runs() {
-    let shown = |app: Option<&str>, failed: Option<&str>| Shown {
-        icon: if app.is_some() {
-            Icon::Streaming
-        } else {
-            Icon::Idle
-        },
-        app: app.map(str::to_owned),
-        summary: None,
-        failed: failed.map(str::to_owned),
-        bitrate: None,
-    };
-    assert_eq!(shown(Some("Game"), Some("Game")).status(), Status::Error);
-    assert_eq!(
-        shown(Some("Other"), Some("Game")).status(),
-        Status::Streaming
-    );
-    assert_eq!(shown(None, Some("Game")).status(), Status::Idle);
-    assert_eq!(shown(Some("Game"), None).status(), Status::Streaming);
-}
-
-#[test]
 fn fixed_menu_items_carry_mnemonics_and_app_names_escape() {
     assert_eq!(
         with_mnemonic("Open Rubylight", Action::Open),
@@ -228,7 +206,7 @@ fn a_newer_release_is_named_in_the_menu_and_at_rest_in_the_tooltip() {
             .collect()
     };
     let check = [(Action::CheckUpdates, "Check for updates".to_owned())];
-    let mut state = ShownState::new();
+    let mut state = ShownState::default();
     assert_eq!(updates(&state), check);
     assert!(state.set_update(Some("9.9.9")));
     assert!(!state.set_update(Some("9.9.9")), "unchanged");
@@ -258,7 +236,7 @@ fn a_newer_release_is_named_in_the_menu_and_at_rest_in_the_tooltip() {
 #[test]
 fn a_problem_takes_the_place_of_ready_and_leads_to_its_page() {
     const FIREWALL: &str = "Needs a look: Windows Firewall blocks Rubylight";
-    let mut state = ShownState::new();
+    let mut state = ShownState::default();
     let quiet = state.menu(false);
     assert!(state.set_problem(Some(FIREWALL)));
     assert!(!state.set_problem(Some(FIREWALL)), "unchanged");

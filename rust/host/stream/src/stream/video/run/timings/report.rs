@@ -30,11 +30,7 @@ pub(super) struct Window {
     pub(super) at: Instant,
     pub(super) counts: butterpollo_media_policy::pipeline_rates::Counts,
     pub(super) enhancement: Option<butterpollo_media_policy::enhancement_cost::Cost>,
-    /// Whether the claims below were collected, so that the line is wanted.
-    pub(super) logged: bool,
-    pub(super) claim_ages: Vec<(u64, u64)>,
-    pub(super) cursor_only_claims: usize,
-    pub(super) wgc_stamp_ages: Vec<f64>,
+    pub(super) claims: Option<super::ClaimSamples>,
     pub(super) checks: crate::video_send::link_watch::CheckTimes,
     pub(super) link_lookup: Duration,
     pub(super) reencoded_cuts: u64,
@@ -362,9 +358,7 @@ impl Reporter {
             }
         }
         let focus = window.focus;
-        if window.logged {
-            self.log_timings(window, pipeline.as_ref());
-        }
+        self.log_timings(window, pipeline.as_ref());
         if let Some((mode, stats)) = focus {
             tracing::info!(
                 mode,
@@ -383,6 +377,9 @@ impl Reporter {
         mut window: Window,
         pipeline: Option<&butterpollo_media_policy::pipeline_rates::PipelineRates>,
     ) {
+        let Some(claims) = &mut window.claims else {
+            return;
+        };
         let s = &self.follower.session;
         // Sorted after the lock the sender records into is released.
         let (pictures, send_gaps) = {
@@ -410,10 +407,10 @@ impl Reporter {
             |pick: fn(&butterpollo_media_policy::pipeline_rates::PipelineRates) -> Option<u32>| {
                 pipeline.and_then(pick).map(|mhz| f64::from(mhz) / 1000.)
             };
-        let mut sorted = Vec::with_capacity(window.claim_ages.len());
+        let mut sorted = Vec::with_capacity(claims.ages.len());
         let mut split = |pick: fn(&(u64, u64)) -> u64| {
             sorted.clear();
-            sorted.extend(window.claim_ages.iter().map(pick));
+            sorted.extend(claims.ages.iter().map(pick));
             sorted.sort_unstable();
             let mean = sorted.iter().sum::<u64>() as f64 / sorted.len().max(1) as f64 / 1000.;
             let p95 = sorted
@@ -425,16 +422,16 @@ impl Reporter {
         };
         let (detect_mean_ms, detect_p95_ms) = split(|age| age.0);
         let (claim_wait_mean_ms, claim_wait_p95_ms) = split(|age| age.1);
-        window.wgc_stamp_ages.sort_by(f64::total_cmp);
-        let wgc_stamp_frames = window.wgc_stamp_ages.len();
-        let wgc_stamp_future_frames = window
+        claims.wgc_stamp_ages.sort_by(f64::total_cmp);
+        let wgc_stamp_frames = claims.wgc_stamp_ages.len();
+        let wgc_stamp_future_frames = claims
             .wgc_stamp_ages
             .iter()
             .filter(|age| **age < 0.)
             .count();
         let wgc_stamp_to_host_mean_ms = (wgc_stamp_frames > 0)
-            .then(|| window.wgc_stamp_ages.iter().sum::<f64>() / wgc_stamp_frames as f64);
-        let wgc_stamp_to_host_p95_ms = window
+            .then(|| claims.wgc_stamp_ages.iter().sum::<f64>() / wgc_stamp_frames as f64);
+        let wgc_stamp_to_host_p95_ms = claims
             .wgc_stamp_ages
             .get(wgc_stamp_frames.saturating_sub(1) * 95 / 100)
             .copied();
@@ -519,8 +516,8 @@ impl Reporter {
             claim_wait_p95_ms,
             // Compare like samples. Stage timings cover sent frames and a missing
             // capture timestamp alone does not identify a cursor-only update.
-            fresh_claims = window.claim_ages.len(),
-            cursor_only_claims = window.cursor_only_claims,
+            fresh_claims = claims.ages.len(),
+            cursor_only_claims = claims.cursor_only,
             wgc_stamp_to_host_mean_ms,
             wgc_stamp_to_host_p95_ms,
             wgc_stamp_frames,

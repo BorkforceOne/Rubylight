@@ -3,6 +3,7 @@
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { prepRow, type PrepRow } from './draft.svelte';
 
   let { rows = $bindable(), id }: { rows: PrepRow[]; id: string } = $props();
@@ -66,7 +67,7 @@
           </div>
           <div class="controls">
             {#if !linuxHost || row.elevated}
-              <label class="check">
+              <label class="command-check">
                 <input type="checkbox" bind:checked={row.elevated} />
                 As administrator
               </label>
@@ -94,15 +95,7 @@
               >
                 <span class="down"><Icon name="chevron" size={15} /></span>
               </button>
-              <button
-                type="button"
-                class="icon-button remove"
-                title="Remove"
-                aria-label="Remove command {index + 1}"
-                onclick={() => rows.splice(index, 1)}
-              >
-                <Icon name="x" size={15} />
-              </button>
+              <RemoveButton compact label="Remove command {index + 1}" onclick={() => rows.splice(index, 1)} />
             </span>
           </div>
         </li>
@@ -164,15 +157,6 @@
     align-items: center;
     gap: var(--space-3);
   }
-  .check {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--control-height);
-    font-size: var(--text-sm);
-    white-space: nowrap;
-    cursor: pointer;
-  }
   .buttons {
     display: flex;
   }
@@ -194,10 +178,6 @@
   .icon-button:disabled {
     opacity: 0.35;
     cursor: default;
-  }
-  .remove:hover:not(:disabled) {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   .up,
   .down {

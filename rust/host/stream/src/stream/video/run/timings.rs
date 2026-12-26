@@ -11,20 +11,64 @@ use report::{Reports, Tick, Window};
 /// The session warning while RTX Video takes too much of a picture's time.
 const RTX_VIDEO_SLOW: &str = "rtx_video_slow";
 
+/// A window of capture claims travels to the reporter as one unit. Only WGC
+/// supplies signed stamp ages, so there may be fewer stamps than claims.
+#[derive(Default)]
+struct ClaimSamples {
+    ages: Vec<(u64, u64)>,
+    cursor_only: usize,
+    wgc_stamp_ages: Vec<f64>,
+}
+
+impl ClaimSamples {
+    // These samples measure an attempt to take a fresh capture, before encoder
+    // submission. The encoder can subsequently refuse it or drop it.
+    fn record(
+        &mut self,
+        desktop_updated: bool,
+        captured: Instant,
+        acquired: Instant,
+        wgc_stamp: Option<Instant>,
+        begin: Instant,
+    ) {
+        if self.ages.len() < 4096 {
+            let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
+            self.cursor_only += usize::from(!desktop_updated);
+            self.ages.push((
+                micros(acquired.saturating_duration_since(captured)),
+                micros(begin.saturating_duration_since(acquired)),
+            ));
+            if let Some(stamp) = wgc_stamp {
+                let age = if acquired >= stamp {
+                    acquired.duration_since(stamp).as_secs_f64()
+                } else {
+                    -stamp.duration_since(acquired).as_secs_f64()
+                };
+                self.wgc_stamp_ages.push(age * 1000.);
+            }
+        }
+    }
+
+    /// Collect samples only while the five-second INFO report is enabled.
+    fn start() -> Option<Self> {
+        tracing::enabled!(tracing::Level::INFO).then(|| Self {
+            ages: Vec::with_capacity(512),
+            ..Default::default()
+        })
+    }
+}
+
 /// State for the 5-second timing/stutter window and source frame-rate warnings.
 pub(super) struct TimingsWindow {
     session: Arc<Session>,
     stream_period: Duration,
     timing_due: Instant,
     stutter_totals: butterpollo_media_policy::stutter_report::Totals,
-    claim_ages: Vec<(u64, u64)>,
-    cursor_only_claims: usize,
-    wgc_stamp_ages: Vec<f64>,
     drawing: butterpollo_media_policy::drawing_wait::DrawingWait,
     /// What RTX HDR or RTX Video costs the pictures, inside the encoding time.
     pub(super) enhancement: EnhancementCost,
+    claims: Option<ClaimSamples>,
     refresh: refresh::Refresh,
-    timings_logged: bool,
     reports: Reports,
 }
 
@@ -41,17 +85,10 @@ impl TimingsWindow {
             stream_period,
             timing_due: Instant::now() + Duration::from_secs(5),
             stutter_totals: butterpollo_media_policy::stutter_report::Totals::default(),
-            claim_ages: Vec::new(),
-            cursor_only_claims: 0,
-            wgc_stamp_ages: Vec::new(),
             drawing: Default::default(),
             refresh: Default::default(),
             enhancement: Default::default(),
-            // The 5 s timing summary is an information log, kept on by
-            // default: a user's ordinary log must show where a stream
-            // lost time. With logging below information, skip collecting
-            // its samples and computing its percentiles.
-            timings_logged: tracing::enabled!(tracing::Level::INFO),
+            claims: ClaimSamples::start(),
         }
     }
 
@@ -178,10 +215,7 @@ impl TimingsWindow {
             at: now,
             counts: self.session.pipeline_counts(),
             enhancement: *self.session.stats.enhancement.lock().unwrap(),
-            logged: self.timings_logged,
-            claim_ages: std::mem::replace(&mut self.claim_ages, Vec::with_capacity(512)),
-            cursor_only_claims: std::mem::take(&mut self.cursor_only_claims),
-            wgc_stamp_ages: std::mem::take(&mut self.wgc_stamp_ages),
+            claims: self.claims.take(),
             checks: Default::default(),
             link_lookup: Duration::ZERO,
             reencoded_cuts: 0,
@@ -191,12 +225,12 @@ impl TimingsWindow {
             focus: None,
         };
         more(&mut window);
-        self.timings_logged = tracing::enabled!(tracing::Level::INFO);
+        self.claims = ClaimSamples::start();
         window
     }
 
     pub(super) fn source_picture(&mut self, image: &GpuImage, hz: Option<u32>) {
-        if self.timings_logged && image.desktop_updated {
+        if self.claims.is_some() && image.desktop_updated {
             self.refresh
                 .observe(image.wgc_stamp.unwrap_or(image.captured), hz);
         }
@@ -222,8 +256,6 @@ impl TimingsWindow {
         );
     }
 
-    // These samples measure an attempt to take a fresh capture, before encoder
-    // submission. The encoder can subsequently refuse it or drop it.
     fn record_claim_times(
         &mut self,
         fresh: bool,
@@ -233,21 +265,8 @@ impl TimingsWindow {
         wgc_stamp: Option<Instant>,
         begin: Instant,
     ) {
-        if self.timings_logged && fresh && self.claim_ages.len() < 4096 {
-            let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
-            self.cursor_only_claims += usize::from(!desktop_updated);
-            self.claim_ages.push((
-                micros(acquired.saturating_duration_since(captured)),
-                micros(begin.saturating_duration_since(acquired)),
-            ));
-            if let Some(stamp) = wgc_stamp {
-                let age = if acquired >= stamp {
-                    acquired.duration_since(stamp).as_secs_f64()
-                } else {
-                    -stamp.duration_since(acquired).as_secs_f64()
-                };
-                self.wgc_stamp_ages.push(age * 1000.);
-            }
+        if fresh && let Some(claims) = &mut self.claims {
+            claims.record(desktop_updated, captured, acquired, wgc_stamp, begin);
         }
     }
 
@@ -368,7 +387,7 @@ pub(super) fn emit_claim_trace(
 impl Drop for TimingsWindow {
     fn drop(&mut self) {
         self.flush_stutter();
-        if self.timings_logged {
+        if self.claims.is_some() {
             self.refresh.report();
         }
     }
@@ -388,32 +407,50 @@ mod tests {
         let mut timings =
             TimingsWindow::new(&f.host, &s, Duration::from_micros(16_667), String::new());
         let at = Instant::now();
-        timings.timings_logged = false;
+        timings.claims = None;
         timings.record_claim_times(true, false, at, at, None, at);
-        timings.timings_logged = true;
+        let _log = crate::test_log::capture(tracing_subscriber::registry());
+        assert!(timings.end_window(at, |_| {}).claims.is_none());
         timings.record_claim_times(false, false, at, at, None, at);
-        assert!(timings.claim_ages.is_empty());
-        assert_eq!(timings.cursor_only_claims, 0);
+        let claims = timings.claims.as_ref().unwrap();
+        assert!(claims.ages.is_empty());
+        assert_eq!(claims.cursor_only, 0);
         // Missing capture timestamps also occur on real desktop frames.
         timings.record_claim_times(true, true, at, at, None, at);
-        timings.record_claim_times(true, false, at, at, None, at);
-        assert_eq!(timings.claim_ages.len(), 2);
-        assert_eq!(timings.cursor_only_claims, 1);
+        timings.record_claim_times(true, false, at, at, Some(at), at);
+        let claims = timings.claims.as_ref().unwrap();
+        assert_eq!(claims.ages.len(), 2);
+        assert_eq!(claims.cursor_only, 1);
         for _ in 2..4100 {
             timings.record_claim_times(true, false, at, at, None, at);
         }
-        assert_eq!(timings.claim_ages.len(), 4096);
-        assert_eq!(timings.cursor_only_claims, 4095);
+        let claims = timings.claims.as_ref().unwrap();
+        assert_eq!(claims.ages.len(), 4096);
+        assert_eq!(claims.cursor_only, 4095);
         // The window's end hands them over and starts the next window without them.
         let window = timings.end_window(at, |window| window.keyframes_over_cap = 7);
-        assert_eq!(
-            (window.claim_ages.len(), window.cursor_only_claims),
-            (4096, 4095)
-        );
+        let claims = window.claims.unwrap();
+        assert_eq!((claims.ages.len(), claims.cursor_only), (4096, 4095));
+        assert_eq!(claims.wgc_stamp_ages, [0.]);
         assert_eq!(window.keyframes_over_cap, 7);
-        assert!(timings.claim_ages.is_empty());
-        assert_eq!(timings.cursor_only_claims, 0);
+        let next = timings.claims.as_ref().unwrap();
+        assert!(next.ages.is_empty());
+        assert_eq!(next.cursor_only, 0);
+        assert!(next.wgc_stamp_ages.is_empty());
         assert!(timings.timing_due > at + Duration::from_secs(4));
+    }
+
+    #[test]
+    fn claim_intervals_saturate_but_future_capture_stamps_stay_negative() {
+        let mut window = ClaimSamples::default();
+        let at = Instant::now();
+        let ms = |n| at + Duration::from_millis(n);
+        window.record(true, at, ms(2), Some(at), ms(5));
+        window.record(false, ms(3), ms(2), Some(ms(3)), at);
+        window.record(true, at, at, None, at);
+        assert_eq!(window.ages, [(2_000, 3_000), (0, 0), (0, 0)]);
+        assert_eq!(window.wgc_stamp_ages, [2., -1.]);
+        assert_eq!(window.cursor_only, 1);
     }
 
     #[test]

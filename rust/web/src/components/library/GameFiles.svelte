@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from '../Button.svelte';
-  import Icon from '../Icon.svelte';
+  import RemoveButton from '../RemoveButton.svelte';
   import { MAX_FILES, gameFileError, gameFileRow, type GameFileRow } from './gamefiles';
 
   let { id, rows = $bindable() }: { id: string; rows: GameFileRow[] } = $props();
@@ -59,9 +59,7 @@
         spellcheck="false"
         bind:value={row.value}
       />
-      <button type="button" class="remove" title="Remove" aria-label="Remove key {index + 1}" onclick={() => remove(row)}>
-        <Icon name="x" size={15} />
-      </button>
+      <RemoveButton compact label="Remove key {index + 1}" onclick={() => remove(row)} />
       {#if error}<p class="error">{error}</p>{/if}
     </div>
   {/each}
@@ -101,21 +99,6 @@
     font-size: var(--text-xs);
     color: var(--danger);
   }
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
   @media (max-width: 640px) {
     .head {
       display: none;
@@ -126,7 +109,7 @@
     .item > :first-child {
       grid-column: 1 / -1;
     }
-    .remove {
+    .item > :global(.remove) {
       justify-self: end;
     }
   }

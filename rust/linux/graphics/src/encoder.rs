@@ -227,12 +227,7 @@ fn open(
         stream.validate()?;
     }
     let (width, height) = stream.coded_size();
-    let vbv_increase = match tuning.integer("nvenc_vbv_increase", 0).clamp(0, 400) as u32 {
-        // Held to exactly one picture's share, x264 codes rows again and again to fit it, which
-        // takes three times as long as the picture itself. Half a share more ends that.
-        increase if in_software && stream.codec == 0 => increase.max(SOFTWARE_VBV_INCREASE),
-        increase => increase,
-    };
+    let vbv_increase = vbv_increase(tuning, in_software, stream.codec);
     let rate = stream.fps_millihz().max(1000);
     let slice_blocks = if in_software && stream.codec == 0 {
         encoder_policy::slice_delivery(stream)
@@ -292,12 +287,12 @@ fn open(
         whole_frames: slice_blocks == 0,
         colour: colour(stream),
         hdr: (stream.hdr && !stream.hlg()).then(|| static_metadata(device.hdr_metadata())),
-        // x264's usual choice here (`superfast`) takes longer than a picture lasts at 4K120.
-        preset: nvenc_preset.or_else(|| {
+        preset: if in_software {
             let pixels = u64::from(width) * u64::from(height) * u64::from(rate) / 1000;
-            (in_software && stream.codec == 0 && pixels > 3840 * 2160 * 60)
-                .then(|| "ultrafast".to_owned())
-        }),
+            software_preset(tuning, stream.codec, pixels).map(str::to_owned)
+        } else {
+            nvenc_preset
+        },
         nvenc,
         // A constant rate pads still pictures to the full bitrate on AMD, and in AV1 the
         // padding hangs VCN 4. The peak stays the bitrate, so pictures keep their size.
@@ -345,7 +340,8 @@ fn open(
         height = settings.height,
         slices = settings.slices,
         threads = if in_software { settings.threads } else { 0 },
-        preset = settings.preset.as_deref().unwrap_or("default"),
+        preset = settings.preset().unwrap_or("default"),
+        vbv_kbits = settings.vbv_kbits,
         multipass = settings.nvenc.multipass,
         split = settings.nvenc.split,
         gpu_buffers = on_gpu,
@@ -390,6 +386,20 @@ fn open(
         )?,
     })
 }
+fn lowest_latency(config: &Config) -> bool {
+    butterpollo_media_policy::stream_preset::selected(config).id == "lowest_latency"
+}
+
+fn software_preset(config: &Config, codec: u8, pixels_per_second: u64) -> Option<&'static str> {
+    match codec {
+        // x264's usual superfast preset misses the frame deadline at 4K120.
+        0 if pixels_per_second > 3840 * 2160 * 60 => Some("ultrafast"),
+        // Speed 10 avoids the more expensive intra search on sharp edges.
+        2 if lowest_latency(config) => Some("10"),
+        _ => None,
+    }
+}
+
 /// The preset, passes and split-frame encoding that the settings, or the stream preset, name for
 /// NVENC, read as on Windows.
 fn nvenc_choices(
@@ -409,7 +419,24 @@ fn nvenc_choices(
         },
     ))
 }
-const SOFTWARE_VBV_INCREASE: u32 = 50;
+
+fn vbv_increase(config: &Config, in_software: bool, codec: u8) -> u32 {
+    // At one picture's share x265 can overshoot the stream bitrate on sustained motion.
+    // Two shares give rate control room to work without queuing a second picture.
+    let default = if in_software && codec == 1 && !lowest_latency(config) {
+        100
+    } else {
+        0
+    };
+    let increase = config.integer("nvenc_vbv_increase", default).clamp(0, 400) as u32;
+    if in_software && codec == 0 {
+        // With less than half a share extra, x264 repeatedly re-encodes rows to fit.
+        increase.max(50)
+    } else {
+        increase
+    }
+}
+
 /// The bits one picture may take beyond the steady rate: its own share, and what the setting
 /// adds.
 fn vbv(kbps: u32, rate_millihz: u32, increase: u32) -> u32 {

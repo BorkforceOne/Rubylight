@@ -462,11 +462,48 @@ class Formats(Temporary):
     def test_a_directory_picks_the_largest_record(self):
         (self.directory / 'host-a.csv').write_text(HOST_SHARED.read_text())
         (self.directory / 'host-b.csv').write_text((FIXTURES / 'host-nuc.csv').read_text())
-        self.assertEqual(pathlib.Path(read_host_record(self.directory)['path']).name, 'host-a.csv')
+        with self.assertWarnsRegex(UserWarning, 'largest'):
+            self.assertEqual(pathlib.Path(read_host_record(self.directory)['path']).name, 'host-a.csv')
         empty = self.directory / 'empty'
         empty.mkdir()
         with self.assertRaisesRegex(ValueError, 'no host-'):
             read_host_record(empty)
+
+    def test_repeated_streams_match_by_capture_stamp_before_trimming_warmup(self):
+        client = FIXTURES / 'nightjar-clock-sync.csv'
+        correct = self.copy('host-shared.csv')
+        # Same frame numbers and RTP times. One early capture distinguishes the two streams.
+        wrong = self.directory / 'host-other.csv'
+        wrong.write_text(correct.read_text().replace('47721859500', '47721859501') + '\n')
+        self.assertEqual(build_report(client, self.directory, skip_first=.05)[0],
+                         build_report(client, correct, skip_first=.05)[0])
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            build_report(client, wrong)
+        correct.unlink()
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            build_report(client, self.directory)
+
+    def test_ambiguous_streams_need_an_explicit_file(self):
+        correct = self.copy('host-shared.csv')
+        self.copy('host-streamed.csv')
+        for name in ('nightjar-clock-sync.csv', 'frames-clock-sync.csv', 'nightjar-v1.csv', 'frames-shared.csv'):
+            with self.subTest(name=name):
+                client = FIXTURES / name
+                with self.assertRaisesRegex(ValueError, '--host-record'):
+                    build_report(client, self.directory)
+                self.assertEqual(build_report(client, correct)[0]['host_record'], str(correct))
+
+    def test_pre_epoch_stamp_matches_zero_but_cannot_identify_a_stream(self):
+        chosen = self.copy('host-shared.csv', lambda text: text.replace('47721859500', '-123'))
+        self.copy('host-streamed.csv')
+        client = self.directory / 'client.csv'
+        client.write_text('frame_number,receive_ns,host_present_us\n100,9000000,0\n')
+        self.assertEqual(build_report(client, chosen)[0]['matched'], 1)
+        with self.assertRaisesRegex(ValueError, '--host-record'):
+            build_report(client, self.directory)
+        with client.open('a') as f:
+            f.write('101,20000000,47721876267\n')
+        self.assertEqual(build_report(client, self.directory)[0]['host_record'], str(chosen))
 
     def test_foreign_or_incomplete_host_records_are_rejected(self):
         wrong = self.directory / 'host-1.csv'

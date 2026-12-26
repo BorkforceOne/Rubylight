@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 mod battlenet;
+mod discovery;
 mod local;
 mod microsoft;
 mod rom;
@@ -15,6 +16,7 @@ mod sync;
 pub use battlenet::{
     battlenet, battlenet_database, battlenet_entries, battlenet_last_played, battlenet_uninstall,
 };
+pub use discovery::{Discovery, FolderScan, SourceStatus};
 pub use local::{LOCAL_SKIPPED_FOLDERS, Program, finish, local};
 pub use microsoft::{StorePackage, microsoft, store_launch_target};
 pub use rom::{

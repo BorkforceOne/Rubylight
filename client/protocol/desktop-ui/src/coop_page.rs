@@ -5,12 +5,12 @@
 //! leaving the page cancels it.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use nightjar_policy::http::{
     Coop, CoopEndReason, CoopJoined, CoopPhase, CoopProblem, CoopSession, Error,
 };
 
+use crate::host_page::{Browser, BrowserState, Requests, request_error};
 use crate::hosts::Waker;
 use crate::strings::{en, tr, trf};
 
@@ -28,17 +28,11 @@ enum Answer {
 }
 
 /// The co-op list of the page whose PC it was opened for.
-#[derive(Default)]
-pub struct CoopSessions {
-    open: Option<Open>,
-    /// The PC whose list could not open, and why.
-    failed: Option<(u64, String)>,
-}
+pub type CoopSessions = Browser<Open>;
 
 pub struct Open {
     pub host: u64,
-    source: Arc<dyn CoopSource>,
-    waker: Waker,
+    requests: Requests<dyn CoopSource, Answer>,
     /// The last listing, kept while the next one loads.
     pub coop: Option<Coop>,
     /// A listing is on its way.
@@ -51,87 +45,53 @@ pub struct Open {
     pub error: Option<String>,
     /// What the last join did.
     pub done: Option<String>,
-    answers: Receiver<Answer>,
-    sender: Sender<Answer>,
+}
+
+impl BrowserState for Open {
+    fn host(&self) -> u64 {
+        self.host
+    }
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
-        self.source.cancel();
+        self.requests.source.cancel();
     }
 }
 
 impl CoopSessions {
     /// Opens the list for `host` and asks the PC for it.
     pub fn open(&mut self, host: u64, source: Arc<dyn CoopSource>, waker: Waker) {
-        let (sender, answers) = channel();
-        self.failed = None;
-        self.open = Some(Open {
+        *self = Self::Open(Open {
             host,
-            source,
-            waker,
+            requests: Requests::new(source, waker),
             coop: None,
             loading: false,
             ask: 0,
             joining: None,
             error: None,
             done: None,
-            answers,
-            sender,
         });
         self.list();
     }
 
-    /// The list could not open: says why on the page.
-    pub fn fail(&mut self, host: u64, error: String) {
-        self.open = None;
-        self.failed = Some((host, error));
-    }
-
-    pub fn close(&mut self) {
-        self.open = None;
-        self.failed = None;
-    }
-
-    /// Why the list of `host` could not open.
-    pub fn failure_for(&self, host: u64) -> Option<&str> {
-        self.failed
-            .as_ref()
-            .filter(|(h, _)| *h == host)
-            .map(|(_, e)| e.as_str())
-    }
-
-    pub fn state_for(&self, host: u64) -> Option<&Open> {
-        self.open.as_ref().filter(|open| open.host == host)
-    }
-
     /// Asks the PC for its co-op games and sessions again.
     pub fn list(&mut self) {
-        let Some(open) = &mut self.open else { return };
+        let Self::Open(open) = self else { return };
         open.ask += 1;
         open.loading = true;
-        let (ask, source, sender, waker) = (
-            open.ask,
-            open.source.clone(),
-            open.sender.clone(),
-            open.waker.clone(),
-        );
-        let started = spawn("co-op list", move || {
-            let _ = sender.send(Answer::Listed(
-                ask,
-                source.coop().map_err(|e| CoopProblem::of(&e)),
-            ));
-            waker();
-        });
-        if let Err(e) = started {
+        let ask = open.ask;
+        if let Err(e) = open.requests.start("co-op list", move |source, _| {
+            Answer::Listed(ask, source.coop().map_err(|e| CoopProblem::of(&e)))
+        }) {
             open.loading = false;
-            open.error = Some(e);
+            open.error = Some(request_error(e));
         }
     }
 
     /// Refresh on the page: lists again and clears what the last listing or join said.
     pub fn refresh(&mut self) {
-        if let Some(open) = &mut self.open {
+        if let Self::Open(open) = self {
             open.error = None;
             open.done = None;
         }
@@ -141,7 +101,7 @@ impl CoopSessions {
     /// Joins `session` of `host`: a free slot, or this device's own one. A second join while one
     /// is on its way does nothing; the button is off meanwhile.
     pub fn join(&mut self, host: u64, session: u32) {
-        let Some(open) = self.open.as_mut().filter(|open| open.host == host) else {
+        let Some(open) = self.for_host(host) else {
             return;
         };
         if open.joining.is_some() {
@@ -150,18 +110,14 @@ impl CoopSessions {
         open.joining = Some(session);
         open.error = None;
         open.done = None;
-        let (source, sender, waker) =
-            (open.source.clone(), open.sender.clone(), open.waker.clone());
-        let started = spawn("co-op join", move || {
-            let _ = sender.send(Answer::Joined(
+        if let Err(e) = open.requests.start("co-op join", move |source, _| {
+            Answer::Joined(
                 session,
                 source.join(session).map_err(|e| CoopProblem::of(&e)),
-            ));
-            waker();
-        });
-        if let Err(e) = started {
+            )
+        }) {
             open.joining = None;
-            open.error = Some(e);
+            open.error = Some(request_error(e));
         }
     }
 
@@ -169,24 +125,9 @@ impl CoopSessions {
     /// way back: leaving it closes the list, which cancels what is running. A join that went
     /// through gives the PC and the app to launch, which streams the joined slot.
     pub fn poll(&mut self, page: Option<u64>) -> Option<(u64, i32)> {
-        if self
-            .failed
-            .as_ref()
-            .is_some_and(|(host, _)| page != Some(*host))
-        {
-            self.failed = None;
-        }
-        if self
-            .open
-            .as_ref()
-            .is_some_and(|open| page != Some(open.host))
-        {
-            self.open = None;
-            return None;
-        }
-        let open = self.open.as_mut()?;
+        let open = self.for_page(page)?;
         let (mut launch, mut relist) = (None, false);
-        while let Ok(answer) = open.answers.try_recv() {
+        while let Ok(answer) = open.requests.answers.try_recv() {
             match answer {
                 Answer::Listed(ask, _) if ask != open.ask => {}
                 Answer::Listed(_, result) => {
@@ -231,15 +172,6 @@ impl CoopSessions {
         }
         launch
     }
-}
-
-/// Runs `work` on its own thread; why it could not start, as the page says it.
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name(name.into())
-        .spawn(work)
-        .map(drop)
-        .map_err(|e| trf("Could not start the request: {}", &[&e]))
 }
 
 /// What failed, in the page's words, then the PC's message as it came.

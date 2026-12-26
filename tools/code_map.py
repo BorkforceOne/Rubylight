@@ -8,9 +8,9 @@ usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
 
 find   where to start reading: the files whose path, comments and names of
        functions and types fit the words best, e.g. `find wake a sleeping PC`,
-       and the two rows of the hand-written maps that fit best. It takes four
-       seconds and keeps no index. Given the titles of 4,512 past changes, its
-       first 8 named a file they changed for 2,802. --in PATH searches one folder.
+       and the two rows of the hand-written maps that fit best. It keeps no
+       index. Given the titles of 4,512 past changes, its first 8 named a file
+       they changed for 2,802. --in PATH searches one folder.
        `git grep` finds an exact name.
 index  one line per source file under PATH: lines, tests, and the
        first sentence of its header comment (`//!` in Rust, the class Javadoc,
@@ -32,7 +32,7 @@ check  what the hand-written maps (docs/code-map.md, client/docs/code-map.md,
 translations of one text count as one file. The maps hold what this tool
 cannot derive: flows, seams and the checklist for each kind of change.
 """
-import argparse, collections, math, pathlib, re, subprocess, sys
+import argparse, collections, functools, math, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCES = ('.rs', '.java', '.kt', '.svelte', '.ts', '.js', '.mjs', '.cjs', '.py', '.ps1', '.hlsl', '.c', '.cpp', '.h')
@@ -54,7 +54,8 @@ LINE_COMMENT = {'.rs': '//!', '.py': '#', '.ps1': '#'}
 HEADER = re.compile(r'\A(?:\s*(?:#!?\[[^\n]*|#![^\n]*|package [^\n]*|import [^\n]*|<script[^>]*>)?\n)*'
                     r'\s*(/\*.*?\*/|<!--.*?-->|""".*?"""|(?:[ \t]*(?://|#)[^\n]*\n)+)', re.S)
 DEFINED = re.compile(r'\b(?:fn|class|struct|enum|interface|def|trait|function|record)\s+(\w+)')
-COMMENT = re.compile(r'(?m)^\s*(?://+!?|#|/?\*+)(.*)$')
+# Search for a literal newline so the regex can skip the rest of each line in one step.
+COMMENT = re.compile(r'\n[^\S\n]*+(?://+!?|#|/?\*+)(.*)')
 TEST_FILE = re.compile(r'(^|/)tests?(/|\.)|_tests?\.|Test\.(java|kt)$|(^|/)test_\w+\.py$')
 FILLERS = frozenset('a an and as at be by do does for from how in into is it its not of on or that the this to '
                     'what when where which with'.split())
@@ -198,7 +199,7 @@ def summary(text, suffix):
     elif found := re.match(r'\s*/\*+(.*?)\*/', text, re.S):
         picked = [re.sub(r'^\s*\*\s?', '', line) for line in found.group(1).split('\n')]
     else:
-        picked = block(text.split('\n'), LINE_COMMENT.get(suffix, '//'))
+        picked = block(text.split('\n', 60), LINE_COMMENT.get(suffix, '//'))
     joined = ' '.join(' '.join(picked).split())
     first = SENTENCE.split(joined, maxsplit=1)[0]
     return first if len(first) <= 160 else first[:157].rstrip() + '...'
@@ -223,36 +224,47 @@ def relative(path, root=ROOT):
     return path.as_posix().rstrip('/') or '.'
 
 
-def index(paths, root=ROOT):
-    """(path, lines, tests, summary) for each of our sources under paths that git does not ignore."""
-    rows = []
-    for path in git('ls-files', '--cached', '--others', '--exclude-standard', '--', *paths, root=root).splitlines():
-        if not ours(path):
-            continue
+def source_paths(paths, root):
+    listed = git('ls-files', '--cached', '--others', '--exclude-standard', '--', *paths, root=root)
+    return [path for path in listed.splitlines() if ours(path)]
+
+
+def sources(paths, root=ROOT):
+    """Read live sources in git order. A tracked file can be deleted in the working tree."""
+    for path in source_paths(paths, root):
         try:
             text = (root / path).read_text(encoding='utf-8', errors='replace')
         except OSError:
-            continue  # deleted in the working tree
-        suffix = pathlib.PurePosixPath(path).suffix
+            continue
+        yield path, text, pathlib.PurePosixPath(path).suffix
+
+
+def index(paths, root=ROOT):
+    """(path, lines, tests, summary) for each of our sources under paths that git does not ignore."""
+    rows = []
+    for path, text, suffix in sources(paths, root):
         tests = len(TESTS[suffix].findall(text)) if suffix in TESTS else 0
         rows.append((path, text.count('\n') + (not text.endswith('\n') and bool(text)), tests, summary(text, suffix)))
     return rows
 
 
+@functools.lru_cache(maxsize=16384)
+def stem(word):
+    """Most words in headers and comments recur across thousands of files."""
+    for ending in ('ies', 'ied', 'ing', 'ers', 'er', 'ed', 'es', 's', 'e', 'y'):
+        if word.endswith(ending) and len(word) - len(ending) >= 3 and not (ending == 's' and word.endswith('ss')):
+            word = word[:-len(ending)]
+            # dropped, drops; not press, install
+            if word[-1] == word[-2] and word[-1] not in 'ls' and len(ending) > 1:
+                return word[:-1]
+            break
+    return word
+
+
 def words(text):
     """The words of a text or of camelCase and snake_case names, without fillers and common endings."""
-    found = []
-    for word in re.findall(r'[a-z0-9]+', re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text).lower()):
-        if len(word) < 2 or word in FILLERS:
-            continue
-        for ending in ('ies', 'ied', 'ing', 'ers', 'er', 'ed', 'es', 's', 'e', 'y'):
-            if word.endswith(ending) and len(word) - len(ending) >= 3 and not (ending == 's' and word.endswith('ss')):
-                word = word[:-len(ending)]
-                # dropped, drops; not press, install
-                word = word[:-1] if word[-1] == word[-2] and word[-1] not in 'ls' and len(ending) > 1 else word
-                break
-        found.append(word)
-    return found
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text).lower()
+    return [stem(word) for word in re.findall(r'[a-z0-9]+', spaced) if len(word) >= 2 and word not in FILLERS]
 
 
 def terms(path, text):
@@ -261,19 +273,35 @@ def terms(path, text):
     header = HEADER.match(text[:20000])
     for source, weight in ((words(path), 4), (words(header[1]) if header else (), 3),
                            (set(words(' '.join(DEFINED.findall(text)))), 1.5),
-                           (set(words(' '.join(COMMENT.findall(text)))), 2)):
+                           (set(words(' '.join(COMMENT.findall('\n' + text)))), 2)):
         for word in source:
             weights[word] += weight
     return weights
 
 
+def _source_terms(root, path):
+    source = root / path
+    if not source.is_file():
+        return None
+    try:
+        return path, terms(path, source.read_text(encoding='utf-8', errors='replace'))
+    except FileNotFoundError:
+        return None  # Another edit removed the file between listing and reading it.
+
+
 def corpus(paths=(), root=ROOT):
-    """{path: terms()} of our sources under paths: what rank() searches."""
-    files = {}
-    for path in git('ls-files', '--cached', '--others', '--exclude-standard', '--', *paths, root=root).splitlines():
-        if ours(path) and (root / path).is_file():
-            files[path] = terms(path, (root / path).read_text(encoding='utf-8', errors='replace'))
-    return files
+    """Scan broad searches in batches. Shortlists stay in-process and no index persists."""
+    names = source_paths(paths, root)
+    read = functools.partial(_source_terms, root)
+    workers = min(4, len(names) // 256, getattr(os, 'process_cpu_count', os.cpu_count)() or 1)
+    if workers >= 2:
+        from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
+        try:
+            with ProcessPoolExecutor(workers) as pool:
+                return dict(filter(None, pool.map(read, names, chunksize=48)))
+        except (BrokenExecutor, OSError):
+            pass  # Some sandboxes cannot launch workers. Still search the entire tree.
+    return dict(filter(None, map(read, names)))
 
 
 def rank(query, files):

@@ -3,37 +3,37 @@
 use super::*;
 
 impl Streaming {
+    pub fn quality_mode(&self) -> QualityMode {
+        self.quality_policy
+            .as_ref()
+            .map_or(QualityMode::Off, quality::Quality::mode)
+    }
+
     pub fn set_quality(&mut self, mode: QualityMode) {
-        self.quality_mode = if self.facts.reconfigure {
-            mode
-        } else {
-            QualityMode::Off
-        };
         self.quality_policy = None;
-        if self.quality_mode != QualityMode::Off {
-            self.doctor.trial.clear();
-            if !self.request_mode(self.quality_ceiling) {
-                self.quality_mode = QualityMode::Off;
+        if !self.facts.reconfigure || mode == QualityMode::Off {
+            return;
+        }
+        self.doctor.trial.clear();
+        if !self.request_mode(self.quality_ceiling) {
+            return;
+        }
+        match quality::Quality::new(
+            mode,
+            self.quality_ceiling,
+            self.settings.quality_min_short_edge,
+            self.settings.quality_min_fps,
+            self.started.elapsed().as_millis() as u64,
+        ) {
+            Ok(policy) => self.quality_policy = Some(policy),
+            Err(error) => {
+                eprintln!("nightjar: automatic quality: {error}");
+                self.show_toast(tr(MSG_AUTO_QUALITY_NO_MODE));
                 return;
             }
-            match quality::Quality::new(
-                mode,
-                self.quality_ceiling,
-                self.settings.quality_min_short_edge,
-                self.settings.quality_min_fps,
-                self.started.elapsed().as_millis() as u64,
-            ) {
-                Ok(policy) => self.quality_policy = Some(policy),
-                Err(error) => {
-                    eprintln!("nightjar: automatic quality: {error}");
-                    self.quality_mode = QualityMode::Off;
-                    self.show_toast(tr(MSG_AUTO_QUALITY_NO_MODE));
-                    return;
-                }
-            }
-            if self.quality_takes_bitrate() {
-                self.enable_adaptive_bitrate(true);
-            }
+        }
+        if self.quality_takes_bitrate() {
+            self.enable_adaptive_bitrate(true);
         }
     }
 
@@ -262,25 +262,22 @@ impl Streaming {
         if request == self.quality_ceiling {
             return;
         }
-        if self.quality_mode == QualityMode::Off {
-            if self.request_mode(request) {
-                self.quality_ceiling = request;
-            }
-        } else if let Some(policy) = &mut self.quality_policy {
-            let started = match policy.rebase(request, self.started.elapsed().as_millis() as u64) {
-                Ok(Some(request)) => self.request_mode(request),
+        let requested = if let Some(policy) = &mut self.quality_policy {
+            match policy.rebase(request, self.started.elapsed().as_millis() as u64) {
+                Ok(Some(step)) => self.request_mode(step),
                 other => {
                     eprintln!("nightjar: automatic quality: no request for {request:?}: {other:?}");
                     self.show_toast(tr(MSG_CANNOT_USE_MODE));
                     false
                 }
-            };
-            if started {
-                self.quality_ceiling = request;
-            } else {
-                self.quality_policy = None;
-                self.quality_mode = QualityMode::Off;
             }
+        } else {
+            self.request_mode(request)
+        };
+        if requested {
+            self.quality_ceiling = request;
+        } else {
+            self.quality_policy = None;
         }
     }
 
@@ -472,7 +469,7 @@ impl Streaming {
     pub(super) fn automatic_bitrate(&self) -> bool {
         bitrate_automatic(
             self.adaptive_bitrate,
-            self.quality_mode,
+            self.quality_mode(),
             self.rate_change.as_ref(),
         )
     }

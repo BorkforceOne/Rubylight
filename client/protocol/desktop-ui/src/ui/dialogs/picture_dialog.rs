@@ -56,7 +56,7 @@ struct Card<'a> {
 pub(in crate::ui) fn picture_of(
     host: &Host,
     game: GameTarget,
-    sources: &[Source<'_>],
+    games: &[crate::config::Favourite],
     only_here: bool,
 ) -> Option<PictureOf> {
     let (app, title, looked_up) = match game {
@@ -76,9 +76,10 @@ pub(in crate::ui) fn picture_of(
             (app as u32, &entry.name, known)
         }
     };
-    let copies: Vec<PcApp> = hide_keys_of(host, game, sources)
-        .into_iter()
+    let copies: Vec<PcApp> = games
+        .iter()
         .filter(|copy| !only_here || (&copy.host, copy.app_id) == (&host.record.unique_id, app))
+        .cloned()
         .map(PcApp::from)
         .filter(PcApp::is_known)
         .collect();

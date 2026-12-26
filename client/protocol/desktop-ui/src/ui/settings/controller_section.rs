@@ -63,14 +63,9 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = Controllers::from_saved(s.controllers, s.multi_controller);
             let mut choice = current;
-            let response = Combo::from_id_salt("controllers")
-                .selected_text(tr(controllers_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in Controllers::ALL {
-                        ui.selectable_value(&mut choice, each, tr(controllers_name(each)));
-                    }
-                })
-                .response;
+            let response = widgets::choice(ui, "controllers", &mut choice, Controllers::ALL, |v| {
+                tr(controllers_name(v))
+            });
             if choice != current {
                 (s.controllers, s.multi_controller) = choice.to_saved(s.multi_controller);
             }
@@ -165,14 +160,13 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = vibration_choice(s);
             let mut choice = current;
-            let response = Combo::from_id_salt("vibration")
-                .selected_text(vibration_name(current))
-                .show_ui(ui, |ui| {
-                    for each in VIBRATION_CHOICES {
-                        ui.selectable_value(&mut choice, each, vibration_name(each));
-                    }
-                })
-                .response;
+            let response = widgets::choice(
+                ui,
+                "vibration",
+                &mut choice,
+                VIBRATION_CHOICES,
+                vibration_name,
+            );
             if choice != current {
                 set_vibration_choice(s, choice);
             }
@@ -233,14 +227,13 @@ pub(super) fn draw_controller_section(
         "Guide hold for Control Center",
         "How long to hold the Guide button to open the Control Center (short presses go to the PC). Set to Off if games use long Guide presses.",
         |ui, s| {
-            Combo::from_id_salt("guide-hold")
-                .selected_text(guide_hold_name(s.guide_hold_ms))
-                .show_ui(ui, |ui| {
-                    for ms in crate::config::GUIDE_HOLD_MS {
-                        ui.selectable_value(&mut s.guide_hold_ms, ms, guide_hold_name(ms));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "guide-hold",
+                &mut s.guide_hold_ms,
+                crate::config::GUIDE_HOLD_MS,
+                guide_hold_name,
+            )
         },
     );
     setting_row(
@@ -253,14 +246,9 @@ pub(super) fn draw_controller_section(
         |ui, s| {
             let current = BackButton::from_saved(s.back_opens_menu, s.back_as_guide);
             let mut choice = current;
-            let response = Combo::from_id_salt("back-button")
-                .selected_text(tr(back_button_name(current)))
-                .show_ui(ui, |ui| {
-                    for each in BackButton::ALL {
-                        ui.selectable_value(&mut choice, each, tr(back_button_name(each)));
-                    }
-                })
-                .response;
+            let response = widgets::choice(ui, "back-button", &mut choice, BackButton::ALL, |v| {
+                tr(back_button_name(v))
+            });
             if choice != current {
                 (s.back_opens_menu, s.back_as_guide) = choice.to_saved();
             }
@@ -316,18 +304,17 @@ pub(super) fn draw_controller_section(
         "Choose which stick scrolls in controller mouse mode while the other moves the cursor.",
         |ui, s| {
             use crate::config::AnalogScrolling;
-            Combo::from_id_salt("analog-scrolling")
-                .selected_text(scrolling_name(s.analog_scrolling))
-                .show_ui(ui, |ui| {
-                    for stick in [
-                        AnalogScrolling::Off,
-                        AnalogScrolling::Left,
-                        AnalogScrolling::Right,
-                    ] {
-                        ui.selectable_value(&mut s.analog_scrolling, stick, scrolling_name(stick));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "analog-scrolling",
+                &mut s.analog_scrolling,
+                [
+                    AnalogScrolling::Off,
+                    AnalogScrolling::Left,
+                    AnalogScrolling::Right,
+                ],
+                scrolling_name,
+            )
         },
     );
     setting_row(
@@ -519,18 +506,13 @@ pub(super) fn draw_controller_section(
             "Floating centers the stick where your thumb lands; Fixed keeps the stick anchored in place.",
             |ui, s| {
                 use nightjar_policy::onscreen_pad::OscStickMode as M;
-                Combo::from_id_salt("osc-stick-mode")
-                    .selected_text(tr(super::ios::osc_stick_mode_name(s.osc_stick_mode)))
-                    .show_ui(ui, |ui| {
-                        for mode in [M::Floating, M::Fixed] {
-                            ui.selectable_value(
-                                &mut s.osc_stick_mode,
-                                mode,
-                                tr(super::ios::osc_stick_mode_name(mode)),
-                            );
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "osc-stick-mode",
+                    &mut s.osc_stick_mode,
+                    [M::Floating, M::Fixed],
+                    |v| tr(super::ios::osc_stick_mode_name(v)),
+                )
             },
         );
         setting_row(

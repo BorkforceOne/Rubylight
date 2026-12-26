@@ -76,7 +76,7 @@ public class HomePollNewsTest {
         HomeEmptyStateTest.Home home = controller.get();
         // The cards say how long ago a game was played, so the minute turning over is news of its own.
         ReflectionHelpers.setField(home, "drawn", new HostsDrawn(() -> 0));
-        feed = ReflectionHelpers.getField(home, "feed");
+        feed = home.feed;
         ReflectionHelpers.setField(feed, "binder", new ComputerManagerService().new ComputerManagerBinder() {
             @Override public boolean isPersistent() { return false; }
             @Override public void startPolling(ComputerManagerListener listener) {
@@ -106,8 +106,8 @@ public class HomePollNewsTest {
     }
 
     /** How many loads Home has started. */
-    private static int loads(HomeEmptyStateTest.Home home) {
-        return ReflectionHelpers.getField(home, "generation");
+    private static int loads(LibraryActivity home) {
+        return home.generation;
     }
 
     @Test

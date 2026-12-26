@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "“{searchedFor}” için oyun bulunamadı.",
 "No game is running.": "Çalışan oyun yok.",
 "No game on this PC has “{query}” in its name.": "Bu bilgisayarda adında “{query}” geçen bir oyun yok.",
+"No game program is among the first {limit} files in {value}.": "{value} klasöründeki ilk {limit} dosya arasında oyun çalıştırma dosyası bulunamadı.",
 "No games installed": "Yüklü oyun yok",
 "No games match “{query}”.": "“{query}” ile eşleşen oyun yok.",
 "No games or apps": "Oyun veya uygulama yok",

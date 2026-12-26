@@ -686,7 +686,6 @@ pub struct Streaming {
     dvr: Option<dvr::Dvr>,
     /// Couch Party Audio routing & spatial mix (`0x554C` + Native API `/audio/party`).
     party_audio: party_audio::PartyAudio,
-    pub quality_mode: QualityMode,
     quality_policy: Option<quality::Quality>,
     quality_ceiling: Reconfigure,
     /// The decoder sampling window: its start on the session clock and the requested mode it counts.

@@ -26,7 +26,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_GLOSSARY = pathlib.Path(__file__).resolve().parent / 'i18n_glossary.json'
 
 HOST_REL = pathlib.PurePosixPath('rust/assets/locale')
-HOST_LOCALE_RS = pathlib.PurePosixPath('rust/host/stream/src/locale.rs')
 DESKTOP_REL = pathlib.PurePosixPath('client/protocol/desktop-config/src/strings')
 DESKTOP_TESTS_RS = DESKTOP_REL / 'tests.rs'
 ANDROID_REL = pathlib.PurePosixPath('client/app/src/main/res')
@@ -223,23 +222,6 @@ def delete_nested(obj, dotted_key):
     return True
 
 
-def expected_host_locales(root):
-    locale_rs = root / HOST_LOCALE_RS
-    if locale_rs.is_file():
-        text = locale_rs.read_text(encoding='utf-8')
-        m = re.search(r'catalogues!\s*\((.*?)\)\s*;', text, re.S)
-        if m:
-            found = re.findall(r'"([^"]+)"', m.group(1))
-            if found:
-                return tuple(sorted(found))
-    host_dir = root / HOST_REL
-    if host_dir.is_dir():
-        found = sorted(p.stem for p in host_dir.glob('*.json'))
-        if found:
-            return tuple(found)
-    return HOST_LOCALES
-
-
 def host_legacy_allowed(glossary, locale):
     """Frozen legacy missing keys permitted in a host locale unless --strict-host."""
     cfg = glossary.get('host_legacy_missing') or {}
@@ -260,9 +242,8 @@ def check_host(root, glossary, strict_host=False):
     host_dir = root / HOST_REL
     if not host_dir.is_dir():
         return {'locales': 0, 'keys': 0, 'issues': [f'host: missing directory {HOST_REL}']}
-    expected = expected_host_locales(root)
     actual_files = {p.stem: p for p in sorted(host_dir.glob('*.json'))}
-    for loc in expected:
+    for loc in HOST_LOCALES:
         if loc not in actual_files:
             issues.append(f'host/{loc}.json: missing locale file')
     if 'en' not in actual_files:
@@ -1199,7 +1180,7 @@ def cmd_apply(args):
     host_items = spec.get('host') or []
     if host_items:
         host_dir = root / HOST_REL
-        locales = expected_host_locales(root)
+        locales = HOST_LOCALES
         host_docs = {}
         for loc in locales:
             p = host_dir / f'{loc}.json'

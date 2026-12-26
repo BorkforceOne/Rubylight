@@ -2917,6 +2917,7 @@
 "No game found for “{searchedFor}”.": "未找到与“{searchedFor}”匹配的游戏。",
 "No game is running.": "没有游戏在运行。",
 "No game on this PC has “{query}” in its name.": "这台电脑上没有名称包含“{query}”的游戏。",
+"No game program is among the first {limit} files in {value}.": "在 {value} 的前 {limit} 个文件中未找到游戏可执行文件。",
 "No games installed": "没有已安装的游戏",
 "No games match “{query}”.": "没有与“{query}”匹配的游戏。",
 "No games or apps": "没有游戏或应用",

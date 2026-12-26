@@ -12,11 +12,9 @@ use nightjar_core::http::{
     Feature, HostUpdate, NativeCapabilities, NativeLibrary, PairingRequest, ServerInfo,
 };
 
-#[cfg(test)]
-use super::SLEEP_NOT_ALLOWED;
 use super::{
     Apps, Art, Native, PAIR_IN_GAME, PAIR_OFFLINE, POLL_INTERVAL, RECHECK_INTERVAL,
-    RECHECK_LIBRARY_INTERVAL, Reach, internet_reply, replaces,
+    RECHECK_LIBRARY_INTERVAL, Reach, internet_reply,
 };
 use crate::config::HostRecord;
 
@@ -275,23 +273,7 @@ impl Host {
     /// Whether the cover of `app` at `version` has not been asked for yet.
     #[cfg(test)]
     pub fn art_wanted(&self, app: i32, version: &str) -> bool {
-        !self.has_art(app)
-            || self
-                .art_versions
-                .get(&app)
-                .is_none_or(|known| replaces(known, version))
-    }
-
-    /// Whether the cover of `app` is here or on its way. One given up for room is neither, nor is
-    /// one whose download failed once its wait is over.
-    pub(super) fn has_art(&self, app: i32) -> bool {
-        match self.art.get(&app) {
-            Some(Art::Missing) => self
-                .art_retry
-                .get(&app)
-                .is_none_or(|&at| Instant::now() < at),
-            art => matches!(art, Some(Art::Loading | Art::Ready(_))),
-        }
+        self.ui_view().art_wanted(app, version)
     }
 
     /// Whether the cover of `app` was given up for room and loads again from its file.
@@ -303,56 +285,27 @@ impl Host {
     /// Takes a cover asked for at `version` as loading and gives the version it loads at, or
     /// nothing when the cover there is, or the one on its way, is the one asked for.
     pub(crate) fn begin_art(&mut self, app: i32, version: &str) -> Option<String> {
-        let known = self.art_versions.get(&app);
-        if known.is_some_and(|known| replaces(known, version)) {
-            Arc::make_mut(&mut self.art).remove(&app);
-            Arc::make_mut(&mut self.art_sized).remove(&app);
-        }
-        if self.has_art(app) {
-            return None;
-        }
-        Arc::make_mut(&mut self.art_retry).remove(&app);
-        // Asked for without a version, a cover that was dropped (a new renderer, or for room)
-        // loads as the one it was, from its file.
-        let version = match known {
-            Some(known) if version.is_empty() => known.clone(),
-            _ => version.to_owned(),
-        };
-        Arc::make_mut(&mut self.art).insert(app, Art::Loading);
-        Arc::make_mut(&mut self.art_versions).insert(app, version.clone());
-        Some(version)
-    }
-
-    pub(super) fn has_hero_art(&self, app: i32) -> bool {
-        match self.hero_art.get(&app) {
-            Some(Art::Ready(_)) if self.reach == Reach::Online => self
-                .hero_art_retry
-                .get(&app)
-                .is_none_or(|&at| Instant::now() < at),
-            Some(Art::Missing) => self
-                .hero_art_retry
-                .get(&app)
-                .is_none_or(|&at| Instant::now() < at),
-            art => matches!(art, Some(Art::Loading | Art::Ready(_))),
-        }
+        Art::begin(
+            app,
+            version,
+            &mut self.art,
+            &mut self.art_versions,
+            &mut self.art_retry,
+            Some(&mut self.art_sized),
+            false,
+        )
     }
 
     pub(crate) fn begin_hero_art(&mut self, app: i32, version: &str) -> Option<String> {
-        let known = self.hero_art_versions.get(&app);
-        if known.is_some_and(|known| replaces(known, version)) {
-            Arc::make_mut(&mut self.hero_art).remove(&app);
-        }
-        if self.has_hero_art(app) {
-            return None;
-        }
-        Arc::make_mut(&mut self.hero_art_retry).remove(&app);
-        let version = match known {
-            Some(known) if version.is_empty() => known.clone(),
-            _ => version.to_owned(),
-        };
-        Arc::make_mut(&mut self.hero_art).insert(app, Art::Loading);
-        Arc::make_mut(&mut self.hero_art_versions).insert(app, version.clone());
-        Some(version)
+        Art::begin(
+            app,
+            version,
+            &mut self.hero_art,
+            &mut self.hero_art_versions,
+            &mut self.hero_art_retry,
+            None,
+            self.reach == Reach::Online,
+        )
     }
 
     /// The version the cover of `app` is asked for with, the same on every page: the native
@@ -407,17 +360,7 @@ impl Host {
     /// never do), `Some(Err(why))` when it does but not for this device.
     #[cfg(test)]
     pub fn sleep_option(&self) -> Option<Result<(), &'static str>> {
-        match nightjar_policy::hosts::sleep_option(
-            self.reach == Reach::Online,
-            self.paired(),
-            self.info.as_ref().map(|i| &i.capabilities),
-        ) {
-            nightjar_policy::hosts::SleepOfferState::Offered => Some(Ok(())),
-            nightjar_policy::hosts::SleepOfferState::PermissionDenied => {
-                Some(Err(SLEEP_NOT_ALLOWED))
-            }
-            nightjar_policy::hosts::SleepOfferState::Hidden => None,
-        }
+        self.ui_view().sleep_option()
     }
 }
 

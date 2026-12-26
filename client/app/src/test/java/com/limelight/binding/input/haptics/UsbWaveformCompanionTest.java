@@ -1,3 +1,4 @@
+/** USB waveform discovery, forwarding and non-blocking teardown. */
 package com.limelight.binding.input.haptics;
 
 import android.app.Application;
@@ -12,10 +13,6 @@ import android.hardware.usb.UsbManager;
 import android.hardware.usb.UsbRequest;
 import android.os.Parcelable;
 
-import org.robolectric.Robolectric;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.RuntimeEnvironment;
-
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
@@ -28,6 +25,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -221,15 +219,18 @@ public class UsbWaveformCompanionTest {
         fail("Timed out waiting for companion route READY for " + deviceKey + ": " + companion.getRoutes());
     }
 
+    private static void assertOpening(UsbHapticsCompanion<?> source, UsbDevice device) throws Exception {
+        assertTrue("USB open did not begin on background executor", controlEnteredLatch.await(3, TimeUnit.SECONDS));
+        assertFalse("a blocked open still owns the interface", source.awaitDeviceReleaseLocal(device, 0L));
+    }
+
     @Test
     public void refreshOffloadsBlockingUsbOpenOffCallerThread() throws Exception {
         UsbDevice kishi = fakeKishiUltra("/dev/bus/usb/001/050");
         shadowUsb.addOrUpdateUsbDevice(kishi, true);
 
-        CountDownLatch entered = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        controlEnteredLatch = entered;
-        releaseControlLatch = release;
+        controlEnteredLatch = new CountDownLatch(1);
+        releaseControlLatch = new CountDownLatch(1);
 
         companion = new UsbWaveformCompanion(context, handler, dev -> false);
 
@@ -237,13 +238,29 @@ public class UsbWaveformCompanionTest {
         companion.refresh();
         long refreshMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs);
         assertTrue("refresh() blocked caller thread: " + refreshMs + "ms", refreshMs < 100L);
-        assertTrue("USB open did not begin on background executor", entered.await(3, TimeUnit.SECONDS));
+        assertOpening(companion, kishi);
         assertNotNull(openThread.get());
         assertNotEquals("controlTransfer ran on caller thread", Thread.currentThread(), openThread.get());
         assertEquals("UsbWaveformCompanion", openThread.get().getName());
 
-        release.countDown();
+        releaseControlLatch.countDown();
         awaitRouteReady(companion, kishi.getDeviceName());
+    }
+
+    @Test
+    public void forwardingWaitsOnlyForOpensFromItsOwnCompanionType() throws Exception {
+        UsbDevice kishi = fakeKishiUltra("/dev/bus/usb/001/054");
+        shadowUsb.addOrUpdateUsbDevice(kishi, true);
+        controlEnteredLatch = new CountDownLatch(1);
+        releaseControlLatch = new CountDownLatch(1);
+        companion = new UsbWaveformCompanion(context, handler, dev -> false);
+        companion.start();
+        assertOpening(companion, kishi);
+
+        assertTrue(UsbRumbleCompanion.awaitDeviceRelease(kishi, 0L));
+        assertFalse(UsbWaveformCompanion.awaitDeviceRelease(kishi, 0L));
+        releaseControlLatch.countDown();
+        assertTrue(UsbWaveformCompanion.awaitDeviceRelease(kishi, 3000L));
     }
 
     @Test

@@ -486,9 +486,17 @@ struct PcAppsKey {
     hidden: Vec<Favourite>,
 }
 
+/// The open game page and its menu need every copy, even on PCs where the game is hidden.
+pub(crate) struct GameCopies {
+    target: (u64, u32),
+    pub copies: Vec<Copy>,
+    pub keys: Vec<Favourite>,
+}
+
 #[derive(Default)]
 pub struct LibraryMemo {
     cached: std::cell::RefCell<Option<(MemoKey, Rc<Merged>)>>,
+    game: std::cell::RefCell<Option<Rc<GameCopies>>>,
     merges: std::cell::RefCell<u64>,
     home_cached: std::cell::RefCell<Option<(HomeKey, Rc<HomeSlices>)>>,
     home_computes: std::cell::RefCell<u64>,
@@ -505,9 +513,47 @@ impl LibraryMemo {
         }
         let key = MemoKey::from_sources(sources, hidden);
         let merged = Rc::new(Merged::of(sources, hidden));
+        self.game.take();
         *self.merges.borrow_mut() += 1;
         *self.cached.borrow_mut() = Some((key, Rc::clone(&merged)));
         merged
+    }
+
+    pub(crate) fn game_copies(
+        &self,
+        sources: &[Source<'_>],
+        hidden: &[Favourite],
+        host: u64,
+        app_id: u32,
+    ) -> Rc<GameCopies> {
+        // Refresh the snapshot first. Rebuilding it also discards the previous game's keys.
+        let merged = self.get(sources, hidden);
+        if let Some(game) = self.game.borrow().as_ref()
+            && game.target == (host, app_id)
+        {
+            return Rc::clone(game);
+        }
+        let entry = if merged.hidden().is_empty() {
+            merged.shown_entry_for(host, app_id)
+        } else {
+            merged.all().iter().find(|e| {
+                e.copies
+                    .iter()
+                    .any(|c| c.host == host && c.app_id == app_id)
+            })
+        };
+        let game = Rc::new(GameCopies {
+            target: (host, app_id),
+            copies: entry.map_or_else(Vec::new, |e| e.copies.clone()),
+            keys: policy::hidden::hide_keys_in(
+                entry.map_or(&[], std::slice::from_ref),
+                &to_policy(sources),
+                host,
+                app_id,
+            ),
+        });
+        *self.game.borrow_mut() = Some(Rc::clone(&game));
+        game
     }
 
     pub fn merges(&self) -> u64 {

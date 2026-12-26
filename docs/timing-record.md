@@ -78,6 +78,14 @@ A P-frame the host sends block by block while the encoder still produces it has 
 
 ### Join and error bound
 
+Run `python3 rust/release/timing_report.py client.csv --host-record recordings/`
+to pair a client recording with its host. Frame numbers restart on reconnect.
+If the directory holds multiple streams, the report matches the client's
+`host_present_us` against host frames before dropping warmup. It requires a
+unique match with at least one positive timestamp and no conflicting stamps.
+For older clients without these timestamps, pass the matching
+`host-<stream_id>.csv` file from the session log directly.
+
 The report script picks the join mode per file and prints it next to every result.
 
 1. **clock_sync** (Nightjar, nightjar-cli): per row, `offset = clock_offset_us`. `ClockOffset` uses the shortest-RTT exchange of the last ~8 s and carries it forward by the measured drift. Asymmetry error is at most `rtt_best / 2`. The host's receive and send stamps and any socket delay lie inside the round trip, so the bound holds. Granularity is 1 µs. The report prints `± rtt/2` (the session's median `clock_rtt_us / 2`) beside every cross-clock stage. Stages within one clock are exact.

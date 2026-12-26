@@ -195,8 +195,12 @@ impl Launcher {
                         let sources: Vec<Source> = view.hosts.list.iter().map(Source::of).collect();
                         // From a PC's own list it is for that PC's app alone.
                         let only_here = matches!(self.screen, Screen::Apps(_));
-                        let picture = picture_of(host, game, &sources, only_here)
-                            .filter(|_| self.offers_pictures());
+                        let games = self
+                            .offers_pictures()
+                            .then(|| hide_keys_of(self, host, game, &sources));
+                        let picture = games
+                            .as_deref()
+                            .and_then(|keys| picture_of(host, game, keys, only_here));
                         if picture.is_some() {
                             actions.push(GameAction::Picture);
                         }
@@ -260,7 +264,9 @@ impl Launcher {
                                 }
                                 close = next.is_none();
                                 if matches!(actions[n], GameAction::Hide | GameAction::Unhide) {
-                                    let games = hide_keys_of(host, game, &sources);
+                                    let games = games.unwrap_or_else(|| {
+                                        hide_keys_of(self, host, game, &sources)
+                                    });
                                     commands.push(Command::SetHidden {
                                         games,
                                         hidden: actions[n] == GameAction::Hide,

@@ -99,7 +99,7 @@ fn game_folders_are_read_two_folders_deep_and_a_missing_one_hides_no_other() {
     write("Leave Out/game.exe", 4096);
     write("loose.exe", 4096);
     write("$RECYCLE.BIN/S-1-5-21/$RABC123.exe", 4096);
-    let (mut programs_found, cut_short) = programs(&root.join("Witcher"), &mut vec![]);
+    let (mut programs_found, cut_short) = FOLDERS.programs(&root.join("Witcher"), &mut vec![]);
     assert!(!cut_short);
     programs_found.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(
@@ -151,7 +151,7 @@ fn a_game_folder_too_big_to_read_whole_is_read_from_the_top_and_says_so() {
     for game in ["Big", "Huge"] {
         let data = root.join(game).join("zdata");
         std::fs::create_dir_all(&data).unwrap();
-        for file in 0..=GAME_FOLDER_ENTRIES {
+        for file in 0..=FOLDERS.game_limit {
             std::fs::File::create(data.join(format!("{file}.pak"))).unwrap();
         }
     }
@@ -687,62 +687,6 @@ fn rom_profile_scan_discovers_roms_beyond_windows_max_path_with_clean_paths() {
         !games[0].install_dir.starts_with(r"\\?\"),
         "install_dir must stay unprefixed: {}",
         games[0].install_dir
-    );
-}
-
-#[test]
-fn classify_rom_entry_follows_file_symlinks_but_never_directory_symlinks() {
-    use super::{RomEntryKind, classify_rom_entry};
-
-    let unreachable = || -> std::io::Result<(bool, bool)> {
-        panic!("follow() must not be called for this entry");
-    };
-
-    assert_eq!(
-        classify_rom_entry(false, false, true, true, unreachable).unwrap(),
-        RomEntryKind::File
-    );
-    assert_eq!(
-        classify_rom_entry(false, true, false, false, unreachable).unwrap(),
-        RomEntryKind::Directory
-    );
-    assert_eq!(
-        classify_rom_entry(false, true, false, true, unreachable).unwrap(),
-        RomEntryKind::Directory
-    );
-    // Unrelated symlink (non-matching extension) is never followed.
-    assert_eq!(
-        classify_rom_entry(true, false, false, false, unreachable).unwrap(),
-        RomEntryKind::Other
-    );
-    // Matching file symlink resolves to File.
-    assert_eq!(
-        classify_rom_entry(true, false, false, true, || Ok((true, false))).unwrap(),
-        RomEntryKind::File
-    );
-    // Matching directory symlink resolves to LinkedDirectory (never recursed).
-    assert_eq!(
-        classify_rom_entry(true, false, false, true, || Ok((false, true))).unwrap(),
-        RomEntryKind::LinkedDirectory
-    );
-    // Broken symlink matching a ROM extension propagates the OS error for warning.
-    let err = classify_rom_entry(true, false, false, true, || {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "dangling symlink",
-        ))
-    })
-    .unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-
-    // Non-symlink reparse point (e.g. NTFS junction) follows target safely without recursing.
-    assert_eq!(
-        classify_rom_entry(false, false, false, true, || Ok((false, true))).unwrap(),
-        RomEntryKind::LinkedDirectory
-    );
-    assert_eq!(
-        classify_rom_entry(false, false, false, true, || Ok((true, false))).unwrap(),
-        RomEntryKind::File
     );
 }
 
