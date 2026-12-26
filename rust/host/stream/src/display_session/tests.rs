@@ -40,6 +40,45 @@ thread_local! {
     pub(crate) static BEGAN_AS_A_MONITOR_WOKE: Cell<bool> = const { Cell::new(false) };
 }
 
+#[test]
+fn only_a_prep_command_can_hold_the_first_picture_for_a_resize() {
+    let old = (2560, 1440, 60_000, false);
+    let resized = (1920, 1080, 60_000, false);
+    for (ran, ready_after, waits) in [(false, 2, 0), (true, 0, 0), (true, 2, 2), (true, 11, 10)] {
+        let mut queries = 0;
+        let mut waited = Duration::ZERO;
+        let mode = poll_mode_for_resolution(
+            (1920, 1080),
+            ran,
+            || {
+                queries += 1;
+                Ok(if queries > ready_after { resized } else { old })
+            },
+            |time| waited += time,
+        )
+        .unwrap();
+        assert_eq!(mode, if waits >= ready_after { resized } else { old });
+        assert_eq!(queries, waits + 1);
+        assert_eq!(waited, Duration::from_millis(waits * 25));
+    }
+}
+
+#[test]
+fn a_transient_display_query_failure_still_retries_until_the_mode_is_known() {
+    let old = (2560, 1440, 60_000, false);
+    let mut replies = [Err(anyhow::anyhow!("display busy")), Ok(old)].into_iter();
+    let mut waited = Duration::ZERO;
+    let mode = poll_mode_for_resolution(
+        (1920, 1080),
+        false,
+        || replies.next().unwrap(),
+        |time| waited += time,
+    )
+    .unwrap();
+    assert_eq!(mode, old);
+    assert_eq!(waited, Duration::from_millis(25));
+}
+
 fn codes(warnings: &Warnings) -> Vec<String> {
     warnings.snapshot().into_iter().map(|w| w.code).collect()
 }

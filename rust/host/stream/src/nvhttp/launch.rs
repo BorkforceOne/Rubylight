@@ -802,27 +802,23 @@ fn launch_back_half(
     // If a global or app preparation command resized a physical/RDP display
     // (e.g. multiseat RDP or QRes), re-read the display mode outside the lock
     // so the stream uses the new size without a stale display_resolution warning (#229).
-    let recheck_display = if prepared_app.is_some() {
+    if let Some(running) = &prepared_app {
         #[cfg(any(test, feature = "test-support"))]
         let real_display = h.reconnect_fixture().is_none();
         #[cfg(not(any(test, feature = "test-support")))]
         let real_display = true;
         if real_display {
-            launch
+            let display = launch
                 .preparation
                 .lock()
                 .unwrap()
                 .as_ref()
                 .filter(|prep| !prep.prepared().on_virtual_display())
-                .map(|prep| std::sync::Arc::clone(&prep.prepared().display))
-        } else {
-            None
+                .map(|prep| std::sync::Arc::clone(&prep.prepared().display));
+            if let Some(display) = display {
+                display.recheck_mode_after_prep(running.ran_prep_command());
+            }
         }
-    } else {
-        None
-    };
-    if let Some(display) = recheck_display {
-        display.recheck_mode_after_prep();
     }
     crate::stream::first_picture::wait_for_conversion(h, &launch, gpu.as_ref());
     if let Err(error) = check_streaming_session(

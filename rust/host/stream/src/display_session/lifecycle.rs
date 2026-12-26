@@ -509,11 +509,9 @@ impl Ready {
         self.mode_report.hdr_restored();
     }
 
-    /// Re-query the display's active mode after preparation commands have run (#229).
-    /// Zero overhead when the display already matched the requested resolution; when
-    /// `display_resolution` was warned (e.g. a multiseat RDP display or QRes script),
-    /// polls briefly for the resize to settle and republishes the updated mode.
-    pub fn recheck_mode_after_prep(&self) {
+    /// Refresh a mismatch once. Only wait for an asynchronous resize when a
+    /// preparation command could have requested one (e.g. QRes on RDP, #229).
+    pub fn recheck_mode_after_prep(&self, ran_prep_command: bool) {
         if self.game_window {
             return;
         }
@@ -523,8 +521,7 @@ impl Ready {
         let output = self.output();
         let actual = poll_mode_for_resolution(
             requested,
-            10,
-            Duration::from_millis(25),
+            ran_prep_command,
             || butterpollo_win_io::input::on_input_desktop(|| applied_mode(&output)),
             std::thread::sleep,
         );
@@ -1318,21 +1315,19 @@ mod warm_resume_tests {
     }
 }
 
-/// Poll `query` up to `retries` additional times (spaced by `step`) until the
-/// display's `(width, height)` matches `requested` (#229).
 pub(super) fn poll_mode_for_resolution(
     requested: (u32, u32),
-    retries: usize,
-    step: Duration,
+    ran_prep_command: bool,
     mut query: impl FnMut() -> Result<super::AppliedMode>,
     mut sleep: impl FnMut(Duration),
 ) -> Result<super::AppliedMode> {
     let mut last = query();
-    for _ in 0..retries {
-        if matches!(&last, Ok((w, h, _, _)) if (*w, *h) == requested) {
+    for _ in 0..10 {
+        // Keep retrying a failed mode query even when no resize was requested.
+        if matches!(&last, Ok((w, h, _, _)) if !ran_prep_command || (*w, *h) == requested) {
             break;
         }
-        sleep(step);
+        sleep(Duration::from_millis(25));
         last = query();
     }
     last

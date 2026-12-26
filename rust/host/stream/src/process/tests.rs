@@ -138,6 +138,21 @@ fn an_apps_exit_timeout_overrides_the_hosts_and_the_hosts_overrides_ten_seconds(
     );
 }
 #[test]
+fn only_completed_start_commands_can_trigger_a_display_wait() {
+    let mut running = RunningApp::with_environment(&App::desktop(), BTreeMap::new()).unwrap();
+    assert!(!running.ran_prep_command());
+    running
+        .undo
+        .push(serde_json::from_str(r#"{"undo":"restore"}"#).unwrap());
+    assert!(!running.ran_prep_command());
+    running
+        .undo
+        .push(serde_json::from_str(r#"{"do":"resize"}"#).unwrap());
+    assert!(running.ran_prep_command());
+    running.undo.clear();
+}
+
+#[test]
 fn state_commands_start_without_waiting_and_a_failed_start_does_not_stop_the_rest() {
     let command = |r#do: &str, undo: &str| PrepCommand {
         r#do: r#do.into(),

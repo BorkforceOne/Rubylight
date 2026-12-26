@@ -247,6 +247,12 @@ impl RunningApp {
         swap.released();
         Some(swap)
     }
+    /// Completed global and app preparation steps are recorded together for undo.
+    /// An undo-only step did not run anything at launch.
+    pub(crate) fn ran_prep_command(&self) -> bool {
+        self.undo.iter().any(|prep| !prep.r#do.is_empty())
+    }
+
     /// Whether the app is the desktop: it starts nothing, so every stream of it
     /// shows its own display.
     pub fn is_desktop(&self) -> bool {
