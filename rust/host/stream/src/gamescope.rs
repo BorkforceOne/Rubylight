@@ -54,23 +54,30 @@ pub(crate) fn prepare(app: &mut App, config: &Config) {
     // Never trust a similarly named field in an imported game or a launch query.
     app.extra.remove("gamescope-steam-profile");
     let profile = config.get("gamescope_steam_profile", "");
-    if enabled && !profile.is_empty() && butterpollo_win_io::process::steam_command(&app.cmd) {
+    if enabled && !profile.is_empty() {
         app.extra
             .insert("gamescope-steam-profile".into(), profile.into());
     }
 }
 
-/// Validate before saving an edited entry and before preparing the stream.
-/// The compositor owns the game's lifetime, including on a launcher handoff.
+/// Choose only after variable expansion and before touching Steam or any game files.
+/// Imported actions take precedence over their displayed command, just as at spawn.
 #[cfg(target_os = "linux")]
-pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()> {
-    use crate::process::app_bool;
+pub(crate) fn resolve_profile(app: &mut App) -> anyhow::Result<()> {
     use anyhow::ensure;
     if let Some(profile) = app
         .extra
         .get("gamescope-steam-profile")
         .and_then(serde_json::Value::as_str)
     {
+        if !crate::process::steam_launch(app)? {
+            ensure!(
+                !butterpollo_session::steam::launched_through_steam(&serde_json::to_value(&*app)?),
+                "Gamescope needs a direct game command"
+            );
+            app.extra.remove("gamescope-steam-profile");
+            return Ok(());
+        }
         ensure!(
             butterpollo_config::config::valid_folder_id(profile),
             "Invalid Steam profile name"
@@ -84,6 +91,15 @@ pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()>
             "Turn off desktop game file changes for a separate Steam profile"
         );
     }
+    Ok(())
+}
+
+/// Validate before saving an edited entry and before preparing the stream.
+/// The compositor owns the game's lifetime, including on a launcher handoff.
+#[cfg(target_os = "linux")]
+pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()> {
+    use crate::process::app_bool;
+    use anyhow::ensure;
     let controller = big_picture(app);
     ensure!(
         controller || !app.cmd.trim().is_empty(),
@@ -271,14 +287,15 @@ mod tests {
         game.extra.insert(key.into(), "FromImport".into());
         game.cmd = "game".into();
         prepare(&mut game, &config);
+        resolve_profile(&mut game).unwrap();
         assert!(!game.extra.contains_key(key));
         game.cmd = "steam://rungameid/570".into();
         prepare(&mut game, &config);
         assert_eq!(game.extra[key], "Handheld");
-        assert!(validate_app(&game).is_ok());
+        assert!(resolve_profile(&mut game).is_ok());
         game.extra
             .insert("game-files".into(), json!([{"path":"game.ini"}]));
-        assert!(validate_app(&game).is_err());
+        assert!(resolve_profile(&mut game).is_err());
         prepare(&mut game, &Config::default());
         assert!(!game.extra.contains_key(key));
     }

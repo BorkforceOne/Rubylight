@@ -31,11 +31,7 @@ fn profile(home: &Path, name: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn wrap(command: &mut Command, name: &str) -> Result<()> {
-    for program in [
-        "/usr/bin/bwrap",
-        "/usr/bin/dbus-run-session",
-        "/usr/bin/steam",
-    ] {
+    for program in ["/usr/bin/bwrap", "/usr/bin/dbus-run-session"] {
         ensure!(
             Path::new(program).is_file(),
             "A separate Steam profile requires {program}"

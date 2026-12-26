@@ -150,20 +150,31 @@ pub(super) fn windows_start(command: &str) -> Option<&str> {
 }
 /// Only a command that starts Steam itself can ask the desktop client to exit.
 /// A library tag or a Steam URL in another program's arguments is insufficient.
-pub fn steam_command(line: &str) -> bool {
+pub fn steam_command(line: &str, action: Option<&butterpollo_session::library::Launch>) -> bool {
+    use butterpollo_session::library::Launch;
+    if let Some(action) = action {
+        return match action {
+            Launch::Uri { uri } => uri.starts_with("steam:"),
+            Launch::Program { program, arguments } => {
+                crate::library::store(Path::new(program), &words(arguments)) == Some("steam")
+            }
+        };
+    }
     let line = windows_start(line).unwrap_or(line);
     let target = command_target(line);
-    crate::steam::is_game(target)
-        || target == butterpollo_session::steam_big_picture::OPEN_URI
+    target.starts_with("steam://")
         || crate::library::store(Path::new(target), &words(command_arguments(line)))
             == Some("steam")
 }
 
 #[test]
 fn gamescope_does_not_close_steam_for_a_reference_in_an_argument() {
-    assert!(steam_command(r#"cmd /c start "" steam://rungameid/570"#));
-    assert!(steam_command("steam -gamepadui"));
-    assert!(!steam_command("echo steam://rungameid/570"));
+    assert!(steam_command(
+        r#"cmd /c start "" steam://rungameid/570"#,
+        None
+    ));
+    assert!(steam_command("steam -gamepadui", None));
+    assert!(!steam_command("echo steam://rungameid/570", None));
 }
 
 /// The command for the shell. URLs go to Steam itself when they are Steam's and it is installed,

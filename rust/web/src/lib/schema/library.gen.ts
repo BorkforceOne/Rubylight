@@ -80,7 +80,7 @@ export const settings: Setting[] = [
   {
     key: 'gamescope_steam_profile',
     label: 'Steam profile for Gamescope',
-    description: 'Give private Steam games their own sign-in and downloads, separate from the desktop. Enter a profile name to use native Steam with Bubblewrap, or leave blank for the desktop account.',
+    description: 'Give private Steam games their own sign-in and downloads, separate from the desktop. Enter a profile name to use native Steam with Bubblewrap, or leave blank for the desktop account. Controllers can affect both games.',
     category: 'library',
     group: 'App behavior',
     control: { kind: 'text' },

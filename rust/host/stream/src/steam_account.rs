@@ -508,7 +508,7 @@ fn before_launch_on<P: Pc>(
             );
             return Ok(());
         }
-        let direct = butterpollo_win_io::process::steam_command(&app.cmd);
+        let direct = crate::process::steam_launch(app)?;
         if (wanted.is_some() || changed)
             && (direct || steam::launched_through_steam(&serde_json::to_value(app)?))
         {
@@ -923,18 +923,50 @@ mod tests {
             "gamescope = true\ngamescope_steam_profile = Family\ngamescope_close_steam = true\n",
         )
         .unwrap();
-        crate::gamescope::prepare(&mut game, &config);
-        before_launch_on(
-            &f.host,
-            &game,
-            &HashMap::new(),
-            &config,
-            false,
-            |_| -> Option<On<'_>> {
-                panic!("must not inspect or close Steam on the desktop");
-            },
-        )
-        .unwrap();
+        for command in [
+            "steam://rungameid/570",
+            "steam://open/games",
+            "$(LAUNCH)",
+            "imported",
+        ] {
+            game.cmd = command.into();
+            crate::gamescope::prepare(&mut game, &config);
+            if command == "imported" {
+                game.extra.insert("launcher-command".into(), json!(command));
+                game.extra.insert(
+                    "launcher-launch".into(),
+                    json!(butterpollo_session::library::Launch::Uri {
+                        uri: "steam://open/games".into()
+                    }),
+                );
+            } else {
+                game.cmd = crate::process::expand(
+                    &game.cmd,
+                    &std::collections::BTreeMap::from([(
+                        "LAUNCH".into(),
+                        "steam -gamepadui".into(),
+                    )]),
+                )
+                .unwrap();
+            }
+            crate::gamescope::resolve_profile(&mut game).unwrap();
+            assert_eq!(game.extra["gamescope-steam-profile"], "Family");
+            before_launch_on(
+                &f.host,
+                &game,
+                &HashMap::new(),
+                &config,
+                false,
+                |_| -> Option<On<'_>> {
+                    panic!("must not inspect or close Steam on the desktop");
+                },
+            )
+            .unwrap();
+            game.extra
+                .insert("game-files".into(), json!([{"path":"game.ini"}]));
+            assert!(crate::gamescope::resolve_profile(&mut game).is_err());
+            game.extra.remove("game-files");
+        }
     }
 
     #[cfg(target_os = "linux")]

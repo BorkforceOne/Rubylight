@@ -68,7 +68,8 @@ Each name gets its own home under `~/.rubylight-steam-profiles/`. Use different 
 logins and saves separate. Anyone allowed to start that profile can use its saved login.
 The desktop's Steam stays open even if automatic closing is on. Flatpak Steam and sharing
 the desktop library or its game file overrides are unsupported. Profiles separate data for
-the same Linux user, who can still access every profile.
+the same Linux user, who can still access every profile. Input devices accessible to that
+user are shared. Controllers at the PC and in the stream may control either game.
 
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses

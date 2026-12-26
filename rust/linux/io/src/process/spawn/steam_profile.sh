@@ -23,7 +23,7 @@ exec /usr/bin/bwrap --unshare-user --unshare-pid --unshare-ipc --cap-drop ALL \
     --ro-bind-try /run/systemd/resolve /run/systemd/resolve --ro-bind-try /run/udev/data /run/udev/data \
     --bind "$profile" "$home" --chdir "$home" --clearenv \
     --setenv HOME "$home" --setenv USER "$USER" --setenv LANG "${LANG:-C.UTF-8}" \
-    --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv RUBYLIGHT_JOB "$RUBYLIGHT_JOB" \
+    --setenv PATH /usr/local/bin:/usr/bin:/usr/games:/bin --setenv RUBYLIGHT_JOB "$RUBYLIGHT_JOB" \
     --setenv DISPLAY "$DISPLAY" --setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY" \
     --setenv XDG_RUNTIME_DIR "$runtime" --setenv XDG_CURRENT_DESKTOP gamescope \
     --setenv PULSE_SINK "$PULSE_SINK" --setenv PIPEWIRE_NODE "$PIPEWIRE_NODE" \

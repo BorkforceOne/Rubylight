@@ -459,6 +459,10 @@ pub(super) fn launch_with_environment(
             app.name
         );
     }
+    #[cfg(target_os = "linux")]
+    if app_bool(&app, "gamescope", false) {
+        crate::gamescope::resolve_profile(&mut app)?;
+    }
     // Before the settings files and preparation commands: a refusal leaves nothing to undo.
     crate::nvhttp::launch::timed("Steam account", || {
         crate::steam_account::before_launch(h, &app, args, &config, background)
