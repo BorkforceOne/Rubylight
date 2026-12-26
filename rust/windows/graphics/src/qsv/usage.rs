@@ -32,23 +32,24 @@ impl Usage {
         };
     }
 
-    /// What the last seconds came to, if that is far from `applied_kbps` though the pictures had
-    /// something to show: a still desktop needs next to nothing.
+    /// The unpadded size for stall and blur checks and an optional bitrate warning.
+    /// The checks still need the size after the stream has logged its warning.
     pub(super) fn picture(
         &mut self,
         bytes: &[u8],
         coded: &Negotiated,
         applied_kbps: u32,
-    ) -> Option<Far> {
+    ) -> (usize, Option<Far>) {
+        let real = without_padding(bytes);
         if self.told {
-            return None;
+            return (real, None);
         }
         self.pictures += 1;
         self.written += bytes.len() as u64;
-        self.real += without_padding(bytes) as u64;
+        self.real += real as u64;
         let pictures = SECONDS * coded.fps_millihz().div_ceil(1000).max(1);
         if self.pictures < pictures {
-            return None;
+            return (real, None);
         }
         let kbps = |bytes: u64| {
             let bits = bytes * 8 * u64::from(coded.fps_millihz());
@@ -62,20 +63,28 @@ impl Usage {
         let another_rate = written * 4 > applied * 5;
         let unused = shows_something && u64::from(picture_kbps) * 2 < applied;
         self.told = another_rate || unused;
-        self.told.then_some(Far {
+        let far = self.told.then_some(Far {
             written_kbps,
             picture_kbps,
-        })
+        });
+        (real, far)
     }
 }
 
 /// How long the picture is without the zero bytes after it. None ends in one itself.
-pub(super) fn without_padding(bytes: &[u8]) -> usize {
-    let zeros = bytes
-        .rchunks_exact(16)
-        .take_while(|chunk| **chunk == [0; 16])
-        .count();
-    let rest = &bytes[..bytes.len() - zeros * 16];
+fn without_padding(bytes: &[u8]) -> usize {
+    if bytes.last().is_some_and(|&byte| byte != 0) {
+        return bytes.len();
+    }
+    // A mostly static desktop can have tens of KiB of padding. Skip it in
+    // large blocks, then narrow the final search to fewer than 16 bytes.
+    let mut rest = bytes;
+    while let Some(prefix) = rest.strip_suffix(&[0; 512]) {
+        rest = prefix;
+    }
+    while let Some(prefix) = rest.strip_suffix(&[0; 16]) {
+        rest = prefix;
+    }
     rest.iter()
         .rposition(|&byte| byte != 0)
         .map_or(0, |last| last + 1)
@@ -102,7 +111,7 @@ mod tests {
 
     /// The pictures of one stream until a line comes, at most a minute.
     fn told(usage: &mut Usage, bytes: &[u8], kbps: u32) -> Option<(u32, Far)> {
-        (1..=3600).find_map(|picture| Some((picture, usage.picture(bytes, &stream(), kbps)?)))
+        (1..=3600).find_map(|picture| Some((picture, usage.picture(bytes, &stream(), kbps).1?)))
     }
 
     #[test]
@@ -131,6 +140,7 @@ mod tests {
             assert_eq!(told(&mut usage, &bytes, kbps), line, "{case}");
             usage.begin();
             if line.is_some() {
+                assert_eq!(usage.picture(&bytes, &stream(), kbps), (real, None));
                 assert_eq!(told(&mut usage, &bytes, kbps), None, "{case}");
             }
         }
@@ -141,10 +151,19 @@ mod tests {
         let mut usage = Usage::default();
         let bytes = written(2_100, 41_666);
         for _ in 0..599 {
-            assert_eq!(usage.picture(&bytes, &stream(), 20_000), None);
+            assert_eq!(usage.picture(&bytes, &stream(), 20_000), (2_100, None));
         }
         usage.begin();
         assert_eq!(told(&mut usage, &bytes, 20_000).unwrap().0, 600);
+    }
+
+    #[test]
+    fn padding_across_blocks_keeps_the_last_nonzero_byte() {
+        for real in [0, 1, 15, 16, 17, 511, 512, 513] {
+            for zeros in [0, 1, 15, 16, 17, 511, 512, 513, 1_024, 40_000] {
+                assert_eq!(without_padding(&written(real, real + zeros)), real);
+            }
+        }
     }
 
     #[test]
