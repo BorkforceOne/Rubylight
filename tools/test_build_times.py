@@ -31,7 +31,7 @@ class BuildTimes(unittest.TestCase):
         self.assertEqual(result['active_seconds'], 33)
         self.assertEqual(result['to_ready_seconds'], 50)
         self.assertEqual(result['approval_seconds'], 7)
-        for args in [(at(2),), (None, None, at(52)), (None, at(50), at(49))]:
+        for args in [(at(2),), (at(0), at(20)), (None, None, at(52)), (None, at(50), at(49))]:
             with self.assertRaises(ValueError):
                 bt.batch([a], *args)
 
@@ -67,6 +67,12 @@ class BuildTimes(unittest.TestCase):
         for metadata in [run(2), dict(run(), status='in_progress')]:
             with self.assertRaises(ValueError):
                 bt.summarize('Rubylight', metadata, [job('test', 2, 4)])
+
+    def test_retry_cannot_start_before_the_previous_attempt_finished(self):
+        first = [job('lint', 1, 5), job('test', 20, 25, conclusion='failure')]
+        for early in [job('test', 2, 3, attempt=2), job('test', 24, 28, attempt=2)]:
+            with self.assertRaisesRegex(ValueError, 'attempt'):
+                bt.summarize('Rubylight', run(2), [*first, early])
 
     def test_partial_step_and_missing_queue_timestamp_are_not_zero(self):
         test = dict(job('test', 2, 10), created_at=None, steps=[dict(job('Test Rust', 3, 10), completed_at=None)])
@@ -204,6 +210,11 @@ class Comparison(unittest.TestCase):
             p.write_text(invalid, encoding='utf-8')
             self.assertIn('unavailable', json.loads(self.invoke(self.args + ['--json'], 1)))
         data = json.loads(original)
+        # A saved job can have a plausible duration but start before the previous attempt ended.
+        bad = json.loads(original)
+        bad['runs'][0]['jobs'][1].update(started_at='2026-12-10T10:00:05Z', execution_seconds=21)
+        p.write_text(json.dumps(bad), encoding='utf-8')
+        self.assertIn('unavailable', json.loads(self.invoke(self.args + ['--json'], 1)))
         for changes in [dict(start_source='first run created'), dict(ready_at=None), dict(runs=data['runs'][:1]),
                         dict(runs=[data['runs'][0], dict(data['runs'][1], conclusion='failure')]),
                         dict(ready_at='2026-12-10T10:00:24Z', to_ready_seconds=24, approval_seconds=31),

@@ -52,7 +52,7 @@ def elapsed(start, end):
 
 def summarize(repo, run, jobs):
     """Keep only actual attempts. GitHub copies earlier successes into partial reruns."""
-    seen, rows, intervals, ends = set(), [], [], {}
+    seen, rows, intervals = set(), [], []
     for job in sorted(jobs, key=lambda j: j['run_attempt']):
         if job['conclusion'] == 'skipped':
             continue
@@ -65,9 +65,8 @@ def summarize(repo, run, jobs):
         unassigned = not job.get('runner_id') and not job.get('steps') and job['conclusion'] == 'cancelled'
         delay = elapsed(job.get('created_at'), end if unassigned else start)
         duration = 0 if unassigned else elapsed(start, end)
-        if duration is None or elapsed(run['created_at'], end if unassigned else start) is None:
+        if duration is None:
             raise ValueError(f"{repo} run {run['id']} has incomplete job times")
-        ends[attempt] = max(ends.get(attempt, end), end, key=timestamp)
         if not unassigned:
             intervals.append((timestamp(start), timestamp(end)))
         phases = {s['name']: elapsed(s.get('started_at'), s.get('completed_at'))
@@ -76,12 +75,12 @@ def summarize(repo, run, jobs):
                          created_at=job.get('created_at'), started_at=None if unassigned else start, completed_at=end,
                          start_delay_seconds=None if unassigned else delay, execution_seconds=duration,
                          cancelled_wait_seconds=delay if unassigned else None, phases_seconds=phases))
-    if run['status'] != 'completed' or set(ends) != set(range(1, run['run_attempt'] + 1)):
+    if run['status'] != 'completed':
         raise ValueError(f"{repo} run {run['id']} needs completed jobs for every attempt")
-    last = max(ends.values(), key=timestamp)
+    last, retry_seconds = attempt_times(rows, timestamp(run['created_at']), run['run_attempt'])
     return dict(repo=repo, id=run['id'], sha=run['head_sha'], conclusion=run['conclusion'],
                 created_at=run['created_at'], last_job_at=last, elapsed_seconds=elapsed(run['created_at'], last),
-                retries=run['run_attempt'] - 1, retry_seconds=elapsed(ends[1], last), jobs=rows), intervals
+                retries=run['run_attempt'] - 1, retry_seconds=retry_seconds, jobs=rows), intervals
 
 
 def batch(results, pushed_at=None, ready_at=None, approved_at=None):
@@ -93,8 +92,10 @@ def batch(results, pushed_at=None, ready_at=None, approved_at=None):
         raise ValueError('push must precede the selected runs')
     start = pushed_at or first
     ready, approval = elapsed(start, ready_at), elapsed(ready_at, approved_at)
-    if (ready_at and ready is None) or (approved_at and approval is None):
-        raise ValueError('supply ordered timestamps, with --ready-at before --approved-at')
+    if ready_at and elapsed(last, ready_at) is None:
+        raise ValueError('--ready-at must include the last selected job')
+    if approved_at and approval is None:
+        raise ValueError('supply --ready-at before --approved-at')
     active, cursor = 0, timestamp(first)
     intervals = sorted(i for _, spans in results for i in spans)
     for begin, end in intervals:
@@ -107,20 +108,23 @@ def batch(results, pushed_at=None, ready_at=None, approved_at=None):
                 runs=runs)
 
 
-def check_attempts(run, first, last):
-    """Keep the original retry window, including cancelled jobs that never got a runner."""
-    ends = {}
-    for job in run['jobs']:
+def attempt_times(jobs, first, count):
+    """Jobs can overlap within an attempt. A rerun starts after the previous attempt."""
+    starts, ends = {}, {}
+    for job in jobs:
         end = timestamp(job['completed_at'])
         unassigned = job['started_at'] is None and job['conclusion'] == 'cancelled'
         start = end if unassigned else timestamp(job['started_at'])
-        if not first <= start <= end <= last or end - start != job['execution_seconds']:
-            raise ValueError(f"inconsistent job times for run {run['id']}")
+        if not first <= start <= end or end - start != job['execution_seconds']:
+            raise ValueError('inconsistent job times')
         attempt = job['attempt']
+        starts[attempt] = min(starts.get(attempt, start), start)
         ends[attempt] = max(ends.get(attempt, end), end)
-    if (not ends or sorted(ends) != list(range(1, len(ends) + 1)) or len(ends) != run['retries'] + 1
-            or max(ends.values()) != last or last - ends[1] != run['retry_seconds']):
-        raise ValueError(f"inconsistent retry history for run {run['id']}")
+    if not ends or len(ends) != count or sorted(ends) != list(range(1, count + 1)):
+        raise ValueError('need completed jobs for every attempt')
+    if any(starts[n] < ends[n - 1] for n in range(2, count + 1)):
+        raise ValueError('retry started before the previous attempt finished')
+    return max((job['completed_at'] for job in jobs), key=timestamp), ends[count] - ends[1]
 
 
 def sample(data, seen):
@@ -142,7 +146,9 @@ def sample(data, seen):
         first, last = timestamp(run['created_at']), timestamp(run['last_job_at'])
         if not start <= first <= last <= ready or last - first != run['elapsed_seconds']:
             raise ValueError(f'inconsistent times for {repo} run {number}')
-        check_attempts(run, first, last)
+        end, retry = attempt_times(run['jobs'], first, run['retries'] + 1)
+        if timestamp(end) != last or retry != run['retry_seconds']:
+            raise ValueError(f"inconsistent retry history for run {number}")
         ends.append(last)
         if run['conclusion'] == 'success':
             projects.add(repo)
