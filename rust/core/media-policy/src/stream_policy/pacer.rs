@@ -1091,12 +1091,18 @@ impl Pacer {
                 },
                 met: false,
             };
-            // After a fast menu, a single early picture can tip the recent
-            // rate over the threshold while the menu still weighs on the
-            // sustained rate (#291). For a picture already eligible on arrival,
-            // keep the next slot one period from the last claim. Starting a
-            // period from the early picture held it up to 17 ms at 60 fps.
+            let place =
+                self.fixed_refresh && self.arrivals.len() > SourceClock::TRIED && !self.paused(now);
+            // After a fast menu, one early picture can tip the recent rate over
+            // the threshold too (#291). Keep a full history for placement unless
+            // it still includes a faster source: chat repaints beside a game
+            // can otherwise put the slots on the chat's beat.
+            let slowed = self
+                .sustained
+                .zip(self.source_rate)
+                .is_some_and(|(old, recent)| old < recent.mul_f64(Self::SURPLUS));
             if self.fixed_refresh
+                && (!place || slowed)
                 && was_arriving
                 && new_picture
                 && allowed == now
@@ -1104,12 +1110,11 @@ impl Pacer {
                 && let Some(last) = self.last_claim
                 && now < last + self.period
             {
+                // Starting a whole period from the early picture held it for
+                // 17 ms at 60 fps, even though it was eligible on arrival.
                 clock.due = last + self.period;
                 self.arrivals.clear();
-            } else if self.fixed_refresh
-                && self.arrivals.len() > SourceClock::TRIED
-                && !self.paused(now)
-            {
+            } else if place {
                 // Where the pictures so far came: started on the beat of the one
                 // that is there, which may be another window's, a 60 fps game
                 // beside a chat waited 8 ms and lost a frame each time. They
