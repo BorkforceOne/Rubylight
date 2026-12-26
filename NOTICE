@@ -487,16 +487,20 @@ output framing, 1 s lizard/watchdog keep-alive, and reserved host settings filte
 jlobue10/moonlight-android (SteamControllerBle.java and SteamControllerBleManager.java, GPL-3.0),
 jlobue10/moonlight-qt (steamcontrollerprotocol.h and steamcontrollerlink.cpp, GPL-3.0), Linux
 hid-steam (GPL-2.0+), SDL's SDL_hidapi_steam_triton.c (zlib), and SteamController-Android (MIT).
-The same filtering of host settings, the link settings after a host's reset and the IMU mode in
-the keep-alive over USB and the wireless puck, and Android's dropping of the controller's own
-keyboard and mouse events while its USB driver holds it, follow jlobue10/moonlight-android
-(SteamControllerBle.java, SteamControllerUsb.java, Game.java and docs/STEAM_CONTROLLER.md,
-GPL-3.0).
-That a controller counts as connected from its first state report on, and is released after three
-seconds without one until its next (state_silence_step in client/protocol/policy/src/sc26_hid.rs,
-the desktop driver, and the puck in SteamController2026Driver.java), follows jlobue10/moonlight-qt
-(steamcontrollerlink.cpp, GPL-3.0) and jlobue10/moonlight-android (SteamControllerUsb.java,
-GPL-3.0).
+On 2026-12-26 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight)
+adapted the following Steam Controller changes from Jonathan LoBue (jlobue10):
+- Filtering host settings, restoring settings after a reset, refreshing the gyro over USB
+  and the puck and ignoring duplicate mouse and keyboard events follow jlobue10/moonlight-android
+  (SteamControllerBle.java, SteamControllerUsb.java, Game.java and docs/STEAM_CONTROLLER.md,
+  GPL-3.0). Changes are in the Nightjar drivers and sc26_hid.rs above, Game.java,
+  UsbDriverService.java, NightjarInputJni.java and client/protocol/android/src/policy_input/sc26.rs.
+- Waiting for the first state report and releasing a silent controller follow
+  jlobue10/moonlight-qt (steamcontrollerlink.cpp, GPL-3.0) and jlobue10/moonlight-android
+  (SteamControllerUsb.java, GPL-3.0) in the shared policy, JNI and drivers above.
+- The wired interface rule in client/protocol/desktop-media/src/steam_controller_2026/
+  (hid.rs and backend.rs) follows jlobue10/moonlight-qt (steamcontrollerlink.cpp, GPL-3.0).
+  The 372-byte USB descriptor in tests.rs is from Nonary/libvirtualgamepad
+  (captures/sc26-report-descriptor-1.hex, MIT, Copyright (c) 2026 Chase Payne).
 
 DualShock 4 on ViGEmBus
 
@@ -889,7 +893,7 @@ and rust/drivers/rubylight-vgamepad/LICENSE-MIT:
   stay immediate), ported on 2026-12-26 from jlobue10's libvirtualgamepad change (fork PR
   jlobue10/libvirtualgamepad#53, https://github.com/jlobue10/libvirtualgamepad/pull/53, MIT;
   driver/src/driver.cpp, driver/src/report_pump.{h,cpp} and driver/tests/test_sc26_keepalive.py):
-  rust/drivers/rubylight-vgamepad-proto/src/report_pump.rs,
+  rust/drivers/rubylight-vgamepad-proto/src/{report_pump,profiles/steam_controller}.rs,
   rust/drivers/rubylight-vgamepad-proto/src/lifecycle.rs and
   rust/drivers/rubylight-vgamepad-proto/src/lifecycle/{input,vhf,cadence_tests}.rs; the Linux
   host's wake-up a tick after the last report: rust/linux/io/src/input/vgamepad.rs.

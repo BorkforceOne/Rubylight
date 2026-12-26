@@ -1,5 +1,2 @@
 ## en
-- A Steam Controller (2026) that goes away without saying so, switched off, out of reach or out of power, is released after three seconds as if you had unplugged it, so nothing it held stays held on the PC. It comes back by itself with its next input. This holds for the wireless puck on Android and for cable, Bluetooth and puck on the desktop apps.
-
-## desktop
-- A Bluetooth Steam Controller (2026) that is paired but asleep takes no player number until it wakes up.
+- Nightjar releases held input when a Steam Controller (2026) stops reporting for three seconds and reconnects when it wakes. This covers the wireless puck on Android and all connections on desktop. Thanks to **Jonathan LoBue** (@jlobue10, #393).
