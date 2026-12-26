@@ -65,7 +65,10 @@ impl Launcher {
         if frame::runs_under_hints(ctx) && x > left {
             let words = Rect::from_min_max(pos2(left, y), pos2(x - BETWEEN, y));
             let fill = frame::canvas(ctx).gamma_multiply(PLATE * frame::under_hints(ctx));
-            let shape = egui::Shape::rect_filled(words.expand2(PLATE_PAD), PLATE_ROUND, fill);
+            let bounds = words.expand2(PLATE_PAD);
+            // The plate extends above the footer into the last clickable part of the page.
+            page.interact(bounds, Id::unique("hint-plate"), Sense::CLICK | Sense::DRAG);
+            let shape = egui::Shape::rect_filled(bounds, PLATE_ROUND, fill);
             page.painter().set(plate, shape);
         }
     }

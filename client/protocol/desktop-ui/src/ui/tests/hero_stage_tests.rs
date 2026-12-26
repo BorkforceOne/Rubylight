@@ -817,6 +817,16 @@ fn a_tv_draws_the_next_row_down_to_the_screens_bottom() {
                 .then_some(seen)
         })
         .expect("a cover reaches the screen's bottom");
+    let edge = pos2(under.center().x, page.bottom() - 3.0);
+    assert!(under.contains(edge), "{edge:?} over {under:?}");
+    let plate = rect_of(&f, Id::unique("hint-plate"));
+    assert!(plate.contains(edge), "{edge:?} in {plate:?}");
+    f.click_at(edge, egui::PointerButton::Primary);
+    assert_eq!(
+        f.l.screen,
+        Screen::Home,
+        "the top of the hint plate blocks clicks"
+    );
     let pointer = pos2(
         under.center().x,
         f.size.y - frame::hints_at(&f.ctx).unwrap(),
