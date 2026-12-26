@@ -44,6 +44,7 @@ struct rl_av {
 	enum AVPixelFormat memory_format;  /* what planes() offers */
 	AVCodecContext *ctx;
 	AVFrame *input;                    /* the picture planes() hands out */
+	int input_hdr;                     /* current metadata attached to input */
 	AVPacket *packet;
 	AVBufferRef *device;               /* the encoder's */
 	AVBufferRef *upload;               /* frames that pictures from memory go to */
@@ -791,7 +792,9 @@ int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packe
 
 void rl_av_hdr(struct rl_av *e, const struct rl_hdr *metadata)
 {
-	if (e->s.hdr) e->s.metadata = *metadata;
+	if (!e->s.hdr) return;
+	e->s.metadata = *metadata;
+	e->input_hdr = 0;
 }
 
 static int add_hdr(const struct rl_settings *s, AVFrame *frame)
@@ -822,35 +825,30 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 {
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->wave) return fail(error, room, "PyroWave requires a frame budget", AVERROR(EINVAL));
-	AVFrame *frame = av_frame_alloc();
-	int ret;
+	if (!image && !e->input) return fail(error, room, "no picture was given", AVERROR(EINVAL));
+	if (image && e->input) return fail(error, room, "the encoder takes pictures from memory", AVERROR(EINVAL));
+
+	/* avcodec_send_frame takes its own reference. Only GPU transfers need a
+	 * separate destination. planes() makes the input writable before reuse. */
+	AVFrame *frame = image || e->upload ? av_frame_alloc() : e->input;
+	int ret = 0;
 
 	if (!frame) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
 	if (image) {
-		if (e->input) {
-			ret = fail(error, room, "the encoder takes pictures from memory", AVERROR(EINVAL));
-			goto done;
-		}
 		e->by_dmabuf = 1;
 		ret = imported(from_dmabuf(e, image, frame, error, room));
 		if (ret >= 0 && !e->ctx) ret = open_codec(e, frame->hw_frames_ctx, error, room);
 		if (ret < 0) goto done;
 	} else {
-		if (!e->input) {
-			ret = fail(error, room, "no picture was given", AVERROR(EINVAL));
-			goto done;
-		}
 		/* A failed bitrate change left the input planes but closed the codec. */
 		if (!e->ctx && (ret = open_codec(e, e->upload, error, room)) < 0) goto done;
 		if (e->upload) {
 			ret = av_hwframe_get_buffer(e->upload, frame, 0);
 			if (ret >= 0) ret = av_hwframe_transfer_data(frame, e->input, 0);
-		} else {
-			ret = av_frame_ref(frame, e->input);
-		}
-		if (ret < 0) {
-			fail(error, room, "handing over the picture", ret);
-			goto done;
+			if (ret < 0) {
+				fail(error, room, "handing over the picture", ret);
+				goto done;
+			}
 		}
 	}
 	frame->pts = number;
@@ -868,7 +866,10 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	frame->color_trc = e->s.transfer;
 	frame->colorspace = e->s.matrix;
 	frame->color_range = e->s.full_range ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
-	ret = add_hdr(&e->s, frame);
+	if (e->s.hdr && (frame != e->input || !e->input_hdr)) {
+		ret = add_hdr(&e->s, frame);
+		if (ret >= 0 && frame == e->input) e->input_hdr = 1;
+	}
 	log_line[0] = 0;
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
 	if (ret >= 0) ret = avcodec_send_frame(e->ctx, frame);
@@ -892,7 +893,7 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	emit(context, &(struct rl_piece){ e->packet->data, e->packet->size, 1, ret });
 	av_packet_unref(e->packet);
 done:
-	av_frame_free(&frame);
+	if (frame != e->input) av_frame_free(&frame);
 	return ret;
 }
 

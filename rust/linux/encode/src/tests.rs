@@ -147,23 +147,23 @@ fn h264_in_10_bits_and_444() {
         assert!(info.contains(format), "{info}");
     }
 }
+const HDR: Hdr = Hdr {
+    primaries: [[34000, 16000], [13250, 34500], [7500, 3000]],
+    white_point: [15635, 16450],
+    max_luminance: 10_000_000,
+    min_luminance: 50,
+    max_cll: 1000,
+    max_fall: 400,
+};
 #[test]
 fn hevc_and_av1_decode_with_colour_and_hdr() {
-    let hdr = Hdr {
-        primaries: [[34000, 16000], [13250, 34500], [7500, 3000]],
-        white_point: [15635, 16450],
-        max_luminance: 10_000_000,
-        min_luminance: 50,
-        max_cll: 1000,
-        max_fall: 400,
-    };
     for codec in [Codec::Hevc, Codec::Av1] {
         let info = stream(&settings(codec, 640, 360), 20, "sdr");
         assert!(info.contains("color_space=bt709"), "{info}");
         let s = Settings {
             ten_bit: true,
             colour: Colour::BT2020_PQ,
-            hdr: Some(hdr),
+            hdr: Some(HDR),
             ..settings(codec, 640, 360)
         };
         let info = stream(&s, 20, "hdr");
@@ -180,6 +180,41 @@ fn hevc_and_av1_decode_with_colour_and_hdr() {
             }
         }
     }
+}
+#[test]
+fn hevc_reuses_a_picture_across_bitrate_and_hdr_changes() {
+    let s = Settings {
+        ten_bit: true,
+        colour: Colour::BT2020_PQ,
+        hdr: Some(HDR),
+        ..settings(Codec::Hevc, 640, 360)
+    };
+    let mut encoder = Encoder::open(&s).unwrap();
+    draw(&mut encoder, &s, 0);
+    assert!(encode(&mut encoder, 0, true)[0].2);
+    // The worker sets the bitrate first. It can repeat the last picture
+    // without calling planes() again, including on an HDR-only update.
+    encoder.set_bitrate(6_000, 200).unwrap();
+    encoder.set_hdr(Hdr {
+        max_luminance: 9_000_000,
+        max_cll: 900,
+        ..HDR
+    });
+    assert!(encode(&mut encoder, 1, false)[0].2);
+    encoder.set_hdr(Hdr {
+        max_luminance: 8_000_000,
+        max_cll: 800,
+        ..HDR
+    });
+    assert!(!encode(&mut encoder, 2, false)[0].2);
+    // x265 signals mastering metadata at open, so check the next restart.
+    encoder.set_bitrate(5_000, 166).unwrap();
+    let packets = encode(&mut encoder, 3, false);
+    assert!(packets[0].2);
+    let (errors, pictures, info) = decode(s.codec, &packets[0].0, "updated-hdr");
+    assert_eq!((errors.as_str(), pictures), ("", 1));
+    assert!(info.contains("max_luminance=8000000/10000"), "{info}");
+    assert!(info.contains("max_content=800"), "{info}");
 }
 #[test]
 fn av1_defaults_to_nine_and_honours_the_low_delay_override() {
