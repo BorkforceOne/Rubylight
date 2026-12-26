@@ -244,6 +244,31 @@ fn kernels_and_threads_agree() {
 }
 
 #[test]
+fn chroma_repeats_missing_neighbours_on_short_and_odd_rows() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15;
+    for width in 1usize..=65 {
+        let mut row = || {
+            (0..width)
+                .map(|_| (noise(&mut seed) & 1023) as u16)
+                .collect::<Vec<_>>()
+        };
+        let (upper, lower) = (row(), row());
+        let sum = |x: usize| upper[x] + lower[x];
+        for kernel in kernel::all() {
+            let mut out = vec![0; width.div_ceil(2)];
+            (kernel.halve)(&upper, &lower, &mut out);
+            for (i, &v) in out.iter().enumerate() {
+                let x = 2 * i;
+                assert_eq!(
+                    v,
+                    sum(x.saturating_sub(1)) + 2 * sum(x) + sum((x + 1).min(width - 1))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn chroma_sits_on_the_even_columns() {
     // A red column at x = 4 colours its own sample by half and no other one's.
     let source = Source {

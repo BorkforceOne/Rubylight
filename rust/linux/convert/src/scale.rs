@@ -104,8 +104,15 @@ impl Scaler {
         }
     }
     pub fn cache(&self) -> Cache {
+        let width = self.from_width;
+        #[cfg(target_arch = "x86_64")]
+        let width = if matches!(self.groups, Some(packed::Plan::Wide(_))) {
+            0
+        } else {
+            width
+        };
         Cache {
-            unpacked: Rgb::new(self.from_width),
+            unpacked: Rgb::new(width),
             rows: (0..self.rows.taps)
                 .map(|_| (usize::MAX, Rgb::new(self.width)))
                 .collect(),
@@ -120,8 +127,8 @@ mod packed {
     use super::{Axis, Rgb, SHIFT};
     use std::arch::x86_64::*;
 
-    // A group selects pairs of 16-bit samples, producing one output per pair.
-    // SSSE3 holds eight words and AVX-512BW holds thirty-two.
+    // SSSE3 reads separate colour planes. AVX-512BW can select the same
+    // pairs of samples directly from the 32-bit capture, skipping a row copy.
     pub(super) enum Plan {
         Narrow(Table<8>),
         Wide(Table<32>),
@@ -180,12 +187,12 @@ mod packed {
                     .copy_from_slice(weights);
                 for j in 0..2 {
                     let word = (start - base + j) as u16;
-                    // SSSE3 indexes bytes, AVX-512 indexes words.
+                    // Byte positions in a u16 plane or word positions in a u32 pixel.
                     group.mask[2 * i + j] = if N == 8 {
                         let byte = (2 * word) as u8;
                         u16::from_le_bytes([byte, byte + 1])
                     } else {
-                        word
+                        2 * word
                     };
                 }
                 group.low[i * 2..][..2].copy_from_slice(&taps[..2]);
@@ -196,78 +203,121 @@ mod packed {
         Some(Table(groups))
     }
 
-    pub(super) fn filter(plan: &Plan, from: &Rgb, out: &mut Rgb) {
+    #[inline(always)]
+    pub(super) fn filter(
+        plan: &Plan,
+        bytes: &[u8],
+        layout: crate::Layout,
+        unpacked: &mut Rgb,
+        out: &mut Rgb,
+    ) {
         // SAFETY: plan checks the feature required by each variant.
         unsafe {
             match plan {
-                Plan::Narrow(Table(groups)) => narrow(groups, from, out),
-                Plan::Wide(Table(groups)) => wide(groups, from, out),
+                Plan::Narrow(Table(groups)) => {
+                    crate::kernel::unpack(bytes, layout, unpacked, 0);
+                    narrow(groups, unpacked, out)
+                }
+                Plan::Wide(Table(groups)) => wide(groups, bytes, layout, out),
             }
         }
     }
 
     // Samples are at most 10 bits and weights sum to 2^14. Sums fit in i32
     // and packing to signed i16 is lossless.
-    #[inline(always)]
-    fn apply<const N: usize>(
-        groups: &[Group<N>],
-        from: &Rgb,
-        out: &mut Rgb,
-        filter: impl Fn(&Group<N>, &[u16], &mut [u16]),
-    ) {
+    #[target_feature(enable = "avx512bw")]
+    fn wide(groups: &[Group<32>], from: &[u8], layout: crate::Layout, out: &mut Rgb) {
         let n = out.planes[0].len();
-        let width = from.planes[0].len();
-        let from = from.planes.each_ref().map(|p| &p[..width]);
-        let mut out = out.planes.each_mut().map(|p| &mut p[..n]);
-        let lanes = N / 2;
+        let [red, green, blue] = &mut out.planes;
+        let (low, high) = if layout.blue == 0 {
+            (blue, red)
+        } else {
+            (red, blue)
+        };
+        let out = [&mut low[..n], &mut green[..n], &mut high[..n]];
         for (i, group) in groups.iter().enumerate() {
-            let at = (i * lanes).min(n - lanes);
-            let start = group.base.min(width - (N + 2));
-            for (p, dest) in from.iter().zip(&mut out) {
-                filter(group, &p[start..][..N + 2], &mut dest[at..][..lanes]);
+            let at = (i * 16).min(n - 16);
+            let p = &from[group.base * 4..][..34 * 4];
+            // SAFETY: two 128-byte windows at offsets 0 and 8 fit in p. Each
+            // mask and weight array has 32 words. The destination holds 16 words.
+            unsafe {
+                let mask = _mm512_loadu_si512(group.mask.as_ptr().cast());
+                // Gather the low and high halves of each pixel from two registers.
+                let upper = _mm512_add_epi16(mask, _mm512_set1_epi16(1));
+                let pixels = |offset: usize| {
+                    let a = _mm512_loadu_si512(p.as_ptr().add(offset).cast());
+                    let b = _mm512_loadu_si512(p.as_ptr().add(offset + 64).cast());
+                    let lo = _mm512_permutex2var_epi16(a, mask, b);
+                    let hi = _mm512_permutex2var_epi16(a, upper, b);
+                    if layout.bits == 8 {
+                        let byte = _mm512_set1_epi16(255);
+                        [
+                            _mm512_and_si512(lo, byte),
+                            _mm512_srli_epi16::<8>(lo),
+                            _mm512_and_si512(hi, byte),
+                        ]
+                    } else {
+                        let ten = _mm512_set1_epi16(1023);
+                        // In a 10-bit capture green straddles the two halves.
+                        let mid = _mm512_or_si512(
+                            _mm512_srli_epi16::<10>(lo),
+                            _mm512_slli_epi16::<6>(hi),
+                        );
+                        [
+                            _mm512_and_si512(lo, ten),
+                            _mm512_and_si512(mid, ten),
+                            _mm512_and_si512(_mm512_srli_epi16::<4>(hi), ten),
+                        ]
+                    }
+                };
+                let lo = pixels(0);
+                let hi = pixels(8);
+                let first = _mm512_loadu_si512(group.low.as_ptr().cast());
+                let last = _mm512_loadu_si512(group.high.as_ptr().cast());
+                for c in 0..3 {
+                    let lower = _mm512_madd_epi16(lo[c], first);
+                    let upper = _mm512_madd_epi16(hi[c], last);
+                    let sum = _mm512_add_epi32(
+                        _mm512_set1_epi32(1 << (SHIFT - 1)),
+                        _mm512_add_epi32(lower, upper),
+                    );
+                    let scaled = _mm512_srai_epi32::<SHIFT>(sum);
+                    let dest = &mut out[c][at..][..16];
+                    _mm256_storeu_si256(dest.as_mut_ptr().cast(), _mm512_cvtepi32_epi16(scaled));
+                }
             }
         }
     }
 
-    #[target_feature(enable = "avx512bw")]
-    fn wide(groups: &[Group<32>], from: &Rgb, out: &mut Rgb) {
-        apply(groups, from, out, |group, p, dest| {
-            // SAFETY: apply supplies 34 words for two 32-word loads and 16 output words.
-            unsafe {
-                let mask = _mm512_loadu_si512(group.mask.as_ptr().cast());
-                let lo = _mm512_permutexvar_epi16(mask, _mm512_loadu_si512(p.as_ptr().cast()));
-                let hi =
-                    _mm512_permutexvar_epi16(mask, _mm512_loadu_si512(p.as_ptr().add(2).cast()));
-                let lower = _mm512_madd_epi16(lo, _mm512_loadu_si512(group.low.as_ptr().cast()));
-                let upper = _mm512_madd_epi16(hi, _mm512_loadu_si512(group.high.as_ptr().cast()));
-                let sum = _mm512_add_epi32(
-                    _mm512_set1_epi32(1 << (SHIFT - 1)),
-                    _mm512_add_epi32(lower, upper),
-                );
-                let scaled = _mm512_srai_epi32::<SHIFT>(sum);
-                _mm256_storeu_si256(dest.as_mut_ptr().cast(), _mm512_cvtepi32_epi16(scaled));
-            }
-        });
-    }
-
     #[target_feature(enable = "ssse3")]
     fn narrow(groups: &[Group<8>], from: &Rgb, out: &mut Rgb) {
-        apply(groups, from, out, |group, p, dest| {
-            // SAFETY: apply supplies 10 words for two 8-word loads and 4 output words.
-            unsafe {
-                let mask = _mm_loadu_si128(group.mask.as_ptr().cast());
-                let lo = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().cast()), mask);
-                let hi = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().add(2).cast()), mask);
-                let lower = _mm_madd_epi16(lo, _mm_loadu_si128(group.low.as_ptr().cast()));
-                let upper = _mm_madd_epi16(hi, _mm_loadu_si128(group.high.as_ptr().cast()));
-                let sum = _mm_add_epi32(
-                    _mm_set1_epi32(1 << (SHIFT - 1)),
-                    _mm_add_epi32(lower, upper),
-                );
-                let scaled = _mm_srai_epi32::<{ SHIFT as i32 }>(sum);
-                _mm_storel_epi64(dest.as_mut_ptr().cast(), _mm_packs_epi32(scaled, scaled));
+        let n = out.planes[0].len();
+        let width = from.planes[0].len();
+        let from = from.planes.each_ref().map(|p| &p[..width]);
+        let mut out = out.planes.each_mut().map(|p| &mut p[..n]);
+        for (i, group) in groups.iter().enumerate() {
+            let at = (i * 4).min(n - 4);
+            let start = group.base.min(width - 10);
+            for (p, dest) in from.iter().zip(&mut out) {
+                let p = &p[start..][..10];
+                let dest = &mut dest[at..][..4];
+                // SAFETY: two 8-word windows at offsets 0 and 2 fit in p,
+                // all table entries are 16 bytes, and dest holds 4 words.
+                unsafe {
+                    let mask = _mm_loadu_si128(group.mask.as_ptr().cast());
+                    let lo = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().cast()), mask);
+                    let hi = _mm_shuffle_epi8(_mm_loadu_si128(p.as_ptr().add(2).cast()), mask);
+                    let lower = _mm_madd_epi16(lo, _mm_loadu_si128(group.low.as_ptr().cast()));
+                    let upper = _mm_madd_epi16(hi, _mm_loadu_si128(group.high.as_ptr().cast()));
+                    let sum = _mm_add_epi32(
+                        _mm_set1_epi32(1 << (SHIFT - 1)),
+                        _mm_add_epi32(lower, upper),
+                    );
+                    let scaled = _mm_srai_epi32::<{ SHIFT as i32 }>(sum);
+                    _mm_storel_epi64(dest.as_mut_ptr().cast(), _mm_packs_epi32(scaled, scaled));
+                }
             }
-        });
+        }
     }
 }
 
@@ -340,10 +390,10 @@ pub(crate) fn row(
     scaler: &Scaler,
     cache: &mut Cache,
     source: &crate::Raster<'_>,
+    layout: crate::Layout,
     at: usize,
     out: &mut Rgb,
     left: usize,
-    unpack: impl Fn(&[u8], &mut Rgb),
 ) {
     let (first, weights) = scaler.rows.active(at);
     let taps = scaler.rows.taps;
@@ -353,12 +403,13 @@ pub(crate) fn row(
             continue;
         }
         slot.0 = y;
-        unpack(source.row(y), &mut cache.unpacked);
+        let bytes = source.row(y);
         #[cfg(target_arch = "x86_64")]
         if let Some(groups) = &scaler.groups {
-            packed::filter(groups, &cache.unpacked, &mut slot.1);
+            packed::filter(groups, bytes, layout, &mut cache.unpacked, &mut slot.1);
             continue;
         }
+        crate::kernel::unpack(bytes, layout, &mut cache.unpacked, 0);
         for colour in 0..3 {
             let from = &cache.unpacked.planes[colour][..scaler.from_width];
             let out = &mut slot.1.planes[colour][..];
@@ -403,10 +454,21 @@ pub(crate) fn row(
 
 #[test]
 fn scaled_rows_match_scalar_filter_at_edges_and_interior() {
-    use crate::{Layout, Raster, XBGR2101010, kernel};
+    for code in [
+        crate::XRGB8888,
+        crate::XBGR8888,
+        crate::XRGB2101010,
+        crate::XBGR2101010,
+    ] {
+        check_scaled_rows(crate::Layout::of(code).unwrap());
+    }
+}
+
+#[cfg(test)]
+fn check_scaled_rows(layout: crate::Layout) {
+    use crate::{Raster, kernel};
 
     let kernel = kernel::all()[0];
-    let layout = Layout::of(XBGR2101010).unwrap();
     // Include tiny inputs, every four- and sixteen-pixel tail, upsampling,
     // exact 2:1 and reductions wide enough to need the general filter.
     for (w, h, width, height) in [
