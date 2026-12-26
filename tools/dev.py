@@ -238,7 +238,7 @@ def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=
     suite_set = set(full)
     shared_set = set(shared_files)
     prefix = suite_dir.rstrip('/') + '/'
-    reverse = None
+    pending = set()
     selected = set()
     for raw in edited_paths:
         path = posix(raw)
@@ -261,10 +261,15 @@ def select_python_tests(root, suite_dir, edited_paths, all_suites, shared_files=
                 selected.add(rel)
                 continue
             return full
-        if reverse is None:
-            reverse = _python_reverse_imports(root_path / suite_dir)
-            if reverse is None:
-                return full
+        pending.add(rel)
+
+    # A later edit may already require every suite. Only build the graph if it can narrow the run.
+    if not pending or selected == suite_set:
+        return sorted(selected) if selected else full
+    reverse = _python_reverse_imports(root_path / suite_dir)
+    if reverse is None:
+        return full
+    for rel in pending:
         hits = set()
         stem = pathlib.PurePosixPath(rel).stem.replace('-', '_')
         candidate = f'test_{stem}.py'

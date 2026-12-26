@@ -74,9 +74,11 @@ class Topic(unittest.TestCase):
     def test_path_phrase_and_explicit_platform_break_ties_between_policy_and_wrapper(self):
         wrapper = 'client/app/src/main/java/video/DisplayQueueWatch.java'
         policy = 'client/protocol/policy/src/video_queue/display_watch.rs'
-        rows = [(p, 1, 0, 'Display queue watch') for p in (wrapper, policy)]
-        with mock.patch.object(code_map, 'index', return_value=rows), \
-                mock.patch.object(code_map, 'find', return_value=[(10, wrapper), (9, policy)]):
+        for name in (wrapper, policy):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('/** Display queue watch */ class DisplayQueueWatch {}', encoding='utf-8')
+        with mock.patch.object(code_map, 'find', return_value=[(10, wrapper), (9, policy)]):
             self.assertEqual(dev_plan.search('video queue display watch', self.root)[0], policy)
             self.assertEqual(dev_plan.search('Android video queue display watch', self.root)[0], wrapper)
 

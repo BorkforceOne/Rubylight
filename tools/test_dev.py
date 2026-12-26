@@ -1527,6 +1527,16 @@ class HandRunCargo(unittest.TestCase):
         self.assertFalse(host_env_mock.call_args.kwargs['incremental'])
         self.assertFalse(client_env_mock.call_args.kwargs['incremental'])
 
+    def test_later_shared_edits_require_all_suites_without_scanning_imports(self):
+        with mock.patch.object(dev, '_python_reverse_imports') as graph:
+            for folder, changed, shared in (('tools', 'ci.py', 'dev.py'),
+                                            ('rust/release', 'soak.py', 'e2e.py')):
+                paths = [f'{folder}/{name}' for name in (changed, shared)]
+                suites = ['test_a.py', 'test_b.py']
+                for edits in (paths, paths[::-1]):
+                    self.assertEqual(dev.select_python_tests(ROOT, folder, edits, suites, [shared], local=True), suites)
+            graph.assert_not_called()
+
     def test_local_mode_narrows_python_tests_while_plumbing_and_ci_run_full_suites(self):
         real_reverse = dev._python_reverse_imports
         reverse_cache = {}

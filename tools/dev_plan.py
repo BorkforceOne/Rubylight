@@ -32,9 +32,8 @@ def skills(topic, paths, root):
 
 def search(topic, root):
     """Shortlist by path and header, then use find's deeper ranking on those files only."""
-    rows = code_map.index([], root)
-    corpus = {path: collections.Counter(code_map.words(f'{path} {summary}'))
-              for path, _, _, summary in rows}
+    corpus = {path: collections.Counter(code_map.words(f'{path} {code_map.summary(text, suffix)}'))
+              for path, text, suffix in code_map.sources([], root)}
     shortlist = [path for _, path in code_map.rank(topic, corpus)[:40]]
     if not shortlist:
         return []
