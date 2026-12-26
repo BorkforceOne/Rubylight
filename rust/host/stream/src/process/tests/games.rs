@@ -60,6 +60,21 @@ impl Folder {
             .unwrap();
         let pid = child.id();
         self.programs.push(child);
+        // Immediately after spawn, /proc can still show the test runner's image.
+        // Wait for the fixture itself before testing how the host identifies it.
+        #[cfg(target_os = "linux")]
+        {
+            let expected = program.canonicalize().unwrap();
+            let image = format!("/proc/{pid}/exe");
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            while std::fs::read_link(&image).ok().as_deref() != Some(expected.as_path()) {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "{image} never showed {expected:?}"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         pid
     }
     /// Whether the program started first ends within `wait`.
