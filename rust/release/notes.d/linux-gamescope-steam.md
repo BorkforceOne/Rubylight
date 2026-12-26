@@ -1,1 +1,0 @@
-- **Close idle Steam for Gamescope.** An optional Linux setting asks Steam to quit normally before a private Steam game. Steam stays open if a game or download is running, someone is using the PC or Rubylight cannot verify that Steam is idle.

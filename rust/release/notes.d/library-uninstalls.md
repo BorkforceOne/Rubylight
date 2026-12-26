@@ -1,1 +1,0 @@
-- **Uninstalled games could stay in the library with Playnite enabled.** Steam and Epic now clean up their previous imports, and a complete Playnite sync removes games deleted from Playnite. Games you added or edited yourself stay.

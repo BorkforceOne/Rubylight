@@ -8,6 +8,35 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 - Structure each `## New in X.Y.Z` section into three tiers: a 1–2 sentence upgrade summary, `## What's new` / `## Fixes` (with contributor credits `Thanks to **Name** (@login, #N).` above the fold), and `<details><summary>Under the hood</summary>`.
 - Use full GitHub URLs (`https://github.com/RamazanKara/Rubylight/issues/N`) whenever referencing an issue or PR in the Rubylight host repository.
 
+## New in 8.1.6
+
+**Use your phone or computer as speakers for another PC.** Statistics once again shows how long a picture took to reach your screen.
+
+### Thank you!
+
+- **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377).
+- **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
+- **@Felitendo** described how [Gamescope defaults](https://github.com/RamazanKara/Rubylight/issues/373), [two Steam accounts](https://github.com/RamazanKara/Rubylight/issues/374), [play before sign-in](https://github.com/RamazanKara/Rubylight/issues/378) and [closing idle Steam](https://github.com/RamazanKara/Rubylight/issues/380) would help at home.
+- **@galaxychickendog-git** tried [background games from a launcher](https://github.com/RamazanKara/Rubylight/issues/335), **@pissssman** traced [Work startup failures to Store apps](https://github.com/RamazanKara/Rubylight/issues/341) and **@razz2234** reported [games left behind after uninstalling](https://github.com/RamazanKara/Rubylight/issues/387).
+- **@KashifRehmanPK** investigated [flicker and idle GPU activity](https://github.com/RamazanKara/Rubylight/issues/315), **@jun182** reported [missing Linux video encoders](https://github.com/RamazanKara/Rubylight/issues/386) and **@luchoarielramirez** spotted [a graphics card listed twice](https://github.com/RamazanKara/Rubylight/issues/383).
+- **@samiur** reported [lost keyboard input after upgrades](https://github.com/RamazanKara/Rubylight/issues/269). **@J32US** and **@shikkoku** helped track down [missing mouse pointers](https://github.com/RamazanKara/Rubylight/issues/222).
+
+### What's new
+
+- **Speakers only.** Select it in the PC menu with Rubylight 8.1.6 and **System audio** enabled. Listen without starting a game, streaming a picture or sending input. On Android you can turn the screen off and stop playback from the notification.
+- **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
+
+### Fixes
+
+- On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
+- On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
+
+<details><summary>Under the hood</summary>
+
+Nightjar spends less time putting received video packets together. In our measurements, assembling a 30-packet HEVC picture took 7.9% less CPU time and reading the first part of a PyroWave picture took 12.5% less. These figures cover packet handling alone.
+
+</details>
+
 ## New in 8.1.5
 
 **Nightjar can now fill the gaps between pictures right on your device, so a 60 fps stream can look smoother on a 120 Hz screen.** Linux gets quicker, more even playback on variable refresh rate screens, and Android’s menus finally make a sound.

@@ -1,1 +1,0 @@
-- **Graphics card.** The console lists a repeated device ID once and still lets you choose between separate cards with the same name. The support bundle can now show when the console received duplicate entries without including the device IDs in its graphics card list.

@@ -1,10 +1,61 @@
-# Rubylight 8.1.5 for Windows and Linux
+# Rubylight 8.1.6 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.6](#new-in-816) · [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.5 installer is named `rubylight-setup-8.1.5.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.6 installer is named `rubylight-setup-8.1.6.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.6
+
+**Listen to your PC from another device without streaming a picture.** On Linux, you can give a handheld its own Gamescope display and Steam login while someone else uses the PC.
+
+#### Thank you!
+
+- **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377).
+- **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
+- **@Felitendo** described how [Gamescope defaults](https://github.com/RamazanKara/Rubylight/issues/373), [two Steam accounts](https://github.com/RamazanKara/Rubylight/issues/374), [play before sign-in](https://github.com/RamazanKara/Rubylight/issues/378) and [closing idle Steam](https://github.com/RamazanKara/Rubylight/issues/380) would help at home.
+- **@galaxychickendog-git** tried [background games from a launcher](https://github.com/RamazanKara/Rubylight/issues/335), **@pissssman** traced [Work startup failures to Store apps](https://github.com/RamazanKara/Rubylight/issues/341) and **@razz2234** reported [games left behind after uninstalling](https://github.com/RamazanKara/Rubylight/issues/387).
+- **@KashifRehmanPK** investigated [flicker and idle GPU activity](https://github.com/RamazanKara/Rubylight/issues/315), **@jun182** reported [missing Linux video encoders](https://github.com/RamazanKara/Rubylight/issues/386) and **@luchoarielramirez** spotted [a graphics card listed twice](https://github.com/RamazanKara/Rubylight/issues/383).
+- **@samiur** reported [lost keyboard input after upgrades](https://github.com/RamazanKara/Rubylight/issues/269). **@J32US** and **@shikkoku** helped track down [missing mouse pointers](https://github.com/RamazanKara/Rubylight/issues/222).
+
+#### What's new
+
+- **Speakers only.** Turn on **System audio** and choose **Speakers only** in Nightjar’s PC menu. The device needs permission to view streams and launch apps. It sends no controls or microphone audio.
+- **Private Linux games.** Use Gamescope for the whole library, including new imports and Steam Big Picture, or just for one device. Individual games can always use it or stay on the desktop. Desktop still shows the real desktop.
+- **Play two Steam games at once.** With native Steam and Bubblewrap, give a device or game a separate Steam profile. Each profile needs its own login and downloads. Controllers can reach both games. For a single account, you can instead let Rubylight ask desktop Steam to close when idle. It stays open if someone is using the PC, a game or download is running, or Rubylight can’t tell.
+- **Play before sign-in on Linux.** The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private Gamescope games with a keyboard and mouse after a restart. Sign in locally for controllers or Desktop. A running game continues until you end it.
+- **Store apps in Work.** On Windows 11 24H2 and newer, choose supported desktop apps by name under **Workstations → Approved applications**. Approval follows the signed app through updates. If another copy may be using the same data, Work asks before opening a second copy. Confirmation applies only to that pairing and app version. Work explains why an app can’t open. Some apps, including Paint, may show a window but refuse keyboard or mouse input.
+- **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Update the Playnite connector and restart Playnite so it can identify the game’s play action.
+
+#### Fixes
+
+**Picture and sound**
+
+- Devices with a small receive buffer could lose parts of a large picture when **Packet pacing** was set manually. Pictures that fit still use your chosen rate. Large or closely spaced pictures may take longer to send.
+- A menu or background repaint could throw off the timing of the next game pictures. Rubylight now keeps the timing it learned while you played.
+- Some older NVIDIA cards on Linux could lose both H.264 and HEVC. If the encoder refuses an explicit reference frame count, Rubylight now lets it choose the count and tries again with the same codec.
+- Task Manager could show high 3D activity on a nearly still desktop with NVIDIA hardware scheduling. Rubylight checks the GPU sooner after a picture. The effect on power use is unknown.
+
+**Library, input and settings**
+
+- Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.
+- A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.
+- A keyboard or mouse could stop responding after a driver update. Rubylight checks again if Windows adds devices while it reads the list.
+- The graphics card menu now groups repeated entries for the same device and still distinguishes separate cards with the same name.
+
+#### Linux software encoding
+
+- **AV1** now defaults to speed 9. With eight encoder threads, larger pictures can encode faster during motion. The first picture can take longer and use more data, and fine edges can look softer. Choose **Settings → Picture → Preset → Lowest latency** for speed 10.
+- **HEVC** with **Balanced** now gives the encoder two frames’ worth of bits to stay closer to the requested bitrate during motion. Some keyframes can be larger and fine patterns can lose detail. Choose **Lowest latency** for the previous one-frame buffer.
+
+<details><summary>Under the hood</summary>
+
+Rubylight spends less CPU time resizing video on Linux and packing most PyroWave frames. In our measurements, resizing took 20.6% less time. Packing 4K 4:4:4 frames took 10.5% less time, while wide 1080p records took 2.5% longer. These figures describe individual processing steps.
+
+D3D12 virtual displays sample fast copies and time every copy when the GPU falls behind. The optional RTSS limit can still respond when AMD briefly stops reporting load.
+
+</details>
 
 ## New in 8.1.5
 

@@ -1,1 +1,0 @@
-- When you stream a mostly still desktop with NVIDIA and Windows hardware-accelerated GPU scheduling, Rubylight now checks the GPU sooner after a picture. This can lower the 3D activity shown in Task Manager. The effect on power use is still unknown ([#315](https://github.com/RamazanKara/Rubylight/issues/315)).

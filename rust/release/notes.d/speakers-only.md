@@ -1,1 +1,0 @@
-- **Use another device as speakers.** With System audio turned on, Nightjar can play the PC’s sound without starting a game or sending a picture, microphone or input. The device needs permission to view streams and launch apps.

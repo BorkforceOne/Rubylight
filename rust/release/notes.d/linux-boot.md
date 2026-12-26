@@ -1,1 +1,0 @@
-- **Private Linux games before sign-in.** With the optional systemd user target, start Gamescope games after a reboot and use keyboard and mouse controls. Controllers and Desktop need a local login. Signing in leaves the running game alone.

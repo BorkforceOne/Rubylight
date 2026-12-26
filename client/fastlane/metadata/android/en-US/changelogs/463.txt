@@ -1,0 +1,2 @@
+• Capture to display is back in Statistics when Nightjar can confirm display timing. On Android, display timestamps that go backward no longer distort latency measurements.
+• Choose Speakers only in the PC menu to hear the PC without streaming video. On Android, playback continues with the screen off.
