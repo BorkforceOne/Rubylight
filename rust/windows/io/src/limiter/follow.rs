@@ -3,7 +3,7 @@ use super::{State, confirmed, load, persist, state, warn_unsupported};
 use crate::rtss;
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::framegen::{Rate, queue_clamp_step};
+use butterpollo_media_policy::framegen::{Rate, queue_clamp_with_drawing};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -232,13 +232,13 @@ pub(super) fn change_followed(state: &mut State, stand_down: bool, display: Opti
 }
 
 /// Update RTSS's followed cap dynamically when `frame_limiter_queue_clamp` is enabled and the
-/// stream is not stood down for a slow display: clamps to 97% of `rendered_fps_milli` during
-/// GPU-bound dips and restores `nominal` once headroom returns.
-pub fn follow_queue_clamp(rendered_fps_milli: u32, gpu_busy_percent: Option<u8>) {
+/// stream is not stood down for a slow display. Leave headroom for Windows when the
+/// graphics card draws pictures late or the game's frame rate dips.
+pub fn follow_queue_clamp(rendered_fps_milli: u32, gpu_busy_percent: Option<u8>, card_full: bool) {
     let Ok(mut guard) = state().try_lock() else {
         return;
     };
-    let Some(next) = wanted_clamp(&guard, rendered_fps_milli, gpu_busy_percent) else {
+    let Some(next) = wanted_clamp(&guard, rendered_fps_milli, gpu_busy_percent, card_full) else {
         return;
     };
     let Some(follow) = guard.follow.as_mut() else {
@@ -256,7 +256,9 @@ pub fn follow_queue_clamp(rendered_fps_milli: u32, gpu_busy_percent: Option<u8>)
                     return;
                 };
                 follow.changing = false;
-                if wanted_clamp(state, rendered_fps_milli, gpu_busy_percent) != Some(next) {
+                if wanted_clamp(state, rendered_fps_milli, gpu_busy_percent, card_full)
+                    != Some(next)
+                {
                     return;
                 }
                 let follow = state.follow.as_mut().unwrap();
@@ -287,6 +289,7 @@ pub(super) fn wanted_clamp(
     state: &State,
     rendered_fps_milli: u32,
     gpu_busy_percent: Option<u8>,
+    card_full: bool,
 ) -> Option<Option<Rate>> {
     let follow = state.follow.as_ref()?;
     if !tracked_single_stream(state)
@@ -296,11 +299,12 @@ pub(super) fn wanted_clamp(
     {
         return None;
     }
-    let next = queue_clamp_step(
+    let next = queue_clamp_with_drawing(
         follow.rate,
         follow.clamped_rate,
         rendered_fps_milli,
         gpu_busy_percent,
+        card_full,
     );
     (next != follow.clamped_rate).then_some(next)
 }
@@ -485,43 +489,55 @@ mod tests {
 
         // Disabled by default: never requests a dynamic clamp.
         let disabled = followed_state(false);
-        assert_eq!(wanted_clamp(&disabled, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&disabled, 90_000, Some(99), false), None);
 
         // Enabled and actively following: engages during GPU-bound dips and restores nominal.
         let mut enabled = followed_state(true);
         assert_eq!(
-            wanted_clamp(&enabled, 90_000, Some(99)),
+            wanted_clamp(&enabled, 90_000, Some(99), false),
             Some(Some(Rate(87_300)))
         );
         enabled.follow.as_mut().unwrap().clamped_rate = Some(Rate(87_300));
-        assert_eq!(wanted_clamp(&enabled, 87_300, Some(95)), None);
-        assert_eq!(wanted_clamp(&enabled, 87_300, Some(92)), Some(None));
-        assert_eq!(wanted_clamp(&enabled, 116_400, Some(97)), Some(None));
+        assert_eq!(wanted_clamp(&enabled, 87_300, Some(95), false), None);
+        assert_eq!(wanted_clamp(&enabled, 87_300, Some(92), false), Some(None));
+        assert_eq!(wanted_clamp(&enabled, 116_400, Some(97), false), Some(None));
+
+        // Long drawing waits may need headroom even at the nominal frame rate.
+        assert_eq!(wanted_clamp(&disabled, 120_000, Some(99), true), None);
+        let mut full = followed_state(true);
+        assert_eq!(
+            wanted_clamp(&full, 120_000, Some(99), true),
+            Some(Some(Rate(116_400)))
+        );
+        full.follow.as_mut().unwrap().clamped_rate = Some(Rate(116_400));
+        assert_eq!(wanted_clamp(&full, 116_400, Some(99), true), None);
+        assert_eq!(wanted_clamp(&full, 116_400, Some(99), false), Some(None));
 
         // Stood down for a slow display, changing, failed, shared, or inactive: no clamp.
         let mut stood_down = followed_state(true);
         stood_down.follow.as_mut().unwrap().standing_down = true;
-        assert_eq!(wanted_clamp(&stood_down, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&stood_down, 90_000, Some(99), false), None);
 
         let mut changing = followed_state(true);
         changing.follow.as_mut().unwrap().changing = true;
-        assert_eq!(wanted_clamp(&changing, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&changing, 90_000, Some(99), false), None);
 
         let mut failed = followed_state(true);
         failed.follow.as_mut().unwrap().failed = true;
-        assert_eq!(wanted_clamp(&failed, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&failed, 90_000, Some(99), false), None);
 
         let mut shared = followed_state(true);
         shared.follow.as_mut().unwrap().shared = true;
-        assert_eq!(wanted_clamp(&shared, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&shared, 90_000, Some(99), false), None);
+        assert_eq!(wanted_clamp(&shared, 120_000, Some(99), true), None);
 
         let mut multi_user = followed_state(true);
         multi_user.users = 2;
-        assert_eq!(wanted_clamp(&multi_user, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&multi_user, 90_000, Some(99), false), None);
 
         let mut inactive = followed_state(true);
         inactive.active = "none".into();
-        assert_eq!(wanted_clamp(&inactive, 90_000, Some(99)), None);
+        assert_eq!(wanted_clamp(&inactive, 90_000, Some(99), false), None);
 
         // Explicit physical-monitor RTSS caps (`follows_display == false`) do not stand down for
         // display refresh, yet still allow opt-in dynamic queue clamping for single-stream RTSS.
@@ -530,7 +546,7 @@ mod tests {
         assert!(!follows(&explicit_cap));
         assert_eq!(wanted_change(&explicit_cap, Rate(60_000)), None);
         assert_eq!(
-            wanted_clamp(&explicit_cap, 90_000, Some(99)),
+            wanted_clamp(&explicit_cap, 90_000, Some(99), false),
             Some(Some(Rate(87_300)))
         );
     }

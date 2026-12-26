@@ -316,7 +316,7 @@ pub fn pending_sign_in() -> bool {
 pub fn display_read_due(window_due: bool, following: bool) -> bool {
     window_due || following
 }
-pub fn follow_queue_clamp(rendered_fps_milli: u32, gpu_busy_percent: Option<u8>) {
+pub fn follow_queue_clamp(rendered_fps_milli: u32, gpu_busy_percent: Option<u8>, _card_full: bool) {
     let mut state = state();
     let Some(cap) = state.single().filter(|cap| cap.queue_clamp) else {
         return;
@@ -406,9 +406,11 @@ mod tests {
         assert!(!queue_clamping());
         follow_display(Some(Rate(240_000)));
         holds(119_730);
-        follow_queue_clamp(90_000, Some(99));
+        follow_queue_clamp(119_730, Some(99), true);
+        holds(119_730);
+        follow_queue_clamp(90_000, Some(99), false);
         steer(Rate(119_733));
-        follow_queue_clamp(87_300, Some(95));
+        follow_queue_clamp(87_300, Some(95), false);
         holds(87_300);
         let other = Lease::acquire(folder.path(), &config, &policy).unwrap();
         holds(119_730);

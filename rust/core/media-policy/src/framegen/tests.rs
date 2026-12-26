@@ -503,6 +503,40 @@ mod queue_clamp_tests {
     }
 
     #[test]
+    fn late_drawing_at_the_cap_needs_both_signals_and_holds_a_fixed_limit() {
+        let step = |current, fps, busy, full| {
+            queue_clamp_with_drawing(Rate(60_000), current, fps, busy, full)
+        };
+        let cap = Some(Rate(58_200));
+        assert_eq!(step(None, 60_000, Some(99), false), None);
+        assert_eq!(step(None, 60_000, None, true), None);
+        assert_eq!(step(None, 60_000, Some(96), true), None);
+        assert_eq!(step(None, 120_000, Some(99), true), None);
+        assert_eq!(step(None, 60_062, Some(97), true), cap);
+        for fps in [58_200, 58_180, 57_590, 60_000] {
+            assert_eq!(step(cap, fps, Some(93), true), cap);
+            assert_eq!(step(cap, fps, Some(100), true), cap);
+        }
+        assert_eq!(step(cap, 58_190, Some(99), false), None);
+        assert_eq!(step(cap, 56_000, Some(99), false), Some(Rate(54_320)));
+        assert_eq!(step(cap, 58_200, Some(92), true), None);
+        assert_eq!(step(cap, 58_190, None, true), None);
+        assert_eq!(step(cap, 29_999, Some(99), true), None);
+        assert_eq!(step(cap, 45_000, Some(95), false), None);
+        let dip = step(cap, 45_000, Some(99), true);
+        assert_eq!(dip, Some(Rate(43_650)));
+        assert_eq!(step(dip, 43_650, Some(95), false), dip);
+        assert_eq!(
+            queue_clamp_with_drawing(Rate(30_000), None, 30_000, Some(99), true),
+            None
+        );
+        assert_eq!(
+            queue_clamp_with_drawing(Rate(59_940), None, 59_940, Some(99), true),
+            Some(Rate(58_141))
+        );
+    }
+
+    #[test]
     fn step_holds_across_hysteresis_band_and_restores_nominal_when_headroom_returns() {
         let nominal = Rate(120_000);
         // Engage from unclamped state.

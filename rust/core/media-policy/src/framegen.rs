@@ -261,6 +261,43 @@ pub fn queue_clamp_step(
     }
     Some(active)
 }
+
+/// A full card can still present at the limit while Windows spends several milliseconds
+/// waiting to draw each picture. Only the sustained drawing measurement on a virtual display
+/// can request headroom there. Keep the limit tied to the nominal rate so observing our own
+/// cap never moves it lower. An ordinary dip can only set a lower cap (97% of at most 96%).
+pub fn queue_clamp_with_drawing(
+    nominal: Rate,
+    current_clamp: Option<Rate>,
+    rendered_fps_milli: u32,
+    gpu_busy_percent: Option<u8>,
+    card_full: bool,
+) -> Option<Rate> {
+    let busy = gpu_busy_percent?;
+    let target = Rate(((u64::from(nominal.0) * 97 / 100) as u32).max(QUEUE_CLAMP_MIN_MHZ));
+    let holding = current_clamp == Some(target);
+    let rendered = u64::from(rendered_fps_milli);
+    let floor = if holding {
+        u64::from(target.0) * 96 / 100
+    } else {
+        u64::from(target.0)
+    };
+    // Allow the same 4% variation around a cap as for a dip. A source well above
+    // the cap (for instance another window repainting) says little about the game.
+    if card_full
+        && target.0 < nominal.0
+        && rendered_fps_milli >= QUEUE_CLAMP_MIN_MHZ
+        && rendered <= u64::from(nominal.0) * 104 / 100
+        && rendered >= floor
+    {
+        let minimum_busy = if holding { 93 } else { 97 };
+        return (busy >= minimum_busy).then_some(target);
+    }
+    // A deeper dip must qualify on its own before inheriting the cap's hysteresis.
+    let dip = current_clamp.filter(|rate| *rate != target);
+    queue_clamp_step(nominal, dip, rendered_fps_milli, Some(busy))
+}
+
 pub fn generation_provider(value: &str) -> &'static str {
     match normalize(value).as_str() {
         "game" | "gameprovided" | "gameprovider" => "game-provided",
