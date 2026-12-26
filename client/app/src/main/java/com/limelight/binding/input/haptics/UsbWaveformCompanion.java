@@ -1,16 +1,13 @@
+/** Output-only USB waveform discovery and route management. */
 package com.limelight.binding.input.haptics;
 
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
-import android.hardware.input.InputManager;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 
 import com.limelight.LimeLog;
 import com.limelight.binding.input.ControllerHandler;
@@ -18,20 +15,13 @@ import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.binding.input.driver.UsbDriverService;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -44,41 +34,19 @@ import java.util.function.Predicate;
  * and yields immediately whenever a device is held by USB forwarding. All blocking USB opens,
  * control transfers, and teardown waits run off the caller/UI thread on {@link #ioExecutor}.
  */
-public final class UsbWaveformCompanion {
+public final class UsbWaveformCompanion extends UsbHapticsCompanion<UsbWaveformSink> {
     private static final String ACTION_WAVEFORM_USB_PERMISSION =
             "com.limelight.WAVEFORM_HAPTICS_USB_PERMISSION";
 
-    private static final CopyOnWriteArraySet<UsbWaveformCompanion> activeInstances =
-            new CopyOnWriteArraySet<>();
+    private static final Instances activeInstances = new Instances();
 
-    private final Context appContext;
-    private final UsbManager usbManager;
-    private final InputManager inputManager;
-    private final ControllerHandler controllerHandler;
-    private final Predicate<UsbDevice> isForwarded;
     private final WaveformBackendRegistry registry = new WaveformBackendRegistry();
     private final WaveformBackendRegistry.RouteCatalog catalog = new WaveformBackendRegistry.RouteCatalog();
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable slotTopologyListener = this::refresh;
-    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "UsbWaveformCompanion");
-        t.setDaemon(true);
-        return t;
-    });
-    private final AtomicBoolean refreshQueued = new AtomicBoolean(false);
-    private final Object stateLock = new Object();
-
     private final Map<String, UsbDevice> discoveredDevices = new HashMap<>();
     private final Map<String, CompanionBinding> activeCompanions = new HashMap<>();
-    private final Map<String, UsbWaveformSink> stoppingCompanions = new ConcurrentHashMap<>();
-    private final Map<String, CountDownLatch> inFlightOpens = new ConcurrentHashMap<>();
-    private final Set<String> forwardedDeviceKeys = new HashSet<>();
     private final Map<String, Long> routeTokens = new HashMap<>();
 
-    private long generation;
     private volatile Runnable onRoutesChanged;
-    private boolean started;
-    private volatile boolean stopped;
 
     private static final class CompanionBinding {
         final long token;
@@ -123,21 +91,11 @@ public final class UsbWaveformCompanion {
         }
     };
 
-    private final InputManager.InputDeviceListener inputDeviceListener = new InputManager.InputDeviceListener() {
-        @Override public void onInputDeviceAdded(int deviceId) { refresh(); }
-        @Override public void onInputDeviceRemoved(int deviceId) { refresh(); }
-        @Override public void onInputDeviceChanged(int deviceId) { refresh(); }
-    };
-
     public UsbWaveformCompanion(
             Context context,
             ControllerHandler controllerHandler,
             Predicate<UsbDevice> isForwarded) {
-        this.appContext = context.getApplicationContext();
-        this.usbManager = (UsbManager) this.appContext.getSystemService(Context.USB_SERVICE);
-        this.inputManager = (InputManager) this.appContext.getSystemService(Context.INPUT_SERVICE);
-        this.controllerHandler = controllerHandler;
-        this.isForwarded = isForwarded != null ? isForwarded : dev -> false;
+        super(context, controllerHandler, isForwarded, activeInstances, "UsbWaveformCompanion");
     }
 
     /**
@@ -179,54 +137,20 @@ public final class UsbWaveformCompanion {
     }
 
     public void start() {
-        synchronized (stateLock) {
-            if (started || stopped) {
-                return;
-            }
-            started = true;
-        }
-        activeInstances.add(this);
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
-        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
-        filter.addAction(ACTION_WAVEFORM_USB_PERMISSION);
-        registerUsbReceiver(filter);
-        if (inputManager != null) {
-            inputManager.registerInputDeviceListener(inputDeviceListener, mainHandler);
-        }
+        startListening(usbReceiver, ACTION_WAVEFORM_USB_PERMISSION);
+    }
+
+    @Override
+    boolean awaitShutdown(UsbWaveformSink sink, long timeoutMs) {
+        return sink.awaitShutdown(timeoutMs);
+    }
+
+    private void unregister(CompanionBinding binding) {
+        binding.sink.setOnFailure(null);
+        binding.sink.setOnTestStateChanged(null);
+        binding.sink.setOnPlaybackChanged(null);
         if (controllerHandler != null) {
-            controllerHandler.addSlotTopologyListener(slotTopologyListener);
-        }
-        if (stopped) {
-            activeInstances.remove(this);
-            if (controllerHandler != null) {
-                controllerHandler.removeSlotTopologyListener(slotTopologyListener);
-            }
-            unregisterListeners();
-            return;
-        }
-        refresh();
-    }
-
-    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
-    private void registerUsbReceiver(IntentFilter filter) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appContext.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            appContext.registerReceiver(usbReceiver, filter);
-        }
-    }
-
-    private void unregisterListeners() {
-        try {
-            appContext.unregisterReceiver(usbReceiver);
-        } catch (RuntimeException ignored) {
-        }
-        if (inputManager != null) {
-            try {
-                inputManager.unregisterInputDeviceListener(inputDeviceListener);
-            } catch (RuntimeException ignored) {
-            }
+            unregister(binding.playerSlot, binding.sink);
         }
     }
 
@@ -248,20 +172,9 @@ public final class UsbWaveformCompanion {
             routeTokens.clear();
             catalog.clear();
         }
-        activeInstances.remove(this);
-        if (controllerHandler != null) {
-            controllerHandler.removeSlotTopologyListener(slotTopologyListener);
-        }
-        if (wasStarted) {
-            unregisterListeners();
-        }
+        stopListening(usbReceiver, wasStarted);
         for (CompanionBinding binding : toStop) {
-            binding.sink.setOnFailure(null);
-            binding.sink.setOnTestStateChanged(null);
-            binding.sink.setOnPlaybackChanged(null);
-            if (controllerHandler != null) {
-                unregister(binding.playerSlot, binding.sink);
-            }
+            unregister(binding);
             binding.sink.stopAsync();
         }
         if (controllerHandler != null) {
@@ -272,83 +185,32 @@ public final class UsbWaveformCompanion {
                 ds.setWaveformUiListener(null);
             }
         }
-        try {
-            ioExecutor.execute(() -> {
-                for (CompanionBinding binding : toStop) {
-                    binding.sink.awaitShutdown(300L);
-                }
-                for (UsbWaveformSink stopping : stoppingCompanions.values()) {
-                    stopping.awaitShutdown(300L);
-                }
-                stoppingCompanions.clear();
-            });
-        } catch (RejectedExecutionException ignored) {
-            stoppingCompanions.clear();
-        }
-        ioExecutor.shutdown();
+        finishShutdown(() -> {
+            for (CompanionBinding binding : toStop) {
+                binding.sink.awaitShutdown(300L);
+            }
+        });
     }
 
-    /**
-     * Releases any active Kishi companion for {@code device} across all active
-     * in-process instances and holds it unclaimed while USB forwarding owns the device.
-     */
+    /** Give USB forwarding exclusive access until the device is returned. */
     public static void releaseActiveDevice(UsbDevice device) {
-        if (device == null) {
-            return;
-        }
-        for (UsbWaveformCompanion companion : activeInstances) {
-            companion.releaseDeviceForForwarding(device);
-        }
+        activeInstances.releaseActiveDevice(device);
     }
 
-    /**
-     * Waits boundedly off the main thread for any tearing-down Kishi companion on
-     * {@code device} to finish {@code releaseInterface} and {@code close} before usbfs attach.
-     */
+    /** Wait off the main thread for every companion to release its USB interface. */
     public static boolean awaitDeviceRelease(UsbDevice device, long timeoutMs) {
-        if (device == null) {
-            return true;
-        }
-        boolean allReleased = true;
-        for (UsbWaveformCompanion companion : activeInstances) {
-            if (!companion.awaitDeviceReleaseLocal(device, timeoutMs)) {
-                allReleased = false;
-            }
-        }
-        return allReleased;
+        return activeInstances.awaitDeviceRelease(device, timeoutMs);
     }
 
-    /** Clears forwarding holds for {@code device} and refreshes routes if still attached. */
     public static void onForwardingEnded(UsbDevice device) {
-        if (device == null || device.getDeviceName() == null) {
-            return;
-        }
-        String key = device.getDeviceName();
-        for (UsbWaveformCompanion companion : activeInstances) {
-            boolean removed;
-            synchronized (companion.stateLock) {
-                removed = companion.forwardedDeviceKeys.remove(key);
-            }
-            if (removed) {
-                companion.refresh();
-            }
-        }
+        activeInstances.onForwardingEnded(device);
     }
 
-    /** Clears all forwarding holds across active instances and refreshes attached devices. */
     public static void clearForwardingHolds() {
-        for (UsbWaveformCompanion companion : activeInstances) {
-            boolean cleared;
-            synchronized (companion.stateLock) {
-                cleared = !companion.forwardedDeviceKeys.isEmpty();
-                companion.forwardedDeviceKeys.clear();
-            }
-            if (cleared) {
-                companion.refresh();
-            }
-        }
+        activeInstances.clearForwardingHolds();
     }
 
+    @Override
     void releaseDeviceForForwarding(UsbDevice device) {
         if (stopped || device == null || device.getDeviceName() == null) {
             return;
@@ -367,12 +229,7 @@ public final class UsbWaveformCompanion {
             }
         }
         if (binding != null) {
-            binding.sink.setOnFailure(null);
-            binding.sink.setOnTestStateChanged(null);
-            binding.sink.setOnPlaybackChanged(null);
-            if (controllerHandler != null) {
-                unregister(binding.playerSlot, binding.sink);
-            }
+            unregister(binding);
             binding.sink.stopAsync();
             catalog.updateAvailability(
                     key, binding.token, WaveformBackendRegistry.Availability.BUSY,
@@ -382,68 +239,8 @@ public final class UsbWaveformCompanion {
         }
     }
 
-    boolean awaitDeviceReleaseLocal(UsbDevice device, long timeoutMs) {
-        if (device == null || device.getDeviceName() == null) {
-            return true;
-        }
-        String key = device.getDeviceName();
-        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
-        CountDownLatch openLatch = inFlightOpens.get(key);
-        if (openLatch != null) {
-            long remainingMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, deadlineNs - System.nanoTime()));
-            try {
-                if (!openLatch.await(remainingMs, TimeUnit.MILLISECONDS)) {
-                    return false;
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        UsbWaveformSink stopping = stoppingCompanions.get(key);
-        if (stopping == null) {
-            return true;
-        }
-        long remainingMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, deadlineNs - System.nanoTime()));
-        boolean finished = stopping.awaitShutdown(remainingMs);
-        if (finished) {
-            stoppingCompanions.remove(key, stopping);
-        }
-        return finished;
-    }
-
-    /** Re-scans attached USB devices and updates passive route snapshots and Kishi companions. */
-    public void refresh() {
-        if (stopped || usbManager == null) {
-            return;
-        }
-        if (!refreshQueued.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            ioExecutor.execute(() -> {
-                refreshQueued.set(false);
-                runRefresh();
-            });
-        } catch (RejectedExecutionException ignored) {
-            refreshQueued.set(false);
-        }
-    }
-
-    private void runRefresh() {
-        if (stopped || usbManager == null) {
-            return;
-        }
-        Map<String, UsbDevice> deviceMap;
-        try {
-            deviceMap = usbManager.getDeviceList();
-        } catch (RuntimeException e) {
-            return;
-        }
-        if (deviceMap == null) {
-            deviceMap = Collections.emptyMap();
-        }
-
+    @Override
+    void refreshDevices(Map<String, UsbDevice> deviceMap) {
         Set<String> seenKeys = new HashSet<>();
         Map<String, DualSenseController> activeDualSenses = new HashMap<>();
         Map<String, Short> dualSenseSlots = new HashMap<>();
@@ -847,9 +644,7 @@ public final class UsbWaveformCompanion {
     private void teardownCompanion(String deviceKey) {
         UsbWaveformSink stopping = stoppingCompanions.get(deviceKey);
         if (stopping != null) {
-            if (stopping.awaitShutdown(300L)) {
-                stoppingCompanions.remove(deviceKey, stopping);
-            }
+            awaitStoppingSink(deviceKey, stopping, 300L);
         }
         CompanionBinding binding;
         synchronized (stateLock) {
@@ -859,12 +654,7 @@ public final class UsbWaveformCompanion {
             }
         }
         if (binding != null) {
-            binding.sink.setOnFailure(null);
-            binding.sink.setOnTestStateChanged(null);
-            binding.sink.setOnPlaybackChanged(null);
-            if (controllerHandler != null) {
-                unregister(binding.playerSlot, binding.sink);
-            }
+            unregister(binding);
             binding.sink.stop();
             stoppingCompanions.remove(deviceKey, binding.sink);
         }
@@ -1000,14 +790,6 @@ public final class UsbWaveformCompanion {
             }
         }
         notifyChanged();
-    }
-
-    @SuppressWarnings("deprecation")
-    private static UsbDevice extractUsbDevice(Intent intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice.class);
-        }
-        return intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
     }
 
     private void notifyChanged() {

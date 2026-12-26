@@ -1,3 +1,4 @@
+/** Android permission prompts for controller rumble. */
 package com.limelight.binding.input.haptics;
 
 import static org.junit.Assert.assertEquals;
@@ -45,7 +46,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /** When Android's question about a controller's USB access comes up: on Nightjar's pages, not over a stream's start. */
@@ -206,7 +206,7 @@ public class RumbleUsbPermissionTest {
         }
     }
 
-    private static void settled(UsbRumbleCompanion companion) throws Exception {
-        ReflectionHelpers.<ExecutorService>getField(companion, "ioExecutor").submit(() -> { }).get(5, TimeUnit.SECONDS);
+    private static void settled(UsbHapticsCompanion<?> companion) throws Exception {
+        companion.ioExecutor.submit(() -> { }).get(5, TimeUnit.SECONDS);
     }
 }
