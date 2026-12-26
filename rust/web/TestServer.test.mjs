@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
 test('SSR transform cache refreshes after file edits and Vite moduleGraph invalidation', async (t) => {
-  const dir = await mkdtemp(join(import.meta.dirname, '.tmp-cache-edit-'));
+  // Parallel repository checks must never see this short-lived source file.
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'rubylight-cache-edit-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const modPath = join(dir, 'sample.ts');
   const modUrl = `/@fs/${modPath.replaceAll('\\', '/')}`;
