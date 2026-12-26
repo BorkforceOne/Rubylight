@@ -1,7 +1,11 @@
 //! Desktop notifications in place of Windows' balloons, with the same held-notice policy.
 use super::Action;
+use super::shared::{
+    launch_failed,
+    notifications::{NOTICES, launch_failure, show_held},
+};
 use anyhow::{Context, Result};
-use butterpollo_session::tray::{NoticeAction, Notices, Post, QueuedNotice};
+use butterpollo_session::tray::{NoticeAction, Post, QueuedNotice};
 use std::{
     collections::HashMap,
     sync::{Mutex, Once, PoisonError, mpsc},
@@ -12,97 +16,17 @@ use zbus::{blocking::Connection, zvariant::Value};
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
-static NOTICES: Mutex<Notices> = Mutex::new(Notices::new());
 /// Keeps notices in the order they reach the desktop. [`NOTICES`] is only ever held briefly.
 static SHOWING: Mutex<()> = Mutex::new(());
 /// The notification that is up, and the questions waiting for an answer.
 static UP: Mutex<Option<u32>> = Mutex::new(None);
 static QUESTIONS: Mutex<Vec<(u32, Action, mpsc::Sender<Action>)>> = Mutex::new(vec![]);
 
-fn notice(title: &str, text: &str, action: Option<NoticeAction>) -> QueuedNotice {
-    QueuedNotice {
-        title: title.to_owned(),
-        text: text.to_owned(),
-        action,
-        request: None,
-    }
-}
-/// Show a notification, if the desktop shows any.
-pub fn notify(title: &str, text: &str) {
-    let _ = post_notice(&notice(title, text, None));
-}
-/// Show pairing request `request`'s notification; clicking it opens the console at the PIN.
-pub fn notify_pairing(request: &str, title: &str, text: &str) {
-    let notice = QueuedNotice {
-        request: Some(request.to_owned()),
-        ..notice(title, text, Some(NoticeAction::EnterPin))
-    };
-    if let Err(error) = post_notice(&notice) {
-        tracing::debug!(%error, "no notification for a pairing request");
-    }
-}
-/// Pairing request `request` ended, so a notification still waiting about it goes.
-pub fn pairing_request_ended(request: &str) {
-    NOTICES.lock().unwrap().request_ended(request);
-}
-/// Show guest join request `request`'s notification; clicking it opens the console.
-pub fn notify_guest_join(request: &str, title: &str, text: &str) {
-    let notice = QueuedNotice {
-        request: Some(request.to_owned()),
-        ..notice(title, text, Some(NoticeAction::GuestJoin))
-    };
-    if let Err(error) = post_notice(&notice) {
-        tracing::debug!(%error, "no notification for a guest join request");
-    }
-}
-/// Guest join request `request` ended, so a notification still waiting about it goes.
-pub fn guest_join_ended(request: &str) {
-    NOTICES.lock().unwrap().request_ended(request);
-}
-/// Called from the host's loop: a launch error nobody answered lets others go up.
-pub fn release_overdue_notices() {
-    let held = NOTICES.lock().unwrap().tick(Instant::now());
-    show_held(held);
-}
-/// When [`release_overdue_notices`] next has something to release.
-pub fn notices_due() -> Option<Instant> {
-    NOTICES.lock().unwrap().due()
-}
-/// Show a notification, or say why it could not be shown.
-pub fn try_notify(title: &str, text: &str) -> Result<()> {
-    post_notice(&notice(title, text, None))
-}
 /// Keep the detached stream open until the user chooses to end it.
 pub fn launch_error(app: &str, code: u32) {
-    super::launch_failed(app);
-    let text = format!(
-        "{app} closed right after it started (exit code {}). Open the tray menu to end the stream.",
-        code as i32
-    );
-    if let Err(error) = post_notice(&notice("Launch failed", &text, Some(NoticeAction::QuitApp))) {
+    launch_failed(app);
+    if let Err(error) = post_notice(&launch_failure(app, code)) {
         tracing::warn!(%error, "no notification for a launch error");
-    }
-}
-pub(super) fn app_changed() {
-    let held = NOTICES.lock().unwrap().app_changed();
-    show_held(held);
-}
-/// Put up notices that waited for a launch error's notification to go, on a thread of their own.
-fn show_held(held: Vec<QueuedNotice>) {
-    if held.is_empty() {
-        return;
-    }
-    let shown = std::thread::Builder::new()
-        .name("tray-notices".into())
-        .spawn(move || {
-            for notice in &held {
-                if let Err(error) = post_notice(notice) {
-                    tracing::warn!(%error, title = %notice.title, "no notification for a held notice");
-                }
-            }
-        });
-    if let Err(error) = shown {
-        tracing::warn!(%error, "no thread for held notifications");
     }
 }
 /// Never activate a desktop shell from a pairing request. On headless systems
@@ -120,7 +44,7 @@ fn notification_bus() -> Result<Connection> {
     Ok(bus)
 }
 
-fn post_notice(notice: &QueuedNotice) -> Result<()> {
+pub(super) fn post_notice(notice: &QueuedNotice) -> Result<()> {
     let bus = notification_bus()?;
     listen(&bus);
     let showing = SHOWING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -265,13 +189,7 @@ pub(super) fn confirm_then(action: Action, sender: &mpsc::Sender<Action>) {
             "Stop all streams and restore the displays?".to_owned(),
             "Stop streams",
         ),
-        Action::QuitApp => (
-            super::with_app(|shown| match shown.app.as_deref() {
-                Some(app) => format!("Quit {app}?"),
-                None => "Quit the running app?".to_owned(),
-            }),
-            "Quit app",
-        ),
+        Action::QuitApp => (super::app().quit_question(), "Quit app"),
         Action::Restart => (
             "Restart Rubylight? Running streams will end.".to_owned(),
             "Restart",

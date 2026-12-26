@@ -58,8 +58,9 @@ class Plan(unittest.TestCase):
                                 'rust/core/README.md', 'rust/release/e2e.py', 'www/src/lib/theme.ts')
         self.assertEqual(set(planned), {'app', 'arch-check', 'web', 'www', 'tools-py', 'release-py', 'client-scripts'})
 
-    def test_shared_opus_sources_select_both_io_crates(self):
-        for path in ('rust/core/src/opus.rs', 'rust/core/src/opus/tests.rs'):
+    def test_shared_sources_select_both_io_crates(self):
+        for path in ('rust/core/src/opus.rs', 'rust/core/src/opus/tests.rs',
+                     'rust/core/src/tray/mod.rs', 'rust/core/src/tray/notifications.rs'):
             for platform, crate in (('linux', 'rubylight-linux-io'), ('win32', 'butterpollo-win-io')):
                 with self.subTest(path=path, platform=platform):
                     planned, unchecked = dev.plan([path], ROOT, platform=platform, local=True)
@@ -1722,6 +1723,7 @@ class LinuxTier0(unittest.TestCase):
                      'rust/windows/io/src/tray.rs',
                      'rust/core/session/src/tray.rs',
                      'rust/core/session/src/tray/status.rs',
+                     'rust/core/src/tray/mod.rs',
                      'rust/linux/io/src/tray.rs',
                      'rust/core/session/src/workstation/provider/approval/text.rs',
                      'rust/core/session/src/workstation/provider/tests/consent.rs',

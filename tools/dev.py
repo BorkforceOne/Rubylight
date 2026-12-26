@@ -98,7 +98,7 @@ WORKSTATION_INPUTS = (
     'rust/host/stream/src/workstation.rs', 'rust/host/stream/src/workstation/',
     'rust/host/stream/src/runtime.rs', 'rust/host/stream/src/nvhttp/launch.rs',
     'rust/core/session/src/nucleus/mode.rs',
-    'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/',
+    'rust/core/session/src/tray.rs', 'rust/core/session/src/tray/', 'rust/core/src/tray/',
     'rust/windows/io/src/tray.rs', 'rust/linux/io/src/tray.rs',
     'rust/windows/graphics/src/capture/wgc/exact.rs',
     'rust/windows/io/src/workstation.rs', 'rust/windows/io/src/workstation/',
@@ -537,8 +537,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             hit = True
             if d.startswith('rust/core') or d.startswith('rust/host') or d == 'rust/transport':
                 interop_hit = True
-        # Both I/O crates compile the same Opus module via #[path].
-        if under(path, ('rust/core/src/opus.rs', 'rust/core/src/opus/')):
+        # Both I/O crates compile these modules via #[path].
+        if under(path, ('rust/core/src/opus.rs', 'rust/core/src/opus/', 'rust/core/src/tray/')):
             host_dirs.update({'rust/linux/io', 'rust/windows/io'} & host.keys())
         if path == 'rust/linux/limiter/src/file.rs' and 'rust/linux/io' in host:
             host_dirs.add('rust/linux/io')
