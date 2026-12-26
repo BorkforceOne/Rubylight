@@ -18,12 +18,19 @@ import com.limelight.utils.UiHelper;
  * accessible per-option help button.
  */
 public class MaterialListPreference extends ListPreference {
+    private Runnable page;
+
     public MaterialListPreference(Context context, AttributeSet attrs) {
         super(context, attrs);
         // The row shows the chosen value; the explanation opens from the picker's Help button.
         if (getDialogMessage() == null) {
             setDialogMessage(getSummary());
         }
+    }
+
+    /** The row shows the value as any other and leads to a page where it is chosen, instead of a list over this one. */
+    void setPage(Runnable page) {
+        this.page = page;
     }
 
     private void showHelp() {
@@ -74,6 +81,10 @@ public class MaterialListPreference extends ListPreference {
 
     @Override
     protected void showDialog(Bundle state) {
+        if (page != null) {
+            page.run();
+            return;
+        }
         if (SettingsPreviews.has(getKey()) && getEntries() != null) {
             // Its choices are cards with the picture of what each does; the value is stored as from the list.
             SettingsPreviews.pick(this, getDialogMessage() == null ? null : this::showHelp, which -> {

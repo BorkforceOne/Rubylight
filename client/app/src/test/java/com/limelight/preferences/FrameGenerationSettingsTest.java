@@ -66,6 +66,21 @@ public class FrameGenerationSettingsTest {
         assertTrue(key, ((CompoundButton) row(key)).isChecked());
     }
 
+    /** The way a tap on the row goes: the platform's own click after the listener's. */
+    @Test
+    public void theRowInTheSettingsOpensThePageAndNoListOverIt() {
+        try (ActivityController<StreamSettings> settings = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            android.preference.Preference row = SettingsStructureTest.open(settings.get(), "video").findPreference("list_frame_generation");
+            org.robolectric.shadows.ShadowDialog.reset();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(android.preference.Preference.class, row, "performClick",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.preference.PreferenceScreen.class, null));
+            assertEquals(FrameGenerationSettings.class.getName(),
+                    shadowOf(settings.get()).getNextStartedActivity().getComponent().getClassName());
+            assertNull("one page, once", shadowOf(settings.get()).getNextStartedActivity());
+            assertNull(org.robolectric.shadows.ShadowDialog.getLatestDialog());
+        }
+    }
+
     @Test
     public void everyKindIsThereAndEachBringsItsOwnRows() {
         DeviceFramesFixtures.addBoth(context);

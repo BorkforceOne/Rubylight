@@ -476,17 +476,14 @@ final class StreamSettingsRowBindings {
             StreamSettingsSearchAndSummaries.updateCodecSummary(fragment, codec, codec.getValue(), (Boolean) value);
             return true;
         });
-        ListPreference generation = (ListPreference) fragment.findPreference(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING);
+        MaterialListPreference generation = (MaterialListPreference) fragment.findPreference(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING);
         // Its row names the choice as the stream menu does and leads to a page: Lossless Scaling's needs a file there
         FrameGenerationChoice[] kinds = FrameGenerationChoice.values();
         CharSequence[] kindValues = new CharSequence[kinds.length];
         for (int i = 0; i < kinds.length; i++) kindValues[i] = kinds[i].value;
         generation.setEntries(FrameGenerationChoice.names(activity, java.util.Arrays.asList(kinds)));
         generation.setEntryValues(kindValues);
-        generation.setOnPreferenceClickListener(preference -> {
-            fragment.startActivity(new Intent(activity, FrameGenerationSettings.class));
-            return true;
-        });
+        generation.setPage(() -> fragment.startActivity(new Intent(activity, FrameGenerationSettings.class)));
         // The screen row opens Video. Replacing custom video settings needs a separate confirmation.
         Preference simpleScreen = fragment.findPreference("simple_screen");
         if (simpleScreen != null) {
