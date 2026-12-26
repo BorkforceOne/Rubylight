@@ -749,6 +749,43 @@ public class SteamController2026DriverTest {
     }
 
     @Test
+    public void resetAlreadyTakenByWriterCannotReachTheNextControllerOnThePuck() throws Exception {
+        UsbDevice puck = sc26Device("/dev/bus/usb/001/083", SteamController2026Driver.PRODUCT_ID_PUCK);
+        SteamController2026Driver driver = new SteamController2026Driver(puck,
+                Shadow.newInstanceOf(UsbDeviceConnection.class), 6, listener);
+        driver.watchdogRefreshMs = 60_000L;
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            byte[] state = wirelessState(0);
+            driver.handleReport(state, state.length);
+            Thread writer = ReflectionHelpers.getField(driver, "outputThread");
+            Object usbWriteLock = ReflectionHelpers.getField(driver, "usbWriteLock");
+            synchronized (usbWriteLock) {
+                driver.steamSettings(SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, new byte[0]);
+                // Wait for the task to leave the queue and block on this very lock.
+                UsbPads.await(() -> writer.getState() == Thread.State.BLOCKED);
+                driver.handleReport(new byte[]{SteamController2026Driver.WIRELESS_EVENT_REPORT_ID,
+                        SteamController2026Driver.WIRELESS_EVENT_DISCONNECT}, 2);
+                driver.handleReport(state, state.length);
+                assertEquals(2, listener.count("added"));
+            }
+            // The new controller can send output. Its write also fences the dequeued reset.
+            driver.rumble((short) 1, (short) 2);
+            UsbPads.await(() -> !UsbPads.Connection.outputs.isEmpty());
+            assertArrayEquals(SteamController2026Driver.buildRumbleReport((short) 1, (short) 2),
+                    UsbPads.Connection.outputs.get(0));
+            assertEquals(0, countSent(SteamController2026Driver.buildFeatureRequest(
+                    SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS)));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
     public void idlePuckStaysOpenWithoutAnnouncingUntilControllerLinksAndHandlesDisconnect() throws Exception {
         UsbDevice puck = sc26Device("/dev/bus/usb/001/032", SteamController2026Driver.PRODUCT_ID_PUCK);
         UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
@@ -1353,6 +1390,25 @@ public class SteamController2026DriverTest {
             service.destroy();
             service = null;
         }
+    }
+
+    @Test
+    public void liveBluetoothLinkDoesNotClaimNamedUsbOrPuckEvents() {
+        com.limelight.Game game = Robolectric.buildActivity(com.limelight.Game.class).get();
+        SteamControllerBleManager manager = new SteamControllerBleManager(app, listener, true);
+        SteamControllerBleDriver ble = new SteamControllerBleDriver(0x5C00, listener, null, null, true);
+        ReflectionHelpers.setField(ble, "linkReady", true);
+        ReflectionHelpers.setField(ble, "stateReportReceived", true);
+        java.util.Map<String, SteamControllerBleDriver> drivers = ReflectionHelpers.getField(manager, "drivers");
+        drivers.put("linked", ble);
+        ReflectionHelpers.setField(game, "steamControllerBleManager", manager);
+        assertTrue(manager.hasLiveLink());
+
+        int valve = SteamController2026Driver.VALVE_VENDOR_ID;
+        assertFalse(isLizardEvent(game, inputDevice("Steam Controller", valve, SteamController2026Driver.PRODUCT_ID_USB)));
+        assertFalse(isLizardEvent(game, inputDevice("Steam Controller", valve, SteamController2026Driver.PRODUCT_ID_PUCK)));
+        assertTrue(isLizardEvent(game, inputDevice("other", valve, SteamController2026Driver.PRODUCT_ID_BLE)));
+        assertTrue(isLizardEvent(game, inputDevice("Steam Controller", 0, 0)));
     }
 
     private static boolean isLizardEvent(com.limelight.Game game, InputDevice device) {

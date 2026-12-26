@@ -542,9 +542,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
      * them, as {@code jlobue10/moonlight-android} ({@code Game.java}, GPL-3.0) does.
      */
     public static boolean drivesSteamController(int vendorId, int productId) {
-        if (vendorId != SteamController2026Driver.VALVE_VENDOR_ID
-                || (productId != SteamController2026Driver.PRODUCT_ID_USB
-                        && productId != SteamController2026Driver.PRODUCT_ID_PUCK)) {
+        if (!SteamController2026Driver.isUsbOrPuck(vendorId, productId)) {
             return false;
         }
         boolean found = false;

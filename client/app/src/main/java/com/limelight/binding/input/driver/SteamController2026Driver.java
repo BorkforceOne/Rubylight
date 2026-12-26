@@ -251,6 +251,9 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     private Thread outputThread;
     private volatile boolean stopped;
     private volatile boolean linked;
+    // The puck keeps its USB handle across wireless links. Clearing the queues
+    // on disconnect cannot recall a command already taken by the writer.
+    private volatile long linkGeneration;
     private boolean started;
     private boolean closed;
     private boolean added;
@@ -315,11 +318,12 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         return isPuck() && !stopped;
     }
 
+    public static boolean isUsbOrPuck(int vendorId, int productId) {
+        return vendorId == VALVE_VENDOR_ID && (productId == PRODUCT_ID_USB || productId == PRODUCT_ID_PUCK);
+    }
+
     public static boolean isSc26Device(int vendorId, int productId) {
-        return vendorId == VALVE_VENDOR_ID
-                && (productId == PRODUCT_ID_USB
-                || productId == PRODUCT_ID_BLE
-                || productId == PRODUCT_ID_PUCK);
+        return isUsbOrPuck(vendorId, productId) || (vendorId == VALVE_VENDOR_ID && productId == PRODUCT_ID_BLE);
     }
 
     /** Returns whether {@code controller} is a direct SC26 driver (USB/Puck or Bluetooth LE). */
@@ -987,20 +991,10 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         }
     }
 
-    private void enqueueOutput(Runnable task, boolean dropOldestIfFull) {
-        if (stopped || !linked) {
-            return;
-        }
+    private void enqueueOutput(long generation, Runnable task) {
         synchronized (outputLock) {
-            if (stopped || !linked) {
+            if (stopped || !linked || generation != linkGeneration || outputQueue.size() >= MAX_OUTPUT_QUEUE) {
                 return;
-            }
-            if (outputQueue.size() >= MAX_OUTPUT_QUEUE) {
-                if (dropOldestIfFull) {
-                    outputQueue.pollFirst();
-                } else {
-                    return;
-                }
             }
             outputQueue.addLast(task);
             outputLock.notify();
@@ -1026,9 +1020,14 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             // it, so a gyro that something switched off comes back within a second.
             long watchdogNs = Math.max(1L, watchdogRefreshMs) * 1_000_000L;
             if (linked && System.nanoTime() - lastWatchdogNs >= watchdogNs) {
-                lastWatchdogNs = System.nanoTime();
-                sendFeatureReport(buildLinkKeepAliveReport(imuActive));
+                synchronized (usbWriteLock) {
+                    if (linked) {
+                        lastWatchdogNs = System.nanoTime();
+                        sendFeatureReport(buildLinkKeepAliveReport(imuActive));
+                    }
+                }
             }
+            long generation;
             Runnable next = null;
             int hapticLen = 0;
             byte[] rumbleReport = null;
@@ -1069,6 +1068,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                 if (stopped) {
                     return;
                 }
+                generation = linkGeneration;
                 if (!hapticQueue.isEmpty()) {
                     HapticSlot slot = hapticQueue.pollFirst();
                     hapticLen = slot.len;
@@ -1085,16 +1085,17 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                     }
                 }
             }
-            if (hapticLen > 0) {
-                if (linked) {
+            // The new controller's setup uses this same lock. Check the link
+            // after any wait for USB, without holding outputLock during I/O.
+            synchronized (usbWriteLock) {
+                if (!linked || generation != linkGeneration) {
+                    continue;
+                }
+                if (hapticLen > 0) {
                     sendHapticReport(hapticScratch, hapticLen, false);
-                }
-            } else if (next != null) {
-                if (linked) {
+                } else if (next != null) {
                     next.run();
-                }
-            } else if (rumbleReport != null) {
-                if (linked) {
+                } else if (rumbleReport != null) {
                     lastRumbleNs = System.nanoTime();
                     sendHapticSync(rumbleReport);
                 }
@@ -1208,6 +1209,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     @Override
     public void steamHaptic(byte[] report) {
+        long generation = linkGeneration;
         if (stopped || !linked || report == null || report.length == 0) {
             return;
         }
@@ -1216,7 +1218,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return;
         }
         synchronized (outputLock) {
-            if (stopped || !linked) {
+            if (stopped || !linked || generation != linkGeneration) {
                 return;
             }
             steamHapticActive = true;
@@ -1246,6 +1248,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
      */
     @Override
     public void steamSettings(byte command, byte[] triples) {
+        long generation = linkGeneration;
         if (stopped || !linked) {
             return;
         }
@@ -1253,11 +1256,11 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return;
         }
         if (command == CMD_LOAD_DEFAULT_SETTINGS) {
-            enqueueOutput(() -> {
+            enqueueOutput(generation, () -> {
                 if (sendFeatureReport(buildFeatureRequest(CMD_LOAD_DEFAULT_SETTINGS))) {
                     sendFeatureReport(buildLinkSettingsReport(imuActive));
                 }
-            }, false);
+            });
             return;
         }
         byte[] kept = filterHostSettingsTriples(triples);
@@ -1265,17 +1268,18 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return;
         }
         byte[] feature = encodeSettingsFeatureReport(command, kept);
-        enqueueOutput(() -> sendFeatureReport(feature), false);
+        enqueueOutput(generation, () -> sendFeatureReport(feature));
     }
 
     @Override
     public void setMotionEventState(byte motionType, short reportRateHz) {
+        long generation = linkGeneration;
         if (stopped || !linked) {
             return;
         }
         byte[] imuRequest = null;
         synchronized (outputLock) {
-            if (stopped || !linked) {
+            if (stopped || !linked || generation != linkGeneration) {
                 return;
             }
             Boolean wantImu = updateMotionState(motionType, reportRateHz & 0xFFFF);
@@ -1290,17 +1294,18 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         }
         if (imuRequest != null) {
             byte[] req = imuRequest;
-            enqueueOutput(() -> sendFeatureReport(req), false);
+            enqueueOutput(generation, () -> sendFeatureReport(req));
         }
     }
 
     @Override
     public void rumble(short lowFreqMotor, short highFreqMotor) {
+        long generation = linkGeneration;
         if (stopped || !linked || steamHapticActive) {
             return;
         }
         synchronized (outputLock) {
-            if (stopped || !linked || steamHapticActive) {
+            if (stopped || !linked || generation != linkGeneration || steamHapticActive) {
                 return;
             }
             if (rumbleLow == lowFreqMotor && rumbleHigh == highFreqMotor
@@ -1440,6 +1445,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             stateSilentMs = 0;
         }
         synchronized (outputLock) {
+            linkGeneration++;
             accelIntervalNs = 0L;
             gyroIntervalNs = 0L;
             lastAccelNs = 0L;

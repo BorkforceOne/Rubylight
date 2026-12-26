@@ -3,6 +3,7 @@ package com.limelight;
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureProvider;
+import com.limelight.binding.input.driver.SteamController2026Driver;
 import com.limelight.binding.input.driver.SteamControllerBleManager;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.pad.PointerMove;
@@ -750,13 +751,14 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
             return false;
         }
         // On a cable or the puck Android keeps the keyboard and mouse the controller's firmware plays.
-        if (UsbDriverService.drivesSteamController(device.getVendorId(), device.getProductId())) {
-            return true;
+        // A live Bluetooth link can have the same name as an unclaimed USB controller.
+        if (SteamController2026Driver.isUsbOrPuck(device.getVendorId(), device.getProductId())) {
+            return UsbDriverService.drivesSteamController(device.getVendorId(), device.getProductId());
         }
         return steamControllerBleManager != null
                 && steamControllerBleManager.hasLiveLink()
-                && ((device.getVendorId() == com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID
-                        && device.getProductId() == com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_BLE)
+                && ((device.getVendorId() == SteamController2026Driver.VALVE_VENDOR_ID
+                        && device.getProductId() == SteamController2026Driver.PRODUCT_ID_BLE)
                     || SteamControllerBleManager.looksLikeSteamControllerName(device.getName()));
     }
 
