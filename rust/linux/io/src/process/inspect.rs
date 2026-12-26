@@ -148,6 +148,24 @@ pub(super) fn windows_start(command: &str) -> Option<&str> {
     }
     opens_through_shell(command_target(rest)).then_some(rest)
 }
+/// Only a command that starts Steam itself can ask the desktop client to exit.
+/// A library tag or a Steam URL in another program's arguments is insufficient.
+pub fn steam_command(line: &str) -> bool {
+    let line = windows_start(line).unwrap_or(line);
+    let target = command_target(line);
+    crate::steam::is_game(target)
+        || target == butterpollo_session::steam_big_picture::OPEN_URI
+        || crate::library::store(Path::new(target), &words(command_arguments(line)))
+            == Some("steam")
+}
+
+#[test]
+fn gamescope_does_not_close_steam_for_a_reference_in_an_argument() {
+    assert!(steam_command(r#"cmd /c start "" steam://rungameid/570"#));
+    assert!(steam_command("steam -gamepadui"));
+    assert!(!steam_command("echo steam://rungameid/570"));
+}
+
 /// The command for the shell. URLs go to Steam itself when they are Steam's and it is installed,
 /// since `xdg-open` returns before the handler has them; other URLs and desktop entries are
 /// opened as the desktop opens them.

@@ -656,6 +656,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed("gamescope") && parse_boolean(&next.values["gamescope"]).is_none() {
         bail!("gamescope must be true or false");
     }
+    if changed("gamescope_close_steam")
+        && parse_boolean(&next.values["gamescope_close_steam"]).is_none()
+    {
+        bail!("gamescope_close_steam must be true or false");
+    }
     if changed("steam_big_picture") && parse_boolean(&next.values["steam_big_picture"]).is_none() {
         bail!("steam_big_picture must be true or false");
     }
@@ -934,6 +939,10 @@ impl Config {
     /// Run games in a private Gamescope display on Linux (`gamescope`, off by default).
     pub fn gamescope(&self) -> bool {
         self.boolean("gamescope", false)
+    }
+    /// Close idle Steam before a Gamescope game on Linux (`gamescope_close_steam`, off by default).
+    pub fn gamescope_close_steam(&self) -> bool {
+        self.boolean("gamescope_close_steam", false)
     }
     /// Whether Steam-mediated library games automatically open and close Steam Big Picture (`steam_big_picture`, off by default).
     pub fn steam_big_picture(&self) -> bool {

@@ -29,6 +29,8 @@ pub use artwork::{artwork, hashed_store_portrait_url, hero_artwork, store_portra
 use collections::collections_file;
 pub use collections::{Collections, LastCollections, MAX_FAILED_COLLECTION_READS, collections};
 pub use downloads::downloading;
+#[cfg(target_os = "linux")]
+pub use downloads::downloads_idle;
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
 pub use sync::{
     FALLBACK_IMAGE, Settings, app_id_of, canonical_uuid, command_is_shortcut, game_of, id_names,

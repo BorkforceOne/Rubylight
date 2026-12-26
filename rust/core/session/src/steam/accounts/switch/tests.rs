@@ -1107,3 +1107,54 @@ fn a_finished_change_goes_back_by_itself_only_when_the_owner_wants_it() {
     };
     assert!(!given_up.due(true));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn gamescope_only_asks_idle_steam_once_without_changing_accounts() {
+    let mut steam = Fake::default();
+    close_for_gamescope(&mut steam).unwrap();
+    assert_eq!(steam.client, Client::Closed);
+    assert_eq!(steam.ms, 3000);
+    close_for_gamescope(&mut steam).unwrap();
+    assert_eq!(steam.did, ["close"]);
+    let mut stuck = Fake {
+        closes: None,
+        ..Fake::default()
+    };
+    assert!(close_for_gamescope(&mut stuck).is_err());
+    assert_eq!(stuck.did, ["close"]);
+    assert_eq!(stuck.clock(), CLOSES);
+    for mut pc in [
+        Fake {
+            user: None,
+            ..Fake::default()
+        },
+        Fake {
+            client: Client::Starting,
+            ..Fake::default()
+        },
+        Fake {
+            client: Client::SignedOut,
+            ..Fake::default()
+        },
+        Fake {
+            game_until: 1,
+            ..Fake::default()
+        },
+        Fake {
+            says: false,
+            ..Fake::default()
+        },
+        Fake {
+            person: true,
+            ..Fake::default()
+        },
+        Fake {
+            download: true,
+            ..Fake::default()
+        },
+    ] {
+        assert!(close_for_gamescope(&mut pc).is_err());
+        assert!(pc.did.is_empty());
+    }
+}

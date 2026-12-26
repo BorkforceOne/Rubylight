@@ -27,6 +27,7 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));
   assert.equal(linux.get('gamescope').default, false);
+  assert.equal(linux.get('gamescope_close_steam').default, false);
   assert.equal(settings.has('gamescope'), false);
   const choices = key => linux.get(key).control.options.map(option => option.value);
   assert.deepEqual(choices('encoder'), ['auto', 'amf', 'nvenc', 'qsv', 'pyrowave', 'software']);
@@ -1200,7 +1201,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 283);
+  assert.equal(parts.length, 284);
 });
 
 test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {

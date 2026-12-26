@@ -458,6 +458,7 @@ keys = [
   "quick_suspend",
   "launch_curtain",
   "gamescope",
+  "gamescope_close_steam",
   "steam_big_picture",
   "steam_account",
   "steam_account_return",
@@ -4268,6 +4269,19 @@ description = "Leave the desktop free while you play at the streaming device’s
 control = { kind = "toggle" }
 rust_accessor = { kind = "bool", method = "gamescope", doc = "Run games in a private Gamescope display on Linux (`gamescope`, off by default)." }
 validate = { kind = "bool", error = "gamescope must be true or false" }
+
+[[setting]]
+key = "gamescope_close_steam"
+part = "library"
+type = "bool"
+default = false
+category = "library"
+group = "App behavior"
+label = "Close idle Steam before a Gamescope game"
+description = "Ask Steam to exit so the private display can start it. Leave off to keep Steam open on the desktop."
+control = { kind = "toggle" }
+rust_accessor = { kind = "bool", method = "gamescope_close_steam", doc = "Close idle Steam before a Gamescope game on Linux (`gamescope_close_steam`, off by default)." }
+validate = { kind = "bool", error = "gamescope_close_steam must be true or false" }
 
 [[setting]]
 key = "steam_big_picture"

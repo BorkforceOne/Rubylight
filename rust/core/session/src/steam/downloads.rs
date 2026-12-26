@@ -24,6 +24,27 @@ pub fn downloading(roots: &[PathBuf]) -> bool {
         })
 }
 
+/// A Gamescope handoff requires positive evidence that every library is idle.
+#[cfg(target_os = "linux")]
+pub fn downloads_idle(root: &std::path::Path) -> bool {
+    let mut scan = super::Discovery::default();
+    let libraries = super::libraries_checked(&[root.to_owned()], &mut scan);
+    !scan.incomplete
+        && !libraries.is_empty()
+        && libraries.iter().all(|apps| {
+            super::manifests_checked(apps).is_some_and(|paths| {
+                paths.iter().all(|path| {
+                    read_capped(path).is_ok_and(|text| {
+                        Vdf::parse(&text)
+                            .at(&["AppState", "StateFlags"])
+                            .and_then(Vdf::number)
+                            .is_some_and(|flags| !in_progress(flags))
+                    })
+                })
+            })
+        })
+}
+
 fn in_progress(flags: u64) -> bool {
     flags & (UPDATE_RUNNING | UPDATE_STARTED) != 0 && flags & UPDATE_PAUSED == 0
 }
@@ -51,7 +72,15 @@ mod tests {
             write(id, flags);
         }
         assert!(!downloading(&roots));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(!downloads_idle(&roots[0]));
+            write(40, "4");
+            assert!(downloads_idle(&roots[0]));
+        }
         write(20, "1026");
+        #[cfg(target_os = "linux")]
+        assert!(!downloads_idle(&roots[0]));
         assert!(downloading(&roots));
     }
 }

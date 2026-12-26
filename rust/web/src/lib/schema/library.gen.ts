@@ -69,6 +69,15 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'gamescope_close_steam',
+    label: 'Close idle Steam before a Gamescope game',
+    description: 'Ask Steam to exit so the private display can start it. Leave off to keep Steam open on the desktop.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'toggle' },
+    default: false,
+  },
+  {
     key: 'steam_big_picture',
     label: 'Open Steam Big Picture for Steam games',
     description: 'Enter Steam Big Picture before launching Steam library games and exit it cleanly when the game closes. Leave off for desktop Steam.',
