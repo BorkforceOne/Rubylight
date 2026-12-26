@@ -64,7 +64,7 @@ final class AudioOutputSupport {
     static void moveTrack(AudioTrack track, AudioDeviceInfo device) {
         if (track == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
         try {
-            track.setPreferredDevice(device);
+            if (!track.setPreferredDevice(device)) LimeLog.warning("Audio output: Android refused to move the track");
         } catch (RuntimeException released) {
             LimeLog.warning("Audio output: the track could not move: " + released.getMessage());
         }
@@ -497,15 +497,8 @@ final class AudioOutputSupport {
         }
     }
 
-    /** Device type the AudioTrack is routed to, or -1 while it is not routed yet. */
-    static int routedTrackType(AudioTrack current) {
-        if (current == null) return -1;
-        try {
-            AudioDeviceInfo device = current.getRoutedDevice();
-            return device == null ? -1 : device.getType();
-        } catch (RuntimeException e) {
-            return -1;
-        }
+    static boolean isHdmi(int type) {
+        return type == AudioDeviceInfo.TYPE_HDMI || type == AudioDeviceInfo.TYPE_HDMI_ARC || type == TYPE_HDMI_EARC;
     }
 
     /** {id, type} of every attached output, the fallback when the routed device is unknown. */

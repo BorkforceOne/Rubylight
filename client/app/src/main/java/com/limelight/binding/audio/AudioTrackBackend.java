@@ -43,6 +43,10 @@ final class AudioTrackBackend {
     private boolean audioFxWanted;
     private long nextRecreateAt, nextWriteWarningAt;
     private int failedWrites;
+    // A display mode switch can replace the HDMI sink just after play(), without failing a write.
+    private static final int STARTUP_REPORTS = 6;
+    private int routeChecks, lastHdmi, retriedHdmi;
+    private int listedChannels;
     // What the AudioTrack really got, for the problem report: granted mode, output burst, smallest buffer we allow.
     private int perfMode = -1, outputBurst, floorFrames, minBufferFrames;
 
@@ -59,7 +63,65 @@ final class AudioTrackBackend {
     /** Moves the playing track to {@code device}, or back to Android's own choice with null. */
     void moveTo(AudioDeviceInfo device) {
         AudioOutputSupport.moveTrack(track, device);
+        beginRouteChecks();
+    }
+
+    private void beginRouteChecks() {
+        routeChecks = renderer.channels > 2 && !renderer.isPlacedHere() ? STARTUP_REPORTS : 0;
+        lastHdmi = retriedHdmi = listedChannels = 0;
         renderer.refreshRoute(-1);
+    }
+
+    /** Follow HDMI replacement on the existing surround track. Never stop, flush or change its format. */
+    int refreshRoute(String preference, int[][] attached) {
+        AudioDeviceInfo routed;
+        try {
+            routed = track == null ? null : track.getRoutedDevice();
+        } catch (RuntimeException unavailable) {
+            return -1;
+        }
+        int type = routed == null ? -1 : routed.getType();
+        if (routeChecks == 0) return type;
+        int previous = lastHdmi;
+        if (routed != null) lastHdmi = AudioOutputSupport.isHdmi(type) ? routed.getId() : 0;
+        int maximum = 0;
+        try {
+            // Android can include Dolby in these counts. They describe the sink, not the wire format.
+            if (routed != null) {
+                for (int count : routed.getChannelCounts()) maximum = Math.max(maximum, count);
+            }
+        } catch (RuntimeException unavailable) {
+            // Some devices do not report the new sink's formats while it is connecting.
+        }
+        if (previous != lastHdmi || maximum != listedChannels) {
+            listedChannels = maximum;
+            LimeLog.info("AudioTrack: " + renderer.channels + " channels, routed " + AudioDiagnostics.typeName(type)
+                    + (maximum == 0 ? ", output channels unknown" : ", output lists up to " + maximum + " channels"));
+        }
+        // The first buffer report can immediately follow play(). Let Android finish choosing its route.
+        if (routeChecks < STARTUP_REPORTS) followHdmi(preference, attached);
+        return type;
+    }
+
+    private void followHdmi(String preference, int[][] attached) {
+        boolean automatic = AudioOutputSupport.OUTPUT_AUTO.equals(preference);
+        if (automatic ? lastHdmi == 0 : !AudioOutputSupport.OUTPUT_HDMI.equals(preference)) return;
+        int replacement = 0;
+        for (int[] output : attached) {
+            if (!AudioOutputSupport.isHdmi(output[1])) continue;
+            if (output[0] == lastHdmi || output[0] == retriedHdmi) return;
+            replacement = output[0];
+        }
+        if (replacement == 0) return;
+        // Automatic normally returns null. Preserve its exception for a USB controller that would
+        // take over the sound, and remember the actual choice when more than one HDMI output exists.
+        AudioDeviceInfo target = renderer.preferredOutputDevice();
+        if (!automatic && (target == null || !AudioOutputSupport.isHdmi(target.getType()))) return;
+        if (target != null) replacement = target.getId();
+        if (replacement == retriedHdmi || replacement == lastHdmi) return;
+        retriedHdmi = replacement;
+        LimeLog.info("AudioTrack: requesting the surround output again (" + preference + ")");
+        AudioOutputSupport.moveTrack(track, target);
     }
 
     /** Applies client-side local stream gain ({@code 0.0f..=1.0f}) to the active PCM AudioTrack. */
@@ -195,11 +257,13 @@ final class AudioTrackBackend {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     AudioDeviceInfo preferred = renderer.preferredOutputDevice();
                     if (preferred != null) {
-                        created.setPreferredDevice(preferred);
+                        if (!created.setPreferredDevice(preferred)) {
+                            LimeLog.warning("AudioTrack: Android refused the preferred output before playback");
+                        }
                     }
                 }
                 created.play();
-                renderer.refreshRoute(-1);
+                beginRouteChecks();
 
                 // Successfully created working AudioTrack. We're done here.
                 LimeLog.info("Audio track configuration: " + bufferSize + " " + lowLatency + ", buffer " + renderer.reserveFrames +
@@ -359,6 +423,10 @@ final class AudioTrackBackend {
     void tune(long now) {
         AudioTrack current = track;
         if (current == null) return;
+        if (routeChecks > 0) {
+            renderer.refreshRoute(-1);
+            routeChecks--;
+        }
         int underruns = current.getUnderrunCount();
         if (renderer.bufferPolicy != null) {
             int target = renderer.bufferPolicy.sample(underruns, now);
@@ -379,7 +447,7 @@ final class AudioTrackBackend {
     }
 
     private void report(int underruns) {
-        renderer.resolveRoute(-1);
+        if (routeChecks == 0) renderer.resolveRoute(-1);
         ProblemReport.setAudioDiagnostics(AudioOutputSupport.trackDiagnostics(
                 renderer.sampleRate, renderer.channels, renderer.samplesPerFrame,
                 track.getBufferSizeInFrames(), track.getBufferCapacityInFrames(), underruns,
@@ -418,6 +486,7 @@ final class AudioTrackBackend {
     private String pathDetails() {
         return ", perfMode=" + AudioBufferPolicy.perfModeName(perfMode) + ", outputBurst=" + outputBurst +
                 ", minBufferFrames=" + minBufferFrames + ", floorFrames=" + floorFrames +
+                (listedChannels > 0 ? ", outputListedMaxChannels=" + listedChannels : "") +
                 (renderer.passthroughPcm ? ", passthroughPcm=true" : "");
     }
 }

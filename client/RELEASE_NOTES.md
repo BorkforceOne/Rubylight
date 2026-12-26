@@ -14,7 +14,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 ### Thank you!
 
-- **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377).
+- **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
 - **@Felitendo** described how [Gamescope defaults](https://github.com/RamazanKara/Rubylight/issues/373), [two Steam accounts](https://github.com/RamazanKara/Rubylight/issues/374), [play before sign-in](https://github.com/RamazanKara/Rubylight/issues/378) and [closing idle Steam](https://github.com/RamazanKara/Rubylight/issues/380) would help at home.
@@ -30,6 +30,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 ### Fixes
 
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
+- A receiver could stay in stereo when Android reconnected HDMI as a stream started. Nightjar now checks the surround output again during startup and follows the selected output if it changes.
 - On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
 
 <details><summary>Under the hood</summary>

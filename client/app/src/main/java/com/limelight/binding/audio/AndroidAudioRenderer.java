@@ -897,8 +897,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
     }
 
     /** Device type the AudioTrack is routed to, or -1 while it is not routed yet. */
-    int routedTrackType() {
-        return AudioOutputSupport.routedTrackType(audioTrack.current());
+    int refreshTrackRoute(int[][] attached) {
+        return audioTrack.refreshRoute(audioOutputDevice, attached);
     }
 
     /** {id, type} of every attached output, the fallback when the routed device is unknown. */
@@ -915,7 +915,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
                 for (int[] device : attached) if (device[0] == aaudioDeviceId) routed = device[1];
             }
         } else {
-            routed = routedTrackType();
+            routed = refreshTrackRoute(attached);
         }
         int[] types = new int[attached.length];
         for (int i = 0; i < attached.length; i++) types[i] = attached[i][1];
