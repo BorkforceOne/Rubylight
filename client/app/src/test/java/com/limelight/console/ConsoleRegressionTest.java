@@ -178,8 +178,8 @@ public class ConsoleRegressionTest {
         suspended.runningGameId = 42;
         suspended.sessionIdle = true;
         assertNotEquals("sessionIdle change must invalidate refreshedSignature",
-                ConsoleHomeActivity.signature(Collections.singletonList(running)),
-                ConsoleHomeActivity.signature(Collections.singletonList(suspended)));
+                LibraryActivity.signature(Collections.singletonList(running)),
+                LibraryActivity.signature(Collections.singletonList(suspended)));
     }
 
     @Test

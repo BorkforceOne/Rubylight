@@ -192,7 +192,7 @@ public final class PictureSheet {
             sheet.setSubtitle(choice.title + " · " + activity.getString(R.string.picture_only_here));
             search = new CoverSearch(activity);
             String uniqueId = screen.uniqueId();
-            loaders = uniqueId == null ? null : new CoverLoaders(activity, uniqueId, ConsoleHomeActivity.COVER_WIDTH_DP);
+            loaders = uniqueId == null ? null : new CoverLoaders(activity, uniqueId, LibraryActivity.COVER_WIDTH_DP);
             addOwnChoices();
             sheet.addSection("SteamGridDB");
             gameRow = sheet.addPageAction(R.drawable.ic_glass_search, "");

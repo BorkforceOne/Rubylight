@@ -472,7 +472,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
 
     private void loadCovers(String uniqueId) {
         if (covers != null) return;
-        covers = new CoverLoaders(this, uniqueId, ConsoleHomeActivity.COVER_WIDTH_DP);
+        covers = new CoverLoaders(this, uniqueId, LibraryActivity.COVER_WIDTH_DP);
         covers.setArtListener(app -> {
             if (app.getAppId() == appId) views.refreshPicture();
         });
@@ -510,7 +510,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         loadCovers(uniqueId);
         final ComputerDetails computer = new ComputerDetails(current);
         drawn.set(drawnFrom(current), feed.checking(hostUuid));
-        final String signature = ConsoleHomeActivity.signature(Collections.singletonList(computer));
+        final String signature = LibraryActivity.signature(Collections.singletonList(computer));
         // An automatic start acts only on a live page: a redraw of what the page has will not do.
         final boolean refresh = !quiet() && (!signature.equals(loadedSignature) || (auto == Auto.GOING && !modelLive));
         loadedSignature = signature;

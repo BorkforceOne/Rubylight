@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -42,7 +41,6 @@ import com.limelight.preferences.BalancedPacingNotice;
 import com.limelight.tips.TipCard;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.InputSource;
-import com.limelight.ui.NightjarActivity;
 import com.limelight.ui.ShellBar;
 import com.limelight.ui.ShellFocus;
 import com.limelight.ui.TopAppBar;
@@ -72,15 +70,12 @@ import java.util.function.Consumer;
  * first and refreshes from the hosts that answer; a host without the native API shows its classic app list
  * and opens the classic library when tapped. The back button leaves the app.
  */
-public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Listener {
+public class ConsoleHomeActivity extends LibraryActivity {
     /** How long after coming to the front "no hosts" waits for the first host to answer. */
     private static final long SETTLE_MS = 1500;
-    private static final long DEBOUNCE_MS = 250;
     /** Follow-up refresh after returning from another screen so host session teardown is reflected on Home. */
     private static final long RESUME_REFRESH_MS = 1500;
-    static final int COVER_WIDTH_DP = 140;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "console-home");
         thread.setDaemon(true);
@@ -92,7 +87,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         thread.setDaemon(true);
         return thread;
     });
-    private HostFeed feed;
     private PairingWatch pairingWatch;
     private Button pairingBanner;
     /** What the automatic settings will use, after the first pairing ({@link SetupCard}); gone for nearly everyone. */
@@ -109,7 +103,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
     private GridLayoutManager grid;
     /** The TV's Home: shelves under a hero. Null on a phone. */
     private ConsoleHomeAdapter shelves;
-    private CoverLoaders covers;
     private RecyclerView list;
     private HomeAmbience ambience;
     public static final String EXTRA_OPEN_GAMES = "open_games";
@@ -130,16 +123,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
     private View loading;
     private View empty;
     private LibraryRecovery recovery;
-    private volatile ConsoleRepository repository;
-    /** A load has read the library, or the first one is on its way ({@link #scheduleReload}). */
-    private boolean loadStarted, firstLoadDue;
-    private int generation;
-    private String refreshedSignature;
-    /** What the last reload drew the PCs from; a poll that brings nothing else does not reload. */
-    private final HostsDrawn drawn = new HostsDrawn();
     private boolean settled;
-    private boolean shown;
-    private boolean pausedOnce;
     private boolean focusPending = true;
     /**
      * Until the first key or touch Home is at its start, whatever arrives. The hosts' answer comes right after what was saved and
@@ -147,33 +131,9 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
      */
     private boolean atStart = true;
 
-    private final HostActions hostActions = new HostActions(this, new HostActions.Callbacks() {
-        @Override public ComputerManagerService.ComputerManagerBinder binder() { return feed == null ? null : feed.binder(); }
-        @Override public boolean isForeground() { return shown; }
-        @Override public void onPaired(ComputerDetails computer) { }
-        @Override public void onRemoved(ComputerDetails computer) {
-            feed.forget(computer.uuid);
-            refreshedSignature = null;
-            scheduleReload();
-        }
-        @Override public void onRenamed(ComputerDetails computer) {
-            refreshedSignature = null;
-            scheduleReload();
-        }
-        @Override public void onWakeSent(ComputerDetails computer) { }
-        // A form change waited for the wake; asked once the wake's end is done, as on the PCs page.
-        @Override public void onWakeEnded(ComputerDetails computer) { followFormSoon(); }
-        @Override public void pausePolling() { feed.pause(); }
-        @Override public void resumePolling() { if (shown) feed.resume(); }
-        @Override public void pairingChanged() {
-            pairingWatch.refreshSoon();
-            if (shown) pairingWatch.poll(feed.hosts());
-        }
-    });
     private final HomeWake wake = new HomeWake(this, handler, uuid -> feed == null ? null : feed.host(uuid),
             this::sendWake, () -> {
-        refreshedSignature = null;
-        scheduleReload();
+        scheduleRefresh();
         // A form change waited for the wake.
         followForm();
     }, this::followFormSoon);
@@ -182,22 +142,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
     private HomeModel model = HomeModel.empty();
     /** What {@link #model} was made from: the hero's Play reads it as the game's page reads its own. */
     private ConsoleSnapshot shownSnapshot = ConsoleSnapshot.empty();
-    /** The games this screen is adding on a host now; see {@link GameOpener.Screen#adding}. */
-    private final Set<String> adding = new HashSet<>();
-    private final GameOpener.Screen opener = new GameOpener.Screen() {
-        @Override public Activity activity() { return ConsoleHomeActivity.this; }
-        @Override public ConsoleRepository repository() { return repository; }
-        @Override public ComputerDetails host(String uuid) { return feed.host(uuid); }
-        @Override public CoverLoaders covers() { return ConsoleHomeActivity.this.covers; }
-        @Override public Class<? extends GameDetailActivity> detailActivity() { return ConsoleHomeActivity.this.detailActivity(); }
-        @Override public Set<String> adding() { return adding; }
-        @Override public void onAdded() {
-            refreshedSignature = null;
-            scheduleReload();
-            // A form change waited for the add.
-            followFormSoon();
-        }
-    };
     private final HomeViewSheet viewSheet = new HomeViewSheet(this);
     private final PictureSheet pictures = new PictureSheet(this, new PictureSheet.Screen() {
         @Override public ComputerDetails host(String uuid) { return feed.host(uuid); }
@@ -234,7 +178,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         @Override public Activity activity() { return ConsoleHomeActivity.this; }
         @Override public HostFeed feed() { return feed; }
         @Override public HostActions hostActions() { return hostActions; }
-        @Override public ConsoleRepository repository() { return repository; }
+        @Override public ConsoleRepository repository() { return currentRepository(); }
         @Override public ConsoleSnapshot shownSnapshot() { return shownSnapshot; }
         @Override public HomeModel model() { return model; }
         @Override public HomeView view() { return view; }
@@ -248,8 +192,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         @Override public void close(NvApp app, ComputerDetails pc, Consumer<Boolean> onDone) { ConsoleHomeActivity.this.close(app, pc, onDone); }
         @Override public void openGameOn(String uuid, int appId, String title, String hostName) { ConsoleHomeActivity.this.openGameOn(uuid, appId, title, hostName); }
         @Override public void invalidateAndReload() {
-            refreshedSignature = null;
-            scheduleReload();
+            scheduleRefresh();
         }
         @Override public void applyModel(HomeModel next) {
             model = next;
@@ -260,13 +203,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
 
     // Takes the button of transfers a closed Files page left running away again (RunningTransfers.showOn).
     private Runnable transfersButton;
-    private final Runnable reload = this::reloadNow;
-    private final Runnable followUpRefresh = () -> {
-        if (!shown || isFinishing() || isDestroyed()) return;
-        if (feed != null) HostFeed.invalidateRecentStreams(feed.binder());
-        refreshedSignature = null;
-        reloadNow();
-    };
     private final Runnable settle = () -> {
         settled = true;
         reloadNow();
@@ -286,22 +222,23 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
                 }
             };
 
-    /** The data behind the screen; the debug demo overrides this with canned hosts. */
-    protected ConsoleRepository createRepository(String uniqueId) {
-        return ConsoleRepository.create(this, uniqueId);
+    @Override
+    void onPairingChanged() {
+        pairingWatch.refreshSoon();
+        if (shown) pairingWatch.poll(feed.hosts());
     }
 
-    /** Its chrome follows the form: a rotation into another form lays it out again. */
     @Override
-    protected boolean followsForm() {
-        return true;
+    void onGameAdded() {
+        super.onGameAdded();
+        // A form change waited for the add.
+        followFormSoon();
     }
 
     /** A pairing, a wake or a game being added keeps this screen until it is done; it then follows the form. */
     @Override
     protected boolean holdsForm() {
-        return hostActions.isPairing() || hostActions.isWaking() || hostActions.isShowingError() || wake.isWaiting()
-                || !adding.isEmpty();
+        return super.holdsForm() || wake.isWaiting() || !adding.isEmpty();
     }
 
     @Override
@@ -380,8 +317,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
                     ComputerManagerService.ComputerManagerBinder binder = feed.binder();
                     if (binder != null) binder.invalidateStateForComputer(pc.uuid);
                 }
-                refreshedSignature = null;
-                scheduleReload();
+                scheduleRefresh();
             }
             @Override public boolean canSwitchPc() {
                 return countKnownHosts() > 1;
@@ -736,10 +672,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         for (String once : new String[] {EXTRA_OPEN_GAMES, EXTRA_OPEN_WORK, EXTRA_WORK_PC, EXTRA_SEARCH}) asked.removeExtra(once);
         // A game may have started or ended while another screen was in front.
         refreshedSignature = null;
-        handler.removeCallbacks(followUpRefresh);
-        if (pausedOnce) {
-            handler.postDelayed(followUpRefresh, RESUME_REFRESH_MS);
-        }
+        scheduleFollowUpRefresh(RESUME_REFRESH_MS);
         handler.removeCallbacks(settle);
         handler.postDelayed(settle, SETTLE_MS);
         handler.removeCallbacks(stopWaiting);
@@ -770,16 +703,12 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
     protected void onPause() {
         shown = false;
         CoverGlide.end(this);
-        pausedOnce = true;
         tipCard.pause();
         if (transfersButton != null) { transfersButton.run(); transfersButton = null; }
         destinations.pause();
         pairingWatch.pause();
         wake.cancel();
-        feed.pause();
-        handler.removeCallbacks(reload);
-        firstLoadDue = false;
-        handler.removeCallbacks(followUpRefresh);
+        pauseRefreshes();
         handler.removeCallbacks(settle);
         handler.removeCallbacks(stopWaiting);
         super.onPause();
@@ -893,44 +822,8 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         }
     }
 
-    /** Every report waits for the ones right after it, but none puts off the first load, and nothing waits once every PC is known. */
-    private void scheduleReload() {
-        long delay = DEBOUNCE_MS;
-        if (!loadStarted && feed.uniqueId() != null) {
-            if (!feed.waiting()) delay = 0;
-            else if (firstLoadDue) return;
-            firstLoadDue = true;
-        }
-        handler.removeCallbacks(reload);
-        handler.postDelayed(reload, delay);
-    }
-
-    /** What changes how Home looks or what it asks the hosts: a host's identity, state, address and game. */
-    static String signature(List<ComputerDetails> hosts) {
-        StringBuilder sb = new StringBuilder();
-        for (ComputerDetails host : hosts) {
-            sb.append(host.uuid).append('|').append(host.displayName()).append('|').append(host.state).append('|')
-                    .append(host.activeAddress == null ? "" : host.activeAddress.address + ":" + host.activeAddress.port)
-                    .append('|').append(host.runningGameId).append('|').append(host.runningGameUuid)
-                    .append('|').append(host.sessionIdle).append('|').append(host.permission)
-                    .append('|').append(host.caps.has(HostCapabilities.Feature.NATIVE_API)).append(';');
-        }
-        return sb.toString();
-    }
-
-    /** On the worker: this reads the app's certificate and key, which takes a slow device a while. */
-    private ConsoleRepository openRepository(String uniqueId) {
-        ConsoleRepository open = repository;
-        if (open == null) repository = open = createRepository(uniqueId);
-        return open;
-    }
-
-    private void reloadNow() {
-        firstLoadDue = false;
-        if (!shown || isFinishing() || isDestroyed()) {
-            return;
-        }
-        String uniqueId = feed.uniqueId();
+    @Override
+    void loadLibrary(String uniqueId) {
         if (uniqueId == null) {
             // A manager that never reported its PCs cannot tell us whether any were paired.
             if (!feed.waiting() && feed.binder() == null) {
@@ -940,8 +833,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
             }
             return;
         }
-        loadStarted = true;
-        if (repository == null && covers == null) {
+        if (currentRepository() == null && covers == null) {
             covers = new CoverLoaders(this, uniqueId, COVER_WIDTH_DP);
             covers.setArtListener(focus::onArt);
             if (searchEnv != null) searchEnv.covers = covers;
@@ -952,10 +844,7 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
             }
         }
         final List<ComputerDetails> hosts = feed.hosts();
-        drawn.set(hosts, feed.waiting());
-        final String signature = signature(hosts);
-        final boolean refresh = !signature.equals(refreshedSignature);
-        refreshedSignature = signature;
+        final boolean refresh = needsRefresh(hosts, feed.waiting());
         final int mine = ++generation;
         final Set<String> online = HomeGameActions.onlineOf(hosts);
         final String hostFilter = HomeHostFilter.chosen(this);
@@ -981,23 +870,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
                 LimeLog.warning("Home could not load: " + e);
                 show(mine, ConsoleSnapshot.empty(), HomeModel.empty(), hosts.isEmpty(), true);
                 redrawAtNextPoll(mine);
-            }
-        });
-    }
-
-    private void clearRefreshedSignature(int mine) {
-        runOnUiThread(() -> {
-            if (mine == generation) {
-                refreshedSignature = null;
-            }
-        });
-    }
-
-    /** A read of the PCs changed what is saved, and a failed load drew nothing: the next poll draws again, once. */
-    private void redrawAtNextPoll(int mine) {
-        runOnUiThread(() -> {
-            if (mine == generation) {
-                drawn.forget();
             }
         });
     }
@@ -1131,12 +1003,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         refreshGames();
     }
 
-    private void refreshGames() {
-        refreshedSignature = null;
-        handler.removeCallbacks(reload);
-        reloadNow();
-    }
-
     private void focusFirstCard(boolean emptyShown) {
         focus.focusFirstCard(emptyShown);
     }
@@ -1251,11 +1117,6 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         }
         return new JniWorkSessionBridge(endpoint,
                 caps.has(HostCapabilities.Feature.WORKSTATION_WORKSPACES));
-    }
-
-    /** The screen a game opens; the debug demo returns its own. */
-    protected Class<? extends GameDetailActivity> detailActivity() {
-        return GameDetailActivity.class;
     }
 
     /** The screen an "All N" tile opens; the debug demo returns its own. */
