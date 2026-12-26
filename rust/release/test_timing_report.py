@@ -435,6 +435,77 @@ class Cadence(Temporary):
         self.assertIn('host_cadence_error', output.getvalue())
 
 
+class FrameGaps(Temporary):
+    def trace(self, rows, threshold=12.5):
+        path = self.directory / 'nightjar.csv'
+        path.write_text('frame_number,host_present_us,host_encoded_us,host_first_sent_us,host_last_sent_us,'
+                        'receive_ns,enqueue_ns,decoder_output_ns,release_ns,render_ns,status\n' + rows)
+        return timing_report.frame_gaps(timing_report.read_client(path)['frames'], threshold)
+
+    def test_follow_the_same_pair_across_unrelated_clocks_and_callback_order(self):
+        # A long host send, then a short one. The next hitch first appears at assembly.
+        trace = self.trace(
+            '2,9008000,9010000,9011000,9020000,9000000,22000000,24000000,25000000,26000000,rendered\n'
+            '1,9000000,9002000,9003000,9004000,1000000,2000000,4000000,5000000,6000000,rendered\n'
+            '3,9016000,9018000,9019000,9021000,17000000,34500000,36500000,37500000,,render_time_unverified\n')
+        self.assertEqual(trace['first_counts'], {'last_sent': 1, 'assembled': 1})
+        self.assertEqual(trace['sent_and_assembled_pairs'], 2)
+        first, second = trace['events']
+        self.assertEqual((first['previous'], first['frame']), (1, 2))
+        self.assertEqual(first['intervals_ms']['first_sent'], 8)
+        self.assertEqual(first['intervals_ms']['last_sent'], 16)
+        self.assertEqual(second['intervals_ms']['assembled'], 12.5)
+        self.assertIsNone(second['intervals_ms']['rendered'])
+
+    def test_missing_and_ambiguous_frames_never_bridge_a_gap(self):
+        trace = self.trace('1,,,,,1000000,2000000,,,,\n3,,,,,30000000,31000000,,,,\n'
+                           '4,,,,,50000000,51000000,,,,\n4,,,,,55000000,56000000,,,,\n'
+                           '5,,,,,80000000,81000000,,,,\n6,,,,,88000000,89000000,,,,\n')
+        self.assertEqual((trace['duplicate_frames'], trace['pairs'], trace['events']), (1, 1, []))
+
+    def test_reversed_display_time_cannot_create_a_second_hitch(self):
+        trace = self.trace(
+            '1,,,,,1000000,2000000,4000000,5000000,50000000,rendered\n'
+            '2,,,,,9000000,10000000,12000000,13000000,25000000,rendered\n'
+            '3,,,,,17000000,18000000,20000000,30000000,58000000,rendered\n')
+        self.assertEqual(trace['reversed_render_frames'], [2])
+        self.assertEqual(trace['first_counts'], {'released': 1})
+        self.assertIsNone(trace['events'][0]['intervals_ms']['rendered'])
+        self.assertEqual(trace['sent_and_assembled_pairs'], 0)
+
+    def test_cli_writes_all_pairs_after_warmup_and_keeps_host_only_gaps_separate(self):
+        path = self.directory / 'frames.csv'
+        path.write_text('wire_frame,first_packet_us,assembled_us,decode_ms\n'
+                        '1,1,2,1\n2,20001,20002,1\n3,40001,40002,1\n4,48001,48002,1\n')
+        host = self.directory / 'host.csv'
+        host.write_text(Cadence.HOST_HEAD + '1,0,-20000,,,,,,,,-19000,-18000\n'
+                        '2,0,0,,,,,,,,1000,2000\n3,0,8000,,,,,,,,9000,10000\n'
+                        '4,0,30000,,,,,,,,31000,32000\n# dropped=0\n')
+        out = self.directory / 'report.json'
+        with contextlib.redirect_stdout(io.StringIO()) as table:
+            self.assertEqual(main([str(path), '--host-record', str(host), '--skip-first', '0.001',
+                                   '--gaps-ms', '12.5', '--json', str(out)]), 0)
+        trace = json.loads(out.read_text())['gaps']
+        self.assertEqual([e['frame'] for e in trace['events']], [3])
+        self.assertEqual(trace['upstream_only'], 1)
+        self.assertEqual(trace['events'][0]['intervals_ms']['decoded'], 20)
+        self.assertIn('first_packet 1', table.getvalue())
+
+    def test_threshold_must_be_positive_and_finite(self):
+        for value in (0, -1, float('nan'), float('inf')):
+            with self.assertRaisesRegex(ValueError, 'positive finite'):
+                timing_report.frame_gaps([], value)
+
+    def test_limit_applies_only_to_the_table_and_never_uses_an_unverified_render(self):
+        trace = self.trace(''.join(f'{i},,,,,{i * 20000000},{i * 20000000},,,{i * 40000000},render_time_unverified\n'
+                                   for i in range(25)))
+        self.assertEqual(len(trace['events']), 24)
+        self.assertEqual(trace['first_counts'], {'first_packet': 24})
+        self.assertTrue(all(e['intervals_ms']['rendered'] is None for e in trace['events']))
+        rows = [line for line in timing_report.format_gaps(trace).splitlines() if line.split()[0].isdigit()]
+        self.assertEqual(len(rows), 20)
+
+
 class Formats(Temporary):
     def test_percentiles_are_the_release_reports_nearest_rank(self):
         values = [i * 1000 for i in range(1, 11)]

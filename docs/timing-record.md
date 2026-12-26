@@ -100,6 +100,18 @@ Cadence (B1; each is one row of n, median, p95, p99, and is left out of the tabl
 
 The 5 s `stream timings` line carries the capture's age when the stream takes it, from its acquire: `capture_age_at_claim_ms` (acquire to the pacer's claim) and `capture_age_at_submit_ms` (to the encoder's submit), each p50/p95/p99. They show whether the claim tick follows the content's frame phase: a fixed tick unrelated to it spreads the age across up to one content frame interval. The same two are `acquire_to_claim` and `acquire_to_submit` in the stage snapshot and the `stages=trace` picture line. `cadence_matrix.py` groups: `core` and `codecs` (a 90 Hz game family at 90/120/144 fps), `sixty` (60 Hz game, 60 fps) and `surplus` (120 and 240 Hz game, 60 fps).
 
+### Trace an individual hitch
+
+Export **Settings → Debug → Export latency CSV** in Nightjar after the affected stream. The usual support logs summarize whole windows and cannot pair each host send with its arrival. For a 120 fps stream, start with a gap of one and a half frame periods. For 60 fps use 25 ms.
+
+```sh
+python3 rust/release/timing_report.py latency.csv --skip-first 5 --gaps-ms 12.5 --json timing.json
+```
+
+Each row follows two consecutive frame numbers. Every column measures the interval between those pictures at one checkpoint, so a fixed clock offset cancels out. The table shows the 20 largest gaps from assembly onward. The JSON `gaps.events` contains every matching pair. Missing values stay empty. Skipped and duplicate frame numbers break a pair. A backward render timestamp invalidates both intervals touching it. With a C receiver use `frames.csv --host-record <record-directory>`. Its last checkpoint estimates decode completion from assembly and decode duration.
+
+Read from left to right. A gap at `host_present` was already present before encoding. A rise between `first_sent` and `last_sent` shows that sending took longer, including pacing. Compare `first_packet` with `first_sent`, and `assembled` with `last_sent`. A gap that appears by assembly can include transport, packet recovery and receiver scheduling. The first column crossing the threshold is a clue. Stages can overlap, a missing stamp can hide an earlier gap, and a release time does not confirm scanout. Check `sent_and_assembled_pairs` before drawing conclusions about the path between devices.
+
 ### What a moonlight-common-c receiver provides
 
 Stock common-c has no API to send 0x5536 or 0x5537, so `rust/tests/moonlight_client.c` gets no host stamps over the wire. Its `frames.csv` already has `wire_frame`, `first_packet_us` and `assembled_us` (its own clock), `arrival_ms` (absolute QPC or CLOCK_MONOTONIC ms, about assembled), `decode_ms` (decode starts in the callback, so there is no separate queue), `render_qpc` (test renderer only) and `host_ms` (the frame-header latency). Combined with the host-side record it gives every host stage, plus `assemble` and `decode`. With the shared clock it also gives exact cross-clock stages, and with min_owd lower bounds. It does not give MediaCodec queueing or display. Nightjar's patched common-c engine and its Rust engine both do speak 0x5536/0x5537.

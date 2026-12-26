@@ -1,6 +1,6 @@
 """Per-stage latency of a stream from the host and client timing records (3.0 A8, measure only).
 
-    python timing_report.py CLIENT.csv [--host-record FILE_OR_DIR] [--join MODE] [--json PATH] [--check-bound] [--skip-first S]
+    python timing_report.py CLIENT.csv [--host-record FILE_OR_DIR] [--join MODE] [--json PATH] [--check-bound] [--skip-first S] [--gaps-ms MS]
 
 CLIENT.csv is a Nightjar latency CSV (it has `receive_ns`) or a `frames.csv` (it has `wire_frame`) from the C receiver
 or nightjar-cli. --host-record is a `host-<stream_id>.csv` from BUTTERPOLLO_TIMING_RECORD, or the directory holding
@@ -47,7 +47,8 @@ Assumptions where that document leaves room:
   never showed counts in the error but not in the interval. They need no clock join.
 - Negative durations are kept in the percentiles (across clocks they are inside the bound) and counted per stage.
 """
-import argparse, csv, json, pathlib, sys, warnings
+import argparse, csv, json, math, pathlib, sys, warnings
+from collections import Counter
 from soak_result import percentile
 
 RECORD_MAGIC = 'rubylight timing record 1'
@@ -216,7 +217,8 @@ def client_frame(kind, row):
     if kind == 'nightjar':
         us = lambda column: None if number(row.get(column), column) is None else number(row.get(column), column) / 1000
         frame.update(frame_number=int(row['frame_number']), first_packet=us('receive_ns'), assembled=us('enqueue_ns'),
-                     dec_in=us('decoder_input_ns'), dec_out=us('decoder_output_ns'), decode=None, arrival=None)
+                     dec_in=us('decoder_input_ns'), dec_out=us('decoder_output_ns'), release=us('release_ns'),
+                     decode=None, arrival=None)
         status = row.get('status')
         render = us('render_ns')
         frame['present'] = render if status in (None, '', 'rendered') else None
@@ -417,6 +419,76 @@ def cadence_columns(frames, record):
                 client_cadence_error=shown_errors)
 
 
+RECEIVER_CHECKPOINTS = ('assembled', 'decoded', 'released', 'rendered')
+
+
+def frame_gaps(frames, threshold_ms):
+    """Follow the same adjacent pictures through both machines. Subtract only within one clock."""
+    if not math.isfinite(threshold_ms) or threshold_ms <= 0:
+        raise ValueError('--gaps-ms needs a positive finite interval')
+    counts = Counter(f['frame_number'] for f in frames)
+    events, backwards = [], []
+    pairs = matched = upstream_only = 0
+    previous, stamps = None, {}
+    for frame in sorted(frames, key=lambda f: f['frame_number']):
+        n = frame['frame_number']
+        if counts[n] != 1:
+            continue
+        h = frame['host']
+        current = dict(host_present=h['present'], encoded=h['encoded'], first_sent=h['first_sent'],
+                       last_sent=h['last_sent'], first_packet=frame['first_packet'], assembled=frame['assembled'],
+                       decoded=frame['dec_out'] if frame['decode'] is None else frame['end'],
+                       released=frame.get('release'), rendered=frame['present'])
+        if previous == n - 1:
+            pairs += 1
+            # Old Android CSVs can contain a reversed codec timestamp. Don't turn the
+            # following interval into a display stall. Keep every other checkpoint.
+            if (current['rendered'] is not None and stamps['rendered'] is not None
+                    and current['rendered'] < stamps['rendered']):
+                backwards.append(n)
+                current['rendered'] = None
+            gaps = {}
+            for name, value in current.items():
+                delta = difference(value, stamps[name])
+                gaps[name] = delta / 1000 if delta is not None and math.isfinite(delta) else None
+            if gaps['last_sent'] is not None and gaps['assembled'] is not None:
+                matched += 1
+            over = [k for k, v in gaps.items() if v is not None and v >= threshold_ms]
+            # A host can even out a game hitch before the receiver sees it. Don't
+            # let those pairs bury the ones with a gap at or after assembly.
+            if any(k in over for k in RECEIVER_CHECKPOINTS):
+                events.append(dict(previous=previous, frame=n, first=over[0], intervals_ms=gaps))
+            elif over:
+                upstream_only += 1
+        previous, stamps = n, current
+    return dict(threshold_ms=threshold_ms, pairs=pairs, sent_and_assembled_pairs=matched,
+                duplicate_frames=sum(c > 1 for c in counts.values()), reversed_render_frames=backwards,
+                upstream_only=upstream_only, first_counts=dict(Counter(e['first'] for e in events)), events=events)
+
+
+def format_gaps(report):
+    events = report['events']
+    lines = [f"Gaps >= {report['threshold_ms']:g} ms from assembly onward: {len(events)} of {report['pairs']} adjacent pairs, "
+             f"{report['sent_and_assembled_pairs']} pairs with both send and assembly times",
+             f"Pairs over threshold only before assembly: {report['upstream_only']}.",
+             f"Skipped duplicate frame numbers: {report['duplicate_frames']}. "
+             f"Reversed render times omitted: {len(report['reversed_render_frames'])}."]
+    if events:
+        lines.append('First observed checkpoint at or above the threshold: ' +
+                     ', '.join(f'{k} {v}' for k, v in report['first_counts'].items()))
+        lines.append('Up to 20 largest receiver gaps in ms (all matching pairs in --json):')
+        lines.append(f'{"frame":>10} ' + ' '.join(f'{k:>12}' for k in events[0]['intervals_ms']))
+        for event in sorted(events, key=receiver_gap, reverse=True)[:20]:
+            cells = ('-' if v is None else f'{v:.3f}' for v in event['intervals_ms'].values())
+            lines.append(f"{event['frame']:>10} " + ' '.join(f'{cell:>12}' for cell in cells))
+    return '\n'.join(lines)
+
+
+def receiver_gap(event):
+    gaps = event['intervals_ms']
+    return max(gaps[k] for k in RECEIVER_CHECKPOINTS if gaps[k] is not None)
+
+
 def summarize(values):
     ms = [v / 1000 for v in values]
     return dict(n=len(ms), median_ms=median(ms), p95_ms=percentile(ms, 95), p99_ms=percentile(ms, 99),
@@ -584,6 +656,8 @@ def main(argv=None):
     parser.add_argument('--host-record', type=pathlib.Path, help='host-<stream_id>.csv or a directory with one matching stream')
     parser.add_argument('--join', choices=JOINS, help='force a join mode instead of choosing one')
     parser.add_argument('--json', type=pathlib.Path, metavar='PATH', help='also write the report as JSON')
+    parser.add_argument('--gaps-ms', type=float, metavar='MS',
+                        help='trace adjacent frame pairs with a gap of at least MS at or after receiver assembly')
     parser.add_argument('--skip-first', type=float, default=0, metavar='SECONDS',
                         help='leave out the first SECONDS of the stream (warm-up) on both sides')
     parser.add_argument('--check-bound', action='store_true',
@@ -591,12 +665,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report, client, record = build_report(args.client, args.host_record, args.join, args.skip_first)
+        if args.gaps_ms is not None:
+            if record and record['duplicates']:
+                raise ValueError('--gaps-ms needs a host record with unique frame numbers')
+            report['gaps'] = frame_gaps(client['frames'], args.gaps_ms)
         if args.check_bound:
             report['bound_check'] = check_bound(client['frames'], record)
     except (ValueError, OSError) as error:
         print(f'timing_report: {error}', file=sys.stderr)
         return 2
     print(format_table(report), end='')
+    if args.gaps_ms is not None:
+        print(format_gaps(report['gaps']))
     if args.check_bound:
         check = report['bound_check']
         print(f'bound check: {"PASS" if check["passed"] else "FAIL"} - {check["outside"]} of {check["rows"]} rows differ from the '
