@@ -641,17 +641,20 @@ impl Reader<'_> {
     /// The little-endian word at `at`; panics past the end, as a slice does.
     #[inline]
     pub(super) fn word(&mut self, at: usize) -> u32 {
-        let payload = self.payload;
-        let framed = match payload {
-            Payload::Bytes(bytes) => return super::word(bytes, at),
-            Payload::Framed(framed) => framed,
+        match self.payload {
+            Payload::Bytes(bytes) => super::word(bytes, at),
+            Payload::Framed(framed) => self.framed_word(framed, at),
             // Streamed frames are never read as words; copy through.
             Payload::Pieces(_) => {
                 let mut bytes = [0; 4];
-                payload.copy_to(at, &mut bytes);
-                return u32::from_le_bytes(bytes);
+                self.payload.copy_to(at, &mut bytes);
+                u32::from_le_bytes(bytes)
             }
-        };
+        }
+    }
+
+    // Keep piece lookup out of the inlined reads of the encoder's contiguous buffer.
+    fn framed_word(&mut self, framed: Framed<'_>, at: usize) -> u32 {
         let pieces = &framed.framing.pieces;
         if pieces.get(self.index).is_none_or(|piece| piece.at > at) {
             self.index = pieces.partition_point(|p| p.at + p.len <= at);

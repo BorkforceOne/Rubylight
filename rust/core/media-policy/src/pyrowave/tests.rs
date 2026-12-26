@@ -529,6 +529,25 @@ fn first_fit_skips_four_byte_tails_and_reuses_the_next_same_size_record() {
 }
 
 #[test]
+fn first_fit_indexes_both_ends_of_the_record_size_range() {
+    // The largest 12-bit word count fits an empty packet. Only the
+    // header-only record fits ahead of it in the first packet.
+    let largest = 0xfff * 4;
+    let payload = largest + 8;
+    let input = frame(&[(0, largest), (1, 8)]);
+    for header in [8, 16] {
+        let framed =
+            Framing::records_with_header(&input, payload, usize::MAX, false, header).unwrap();
+        let bytes = Payload::from(framed.view(&input).unwrap()).to_vec();
+        let placed = records(&bytes).unwrap();
+        assert_eq!((placed[0].index, placed[0].offset), (1, 8));
+        assert_eq!((placed[1].index, placed[1].offset), (0, payload - header));
+        let layout = layout_with_header(&bytes, payload, header).unwrap();
+        assert_eq!(framed.layout_for_header(payload, header), Some(&layout));
+    }
+}
+
+#[test]
 fn aligned_records_keep_coarse_first_and_restart_after_loss() {
     let original = frame(&[(24, 40), (0, 16), (1, 60), (27, 100), (26, 12)]);
     let packed = record_frame(&original, 64, 10000).unwrap();
@@ -810,12 +829,12 @@ fn a_plan_reusing_parity_results_is_the_plan_the_parities_decide() {
         }
         Ok(out)
     }
-    for total in [1usize, 63, 255, 256, 1023, 1024, 4000] {
+    for total in [1usize, 63, 212, 213, 255, 256, 1023, 1024, 4000] {
         for critical in [0usize, 1, 12, 255, 300, total] {
             for rate in [0usize, 1, 20, 100, 255] {
                 for minimum in [0usize, 2, 3, 255] {
                     for detail in [0usize, 1, 20, 50, 255] {
-                        for extra in [0usize, 2, 100, 100_000] {
+                        for extra in [0usize, 1, 2, 100, 100_000] {
                             let case = format!(
                                 "total {total} critical {critical} rate {rate} \
                                  minimum {minimum} detail {detail} extra {extra}"

@@ -32,13 +32,11 @@ thread_local! {
 }
 
 impl FrameScratch {
-    fn build_fits_from(&mut self, records: &[Record], start: usize) {
+    fn build_fits_from(&mut self, records: &[Record], start: usize, payload: usize) {
         debug_assert!(records.len() < u32::MAX as usize);
-        let max_words = records[start..]
-            .iter()
-            .map(|r| r.size >> 2)
-            .max()
-            .unwrap_or(0);
+        // A record has a 12-bit word count and ordinary records must fit
+        // inside one packet. Size the table without scanning the frame.
+        let max_words = (payload / 4).min(0xfff);
         self.head.clear();
         self.head.resize(max_words + 1, u32::MAX);
         self.minima.clear();
@@ -115,13 +113,20 @@ impl FrameScratch {
             if r.size > room || room - r.size == 4 {
                 // No index is needed if even the smallest record cannot fit.
                 if smallest == 0 {
-                    smallest = ordinary[front..].iter().map(|r| r.size).min().unwrap();
+                    // Even an empty record needs both header words.
+                    smallest = usize::MAX;
+                    for r in &ordinary[front..] {
+                        smallest = smallest.min(r.size);
+                        if smallest == 8 {
+                            break;
+                        }
+                    }
                 }
                 let chosen = if room < smallest {
                     u32::MAX
                 } else {
                     if !indexed {
-                        self.build_fits_from(ordinary, front);
+                        self.build_fits_from(ordinary, front, payload);
                         indexed = true;
                     }
                     self.fitting(room)
