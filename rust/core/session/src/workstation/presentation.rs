@@ -80,6 +80,10 @@ fn stale() -> CoordinatorError {
 }
 
 impl Surface {
+    pub(super) fn controller_device(&self) -> &str {
+        &self.publisher.device
+    }
+
     /// Only the current owner can select a source. New subscriptions also
     /// require the publisher that selected it, even if a later session uses
     /// the same presentation ID or the same worker survives a reconnect.

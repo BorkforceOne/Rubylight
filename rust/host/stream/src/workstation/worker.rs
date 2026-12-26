@@ -79,6 +79,14 @@ pub fn video_record(generation: u64, track: (u64, u64), packet: &[u8]) -> Option
     rubylight_wire::work_bind::video_record(generation, track, packet).ok()
 }
 
+/// The paired controller whose request can open the first application.
+#[derive(Clone)]
+pub struct StartGrant {
+    #[cfg(windows)]
+    pub device: String,
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
 pub trait Services: Recovery + Send + Sync {
     /// Fence every remote sender immediately, including browser peers and
     /// game routes. This must not wait on the coordinator or close local apps.
@@ -107,7 +115,7 @@ pub trait Services: Recovery + Send + Sync {
     fn track_socket(&self, _: std::sync::Weak<std::net::TcpStream>) -> bool {
         true
     }
-    fn authorize_start(&self, _grant: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {}
+    fn authorize_start(&self, _grant: Option<StartGrant>) {}
 
     fn controller_admitted(&self, _session: &ProviderSession, _member: &Attachment) {}
     fn security_keys(

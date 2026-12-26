@@ -360,7 +360,10 @@ mod tests {
             },
         };
         let tried = work.link.rehearse(&session, &work.apps[0], &|| true);
-        assert!(tried.is_err(), "an interrupted check cannot verify this app");
+        assert!(
+            tried.is_err(),
+            "an interrupted check cannot verify this app"
+        );
     }
 
     #[test]

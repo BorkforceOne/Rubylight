@@ -11,7 +11,7 @@ use super::service::{Process, WorkerLink};
 use crate::process::{self, Lifetime};
 use butterpollo_session::workstation::store_app::{
     StoreProgram,
-    start::{Hold, Installed, RunningCopy, Starts, Watch},
+    start::{Hold, Installed, Question, RunningCopy, Starts, Watch},
 };
 use std::{
     collections::BTreeMap,
@@ -38,7 +38,7 @@ pub(super) struct StoreApps {
     /// The order the worker was given its programs in, all of them.
     order: Vec<u64>,
     /// These two outlive a session, which a start that fails ends.
-    questions: BTreeMap<u64, Instant>,
+    questions: BTreeMap<u64, Question>,
     said: Option<&'static str>,
 }
 
@@ -73,13 +73,15 @@ impl StoreApps {
         }
     }
 
-    fn may_start(&mut self, id: u64) -> bool {
+    fn may_start(&mut self, id: u64, device: &str) -> bool {
         let Some(app) = self.apps.get(&id) else {
             return true;
         };
         let installed = app.installed();
         let open_at_pc = installed == Installed::Same && is_open(&app.held, self.console);
-        let answer = self.starts.ask(id, Instant::now(), installed, open_at_pc);
+        let answer = self
+            .starts
+            .ask(id, Instant::now(), installed, open_at_pc, device, &app.held);
         match self.starts.asked(id) {
             Some(asked) => self.questions.insert(id, asked),
             None => self.questions.remove(&id),
@@ -134,10 +136,38 @@ fn is_open(app: &StoreProgram, console: u32) -> bool {
     };
     processes
         .iter()
-        .filter(|process| process.started != 0 && process.name.eq_ignore_ascii_case(file))
-        .filter(|process| process::process_session(process.pid).ok() == Some(console))
-        .filter_map(|process| process::image_path(process.pid))
-        .any(|path| is_program_of(app, &path))
+        .filter(|process| process.name.eq_ignore_ascii_case(file))
+        .any(|process| {
+            let pid = process.pid;
+            let session = process::process_session(pid).ok();
+            let path = process::image_path(pid);
+            possibly_open(
+                app,
+                console,
+                process.started,
+                session,
+                path.as_deref(),
+                process::creation_time(pid),
+            )
+        })
+}
+
+/// A same-name process we couldn't identify may share the app's data. Recheck creation time
+/// after the two lookups so a reused process number cannot rule out the original copy.
+fn possibly_open(
+    app: &StoreProgram,
+    console: u32,
+    started: u64,
+    session: Option<u32>,
+    path: Option<&str>,
+    observed: u64,
+) -> bool {
+    if started == 0 || started != observed {
+        return true;
+    }
+    session.is_none_or(|session| {
+        session == console && path.is_none_or(|path| is_program_of(app, path))
+    })
 }
 
 /// Whether `path` is this program of this package. The file name alone is nobody's proof.
@@ -155,8 +185,8 @@ impl WorkerLink {
         let mut current = self.store_apps();
         apps.questions = std::mem::take(&mut current.questions);
         apps.said = current.said;
-        for (&id, &asked) in &apps.questions {
-            apps.starts.remember(id, asked);
+        for (&id, asked) in &apps.questions {
+            apps.starts.remember(id, asked.clone());
         }
         *current = apps;
     }
@@ -225,8 +255,8 @@ impl WorkerLink {
     }
 
     /// Whether `id` may start now. Asks a question back where one is due.
-    pub fn may_start(&self, id: u64) -> bool {
-        self.store_apps().may_start(id)
+    pub fn may_start(&self, id: u64, device: &str) -> bool {
+        self.store_apps().may_start(id, device)
     }
 
     pub fn has_started(&self, id: u64) {
@@ -310,10 +340,10 @@ mod tests {
     #[test]
     fn an_app_that_is_gone_is_held_back_with_a_reason_and_other_programs_never_are() {
         let link = link();
-        assert!(!link.may_start(7));
+        assert!(!link.may_start(7, "tablet"));
         assert_eq!(link.why_not_started(7), Some(Hold::Missing.message()));
         assert_eq!(link.why_not_started(7), None, "told once");
-        assert!(link.may_start(8));
+        assert!(link.may_start(8, "tablet"));
         assert_eq!(link.why_not_started(8), None);
         // Nor is a window closed that could not open again.
         assert!(!link.may_restart(&[running(8), running(7)]));
@@ -321,7 +351,7 @@ mod tests {
         // The next session begins without it.
         assert!(link.was_open_at_pc(7) && !link.was_open_at_pc(8));
         link.set_store_apps(StoreApps::default());
-        assert!(link.may_start(7) && !link.was_open_at_pc(7));
+        assert!(link.may_start(7, "tablet") && !link.was_open_at_pc(7));
     }
 
     #[test]
@@ -330,7 +360,7 @@ mod tests {
         // Every approved program is open at the PC, so one of those comes first.
         link.set_order(vec![7]);
         assert_eq!(link.first_app(), Some(7));
-        assert!(!link.may_start(7));
+        assert!(!link.may_start(7, "tablet"));
         link.hold_first(7);
         // The failed start ends the session, and the words still reach the device.
         link.set_store_apps(StoreApps::default());
@@ -345,9 +375,22 @@ mod tests {
         ids.sort_by_key(|id| link.was_open_at_pc(*id));
         link.set_order(ids);
         assert_eq!(link.first_app(), Some(8));
-        assert!(link.may_start(8));
+        assert!(link.may_start(8, "tablet"));
         link.leave_out([(8, None)].into());
         assert_eq!(link.first_app(), Some(7));
+    }
+
+    fn question(link: &WorkerLink) -> Question {
+        let mut apps = link.store_apps();
+        let package = StoreProgram::parse(GONE).unwrap();
+        assert_eq!(
+            apps.starts
+                .ask(7, Instant::now(), Installed::Same, true, "tablet", &package),
+            Err(Hold::OpenAtPc)
+        );
+        let question = apps.starts.asked(7).unwrap();
+        apps.questions.insert(7, question.clone());
+        question
     }
 
     #[test]
@@ -357,7 +400,7 @@ mod tests {
         assert_eq!(link.first_store_app(), None, "8 is no app from the Store");
         link.set_order(vec![7, 8]);
         assert_eq!(link.first_store_app(), Some(7));
-        link.store_apps().questions.insert(7, Instant::now());
+        question(&link);
         link.unasked(7);
         assert!(link.store_apps().questions.is_empty());
     }
@@ -365,8 +408,7 @@ mod tests {
     #[test]
     fn a_question_stays_when_the_session_that_asked_it_ends() {
         let link = link();
-        let asked = Instant::now();
-        link.store_apps().questions.insert(7, asked);
+        let asked = question(&link);
         link.set_store_apps(StoreApps::default());
         let again = StoreApps {
             starts: Starts::new([7]),
@@ -374,6 +416,19 @@ mod tests {
         };
         link.set_store_apps(again);
         assert_eq!(link.store_apps().starts.asked(7), Some(asked));
+    }
+
+    #[test]
+    fn only_a_resolved_different_copy_can_skip_the_shared_data_question() {
+        let app = StoreProgram::parse(GONE).unwrap();
+        let other = Some(r"C:\Tools\Gone.exe");
+        assert!(possibly_open(&app, 1, 0, Some(1), other, 0));
+        assert!(possibly_open(&app, 1, 5, None, other, 5));
+        assert!(possibly_open(&app, 1, 5, Some(1), None, 5));
+        assert!(possibly_open(&app, 1, 5, Some(1), other, 6));
+        assert!(possibly_open(&app, 1, 5, Some(1), Some(GONE), 5));
+        assert!(!possibly_open(&app, 1, 5, Some(1), other, 5));
+        assert!(!possibly_open(&app, 1, 5, Some(2), Some(GONE), 5));
     }
 
     #[test]

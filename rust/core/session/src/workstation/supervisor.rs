@@ -502,7 +502,7 @@ pub trait Launcher {
     fn forget_application(&mut self, _id: u64) {}
     /// Asked before the worker prepares an approved program. `false` holds this one start back
     /// and changes nothing else. It never replaces a proof of the worker.
-    fn may_start(&mut self, _id: u64) -> bool {
+    fn may_start(&mut self, _id: u64, _device: &str) -> bool {
         true
     }
     /// The worker let the program run.
@@ -712,7 +712,9 @@ impl<L: VideoLauncher> SupervisedDesktop<L> {
             return Ok(LaunchReply::Unavailable {});
         }
         if matches!(request, LaunchRequest::Prepare { .. })
-            && !self.launcher.may_start(request.application_id())
+            && !self
+                .launcher
+                .may_start(request.application_id(), surface.controller_device())
         {
             return Ok(LaunchReply::Unavailable {});
         }

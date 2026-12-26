@@ -3,7 +3,7 @@
 use super::{
     approval, games, listener,
     recovery::RecoveryJournalV2,
-    worker::{Action, Inventory, Resources, Services, Worker},
+    worker::{Action, Inventory, Resources, Services, StartGrant, Worker},
 };
 use crate::{network, state::Shared};
 use ErrorCode::{
@@ -169,7 +169,7 @@ impl Services for EpochServices {
     fn track_socket(&self, socket: std::sync::Weak<std::net::TcpStream>) -> bool {
         self.inner.track_socket(socket)
     }
-    fn authorize_start(&self, grant: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
+    fn authorize_start(&self, grant: Option<StartGrant>) {
         self.inner.authorize_start(grant);
     }
     fn controller_admitted(&self, session: &ProviderSession, member: &Attachment) {
@@ -1545,18 +1545,20 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                                 return Err(e);
                             }
                         }
-                        if fresh && !watch {
+                        if !watch {
                             let host = Arc::downgrade(h);
                             let client = c.clone();
                             let original = control(h, c, path);
-                            self.resources
-                                .services
-                                .authorize_start(Some(Arc::new(move || {
+                            self.resources.services.authorize_start(Some(StartGrant {
+                                #[cfg(windows)]
+                                device: c.uuid.clone(),
+                                current: Arc::new(move || {
                                     original.is_some()
                                         && host
                                             .upgrade()
                                             .is_some_and(|h| control(&h, &client, path) == original)
-                                })));
+                                }),
+                            }));
                         }
                         let result = if watch {
                             live.complete_paired_viewer(attempt, answer, || {
@@ -1568,7 +1570,7 @@ impl<D: ChildDesktop + Send + 'static> Plane for Engine<D> {
                             })
                             .map(|s| s.attachment)
                         };
-                        if fresh && !watch {
+                        if !watch {
                             self.resources.services.authorize_start(None);
                         }
                         let member = match result {

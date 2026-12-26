@@ -526,7 +526,8 @@ impl Launcher for Fake {
     fn forget_application(&mut self, id: u64) {
         self.0.apps.borrow_mut().retain(|other| *other != id);
     }
-    fn may_start(&mut self, id: u64) -> bool {
+    fn may_start(&mut self, id: u64, device: &str) -> bool {
+        assert!(!device.is_empty());
         assert_eq!(id, 7);
         self.0.events.borrow_mut().push("ask");
         !self.0.held.get()

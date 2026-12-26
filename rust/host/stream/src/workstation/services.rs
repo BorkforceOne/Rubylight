@@ -26,6 +26,7 @@ use super::{
     recovery::{Mutation, Outcome, Recovery, Step},
     worker::{
         Action, BrowserDriverClaim, FileCompletion, FileRequest, Inventory, Result, Services,
+        StartGrant,
     },
 };
 use crate::state::{Host, Shared};
@@ -180,7 +181,7 @@ pub struct DesktopServices {
     playback_route: Arc<AtomicU64>,
     microphone_route: Arc<AtomicU64>,
     listening: Arc<AtomicBool>,
-    admission: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
+    admission: Mutex<Option<StartGrant>>,
     apps: Approved,
     observed: Mutex<Option<Observation>>,
     silence: Mutex<butterpollo_session::workstation::child::Silence>,
@@ -892,7 +893,7 @@ impl Services for DesktopServices {
         sockets.push(socket);
         true
     }
-    fn authorize_start(&self, grant: Option<Arc<dyn Fn() -> bool + Send + Sync>>) {
+    fn authorize_start(&self, grant: Option<StartGrant>) {
         *self.admission.lock().unwrap_or_else(|e| e.into_inner()) = grant;
     }
     fn security_keys(
@@ -1113,7 +1114,7 @@ impl Services for DesktopServices {
         let allowed = || {
             self.for_game
                 || self.started.load(Ordering::Acquire)
-                || grant.as_ref().is_some_and(|check| check())
+                || grant.as_ref().is_some_and(|grant| (grant.current)())
         };
         // The worker opens this one by itself. An app from the Store is asked about as one that the
         // device picks.
@@ -1140,7 +1141,13 @@ impl Services for DesktopServices {
         #[cfg(target_os = "linux")]
         let sequence = first_picture(self.rpc(s, first, &allowed)?, desktop)?;
         #[cfg(windows)]
-        let sequence = match opens.filter(|&id| !self.worker.may_start(id)) {
+        let sequence = match opens.filter(|&id| {
+            let device = grant
+                .as_ref()
+                .filter(|grant| (grant.current)())
+                .map_or("", |grant| grant.device.as_str());
+            !self.worker.may_start(id, device)
+        }) {
             Some(id) => held_picture(
                 desktop,
                 || self.worker.unasked(id),

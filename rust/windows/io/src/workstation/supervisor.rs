@@ -793,8 +793,8 @@ impl Launcher for Installed {
         ids
     }
 
-    fn may_start(&mut self, id: u64) -> bool {
-        self.link.may_start(id)
+    fn may_start(&mut self, id: u64, device: &str) -> bool {
+        self.link.may_start(id, device)
     }
 
     fn has_started(&mut self, id: u64) {
