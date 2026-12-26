@@ -334,6 +334,28 @@ class CiJsonAndDigest(unittest.TestCase):
         jobs[1] = [j for j in TOOLS if j['name'] != 'login (windows-latest)']
         self.assertFalse(self.snapshot(run, **args)['ready'])
 
+    def test_main_reads_large_release_pushes_locally_without_a_truncated_compare(self):
+        before, head = 'a' * 40, 'b' * 40
+        push = dict(type='PushEvent', payload=dict(head=head, before=before, ref='refs/heads/main'))
+        files = [f'client/{i}.rs' for i in range(385)]
+        with mock.patch.object(ci, 'api', return_value=[push]) as api, \
+                mock.patch.object(ci, 'run', side_effect=['', '\0'.join(files) + '\0']) as run:
+            self.assertEqual(ci.main_files(head), files)
+            run.assert_called_with('git', 'diff', '--name-only', '-z', '--no-renames', before, head)
+            api.assert_called_once()
+
+    def test_busy_main_keeps_builds_visible_beside_issue_events_and_mirror_runs(self):
+        host = _run_item(1, 'Rubylight Windows')
+        mirror = _run_item(2, 'Nightjar mirror', event='workflow_run')
+        def gh(*args):
+            if '--event' not in args:
+                return json.dumps([_run_item(i, 'Issue version check', event='issues') for i in range(50)])
+            event = args[args.index('--event') + 1]
+            return json.dumps([r for r in (host, mirror) if r['event'] == event])
+
+        with mock.patch.object(ci, 'gh', side_effect=gh):
+            self.assertEqual(ci.runs_for('main', host['headSha']), [host, mirror])
+
     def test_main_needs_the_entire_push_diff_including_renames(self):
         push = dict(type='PushEvent', payload=dict(head='new', before='base', ref='refs/heads/main'))
         diff = dict(status='ahead', files=[dict(filename='docs/readme.md', previous_filename='tools/dev.py')])

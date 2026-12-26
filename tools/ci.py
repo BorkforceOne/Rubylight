@@ -25,6 +25,7 @@ Use JSON ready and readiness for the batch verdict. Polling still reports all ob
 optional ones. A --dispatch watches only new runs, so cannot establish batch readiness.
 """
 import argparse, functools, json, pathlib, re, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 import log_digest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -183,11 +184,20 @@ def main_files(sha):
     for event in api('events?per_page=100') or []:
         push = event.get('payload', {})
         if event['type'] == 'PushEvent' and push.get('ref') == 'refs/heads/main' and push.get('head') == sha:
-            if not push.get('before'):
+            before = push.get('before')
+            if not before:
                 return None
-            diff = api(f'compare/{push["before"]}...{sha}') or {}
-            files = diff.get('files', [])
-            if diff.get('status') == 'ahead' and len(files) < 300:  # GitHub caps compare at 300 files.
+            # A release often exceeds the compare API's 300-file cap. A local
+            # checkout can prove the full push diff without a second request.
+            if re.fullmatch('[a-f0-9]{40}', before):
+                try:
+                    run('git', 'merge-base', '--is-ancestor', before, sha)
+                    return run('git', 'diff', '--name-only', '-z', '--no-renames', before, sha).split('\0')[:-1]
+                except SystemExit:
+                    pass  # The checkout may not have these commits yet.
+            diff = api(f'compare/{before}...{sha}') or {}
+            files = diff.get('files')
+            if diff.get('status') == 'ahead' and files is not None and len(files) < 300:
                 return [f[k] for f in files for k in ('filename', 'previous_filename') if k in f]
             return None
     return None
@@ -195,7 +205,17 @@ def main_files(sha):
 
 def runs_for(branch, sha):
     fields = 'databaseId,workflowName,headSha,status,conclusion,event,url,createdAt,updatedAt,startedAt,attempt'
-    data = json.loads(gh('run', 'list', '--branch', branch, '--commit', sha, '--limit', '50', '--json', fields) or '[]')
+    query = ('run', 'list', '--branch', branch, '--commit', sha, '--limit', '50', '--json', fields)
+    if branch == 'main':
+        # Issues and cache maintenance also run on main's HEAD and can fill
+        # the entire first page before a single build appears.
+        def by_event(event):
+            return json.loads(gh(*query, '--event', event) or '[]')
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            data = [r for group in pool.map(by_event, ('push', 'workflow_dispatch', 'workflow_run')) for r in group]
+    else:
+        data = json.loads(gh(*query) or '[]')
     return [r for r in data if r['headSha'] == sha and (
         r['event'] in ('push', 'workflow_dispatch') or
         (r['event'] == 'workflow_run' and r['workflowName'] == WORKFLOW_NAMES['mirror']))]
@@ -644,26 +664,36 @@ def main(argv=None):
     keys = {v: k for k, v in WORKFLOW_NAMES.items()}
     if not wanted:
         optional.update(n for n in latest if keys.get(n) in OPTIONAL)
-    for name, r in sorted(latest.items()):
-        result = r['conclusion'] or r['status']
-        is_failed = name in red or (r['status'] == 'completed' and result not in ('success', 'skipped', 'neutral'))
-        bad |= is_failed
-        say(f'{name:<28} {result:<10} {seconds(r):>5}s  {r["url"]}')
-        jobs_detail = []
-        if is_failed and not timed_out:
-            jobs_detail = red.get(name) or failed_jobs_detail(r['databaseId'])
-            for job in jobs_detail:
-                say(f'    failed job: {job["name"]}')
-            logs_by_job = fetch_failed_logs(r['databaseId'], red.get(name, ())) if args.digest_lines > 0 else {}
-            failed_entries.append((name, r['url'], jobs_detail, logs_by_job))
-        payload = _run_payload(name, r, jobs_detail)
-        if not wanted and name in keys and r['status'] == 'completed' and result == 'success':
+
+    def inspect_run(name):
+        r = latest[name]
+        failed = name in red or (r['status'] == 'completed' and r['conclusion'] not in ('success', 'skipped', 'neutral'))
+        jobs, logs = [], {}
+        if failed and not timed_out:
+            jobs = red.get(name) or failed_jobs_detail(r['databaseId'])
+            if args.digest_lines > 0:
+                logs = fetch_failed_logs(r['databaseId'], red.get(name, ()))
+        payload = _run_payload(name, r, jobs)
+        if not wanted and name in keys and r['status'] == 'completed' and r['conclusion'] == 'success':
             check_jobs(keys[name], branch, r, payload, args.digest_lines > 0)
+        return payload, failed, logs
+
+    # Gate logs and the original jobs of each reused run are independent reads.
+    # Keep the output deterministic even when those reads finish out of order.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for payload, failed, logs in pool.map(inspect_run, sorted(latest)):
+            name, url = payload['workflow'], payload['url']
+            bad |= failed
+            say(f'{name:<28} {payload["result"]:<10} {payload["seconds"]:>5}s  {url}')
+            if failed and not timed_out:
+                for job in payload['failed_jobs']:
+                    say(f'    failed job: {job["name"]}')
+                failed_entries.append((name, url, payload['failed_jobs'], logs))
             if 'reused_from' in payload:
                 say(f'    passed in {payload["reused_from"]["url"]}')
             if 'missing_jobs' in payload:
                 say('    missing evidence: ' + ', '.join(payload['missing_jobs']))
-        run_payloads.append(payload)
+            run_payloads.append(payload)
     digest = format_failure_digest(failed_entries, max_lines=args.digest_lines) if failed_entries else []
     if digest and not as_json:
         print()
