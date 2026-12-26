@@ -34,7 +34,10 @@ The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.co
 ## Linux frame and session ownership
 
 The host, stream loop and console API are shared. Cargo selects the platform implementation of
-the graphics, display and I/O interfaces. A single user service runs in the graphical session.
+the graphics, display and I/O interfaces. A single user service normally starts in the graphical session.
+An optional systemd user target starts that service before login, restricted to private
+Gamescope streams and compositor input. Once the user's local desktop is ready and the
+host is idle, systemd restarts it with the desktop's environment.
 Losing the active login session ends its streams and revokes kernel input devices.
 
 Both platforms use [media policy](../rust/core/media-policy/src) for negotiation, pacing,

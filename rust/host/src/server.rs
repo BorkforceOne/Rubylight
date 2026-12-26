@@ -440,6 +440,41 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// The boot service has no desktop environment. Let systemd supply it on
+/// the next start, once the last game (including a paused game) has ended.
+#[cfg(target_os = "linux")]
+fn wait_for_desktop(h: &state::Shared) -> Result<()> {
+    let host = Arc::downgrade(h);
+    std::thread::Builder::new()
+        .name("wait-for-desktop".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let Some(host) = host.upgrade() else { break };
+                if host.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                if butterpollo_win_io::process::boot::desktop_ready().unwrap_or(false)
+                    && restart_for_desktop(&host)
+                {
+                    break;
+                }
+            }
+        })?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn restart_for_desktop(host: &state::Shared) -> bool {
+    let Some(_gate) = butterpollo_stream::power_action::idle(host) else {
+        return false;
+    };
+    if !host.stop.load(Ordering::Acquire) {
+        host.request_stop("desktop_ready", true);
+    }
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_logged(
     args: &crate::cli::Args,
@@ -634,7 +669,11 @@ async fn run_logged(
         }
     };
     #[cfg(target_os = "linux")]
-    let _seat = {
+    let _seat = if supervised && butterpollo_win_io::process::boot::before_login() {
+        tracing::info!("waiting for the desktop, only private Gamescope games are available");
+        wait_for_desktop(&h)?;
+        None
+    } else {
         let host = Arc::downgrade(&h);
         butterpollo_win_io::process::SeatWatch::start(move || {
             butterpollo_win_io::input::UsbipDriver::revoke();
@@ -1404,6 +1443,30 @@ mod shutdown_tests {
         assert!(displays_then_devices(time_for, None::<fn()>, |_| ()).await);
         use session_end::Step::{Displays, InputDevices};
         assert_eq!(asked.into_inner(), [Displays, InputDevices, InputDevices]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn boot_service_never_restarts_under_a_launch_or_active_stream() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let host = &f.host;
+        let gate = host.launch_transition.lock().unwrap();
+        assert!(!restart_for_desktop(host));
+        drop(gate);
+        let session = f.session(
+            f.client(u32::MAX),
+            butterpollo_session::session::Role::Stream,
+        );
+        assert!(!restart_for_desktop(host));
+        assert!(!host.stop.load(Ordering::Acquire));
+        host.sessions
+            .lock()
+            .unwrap()
+            .active
+            .remove(&session.launch.id);
+        assert!(restart_for_desktop(host));
+        assert!(host.restart.load(Ordering::Acquire));
+        assert_eq!(host.stop_reason(), Some("desktop_ready"));
     }
 
     #[test]

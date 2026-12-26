@@ -49,7 +49,7 @@ pub(crate) fn require_kernel_input() -> std::io::Result<()> {
 /// A private subscription bound to one service owner and one session object.
 /// The seat and Work lock watches need the same ordering and lifetime checks.
 pub(crate) struct SessionSignals {
-    proxy: Proxy<'static>,
+    pub(super) proxy: Proxy<'static>,
     service: &'static str,
     messages: MessageStream,
 }

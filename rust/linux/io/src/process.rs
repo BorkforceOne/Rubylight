@@ -3,6 +3,7 @@
 //! Windows' job object is a cgroup of its own below the host's delegated one where systemd gives
 //! the host one, and otherwise an environment marker every descendant inherits.
 
+pub mod boot;
 mod control;
 mod inspect;
 mod job;

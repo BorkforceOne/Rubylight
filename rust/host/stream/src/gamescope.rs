@@ -166,6 +166,7 @@ pub(crate) fn requested(
     use butterpollo_session::session::Transport;
     let running = gamescope::reserved();
     if !running && !app.is_some_and(|app| crate::process::app_bool(app, "gamescope", false)) {
+        butterpollo_win_io::process::boot::require_desktop()?;
         return Ok(None);
     }
     ensure!(

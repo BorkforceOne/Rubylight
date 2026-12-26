@@ -45,7 +45,7 @@ ln -s ../lib/rubylight/butterpollo-start "$prefix/bin/rubylight-start"
 
 install -Dm755 -t "$prefix/lib" "$build/bin/librubylight_linux_limiter.so"
 install -Dm644 -t "$prefix/share/vulkan/implicit_layer.d" rust/linux/limiter/VkLayer_rubylight_limiter.json
-install -Dm644 -t "$prefix/lib/systemd/user" packaging/linux/rubylight.service
+install -Dm644 -t "$prefix/lib/systemd/user" packaging/linux/rubylight.service packaging/linux/rubylight-boot.target
 install -Dm644 -t "$prefix/lib/udev/rules.d" packaging/linux/60-rubylight-input.rules
 install -Dm644 packaging/linux/rubylight-modules.conf "$prefix/lib/modules-load.d/rubylight.conf"
 install -Dm644 -t "$prefix/share/applications" packaging/linux/*.desktop

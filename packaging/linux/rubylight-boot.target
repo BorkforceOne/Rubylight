@@ -1,0 +1,8 @@
+[Unit]
+Description=Start Rubylight for private Gamescope games before sign-in
+Documentation=https://github.com/RamazanKara/Rubylight/blob/main/docs/linux-install.md
+ConditionUser=!root
+Wants=pipewire.service wireplumber.service pipewire-pulse.service rubylight.service
+
+[Install]
+WantedBy=default.target
