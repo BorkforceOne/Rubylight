@@ -148,6 +148,12 @@ struct rl_x264 *rl_x264_open(const struct rl_settings *s, char *error, size_t ro
 	p->i_threads = s->threads;
 	p->b_sliced_threads = s->threads > 1;
 	p->i_slice_count = s->slices > s->threads ? s->slices : s->threads;
+#if X264_BUILD == 164
+	/* With a tight VBV, one slice's running size estimate can push another's
+	 * quantizer high enough for early P-skip to copy moving rows unchanged.
+	 * Search for motion first. Build 165 changed sliced rate control. */
+	if (p->b_sliced_threads) p->analyse.b_fast_pskip = 0;
+#endif
 	/* Keyframes only when asked for, and as many old pictures as the client keeps, so that a
 	 * lost one can be left out instead. Motion search looks at the newest one only. */
 	p->i_keyint_max = X264_KEYINT_MAX_INFINITE;

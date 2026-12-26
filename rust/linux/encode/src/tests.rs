@@ -510,6 +510,22 @@ fn every_codec_keeps_up_with_motion() {
         let size = width * height;
         assert_eq!(run.stdout.len(), 40 * size, "{codec:?}");
         let clean = size * 17 / 20;
+        if codec == Codec::H264 {
+            // Every 48-row band moves on every picture. A slice can freeze for
+            // one picture and recover before the final quality check.
+            let pictures = run.stdout.chunks_exact(size);
+            for (i, (prev, now)) in pictures.clone().zip(pictures.skip(1)).enumerate() {
+                let band = 48 * width;
+                for start in (0..=clean - band).step_by(band) {
+                    assert!(
+                        now[start..start + band] != prev[start..start + band],
+                        "H264 froze at row {} on picture {}",
+                        start / width,
+                        i + 2
+                    );
+                }
+            }
+        }
         let last = &run.stdout[39 * size..][..clean];
         let error: f64 = last
             .iter()
