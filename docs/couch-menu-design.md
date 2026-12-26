@@ -22,7 +22,7 @@ Naming: code, config and the native API say `couch_menu`. Text on screen says "H
 | Panel | Opaque, so the menu pass never reads the capture. Text is drawn in target colour space: sRGB, BT.2020 SDR, or PQ at the SDR white level. The panel goes through each format's own writer code, so NV12, P010, packed 4:4:4 v1 and v2, and PyroWave 4:2:0 and 4:4:4 are all handled. |
 | Static desktops | A new menu revision forces one repeat encode of the last image, as a recovery does. While open, the `static_period` repeats continue unchanged. |
 | Text | Figtree (OFL-1.1) in three weights, anti-aliased and kerned, at least Latin-1. The CPU draws the panel once per change, at the size the viewer sees (section 6.4). |
-| Strings | `couch_menu/*` keys in `rust/assets/locale/en.json` and `de.json`, looked up by the host's `console::i18n`. `locale` = `de*` gives German; every other locale gives English (v1). |
+| Strings | [The host build](../rust/host/stream/build.rs) extracts `couch_menu` from the eight locale files the font supports. [The menu](../rust/host/stream/src/couch_menu/i18n.rs) falls back to English for missing strings and unsupported glyphs. |
 | Permissions | Exactly the native API rules: Disconnect needs View or Launch; End needs Launch; Close game needs Launch plus `host_control`; every Radeon write, restore and preset change needs `host_control`. A locked row is shown with its reason, never hidden. |
 | Preset change | Saved as the device's `config_overrides.stream_preset` through the console's own validation. It applies **from the next stream**, and the row says so. A live encoder rebuild is deferred until it has been measured. |
 | Nightjar | An "Open host menu" item, gated by the native feature, never by host brand. No new native toggles: Nightjar already has native Radeon and session panels. Each sibling feature brings its own native setting in its own design. |
@@ -500,7 +500,7 @@ This brief may exceed 500 lines. If it does, run it as two sequential halves on 
 - `rust/core/src/session.rs` (`couch_menu` field)
 - `rust/core/src/timing_record.rs` (append the `overlay` column: 0, 1 or 2; the magic stays `1` because `DictReader` readers are unaffected)
 - `rust/host/src/timing_record.rs`
-- `rust/assets/locale/en.json` and `de.json` (`couch_menu` section, Latin-1)
+- `rust/assets/locale/*.json` (the `couch_menu` section)
 - `rust/release/timing_report.py` and `rust/release/test_timing_report.py` (`--split overlay`)
 - Docs:
   - `docs/configuration.md` (section "Couch menu")
