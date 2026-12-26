@@ -123,9 +123,8 @@ public final class ControllerMapLayers {
             return game ? AppStreamSettings.storedKey(prefs, pcUuid, appUuid, stableId, appId) : pcUuid;
         }
 
-        private List<String> keys() {
-            return game ? AppStreamSettings.keys(pcUuid, appUuid == null || appUuid.isEmpty() ? stableId : appUuid, appId)
-                    : Collections.singletonList(pcUuid);
+        private String uuid() {
+            return appUuid == null || appUuid.isEmpty() ? stableId : appUuid;
         }
     }
 
@@ -258,7 +257,12 @@ public final class ControllerMapLayers {
     private static JSONObject models(Context context, Scope scope) {
         SharedPreferences prefs = prefs(context);
         String key = scope == null ? null : scope.storedKey(prefs);
-        return read(key == null ? null : prefs.getString(key, null));
+        JSONObject stored = read(key == null ? null : prefs.getString(key, null));
+        if (key == null || !key.equals(scope.pcUuid + "/id:" + scope.appId) || !stored.has("uuid")) return stored;
+        String owner = stored.optString("uuid");
+        String uuid = scope.uuid();
+        if (uuid != null && !uuid.isEmpty() && !uuid.equals(owner)) return new JSONObject();
+        return read(prefs.getString(scope.pcUuid + "/uuid:" + owner, null));
     }
 
     /** The scope's own layer for the model, empty when it has none. */
@@ -294,16 +298,39 @@ public final class ControllerMapLayers {
         store(context, scope, read(snapshot));
     }
 
+    /** A number can be reused. Let numeric shortcuts follow a UUID without making its remaps adoptable by another game. */
+    private static String alias(String uuid) {
+        return "{\"uuid\":" + JSONObject.quote(uuid) + "}";
+    }
+
+    /** Only a game saved by number alone can acquire a UUID, and only once. */
+    static void adoptIdOnly(Context context, String pcUuid, String appUuid, int appId) {
+        SharedPreferences prefs = prefs(context);
+        String id = pcUuid + "/id:" + appId, uuid = pcUuid + "/uuid:" + appUuid;
+        String own = prefs.getString(id, null);
+        if (own == null) return;
+        JSONObject stored = read(own);
+        if (appUuid.equals(stored.optString("uuid"))) return;
+        SharedPreferences.Editor editor = prefs.edit();
+        if (!prefs.contains(uuid) && !stored.has("uuid")) editor.putString(uuid, own);
+        // Once the host identifies the game, bare shortcuts should follow that identity too.
+        editor.putString(id, alias(appUuid)).apply();
+    }
+
     private static void store(Context context, Scope scope, JSONObject models) {
         SharedPreferences prefs = prefs(context);
         SharedPreferences.Editor editor = prefs.edit();
-        for (String key : scope.keys()) {
-            // Remember a reset UUID so adoptIdOnly cannot bring back an old ID's remaps after a cover change.
-            if (models.length() != 0 || key.startsWith(scope.pcUuid + "/uuid:") && prefs.contains(key)) {
-                editor.putString(key, models.toString());
-            } else {
-                editor.remove(key);
-            }
+        String uuid = scope.uuid();
+        String key = scope.game ? AppStreamSettings.lookupKey(scope.pcUuid, uuid, scope.appId) : scope.pcUuid;
+        if (key == null) return;
+        boolean identified = scope.game && uuid != null && !uuid.isEmpty();
+        // Remember a reset UUID so adoptIdOnly cannot bring back an old ID's remaps after a cover change.
+        if (models.length() != 0 || identified && prefs.contains(key)) editor.putString(key, models.toString());
+        else editor.remove(key);
+        if (identified && scope.appId > 0) {
+            String id = scope.pcUuid + "/id:" + scope.appId;
+            if (models.length() != 0) editor.putString(id, alias(uuid));
+            else if (uuid.equals(read(prefs.getString(id, null)).optString("uuid"))) editor.remove(id);
         }
         editor.apply();
         ClientBackupManager.scheduleAutoSyncIfEnabled(context);

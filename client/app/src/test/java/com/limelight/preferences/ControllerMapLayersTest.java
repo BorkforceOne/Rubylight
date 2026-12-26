@@ -185,6 +185,31 @@ public class ControllerMapLayersTest {
     }
 
     @Test
+    public void aReusedNumberDoesNotGiveTheNextGameThePreviousGamesRemaps() {
+        remap(pc, PAD, ControllerMapLayers.button(A), X);
+        remap(game, PAD, ControllerMapLayers.button(A), B);
+        assertEquals(X, play(ControllerMapLayers.Scope.game("pc-1", "", "other-uuid", 7)).buttons.map(A));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "other-uuid", 7);
+        ControllerMapLayers.Scope other = ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 7);
+        assertFalse(ControllerMapLayers.remaps(app, other));
+        assertEquals(X, play(other).buttons.map(A));
+        assertEquals(X, play(ControllerMapLayers.Scope.game("pc-1", null, null, 7)).buttons.map(A));
+        assertEquals(B, play(game).buttons.map(A));
+    }
+
+    @Test
+    public void aNumberOnlyRemapCanBeAdoptedJustOnce() {
+        ControllerMapLayers.Scope number = ControllerMapLayers.Scope.game("pc-1", null, null, 7);
+        remap(number, PAD, ControllerMapLayers.button(A), B);
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 7);
+        assertEquals(B, play(game).buttons.map(A));
+        assertEquals(B, play(number).buttons.map(A));
+        AppStreamSettings.adoptIdOnly(app, "pc-1", "other-uuid", 7);
+        assertFalse(ControllerMapLayers.remaps(app, ControllerMapLayers.Scope.game("pc-1", "other-uuid", null, 7)));
+        assertEquals(ControllerButtonMap.UNMAPPED, play(number).buttons.map(A));
+    }
+
+    @Test
     public void resettingAfterACoverChangePreventsReAdoptingTheOldIdsMapping() {
         remap(game, PAD, ControllerMapLayers.button(A), B);
         ControllerMapLayers.Scope changed = ControllerMapLayers.Scope.game("pc-1", "game-uuid", null, 8);
@@ -192,6 +217,7 @@ public class ControllerMapLayersTest {
         assertEquals("{}", ControllerMapLayers.prefs(app).getString("pc-1/uuid:game-uuid", null));
         assertTrue(ControllerMapLayers.prefs(app).contains("pc-1/id:7"));
         AppStreamSettings.adoptIdOnly(app, "pc-1", "game-uuid", 7);
+        assertFalse(ControllerMapLayers.remaps(app, ControllerMapLayers.Scope.game("pc-1", null, null, 7)));
         assertFalse(ControllerMapLayers.remaps(app, game));
         assertEquals(ControllerButtonMap.UNMAPPED, play(game).buttons.map(A));
     }

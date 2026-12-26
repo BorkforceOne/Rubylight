@@ -111,11 +111,8 @@ public final class AppStreamSettings {
      */
     public static void adoptIdOnly(Context context, String pcUuid, String appUuid, int appId) {
         if (pcUuid == null || appUuid == null || appUuid.isEmpty() || appId <= 0) return;
-        adoptIdOnly(prefs(context), pcUuid, appUuid, appId);
-        adoptIdOnly(ControllerMapLayers.prefs(context), pcUuid, appUuid, appId);
-    }
-
-    private static void adoptIdOnly(SharedPreferences prefs, String pcUuid, String appUuid, int appId) {
+        ControllerMapLayers.adoptIdOnly(context, pcUuid, appUuid, appId);
+        SharedPreferences prefs = prefs(context);
         String own = prefs.getString(pcUuid + "/id:" + appId, null);
         if (own == null || prefs.contains(pcUuid + "/uuid:" + appUuid)) return;
         prefs.edit().putString(pcUuid + "/uuid:" + appUuid, own).apply();
