@@ -295,7 +295,16 @@ pub(crate) fn simple_apply_row(
     choices: simple::Choices,
     row: SimpleRow,
 ) {
-    let values = simple::values(choices, caps);
+    apply_row_values(s, display, choices, simple::values(choices, caps), row);
+}
+
+fn apply_row_values(
+    s: &mut Settings,
+    display: &Display,
+    choices: simple::Choices,
+    values: simple::Values,
+    row: SimpleRow,
+) {
     match row {
         SimpleRow::Smoothness => {
             s.simple_smoothness = choices.smoothness;
@@ -329,6 +338,7 @@ pub(crate) fn simple_apply_row(
                     (u64::from(default_kbps) * u64::from(milli) / 1000) as u32
                 }
             };
+            // Leaving Save data takes back its own lowering, keeping other manual choices.
             if values.adaptive_bitrate {
                 s.lower_bitrate = LowerBitrate::WhenFramesLost;
             } else if s.lower_bitrate == LowerBitrate::WhenFramesLost {
@@ -341,6 +351,7 @@ pub(crate) fn simple_apply_row(
         }
         SimpleRow::Hdr => {
             s.simple_hdr = choices.hdr;
+            // Auto keeps the HDR switch as it was if this chain cannot use HDR.
             if values.hdr || choices.hdr == simple::Hdr::Off {
                 s.hdr = values.hdr;
             }
@@ -356,53 +367,11 @@ pub(crate) fn simple_apply(
     choices: simple::Choices,
 ) {
     let values = simple::values(choices, caps);
-    (s.simple_smoothness, s.simple_picture, s.simple_hdr) =
-        (choices.smoothness, choices.picture, choices.hdr);
-    // The simple layer streams at this screen's own size and refresh rate.
+    // A full reset also restores native mode before the picture row computes its bitrate.
     (s.width, s.height, s.native_scale) = (0, 0, 100);
     s.fps = values.fps.unwrap_or(0);
-    s.frame_pacing = match values.pacing {
-        simple::Pacing::Latency => FramePacing::Latency,
-        simple::Pacing::Balanced => FramePacing::Balanced,
-        simple::Pacing::Smoothest => FramePacing::Smoothness,
-    };
-    if values.vrr {
-        set_vrr_choice(s, VrrChoice::On);
-    } else {
-        s.vrr = false;
-    }
-    s.vsync = values.vsync;
-    s.fractional_vsync = values.fractional_vsync;
-    // Set the codec first: PyroWave's own bitrate is not the conventional codec's, and "Best" would
-    // otherwise store hundreds of Mbps before switching to Auto.
-    s.codec = match values.codec {
-        simple::Codec::Auto => CodecPreference::Auto,
-        simple::Codec::H264 => CodecPreference::H264,
-        simple::Codec::Hevc => CodecPreference::Hevc,
-        simple::Codec::Av1 => CodecPreference::Av1,
-    };
-    let default_kbps = stream_mode_default_bitrate(s, *display);
-    s.bitrate_kbps = match values.bitrate {
-        simple::Bitrate::Default => 0,
-        simple::Bitrate::Factor(milli) => {
-            (u64::from(default_kbps) * u64::from(milli) / 1000) as u32
-        }
-    };
-    // Save data turns Nightjar's own lowering on, over an earlier Never; leaving it takes back that
-    // lowering. Any other choice leaves Lower bitrate as it was; the page does not show that row.
-    if values.adaptive_bitrate {
-        s.lower_bitrate = LowerBitrate::WhenFramesLost;
-    } else if s.lower_bitrate == LowerBitrate::WhenFramesLost {
-        s.lower_bitrate = LowerBitrate::Off;
-    }
-    s.adaptive_quality = match values.adaptive_quality {
-        simple::AdaptiveQuality::Off => crate::config::QualityMode::Off,
-        simple::AdaptiveQuality::SavePower => crate::config::QualityMode::Battery,
-    };
-    // A pick in another row leaves an HDR switch the chain cannot turn into HDR as it is; Off and
-    // Auto where the chain supports it are the stream's own states (simple_effective_hdr above).
-    if values.hdr || choices.hdr == simple::Hdr::Off {
-        s.hdr = values.hdr;
+    for row in [SimpleRow::Smoothness, SimpleRow::Picture, SimpleRow::Hdr] {
+        apply_row_values(s, display, choices, values, row);
     }
 }
 

@@ -45,14 +45,13 @@ pub(super) fn draw_advanced_sections(
                         format!("{} ({})", tr(choice.label()), high_performance_name)
                     }
                 };
-                Combo::from_id_salt("graphics_card")
-                    .selected_text(name(s.graphics_card))
-                    .show_ui(ui, |ui| {
-                        for choice in GraphicsCard::ALL {
-                            ui.selectable_value(&mut s.graphics_card, choice, name(choice));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "graphics_card",
+                    &mut s.graphics_card,
+                    GraphicsCard::ALL,
+                    name,
+                )
             },
         );
     }
@@ -66,14 +65,13 @@ pub(super) fn draw_advanced_sections(
             "Renderer",
             "OpenGL cannot play HDR, upscaling, PyroWave, or 4:4:4 streams. Leave on Automatic to switch to Vulkan automatically when needed. Applies once nothing is streaming.",
             |ui, s| {
-                Combo::from_id_salt("renderer")
-                    .selected_text(tr(s.renderer.label()))
-                    .show_ui(ui, |ui| {
-                        for choice in crate::config::Renderer::ALL {
-                            ui.selectable_value(&mut s.renderer, choice, tr(choice.label()));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "renderer",
+                    &mut s.renderer,
+                    crate::config::Renderer::ALL,
+                    |v| tr(v.label()),
+                )
             },
         );
     }
@@ -87,14 +85,13 @@ pub(super) fn draw_advanced_sections(
             "Display output",
             "Choose desktop window or direct display output (KMS) when no desktop session is running. Applies on next launch.",
             |ui, s| {
-                Combo::from_id_salt("display_output")
-                    .selected_text(tr(s.display_output.label()))
-                    .show_ui(ui, |ui| {
-                        for choice in crate::config::DisplayOutput::ALL {
-                            ui.selectable_value(&mut s.display_output, choice, tr(choice.label()));
-                        }
-                    })
-                    .response
+                widgets::choice(
+                    ui,
+                    "display_output",
+                    &mut s.display_output,
+                    crate::config::DisplayOutput::ALL,
+                    |v| tr(v.label()),
+                )
             },
         );
         // A PC, game or profile can turn VRR on, and its page doesn't have this row.
@@ -346,17 +343,16 @@ pub(super) fn draw_advanced_sections(
         "PyroWave decoder",
         decoder_help,
         |ui, s| {
-            Combo::from_id_salt("pyrowave-decoder")
-                .selected_text(tr(s.pyrowave_decoder.label()))
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        crate::config::PyroWaveDecoder::Cpu,
-                        crate::config::PyroWaveDecoder::Gpu,
-                    ] {
-                        ui.selectable_value(&mut s.pyrowave_decoder, mode, tr(mode.label()));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "pyrowave-decoder",
+                &mut s.pyrowave_decoder,
+                [
+                    crate::config::PyroWaveDecoder::Cpu,
+                    crate::config::PyroWaveDecoder::Gpu,
+                ],
+                |v| tr(v.label()),
+            )
         },
     );
     rows.group(en("Decoder"));
@@ -369,14 +365,13 @@ pub(super) fn draw_advanced_sections(
         "Video decoding",
         "Automatic uses hardware GPU decoding with automatic fallback. Software forces CPU decoding.",
         |ui, s| {
-            Combo::from_id_salt("decoder")
-                .selected_text(decoder_name(s.decoder))
-                .show_ui(ui, |ui| {
-                    for decoder in [DecoderPreference::Auto, DecoderPreference::Software] {
-                        ui.selectable_value(&mut s.decoder, decoder, decoder_name(decoder));
-                    }
-                })
-                .response
+            widgets::choice(
+                ui,
+                "decoder",
+                &mut s.decoder,
+                [DecoderPreference::Auto, DecoderPreference::Software],
+                decoder_name,
+            )
         },
     );
     rows.always();
