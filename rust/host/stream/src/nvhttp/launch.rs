@@ -166,6 +166,23 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             return xml(401, &[], Some(error.to_string()));
         }
     };
+    // Terminate and disconnect tiles act before app resolution. A sound
+    // session must never dispatch a stale action from the PC's app list.
+    if control.is_some() {
+        if launch_steps::speakers_only_requested(&args) {
+            return xml(
+                400,
+                &[],
+                Some(
+                    "Speakers only needs a new session without a microphone or remote action"
+                        .into(),
+                ),
+            );
+        }
+        if launch_steps::mic_only_requested(&args) {
+            return xml(400, &[], Some("a microphone-only session is a launch, not a resume or a remote session action".into()));
+        }
+    }
     // A device joining another device's game becomes its guest when `guest_join` lets it
     // (`multiclient`), and may wait for the owner's answer: before the launch lock, so other
     // launches, the owner's among them, go on meanwhile. Otherwise it streams as it always did.

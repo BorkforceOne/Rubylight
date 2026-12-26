@@ -831,6 +831,26 @@ mod xml_escape_tests {
     }
 }
 
+#[tokio::test]
+async fn sound_only_never_dispatches_a_stale_terminate_tile() {
+    let f = crate::state::test_support::Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, &client.uuid);
+    for mode in ["rlSpeakersOnly", butterpollo_session::mic::ONLY_OPTION] {
+        let args = super::Args::from([
+            ("appid".into(), "2147483504".into()),
+            ("input_only".into(), "1".into()),
+            (mode.into(), "1".into()),
+        ]);
+        let response = super::launch::start(f.host.clone(), f.connection(true), args, false);
+        let body = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("status_code=\"400\""));
+        assert!(f.host.current_app.lock().unwrap().is_some());
+    }
+}
+
 #[test]
 fn speakers_only_requires_view_and_launch_and_never_takes_input() {
     use super::{
