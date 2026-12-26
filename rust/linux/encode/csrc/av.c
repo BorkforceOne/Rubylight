@@ -1,6 +1,6 @@
 /*
  * The encoders of libavcodec: VA-API, NVENC, Vulkan and Quick Sync on the GPU, and x265 and
- * SVT-AV1 on the CPU.
+ * libaom on the CPU.
  *
  * Pictures come from memory, or as DMA-BUFs that the GPU converts without a copy through the
  * CPU: DRM frame -> mapped into VA-API or Vulkan -> scaled and converted -> encoder. NVENC reads
@@ -220,6 +220,11 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 			set(c->priv_data, "error-resilience", "0");
 			set(c->priv_data, "enable-cdef", "1");
 			set(c->priv_data, "enable-global-motion", "0");
+			/* At speed 9, refining intra prediction angles can stall a keyframe on
+			 * sharp edges between block boundaries. Keep the base directions and
+			 * leave custom option sets (which can replace cpu-used) alone. */
+			if (!e->options && e->preset && !strcmp(e->preset, "9"))
+				set(c->priv_data, "enable-angle-delta", "0");
 		}
 		break;
 	}

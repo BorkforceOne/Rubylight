@@ -182,6 +182,17 @@ fn hevc_and_av1_decode_with_colour_and_hdr() {
     }
 }
 #[test]
+fn av1_speed_nine_decodes_with_a_shifted_keyframe() {
+    let mut s = Settings {
+        preset: Some("9".into()),
+        ..settings(Codec::Av1, 640, 360)
+    };
+    // Frame 3 requests a keyframe with edges halfway between 16-pixel boundaries.
+    stream(&s, 6, "av1-speed9");
+    s.options = Some("aom-params=cpu-used=9".into());
+    stream(&s, 6, "av1-custom");
+}
+#[test]
 fn a_lost_picture_is_left_out_without_a_keyframe() {
     let s = settings(Codec::H264, 640, 360);
     let mut encoder = Encoder::open(&s).unwrap();
