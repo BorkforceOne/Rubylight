@@ -1,0 +1,1 @@
+- When Windows adds devices during a driver update, Rubylight now checks again before marking a virtual keyboard or mouse ready if the device list grew while it was being read ([#269](https://github.com/RamazanKara/Rubylight/issues/269)).
