@@ -27,22 +27,51 @@ pub fn downloading(roots: &[PathBuf]) -> bool {
 /// A Gamescope handoff requires positive evidence that every library is idle.
 #[cfg(target_os = "linux")]
 pub fn downloads_idle(root: &std::path::Path) -> bool {
-    let mut scan = super::Discovery::default();
-    let libraries = super::libraries_checked(&[root.to_owned()], &mut scan);
-    !scan.incomplete
-        && !libraries.is_empty()
-        && libraries.iter().all(|apps| {
-            super::manifests_checked(apps).is_some_and(|paths| {
-                paths.iter().all(|path| {
-                    read_capped(path).is_ok_and(|text| {
-                        Vdf::parse(&text)
-                            .at(&["AppState", "StateFlags"])
-                            .and_then(Vdf::number)
-                            .is_some_and(|flags| !in_progress(flags))
-                    })
-                })
-            })
-        })
+    // Discovery intentionally tolerates missing libraries and partial documents.
+    // For shutdown, read a fresh index and require every listed folder, including
+    // the installation itself, to be accounted for. A rewrite can truncate a VDF
+    // between any two fields, even after an apparently valid first entry.
+    fn document(path: &std::path::Path, key: &str) -> Option<Vdf> {
+        let (doc, complete) = Vdf::parse_status(&read_capped(path).ok()?);
+        if !complete || doc.entries().len() != 1 {
+            return None;
+        }
+        doc.get(key).cloned()
+    }
+    fn unique<'a>(object: &'a Vdf, key: &str) -> Option<&'a Vdf> {
+        let mut matches = object
+            .entries()
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(key));
+        let (_, value) = matches.next()?;
+        matches.next().is_none().then_some(value)
+    }
+    fn idle(root: &std::path::Path) -> Option<bool> {
+        let apps = super::steamapps(root)?.canonicalize().ok()?;
+        let index = document(&apps.join("libraryfolders.vdf"), "libraryfolders")?;
+        let mut seen = std::collections::BTreeSet::new();
+        for (number, folder) in index.entries() {
+            if !seen.insert(number.parse::<u32>().ok()?) {
+                return None;
+            }
+            let path = std::path::Path::new(unique(folder, "path")?.text()?);
+            if !path.is_absolute() || !super::on_this_pc(path) {
+                return None;
+            }
+            let library = super::steamapps(path)?.canonicalize().ok()?;
+            if number == "0" && library != apps {
+                return None;
+            }
+            for path in super::manifest_names(&library)? {
+                let state = document(&path, "AppState")?;
+                if in_progress(unique(&state, "StateFlags")?.number()?) {
+                    return Some(false);
+                }
+            }
+        }
+        Some(index.get("0").is_some())
+    }
+    idle(root) == Some(true)
 }
 
 fn in_progress(flags: u64) -> bool {
@@ -74,6 +103,14 @@ mod tests {
         assert!(!downloading(&roots));
         #[cfg(target_os = "linux")]
         {
+            std::fs::write(
+                apps.join("libraryfolders.vdf"),
+                format!(
+                    r#""libraryfolders" {{ "0" {{ "path" "{}" }} }}"#,
+                    folder.path().display()
+                ),
+            )
+            .unwrap();
             assert!(!downloads_idle(&roots[0]));
             write(40, "4");
             assert!(downloads_idle(&roots[0]));
@@ -82,5 +119,53 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert!(!downloads_idle(&roots[0]));
         assert!(downloading(&roots));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gamescope_requires_complete_library_and_manifest_data_before_shutdown() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let apps = root.path().join("steamapps");
+        let extra = other.path().join("steamapps");
+        std::fs::create_dir(&apps).unwrap();
+        std::fs::create_dir(&extra).unwrap();
+        let index = apps.join("libraryfolders.vdf");
+        let full = format!(
+            r#""libraryfolders" {{ "0" {{ "path" "{}" }} "1" {{ "path" "{}" }} }}"#,
+            root.path().display(),
+            other.path().display()
+        );
+        let idle = || downloads_idle(root.path());
+        assert!(!idle());
+        for corrupt in [
+            "",
+            "broken",
+            "libraryfolders {}",
+            &full[..full.find("\"1\"").unwrap()],
+            &full[..full.len() - 1],
+            &(full.clone() + " }"),
+            &full.replace("\"1\"", "\"0\""),
+            &full.replace("\"path\"", "\"missing\""),
+        ] {
+            std::fs::write(&index, corrupt).unwrap();
+            assert!(!idle(), "{corrupt}");
+        }
+        std::fs::write(&index, full).unwrap();
+        assert!(idle());
+        let manifest = extra.join("appmanifest_42.acf");
+        for bad in [
+            "AppState { StateFlags 1026 }",
+            "AppState { StateFlags 4",
+            "AppState { StateFlags 4 StateFlags 1026 }",
+        ] {
+            std::fs::write(&manifest, bad).unwrap();
+            assert!(!idle(), "{bad}");
+        }
+        std::fs::write(&manifest, "AppState { StateFlags 4 }").unwrap();
+        assert!(idle());
+        std::fs::remove_file(manifest).unwrap();
+        std::fs::remove_dir(extra).unwrap();
+        assert!(!idle());
     }
 }
