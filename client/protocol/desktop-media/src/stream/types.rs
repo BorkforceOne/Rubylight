@@ -94,7 +94,6 @@ pub struct LaunchPlan {
     pub pacing: PacingMode,
     pub vrr: bool,
     pub gamepad_mask: u32,
-    /// The PlayStation controllers among the gamepads (`psmap`).
     /// Controller hardware at launch, without any SDL or HID handles.
     pub launch_controllers: crate::gamepad::LaunchControllers,
     /// The settings layer that made the "Controllers" choice, for the start's notice when it is Off.
