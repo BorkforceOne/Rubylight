@@ -2623,6 +2623,8 @@ impl Engine for FastGf16Engine {
 /// pipeline on x86_64 GFNI CPUs and [`DefaultRateDecoder<FastGf16Engine>`] elsewhere.
 #[derive(Default)]
 pub(super) struct FastGf16DecoderState {
+    single_engine: Option<FastGf16Engine>,
+    single_scratch: Vec<[u8; 64]>,
     fallback: Option<DefaultRateDecoder<FastGf16Engine>>,
     #[cfg(target_arch = "x86_64")]
     tiled: x86::TiledScratch,
@@ -2633,6 +2635,67 @@ pub(super) struct FastGf16DecoderState {
 }
 
 impl FastGf16DecoderState {
+    /// Recover one missing original by solving the received parity row directly.
+    ///
+    /// Leopard splits originals into groups of m = next_power_of_two(parity_count).
+    /// At x = m + i, the normalized size-m subspace polynomial in the Cantor basis
+    /// is the group number x >> log2(m). The interpolation coefficient of original
+    /// i at the parity point row is that number divided by (x XOR row) in GF(2^16).
+    /// Scaling the entire row by the inverse of the missing coefficient leaves one
+    /// multiply and XOR per received shard. The wire caps keep x below GF_ORDER.
+    pub(super) fn reconstruct_one(
+        &mut self,
+        bytes: usize,
+        data: &mut [u8],
+        missing: usize,
+        parity: &[u8],
+        row: usize,
+        parity_count: usize,
+    ) {
+        let engine = self
+            .single_engine
+            .get_or_insert_with(|| FastGf16Engine::new(true));
+        let shift = parity_count.next_power_of_two().trailing_zeros();
+        let log = &tables::get_exp_log().log;
+        let coefficient = |i| {
+            let x = (1usize << shift) + i;
+            sub_mod(log[x >> shift], log[x ^ row])
+        };
+        let inverse = sub_mod(0, coefficient(missing));
+        let n = bytes.div_ceil(64);
+        self.single_scratch.resize(n * 2, [0; 64]);
+        let (sum, term) = self.single_scratch.split_at_mut(n);
+        sum.fill([0; 64]);
+        // Each 64-byte chunk stores 32 low bytes then 32 high bytes. A short last chunk
+        // stores both halves consecutively on the wire, without the intermediate padding.
+        let tail = bytes % 64;
+        let full = bytes - tail;
+        if tail != 0 {
+            term[n - 1] = [0; 64];
+        }
+        for (i, original) in data.chunks_exact(bytes).enumerate() {
+            let (src, factor) = if i == missing {
+                (&parity[row * bytes..][..bytes], inverse)
+            } else {
+                (original, add_mod(coefficient(i), inverse))
+            };
+            let raw = term.as_flattened_mut();
+            raw[..full].copy_from_slice(&src[..full]);
+            if tail > 0 {
+                let (lo, hi) = src[full..].split_at(tail / 2);
+                raw[full..][..lo.len()].copy_from_slice(lo);
+                raw[full + 32..][..hi.len()].copy_from_slice(hi);
+            }
+            engine.mul(term, factor);
+            utils::xor(sum, term);
+        }
+        let raw = sum.as_flattened_mut();
+        if tail > 0 {
+            raw.copy_within(full + 32..full + 32 + tail / 2, full + tail / 2);
+        }
+        data[missing * bytes..][..bytes].copy_from_slice(&raw[..bytes]);
+    }
+
     #[cfg(target_arch = "x86_64")]
     fn can_use_tiled_high_rate(data_shards: usize, parity_shards: usize) -> bool {
         if parity_shards == 0 || data_shards == 0 || parity_shards > data_shards {
