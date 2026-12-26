@@ -152,6 +152,10 @@ impl Evidence {
         );
         map.insert("coopOffered".into(), Value::from(self.coop_offered));
         map.insert("micOnlyOffered".into(), Value::from(self.mic_only_offered));
+        map.insert(
+            "speakersOnlyOffered".into(),
+            Value::from(self.speakers_only_offered),
+        );
         map.insert("viewPermission".into(), Value::from(self.view_permission));
         map.insert("restartOffered".into(), Value::from(self.restart_offered));
         map.insert("shutdownOffered".into(), Value::from(self.shutdown_offered));
@@ -411,6 +415,7 @@ impl Evidence {
             coop_offered: opt_bool("coopOffered")?,
             view_permission: opt_bool("viewPermission")?,
             mic_only_offered: opt_bool("micOnlyOffered")?,
+            speakers_only_offered: opt_bool("speakersOnlyOffered")?,
             restart_offered: opt_bool("restartOffered")?,
             shutdown_offered: opt_bool("shutdownOffered")?,
             hibernate_offered: opt_bool("hibernateOffered")?,

@@ -332,6 +332,7 @@ fn the_30_extensions_follow_their_serverinfo_bits() {
         Feature::SharedFolders,
         Feature::Coop,
         Feature::MicOnly,
+        Feature::SpeakersOnly,
         Feature::ContinueHere,
         Feature::PcRestart,
         Feature::PcShutdown,

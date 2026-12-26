@@ -52,6 +52,7 @@ struct JniTargetDto {
     monitor_resume: bool,
     small_stream_input_only: bool,
     mic_only: bool,
+    speakers_only: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -85,6 +86,7 @@ fn parse_target(text: &str) -> LaunchTarget {
         monitor_resume: dto.monitor_resume,
         small_stream_input_only: dto.small_stream_input_only,
         mic_only: dto.mic_only,
+        speakers_only: dto.speakers_only,
     }
 }
 

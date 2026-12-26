@@ -1050,6 +1050,7 @@ fn connect(
         monitor_resume: request.app.monitor_resume,
         small_stream_input_only: false,
         mic_only: false,
+        speakers_only: false,
     };
     if request.intent.resume_only && !request.intent.join_running {
         unless_cancelled(interrupt, || {
@@ -1293,6 +1294,7 @@ pub fn control_action(client: &SelectedClient, app: &App) -> Result<(), String> 
         monitor_resume: false,
         small_stream_input_only: false,
         mic_only: false,
+        speakers_only: false,
     };
     let confirmed = LaunchIntent {
         confirm_replace: true,
@@ -1525,6 +1527,7 @@ mod tests {
             monitor_resume: false,
             small_stream_input_only: false,
             mic_only: false,
+            speakers_only: false,
         };
         let phone = || {
             Ok(StreamMove {

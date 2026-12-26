@@ -53,6 +53,7 @@
     "shared_folders": "unknown",
     "coop": "unknown",
     "mic_only": "unknown",
+    "speakers_only": "unknown",
     "continue_here": "unknown",
     "pc_restart": "unknown",
     "pc_shutdown": "unknown",

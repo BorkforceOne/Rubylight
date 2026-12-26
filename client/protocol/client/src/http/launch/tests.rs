@@ -712,6 +712,13 @@ fn roles_and_gamestream_quirks() {
         mic.query(&rubylight(), false)
             .contains("&input_only=1&rlMicOnly=1&mode=")
     );
+    let speakers = LaunchRequest {
+        speakers_only: true,
+        ..input.clone()
+    };
+    let q = speakers.query(&rubylight(), false);
+    assert!(q.contains("&input_only=1&rlSpeakersOnly=1&mode="));
+    assert!(!q.contains("rlMicOnly") && !q.contains("remote_monitor"));
     let small = LaunchRequest {
         small_stream_input_only: true,
         ..input

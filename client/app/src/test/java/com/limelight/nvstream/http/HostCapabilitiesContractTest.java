@@ -85,6 +85,7 @@ public class HostCapabilitiesContractTest {
             case SHARED_FOLDERS: return "shared_folders";
             case COOP: return "coop";
             case MIC_ONLY: return "mic_only";
+            case SPEAKERS_ONLY: return "speakers_only";
             case CONTINUE_HERE: return "continue_here";
             case PC_RESTART: return "pc_restart";
             case PC_SHUTDOWN: return "pc_shutdown";

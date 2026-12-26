@@ -104,6 +104,8 @@ pub enum Feature {
     /// microphone and nothing else. Known only after [`super::HostCapabilities::with_native`], and
     /// only for a device with the launch permission.
     MicOnly,
+    /// Receive the PC's sound without video, microphone or input.
+    SpeakersOnly,
     /// Moving the running game's stream to this device (`POST /session/continue-here`).
     ContinueHere,
     /// Play over the internet (`RustHostInternetPlayVersion`): the host publishes rendezvous
@@ -221,7 +223,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 85] = [
+    pub const ALL: [Feature; 86] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -271,6 +273,7 @@ impl Feature {
         Feature::SharedFolders,
         Feature::Coop,
         Feature::MicOnly,
+        Feature::SpeakersOnly,
         Feature::ContinueHere,
         Feature::InternetPlay,
         Feature::PcRestart,
@@ -465,6 +468,8 @@ pub struct Evidence {
     pub view_permission: bool,
     /// `session.mic_only` in the native features, with the launch permission.
     pub mic_only_offered: bool,
+    /// Native speakers-only mode with both View and Launch permission.
+    pub speakers_only_offered: bool,
     pub continue_here_offered: bool,
     /// `power.restart`, `power.shutdown`, `power.hibernate` in native features, and their grants.
     pub restart_offered: bool,

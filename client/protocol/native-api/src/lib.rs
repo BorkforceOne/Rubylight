@@ -81,6 +81,8 @@ pub mod feature {
     /// the device's microphone on the host, without picture, sound or input.
     /// It needs the launch permission, but not the host's input-only mode.
     pub const MIC_ONLY: &str = "session.mic_only";
+    /// Audio playback without a picture, input or microphone. Requires View and Launch.
+    pub const SPEAKERS_ONLY: &str = "session.speakers_only";
     /// `POST /files` answers: the host's File transfer setting is on.
     pub const FILES_UPLOAD: &str = "files.upload";
     /// `GET /files` and `GET /files/content` answer, as above.

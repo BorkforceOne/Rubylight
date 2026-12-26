@@ -122,6 +122,10 @@ pub(super) fn start(
             Ok(())
         }
     };
+    let no_input = config.remote_monitor || config.speakers_only;
+    if config.speakers_only {
+        config.input_only = true;
+    }
     if host.server_codec_mode_support == 0 {
         return Err(fail(
             Stage::PlatformInit,
@@ -308,8 +312,8 @@ pub(super) fn start(
     driver_config.network_grace = config.network_grace;
     driver_config.unbatched_input = config.unbatched_input;
     driver_config.ps_speaker = outcome.ps_speaker_pcm;
-    driver_config.input_disabled = config.remote_monitor;
-    driver_config.frame_warp = config.frame_warp.clone().filter(|_| !config.remote_monitor);
+    driver_config.input_disabled = no_input;
+    driver_config.frame_warp = config.frame_warp.clone().filter(|_| !no_input);
     driver_config.warn = driver::Warn::new({
         let shared = parts.shared.clone();
         move |message| shared.warn(message)
@@ -397,7 +401,7 @@ pub(super) fn start(
             fail(Stage::ControlStreamStart, code, e.to_string())
         })?;
     parts.control = Some(control.clone());
-    if let Some(warp) = config.frame_warp.as_ref().filter(|_| !config.remote_monitor) {
+    if let Some(warp) = config.frame_warp.as_ref().filter(|_| !no_input) {
         if stream.fps > 0 {
             warp.set_fps(stream.fps as f32);
         }
@@ -573,7 +577,7 @@ pub(super) fn start(
     listener.stage_complete(Stage::VideoStreamStart);
 
     listener.stage_starting(Stage::AudioStreamStart);
-    if !config.input_only {
+    if !config.input_only || config.speakers_only {
         let mut renderer = audio_renderer;
         let codec = match outcome.audio_codec {
             0 => rubylight_protocol::audio_ext::CODEC_OPUS,
@@ -691,7 +695,7 @@ pub(super) fn start(
     listener.stage_starting(Stage::InputStreamStart);
     // The microphone comes up with the last stage; failing costs only the microphone.
     match microphone_wanted(
-        outcome.mic_port,
+        if config.speakers_only { 0 } else { outcome.mic_port },
         outcome.encryption_enabled,
         config.remote_monitor,
     ) {
@@ -778,7 +782,7 @@ pub(super) fn start(
     parts.outcome = Some(outcome);
 
     // Wiggle the mouse to wake the host's display; a remote monitor sends no input at all.
-    if !config.remote_monitor {
+    if !no_input {
         let _ = control.with_input(|q| q.send_mouse_move(1, 1));
         std::thread::sleep(Duration::from_millis(10));
         let _ = control.with_input(|q| q.send_mouse_move(-1, -1));

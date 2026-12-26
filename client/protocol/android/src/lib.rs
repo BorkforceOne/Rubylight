@@ -219,6 +219,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_startConnecti
         location: extras::location(streaming_remotely),
         network_grace: Duration::from_millis(network_grace_ms.max(0) as u64),
         input_only,
+        speakers_only: false,
         remote_monitor: remote_monitor == JNI_TRUE,
         unbatched_input: unbatched_input == JNI_TRUE,
         network_priority: network_priority == JNI_TRUE,
