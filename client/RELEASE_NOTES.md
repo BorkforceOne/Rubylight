@@ -14,6 +14,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 ### Thank you!
 
+- Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
@@ -25,6 +26,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 ### What's new
 
 - **Speakers only.** Select it in the PC menu with Rubylight 8.1.6 and **System audio** enabled. Listen without starting a game, streaming a picture or sending input. On Android you can turn the screen off and stop playback from the notification. On desktop you can minimize Nightjar and keep listening.
+- **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
 
 ### Fixes

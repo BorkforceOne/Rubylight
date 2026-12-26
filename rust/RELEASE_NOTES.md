@@ -12,6 +12,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Thank you!
 
+- Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
@@ -23,9 +24,8 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 #### What's new
 
 - **Speakers only.** Turn on **System audio** and choose **Speakers only** in Nightjar’s PC menu. The device needs permission to view streams and launch apps. It sends no controls or microphone audio.
-- **Private Linux games.** Use Gamescope for the whole library, including new imports and Steam Big Picture, or just for one device. Individual games can always use it or stay on the desktop. Desktop still shows the real desktop.
+- **Private Linux games.** Use Gamescope for the whole library, including new imports and Steam Big Picture, or just for one device. Individual games can always use it or stay on the desktop. Desktop still shows the real desktop. The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private Gamescope games with a keyboard and mouse after a restart. Sign in locally for controllers or Desktop. A running game continues until you end it.
 - **Play two Steam games at once.** With native Steam and Bubblewrap, give a device or game a separate Steam profile. Each profile needs its own login and downloads. Controllers can reach both games. For a single account, you can instead let Rubylight ask desktop Steam to close when idle. It stays open if someone is using the PC, a game or download is running, or Rubylight can’t tell.
-- **Play before sign-in on Linux.** The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private Gamescope games with a keyboard and mouse after a restart. Sign in locally for controllers or Desktop. A running game continues until you end it.
 - **Store apps in Work.** On Windows 11 24H2 and newer, choose supported desktop apps by name under **Workstations → Approved applications**. Approval follows the signed app through updates. If another copy may be using the same data, Work asks before opening a second copy. Confirmation applies only to that pairing and app version. Work explains why an app can’t open. Some apps, including Paint, may show a window but refuse keyboard or mouse input.
 - **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Update the Playnite connector and restart Playnite so it can identify the game’s play action.
 
