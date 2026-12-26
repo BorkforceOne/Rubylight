@@ -473,9 +473,16 @@ def collect_notice_upstream_slugs(root: pathlib.Path) -> set[str]:
 
 
 def audit_port_credits(
-    sources: dict[str, str], root: pathlib.Path
+    sources: dict[str, str], root: pathlib.Path, authors: list[dict[str, Any]] | None = None
 ) -> list[dict[str, Any]]:
     """Detect leaked port credits across release notes texts."""
+    # An upstream author may also contribute directly. Only the handle in a
+    # structured local PR credit is theirs to use, never free text or a port URL.
+    names = {a["author_name"].casefold() for a in authors or []}
+    contributors = root / "CONTRIBUTORS.md"
+    roster = ""
+    if names and contributors.is_file():
+        roster = contributors.read_text(encoding="utf-8").partition("## Pull requests\n")[2].split("\n## ", 1)[0]
     upstream_slugs = collect_notice_upstream_slugs(root)
     token_re = re.compile(
         r"\b(?:" + "|".join(re.escape(tok) for tok in PORT_UPSTREAM_TOKENS) + r")\b",
@@ -502,7 +509,16 @@ def audit_port_credits(
                         "reason": "port attribution phrasing in release notes",
                         "excerpt": stripped[:180],
                     })
+            direct_handles = {
+                credit.span("login")
+                for credit in thanks_credits(line)
+                if credit[1].casefold() in names
+                and re.search(r"https://github\.com/RamazanKara/(?:Rubylight|nightjar)/pull/\d+\)\)?$", credit[0])
+                and f"[{credit[1]}](https://github.com/{credit['login']})" in roster
+            }
             for m in token_re.finditer(line):
+                if m.span() in direct_handles:
+                    continue
                 key = (source_name, lineno, m.group(0).lower())
                 if key not in seen:
                     seen.add(key)
@@ -672,7 +688,7 @@ def infer_merged_prs_from_commits(commits: list[dict[str, Any]]) -> list[dict[st
 
 def thanks_credits(text: str) -> list[re.Match[str]]:
     """Everyone named in a "Thanks to ..." sentence of the notes."""
-    return [credit for thanks in THANKS_RE.finditer(text) for credit in CREDIT_RE.finditer(thanks[0])]
+    return [credit for thanks in THANKS_RE.finditer(text) for credit in CREDIT_RE.finditer(text, *thanks.span())]
 
 
 def audit_contributor_credits(
@@ -1658,7 +1674,7 @@ def run_release_prep(
             f"(@{author['author_login'] or '<login>'}, #N).` above the fold"
         )
 
-    port_credit_leaks = audit_port_credits(notes_sources, root)
+    port_credit_leaks = audit_port_credits(notes_sources, root, commit_authors)
     if port_credit_leaks:
         for leak in port_credit_leaks:
             errors.append(

@@ -646,6 +646,28 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertIn("foundation sunshine", matches)
         self.assertIn("dovi_tool", matches)
 
+    def test_a_port_author_can_also_send_a_pull_request_here(self):
+        credit = "Thanks to **Jane Doe** (@jlobue10, [#80](https://github.com/RamazanKara/Rubylight/pull/80))."
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "CONTRIBUTORS.md").write_text(
+                "## Pull requests\n\n[Jane Doe](https://github.com/jlobue10)\n", encoding="utf-8"
+            )
+            author = {"author_name": "Jane Doe", "author_login": "", "product": "Rubylight"}
+
+            def leaks(line, authors=(author,)):
+                return release_prep.audit_port_credits({"draft": line}, root, list(authors))
+
+            self.assertEqual(leaks(credit), [])
+            self.assertTrue(leaks(credit, ()))
+            self.assertTrue(leaks(credit.replace("Jane Doe", "Jo Doe")))
+            self.assertTrue(leaks(credit.replace("/pull/", "/issues/")))
+            self.assertTrue(leaks(credit + " Ported from jlobue10/moonlight-android."))
+            self.assertTrue(leaks("@jlobue10. " + credit))
+            self.assertTrue(leaks(credit + " @jlobue10"))
+            (root / "CONTRIBUTORS.md").write_text("## Testers\n[Jane Doe](https://github.com/jlobue10)\n")
+            self.assertTrue(leaks(credit))
+
     def test_three_tier_draft_never_hides_contributor_credit_in_details(self):
         bullets = [
             "New protocol opcode 0x5599 for low-latency sync. Thanks to **Jane Doe** (@janedoe, #404).",
