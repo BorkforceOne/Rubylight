@@ -435,7 +435,7 @@ fn expected(feature: Feature) -> Availability {
         // Always listed; the device has every permission, Launch apps among them.
         Feature::MicOnly => Supported,
         // Always listed; the device has every permission, View and Launch among them.
-        Feature::ContinueHere => Supported,
+        Feature::ContinueHere | Feature::SpeakersOnly => Supported,
         // Gaming permissions do not establish a live, separately granted Work controller.
         Feature::WorkstationControl | Feature::WorkstationWorkspaces => Unsupported(None),
         // Restart/shutdown and pairing approval are offered, but this client has no grant.

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.media.MediaFormat;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Process;
@@ -310,8 +311,18 @@ final class MediaCodecTelemetry {
         File prev = recordingFile(".prev");
         if (closeLatencyCsv()) {
             File source = r.latencyCsvBytes <= FrameLatencyStats.CSV_HEADER.length() && prev.isFile() ? prev : tmp;
-            if (!source.renameTo(new File(r.context.getFilesDir(), MediaCodecDecoderRenderer.LATENCY_CSV_NAME))) {
-                LimeLog.warning("Unable to save completed latency CSV");
+            File target = new File(r.context.getFilesDir(), MediaCodecDecoderRenderer.LATENCY_CSV_NAME);
+            // File.renameTo need not replace an existing file on every platform.
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    java.nio.file.Files.move(source.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } else if (!source.renameTo(target)) {
+                    throw new IOException("Unable to replace the previous recording");
+                }
+            } catch (IOException e) {
+                LimeLog.warning("Unable to save completed latency CSV: " + e);
             }
         }
         tmp.delete();
