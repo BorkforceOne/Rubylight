@@ -165,6 +165,37 @@ fn only_an_offered_enable_starts_a_session() {
     assert!(!cursor.active());
 }
 
+#[test]
+fn a_refused_cursor_image_is_sent_in_full_again_without_another_move() {
+    let cursor = ClientCursor::default();
+    let now = Instant::now();
+    cursor.on_request(&request(true, 96), true, 1);
+    cursor.note(None, "D1");
+    assert_eq!(decoded(cursor.take(1, now, scale(100))), CursorShape::Hide);
+    let arrow = solid(4, 4, [1, 1, 1, 255]);
+    let at = now + INTERVAL;
+    cursor.note(Some(pointer(&arrow, 4, 4)), "D1");
+    let first = decoded(cursor.take(1, at, scale(100)));
+    assert!(matches!(first, CursorShape::Image { .. }));
+    cursor.shape_not_sent(2);
+    assert!(!cursor.queued());
+    cursor.shape_not_sent(1);
+    assert_eq!(cursor.next_due(), Some(at + INTERVAL));
+    assert!(cursor.take(1, at, scale(100)).is_none());
+    assert_eq!(decoded(cursor.take(1, at + INTERVAL, scale(100))), first);
+    assert!(!cursor.queued());
+    // A later failure must follow the newest state, even if the pointer hid during the send.
+    cursor.note(None, "D1");
+    cursor.shape_not_sent(1);
+    assert_eq!(
+        decoded(cursor.take(1, at + 2 * INTERVAL, scale(100))),
+        CursorShape::Hide
+    );
+    cursor.end(1);
+    cursor.shape_not_sent(1);
+    assert!(!cursor.queued());
+}
+
 /// A shape is sent once a session and shown again by id; it is sent again after it
 /// dropped out of the device's 32 most recent, and after a fresh enable.
 #[test]

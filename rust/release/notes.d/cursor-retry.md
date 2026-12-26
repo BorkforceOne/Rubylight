@@ -1,0 +1,1 @@
+- When the host can’t queue a cursor image for a device that draws its own pointer, it now sends the latest shape again even if the mouse stays still ([#222](https://github.com/RamazanKara/Rubylight/issues/222)).

@@ -85,8 +85,10 @@ pub(super) fn send_cursor_updates(
                     },
                 )
             });
-        if let Some(shape) = shape {
-            send(host, peer_id, p, s, SHAPE, &shape, Delivery::Reliable);
+        if let Some(shape) = shape
+            && !send(host, peer_id, p, s, SHAPE, &shape, Delivery::Reliable)
+        {
+            s.client_cursor.shape_not_sent(p.cursor_owner);
         }
     }
     // Host cursor position sync (0x5542): unreliable, latest wins, sent only when the client
@@ -125,12 +127,12 @@ fn send(
     kind: u16,
     payload: &[u8],
     delivery: Delivery,
-) {
+) -> bool {
     let message = match p.encrypt(s, kind, payload) {
         Ok(message) => message,
         Err(e) => {
             tracing::warn!(kind, error = %format!("{e:#}"), "cursor message not encrypted");
-            return;
+            return false;
         }
     };
     let packet = match delivery {
@@ -147,5 +149,7 @@ fn send(
         } else {
             tracing::debug!(kind, error = %e, "cursor message not sent");
         }
+        return false;
     }
+    true
 }

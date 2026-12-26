@@ -667,6 +667,25 @@ impl ClientCursor {
         payload
     }
 
+    /// The reliable channel refused the last shape before it was queued. The client
+    /// might still be hiding the cursor and cannot show an image it never received.
+    /// Keep the rate limit and send the newest shape, even on an otherwise idle desktop.
+    pub fn shape_not_sent(&self, owner: usize) {
+        let mut state = self.state.lock().unwrap();
+        let Some(session) = state
+            .session
+            .as_mut()
+            .filter(|s| s.owner == owner && s.shown.is_some())
+        else {
+            return;
+        };
+        // A failed send also changes which image the client's LRU would evict next.
+        session.sent.clear();
+        session.shown = None;
+        session.dirty = true;
+        self.dirty.store(true, Ordering::Release);
+    }
+
     /// Whether the control loop should look for a shape.
     pub fn queued(&self) -> bool {
         self.dirty.load(Ordering::Acquire)
