@@ -940,6 +940,8 @@ fn ice_restart_needed_emits_offer_event_for_session_actor() {
 
 /// The console's own device can have HEVC or AV1 turned off like any other. The Stream page and a
 /// room for guests both stream as that device, so both say so instead of streaming it anyway.
+/// A Mac refuses both whatever the codec.
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn a_codec_turned_off_for_the_console_is_refused_in_the_stream_and_in_a_guest_room() {
     use butterpollo_session::webrtc::{

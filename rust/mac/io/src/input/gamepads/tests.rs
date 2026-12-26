@@ -218,13 +218,17 @@ fn a_failed_attachment_says_so_and_is_tried_again_when_the_controller_arrives() 
     b.finish(Err("the USB helper took too long to attach the device"));
     assert!(b.warning());
     assert!(!b.pads.plugged());
+    // A launch neither waits for it nor takes it for ready.
+    assert_eq!((b.pads.unstarted(), b.pads.failed()), (1, 1));
     // Its input does not start an attachment every packet.
     b.pads.apply(&state(0, 1, 0x1000)).unwrap();
     assert_eq!(b.attempts.load(Ordering::Acquire), 1);
     b.pads.apply(&arrival(0, 0)).unwrap();
+    assert_eq!((b.pads.unstarted(), b.pads.failed()), (1, 0));
     b.asked.recv_timeout(WAIT).unwrap();
     let seen = Arc::new(Seen::default());
     b.finish(Ok(seen.clone()));
+    assert_eq!((b.pads.unstarted(), b.pads.failed()), (0, 0));
     assert!(!b.warning());
     assert_eq!(*seen.events.lock().unwrap(), [state(0, 1, 0x1000)]);
 }

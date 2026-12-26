@@ -387,7 +387,7 @@ mod tests {
             let [panel] = after.displays() else {
                 panic!("one panel");
             };
-            let height = if for_game && cfg!(windows) {
+            let height = if for_game && !cfg!(target_os = "linux") {
                 to.1
             } else {
                 to.1 & !1

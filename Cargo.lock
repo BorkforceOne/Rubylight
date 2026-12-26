@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-display"
-version = "8.1.4"
+version = "8.1.5"
 dependencies = [
  "anyhow",
  "block2",
@@ -3895,7 +3895,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-graphics"
-version = "8.1.4"
+version = "8.1.5"
 dependencies = [
  "anyhow",
  "block2",
@@ -3924,7 +3924,7 @@ dependencies = [
 
 [[package]]
 name = "rubylight-mac-io"
-version = "8.1.4"
+version = "8.1.5"
 dependencies = [
  "anyhow",
  "block2",

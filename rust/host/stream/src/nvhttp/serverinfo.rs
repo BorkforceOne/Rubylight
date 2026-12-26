@@ -754,7 +754,9 @@ pub(crate) mod tests {
                 f.host.paired.write().unwrap().clients[0] = client.clone();
             }
             let info = serverinfo_xml(&f.host, Some(&client)).await;
-            assert_eq!(info.contains("<HdrFormats>"), enabled, "{info}");
+            // A Mac streams no HDR yet.
+            let formats = enabled && !cfg!(target_os = "macos");
+            assert_eq!(info.contains("<HdrFormats>"), formats, "{info}");
             let response = applist(State(f.host.clone()), Extension(f.connection(true))).await;
             let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
             let list = String::from_utf8(bytes.to_vec()).unwrap();
@@ -766,7 +768,10 @@ pub(crate) mod tests {
                 "{list}"
             );
         }
-        assert!(serverinfo_xml(&f.host, None).await.contains("<HdrFormats>"));
+        assert_eq!(
+            serverinfo_xml(&f.host, None).await.contains("<HdrFormats>"),
+            !cfg!(target_os = "macos")
+        );
     }
 
     #[tokio::test]

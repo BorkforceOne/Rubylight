@@ -725,12 +725,16 @@ impl Media {
                             Err(error) => {
                                 let detail = format!("{error:#}");
                                 if audio_error.as_ref() != Some(&detail) {
-                                    let check = if cfg!(target_os = "macos") {
-                                        "Check that Rubylight may record the screen and system audio in System Settings, Privacy & Security"
+                                    let message = if cfg!(target_os = "macos") {
+                                        format!(
+                                            "Audio capture failed ({detail}); sending silence while retrying. Check in System Settings, Privacy & Security that Rubylight may record the screen and system audio, and reconnect if it does not recover."
+                                        )
                                     } else {
-                                        "Check that the playback device is available"
+                                        format!(
+                                            "Audio capture failed ({detail}); sending silence while retrying. Check that the playback device is available and reconnect if it does not recover."
+                                        )
                                     };
-                                    s.launch.warnings.set("audio_capture", format!("Audio capture failed ({detail}); sending silence while retrying. {check} and reconnect if it does not recover."));
+                                    s.launch.warnings.set("audio_capture", message);
                                     audio_error = Some(detail);
                                 }
                             }

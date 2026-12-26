@@ -593,7 +593,15 @@ impl Pads for Gamepads {
             .collect()
     }
     fn unstarted(&self) -> u16 {
-        self.attaching.keys().fold(0, |mask, id| mask | (1 << id))
+        let without = self.attaching.keys().chain(self.failed.keys());
+        without.fold(0, |mask, id| mask | (1 << id))
+    }
+    fn failed(&self) -> u16 {
+        // One that is tried again meanwhile is not lost yet.
+        let failed = self.failed.keys();
+        failed
+            .filter(|&id| !self.attaching.contains_key(id))
+            .fold(0, |mask, id| mask | (1 << id))
     }
     fn motion_supported(&self, id: u16) -> bool {
         self.pads.contains_key(&id) || self.attaching.contains_key(&id)

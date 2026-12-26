@@ -40,8 +40,8 @@ pub(super) async fn export_crash(h: &Shared, include_dump: bool) -> Response {
         #[cfg(windows)]
         use butterpollo_win_io::os::fs::OpenOptionsExt;
         let path = butterpollo_stream::maintenance::bundle(&h, include_dump)?;
-        // Linux keeps the open file readable after unlink, including during a slow download.
-        #[cfg(target_os = "linux")]
+        // Linux and macOS keep the open file readable after unlink, including during a slow download.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let file = std::fs::File::open(&path);
             std::fs::remove_file(path)?;
