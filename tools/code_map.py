@@ -8,9 +8,9 @@ usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
 
 find   where to start reading: the files whose path, comments and names of
        functions and types fit the words best, e.g. `find wake a sleeping PC`,
-       and the two rows of the hand-written maps that fit best. It takes four
-       seconds and keeps no index. Given the titles of 4,512 past changes, its
-       first 8 named a file they changed for 2,802. --in PATH searches one folder.
+       and the two rows of the hand-written maps that fit best. It keeps no
+       index. Given the titles of 4,512 past changes, its first 8 named a file
+       they changed for 2,802. --in PATH searches one folder.
        `git grep` finds an exact name.
 index  one line per source file under PATH: lines, tests, and the
        first sentence of its header comment (`//!` in Rust, the class Javadoc,
@@ -32,7 +32,7 @@ check  what the hand-written maps (docs/code-map.md, client/docs/code-map.md,
 translations of one text count as one file. The maps hold what this tool
 cannot derive: flows, seams and the checklist for each kind of change.
 """
-import argparse, collections, math, pathlib, re, subprocess, sys
+import argparse, collections, functools, math, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCES = ('.rs', '.java', '.kt', '.svelte', '.ts', '.js', '.mjs', '.cjs', '.py', '.ps1', '.hlsl', '.c', '.cpp', '.h')
@@ -54,7 +54,8 @@ LINE_COMMENT = {'.rs': '//!', '.py': '#', '.ps1': '#'}
 HEADER = re.compile(r'\A(?:\s*(?:#!?\[[^\n]*|#![^\n]*|package [^\n]*|import [^\n]*|<script[^>]*>)?\n)*'
                     r'\s*(/\*.*?\*/|<!--.*?-->|""".*?"""|(?:[ \t]*(?://|#)[^\n]*\n)+)', re.S)
 DEFINED = re.compile(r'\b(?:fn|class|struct|enum|interface|def|trait|function|record)\s+(\w+)')
-COMMENT = re.compile(r'(?m)^\s*(?://+!?|#|/?\*+)(.*)$')
+# A comment marker cannot be whitespace. Consume indentation once, on this line only.
+COMMENT = re.compile(r'(?m)^[^\S\n]*+(?://+!?|#|/?\*+)(.*)$')
 TEST_FILE = re.compile(r'(^|/)tests?(/|\.)|_tests?\.|Test\.(java|kt)$|(^|/)test_\w+\.py$')
 FILLERS = frozenset('a an and as at be by do does for from how in into is it its not of on or that the this to '
                     'what when where which with'.split())
@@ -239,20 +240,23 @@ def index(paths, root=ROOT):
     return rows
 
 
+@functools.lru_cache(maxsize=16384)
+def stem(word):
+    """Most words in headers and comments recur across thousands of files."""
+    for ending in ('ies', 'ied', 'ing', 'ers', 'er', 'ed', 'es', 's', 'e', 'y'):
+        if word.endswith(ending) and len(word) - len(ending) >= 3 and not (ending == 's' and word.endswith('ss')):
+            word = word[:-len(ending)]
+            # dropped, drops; not press, install
+            if word[-1] == word[-2] and word[-1] not in 'ls' and len(ending) > 1:
+                return word[:-1]
+            break
+    return word
+
+
 def words(text):
     """The words of a text or of camelCase and snake_case names, without fillers and common endings."""
-    found = []
-    for word in re.findall(r'[a-z0-9]+', re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text).lower()):
-        if len(word) < 2 or word in FILLERS:
-            continue
-        for ending in ('ies', 'ied', 'ing', 'ers', 'er', 'ed', 'es', 's', 'e', 'y'):
-            if word.endswith(ending) and len(word) - len(ending) >= 3 and not (ending == 's' and word.endswith('ss')):
-                word = word[:-len(ending)]
-                # dropped, drops; not press, install
-                word = word[:-1] if word[-1] == word[-2] and word[-1] not in 'ls' and len(ending) > 1 else word
-                break
-        found.append(word)
-    return found
+    spaced = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text).lower()
+    return [stem(word) for word in re.findall(r'[a-z0-9]+', spaced) if len(word) >= 2 and word not in FILLERS]
 
 
 def terms(path, text):

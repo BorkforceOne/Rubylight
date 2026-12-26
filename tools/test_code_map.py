@@ -256,6 +256,12 @@ class Repository(unittest.TestCase):
             with self.subTest(forms=forms):
                 self.assertEqual(len(set(code_map.words(forms))), 1, code_map.words(forms))
 
+    def test_comment_words_count_once_per_file_across_blank_lines_and_indentation(self):
+        body = 'fn draw() {}\n\n    // retries\n\t//! retried\n\n  # retry\n\n   /* retry */\n'
+        self.assertEqual(code_map.terms('src/demo.rs', body)['retr'], 2)
+        self.assertEqual(code_map.words('retries retry retried'), ['retr'] * 3)
+        self.assertNotIn('retr', code_map.terms('src/demo.rs', 'fn draw() {} // retries\n'))
+
     def test_find_puts_the_code_before_its_tests_and_leaves_out_foreign_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp).resolve()
