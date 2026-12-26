@@ -683,55 +683,10 @@ impl RtpQueue {
         }
     }
 
-    /// `RtpvAddPacket` with Nightjar's PyroWave records wrapper. Hands the packet back when it
-    /// is rejected.
-    pub(super) fn add_packet<S: VideoSink>(
-        &mut self,
-        packet: Packet,
-        depacketizer: &mut Depacketizer,
-        io: &mut Io<S>,
-    ) -> Result<(), Packet> {
-        if !self.records {
-            return self.add_ordinary(packet, depacketizer, io);
-        }
-        let offset = packet.data_offset();
-        if packet.len < offset + NV_VIDEO_PACKET_SIZE {
-            return Err(packet);
-        }
-        let frame = le32(&packet.buf, offset + 4);
-        let block = (packet.buf[offset + 11] >> 4) & 3;
-        if is_before32(frame, self.current_frame)
-            || (frame == self.current_frame && block < self.current_block)
-        {
-            return Err(packet);
-        }
-        if frame != self.current_frame || block != self.current_block {
-            if !self.pending.is_empty() {
-                self.report_fec_status(io);
-                self.finish_fec_block(io, true);
-                // Keep every data packet of the incomplete block; the records survive holes.
-                self.stage_complete_fec_block(depacketizer, io);
-            }
-            if frame != self.current_frame {
-                self.submit_completed_frame(depacketizer, io);
-                depacketizer.finish_pyrowave_frame(io);
-            }
-            self.current_frame = frame;
-            self.current_block = block;
-        }
-        let result = self.add_ordinary(packet, depacketizer, io);
-        if self.current_frame != frame {
-            depacketizer.finish_pyrowave_frame(io);
-        }
-        result
-    }
-
-    /// Whether `add_packet` would reject this unencrypted datagram before reading anything else,
-    /// so the caller can drop it without taking a packet buffer. Mirrors the rejections that
-    /// `add_ordinary` makes first, and counts nothing. A PyroWave record stream is never rejected
-    /// here.
+    /// Skip a buffer checkout and copy for packets `add_packet` would reject, including
+    /// the trailing parity of a delivered PyroWave block. Feedback has already counted them.
     pub(super) fn rejects_datagram(&self, datagram: &[u8]) -> bool {
-        if self.records || datagram.is_empty() {
+        if datagram.is_empty() {
             return false;
         }
         let offset = rtp_data_offset(datagram[0]);
@@ -740,19 +695,25 @@ impl RtpQueue {
         }
         let frame = le32(datagram, offset + 4);
         let block = (datagram[offset + 11] >> 4) & 3;
-        if is_before32(frame, self.current_frame)
-            || (frame == self.current_frame && block < self.current_block)
-        {
-            return true;
+        if frame != self.current_frame {
+            // At exactly half the frame number range both directions compare as old.
+            // Keep the existing lookahead decision for records in that ambiguous case.
+            return is_before32(frame, self.current_frame)
+                && !(self.records && is_before32(self.current_frame, frame));
         }
-        if frame == self.current_frame && block == self.current_block && !self.pending.is_empty() {
+        if block != self.current_block {
+            return block < self.current_block;
+        }
+        if !self.pending.is_empty() {
             let seq = u16::from_be_bytes([datagram[2], datagram[3]]);
             return is_before16(seq.into(), self.next_contiguous_seq.into());
         }
         false
     }
 
-    fn add_ordinary<S: VideoSink>(
+    /// Queue a packet or return it for recycling. PyroWave keeps the available
+    /// records when the stream advances past an incomplete block.
+    pub(super) fn add_packet<S: VideoSink>(
         &mut self,
         packet: Packet,
         depacketizer: &mut Depacketizer,
@@ -775,17 +736,26 @@ impl RtpQueue {
             return Err(packet);
         }
 
-        if frame == self.current_frame
-            && block == self.current_block
-            && !self.pending.is_empty()
-            && is_before16(packet.seq.into(), self.next_contiguous_seq.into())
-        {
-            return Err(packet);
+        if self.records && (frame != self.current_frame || block != self.current_block) {
+            if !self.pending.is_empty() {
+                self.report_fec_status(io);
+                self.finish_fec_block(io, true);
+                // Keep every data packet of the incomplete block; the records survive holes.
+                self.stage_complete_fec_block(depacketizer, io);
+            }
+            if frame != self.current_frame {
+                self.submit_completed_frame(depacketizer, io);
+                depacketizer.finish_pyrowave_frame(io);
+            }
+            self.current_frame = frame;
+            self.current_block = block;
         }
-
-        // Start a new block when the queue is empty after a delivery or when the next frame or
-        // block begins before this one completed.
-        if self.pending.is_empty() || self.current_frame != frame || self.current_block != block {
+        if !self.pending.is_empty() && frame == self.current_frame && block == self.current_block {
+            if is_before16(packet.seq.into(), self.next_contiguous_seq.into()) {
+                return Err(packet);
+            }
+        } else {
+            // Start a new block after a delivery or when the next block overtakes this one.
             if !self.pending.is_empty() {
                 self.report_fec_status(io);
                 self.finish_fec_block(io, true);
@@ -866,7 +836,9 @@ impl RtpQueue {
         let is_parity = !is_before16(seq.into(), self.buffer_first_parity_seq.into());
         self.queue_packet(packet, is_parity)?;
 
-        if self.pending.len() == 1 {
+        if self.use_fast_queue_path {
+            self.received_highest_seq = seq;
+        } else if self.pending.len() == 1 {
             self.missing_packets += u32::from(seq.wrapping_sub(self.buffer_lowest_seq));
             self.received_highest_seq = seq;
         } else if is_before16(self.received_highest_seq.into(), seq.into()) {
@@ -888,6 +860,11 @@ impl RtpQueue {
             self.forward_ready(seq, depacketizer, io);
         }
 
+        // An incomplete contiguous prefix cannot need repair or start a gap timer.
+        if self.use_fast_queue_path && self.pending.len() < self.buffer_data_packets as usize {
+            self.gap_since_us = None;
+            return Ok(());
+        }
         if self.reconstruct_frame(io) == 0 {
             self.gap_since_us = None;
             if self.rfi_retry_us.is_some() && self.wrong_prediction_us.is_none() {
@@ -904,6 +881,9 @@ impl RtpQueue {
                 self.current_frame = self.current_frame.wrapping_add(1);
                 self.current_block = 0;
                 self.rfi_retry_us = None;
+                if self.records {
+                    depacketizer.finish_pyrowave_frame(io);
+                }
             }
         }
         Ok(())

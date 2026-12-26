@@ -8,7 +8,8 @@ RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
 updated how Nightjar receives spaced and burst UDP packets on Linux in
 client/protocol/client/src/session/net.rs, net/batch.rs, net/mmsg.rs and
 net/tests/batch.rs. Nightjar also reduced the work of receiving video in
-client/protocol/client/src/video/mod.rs, queue.rs and queue/tests.rs.
+client/protocol/client/src/video/mod.rs, depacketizer.rs, queue.rs,
+queue/tests.rs and tests/early_chunks.rs.
 The moonlight-common-c attribution below applies.
 
 Rubylight sped up packet packing and forward error correction planning for
