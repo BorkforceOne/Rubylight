@@ -54,7 +54,9 @@ fn watch(target: String) -> mpsc::Sender<()> {
                 until: Instant::now() + SETTLE,
             };
             while held.recv_timeout(WATCH) == Err(mpsc::RecvTimeoutError::Timeout) {
-                if !logins.settling(crate::awake::state().locked, Instant::now()) {
+                let screen = crate::awake::state();
+                // Nobody logs in on a sleeping screen, and nothing here may wake it.
+                if !logins.settling(screen.locked, Instant::now()) || screen.asleep {
                     continue;
                 }
                 let target = target.clone();
@@ -86,7 +88,7 @@ fn take_back(target: &str) -> Result<bool> {
     {
         return Ok(false);
     }
-    look_again()?;
+    look_again();
     let monitors = display::monitors()?;
     let target = monitors
         .iter()
@@ -111,6 +113,7 @@ impl Primary {
     pub fn acquire(output: &str, original: Option<Snapshot>) -> Result<Option<Self>> {
         let output = output.to_owned();
         display::on_owner(move || {
+            look_again();
             let monitors = display::monitors()?;
             let target = monitors
                 .iter()
@@ -157,6 +160,7 @@ impl Primary {
             return Ok(false);
         };
         display::on_owner(move || {
+            look_again();
             let monitors = display::monitors()?;
             let target = monitors
                 .iter()
@@ -203,7 +207,7 @@ fn restore(target: &str) -> Result<()> {
     let previous = state.take().and_then(|active| active.previous);
     HELD.store(false, Ordering::Release);
     if let Some(previous) = previous {
-        look_again()?;
+        look_again();
         let monitors = display::monitors()?;
         // Respect a main-display change the user made after the stream's last transaction.
         if monitors.iter().any(|m| m.primary && m.device_id == target)
@@ -272,13 +276,11 @@ fn begin() -> Result<CGDisplayConfigRef> {
     Ok(transaction)
 }
 
-/// Applies a transaction from [`begin`] for the login session. Nothing outlives a crash: an
-/// arrangement belongs to a set of displays, and the stream's leaves with the host. `ForAppOnly`
-/// would show this process its own arrangement for good, whatever a login or the user made of it.
+/// Applies a transaction from [`begin`]. macOS undoes it when this process ends, even by a crash.
 fn complete(transaction: CGDisplayConfigRef) -> Result<()> {
     // SAFETY: This is the live transaction. Complete consumes it even when the request fails.
     let completed =
-        unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForSession) };
+        unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForAppOnly) };
     ensure!(
         completed == CGError::Success,
         "macOS could not change the main display ({})",
@@ -289,8 +291,13 @@ fn complete(transaction: CGDisplayConfigRef) -> Result<()> {
 
 /// Makes this process see the arrangement as it is. After it changed something itself, macOS
 /// goes on showing it that until its next transaction, which may be empty.
-fn look_again() -> Result<()> {
-    complete(begin()?)
+fn look_again() {
+    if let Err(error) = begin().and_then(complete) {
+        tracing::debug!(
+            error = format!("{error:#}"),
+            "the display arrangement may be an older one"
+        );
+    }
 }
 
 #[cfg(test)]
