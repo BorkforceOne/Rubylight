@@ -29,6 +29,17 @@ test('choosing a preset keeps the device other overrides', () => {
   });
 });
 
+test('a preset edit preserves untouched values across controls and omits nulls that mean no override', () => {
+  const keep = {
+    dd_manual_rotation: '090', audio_night_mode: '1', stream_audio: null, couch_menu_hold_ms: ' 500 ',
+    gamepad: 'custom', amd_ltr_frames: '0', future_setting: { enabled: true },
+  };
+  const before = toDraft(client({ config_overrides: { ...keep, audio_sink: null, couch_menu: null } }));
+  assert.deepEqual(changes(before, { ...before, stream_preset: 'balanced' }), {
+    config_overrides: { ...keep, stream_preset: 'balanced' },
+  });
+});
+
 test('going back to the host preset removes the key, and the last override clears the object', () => {
   const before = toDraft(client({ config_overrides: { stream_preset: 'reference', max_bitrate: 5 } }));
   assert.deepEqual(changes(before, { ...before, stream_preset: '' }), { config_overrides: { max_bitrate: 5 } });
