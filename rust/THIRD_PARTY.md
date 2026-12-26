@@ -176,6 +176,8 @@ Nightjar Android's `DualSenseReport.java` (`client/app/src/main/java/com/limelig
 
 Nightjar's Linux and macOS builds carry SDL's driver for the GameSir G7 Pro 8K's HID mode as a patch to SDL 3.4.20 (`client/protocol/vendor/sdl3-src/patches/gamesir-hid.patch`): `src/joystick/hidapi/SDL_hidapi_gamesir.c` and the places that name it, from [SDL](https://github.com/libsdl-org/SDL)'s main branch at commit `1c9049e0e` (zlib license, Copyright (C) 1997-2026 Sam Lantinga), by Sam Lantinga, chenzw, walle and XRenWu. Changed on 2026-12-24 for SDL 3.4.20 and limited to that controller; the file keeps SDL's notice.
 
+Nightjar's [Apple controller patch](../client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch) changes `src/joystick/apple/SDL_mfijoystick.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added mappings for back buttons and extra bumpers on 2026-12-26. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
+
 ## Share on wired Xbox controllers from Linux's xpad driver
 
 Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.

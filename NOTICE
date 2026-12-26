@@ -316,6 +316,14 @@ Lantinga), by Sam Lantinga, chenzw, walle and XRenWu. Changed 2026-12-24 for SDL
 to that controller (client/protocol/vendor/sdl3-src/patches/gamesir-hid.patch). The file keeps SDL's
 notice; full text in third-party/licenses/SDL-LICENSE.txt.
 
+SDL (Apple controller back buttons in Nightjar)
+
+NickMagic25 adapted src/joystick/apple/SDL_mfijoystick.m in SDL 3.4.20
+(https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-26.
+Nightjar maps extra back buttons and bumpers to paddles on Apple platforms with
+client/protocol/vendor/sdl3-src/patches/mfi-back-buttons.patch. The original notice remains
+in the source and in third-party/licenses/SDL-LICENSE.txt.
+
 DS4Windows and Foundation Sunshine (DSU motion server)
 
 The DSU (cemuhook) motion server (rust/core/input-policy/src/dsu.rs, rust/host/stream/src/dsu.rs) follows
