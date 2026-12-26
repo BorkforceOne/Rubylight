@@ -513,6 +513,11 @@ fn usb_and_puck_keep_the_links_settings_from_host_writes_resets_and_in_the_keepa
 
         // And the keep-alive carries the IMU mode while motion is wanted, never the watchdog.
         let before = sent_len();
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(state_report(pid, 0));
         let _ = mgr.drain_reports_at(true, t0 + Duration::from_secs(4));
         let keepalive = sent_from(before);
         assert_eq!(keepalive.len(), 1, "{pid:04x}");
@@ -1690,11 +1695,14 @@ fn report_descriptor_scan_finds_only_a_top_level_vendor_collection() {
     let wired = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
     assert_eq!(wired.len(), 372);
     assert!(report_descriptor_has_vendor_collection(&wired));
-    assert_eq!(linux_hidraw_usage_page(Some(&wired)), HID_VENDOR_USAGE_PAGE);
+    assert_eq!(
+        linux_hidraw_usage_page(Some(&wired)),
+        Some(HID_VENDOR_USAGE_PAGE)
+    );
 
     // Its mouse and keyboard collections alone (the first 108 bytes) are not the controller.
     assert!(!report_descriptor_has_vendor_collection(&wired[..108]));
-    assert_eq!(linux_hidraw_usage_page(Some(&wired[..108])), 0);
+    assert_eq!(linux_hidraw_usage_page(Some(&wired[..108])), None);
     // Cut off inside the vendor collection's Usage Page item: nothing found, nothing read past
     // the end.
     assert!(!report_descriptor_has_vendor_collection(&wired[..110]));
@@ -1735,12 +1743,17 @@ fn report_descriptor_scan_finds_only_a_top_level_vendor_collection() {
         0x0B, 0x01, 0x00, 0x00, 0xFF, 0xA1, 0x01, 0xC0, // Usage 0xFF00:1, Collection
     ];
     assert!(!report_descriptor_has_vendor_collection(&second_usage));
+    // Changing the page after the mouse Usage cannot turn it into a vendor Usage.
+    assert!(!report_descriptor_has_vendor_collection(&[
+        0x05, 0x01, 0x09, 0x02, 0x06, 0x00, 0xFF, 0xA1, 0x01, 0xC0,
+    ]));
 
     assert!(!report_descriptor_has_vendor_collection(&[]));
-    assert_eq!(linux_hidraw_usage_page(None), 0);
-    assert_eq!(linux_hidraw_usage_page(Some(&[])), 0);
+    assert_eq!(linux_hidraw_usage_page(None), Some(0));
+    assert_eq!(linux_hidraw_usage_page(Some(&[])), Some(0));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_accepts_a_wired_controller_on_its_only_interface() {
     const WIRED: u16 = SC26_USB_PRODUCT_ID;
@@ -1753,11 +1766,13 @@ fn linux_accepts_a_wired_controller_on_its_only_interface() {
         is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, pid, usage_page, interface_number, true)
     };
     let wired_descriptor = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
-    let read = linux_hidraw_usage_page(Some(&wired_descriptor));
-    let unread = linux_hidraw_usage_page(None);
+    let read = linux_hidraw_usage_page(Some(&wired_descriptor)).unwrap();
+    let unread = linux_hidraw_usage_page(None).unwrap();
     // A keyboard-only node: read, and not the controller.
     let keyboard = linux_hidraw_usage_page(Some(&wired_descriptor[67..108]));
-    assert_eq!((read, unread, keyboard), (HID_VENDOR_USAGE_PAGE, 0, 0));
+    assert_eq!((read, unread, keyboard), (HID_VENDOR_USAGE_PAGE, 0, None));
+    assert!(!keyboard.is_some_and(|page| linux(WIRED, page, 0)));
+    assert!(!macos(WIRED, unread, 0));
 
     // The controller on its cable has one interface, number 0.
     assert!(linux(WIRED, read, 0));
@@ -1770,7 +1785,7 @@ fn linux_accepts_a_wired_controller_on_its_only_interface() {
     // A puck's interfaces 0 and 1 are not controllers, 2 to 5 are.
     for interface_number in [-1, 0, 1] {
         assert!(!linux(PUCK, unread, interface_number));
-        assert!(!linux(PUCK, keyboard, interface_number));
+        assert!(!keyboard.is_some_and(|page| linux(PUCK, page, interface_number)));
     }
     for interface_number in 2..=5 {
         assert!(linux(PUCK, unread, interface_number));
@@ -1799,12 +1814,13 @@ fn linux_accepts_a_wired_controller_on_its_only_interface() {
     assert!(!linux(0x1205, read, 0));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_wired_controller_on_interface_0_opens_as_one_controller() {
     let wired_descriptor = hex_bytes(WIRED_REPORT_DESCRIPTOR_HEX);
     for usage_page in [
-        linux_hidraw_usage_page(Some(&wired_descriptor)),
-        linux_hidraw_usage_page(None),
+        linux_hidraw_usage_page(Some(&wired_descriptor)).unwrap(),
+        linux_hidraw_usage_page(None).unwrap(),
     ] {
         let state = Arc::new(Mutex::new(MockState {
             devices: vec![HidDeviceInfo {
@@ -1828,6 +1844,7 @@ fn linux_wired_controller_on_interface_0_opens_as_one_controller() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn interface_0_without_a_usage_page_is_the_last_choice_on_a_wired_controller() {
     let node = |path: &str, usage_page: u16, interface_number: i32| HidDeviceInfo {
@@ -2237,8 +2254,7 @@ fn a_controller_that_stops_reporting_is_released_and_announced_again_when_it_rep
         }));
         let push = |report: Vec<u8>| state.lock().unwrap().in_reports.push_back(report);
         let registry = Registry::new();
-        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
-            .with_state_silence(state_silence_of_the_rule());
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
         let mut q = sunshine_queue();
         mgr.scan(&registry, &[], false, 16, true);
         let mut now = Instant::now();
@@ -2353,11 +2369,16 @@ fn one_late_read_does_not_release_a_controller() {
         ..Default::default()
     }));
     let registry = Registry::new();
-    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
-        .with_state_silence(state_silence_of_the_rule());
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
     mgr.scan(&registry, &[], false, 16, true);
     assert_eq!(mgr.count(), 1);
     let mut now = Instant::now();
+    // Start the simulated clock with a real report, excluding time spent opening the handle.
+    state
+        .lock()
+        .unwrap()
+        .in_reports
+        .push_back(idle_state_report());
     let _ = mgr.drain_reports_at(true, now);
 
     // Nothing was read for a minute: the computer slept, or the app stood still. That read
@@ -2400,8 +2421,7 @@ fn a_puck_still_says_at_once_that_its_controller_left_or_came_back() {
     }));
     let push = |report: Vec<u8>| state.lock().unwrap().in_reports.push_back(report);
     let registry = Registry::new();
-    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
-        .with_state_silence(state_silence_of_the_rule());
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
     let mut q = sunshine_queue();
     mgr.scan(&registry, &[], false, 16, true);
     let now = Instant::now();
@@ -2424,6 +2444,38 @@ fn a_puck_still_says_at_once_that_its_controller_left_or_came_back() {
         assert_eq!(mgr.count(), 1, "{event_report:#04x}");
         mgr.announce_new(mgr.active_mask(), true, &mut q);
     }
+
+    // A stalled poll may read held buttons, a disconnect and a new connection
+    // all together. No stale presses or contacts may reach the new occupant.
+    push(state_report(
+        SC26_PUCK_PRODUCT_ID,
+        sc26_btn::A | sc26_btn::LEFT_PAD_TOUCH,
+    ));
+    let held = mgr.drain_reports_at(true, now);
+    Sc26Manager::flush_drained(held, mgr.active_mask(), true, &mut q);
+    push(state_report(
+        SC26_PUCK_PRODUCT_ID,
+        sc26_btn::B | sc26_btn::RIGHT_PAD_TOUCH,
+    ));
+    let mut battery = vec![0; BATTERY_REPORT_SIZE];
+    battery[0] = BATTERY_REPORT_ID;
+    push(battery);
+    push(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+    push(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]);
+    let replaced = mgr.drain_reports_at(true, now);
+    assert!(replaced.linked_any);
+    assert_eq!(replaced.removed_slots, vec![0]);
+    assert!(replaced.events.is_empty());
+    assert_eq!(replaced.cancelled_touches.len(), 2);
+    assert!(
+        replaced
+            .cancelled_touches
+            .iter()
+            .all(|(slot, ev)| *slot == 0
+                && ev.event == nightjar_policy::sc26_hid::touch_event::CANCEL_ALL)
+    );
+    assert_eq!(mgr.controllers()[0].last_input.buttons, 0);
+    mgr.announce_new(mgr.active_mask(), true, &mut q);
 
     // A controller its puck announced, which then never sends a state report, is released too.
     let mut later = now;
@@ -2451,8 +2503,7 @@ fn a_listed_controller_is_not_announced_before_its_first_state_report() {
             ..Default::default()
         }));
         let registry = Registry::new();
-        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())))
-            .with_state_silence(state_silence_of_the_rule());
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
         let mut q = sunshine_queue();
         mgr.scan(&registry, &[], false, 16, true);
         let mut now = Instant::now();

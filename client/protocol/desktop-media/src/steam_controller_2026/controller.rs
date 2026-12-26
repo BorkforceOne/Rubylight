@@ -181,6 +181,7 @@ pub enum Sc26QueuedEvent {
         send_gyro: bool,
     },
     Battery {
+        index: u8,
         slot: u8,
         state: u8,
         percentage: u8,
@@ -663,11 +664,42 @@ impl Sc26Controller {
         self.last_battery = Some(battery);
         if changed && !self.refused && self.announced {
             out.push(Sc26QueuedEvent::Battery {
+                index: self.index,
                 slot: self.sent_as,
                 state: battery.state,
                 percentage: battery.percentage,
             });
         }
+    }
+
+    /// A drain can contain the departing pad's last input and its replacement's
+    /// arrival. Do not replay old presses or touches after cancelling the old pad.
+    pub(super) fn retire_input(&mut self, drained: &mut Sc26Drained) {
+        let mut cancel = self.trackpads.cancel_all();
+        drained.events.retain(|event| {
+            let (index, touches) = match event {
+                Sc26QueuedEvent::Battery { index, .. } => return *index != self.index,
+                Sc26QueuedEvent::Input { index, touches, .. } => (index, touches),
+            };
+            if *index != self.index {
+                return true;
+            }
+            // An UP waiting in this batch already cleared the tracker, but has
+            // not reached the host yet. Cancel that contact too.
+            for touch in touches.iter().flatten() {
+                if touch.event == sc26_hid::touch_event::UP {
+                    cancel[touch.touchpad as usize] = Some(sc26_hid::TrackpadEvent {
+                        event: sc26_hid::touch_event::CANCEL_ALL,
+                        ..*touch
+                    });
+                }
+            }
+            false
+        });
+        drained
+            .cancelled_touches
+            .extend(cancel.into_iter().flatten().map(|ev| (self.sent_as, ev)));
+        drained.removed_slots.push(self.sent_as);
     }
 
     pub(crate) fn take_cancelled_contacts(&mut self) -> Vec<(u8, sc26_hid::TrackpadEvent)> {

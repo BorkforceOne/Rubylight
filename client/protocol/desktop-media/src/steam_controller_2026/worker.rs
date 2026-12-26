@@ -248,6 +248,27 @@ struct WorkerDevice {
 }
 
 impl WorkerDevice {
+    // The main thread can still queue output before it sees our Unlinked event. In
+    // particular, a late haptic must not disable normal rumble for the next controller.
+    fn write_haptic(&mut self, data: &[u8]) {
+        if self.linked {
+            self.steam_haptic_active = true;
+            self.rumble = None;
+            let _ = self.device.write_output(data);
+        }
+    }
+
+    fn write_settings(&mut self, report: &[u8], reapply_link: bool) {
+        if self.linked && self.device.send_feature_report(report).is_ok() && reapply_link {
+            let _ = self
+                .device
+                .send_feature_report(&sc26_hid::build_link_settings_request(
+                    true,
+                    self.imu_enabled,
+                ));
+        }
+    }
+
     /// The host sends standard rumble only when it changes: keep it until zero arrives, for `lasts`
     /// at most.
     fn set_rumble(&mut self, low: u16, high: u16, lasts: Duration) {
@@ -590,6 +611,7 @@ struct DeviceActor {
 impl DeviceActor {
     fn spawn(
         dev: WorkerDevice,
+        opened: WorkerEvent,
         shared: Arc<WorkerShared>,
         epoch: u64,
         ble_keepalive_interval: Duration,
@@ -603,6 +625,8 @@ impl DeviceActor {
         match std::thread::Builder::new()
             .name("nightjar-sc26".into())
             .spawn(move || {
+                // The manager must know the handle before its first link or disconnect.
+                push_worker_event(&shared, opened);
                 run_device_actor(
                     dev,
                     shared,
@@ -720,25 +744,12 @@ fn run_device_actor(
         }
         for cmd in cmds {
             match cmd {
-                ActorCmd::WriteOutput { data, len } => {
-                    dev.steam_haptic_active = true;
-                    dev.rumble = None;
-                    let _ = dev.device.write_output(&data[..len]);
-                }
+                ActorCmd::WriteOutput { data, len } => dev.write_haptic(&data[..len]),
                 ActorCmd::Rumble { low, high, lasts } => dev.set_rumble(low, high, lasts),
                 ActorCmd::SendSettings {
                     report,
                     reapply_link,
-                } => {
-                    if dev.device.send_feature_report(&report).is_ok() && reapply_link {
-                        let _ =
-                            dev.device
-                                .send_feature_report(&sc26_hid::build_link_settings_request(
-                                    true,
-                                    dev.imu_enabled,
-                                ));
-                    }
-                }
+                } => dev.write_settings(&report, reapply_link),
                 ActorCmd::SetImu(enabled) => dev.sync_imu(enabled),
                 ActorCmd::Reset { reset_epoch } => {
                     if reset_epoch == epoch && dev.linked {
@@ -1273,16 +1284,6 @@ fn run_sc26_worker(
                 };
                 let Some(actor) = DeviceActor::spawn(
                     worker_dev,
-                    Arc::clone(&shared),
-                    epoch,
-                    ble_keepalive_interval,
-                    state_silence,
-                ) else {
-                    continue;
-                };
-                actors.push(actor);
-                push_worker_event(
-                    &shared,
                     WorkerEvent::Opened {
                         epoch,
                         info: opened_info,
@@ -1292,7 +1293,14 @@ fn run_sc26_worker(
                         initial_input: initial.initial_input,
                         initial_battery: initial.initial_battery,
                     },
-                );
+                    Arc::clone(&shared),
+                    epoch,
+                    ble_keepalive_interval,
+                    state_silence,
+                ) else {
+                    continue;
+                };
+                actors.push(actor);
             }
         }
 
@@ -1357,7 +1365,7 @@ mod outbox_tests {
 
     /// A PC that falls silent during a rumble never sends the zero that stops it.
     #[test]
-    fn a_rumble_the_pc_never_stops_ends_by_itself() {
+    fn rumble_expires_and_late_output_cannot_disable_it_after_relink() {
         struct Outputs(Arc<Mutex<Vec<Vec<u8>>>>);
         impl HidDevice for Outputs {
             fn read_timeout(&mut self, _: &mut [u8], _: i32) -> Result<usize, String> {
@@ -1368,6 +1376,7 @@ mod outbox_tests {
                 Ok(report.len())
             }
             fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+                self.0.lock().unwrap().push(report.to_vec());
                 Ok(report.len())
             }
             fn get_feature_report(&mut self, _: &mut [u8]) -> Result<usize, String> {
@@ -1408,6 +1417,12 @@ mod outbox_tests {
         dev.refresh_rumble(end + RUMBLE_LIMIT);
         assert_eq!(written(), [off], "stopped once, then silent");
 
+        dev.unlink();
+        dev.write_haptic(&on);
+        dev.write_settings(&sc26_hid::build_disable_lizard_mode_request(), true);
+        assert!(written().is_empty(), "no output to an idle handle");
+        dev.link();
+        let _ = written(); // Link setup and attribute probes.
         // The next one the PC sends plays as before.
         dev.set_rumble(0x1234, 0xABCD, RUMBLE_LIMIT);
         assert_eq!(written(), [on]);

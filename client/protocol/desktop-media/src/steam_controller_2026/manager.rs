@@ -340,10 +340,7 @@ impl Sc26Manager {
                 .push(synth_removed_event(sc26_joystick_id(c.index)));
         }
         if !c.refused && c.announced {
-            drained
-                .cancelled_touches
-                .extend(c.take_cancelled_contacts());
-            drained.removed_slots.push(c.sent_as);
+            c.retire_input(drained);
         }
         c.linked = false;
         // A puck's controller left with its settings. One on its own handle may only be silent.

@@ -7,7 +7,7 @@
 //! reads hardware firmware attributes (`0x5500_0008`), announces
 //! `LI_CTYPE_STEAM` with full SC26 capabilities, streams buttons/sticks/triggers/dual-trackpad/
 //! motion/battery reports (`0x42`, `0x45`, `0x47`), forwards host `0x5504` (`SteamHaptic`) and
-//! `0x5505` (`SteamSettings`, filtering link-owned registers on BLE) directly back to hardware,
+//! `0x5505` (`SteamSettings`, filtering link-owned registers on all connections) directly back to hardware,
 //! maintains the BLE lizard/watchdog keep-alive, and yields/resumes cleanly under
 //! [`crate::usb_arbitration`].
 //!
@@ -71,15 +71,8 @@ const RESCAN_INTERVAL: Duration = Duration::from_secs(1);
 const BLE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
 /// How long a controller may send no state report before it is released as if unplugged, over
 /// every connection. It is announced again with the next one.
-///
-/// The crate's test doubles send a state report only when a test queues one, so in tests the rule
-/// is off for a manager unless the test sets the time (`with_state_silence`): no test depends on
-/// how fast its machine is.
-const STATE_SILENCE: Duration = if cfg!(test) {
-    Duration::MAX
-} else {
-    Duration::from_millis(nightjar_policy::sc26_hid::STATE_SILENCE_TIMEOUT_MS as u64)
-};
+const STATE_SILENCE: Duration =
+    Duration::from_millis(nightjar_policy::sc26_hid::STATE_SILENCE_TIMEOUT_MS as u64);
 /// Upper bound on HID reports drained per tick so a flood never starves the event loop.
 const MAX_REPORTS_PER_TICK: usize = 32;
 /// Upper bound on buffered worker input reports if the UI/render loop stalls (lifecycle events are

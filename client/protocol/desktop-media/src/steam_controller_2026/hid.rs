@@ -21,7 +21,13 @@ pub struct HidDeviceInfo {
 /// Returns whether raw HID identifiers belong to the SC26 vendor controller collection (excluding
 /// non-SC26 Valve devices and lizard mouse/keyboard boot collections).
 pub fn is_sc26_hid_ids(vid: u16, pid: u16, usage_page: u16, interface_number: i32) -> bool {
-    is_sc26_hid_ids_for_os(vid, pid, usage_page, interface_number, cfg!(target_os = "macos"))
+    is_sc26_hid_ids_for_os(
+        vid,
+        pid,
+        usage_page,
+        interface_number,
+        cfg!(target_os = "macos"),
+    )
 }
 
 pub(super) fn is_sc26_hid_ids_for_os(
@@ -48,7 +54,10 @@ pub(super) fn is_sc26_hid_ids_for_os(
             // Linux hidraw/uhid exposes a BLE HID-over-GATT device with interface -1 or 0.
             return interface_number <= 0;
         }
-        if is_wired_single_interface(vid, pid, usage_page, interface_number) {
+        if cfg!(target_os = "linux")
+            && !is_macos
+            && is_wired_single_interface(vid, pid, usage_page, interface_number)
+        {
             return true;
         }
         return interface_number >= 2;

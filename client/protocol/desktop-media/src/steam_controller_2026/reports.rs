@@ -142,10 +142,7 @@ impl Sc26Manager {
                                     .push(synth_removed_event(sc26_joystick_id(gone.index)));
                             }
                             if gone.linked && !gone.refused && gone.announced {
-                                drained
-                                    .cancelled_touches
-                                    .extend(gone.take_cancelled_contacts());
-                                drained.removed_slots.push(gone.sent_as);
+                                gone.retire_input(&mut drained);
                             }
                         } else if drained.local_pointer.last() != Some(&Sc26PointerEvent::Cancel) {
                             // Controller was already removed during `scan_ex_async` (`Paused` or
@@ -184,10 +181,7 @@ impl Sc26Manager {
                             .push(synth_removed_event(sc26_joystick_id(gone.index)));
                     }
                     if gone.linked && !gone.refused && gone.announced {
-                        drained
-                            .cancelled_touches
-                            .extend(gone.take_cancelled_contacts());
-                        drained.removed_slots.push(gone.sent_as);
+                        gone.retire_input(&mut drained);
                     }
                 }
             }
@@ -367,6 +361,7 @@ impl Sc26Manager {
                     slot,
                     state,
                     percentage,
+                    ..
                 } => {
                     let _ = queue.send_controller_battery(slot, state, percentage);
                 }

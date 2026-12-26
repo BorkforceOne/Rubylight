@@ -4,7 +4,9 @@
 use jni::JNIEnv;
 use jni::objects::JClass;
 use jni::sys::{jboolean, jint};
-use nightjar_policy::sc26_hid::{STATE_SILENCE_TIMEOUT_MS, is_host_setting_reserved, state_silence_step};
+use nightjar_policy::sc26_hid::{
+    STATE_SILENCE_TIMEOUT_MS, is_host_setting_reserved, state_silence_step,
+};
 
 use crate::policy::jbool;
 
