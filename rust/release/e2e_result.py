@@ -4,6 +4,9 @@ import re
 from collections import Counter
 
 
+RELEASE_MATRIX = ('h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120',
+                  'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444')
+
 PAIRING_CHECKS = {
     'pairing after an abandoned attempt',
     're-pairing keeps one renamed entry',
@@ -42,6 +45,40 @@ def release_protocol_passed(result, version, host_sha256):
     if result.get('pairing_only', False) is not False or result.get('host_sha256', host_sha256) != host_sha256:
         return False
     return protocol_passed(result.get('checks'), completed=result.get('passed'), workstations=with_work)
+
+
+def release_stream_problem(streams, display_skips, skipped):
+    """Apply the same matrix and measurement checks when writing or rereading VALIDATION.json."""
+    if not streams:
+        return 'no end-to-end stream left a result, so there is nothing to record'
+    if bad := [s['case'] for s in streams + display_skips if s.get('passed') is not True]:
+        return f'an end-to-end stream failed: {", ".join(bad)}'
+    # Codec, VRR, keyframe requests while the picture moves.
+    required = {('h264', False, False), ('hevc', False, False), ('av1', False, False), ('hevc', True, False),
+                ('hevc', False, True), ('pyrowave', False, False), ('pyrowave-hdr-444', False, False)}
+    required -= {(case.removesuffix('-vrr').removesuffix('-recovery'), case.endswith('-vrr'), case.endswith('-recovery'))
+                 for case in skipped}
+    if not required <= {(s['codec'], s.get('vrr', False), bool(s.get('recovery_requests'))) for s in streams}:
+        return 'the fixed-rate, VRR, keyframe-request or PyroWave release matrix is incomplete'
+    cases = {s.get('case') for s in streams + display_skips}
+    if 'hevc-120' not in skipped and 'hevc-120' not in cases:
+        return 'the 120 FPS stream is missing'
+    if 'hevc-144' not in skipped and not any(
+            s['case'] == 'hevc-144' and s['codec'] == 'hevc' and s['mode'] == '2560x1440x144'
+            for s in streams + display_skips):
+        return 'the 144 FPS stream is missing'
+    if 'hevc-warp' not in skipped and 'hevc-warp' not in cases:
+        return 'the Warp-style stream (launched at 60, asking for 120) is missing'
+    if 'hevc-behind' not in skipped and 'hevc-behind' not in cases:
+        return 'the stream with the strip behind a repainting window is missing'
+    pyro = {s['codec'] for s in streams if s.get('mode') == '1920x1080x60' and not s.get('vrr', False)}
+    if not ({'pyrowave', 'pyrowave-hdr-444'} - skipped) <= pyro:
+        return '1080p60 SDR and HDR PyroWave results are required'
+    if not all(s.get('audio_continuous') == 1 and s.get('motion_coverage', 0) >= .95 for s in streams):
+        return 'real audio and motion measurements are required'
+    if missing := set(RELEASE_MATRIX) - cases - skipped:
+        return f'Missing release streams: {sorted(missing)}'
+    return None
 
 
 def display_refresh(display_name):

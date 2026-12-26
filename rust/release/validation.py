@@ -5,7 +5,7 @@ usage: validation.py --version V --package DIR --work DIR --out FILE [--scope TE
                      [--profile {full,fast}] [--real-client FILE] [--installed] [--stream CASE] [--retried CASE] [--skipped CASE]
 """
 import argparse, datetime, hashlib, json, pathlib, re
-from e2e_result import release_protocol_passed
+from e2e_result import RELEASE_MATRIX as matrix, release_protocol_passed, release_stream_problem
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--version', required=True)
@@ -32,8 +32,6 @@ def sha(path):
 
 # check.ps1 supplies only the attempts it ran. For a standalone invocation
 # the default is the standard matrix, never every directory in the workspace.
-matrix = ('h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120',
-          'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444')
 fast_matrix = ('h264', 'hevc', 'av1', 'hevc-recovery', 'pyrowave')
 profile_skipped = set(matrix) - set(fast_matrix) if args.profile == 'fast' else set()
 skipped = set(args.skipped) | profile_skipped
@@ -59,30 +57,8 @@ for name in matrix:
 # A case faster than the captured display refreshes (hevc-120 on a 60 Hz monitor).
 display_skips = [s for s in streams if s.get('skipped')]
 streams = [s for s in streams if not s.get('skipped')]
-if not streams:
-    raise SystemExit('no end-to-end stream left a result, so there is nothing to record')
-if bad := [s['case'] for s in streams + display_skips if s.get('passed') is not True]:
-    raise SystemExit(f'an end-to-end stream failed: {", ".join(bad)}')
-# (codec, VRR, keyframe requests while the picture moves)
-key = lambda s: (s['codec'], s.get('vrr', False), bool(s.get('recovery_requests')))
-required = {('h264', False, False), ('hevc', False, False), ('av1', False, False), ('hevc', True, False),
-            ('hevc', False, True), ('pyrowave', False, False), ('pyrowave-hdr-444', False, False)}
-required -= {(case.removesuffix('-vrr').removesuffix('-recovery'), case.endswith('-vrr'), case.endswith('-recovery'))
-             for case in skipped}
-assert required <= {key(s) for s in streams}, 'the fixed-rate, VRR, keyframe-request or PyroWave release matrix is incomplete'
-cases = {s.get('case') for s in streams + display_skips}
-assert 'hevc-120' in skipped or 'hevc-120' in cases, 'the 120 FPS stream is missing'
-if 'hevc-144' not in skipped and not any(
-        s['case'] == 'hevc-144' and s['codec'] == 'hevc' and s['mode'] == '2560x1440x144'
-        for s in streams + display_skips):
-    raise SystemExit('the 144 FPS stream is missing')
-assert 'hevc-warp' in skipped or 'hevc-warp' in cases, 'the Warp-style stream (launched at 60, asking for 120) is missing'
-assert 'hevc-behind' in skipped or 'hevc-behind' in cases, 'the stream with the strip behind a repainting window is missing'
-assert ({'pyrowave', 'pyrowave-hdr-444'} - skipped) <= {s['codec'] for s in streams if s.get('mode') == '1920x1080x60' and not s.get('vrr', False)}, '1080p60 SDR and HDR PyroWave results are required'
-assert all(s.get('audio_continuous') == 1 and s.get('motion_coverage', 0) >= .95 for s in streams), 'real audio and motion measurements are required'
-missing = set(matrix) - cases - skipped
-if missing:
-    raise SystemExit(f'Missing release streams: {sorted(missing)}')
+if problem := release_stream_problem(streams, display_skips, skipped):
+    raise SystemExit(problem)
 protocol = json.loads((work / 'protocol' / 'result.json').read_text())
 host_sha256 = sha(args.package / 'butterpollo.exe')
 if not release_protocol_passed(protocol, version, host_sha256):

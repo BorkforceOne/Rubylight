@@ -6,6 +6,8 @@ after a partial failure or after `rust/release/bump.py` consumed `notes.d`
 fragments is 100% idempotent.
 
 Usage:
+    python3 tools/release_prep.py [version] --status [--manifest <path>]
+        [--evidence <path>] [--json] [--no-gh]
     python3 tools/release_prep.py <version> [--nightjar-code <int>]
         [--manifest <path>] [--prev-tag <tag>] [--changelog-en <path>]
         [--skip-gates] [--json] [--dry-run] [--audit-only] [--no-gh]
@@ -211,6 +213,28 @@ def run_cmd(
 def git_stdout(root: pathlib.Path, *args: str) -> tuple[int, str, str]:
     res = run_cmd(["git", "-c", "core.quotepath=off", *args], cwd=root)
     return res.returncode, res.stdout, res.stderr
+
+
+def clean_head(root: pathlib.Path) -> str | None:
+    """Identify a committed candidate without refreshing the index on disk."""
+    rc, head, _ = git_stdout(root, "rev-parse", "--verify", "HEAD")
+    status, changes, _ = git_stdout(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+    return head.strip() if not (rc or status or changes) else None
+
+
+def audit_base(root: pathlib.Path, tag: str | None, head: str, shas: set[str]) -> str | None:
+    """Only credit a complete review range, including after a shallow checkout or failed git log."""
+    if not tag or not shas or not STABLE_TAG_RE.fullmatch(tag):
+        return None
+    rc, shallow, _ = git_stdout(root, "rev-parse", "--is-shallow-repository")
+    if rc or shallow.strip() != "false":
+        return None
+    rc, base, _ = git_stdout(root, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+    base = base.strip()
+    if rc or git_stdout(root, "merge-base", "--is-ancestor", base, head)[0]:
+        return None
+    rc, commits, _ = git_stdout(root, "rev-list", f"{base}..{head}")
+    return base if not rc and set(commits.splitlines()) == shas else None
 
 
 def read_cargo_version(root: pathlib.Path) -> str:
@@ -1139,6 +1163,10 @@ def run_release_prep(
     nightjar_whats_new_path = m_dir / "nightjar-whats-new.md"
 
     manifest = load_manifest(m_path, version)
+    # A partial rerun may save intermediate steps. Never carry an old verdict into them.
+    manifest.pop("audited_sha", None)
+    manifest.pop("audit_base", None)
+    audit_start = clean_head(root) if audit_only else None
     steps = manifest.setdefault("steps", {})
     errors: list[str] = []
     warnings: list[str] = []
@@ -1616,6 +1644,7 @@ def run_release_prep(
             )
 
     steps["audit"] = {
+        "final_notes": bool(host_section_populated and nightjar_section_now),
         "gh_used": gh_used,
         "gh_note": gh_note,
         "contributor_credits": contributor_audit,
@@ -1667,6 +1696,10 @@ def run_release_prep(
     manifest["prev_tag"] = prev_tag
     manifest["head_sha"] = head_sha
     manifest["review_packet_path"] = str(review_packet_path)
+    if audit_start and audit_start == head_sha and not errors and not skip_gates and gh_used:
+        base = audit_base(root, prev_tag, head_sha, commit_shas)
+        if base and clean_head(root) == head_sha:
+            manifest.update(audited_sha=head_sha, audit_base=base)
 
     if not dry_run:
         save_manifest(m_path, manifest)
@@ -1773,7 +1806,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "version",
         nargs="?",
-        help="Target release version (e.g. 7.9.0 or v7.9.0). Optional with --audit-only.",
+        help="Target release version (e.g. 7.9.0 or v7.9.0). Optional with --audit-only or --status.",
     )
     parser.add_argument(
         "--nightjar-code",
@@ -1819,9 +1852,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Audit range, notes, contributor/port credits, and gates without mutating repo files.",
     )
     parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Read release evidence and the next step without changing the manifest or starting jobs.",
+    )
+    parser.add_argument(
+        "--evidence", type=pathlib.Path,
+        help="Local JSON record of manual checks and validation for --status.",
+    )
+    parser.add_argument(
         "--no-gh",
         action="store_true",
-        help="Do not call GitHub CLI (`gh`) for merged PR discovery; use git log heuristics only.",
+        help="Read status offline, or infer merged PRs from git history during preparation.",
     )
     parser.add_argument(
         "--root",
@@ -1837,14 +1879,25 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
+    if args.evidence and not args.status:
+        parser.error("--evidence requires --status")
+    if args.status and (args.audit_only or args.skip_gates or args.dry_run or args.prev_tag
+                        or args.changelog_en or args.nightjar_code is not None):
+        parser.error("--status cannot be combined with preparation options")
     raw_version = args.version
     if not raw_version:
-        if args.audit_only:
+        if args.audit_only or args.status:
             raw_version = read_cargo_version(root)
         else:
-            parser.error("version is required unless --audit-only is specified")
+            parser.error("version is required unless --audit-only or --status is specified")
 
     try:
+        if args.status:
+            import release_status
+
+            version = normalize_version(raw_version)
+            return release_status.report(root, version, args.manifest or default_manifest_path(version),
+                                         args.evidence, args.no_gh, args.json)
         result = run_release_prep(
             root=root,
             version=raw_version,
