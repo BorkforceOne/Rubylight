@@ -118,6 +118,48 @@ public class FrameLatencyStatsCsvAndHostTimingTest {
     }
 
     @Test
+    public void oneEarlyReportCanBeReplacedAndJoinedByOtherReports() {
+        FrameLatencyTables.FrameStore store = new FrameLatencyTables.FrameStore();
+        HostTimingReport.Record first = new HostTimingReport.Record(1, 100, 1, 2, 3);
+        HostTimingReport.Record update = new HostTimingReport.Record(1, 200, 1, 2, 3);
+        HostTimingReport.Record second = new HostTimingReport.Record(2, 300, 1, 2, 3);
+        store.putEarlyReport(1, first);
+        assertNull(store.takeEarlyReport(2));
+        store.putEarlyReport(1, update);
+        store.putEarlyReport(2, second);
+        assertSame(update, store.takeEarlyReport(1));
+        assertSame(second, store.takeEarlyReport(2));
+        store.putEarlyReport(1, first);
+        assertSame(first, store.takeEarlyReport(1));
+        assertNull(store.takeEarlyReport(1));
+    }
+
+    @Test
+    public void reportsStillFindFramesAfterIndexCollisionsAndSignedWrap() {
+        FrameLatencyTables.FrameStore store = new FrameLatencyTables.FrameStore();
+        FrameLatencyTables.PendingFrames pending = new FrameLatencyTables.PendingFrames(8);
+        FrameLatencyStats.Frame oldest = store.newFrame();
+        oldest.number = Integer.MAX_VALUE;
+        store.indexByNumber(oldest);
+        store.addCompleted(oldest);
+        assertNull(store.findFrame(Integer.MIN_VALUE, pending));
+
+        FrameLatencyStats.Frame next = store.newFrame();
+        next.number = Integer.MIN_VALUE;
+        store.indexByNumber(next);
+        pending.put(next);
+        for (int number : new int[]{Integer.MAX_VALUE - 512, Integer.MIN_VALUE + 512}) {
+            FrameLatencyStats.Frame collision = store.newFrame();
+            collision.number = number;
+            store.indexByNumber(collision);
+            store.addCompleted(collision);
+        }
+        assertSame(oldest, store.findFrame(oldest.number, pending));
+        assertSame(next, store.findFrame(next.number, pending));
+        assertNull(store.findFrame(0, pending));
+    }
+
+    @Test
     public void unmatchedReportsStayBoundedAndHeaderOnlyStreamsHaveBlankSplitColumns() throws Exception {
         FrameLatencyStats stats = new FrameLatencyStats();
         for (int i = 0; i < 1000; i++) {

@@ -268,7 +268,10 @@ final class FrameLatencyTables {
 
         private final ArrayDeque<FrameLatencyStats.Frame> spareFrames = new ArrayDeque<>();
         private final FrameLatencyStats.Frame[] byNumber = new FrameLatencyStats.Frame[BY_NUMBER_SIZE];
+        private int lowestNumber = Integer.MAX_VALUE;
+        private int highestNumber = Integer.MIN_VALUE;
         private final ArrayDeque<FrameLatencyStats.Frame> completed = new ArrayDeque<>();
+        private HostTimingReport.Record singleEarly;
         private final LinkedHashMap<Integer, HostTimingReport.Record> earlyReports = new LinkedHashMap<>();
         private boolean trackCsvRowsLost = true;
         private long csvRowsLost;
@@ -280,14 +283,30 @@ final class FrameLatencyTables {
 
         void indexByNumber(FrameLatencyStats.Frame frame) {
             byNumber[frame.number & BY_NUMBER_MASK] = frame;
+            lowestNumber = Math.min(lowestNumber, frame.number);
+            highestNumber = Math.max(highestNumber, frame.number);
         }
 
-        // Most frames have no early report: skip the Integer the lookup would box for each.
+        // A report just ahead of its picture needs neither a boxed key nor a map entry.
         HostTimingReport.Record takeEarlyReport(int frameNumber) {
+            if (singleEarly != null && singleEarly.frame == frameNumber) {
+                HostTimingReport.Record record = singleEarly;
+                singleEarly = null;
+                return record;
+            }
             return earlyReports.isEmpty() ? null : earlyReports.remove(frameNumber);
         }
 
         void putEarlyReport(int frameNumber, HostTimingReport.Record record) {
+            if (earlyReports.isEmpty()) {
+                if (singleEarly == null || singleEarly.frame == frameNumber) {
+                    singleEarly = record;
+                    return;
+                }
+                // A second picture is outstanding. Keep both in arrival order for eviction.
+                earlyReports.put(singleEarly.frame, singleEarly);
+                singleEarly = null;
+            }
             if (earlyReports.size() == MAX_EARLY_REPORTS) {
                 Iterator<Integer> oldest = earlyReports.keySet().iterator();
                 oldest.next();
@@ -301,6 +320,9 @@ final class FrameLatencyTables {
             if (cached != null && cached.number == frameNumber) {
                 return cached;
             }
+            // The control channel can beat decoder input. Outside the range ever indexed
+            // neither queue can match, even if frames arrive out of order or numbers wrap.
+            if (frameNumber > highestNumber || frameNumber < lowestNumber) return null;
             for (FrameLatencyStats.Frame frame = pending.oldest; frame != null; frame = frame.newer) {
                 if (frame.number == frameNumber) {
                     return frame;
