@@ -520,7 +520,7 @@ impl WindowOffers {
                         .filter(|approval| !approval.withdrawn.get())
                         .context("approval missing")?;
                     ensure!(self.running.target(app).is_none() && allowed());
-                    match w.prepare_application(&approval.executable) {
+                    match w.prepare_rehearsal(&approval.executable)? {
                         Ok(copy) => self.local.rehearsed = Some(copy),
                         Err(error) => return Ok(Answer::Refused(refusal::status(&error))),
                     }

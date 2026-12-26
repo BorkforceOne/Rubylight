@@ -288,11 +288,39 @@ impl WorkerIdentity {
         Ok((host, instance))
     }
 
+    /// Only Windows' refusal is retryable. Once created, even a rejected copy
+    /// must be confirmed gone before the host may try the app again.
+    pub fn prepare_rehearsal(
+        &self,
+        image: &ApprovedExecutable,
+    ) -> Result<Result<PreparedApplication>> {
+        ensure!(image.is_store_app(), "not a Store application");
+        let (copy, pid, tid) = match self.create_image(image, None) {
+            Ok(created) => created,
+            Err(error) => return Ok(Err(error)),
+        };
+        check_rehearsal(
+            copy,
+            |copy| self.verify_created(copy, pid, tid),
+            PreparedApplication::end_rehearsal,
+        )
+    }
+
     fn prepare_image(
         &self,
         image: &ApprovedExecutable,
         shell: Option<ApprovedExecutable>,
     ) -> Result<PreparedApplication> {
+        let (mut prepared, pid, tid) = self.create_image(image, shell)?;
+        self.verify_created(&mut prepared, pid, tid)?;
+        Ok(prepared)
+    }
+
+    fn create_image(
+        &self,
+        image: &ApprovedExecutable,
+        shell: Option<ApprovedExecutable>,
+    ) -> Result<(PreparedApplication, u32, u32)> {
         ensure_no_thread_impersonation("launcher")?;
         self.recheck()?;
         image.verify()?;
@@ -359,7 +387,7 @@ impl WorkerIdentity {
 
         let process = owned(info.hProcess);
         let thread = owned(info.hThread);
-        let mut prepared = PreparedApplication {
+        let prepared = PreparedApplication {
             worker: self.clone(),
             image: image.clone(),
             bound: None,
@@ -369,10 +397,18 @@ impl WorkerIdentity {
             shell,
             suspended: true,
         };
-        // From here every error drops `prepared` and aborts only the owned
-        // child while it remains suspended.
+        Ok((prepared, info.dwProcessId, info.dwThreadId))
+    }
+
+    fn verify_created(
+        &self,
+        prepared: &mut PreparedApplication,
+        process_id: u32,
+        thread_id: u32,
+    ) -> Result<()> {
+        let image = &prepared.image;
         ensure!(
-            valid_process_pid(info.dwProcessId) && valid_process_pid(info.dwThreadId),
+            valid_process_pid(process_id) && valid_process_pid(thread_id),
             "workstation application process identity is invalid"
         );
         ensure_no_thread_impersonation("launcher")?;
@@ -394,11 +430,11 @@ impl WorkerIdentity {
             // created suspended child.
             let pid = unsafe { GetProcessId(raw(process)) };
             ensure!(
-                pid == info.dwProcessId,
+                pid == process_id,
                 "workstation application process identity changed"
             );
         }
-        let bound = self.bind_process(info.dwProcessId)?;
+        let bound = self.bind_process(process_id)?;
         verify_launched_process(
             &bound,
             image,
@@ -420,8 +456,20 @@ impl WorkerIdentity {
         )?;
         self.recheck_process(&bound)?;
         prepared.bound = Some(bound);
-        Ok(prepared)
+        Ok(())
     }
+}
+
+fn check_rehearsal<T>(
+    mut copy: T,
+    verify: impl FnOnce(&mut T) -> Result<()>,
+    end: impl FnOnce(T) -> Result<()>,
+) -> Result<Result<T>> {
+    if let Err(refusal) = verify(&mut copy) {
+        end(copy)?;
+        return Ok(Err(refusal));
+    }
+    Ok(Ok(copy))
 }
 
 impl PreparedApplication {
@@ -1280,6 +1328,24 @@ mod tests {
         assert!(ApprovedExecutable::open(path, true, true).is_err());
         assert!(!ApprovedExecutable::pin(path)?.inner.store);
         Ok(())
+    }
+
+    #[test]
+    fn a_rejected_worker_copy_is_retryable_only_after_its_exit_is_confirmed() {
+        let rejected = |_: &mut u32| bail!("package mismatch");
+        let unconfirmed = check_rehearsal(42, rejected, |copy| {
+            assert_eq!(copy, 42);
+            bail!("exit unconfirmed")
+        });
+        assert_eq!(unconfirmed.unwrap_err().to_string(), "exit unconfirmed");
+        let confirmed = check_rehearsal(42, rejected, |_| Ok(())).unwrap();
+        assert_eq!(confirmed.unwrap_err().to_string(), "package mismatch");
+        assert_eq!(
+            check_rehearsal(42, |_| Ok(()), |_| panic!("still needed"))
+                .unwrap()
+                .unwrap(),
+            42
+        );
     }
 
     #[test]
