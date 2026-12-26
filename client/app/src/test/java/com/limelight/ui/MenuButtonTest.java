@@ -133,8 +133,8 @@ public class MenuButtonTest {
         assertEquals(300, centerX(), 1);
         assertEquals(500, centerY(), 1);
         float[] kept = MenuButton.Placement.center(
-                RuntimeEnvironment.getApplication().getSharedPreferences(MenuButton.PREFS, 0).getFloat(MenuButton.KEY_X, Float.NaN),
-                RuntimeEnvironment.getApplication().getSharedPreferences(MenuButton.PREFS, 0).getFloat(MenuButton.KEY_Y, Float.NaN),
+                RuntimeEnvironment.getApplication().getSharedPreferences(MenuButton.PREFS, 0).getFloat(FloatingStreamButton.KEY_X, Float.NaN),
+                RuntimeEnvironment.getApplication().getSharedPreferences(MenuButton.PREFS, 0).getFloat(FloatingStreamButton.KEY_Y, Float.NaN),
                 WIDTH, HEIGHT, SIZE, MARGIN, Float.NaN);
         assertEquals("The next session puts it back there", 300, kept[0], 1);
         assertEquals(500, kept[1], 1);

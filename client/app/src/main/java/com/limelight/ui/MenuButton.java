@@ -2,14 +2,10 @@ package com.limelight.ui;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
-import android.widget.FrameLayout;
 
 import com.limelight.R;
 
@@ -19,7 +15,7 @@ import com.limelight.R;
  * fraction of the stream, in its own preferences file, so it survives rotations and new sessions.
  */
 @SuppressLint("ViewConstructor") // Created by Game for the stream.
-public final class MenuButton extends View {
+public final class MenuButton extends FloatingStreamButton {
     /** What the button asks of the stream. */
     public interface Host {
         void open();
@@ -29,26 +25,15 @@ public final class MenuButton extends View {
     }
 
     static final String PREFS = "menu_button";
-    static final String KEY_X = "x", KEY_Y = "y";
-    private static final float MARGIN_DP = 12;
 
     private final Host host;
-    private final SharedPreferences store;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final float density, slop;
-    private float downX, downY, startX, startY;
-    private boolean dragging;
 
     public MenuButton(Context context, Host host) {
-        super(context);
+        super(context, PREFS);
         this.host = host;
-        store = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        density = context.getResources().getDisplayMetrics().density;
-        slop = ViewConfiguration.get(context).getScaledTouchSlop();
         ink.setStyle(Paint.Style.STROKE);
         ink.setStrokeCap(Paint.Cap.ROUND);
-        setFocusable(false);
-        setHapticFeedbackEnabled(true);
         setContentDescription(context.getString(R.string.stream_menu_settings));
         setVisibility(GONE);
     }
@@ -63,50 +48,21 @@ public final class MenuButton extends View {
                 context.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN);
     }
 
-    /** The frame layout parameters for the button: a fixed size at the frame's top left, moved by translation. */
-    public FrameLayout.LayoutParams layoutParams() {
-        int size = Math.round(MicButton.SIZE_DP * density);
-        return new FrameLayout.LayoutParams(size, size, android.view.Gravity.TOP | android.view.Gravity.START);
-    }
-
     /** Shows or hides the button: its setting, and the overlays not hidden (picture in picture). */
     public void setShown(boolean shown) {
-        int visibility = shown ? VISIBLE : GONE;
-        if (visibility == getVisibility()) return;
-        if (!shown) {
-            setPressed(false);
-            dragging = false;
-        }
-        setVisibility(visibility);
+        setButtonVisible(shown);
     }
 
     @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        View parent = (View) getParent();
-        parent.addOnLayoutChangeListener(relayout);
-        parent.post(this::place);
+    float[] center(float fx, float fy, int width, int height, float size, float margin) {
+        return Placement.center(fx, fy, width, height, size, margin, host.topRowBottom());
     }
 
     @Override
-    protected void onDetachedFromWindow() {
-        ((View) getParent()).removeOnLayoutChangeListener(relayout);
-        super.onDetachedFromWindow();
-    }
-
-    private final OnLayoutChangeListener relayout = (v, l, t, r, b, ol, ot, or, ob) -> {
-        if (r - l != or - ol || b - t != ob - ot) place();
-    };
-
-    /** Puts the button where it was dragged, or at its default place when it never was; the controls below may have changed. */
-    public void place() {
-        View parent = (View) getParent();
-        if (parent == null || parent.getWidth() == 0 || dragging) return;
-        float[] center = Placement.center(store.getFloat(KEY_X, Float.NaN), store.getFloat(KEY_Y, Float.NaN),
-                parent.getWidth(), parent.getHeight(), MicButton.SIZE_DP * density, MARGIN_DP * density, host.topRowBottom());
-        float half = MicButton.SIZE_DP * density / 2;
-        setTranslationX(center[0] - half);
-        setTranslationY(center[1] - half);
+    void onDragEnd(View parent) {
+        // Over a SurfaceView on Retroid Pocket the moved button stayed undrawn until the next layout.
+        parent.invalidate();
+        requestLayout();
     }
 
     @Override
@@ -129,55 +85,6 @@ public final class MenuButton extends View {
     protected void drawableStateChanged() {
         super.drawableStateChanged();
         invalidate();
-    }
-
-    @SuppressLint("ClickableViewAccessibility") // A tap is performClick; a drag only moves the button.
-    @Override
-    public boolean onTouchEvent(MotionEvent event) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                downX = event.getRawX();
-                downY = event.getRawY();
-                startX = getTranslationX();
-                startY = getTranslationY();
-                dragging = false;
-                setPressed(true);
-                return true;
-            case MotionEvent.ACTION_MOVE: {
-                float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
-                if (!dragging && Math.hypot(dx, dy) > slop) dragging = true;
-                if (dragging) {
-                    View parent = (View) getParent();
-                    setTranslationX(MicButton.Placement.clamp(startX + dx, 0, parent.getWidth() - getWidth()));
-                    setTranslationY(MicButton.Placement.clamp(startY + dy, 0, parent.getHeight() - getHeight()));
-                }
-                return true;
-            }
-            case MotionEvent.ACTION_UP:
-                setPressed(false);
-                if (dragging) {
-                    View parent = (View) getParent();
-                    float half = getWidth() / 2f;
-                    store.edit().putFloat(KEY_X, (getTranslationX() + half) / Math.max(1, parent.getWidth()))
-                            .putFloat(KEY_Y, (getTranslationY() + half) / Math.max(1, parent.getHeight())).apply();
-                    // Over the stream's SurfaceView a moved button was left undrawn until the next layout (Retroid
-                    // Pocket); redraw the frame and lay it out, as showing the button does.
-                    parent.invalidate();
-                    requestLayout();
-                } else {
-                    performClick();
-                }
-                dragging = false;
-                return true;
-            case MotionEvent.ACTION_CANCEL:
-                setPressed(false);
-                boolean moved = dragging;
-                dragging = false;
-                if (moved) place();
-                return true;
-            default:
-                return true;
-        }
     }
 
     @Override

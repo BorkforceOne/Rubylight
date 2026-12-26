@@ -103,6 +103,20 @@ public class MicButtonTest {
         assertEquals("The saved place comes back", 600, centerX(), 1);
     }
 
+    @Test public void cancellingADragRestoresTheSavedPositionWithoutMuting() {
+        frame.getContext().getSharedPreferences(MicButton.PREFS, 0).edit()
+                .putFloat(FloatingStreamButton.KEY_X, .25f).putFloat(FloatingStreamButton.KEY_Y, .5f).apply();
+        button.place();
+        touch(MotionEvent.ACTION_DOWN, centerX(), centerY());
+        touch(MotionEvent.ACTION_MOVE, 700, 200);
+        assertEquals(700, centerX(), 1);
+        touch(MotionEvent.ACTION_CANCEL, 700, 200);
+        assertEquals(WIDTH * .25f, centerX(), 1);
+        assertEquals(HEIGHT * .5f, centerY(), 1);
+        assertFalse(host.muted);
+        assertFalse(button.isPressed());
+    }
+
     // Tapping
 
     @Test public void aTapMutesAndTheNextUnmutes() {
