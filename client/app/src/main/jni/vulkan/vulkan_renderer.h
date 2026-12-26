@@ -784,6 +784,7 @@ private:
     // Frames made between the stream's pictures (vulkan_renderer_between.cpp). Nothing of this runs
     // while they are turned off. Under renderMutex_ unless noted.
     static constexpr int64_t kBetweenCountNs = 1'000'000'000;
+    static constexpr int64_t kBetweenCountKeptNs = 3 * kBetweenCountNs;
     static constexpr int kBetweenLogEvery = 5;  // Counts
     static constexpr int kBetweenWorseCounts = 3;
     static_assert(kFramesInFlight == lsfg::InBetween::kOutputs);
@@ -845,6 +846,7 @@ private:
     std::atomic<uint32_t> betweenMade_ {0};
     std::atomic<int> betweenGpuPercent_ {-1};
     std::atomic<int64_t> betweenAddedNs_ {BetweenDelay::kUnknown};
+    std::atomic<int64_t> betweenCountedNs_ {0};
     bool betweenSupported_ = false;     // The device was created with what the passes need
     bool betweenHalfPrecision_ = false;
     void startBetween();

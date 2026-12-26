@@ -32,8 +32,8 @@ public final class StreamMenuDeviceFrames {
         /** How it stands now. */
         DeviceFrames.Status status();
 
-        /** The choice was saved: the stream takes it. */
-        void apply();
+        /** Keeps the choice, and the stream takes it. */
+        void apply(DeviceFrames.Choice choice);
 
         /** The refresh rate of the screen the stream is on. */
         float screenHz();
@@ -191,9 +191,13 @@ public final class StreamMenuDeviceFrames {
         change(choice.withOn(!choice.on).withVersion(version));
     }
 
+    /** The other kind of frame generation on this device was turned on. */
+    public void turnOff() {
+        if (choice().on) change(choice().withOn(false));
+    }
+
     private void change(DeviceFrames.Choice choice) {
-        DeviceFrames.save(context, choice);
-        host.apply();
+        host.apply(choice);
         status = host.status();
         host.refreshMenu();
         look();

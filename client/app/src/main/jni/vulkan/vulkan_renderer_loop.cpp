@@ -552,6 +552,11 @@ bool VulkanRenderer::canParkVsync() {
             genPending()) {
         return false;
     }
+    // The picture on screen still has frames to come before its own turn, which a slow stream's reaches
+    // later than the pause below
+    if (betweenPaced_ && current_ && between_.step < between_.refreshes) {
+        return false;
+    }
     if (!pendingPresents_.empty() && nowNs() - lastPresentNs_ < kParkAfterPresentNs) {
         return false;
     }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Bilder auf diesem Gerät erzeugen</string>
+    <string name="device_frames_title">Bildgenerierung mit Lossless Scaling</string>
     <string name="device_frames_summary">Flüssigere Bewegung auf einem schnellen Bildschirm, hier erzeugt mit deiner eigenen Kopie von Lossless Scaling</string>
     <string name="device_frames_about">Fügt Bilder zwischen denen des PCs ein, sodass sich ein Stream mit 60 fps auf einem 120-Hz-Bildschirm wie 120 fps bewegt. Das kostet etwa ein Bild Verzögerung (15 ms bei 60 fps) und mehr Akku und kann kleine Schrift und schnelle Kanten verwischen. Lass es bei Spielen aus, in denen es auf Verzögerung ankommt.</string>
     <string name="device_frames_version">Version</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Erzeugt</string>
     <string name="device_frames_latency">Latenz</string>
     <string name="device_frames_stats">Erzeugt: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Beides zugleich geht nicht: Wird dies eingeschaltet, geht „%1$s“ aus. Das sagt Bilder nur voraus und kostet keine Verzögerung.</string>
 </resources>

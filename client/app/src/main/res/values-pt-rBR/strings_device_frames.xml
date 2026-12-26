@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Gerar quadros neste dispositivo</string>
+    <string name="device_frames_title">Geração de quadros com Lossless Scaling</string>
     <string name="device_frames_summary">Movimento mais suave em uma tela rápida, criado aqui com a sua própria cópia do Lossless Scaling</string>
     <string name="device_frames_about">Preenche quadros entre os do PC, e uma transmissão a 60 fps se move como 120 fps em uma tela de 120 Hz. Adiciona cerca de um quadro de atraso (15 ms a 60 fps), gasta mais bateria e pode borrar textos pequenos e bordas rápidas. Deixe desativado em jogos em que o atraso importa.</string>
     <string name="device_frames_version">Versão</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Gerados</string>
     <string name="device_frames_latency">Latência</string>
     <string name="device_frames_stats">Gerados: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Os dois não funcionam juntos: ativar isto desativa “%1$s”, que apenas prevê os quadros e não adiciona atraso.</string>
 </resources>

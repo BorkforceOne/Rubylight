@@ -129,6 +129,15 @@ final class DeviceFrameGeneration {
         return taken == null ? 0 : taken;
     }
 
+    /** The predicted frames as the numbers on screen count them, beside those Lossless Scaling makes; no real one waits for them. */
+    synchronized DeviceFrames.Status counted(float fromPcFps) {
+        int predicted = Math.round(predictedFps);
+        if (state != ON || rests() || fits == 0 || predicted <= 0 || fromPcFps < 0) return DeviceFrames.Status.OFF;
+        // Searched and checked once for each of the PC's frames
+        int gpuPercent = gpuNs > 0 ? Math.min(100, Math.round(gpuNs * fromPcFps / 1e7f)) : -1;
+        return new DeviceFrames.Status(DeviceFrames.State.RUNNING, Math.round(fromPcFps), predicted, gpuPercent, 0);
+    }
+
     /** @param fromPcFps the stream's frames shown a second, below 0 while unknown */
     synchronized String overlayLine(Context context, float fromPcFps) {
         if (switchedOff) return null;

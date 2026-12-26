@@ -190,6 +190,7 @@ final class GameStreamUiSetup {
         game.tombstonePrefs = DualScreen.crashRecord(game);
         CrashAccounting.promoteUncleanStreamExit(game.tombstonePrefs, android.os.Process.myPid());
         GameVideoRecovery.apply(game, game.tombstonePrefs);
+        GameDeviceFrameGeneration.leaveToLosslessScaling(game, game.getIntent(), game.prefConfig);
         conn.showMenuHint(game.spinner);
         game.prefConfig.packed444 = PackedFallback.effective(
                 game.prefConfig.packed444, game.getIntent().getBooleanExtra(Game.EXTRA_PACKED_OFF, false));

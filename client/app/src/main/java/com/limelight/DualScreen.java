@@ -64,6 +64,11 @@ final class DualScreen {
         return game.getSharedPreferences("DecoderTombstone" + own, Context.MODE_PRIVATE);
     }
 
+    /** Whether a stream runs in a process that must not write settings, see {@link #saveSettings}. */
+    static boolean keepsToItself(Intent intent) {
+        return isSecond(intent) || SplitScreen.isSide(intent);
+    }
+
     /** A settings change made from a stream (its menu, its touch mode, its overlay). */
     interface SettingsChange {
         void write(SharedPreferences.Editor editor);
@@ -77,7 +82,7 @@ final class DualScreen {
      * settings write from a stream goes through here. Returns whether the change was saved.
      */
     static boolean saveSettings(SharedPreferences prefs, Intent intent, SettingsChange change) {
-        if (isSecond(intent) || SplitScreen.isSide(intent)) {
+        if (keepsToItself(intent)) {
             return false;
         }
         SharedPreferences.Editor editor = prefs.edit();

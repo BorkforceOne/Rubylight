@@ -24,6 +24,7 @@ import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.input.touch.TouchMode;
+import com.limelight.binding.video.DeviceFrames;
 import com.limelight.binding.video.PyroWaveDecoderRenderer;
 import com.limelight.binding.video.VideoRendererChoice;
 import com.limelight.computers.PrivateNetworks;
@@ -482,7 +483,11 @@ final class StreamSettingsRowBindings {
             StreamSettingsDisplayOptions.removeValue(fragment, generation.getKey(), FrameGenerationChoice.CHIP.value, () -> { });
         }
         generation.setOnPreferenceChangeListener((preference, value) -> {
-            if (FrameGenerationChoice.fromPreference((String) value).on()) offerItsPacing(fragment);
+            if (FrameGenerationChoice.fromPreference((String) value).on()) {
+                // Only one kind of frames made on this device at a time
+                DeviceFrames.save(activity, DeviceFrames.choice(activity).withOn(false));
+                offerItsPacing(fragment);
+            }
             return true;
         });
         // The screen row opens Video. Replacing custom video settings needs a separate confirmation.

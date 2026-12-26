@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">在此裝置上生成影格</string>
+    <string name="device_frames_title">使用 Lossless Scaling 生成影格</string>
     <string name="device_frames_summary">使用你自己的 Lossless Scaling 在本機生成影格，讓高更新率螢幕上的畫面更流暢</string>
     <string name="device_frames_about">在電腦傳來的影格之間補上影格，讓 60 fps 的串流在 120 Hz 螢幕上像 120 fps 一樣流暢。會增加約一個影格的延遲（60 fps 時為 15 毫秒），耗電更多，小字和快速移動的邊緣可能會模糊。對延遲敏感的遊戲請保持關閉。</string>
     <string name="device_frames_version">版本</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">生成</string>
     <string name="device_frames_latency">延遲</string>
     <string name="device_frames_stats">生成：%1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">兩者無法同時使用：開啟此項會關閉「%1$s」，後者只預測影格，不增加延遲。</string>
 </resources>

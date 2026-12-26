@@ -36,6 +36,15 @@ public class DeviceFrameGenerationTest {
         generation.update(4000, numbers(DeviceFrameGeneration.ON, 0, 118, 1));
         assertEquals("Frame generation: 119 fps shown, 60 fps from the PC", generation.overlayLine(context, 60f));
         assertEquals(" (Qualcomm at 1280 × 720, 1.3 ms GPU)", generation.debugDetail());
+        DeviceFrames.Status counted = generation.counted(60f);
+        assertTrue(counted.making());
+        assertEquals(60, counted.pictures);
+        assertEquals(59, counted.made);
+        assertEquals("1.25 ms for each of 60 pictures", 8, counted.gpuPercent);
+        assertEquals("no picture waits for them", 0f, counted.addedMs, 0f);
+        generation.choose(false);
+        assertFalse(generation.counted(60f).making());
+        generation.choose(true);
         assertEquals(0, generation.takeNotice());
     }
 

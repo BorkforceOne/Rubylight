@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Создавать кадры на этом устройстве</string>
+    <string name="device_frames_title">Генерация кадров с Lossless Scaling</string>
     <string name="device_frames_summary">Более плавное движение на быстром экране: кадры создаются здесь с помощью вашей копии Lossless Scaling</string>
     <string name="device_frames_about">Добавляет кадры между кадрами с ПК, и трансляция 60 fps на экране 120 Гц движется как 120 fps. Это добавляет около одного кадра задержки (15 мс при 60 fps), сильнее расходует батарею и может размывать мелкий текст и быстрые контуры. Не включайте в играх, где важна задержка.</string>
     <string name="device_frames_version">Версия</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Созданные</string>
     <string name="device_frames_latency">Задержка</string>
     <string name="device_frames_stats">Создано: %1$s FPS · +%2$s мс</string>
+    <string name="device_frames_or">Одновременно они не работают: при включении этой функции отключается «%1$s», которая лишь предсказывает кадры и не добавляет задержки.</string>
 </resources>

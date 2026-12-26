@@ -350,7 +350,8 @@ public class DemoGameActivity extends Activity implements SurfaceHolder.Callback
                             : com.limelight.binding.video.DeviceFrames.State.RUNNING, 58 + (int) (tick % 3), 59);
         }
 
-        @Override public void apply() {
+        @Override public void apply(com.limelight.binding.video.DeviceFrames.Choice choice) {
+            com.limelight.binding.video.DeviceFrames.save(DemoGameActivity.this, choice);
             appliedMs = android.os.SystemClock.uptimeMillis();
         }
 

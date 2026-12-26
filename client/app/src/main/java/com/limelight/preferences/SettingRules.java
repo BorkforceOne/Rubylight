@@ -90,6 +90,9 @@ final class SettingRules {
             }
             case PreferenceConfiguration.FRAME_GENERATION_PREF_STRING:
                 if (!FrameGenerationChoice.fromPreference(prefs.getString(key, null)).on()) return null;
+                // Where neither HDR nor PyroWave rules them out (GameDeviceFrameGeneration.leaveToLosslessScaling)
+                if (com.limelight.binding.video.DeviceFrames.wanted(context) && !pyroWaveChosen(prefs) &&
+                        !prefs.getBoolean("checkbox_enable_hdr", false)) return unusedWith(context, R.string.device_frames_title);
                 // Every frame shows as it comes there, which leaves no refresh to fill. PyroWave's renderer paces them
                 // on the PC's frame times instead and knows which are free (PreferenceConfiguration.generatesFrames).
                 if (vrrOn(context, prefs)) return pyroWaveChosen(prefs) ? null : unusedWith(context, R.string.title_vrr);

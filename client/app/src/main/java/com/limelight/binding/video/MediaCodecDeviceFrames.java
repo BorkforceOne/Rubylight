@@ -11,6 +11,8 @@ final class MediaCodecDeviceFrames {
     private final MediaCodecDecoderRenderer r;
     // Moved once per stream: a renderer that did not start then does not start a second later either.
     private volatile boolean moved;
+    // What the renderer was told last
+    private volatile DeviceFrames.Choice told;
 
     MediaCodecDeviceFrames(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -35,6 +37,7 @@ final class MediaCodecDeviceFrames {
      * that too, or it would go by the ones the stream before had.
      */
     void beforeCreate() {
+        told = DeviceFrames.choice(r.context);
         if (!DeviceFrames.hasAnyFile(r.context)) {
             VulkanRendererBridge.startWithDeviceFrames(null, null, null, DeviceFrames.choice(r.context).withOn(false));
             return;
@@ -47,21 +50,28 @@ final class MediaCodecDeviceFrames {
     /** A renderer runs. The choice may have changed since {@link #beforeCreate}, when there was none to tell. */
     void afterCreate() {
         VulkanRendererBridge vulkan = r.vulkanRenderer;
-        if (vulkan != null && DeviceFrames.hasAnyFile(r.context)) vulkan.setDeviceFrames(DeviceFrames.choice(r.context));
+        if (vulkan == null || !DeviceFrames.hasAnyFile(r.context)) return;
+        told = DeviceFrames.choice(r.context);
+        vulkan.setDeviceFrames(told);
     }
 
     /** The saved choice changed. Any thread. */
     void apply() {
         DeviceFrames.Choice choice = DeviceFrames.choice(r.context);
+        told = choice;
         LimeLog.info("Frames made on this device: " + choice);
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         if (vulkan != null) vulkan.setDeviceFrames(choice);
         else moveToVulkan();
     }
 
-    /** Once a second: a stream that turned from HDR to SDR can have them now. */
+    /**
+     * Once a second: a stream that turned from HDR to SDR can have them now, and the settings may have been changed next
+     * to one that plays in picture-in-picture.
+     */
     void poll() {
         if (r.vulkanRenderer == null) moveToVulkan();
+        else if (told != null && !told.equals(DeviceFrames.choice(r.context))) apply();
     }
 
     // Moved like a stream whose decoder ignores full range (MediaCodecFramePresenter.checkFullRangeOutputFormat): the

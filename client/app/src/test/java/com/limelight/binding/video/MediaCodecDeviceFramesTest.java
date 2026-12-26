@@ -119,6 +119,23 @@ public class MediaCodecDeviceFramesTest {
     }
 
     @Test
+    public void aChoiceMadeInTheSettingsNextToTheStreamReachesIt() {
+        renderer.deviceFrames.beforeCreate();
+        renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class, ClassParameter.from(long.class, 1L));
+        renderer.deviceFrames.afterCreate();
+        Bridge.set = null;
+        renderer.deviceFrames.poll();
+        assertNull("nothing new", Bridge.set);
+        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true));
+        renderer.deviceFrames.poll();
+        assertTrue(Bridge.set.on);
+        DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(false));
+        renderer.deviceFrames.poll();
+        assertFalse(Bridge.set.on);
+        renderer.vulkanRenderer = null;
+    }
+
+    @Test
     public void whatCannotHaveThemIsLeftAloneAndSaysWhy() {
         DeviceFrames.save(activity.get(), DeviceFrames.choice(activity.get()).withOn(true));
         assertTrue(renderer.deviceFrames.bringsVulkan());

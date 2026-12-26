@@ -57,6 +57,14 @@ public final class DeviceFrames {
             return Math.max(streamHz, targetFps > 0 && mostHz > 0 ? Math.min(targetFps, mostHz) : mostHz);
         }
 
+        /** For an intent. */
+        public int[] toArray() { return new int[] {on ? 1 : 0, version, targetFps, motion}; }
+
+        /** From {@link #toArray}, or null. */
+        public static Choice fromArray(int[] stored) {
+            return stored == null || stored.length != 4 ? null : new Choice(stored[0] != 0, stored[1], stored[2], stored[3]);
+        }
+
         public Choice withOn(boolean on) { return new Choice(on, version, targetFps, motion); }
         public Choice withVersion(int version) { return new Choice(on, version, targetFps, motion); }
         public Choice withTarget(int targetFps) { return new Choice(on, version, targetFps, motion); }
@@ -148,11 +156,24 @@ public final class DeviceFrames {
                 .toArray();
     }
 
+    // Of a stream whose process must not write settings
+    private static volatile Choice own;
+
+    /**
+     * What this process goes by over the saved choice, or null for that one. A second screen's stream or a split screen
+     * side's holds the settings as they were when its process started, so it keeps a change to itself.
+     */
+    public static void keepOwn(Choice choice) {
+        own = choice;
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public static Choice choice(Context context) {
+        Choice kept = own;
+        if (kept != null) return kept;
         SharedPreferences prefs = prefs(context);
         int version = prefs.getInt(VERSION, 0);
         if (version == 0) version = hasVersion(context, LSFG3) || !hasVersion(context, LSFG4) ? LSFG3 : LSFG4;
@@ -167,7 +188,8 @@ public final class DeviceFrames {
 
     /** Turned on and with a file for the version chosen. */
     public static boolean wanted(Context context) {
-        return prefs(context).getBoolean(ON, false) && hasVersion(context, choice(context).version);
+        Choice choice = choice(context);
+        return choice.on && hasVersion(context, choice.version);
     }
 
     /** After a crash while streaming: off until it is turned on again. Returns whether it was on. */

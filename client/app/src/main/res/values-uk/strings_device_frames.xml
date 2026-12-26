@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Генерувати кадри на цьому пристрої</string>
+    <string name="device_frames_title">Генерація кадрів з Lossless Scaling</string>
     <string name="device_frames_summary">Плавніший рух на швидкому екрані: кадри створюються тут за допомогою вашої копії Lossless Scaling</string>
     <string name="device_frames_about">Додає кадри між кадрами з ПК, і трансляція 60 fps на екрані 120 Гц рухається як 120 fps. Це додає близько одного кадру затримки (15 мс при 60 fps), більше витрачає батарею й може розмивати дрібний текст і швидкі контури. Не вмикайте в іграх, де важлива затримка.</string>
     <string name="device_frames_version">Версія</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Створені</string>
     <string name="device_frames_latency">Затримка</string>
     <string name="device_frames_stats">Створено: %1$s FPS · +%2$s мс</string>
+    <string name="device_frames_or">Одночасно вони не працюють: увімкнення цієї функції вимикає «%1$s», яка лише передбачає кадри й не додає затримки.</string>
 </resources>

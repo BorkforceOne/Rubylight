@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Generar fotogramas en este dispositivo</string>
+    <string name="device_frames_title">Generación de fotogramas con Lossless Scaling</string>
     <string name="device_frames_summary">Movimiento más fluido en una pantalla rápida, creado aquí con tu propia copia de Lossless Scaling</string>
     <string name="device_frames_about">Añade fotogramas entre los del PC, así una transmisión a 60 fps se mueve como a 120 fps en una pantalla de 120 Hz. Añade cerca de un fotograma de retraso (15 ms a 60 fps), gasta más batería y puede emborronar el texto pequeño y los bordes rápidos. Déjalo desactivado en juegos donde importe el retraso.</string>
     <string name="device_frames_version">Versión</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Generados</string>
     <string name="device_frames_latency">Latencia</string>
     <string name="device_frames_stats">Generados: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">No pueden funcionar a la vez: al activar esto se desactiva «%1$s», que solo predice los fotogramas y no añade retraso.</string>
 </resources>

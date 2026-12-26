@@ -79,7 +79,9 @@ final class GameHostActions {
                     : game.decoderRenderer.deviceFramesStatus();
         }
 
-        @Override public void apply() {
+        @Override public void apply(com.limelight.binding.video.DeviceFrames.Choice choice) {
+            // The stream that follows starts with them
+            if (game.deviceFrameGeneration.keepLosslessScaling(choice)) return;
             // The screen's rate first: at the stream's own there would be no refresh to fill
             game.videoOutput.deviceFramesChanged();
             if (game.decoderRenderer != null) game.decoderRenderer.applyDeviceFrames();

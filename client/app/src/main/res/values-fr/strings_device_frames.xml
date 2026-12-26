@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Générer des images sur cet appareil</string>
+    <string name="device_frames_title">Génération d’images avec Lossless Scaling</string>
     <string name="device_frames_summary">Des mouvements plus fluides sur un écran rapide, créés ici avec votre propre copie de Lossless Scaling</string>
     <string name="device_frames_about">Ajoute des images entre celles du PC : un stream à 60 fps bouge comme à 120 fps sur un écran 120 Hz. Cela ajoute environ une image de délai (15 ms à 60 fps), consomme plus de batterie et peut brouiller les petits textes et les contours rapides. Laissez désactivé pour les jeux où le délai compte.</string>
     <string name="device_frames_version">Version</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Générées</string>
     <string name="device_frames_latency">Latence</string>
     <string name="device_frames_stats">Générées : %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Les deux ne fonctionnent pas ensemble : activer ceci désactive « %1$s », qui se contente de prédire les images et n’ajoute pas de délai.</string>
 </resources>

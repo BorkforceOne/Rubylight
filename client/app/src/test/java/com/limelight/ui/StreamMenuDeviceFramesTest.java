@@ -45,6 +45,7 @@ public class StreamMenuDeviceFramesTest {
     private final Context context = RuntimeEnvironment.getApplication();
 
     private static final class FakeHost implements StreamMenuDeviceFrames.Host {
+        final Context context;
         Status status = Status.OFF;
         int applied, refreshed, current;
         boolean open = true;
@@ -53,7 +54,13 @@ public class StreamMenuDeviceFramesTest {
         final ArrayDeque<Runnable> later = new ArrayDeque<>();
 
         @Override public Status status() { return status; }
-        @Override public void apply() { applied++; }
+
+        FakeHost(Context context) { this.context = context; }
+
+        @Override public void apply(Choice choice) {
+            applied++;
+            DeviceFrames.save(context, choice);
+        }
         @Override public float screenHz() { return 120; }
         @Override public void later(Runnable task, long delayMs) { later.add(task); }
         @Override public boolean menuOpen() { return open; }
@@ -65,7 +72,7 @@ public class StreamMenuDeviceFramesTest {
         }
     }
 
-    private final FakeHost host = new FakeHost();
+    private final FakeHost host = new FakeHost(context);
     private final StreamMenuDeviceFrames section = new StreamMenuDeviceFrames(context, host);
 
     @Before
@@ -85,7 +92,7 @@ public class StreamMenuDeviceFramesTest {
     /** For the tests of the whole menu: added, and off. */
     static StreamMenuDeviceFrames offered(Context context) {
         DeviceFramesFixtures.addBoth(context);
-        return new StreamMenuDeviceFrames(context, new FakeHost());
+        return new StreamMenuDeviceFrames(context, new FakeHost(context));
     }
 
     @Test

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Generuj klatki na tym urządzeniu</string>
+    <string name="device_frames_title">Generowanie klatek z Lossless Scaling</string>
     <string name="device_frames_summary">Płynniejszy ruch na szybkim ekranie, tworzony tutaj za pomocą własnej kopii Lossless Scaling</string>
     <string name="device_frames_about">Dodaje klatki między klatkami z PC, więc strumień 60 fps porusza się na ekranie 120 Hz jak 120 fps. Dodaje około jednej klatki opóźnienia (15 ms przy 60 fps), zużywa więcej baterii i może rozmazywać mały tekst i szybkie krawędzie. Pozostaw wyłączone w grach, w których liczy się opóźnienie.</string>
     <string name="device_frames_version">Wersja</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Wygenerowane</string>
     <string name="device_frames_latency">Opóźnienie</string>
     <string name="device_frames_stats">Wygenerowane: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Obie funkcje nie działają naraz: włączenie tej wyłącza „%1$s”, która tylko przewiduje klatki i nie dodaje opóźnienia.</string>
 </resources>

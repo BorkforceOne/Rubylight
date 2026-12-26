@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Bu cihazda kare oluştur</string>
+    <string name="device_frames_title">Lossless Scaling ile kare üretimi</string>
     <string name="device_frames_summary">Hızlı bir ekranda daha akıcı hareket; kareler kendi Lossless Scaling kopyanızla burada oluşturulur</string>
     <string name="device_frames_about">PC\'den gelen karelerin arasını doldurur; 60 fps yayın 120 Hz ekranda 120 fps gibi hareket eder. Yaklaşık bir kare gecikme ekler (60 fps\'de 15 ms), daha çok pil harcar ve küçük yazılarla hızlı kenarları bulanıklaştırabilir. Gecikmenin önemli olduğu oyunlarda kapalı bırakın.</string>
     <string name="device_frames_version">Sürüm</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Üretilen</string>
     <string name="device_frames_latency">Gecikme</string>
     <string name="device_frames_stats">Üretilen: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">İkisi birlikte çalışmaz: Bunu açmak “%1$s” ayarını kapatır. O ayar kareleri yalnızca tahmin eder ve gecikme eklemez.</string>
 </resources>

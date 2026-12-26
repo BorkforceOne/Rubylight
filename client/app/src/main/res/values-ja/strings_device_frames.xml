@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">このデバイスでフレームを生成</string>
+    <string name="device_frames_title">Lossless Scaling でのフレーム生成</string>
     <string name="device_frames_summary">お持ちの Lossless Scaling を使い、高速な画面での動きをこのデバイスで滑らかにします</string>
     <string name="device_frames_about">PC から届くフレームの間を補うため、60 fps のストリームが 120 Hz の画面で 120 fps のように動きます。約 1 フレーム分の遅延 (60 fps で 15 ms) が加わり、バッテリー消費が増え、小さな文字や速く動く輪郭がにじむことがあります。遅延が気になるゲームではオフのままにしてください。</string>
     <string name="device_frames_version">バージョン</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">生成</string>
     <string name="device_frames_latency">遅延</string>
     <string name="device_frames_stats">生成: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">両方を同時には使えません。これをオンにすると「%1$s」はオフになります。そちらは次のフレームを予測する方式で、遅延は加わりません。</string>
 </resources>

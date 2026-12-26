@@ -2418,7 +2418,7 @@ category = "category_basic_settings"
 tier = "more"
 kind = "action"
 scope = "global"
-advice = "Off by default. Makes frames between the PC's on this device with LSFG 3.1 or LSFG 4 from the user's own `Lossless.dll`, which is added on this page and stays in the app's private storage. Needs Android 10 and the Vulkan renderer, which a stream then uses whatever `checkbox_vulkan_render` says; SDR only, without upscaling, PyroWave, Frame Warp or a color LUT. Adds about one frame of the stream's delay. Version, target frame rate and motion detail also change during a stream in the Control Center under Picture."
+advice = "Off by default. Makes frames between the PC's on this device with LSFG 3.1 or LSFG 4 from the user's own `Lossless.dll`, which is added on this page and stays in the app's private storage. Needs Android 10 and the Vulkan renderer, which a stream then uses whatever `checkbox_vulkan_render` says; SDR only, without upscaling, PyroWave, Frame Warp or a color LUT. Adds about one frame of the stream's delay. Version, target frame rate and motion detail also change during a stream in the Control Center under Picture. Only one kind of frames can be made here: turning it on turns `list_frame_generation` off, and the other way round."
 
 [[android_setting]]
 key = "checkbox_hdr_max_brightness"

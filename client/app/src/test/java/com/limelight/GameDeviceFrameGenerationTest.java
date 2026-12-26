@@ -40,6 +40,84 @@ public class GameDeviceFrameGenerationTest {
         assertEquals(0, config.frameGenerationRestsWith());
     }
 
+    private static void losslessScaling(android.content.Context context, boolean on) {
+        com.limelight.binding.video.DeviceFrames.save(context, com.limelight.binding.video.DeviceFrames.choice(context).withOn(on));
+    }
+
+    private static androidx.appcompat.app.AlertDialog latestDialog() {
+        return (androidx.appcompat.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+    }
+
+    @Test
+    public void aStreamHasOneKindOfFramesMadeHere() {
+        Game game = GameStreamMenuTest.streamingGame("rubylight-serverinfo.xml");
+        PreferenceConfiguration config = org.robolectric.util.ReflectionHelpers.getField(game, "prefConfig");
+        com.limelight.binding.video.DeviceFramesFixtures.addBoth(game);
+        config.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+
+        config.frameGeneration = FrameGenerationChoice.AUTOMATIC;
+        GameDeviceFrameGeneration.leaveToLosslessScaling(game, game.getIntent(), config);
+        assertEquals("nothing else asks for the refreshes", FrameGenerationChoice.AUTOMATIC, config.frameGeneration);
+
+        // Lossless Scaling's switch in the menu
+        game.menuActions.hostActions.deviceFrames.toggle();
+        assertEquals(FrameGenerationChoice.OFF, config.frameGeneration);
+        assertEquals("the reconnect keeps it off", "off", game.getIntent().getStringExtra(GameDeviceFrameGeneration.EXTRA_CHOICE));
+        assertEquals(true, com.limelight.binding.video.DeviceFrames.wanted(game));
+
+        // A game asks for the other kind
+        config.frameGeneration = FrameGenerationChoice.OWN;
+        GameDeviceFrameGeneration.leaveToLosslessScaling(game, game.getIntent(), config);
+        assertEquals(FrameGenerationChoice.OFF, config.frameGeneration);
+
+        // Which Lossless Scaling's cannot be in: better that one than none
+        config.frameGeneration = FrameGenerationChoice.OWN;
+        config.enableHdr = true;
+        GameDeviceFrameGeneration.leaveToLosslessScaling(game, game.getIntent(), config);
+        assertEquals(FrameGenerationChoice.OWN, config.frameGeneration);
+        game.menuActions.hostActions.deviceFrames.toggle();
+        game.menuActions.hostActions.deviceFrames.toggle();
+        assertEquals("nor does the switch take it away", FrameGenerationChoice.OWN, config.frameGeneration);
+        config.enableHdr = false;
+
+        // The other kind in the menu, which needs Balanced pacing: Lossless Scaling's stays until the player takes that too
+        config.frameGeneration = FrameGenerationChoice.OFF;
+        config.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
+        game.deviceFrameGeneration.choose(FrameGenerationChoice.OWN);
+        androidx.appcompat.app.AlertDialog asks = latestDialog();
+        asks.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals("cancelled, nothing changed", FrameGenerationChoice.OFF, config.frameGeneration);
+        assertEquals(true, com.limelight.binding.video.DeviceFrames.wanted(game));
+        game.deviceFrameGeneration.choose(FrameGenerationChoice.OWN);
+        latestDialog()
+                .getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertEquals(FrameGenerationChoice.OWN, config.frameGeneration);
+        assertEquals(PreferenceConfiguration.FRAME_PACING_BALANCED, config.framePacing);
+        assertEquals(false, com.limelight.binding.video.DeviceFrames.wanted(game));
+        losslessScaling(game, false);
+    }
+
+    @Test
+    public void aStreamInAProcessOfItsOwnKeepsLosslessScalingToItself() {
+        Game game = GameStreamMenuTest.streamingGame("rubylight-serverinfo.xml");
+        PreferenceConfiguration config = org.robolectric.util.ReflectionHelpers.getField(game, "prefConfig");
+        com.limelight.binding.video.DeviceFramesFixtures.addBoth(game);
+        game.getIntent().putExtra(DualScreen.EXTRA_SECOND_SCREEN, true);
+        try {
+            game.menuActions.hostActions.deviceFrames.toggle();
+            assertEquals(true, com.limelight.binding.video.DeviceFrames.wanted(game));
+            // Its reconnect
+            GameDeviceFrameGeneration.leaveToLosslessScaling(game, new Intent(game.getIntent()), config);
+            assertEquals(true, com.limelight.binding.video.DeviceFrames.wanted(game));
+        } finally {
+            // What every other stream goes by
+            GameDeviceFrameGeneration.leaveToLosslessScaling(game, new Intent(), config);
+        }
+        assertEquals("the saved choice is as it was", false, com.limelight.binding.video.DeviceFrames.choice(game).on);
+    }
+
     @Test
     public void theMenuNamesTheChoicesThatConnectAnew() {
         android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();

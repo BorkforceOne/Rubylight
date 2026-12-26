@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">在此设备上生成帧</string>
+    <string name="device_frames_title">使用 Lossless Scaling 生成帧</string>
     <string name="device_frames_summary">使用你自己的 Lossless Scaling 在本机生成帧，让高刷新率屏幕上的画面更流畅</string>
     <string name="device_frames_about">在电脑传来的帧之间补帧，让 60 fps 的串流在 120 Hz 屏幕上像 120 fps 一样流畅。会增加约一帧的延迟（60 fps 时为 15 毫秒），耗电更多，小字和快速移动的边缘可能会模糊。对延迟敏感的游戏请保持关闭。</string>
     <string name="device_frames_version">版本</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">生成</string>
     <string name="device_frames_latency">延迟</string>
     <string name="device_frames_stats">生成：%1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">两者不能同时使用：开启此项会关闭“%1$s”，后者只预测帧，不增加延迟。</string>
 </resources>

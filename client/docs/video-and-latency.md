@@ -271,12 +271,12 @@ On Android it draws through Vulkan where the device has it (Android 10 and newer
 
 The protocol is described in [Frame Warp](protocol/frame-warp.md).
 
-## Generate frames on this device
+## Frame generation with Lossless Scaling
 
 On Android 10 or newer, Nightjar can make frames between the PC's with your own copy of [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/), so a 60 fps stream fills a 120 Hz screen. It is off by default, and Nightjar doesn't include any part of Lossless Scaling.
 
 1. Copy `Lossless.dll` from Lossless Scaling's folder on your PC to the device.
-2. Open **Settings → Video → More → Generate frames on this device** and choose **Add Lossless.dll**. The newest version of the file has LSFG 3.1 and LSFG 4, older ones only LSFG 3.1. You can add both.
+2. Open **Settings → Video → More → Frame generation with Lossless Scaling** and choose **Add Lossless.dll**. The newest version of the file has LSFG 3.1 and LSFG 4, older ones only LSFG 3.1. You can add both.
 3. Turn it on there, or in the Control Center's **Picture** section during a stream. The version, the target frame rate and the motion detail can be changed there too, and on a handheld's [second screen](split-screen.md) as well.
 
 | Choice | What it does |
@@ -290,6 +290,18 @@ On Android 10 or newer, Nightjar can make frames between the PC's with your own 
 **See it while you play.** The performance overlay writes the PC's frames and those made here apart, as in `60.0+58 FPS`. Statistics adds a line such as `Generated: 58 FPS · +9.7 ms · GPU 16%`: how much later the PC's pictures reach the screen because of the made ones, and the share of the GPU's time these take. On a handheld's [second screen](#latency-by-stage) both are in the line at the top, and the graphs show them in blue. The delay is measured against the same stream's pictures from before any were made, so it is an estimate: right after the start of a stream it can be a few milliseconds off. Turn the frames off and on again for a better one.
 
 While it is on, the stream uses the Vulkan renderer, whatever **Render through Vulkan** says. Turned off during a stream, the frames stop at once and the renderer stays until the stream ends. Upscaling is not used meanwhile. It works on SDR pictures from H.264, HEVC and AV1, and not together with HDR, PyroWave, 4:4:4, a 3D LUT, Frame Warp or the Vulkan front buffer. The Control Center says so when one of them is in the way. If the device can't keep up for three seconds, Nightjar stops making frames rather than losing the PC's, until you change a choice.
+
+**The other kind.** [Frame generation on this device](#frame-generation-on-this-device) fills the same refreshes, so a stream uses one of the two. Turning one on turns the other off, and the stream reconnects if it was made for the other. If a PC or a game asks for the other kind, Lossless Scaling's goes first while it is on, except in a stream set to HDR, 4:4:4, PyroWave or Frame Warp, where it can't run.
+
+| | With Lossless Scaling | On this device |
+| --- | --- | --- |
+| How a frame is made | Between two of the PC's pictures | Predicted from the last ones |
+| Added delay | About a frame | None by design |
+| Where it can go wrong | Small text and fast edges smear | Fast scenes, thin edges and whatever comes into view |
+| HDR, PyroWave, 3D LUT, Frame Warp | No | Yes |
+| Frame pacing | Any; it brings its own | Balanced or smoother |
+
+The numbers on the second screen, the graphs and the compact overlay count the made frames of either kind apart from the PC's.
 
 ### Latency by stage
 

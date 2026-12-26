@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Tạo thêm khung hình trên thiết bị này</string>
+    <string name="device_frames_title">Tạo khung hình bằng Lossless Scaling</string>
     <string name="device_frames_summary">Chuyển động mượt hơn trên màn hình nhanh, tạo ngay tại đây bằng bản Lossless Scaling của bạn</string>
     <string name="device_frames_about">Chèn thêm khung hình giữa các khung hình từ PC, nên stream 60 fps chuyển động như 120 fps trên màn hình 120 Hz. Việc này thêm khoảng một khung hình độ trễ (15 ms ở 60 fps), tốn pin hơn và có thể làm nhòe chữ nhỏ và các cạnh chuyển động nhanh. Hãy để tắt với những trò chơi cần độ trễ thấp.</string>
     <string name="device_frames_version">Phiên bản</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">Được tạo</string>
     <string name="device_frames_latency">Độ trễ</string>
     <string name="device_frames_stats">Được tạo: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Hai tính năng không chạy cùng lúc: bật tính năng này sẽ tắt “%1$s”, vốn chỉ dự đoán khung hình và không thêm độ trễ.</string>
 </resources>

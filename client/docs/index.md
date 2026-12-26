@@ -65,7 +65,7 @@ The [quick start](quick-start.md) walks you through adding a PC, pairing and sta
 | Keep audio playing on the PC's speakers too for specific games | [Sound](video-and-latency.md#sound) · [Features](features.md#sound) |
 | Keep the picture clear of a camera cutout or curved edges | [Video scaling](video-and-latency.md#video-scaling) · [Picture position](video-and-latency.md#picture-position) |
 | Keep a VRR screen on the game's rhythm | [Real VRR](real-vrr.md) |
-| Fill a fast screen with frames made on this Android device | [Generate frames on this device](video-and-latency.md#generate-frames-on-this-device) |
+| Fill a fast screen with frames made on this Android device | [Frame generation with Lossless Scaling](video-and-latency.md#frame-generation-with-lossless-scaling) |
 | See camera turns on the next refresh with Frame Warp 2 (3D projection) | [Frame Warp](video-and-latency.md#frame-warp) |
 | Make 60 fps move more smoothly on a faster screen | [Frame generation](video-and-latency.md#frame-generation-on-this-device) |
 | Let Nightjar pick resolution, frame rate and bitrate | [Recovery and automatic quality](recovery-and-quality.md) |

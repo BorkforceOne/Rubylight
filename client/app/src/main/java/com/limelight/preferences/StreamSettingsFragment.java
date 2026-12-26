@@ -620,6 +620,11 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         updateSimpleScreenSummary();
         // The PIN lock's own page is one of the places the player comes back from.
         StreamSettingsRowBindings.showGamesOutside(this);
+        // Turned off by the page for Lossless Scaling's frames.
+        ListPreference generation = (ListPreference) findPreference(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING);
+        if (generation != null) {
+            generation.setValue(getPreferenceManager().getSharedPreferences().getString(generation.getKey(), generation.getValue()));
+        }
         // Microphone access can be withdrawn in Android settings; the switch follows it.
         SwitchPreference mic = (SwitchPreference) findPreference(PreferenceConfiguration.ENABLE_MIC_PREF_STRING);
         boolean micRevoked = false;

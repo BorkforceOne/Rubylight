@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.preference.PreferenceManager;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.Toast;
@@ -87,6 +88,7 @@ public class DeviceFramesSettings extends NightjarActivity {
         DeviceFrames.Choice choice = DeviceFrames.choice(this);
 
         page.text(getString(R.string.device_frames_about));
+        page.text(getString(R.string.device_frames_or, getString(R.string.title_frame_generation)));
         RowGroup group = page.group(null);
         View toggle = page.toggle(group, getText(R.string.device_frames_title), null, choice.on && (three || four), on -> {
             // Turned on for the version there is a file for
@@ -148,6 +150,11 @@ public class DeviceFramesSettings extends NightjarActivity {
 
     private void save(DeviceFrames.Choice choice) {
         DeviceFrames.save(this, choice);
+        if (DeviceFrames.wanted(this)) {
+            android.content.SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(this).edit();
+            FrameGenerationChoice.save(editor, FrameGenerationChoice.OFF);
+            editor.apply();
+        }
         refresh();
     }
 

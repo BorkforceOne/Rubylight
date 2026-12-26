@@ -36,6 +36,22 @@ public class UnusedSettingTagsTest {
         return SettingRules.unusedReason(RuntimeEnvironment.getApplication(), key, prefs);
     }
 
+    @Test
+    public void predictedFramesGiveWayToLosslessScalings() {
+        android.content.Context context = RuntimeEnvironment.getApplication();
+        String key = PreferenceConfiguration.FRAME_GENERATION_PREF_STRING;
+        prefs.edit().putString("frame_pacing", "balanced").putString(key, "automatic").commit();
+        assertNull(reason(key));
+        com.limelight.binding.video.DeviceFramesFixtures.addBoth(context);
+        com.limelight.binding.video.DeviceFrames.save(context, com.limelight.binding.video.DeviceFrames.choice(context).withOn(true));
+        assertEquals("Not used with Frame generation with Lossless Scaling", reason(key));
+        prefs.edit().putBoolean("checkbox_enable_hdr", true).commit();
+        assertNull("which HDR rules out", reason(key));
+        prefs.edit().remove("checkbox_enable_hdr").commit();
+        com.limelight.binding.video.DeviceFrames.remove(context);
+        assertNull(reason(key));
+    }
+
     @Test @Config(sdk = 30)
     public void directToScreenNeedsAndroid12() {
         prefs.edit().putString("video_format", "forcepyrowave").commit();

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">이 기기에서 프레임 생성</string>
+    <string name="device_frames_title">Lossless Scaling으로 프레임 생성</string>
     <string name="device_frames_summary">내가 가진 Lossless Scaling으로 빠른 화면의 움직임을 이 기기에서 더 부드럽게 만듭니다</string>
     <string name="device_frames_about">PC에서 온 프레임 사이를 채워 60fps 스트림이 120Hz 화면에서 120fps처럼 움직입니다. 약 한 프레임의 지연(60fps에서 15ms)이 늘고 배터리를 더 쓰며, 작은 글자와 빠른 윤곽이 번질 수 있습니다. 지연이 중요한 게임에서는 꺼 두세요.</string>
     <string name="device_frames_version">버전</string>
@@ -27,4 +27,5 @@
     <string name="device_frames_generated">생성됨</string>
     <string name="device_frames_latency">지연 시간</string>
     <string name="device_frames_stats">생성됨: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">둘을 함께 쓸 수 없습니다. 이 기능을 켜면 ‘%1$s’이(가) 꺼집니다. 그쪽은 프레임을 예측만 하므로 지연이 늘지 않습니다.</string>
 </resources>

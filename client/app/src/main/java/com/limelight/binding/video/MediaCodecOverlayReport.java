@@ -346,6 +346,13 @@ final class MediaCodecOverlayReport {
         return PerformanceOverlay.panelHz(vsyncNs(r), r.outputDisplay == null ? -1 : r.outputDisplay.getMode().getRefreshRate());
     }
 
+    /** The frames made on this device, of either kind: a stream has one at most. */
+    private static DeviceFrames.Status madeHere(MediaCodecDecoderRenderer r, float shownFps) {
+        DeviceFrameGeneration generation = r.vulkanHelper.frameGeneration;
+        DeviceFrames.Status predicted = generation == null ? DeviceFrames.Status.OFF : generation.counted(shownFps);
+        return predicted.making() ? predicted : r.deviceFramesStatus();
+    }
+
     /** The stream's last second in numbers; once a second, as it counts the seconds whose frames went unshown. */
     private static PerformanceHudConfig.Snapshot snapshot(MediaCodecDecoderRenderer r, float[] frameRates, String stream, float panelHz) {
         MediaCodecTelemetry t = r.telemetry;
@@ -355,7 +362,7 @@ final class MediaCodecOverlayReport {
         float healthFps = PerformanceOverlay.healthFps(frameRates);
         t.unshownTicks = NightjarPolicyJni.overlayUnshownTicks(t.unshownTicks, healthFps, frameRates[0]);
         double[][] timings = t.recentLatencySummary;
-        DeviceFrames.Status made = r.deviceFramesStatus();
+        DeviceFrames.Status made = madeHere(r, PerformanceOverlay.renderedFps(frameRates));
         return new PerformanceHudConfig.Snapshot(
                 stream,
                 PerformanceOverlay.renderedFps(frameRates),
@@ -496,8 +503,8 @@ final class MediaCodecOverlayReport {
         statsText = PerformanceOverlay.withLine(statsText, displayLatency);
         statsText = PerformanceOverlay.withDecoderDrops(r.context, statsText, fps.decoderDrops);
         statsText = PerformanceOverlay.withLine(statsText, generationLine);
-        DeviceFrames.Status made = r.deviceFramesStatus();
-        statsText = PerformanceOverlay.withLine(statsText, PerformanceOverlay.deviceFramesText(r.context, made));
+        statsText = PerformanceOverlay.withLine(statsText, PerformanceOverlay.deviceFramesText(r.context, r.deviceFramesStatus()));
+        DeviceFrames.Status made = madeHere(r, PerformanceOverlay.renderedFps(frameRates));
         statsText = PerformanceOverlay.withLine(statsText, t.heatLine());
         statsText = PerformanceOverlay.withLine(statsText, t.batteryLine());
         r.perfListener.onPerfSnapshot(snapshot(r, frameRates, stream, panelHz));

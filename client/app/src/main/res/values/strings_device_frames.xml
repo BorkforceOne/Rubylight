@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="device_frames_title">Generate frames on this device</string>
+    <string name="device_frames_title">Frame generation with Lossless Scaling</string>
     <string name="device_frames_summary">Smoother motion on a fast screen, made here with your own copy of Lossless Scaling</string>
     <string name="device_frames_about">Fills in frames between the PC\'s, so a 60 fps stream moves like 120 fps on a 120 Hz screen. It adds about one frame of delay (15 ms at 60 fps), uses more battery and can smear small text and fast edges. Leave it off for games where delay matters.</string>
     <string name="device_frames_version">Version</string>
@@ -30,4 +30,5 @@
     <string name="device_frames_generated">Generated</string>
     <string name="device_frames_latency">Latency</string>
     <string name="device_frames_stats">Generated: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_or">Only one kind can run: turning this on turns off “%1$s”, which only predicts frames and adds no delay.</string>
 </resources>

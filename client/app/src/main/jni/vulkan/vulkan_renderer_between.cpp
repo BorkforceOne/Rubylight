@@ -24,7 +24,12 @@ void VulkanRenderer::setBetween(const BetweenChoice& choice) {
 }
 
 VulkanRenderer::BetweenStatus VulkanRenderer::betweenStatus() const {
-    return {static_cast<BetweenState>(betweenState_.load(std::memory_order_relaxed)),
+    const auto state = static_cast<BetweenState>(betweenState_.load(std::memory_order_relaxed));
+    // Counted as pictures are drawn: while the PC sends none, the last count is of a time long gone
+    if (nowNs() - betweenCountedNs_.load(std::memory_order_relaxed) > kBetweenCountKeptNs) {
+        return {state, 0, 0, -1, BetweenDelay::kUnknown};
+    }
+    return {state,
             betweenPictures_.load(std::memory_order_relaxed), betweenMade_.load(std::memory_order_relaxed),
             betweenGpuPercent_.load(std::memory_order_relaxed), betweenAddedNs_.load(std::memory_order_relaxed)};
 }
@@ -108,7 +113,8 @@ void VulkanRenderer::startBetween() {
 VulkanRenderer::BetweenState VulkanRenderer::betweenObstacle() const {
     // Predicted pictures (vulkan_renderer_frame_gen.cpp) take the same refreshes. The app reconnects to change from
     // one to the other, so a stream has at most one of them.
-    if (!betweenChoice_.enabled || frameGen_) return BetweenState::Off;
+    // Such a stream has more frames in flight too than there is room for here.
+    if (!betweenChoice_.enabled || framesInFlight_ != kFramesInFlight) return BetweenState::Off;
     if ((betweenChoice_.generation == 4 ? config_.betweenDll4 : config_.betweenDll3).empty()) return BetweenState::NoFile;
     if (!betweenSupported_) return BetweenState::Unsupported;
     if (hdrActive_) return BetweenState::Hdr;
@@ -458,9 +464,9 @@ bool VulkanRenderer::recordBetween(VkCommandBuffer cmd, int slot, const FramePtr
     return true;
 }
 
-// The slot's last commands have run
+// The slot's last commands have run. A stream with predicted pictures has more slots than these.
 void VulkanRenderer::readBetweenGpuTime(int slot) {
-    if (!std::exchange(between_.gpuTimed[slot], false)) {
+    if (!between_.gpuTimes || slot >= kFramesInFlight || !std::exchange(between_.gpuTimed[slot], false)) {
         return;
     }
     uint64_t ticks[2] = {};
@@ -516,6 +522,7 @@ void VulkanRenderer::countBetween(bool made) {
     const int64_t addedNs = betweenDelay_.take();
     betweenGpuPercent_.store(std::min(gpuPercent, 100), std::memory_order_relaxed);
     betweenAddedNs_.store(addedNs, std::memory_order_relaxed);
+    betweenCountedNs_.store(now, std::memory_order_relaxed);
     between_.gpuNs = 0;
     uint32_t decoded;
     {
