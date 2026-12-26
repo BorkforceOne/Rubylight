@@ -168,6 +168,10 @@ final class PcViewActions {
                 view.hostActions.joinCoop(computer.details);
                 return true;
 
+            case HostMenu.STOP_SPEAKERS:
+                view.hostActions.stopSpeakers(computer.details);
+                return true;
+
             case HostMenu.SPEAKERS_ONLY:
                 view.hostActions.speakersOnly(computer.details);
                 return true;

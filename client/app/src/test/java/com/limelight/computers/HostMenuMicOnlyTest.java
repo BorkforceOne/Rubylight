@@ -113,6 +113,29 @@ public class HostMenuMicOnlyTest {
     }
 
     @Test
+    public void aStopButtonCannotStartPlaybackAfterTheSessionEnded() throws Exception {
+        java.lang.reflect.Field playing = com.limelight.mic.MicOnlyService.class.getDeclaredField("speakersPc");
+        playing.setAccessible(true);
+        try (ActivityController<ToolbarIconTintTest.Screen> controller =
+                     Robolectric.buildActivity(ToolbarIconTintTest.Screen.class).setup().visible()) {
+            ToolbarIconTintTest.Screen screen = controller.get();
+            List<Integer> chosen = new ArrayList<>();
+            read("pc", capabilities("\"session.speakers_only\"", true));
+            playing.set(null, "pc");
+            ActionSheet menu = HostMenu.build(screen, pc("pc"), PcGridAdapter.RowState.READY, null, chosen::add);
+            menu.show();
+            MaterialButton stop = row(menu.findViewById(android.R.id.content), screen.getString(R.string.speakers_only_stop));
+            assertNotNull(stop);
+            playing.set(null, null);
+            stop.performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(List.of(HostMenu.STOP_SPEAKERS), chosen);
+        } finally {
+            playing.set(null, null);
+        }
+    }
+
+    @Test
     public void theEntryChoosesMicrophoneOnly() throws Exception {
         try (ActivityController<ToolbarIconTintTest.Screen> controller =
                      Robolectric.buildActivity(ToolbarIconTintTest.Screen.class).setup().visible()) {

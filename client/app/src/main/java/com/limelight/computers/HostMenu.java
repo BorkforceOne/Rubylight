@@ -60,6 +60,7 @@ public final class HostMenu {
     public static final int HIBERNATE = 27;
     public static final int DVR_CLIPS = 28;
     public static final int SPEAKERS_ONLY = 29;
+    public static final int STOP_SPEAKERS = 30;
 
     private final Activity activity;
     private final ActionSheet sheet;
@@ -120,7 +121,7 @@ public final class HostMenu {
                     activity.getString(R.string.host_menu_coop_note)), COOP);
         }
         if (com.limelight.mic.MicOnlyService.playingSpeakers(details.uuid)) {
-            action(SPEAKERS_ONLY, R.drawable.ic_stop, R.string.speakers_only_stop);
+            action(STOP_SPEAKERS, R.drawable.ic_stop, R.string.speakers_only_stop);
         } else if (caps.has(HostCapabilities.Feature.SPEAKERS_ONLY)) {
             action(SPEAKERS_ONLY, R.drawable.ic_speaker, R.string.speakers_only_action);
         }

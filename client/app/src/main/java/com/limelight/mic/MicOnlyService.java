@@ -85,6 +85,13 @@ public class MicOnlyService extends Service {
         return uuid != null && uuid.equals(speakersPc);
     }
 
+    public static void stopSpeakers(Context context, String uuid) {
+        if (playingSpeakers(uuid)) {
+            context.startService(new Intent(context, MicOnlyService.class).setAction(ACTION_STOP)
+                    .putExtra(EXTRA_PC_UUID, uuid));
+        }
+    }
+
     /** Started by a visible PC menu. Playback needs no microphone permission. */
     public static boolean startSpeakers(Context context, ComputerDetails computer, String uniqueId) {
         Intent service = startIntent(context, computer, uniqueId);
@@ -174,6 +181,9 @@ public class MicOnlyService extends Service {
         // Stop, or a restart by the system, which has no session to go back to. Neither came from
         // startForegroundService, so the service may stop without having been in the foreground.
         if (intent == null || !ACTION_START.equals(intent.getAction())) {
+            // A previously opened menu must not stop another PC or a new microphone session.
+            if (running && intent != null && intent.hasExtra(EXTRA_PC_UUID)
+                    && !playingSpeakers(intent.getStringExtra(EXTRA_PC_UUID))) return START_NOT_STICKY;
             end(null);
             return START_NOT_STICKY;
         }

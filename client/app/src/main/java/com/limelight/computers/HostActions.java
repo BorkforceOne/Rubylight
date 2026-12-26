@@ -683,11 +683,11 @@ public final class HostActions {
 
     // Mic only, co-op, unpair, rename, pin, remove
 
+    public void stopSpeakers(final ComputerDetails computer) {
+        MicOnlyService.stopSpeakers(activity, computer.uuid);
+    }
+
     public void speakersOnly(final ComputerDetails computer) {
-        if (MicOnlyService.playingSpeakers(computer.uuid)) {
-            MicOnlyService.stop(activity);
-            return;
-        }
         ComputerManagerService.ComputerManagerBinder binder = binderForOnline(computer, R.string.speakers_only_action, false);
         if (binder != null && !MicOnlyService.startSpeakers(activity, computer, binder.getUniqueId())) {
             showError(R.string.speakers_only_action, activity.getString(R.string.mic_only_failed, computer.displayName()), null);
