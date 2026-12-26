@@ -1,7 +1,7 @@
 //! Local launcher discovery. Scanning never starts a launcher or changes its files.
 use anyhow::{Context, Result};
 use butterpollo_session::library::{self, Game, Launch, Source};
-use serde::Serialize;
+pub use butterpollo_session::library::{Discovery, SourceStatus};
 #[cfg(test)]
 use std::collections::BTreeMap;
 use std::{
@@ -16,23 +16,6 @@ mod store;
 
 #[cfg(test)]
 use launchers::gog_registered;
-
-#[derive(Serialize)]
-pub struct SourceStatus {
-    pub source: Source,
-    pub name: &'static str,
-    pub state: &'static str,
-    pub errors: Vec<String>,
-    /// Windows named no signed-in user, so the source's games were not read (Microsoft Store
-    /// and Xbox, or per-user Epic Games Launcher at the sign-in screen): [`Discovery::skipped`],
-    /// not "not installed".
-    #[serde(skip)]
-    pub signed_out: bool,
-}
-pub struct Discovery {
-    pub sources: Vec<SourceStatus>,
-    pub games: Vec<Game>,
-}
 
 fn bytes(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -177,43 +160,14 @@ fn add(result: Result<Option<Game>>, games: &mut Vec<Game>, errors: &mut Vec<Str
     }
 }
 
-/// How many files and folders the scan looks at in one game folder.
-const GAME_FOLDER_ENTRIES: usize = if cfg!(test) { 100 } else { 2000 };
-/// The programs in a game folder and up to two folders below it, the top first, leaving
-/// out the folders that never hold the game's own program, and not following links.
-/// Whether the scan stopped at [`GAME_FOLDER_ENTRIES`] before it read them all.
-fn programs(folder: &Path, errors: &mut Vec<String>) -> (Vec<library::Program>, bool) {
-    let mut found = vec![];
-    let mut pending = std::collections::VecDeque::from([(PathBuf::new(), 0)]);
-    let mut seen = 0;
-    while let Some((relative, depth)) = pending.pop_front() {
-        for path in files(&folder.join(&relative), errors) {
-            seen += 1;
-            if seen > GAME_FOLDER_ENTRIES {
-                return (found, true);
-            }
-            let (Some(name), Ok(metadata)) = (
-                path.file_name(),
-                std::fs::symlink_metadata(fs_path(&path).as_ref()),
-            ) else {
-                continue;
-            };
-            let lower = name.to_string_lossy().to_lowercase();
-            let relative = relative.join(name);
-            if metadata.is_dir() {
-                if depth < 2 && !library::LOCAL_SKIPPED_FOLDERS.contains(&lower.as_str()) {
-                    pending.push_back((relative, depth + 1));
-                }
-            } else if metadata.is_file() && lower.ends_with(".exe") {
-                found.push(library::Program {
-                    path: relative,
-                    size: metadata.len(),
-                });
-            }
-        }
-    }
-    (found, false)
-}
+const FOLDERS: library::FolderScan = library::FolderScan {
+    files: |path, _, errors| files(path, errors),
+    fs_path,
+    hidden_folder,
+    runs: |name, _| name.ends_with(".exe"),
+    game_limit: if cfg!(test) { 100 } else { 2000 },
+    rom_limit: if cfg!(test) { 100 } else { 10_000 },
+};
 
 /// Why a configured game folder cannot be read, if it cannot. The host runs as a
 /// service, which does not see the drive letters a user mapped.
@@ -250,120 +204,6 @@ fn hidden_folder(folder: &Path) -> bool {
             .is_ok_and(|metadata| metadata.file_attributes() & HIDDEN_OR_SYSTEM != 0)
 }
 
-/// Maximum filesystem entries inspected for a single ROM profile before stopping.
-const ROM_PROFILE_ENTRIES: usize = if cfg!(test) { 100 } else { 10_000 };
-/// Maximum subdirectory nesting scanned when a ROM profile enables recursive scanning.
-const ROM_MAX_DEPTH: usize = 6;
-/// Maximum per-profile skip warnings emitted into `butterpollo.log` so unreadable trees do not spam.
-const ROM_SKIP_WARN_LIMIT: usize = 20;
-
-/// Result of inspecting a single filesystem entry during a ROM folder scan.
-#[derive(Debug, PartialEq, Eq)]
-enum RomEntryKind {
-    /// Regular file, or a symlink/reparse point resolving to a regular file.
-    File,
-    /// Regular directory (never a symlink) that may be recursed into.
-    Directory,
-    /// Symlink or junction resolving to a directory (never recursed into).
-    LinkedDirectory,
-    /// Non-file, non-directory entry (or an unrelated symlink/reparse point).
-    Other,
-}
-
-/// Classifies a ROM folder entry from its `symlink_metadata` flags, resolving file symlinks
-/// via `follow` while never turning symlinked directories into recursable [`RomEntryKind::Directory`].
-fn classify_rom_entry<F>(
-    is_symlink: bool,
-    is_dir: bool,
-    is_file: bool,
-    matches_extension: bool,
-    follow: F,
-) -> std::io::Result<RomEntryKind>
-where
-    F: FnOnce() -> std::io::Result<(bool, bool)>,
-{
-    if is_symlink {
-        if !matches_extension {
-            return Ok(RomEntryKind::Other);
-        }
-        let (target_is_file, target_is_dir) = follow()?;
-        return Ok(if target_is_file {
-            RomEntryKind::File
-        } else if target_is_dir {
-            RomEntryKind::LinkedDirectory
-        } else {
-            RomEntryKind::Other
-        });
-    }
-    if is_dir {
-        return Ok(RomEntryKind::Directory);
-    }
-    if is_file {
-        return Ok(RomEntryKind::File);
-    }
-    if !matches_extension {
-        return Ok(RomEntryKind::Other);
-    }
-    let (target_is_file, target_is_dir) = follow()?;
-    Ok(if target_is_file {
-        RomEntryKind::File
-    } else if target_is_dir {
-        RomEntryKind::LinkedDirectory
-    } else {
-        RomEntryKind::Other
-    })
-}
-
-fn warn_rom_skip(
-    warnings: &mut usize,
-    profile: &str,
-    path: &Path,
-    error: Option<&std::io::Error>,
-    message: &'static str,
-) {
-    *warnings = warnings.saturating_add(1);
-    if *warnings <= ROM_SKIP_WARN_LIMIT {
-        if let Some(error) = error {
-            tracing::warn!(profile, path = %path.display(), %error, "{message}");
-        } else {
-            tracing::warn!(profile, path = %path.display(), "{message}");
-        }
-    }
-}
-
-/// Per-ROM sidecar cover next to a ROM file (`<stem>.{png,jpg,jpeg}`), or
-/// `cover.{png,jpg,jpeg}` / `folder.{png,jpg,jpeg}` when the ROM sits inside a
-/// dedicated subfolder below `rom_root` (never inheriting from the shared root).
-fn rom_sidecar_cover(rom_path: &Path, rom_root: &Path) -> Option<PathBuf> {
-    let parent = rom_path.parent()?;
-    let stem = rom_path.file_stem()?.to_string_lossy();
-    if let Some(exact) = ["png", "jpg", "jpeg"]
-        .into_iter()
-        .map(|ext| parent.join(format!("{stem}.{ext}")))
-        .find(|candidate| fs_path(candidate).is_file())
-    {
-        return Some(exact);
-    }
-    let in_subfolder = library::folder_key(&parent.to_string_lossy())
-        != library::folder_key(&rom_root.to_string_lossy());
-    if !in_subfolder {
-        return None;
-    }
-    [
-        "cover.png",
-        "cover.jpg",
-        "cover.jpeg",
-        "folder.png",
-        "folder.jpg",
-        "folder.jpeg",
-    ]
-    .into_iter()
-    .map(|name| parent.join(name))
-    .find(|candidate| fs_path(candidate).is_file())
-}
-
-/// Scans configured emulator ROM-folder profiles for matching ROM files, following file symlinks
-/// while never recursing into directory symlinks.
 fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<String>) {
     for profile in &settings.rom_profiles {
         if let Some(error) = unreadable_root(&profile.rom_dir) {
@@ -371,137 +211,7 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
             continue;
         }
         let emulator_available = fs_path(&profile.emulator).is_file();
-        if !emulator_available {
-            errors.push(format!(
-                "{}: Emulator executable was not found: {}",
-                profile.name,
-                profile.emulator.display()
-            ));
-        }
-        let mut pending = std::collections::VecDeque::from([(profile.rom_dir.clone(), 0usize)]);
-        let mut seen = 0usize;
-        let mut skipped_warnings = 0usize;
-        let mut cut_short = false;
-        let mut unread = false;
-        while let Some((dir, depth)) = pending.pop_front() {
-            for path in files(&dir, errors) {
-                seen += 1;
-                if seen > ROM_PROFILE_ENTRIES {
-                    cut_short = true;
-                    break;
-                }
-                let os_path = fs_path(&path);
-                let metadata = match std::fs::symlink_metadata(os_path.as_ref()) {
-                    Ok(metadata) => metadata,
-                    Err(error) => {
-                        unread |= error.kind() != std::io::ErrorKind::NotFound;
-                        warn_rom_skip(
-                            &mut skipped_warnings,
-                            &profile.name,
-                            &path,
-                            Some(&error),
-                            "skipping unreadable entry during ROM folder scan",
-                        );
-                        continue;
-                    }
-                };
-                let matches_ext = profile.matches_extension(&path);
-                let kind = match classify_rom_entry(
-                    metadata.file_type().is_symlink(),
-                    metadata.is_dir(),
-                    metadata.is_file(),
-                    matches_ext,
-                    || {
-                        let target = std::fs::metadata(os_path.as_ref())?;
-                        Ok((target.is_file(), target.is_dir()))
-                    },
-                ) {
-                    Ok(kind) => kind,
-                    Err(error) => {
-                        // A link to nothing is a game that is gone, anything else was not read.
-                        unread |= error.kind() != std::io::ErrorKind::NotFound;
-                        warn_rom_skip(
-                            &mut skipped_warnings,
-                            &profile.name,
-                            &path,
-                            Some(&error),
-                            "skipping broken or unreadable ROM symlink",
-                        );
-                        continue;
-                    }
-                };
-                match kind {
-                    RomEntryKind::File if matches_ext => {
-                        if let Some(mut game) =
-                            library::rom_game(profile, &path, emulator_available)
-                        {
-                            game.cover = rom_sidecar_cover(&path, &profile.rom_dir);
-                            games.push(game);
-                        }
-                    }
-                    RomEntryKind::File => {}
-                    RomEntryKind::Directory => {
-                        if matches_ext {
-                            warn_rom_skip(
-                                &mut skipped_warnings,
-                                &profile.name,
-                                &path,
-                                None,
-                                "skipping directory matching ROM extension (split ROM folder is a directory, not a single file)",
-                            );
-                        }
-                        if profile.recursive && depth < ROM_MAX_DEPTH && !hidden_folder(&path) {
-                            pending.push_back((path, depth + 1));
-                        }
-                    }
-                    RomEntryKind::LinkedDirectory => {
-                        warn_rom_skip(
-                            &mut skipped_warnings,
-                            &profile.name,
-                            &path,
-                            None,
-                            "skipping symlink or junction matching ROM extension that points to a directory",
-                        );
-                    }
-                    RomEntryKind::Other if matches_ext => {
-                        warn_rom_skip(
-                            &mut skipped_warnings,
-                            &profile.name,
-                            &path,
-                            None,
-                            "skipping ROM entry whose target is not a regular file",
-                        );
-                    }
-                    RomEntryKind::Other => {}
-                }
-            }
-            if cut_short {
-                break;
-            }
-        }
-        if skipped_warnings > ROM_SKIP_WARN_LIMIT {
-            tracing::warn!(
-                profile = %profile.name,
-                folder = %profile.rom_dir.display(),
-                suppressed = skipped_warnings - ROM_SKIP_WARN_LIMIT,
-                "suppressed additional ROM folder scan warnings"
-            );
-        }
-        // An error keeps the sync from removing the games the scan did not get to.
-        if cut_short {
-            errors.push(format!(
-                "{}: Only the first {ROM_PROFILE_ENTRIES} entries of {} were read",
-                profile.name,
-                profile.rom_dir.display()
-            ));
-        }
-        if unread {
-            errors.push(format!(
-                "{}: Some entries of {} could not be read",
-                profile.name,
-                profile.rom_dir.display()
-            ));
-        }
+        FOLDERS.roms(profile, emulator_available, games, errors);
     }
 }
 
@@ -514,43 +224,9 @@ fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<S
             continue;
         }
         for folder in files(root, errors) {
-            if !folder.is_dir() || hidden_folder(&folder) || settings.excluded(&folder) {
-                continue;
-            }
-            let (found, cut_short) = programs(&folder, errors);
-            let game = library::local(&folder, &found);
-            if cut_short {
-                if game.is_none() {
-                    errors.push(format!(
-                        "No game program is among the first {GAME_FOLDER_ENTRIES} files in {}.",
-                        folder.display()
-                    ));
-                } else {
-                    // The top folders came first, so the program found is the top one.
-                    tracing::debug!(folder = %folder.display(), "the game folder scan read only its first {GAME_FOLDER_ENTRIES} files");
-                }
-            }
+            let game = FOLDERS.local_game(settings, &folder, errors);
             add(Ok(game), games, errors);
         }
-    }
-}
-
-impl Discovery {
-    /// The sources the scan did not read: turned off in the settings, or not readable while no
-    /// user is signed in ([`Self::signed_out`]).
-    pub fn skipped(&self) -> impl Iterator<Item = Source> + '_ {
-        self.sources
-            .iter()
-            .filter(|status| status.state == "disabled" || status.signed_out)
-            .map(|status| status.source)
-    }
-    /// The sources not read because Windows named no signed-in user: their games keep the state
-    /// an earlier scan found (`Scan::carrying`).
-    pub fn signed_out(&self) -> impl Iterator<Item = Source> + '_ {
-        self.sources
-            .iter()
-            .filter(|status| status.signed_out)
-            .map(|status| status.source)
     }
 }
 
