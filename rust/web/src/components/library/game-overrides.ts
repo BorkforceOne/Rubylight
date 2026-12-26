@@ -19,7 +19,7 @@ export function gameLayer(app: App) {
 
 /** These have their own controls in the game editor, outside config-overrides. */
 const streamFields = [
-  'virtual-display-mode', 'virtual-display-layout', 'display-output', 'dd-configuration-option', 'scale-factor',
+  'gamescope', 'virtual-display-mode', 'virtual-display-layout', 'display-output', 'dd-configuration-option', 'scale-factor',
   'capture-window', 'capture-window-exe', 'capture-window-title', 'capture-window-closed', 'capture-window-frame',
   'prefer-10bit-sdr', 'native-pen-touch', 'gamepad', 'frame-generation-mode', 'phase-lock',
   'play-audio-on-pc', 'audio-night-mode', 'audio-headphone-surround', 'couch-menu', 'couch-menu-open-with',
@@ -32,7 +32,7 @@ for (const field of streamFields) {
   const key = gameConfigKey(field);
   if (key) aliases.set(key, field);
 }
-const optIns = ['gamescope', 'virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
+const optIns = ['virtual-display', 'virtual-screen', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity', 'gen1-framegen-fix'];
 
 export function gameOverrides(app: App) {
   const keys = Object.entries(app['config-overrides'] ?? {}).filter(([key, value]) => allowed.has(key) && isSet(value)).map(([key]) => key);

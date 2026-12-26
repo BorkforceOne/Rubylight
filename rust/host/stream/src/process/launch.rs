@@ -141,6 +141,8 @@ pub(super) fn launch_with_environment(
         butterpollo_win_io::process::gamescope::Reservation::pending(app.id())?;
         crate::gamescope::validate_app(app)?;
         anyhow::ensure!(!background, "Gamescope needs a separate game stream");
+    } else {
+        butterpollo_win_io::process::boot::require_desktop()?;
     }
     let terminate_on_pause = app_bool(
         app,
@@ -456,6 +458,10 @@ pub(super) fn launch_with_environment(
             "{}: Playnite integration is turned off on this PC, and only Playnite can start this game. Turn it on in the Rubylight console, under Settings, Games.",
             app.name
         );
+    }
+    #[cfg(target_os = "linux")]
+    if app_bool(&app, "gamescope", false) {
+        crate::gamescope::resolve_profile(&mut app)?;
     }
     // Before the settings files and preparation commands: a refusal leaves nothing to undo.
     crate::nvhttp::launch::timed("Steam account", || {

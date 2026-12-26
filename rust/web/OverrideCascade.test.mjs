@@ -55,6 +55,17 @@ test('every row is a setting the catalog lets a layer override, and the #140 key
   assert.equal(allowed.includes('sunshine_name'), false);
 });
 
+test('Gamescope saves Never as a real override and clears it to inherit', () => {
+  const draft = new AppDraft({ name: 'Game', cmd: 'game', gamescope: true });
+  assert.equal(draft.tristate('gamescope'), 'on');
+  draft.setTristate('gamescope', 'off');
+  assert.equal(draft.app.gamescope, false);
+  assert.equal(draft.tristate('gamescope'), 'off');
+  draft.setTristate('gamescope', '');
+  assert.equal('gamescope' in draft.app, false);
+  assert.ok(allowed.includes('gamescope'));
+});
+
 test('a Steam account reads as its name, and one device can leave Steam as it is', () => {
   const { steamAccounts, accountLabel } = steam;
   const account = lib.cascadeSetting('steam_account');

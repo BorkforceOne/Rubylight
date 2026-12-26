@@ -26,6 +26,12 @@ const categoryOf = setting => schema.categories.find(category => category.id ===
 test('Linux keeps shared encoder IDs and window matching, with a private close default', async () => {
   const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));
+  assert.equal(linux.get('gamescope').default, false);
+  assert.equal(linux.get('gamescope_close_steam').default, false);
+  assert.equal(linux.get('gamescope_steam_profile').default, '');
+  assert.ok(values.textError(linux.get('gamescope_steam_profile'), '../desktop'));
+  assert.equal(values.textError(linux.get('gamescope_steam_profile'), 'Handheld-1'), '');
+  assert.equal(settings.has('gamescope'), false);
   const choices = key => linux.get(key).control.options.map(option => option.value);
   assert.deepEqual(choices('encoder'), ['auto', 'amf', 'nvenc', 'qsv', 'pyrowave', 'software']);
   assert.ok(linux.get('encoder_focus').visibleWhen({ encoder: 'software' }));
@@ -1198,7 +1204,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 282);
+  assert.equal(parts.length, 285);
 });
 
 test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {

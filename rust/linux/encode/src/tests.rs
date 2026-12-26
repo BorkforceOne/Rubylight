@@ -826,3 +826,19 @@ fn conversion_speed() {
         }
     }
 }
+
+#[test]
+fn nvenc_only_uses_automatic_references_when_the_card_refuses_explicit_counts() {
+    unsafe extern "C" {
+        fn rl_test_nvenc_refs(scenario: i32, refs: i32) -> i32;
+    }
+    for refs in [1, 5] {
+        // SAFETY: The fake codec takes two integers and owns its entire context.
+        let open = |scenario| unsafe { rl_test_nvenc_refs(scenario, refs) };
+        assert_eq!(open(1), refs);
+        assert!(open(2) < 0, "another missing capability");
+        assert!(open(3) < 0, "allocation failure");
+        assert_eq!(open(4), 0);
+        assert!(open(5) < 0, "failure with the driver default");
+    }
+}

@@ -222,6 +222,14 @@ impl Config {
                 );
             }
             let value = unquote(value.trim());
+            if key == "gamescope_steam_profile"
+                && !value.is_empty()
+                && !super::valid_folder_id(value)
+            {
+                bail!(
+                    "Use a Steam profile name with up to 64 letters, numbers, underscores or hyphens."
+                );
+            }
             if key == "bind_address" && value.parse::<std::net::IpAddr>().is_err() {
                 bail!("bind_address must be an IP address of this PC, or blank for all of them");
             }

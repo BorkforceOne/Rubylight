@@ -19,10 +19,12 @@ mod lifecycle;
 #[cfg(test)]
 mod parity_tests;
 
+#[cfg(test)]
+use commands::client_stream_environment;
+#[cfg(test)]
+pub(crate) use commands::expand;
 pub use commands::{ClientCommands, MenuRun, app_bool, exit_timeout, pc_command, pc_command_names};
 use commands::{StateCommands, directory, inferred_working_dir, start_state_commands};
-#[cfg(test)]
-use commands::{client_stream_environment, expand};
 
 pub(crate) use focus::store_client;
 #[cfg(test)]
@@ -38,6 +40,30 @@ pub(crate) use launch::SDL_GAMEPAD_ARG;
 use launch::launch_with_environment;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
 use launch::{prep_failure, wait_failure};
+
+fn imported_action(app: &App) -> Result<Option<butterpollo_session::library::Launch>> {
+    app.extra
+        .get("launcher-launch")
+        .filter(|_| {
+            app.extra
+                .get("launcher-command")
+                .and_then(serde_json::Value::as_str)
+                == Some(app.cmd.as_str())
+        })
+        .map(|action| {
+            serde_json::from_value::<butterpollo_session::library::Launch>(action.clone())
+        })
+        .transpose()
+        .map_err(Into::into)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn steam_launch(app: &App) -> Result<bool> {
+    Ok(butterpollo_win_io::process::steam_command(
+        &app.cmd,
+        imported_action(app)?.as_ref(),
+    ))
+}
 
 pub struct RunningApp {
     pub id: u32,
@@ -555,19 +581,7 @@ impl RunningApp {
         {
             running.launched_at = butterpollo_win_io::process::now();
         }
-        let imported = app
-            .extra
-            .get("launcher-launch")
-            .filter(|_| {
-                app.extra
-                    .get("launcher-command")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(app.cmd.as_str())
-            })
-            .map(|action| {
-                serde_json::from_value::<butterpollo_session::library::Launch>(action.clone())
-            })
-            .transpose()?;
+        let imported = imported_action(app)?;
         // Launchers start games outside this app's job. Track only new game
         // processes so closing a stream cannot terminate a shared launcher.
         let folder = app

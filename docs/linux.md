@@ -46,17 +46,30 @@ other monitors during a stream on X11 and on compositors with layer shell.
 
 ## Gamescope
 
-Install Gamescope, libei and XWayland. In the console, enable Gamescope on an app with
+Install Gamescope, libei and XWayland. In **Settings → Games**, choose **Run games in a private
+Gamescope display** to include future imports, or set it for one device. Choose **Always** or
+**Never** under a game's **Display** settings to override that default. Desktop still streams the
+desktop. For a custom entry, use
 a command that stays alive until the game exits. Close any copy of its launcher already
 running on the desktop. Launch it from the client. Rubylight gives the game a headless
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
 A Steam game from the library starts there with Steam's desktop client, whose own questions
-show in the stream too. For Steam's controller interface add an app with `steam -gamepadui`.
+show in the stream too. For Steam’s controller interface choose the built-in Steam Big Picture entry.
 The picture is black until the first window opens. Without the controller interface, a window
 that opens later comes to the front, so close a chat or news window of Steam to get back to the
 game.
+
+For two Steam accounts at once, install native Steam, Bubblewrap and `dbus-run-session`.
+Set **Steam profile for Gamescope** on the device or game, then open Steam Big Picture with
+that profile to sign in and install games. Only private Steam launches use the profile.
+Each name gets its own home under `~/.rubylight-steam-profiles/`. Use different names to keep
+logins and saves separate. Anyone allowed to start that profile can use its saved login.
+The desktop's Steam stays open even if automatic closing is on. Flatpak Steam and sharing
+the desktop library or its game file overrides are unsupported. Profiles separate data for
+the same Linux user, who can still access every profile. Input devices accessible to that
+user are shared. Controllers at the PC and in the stream may control either game.
 
 The owner can invite a paired device to the running game, control its input permissions
 and revoke access. **Continue Here** moves the game to another device. The guest uses

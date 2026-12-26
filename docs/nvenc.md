@@ -118,6 +118,8 @@ The reported reduction in Task Manager does not establish a power saving. Compar
 
 ## Checking NVIDIA code
 
+Linux uses FFmpeg's capability check. In FFmpeg 9.1, `libavcodec/nvenc.c` reports a specific warning followed by `ENOSYS` when `NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES` is missing. Only then does the host reopen the same codec and CUDA frames with `NV_ENC_NUM_REF_FRAMES_AUTOSELECT` (0 in `rust/windows/abi/include/nvEncodeAPI.h`). A changed warning leaves the refusal visible. The fake codec test in `rust/linux/encode/src/tests.rs` checks this decision without a GPU. A hardware retest is still needed.
+
 No NVIDIA GPU runs our tests, so NVIDIA code is checked against the vendor's headers and samples and never reported as run on hardware. Check every foreign declaration's parameters and the order of calls, as author and again in review, and give the reviewer the headers' path: NVENC's are vendored (`rust/THIRD_PARTY.md`); the RTX Video SDK is `rtx-video-sdk-1.1.0` in the dependencies folder after `rust\build.ps1 -Nvidia`. The repository does not bundle NVAPI headers. Identify any calls verified only against another host's code.
 
 The vendored header is SDK 13.0's, but a session opens with the newest API the driver has, down to 11.0, and NVIDIA changed structures in between. Compare a new field or structure with the header of every supported API ([FFmpeg/nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) tags `n11.0.10.3`, `n12.0.16.1`, `n12.1.14.0`, `n12.2.72.0` and `n13.0.19.0`):

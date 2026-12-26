@@ -1,0 +1,1 @@
+- **Two Steam accounts on Linux.** Choose a Steam profile for a device or game in Gamescope to leave the desktop’s Steam running. Each profile keeps its own login and game downloads. Requires native Steam and Bubblewrap.

@@ -16,13 +16,95 @@ pub(crate) fn held(launch: &Launch) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
+use butterpollo_config::config::Config;
+#[cfg(target_os = "linux")]
+use butterpollo_session::{
+    state::App,
+    steam_big_picture::{CLOSE_URI, OPEN_URI},
+};
+
+#[cfg(target_os = "linux")]
+fn big_picture(app: &App) -> bool {
+    app.cmd.trim().is_empty()
+        && app
+            .extra
+            .get("detached")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|commands| matches!(&commands[..], [one] if one == OPEN_URI))
+}
+
+#[cfg(target_os = "linux")]
+pub fn private(app: &App, config: &Config) -> bool {
+    config.gamescope() && (!app.cmd.trim().is_empty() || big_picture(app))
+}
+
+/// Materialize the choice only on the launch copy. A sync never has to rewrite games.
+#[cfg(target_os = "linux")]
+pub(crate) fn prepare(app: &mut App, config: &Config) {
+    let enabled = private(app, config);
+    if enabled && big_picture(app) {
+        app.cmd = OPEN_URI.into();
+        app.extra.remove("detached");
+        // The private compositor owns Steam. The stock undo would open Steam on the desk.
+        app.prep
+            .retain(|p| !p.r#do.is_empty() || p.undo != CLOSE_URI);
+    }
+    app.extra.insert("gamescope".into(), enabled.into());
+    // Never trust a similarly named field in an imported game or a launch query.
+    app.extra.remove("gamescope-steam-profile");
+    let profile = config.get("gamescope_steam_profile", "");
+    if enabled && !profile.is_empty() {
+        app.extra
+            .insert("gamescope-steam-profile".into(), profile.into());
+    }
+}
+
+/// Choose only after variable expansion and before touching Steam or any game files.
+/// Imported actions take precedence over their displayed command, just as at spawn.
+#[cfg(target_os = "linux")]
+pub(crate) fn resolve_profile(app: &mut App) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    if let Some(profile) = app
+        .extra
+        .get("gamescope-steam-profile")
+        .and_then(serde_json::Value::as_str)
+    {
+        if !crate::process::steam_launch(app)? {
+            ensure!(
+                !butterpollo_session::steam::launched_through_steam(&serde_json::to_value(&*app)?),
+                "Gamescope needs a direct game command"
+            );
+            app.extra.remove("gamescope-steam-profile");
+            return Ok(());
+        }
+        ensure!(
+            butterpollo_config::config::valid_folder_id(profile),
+            "Invalid Steam profile name"
+        );
+        ensure!(
+            !["game-files", "game-settings-files"].iter().any(|key| app
+                .extra
+                .get(*key)
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|files| !files.is_empty())),
+            "Turn off desktop game file changes for a separate Steam profile"
+        );
+    }
+    Ok(())
+}
+
 /// Validate before saving an edited entry and before preparing the stream.
 /// The compositor owns the game's lifetime, including on a launcher handoff.
 #[cfg(target_os = "linux")]
 pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()> {
     use crate::process::app_bool;
     use anyhow::ensure;
-    ensure!(!app.cmd.trim().is_empty(), "Gamescope needs a game command");
+    let controller = big_picture(app);
+    ensure!(
+        controller || !app.cmd.trim().is_empty(),
+        "Gamescope needs a game command"
+    );
     ensure!(
         !app_bool(app, "elevated", false),
         "Gamescope runs as the signed-in user"
@@ -32,12 +114,14 @@ pub fn validate_app(app: &butterpollo_session::state::App) -> anyhow::Result<()>
         "Turn off background streaming to use Gamescope"
     );
     ensure!(
-        !app.extra
-            .get("detached")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|commands| commands
-                .iter()
-                .any(|cmd| cmd.as_str().is_some_and(|line| !line.trim().is_empty()))),
+        controller
+            || !app
+                .extra
+                .get("detached")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|commands| commands
+                    .iter()
+                    .any(|cmd| cmd.as_str().is_some_and(|line| !line.trim().is_empty()))),
         "Remove detached commands before starting a game in Gamescope"
     );
     Ok(())
@@ -98,6 +182,7 @@ pub(crate) fn requested(
     use butterpollo_session::session::Transport;
     let running = gamescope::reserved();
     if !running && !app.is_some_and(|app| crate::process::app_bool(app, "gamescope", false)) {
+        butterpollo_win_io::process::boot::require_desktop()?;
         return Ok(None);
     }
     ensure!(
@@ -159,4 +244,80 @@ pub(crate) fn requested(
         "End other streams before opening this game's display"
     );
     Ok(Some(request))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn gamescope_defaults_follow_the_game_device_and_host_without_editing_the_library() {
+        let f = crate::state::test_support::Fixture::new();
+        let host = Config::parse("gamescope = true\n").unwrap();
+        let mut client = f.client(u32::MAX);
+        let mut app = App::desktop();
+        let resolve = |app: &App, client| {
+            let config = crate::stream::gamescope_config(&host, client, app).unwrap();
+            private(app, &config)
+        };
+        assert!(!resolve(&app, None));
+        app.cmd = "steam://rungameid/123".into();
+        assert!(resolve(&app, None));
+        client
+            .extra
+            .insert("config_overrides".into(), json!({"gamescope": false}));
+        assert!(!resolve(&app, Some(&client)));
+        app.extra.insert("gamescope".into(), true.into());
+        assert!(resolve(&app, Some(&client)));
+        app.extra
+            .insert("config-overrides".into(), json!({"gamescope": false}));
+        assert!(!resolve(&app, Some(&client)));
+        app.extra.remove("config-overrides");
+        app.extra.insert("gamescope".into(), false.into());
+        assert!(!resolve(&app, None));
+    }
+
+    #[test]
+    fn gamescope_steam_profile_is_scoped_to_private_steam_and_rejects_desktop_writes() {
+        let config =
+            Config::parse("gamescope = true\ngamescope_steam_profile = Handheld\n").unwrap();
+        let mut game = App::desktop();
+        let key = "gamescope-steam-profile";
+        game.extra.insert(key.into(), "FromImport".into());
+        game.cmd = "game".into();
+        prepare(&mut game, &config);
+        resolve_profile(&mut game).unwrap();
+        assert!(!game.extra.contains_key(key));
+        game.cmd = "steam://rungameid/570".into();
+        prepare(&mut game, &config);
+        assert_eq!(game.extra[key], "Handheld");
+        assert!(resolve_profile(&mut game).is_ok());
+        game.extra
+            .insert("game-files".into(), json!([{"path":"game.ini"}]));
+        assert!(resolve_profile(&mut game).is_err());
+        prepare(&mut game, &Config::default());
+        assert!(!game.extra.contains_key(key));
+    }
+
+    #[test]
+    fn gamescope_takes_over_only_the_builtin_big_picture_command_and_undo() {
+        let mut app: App = serde_json::from_value(json!({
+            "name":"Steam", "detached":[OPEN_URI],
+            "prep-cmd":[{"undo":CLOSE_URI},{"do":"before","undo":"after"}]
+        }))
+        .unwrap();
+        let config = Config::parse("gamescope = true\n").unwrap();
+        assert!(validate_app(&app).is_ok());
+        let mut other = app.clone();
+        other
+            .extra
+            .insert("detached".into(), json!([OPEN_URI, "another"]));
+        assert!(!private(&other, &config));
+        prepare(&mut app, &config);
+        assert_eq!(app.cmd, OPEN_URI);
+        assert!(!app.extra.contains_key("detached"));
+        assert_eq!(app.prep.len(), 1);
+        assert_eq!(app.prep[0].undo, "after");
+    }
 }

@@ -189,6 +189,8 @@ struct Host<'a> {
     cancel: Option<&'a CommandCancellation>,
     began: Instant,
     downloads: Option<(Instant, bool)>,
+    #[cfg(target_os = "linux")]
+    gamescope: bool,
 }
 
 impl<'a> Host<'a> {
@@ -207,6 +209,8 @@ impl<'a> Host<'a> {
             cancel,
             began: Instant::now(),
             downloads: None,
+            #[cfg(target_os = "linux")]
+            gamescope: false,
         })
     }
     fn steam(&self, argument: &str) -> bool {
@@ -235,11 +239,24 @@ impl<'a> Host<'a> {
             return downloading;
         }
         let root = std::slice::from_ref(&self.root);
+        #[cfg(target_os = "linux")]
+        let downloading = if self.gamescope {
+            !steam::downloads_idle(&self.root)
+        } else {
+            steam::downloading(root)
+        };
+        #[cfg(windows)]
         let downloading = steam::downloading(root);
         self.downloads = Some((Instant::now(), downloading));
         downloading
     }
     fn person(&self, processes: &[steam::Process]) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.gamescope {
+            // Wayland may hide every window. Never infer absence from an empty list.
+            return others_stream(self.h, self.device)
+                || untouched_for().is_none_or(|idle| idle < switch::PRESENT);
+        }
         let window = butterpollo_win_io::window_list::visible()
             .iter()
             .any(|window| {
@@ -339,6 +356,14 @@ impl Pc for Host<'_> {
         }
     }
     fn close(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.gamescope {
+            return !self.cancel.is_some_and(CommandCancellation::requested)
+                && !self.h.stop.load(std::sync::atomic::Ordering::Acquire)
+                && self.user.is_some()
+                && self.user == account::user()
+                && self.steam("-shutdown");
+        }
         self.say();
         self.steam("-shutdown")
     }
@@ -444,7 +469,13 @@ pub fn before_launch(
     let device = args.get("clientUuid").map(String::as_str);
     let cancel = h.launch_cancellation();
     before_launch_on(h, app, args, config, background, |quiet| {
-        Host::new(h, quiet, device, cancel.as_deref())
+        let pc = Host::new(h, quiet, device, cancel.as_deref())?;
+        #[cfg(target_os = "linux")]
+        let pc = Host {
+            gamescope: crate::process::app_bool(app, "gamescope", false),
+            ..pc
+        };
+        Some(pc)
     })
 }
 
@@ -463,19 +494,40 @@ fn before_launch_on<P: Pc>(
     let wanted = wanted(app, args, config);
     // Also with the return turned off: they say whose account Steam is in.
     let changed = !h.steam_account.locked().notes.is_empty();
-    if background
-        || (wanted.is_none() && !changed)
-        || !steam::launched_through_steam(&serde_json::to_value(app)?)
-    {
+    if background {
         return Ok(());
     }
     // Changing or restoring an account starts a client on the login desktop before
     // the private compositor exists. Never start the game in another device's account.
     #[cfg(target_os = "linux")]
     if crate::process::app_bool(app, "gamescope", false) {
-        bail!(
-            "Gamescope needs the PC's current Steam account. Finish any pending account change and turn off account switching for this game."
-        );
+        if app.extra.contains_key("gamescope-steam-profile") {
+            anyhow::ensure!(
+                wanted.is_none(),
+                "Choose either a separate Steam profile or a Steam account for this device"
+            );
+            return Ok(());
+        }
+        let direct = crate::process::steam_launch(app)?;
+        if (wanted.is_some() || changed)
+            && (direct || steam::launched_through_steam(&serde_json::to_value(app)?))
+        {
+            bail!(
+                "Gamescope needs the PC's current Steam account. Finish any pending account change and turn off account switching for this game."
+            );
+        }
+        if direct
+            && config.gamescope_close_steam()
+            && let Some(mut pc) = pc(quiet.unwrap_or_default())
+        {
+            switch::close_for_gamescope(&mut pc).map_err(anyhow::Error::msg)?;
+        }
+        // The launcher checks again after prep, including when Steam was not found here.
+        return Ok(());
+    }
+    if (wanted.is_none() && !changed) || !steam::launched_through_steam(&serde_json::to_value(app)?)
+    {
+        return Ok(());
     }
     let quiet = quiet.unwrap_or_else(|| h.steam_account.quiet());
     let keep = |why: Refusal| h.steam_account.locked().kept = Some(why.kept());
@@ -862,6 +914,90 @@ mod tests {
     fn steam_game() -> App {
         serde_json::from_value(json!({"name": "Game", "cmd": "steam://rungameid/570"})).unwrap()
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gamescope_profile_never_asks_the_desktop_client_to_exit() {
+        let f = Fixture::new();
+        let mut game = steam_game();
+        let config = Config::parse(
+            "gamescope = true\ngamescope_steam_profile = Family\ngamescope_close_steam = true\n",
+        )
+        .unwrap();
+        for command in [
+            "steam://rungameid/570",
+            "steam://open/games",
+            "$(LAUNCH)",
+            "imported",
+        ] {
+            game.cmd = command.into();
+            crate::gamescope::prepare(&mut game, &config);
+            if command == "imported" {
+                game.extra.insert("launcher-command".into(), json!(command));
+                game.extra.insert(
+                    "launcher-launch".into(),
+                    json!(butterpollo_session::library::Launch::Uri {
+                        uri: "steam://open/games".into()
+                    }),
+                );
+            } else {
+                game.cmd = crate::process::expand(
+                    &game.cmd,
+                    &std::collections::BTreeMap::from([(
+                        "LAUNCH".into(),
+                        "steam -gamepadui".into(),
+                    )]),
+                )
+                .unwrap();
+            }
+            crate::gamescope::resolve_profile(&mut game).unwrap();
+            assert_eq!(game.extra["gamescope-steam-profile"], "Family");
+            before_launch_on(
+                &f.host,
+                &game,
+                &HashMap::new(),
+                &config,
+                false,
+                |_| -> Option<On<'_>> {
+                    panic!("must not inspect or close Steam on the desktop");
+                },
+            )
+            .unwrap();
+            game.extra
+                .insert("game-files".into(), json!([{"path":"game.ini"}]));
+            assert!(crate::gamescope::resolve_profile(&mut game).is_err());
+            game.extra.remove("game-files");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gamescope_closes_steam_only_when_asked_and_without_an_account_switch() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let mut game = steam_game();
+        game.extra.insert("gamescope".into(), true.into());
+        let mut steam = dads();
+        let launch = |config: &Config, steam: &mut Fake| {
+            before_launch_on(h, &game, &HashMap::new(), config, false, |_| {
+                Some(On(h, steam))
+            })
+        };
+        launch(&Config::default(), &mut steam).unwrap();
+        assert!(steam.did.is_empty());
+        let enabled = Config::parse("gamescope_close_steam = true\n").unwrap();
+        steam.game = true;
+        assert!(launch(&enabled, &mut steam).is_err());
+        steam.game = false;
+        let switching = Config::parse(&format!(
+            "gamescope_close_steam = true\nsteam_account = {MIA}\n"
+        ))
+        .unwrap();
+        assert!(launch(&switching, &mut steam).is_err());
+        assert!(steam.did.is_empty());
+        launch(&enabled, &mut steam).unwrap();
+        assert_eq!(steam.did, ["close"]);
+    }
+
     fn config(returns: bool) -> Config {
         Config::parse(&format!("steam_account_return = {returns}\n")).unwrap()
     }

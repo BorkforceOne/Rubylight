@@ -234,7 +234,14 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("application not found"))?;
             #[cfg(target_os = "linux")]
-            if butterpollo_stream::process::app_bool(&app, "gamescope", false) {
+            if butterpollo_stream::gamescope::private(
+                &app,
+                &butterpollo_stream::stream::gamescope_config(
+                    &h.config.read().unwrap(),
+                    None,
+                    &app,
+                )?,
+            ) {
                 anyhow::bail!("Start this Gamescope game from a streaming device.");
             }
             // A game an earlier host run left running with its settings files swapped in is the

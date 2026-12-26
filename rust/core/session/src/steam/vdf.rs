@@ -14,11 +14,18 @@ impl Vdf {
     /// Parse text VDF leniently, as Vibepollo does: a stray brace or a
     /// missing value never stops the rest of the file.
     pub fn parse(text: &str) -> Self {
+        Self::parse_status(text).0
+    }
+
+    /// Keep discovery tolerant, but report every recovery to callers deciding
+    /// whether the running client is safe to close.
+    pub(super) fn parse_status(text: &str) -> (Self, bool) {
         let mut lexer = Lexer {
+            complete: true,
             text: text.as_bytes(),
             at: 0,
         };
-        Self::Object(lexer.body(0))
+        (Self::Object(lexer.body(0)), lexer.complete)
     }
     /// A child by key, ignoring case.
     pub fn get(&self, key: &str) -> Option<&Vdf> {
@@ -47,6 +54,7 @@ impl Vdf {
     }
 }
 struct Lexer<'a> {
+    complete: bool,
     text: &'a [u8],
     at: usize,
 }
@@ -71,10 +79,14 @@ impl Lexer<'_> {
             b'"' => {
                 self.at += 1;
                 let mut out = vec![];
+                let mut closed = false;
                 while let Some(&c) = self.text.get(self.at) {
                     self.at += 1;
                     match c {
-                        b'"' => break,
+                        b'"' => {
+                            closed = true;
+                            break;
+                        }
                         b'\\' if self.at < self.text.len() => {
                             let escaped = self.text[self.at];
                             self.at += 1;
@@ -88,6 +100,7 @@ impl Lexer<'_> {
                         _ => out.push(c),
                     }
                 }
+                self.complete &= closed;
                 Some(String::from_utf8_lossy(&out).into_owned())
             }
             _ => {
@@ -110,6 +123,7 @@ impl Lexer<'_> {
         loop {
             self.space();
             let Some(&c) = self.text.get(self.at) else {
+                self.complete &= !nested;
                 return entries;
             };
             if nested && c == b'}' {
@@ -118,6 +132,7 @@ impl Lexer<'_> {
             }
             let Some(key) = self.token() else {
                 // A stray brace cannot form a pair; skip it.
+                self.complete = false;
                 self.at += 1;
                 continue;
             };
@@ -125,6 +140,7 @@ impl Lexer<'_> {
             if self.text.get(self.at) == Some(&b'{') {
                 if depth == MAX_DEPTH {
                     // No file of Steam's nests this deep: what was read is kept.
+                    self.complete = false;
                     self.at = self.text.len();
                     return entries;
                 }
@@ -133,6 +149,7 @@ impl Lexer<'_> {
             } else if let Some(value) = self.token() {
                 entries.push((key, Vdf::Text(value)));
             } else {
+                self.complete = false;
                 entries.push((key, Vdf::Object(vec![])));
             }
         }

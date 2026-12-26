@@ -22,7 +22,7 @@
   // Keep the dedicated Sound and RTX controls authoritative. An existing
   // config override takes precedence over them and must remain editable.
   const skip = $derived(CASCADE_KEYS.filter(key =>
-    (key === 'play_audio_on_pc' || key.startsWith('rtx_hdr')) && !isSet(draft.app[CONFIG_KEY]?.[key])));
+    key === 'gamescope' || (key === 'play_audio_on_pc' || key.startsWith('rtx_hdr')) && !isSet(draft.app[CONFIG_KEY]?.[key])));
   const others = $derived(overrides.keys.filter(key => key !== STREAM_PRESET && !CASCADE_KEYS.includes(key)));
   function reset(event: MouseEvent) {
     // The reset action disappears when the draft returns to host defaults.

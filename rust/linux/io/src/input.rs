@@ -178,6 +178,12 @@ impl Injector {
         if (output == gamescope::OUTPUT) != game.is_some() {
             bail!("the requested input display is unavailable");
         }
+        if crate::process::boot::private_only() && config.boolean("controller", true) {
+            warnings.set(
+                "gamepad_before_login",
+                crate::process::boot::GAMEPAD_WARNING,
+            );
+        }
         let game_rect = game.as_ref().map(|g| RECT {
             left: 0,
             top: 0,

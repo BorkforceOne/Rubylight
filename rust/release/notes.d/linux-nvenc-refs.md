@@ -1,0 +1,1 @@
+- **Older NVIDIA cards on Linux.** Cards such as the GTX 1070 can offer H.264 and HEVC again. Rubylight keeps the device’s reference frame limit on cards that support it.

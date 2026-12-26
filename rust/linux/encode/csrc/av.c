@@ -64,9 +64,15 @@ struct rl_av {
 };
 
 static __thread char log_line[256];
+/* FFmpeg reports several different missing NVENC capabilities as ENOSYS, then
+ * overwrites the reason with a generic error. Match only this context's warning. */
+static _Thread_local AVCodecContext *checking_refs;
+static _Thread_local int unsupported_refs;
 static void log_message(void *context, int level, const char *format, va_list arguments)
 {
-	(void)context;
+	if (checking_refs && context == checking_refs && level == AV_LOG_WARNING &&
+	    !strcmp(format, "Multiple reference frames are not supported by the device\n"))
+		unsupported_refs = 1;
 	if (level > AV_LOG_ERROR) return;
 	vsnprintf(log_line, sizeof(log_line), format, arguments);
 	log_line[strcspn(log_line, "\n")] = 0;
@@ -131,7 +137,9 @@ static int hdr_from_start(const struct rl_settings *s, AVCodecContext *c)
 	return ret;
 }
 
-static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t room)
+typedef int (*codec_open)(AVCodecContext *, const AVCodec *, AVDictionary **);
+
+static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t room, codec_open open)
 {
 	const struct rl_settings *s = &e->s;
 	char text[512];
@@ -239,12 +247,29 @@ static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t 
 	if (e->options && (ret = av_set_options_string(c->priv_data, e->options, "=", ":")) < 0) goto failed;
 	log_line[0] = 0;
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
-	else ret = avcodec_open2(c, e->codec, NULL);
+	else {
+		checking_refs = e->kind == NVENC && c->refs ? c : NULL;
+		unsupported_refs = 0;
+		ret = open(c, e->codec, NULL);
+		checking_refs = NULL;
+		/* Without NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES even an explicit
+		 * one is refused. Rebuild the same session with driver-selected refs. */
+		if (ret == AVERROR(ENOSYS) && unsupported_refs && e->kind == NVENC && e->s.references) {
+			avcodec_free_context(&e->ctx);
+			e->s.references = 0;
+			return try_codec(e, frames, error, room, open);
+		}
+	}
 	if (ret >= 0) return 0;
 failed:
 	fail(error, room, e->codec->name, ret);
 	avcodec_free_context(&e->ctx);
 	return ret;
+}
+
+static int open_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t room)
+{
+	return try_codec(e, frames, error, room, avcodec_open2);
 }
 
 static int shared_vulkan(struct rl_av *e);
@@ -1040,5 +1065,29 @@ done:
 	av_frame_free(&back);
 	av_buffer_unref(&frames);
 	av_buffer_unref(&device);
+	return ret;
+}
+
+/* A fake avcodec_open2 for the NVENC capability check. No driver is loaded. */
+static int fake_nvenc(AVCodecContext *ctx, const AVCodec *codec, AVDictionary **options)
+{
+	if (!ctx->refs) return ctx->width == 5 ? AVERROR(EIO) : 0;
+	if (ctx->width == 1) return 0;
+	if (ctx->width != 2)
+		av_log(ctx, AV_LOG_WARNING, "Multiple reference frames are not supported by the device\n");
+	av_log(ctx, AV_LOG_FATAL, "Provided device doesn't support required NVENC features\n");
+	return ctx->width == 3 ? AVERROR(ENOMEM) : AVERROR(ENOSYS);
+}
+
+int rl_test_nvenc_refs(int scenario, int refs)
+{
+	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name("h264_nvenc"),
+			   .s = { .width = scenario, .references = refs } };
+	char error[256];
+	if (!e.codec) return -1;
+	start_log();
+	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
+	if (ret == 0) ret = e.ctx->refs;
+	avcodec_free_context(&e.ctx);
 	return ret;
 }

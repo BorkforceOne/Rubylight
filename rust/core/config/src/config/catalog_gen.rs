@@ -169,6 +169,8 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_manual_rotation",
     "privacy_curtain_mode",
     "privacy_curtain_image",
+    "gamescope",
+    "gamescope_steam_profile",
     "steam_big_picture",
     "steam_account",
 ];
@@ -652,6 +654,14 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("game_exit_grace_secs must be between 0 and 60");
     }
+    if changed("gamescope") && parse_boolean(&next.values["gamescope"]).is_none() {
+        bail!("gamescope must be true or false");
+    }
+    if changed("gamescope_close_steam")
+        && parse_boolean(&next.values["gamescope_close_steam"]).is_none()
+    {
+        bail!("gamescope_close_steam must be true or false");
+    }
     if changed("steam_big_picture") && parse_boolean(&next.values["steam_big_picture"]).is_none() {
         bail!("steam_big_picture must be true or false");
     }
@@ -926,6 +936,14 @@ impl Config {
     /// Whether a device may ask for a launch curtain (`launch_curtain`, off by default).
     pub fn launch_curtain(&self) -> bool {
         self.boolean("launch_curtain", false)
+    }
+    /// Run games in a private Gamescope display on Linux (`gamescope`, off by default).
+    pub fn gamescope(&self) -> bool {
+        self.boolean("gamescope", false)
+    }
+    /// Close idle Steam before a Gamescope game on Linux (`gamescope_close_steam`, off by default).
+    pub fn gamescope_close_steam(&self) -> bool {
+        self.boolean("gamescope_close_steam", false)
     }
     /// Whether Steam-mediated library games automatically open and close Steam Big Picture (`steam_big_picture`, off by default).
     pub fn steam_big_picture(&self) -> bool {

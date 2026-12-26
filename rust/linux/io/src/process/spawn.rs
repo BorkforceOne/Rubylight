@@ -1,5 +1,6 @@
 //! Starting programs as the signed-in user, who is the host's own user on Linux.
 mod headless;
+mod steam_profile;
 
 use super::{
     Target,

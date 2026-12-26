@@ -83,6 +83,31 @@ grant device access to the active local seat. If input is unavailable after
 installation, reboot and check `/dev/uinput` and `/dev/uhid`. Inspect startup errors with
 `journalctl --user -u rubylight.service -b`.
 
+## Private games before sign-in
+
+With systemd 249 or newer, first sign in normally, set a console password, pair the
+device and try a [private Gamescope game](linux.md#gamescope). For the same Linux user,
+enable the optional target and let systemd start that user's services at boot. This affects
+all enabled user services and keeps them available after logout. Your home, graphics render
+node and PipeWire must already be accessible without unlocking a desktop.
+
+```sh
+systemctl --user enable rubylight-boot.target
+loginctl enable-linger
+```
+
+On the next boot the same host and pairings are available. Desktop and other ordinary
+launches ask you to sign in. Use keyboard and mouse input through Gamescope. Controllers
+and other virtual hardware still need the active local seat. Do not grant the service access
+to the whole input group. Signing in leaves the game running. When the game and its streams
+end, the host restarts to pick up that user's desktop. A standalone compositor needs to
+[import its display environment](linux.md#first-start) first.
+
+The target starts a fresh private host after logout and after manual service stops. To
+stop this behavior, run `systemctl --user disable --now rubylight-boot.target`. This leaves
+the current host running until you stop the service or log out. If you enabled lingering
+only for Rubylight and no other service needs it, also run `loginctl disable-linger`.
+
 ## Optional features
 
 - For the optional pairing PIN prompt, install SDL 3.2 or newer

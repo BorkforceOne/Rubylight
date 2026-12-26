@@ -302,7 +302,7 @@ pub(super) fn start_state_commands(
         }
     }
 }
-pub(super) fn expand(value: &str, environment: &BTreeMap<String, String>) -> Result<String> {
+pub(crate) fn expand(value: &str, environment: &BTreeMap<String, String>) -> Result<String> {
     let mut output = String::new();
     let mut rest = value;
     while let Some(index) = rest.find('$') {

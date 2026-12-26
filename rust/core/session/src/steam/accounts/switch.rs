@@ -317,6 +317,31 @@ fn busy(look: &Look) -> Option<Refusal> {
     }
 }
 
+/// A private display needs Steam's single instance. Never start, switch accounts,
+/// clear a running-game mark or ask twice during this handoff.
+#[cfg(target_os = "linux")]
+pub fn close_for_gamescope(pc: &mut impl Pc) -> Result<(), &'static str> {
+    let look = pc.look();
+    if look.client == Client::Closed {
+        return Ok(());
+    }
+    if pc.user().is_none() || !matches!(look.client, Client::SignedIn(_)) {
+        return Err("Steam is starting or waiting for sign-in. Close it on the PC first.");
+    }
+    if let Some(reason) = busy(&look) {
+        return Err(match reason {
+            Refusal::GameUnknown => {
+                "Steam cannot confirm that no game is running. Close Steam on the PC first."
+            }
+            _ => reason.why(),
+        });
+    }
+    if !pc.close() || until(pc, CLOSES, |now| now.client == Client::Closed).is_err() {
+        return Err(Refusal::StaysOpen.why());
+    }
+    Ok(())
+}
+
 /// Looks until `done` says so, at most `limit` long.
 fn until(pc: &mut impl Pc, limit: Duration, done: impl Fn(&Look) -> bool) -> Result<Look, Look> {
     let end = pc.clock().saturating_add(limit);

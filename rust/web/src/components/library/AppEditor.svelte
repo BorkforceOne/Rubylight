@@ -106,7 +106,8 @@
         (draft.tristate('terminate-on-pause') !== '' ? 1 : 0) +
         (draft.number('exit-timeout') !== undefined ? 1 : 0),
       display:
-        (['gamescope', 'virtual-display-primary', 'use-app-identity', 'per-client-app-identity'] as FlagKey[])
+        (draft.tristate('gamescope') !== '' ? 1 : 0) +
+        (['virtual-display-primary', 'use-app-identity', 'per-client-app-identity'] as FlagKey[])
           .filter((key) => draft.flag(key) !== FLAGS[key]).length +
         (draft.virtualDisplay() !== '' ? 1 : 0) +
         (['virtual-display-layout', 'display-output', 'dd-configuration-option', 'capture-window', 'capture-window-exe', 'capture-window-title', 'capture-window-closed', 'capture-window-frame'] as const)
@@ -490,13 +491,17 @@
         <Panel collapsible bind:open={displayOpen} title="Display" description="Virtual display, monitor choice and window capture for this app.">
           {#snippet facts()}{@render foldMeta(customized.display, displayProblems)}{/snippet}
           {#if linuxHost}
-            <Toggle
-              label="Run in a private Gamescope display"
-              hint="Starts the game at the streaming device’s resolution. Requires Gamescope with PipeWire and libei. Only one device can use the display at a time."
-              bind:checked={() => draft.flag('gamescope'), (on) => draft.setFlag('gamescope', on)}
-            />
+            <Field label="Run in a private Gamescope display" id="{uid}-gamescope"
+              hint="Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.">
+              <select id="{uid}-gamescope" class="select"
+                bind:value={() => draft.tristate('gamescope'), (value) => draft.setTristate('gamescope', value)}>
+                <option value="">Use the device or host setting</option>
+                <option value="on">Always</option>
+                <option value="off">Never</option>
+              </select>
+            </Field>
           {/if}
-          {#if !linuxHost || !draft.flag('gamescope')}
+          {#if !linuxHost || draft.tristate('gamescope') !== 'on'}
             <DisplaySettings {draft} />
           {:else}
             <p class="note">Use a direct game command. Close any running copy of its launcher on this PC first. The game and its display close together.</p>

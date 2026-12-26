@@ -28,6 +28,12 @@ register() {
 	ln -sfn "$app/lib/rubylight/rubylight-home" "$home/.local/bin/rubylight-home"
 	paths="s|/usr/lib/rubylight|$app/lib/rubylight|; s|/usr/bin/|$app/bin/|"
 	sed "$paths" "$app/lib/systemd/user/rubylight.service" >"$data/systemd/user/rubylight.service"
+	if [ -f "$app/lib/systemd/user/rubylight-boot.target" ]; then
+		cp "$app/lib/systemd/user/rubylight-boot.target" "$data/systemd/user/"
+	elif [ -f "$data/systemd/user/rubylight-boot.target" ]; then
+		# Rolling back to a version without pre-login support.
+		unregister_boot
+	fi
 	for name in rubylight rubylight-host; do
 		sed "$paths" "$app/share/applications/$name.desktop" >"$data/applications/$name.desktop"
 	done
@@ -142,7 +148,13 @@ TEXT
 	echo 'Done. It counts from the next stream on.'
 }
 
+unregister_boot() {
+	systemctl --user disable --now rubylight-boot.target || true
+	rm -f "$data/systemd/user/rubylight-boot.target"
+}
+
 remove() {
+	unregister_boot
 	systemctl --user disable --now rubylight.service || true
 	for name in rubylight rubylight-start rubylight-mcp rubylight-home; do
 		rm -f "$home/.local/bin/$name"
