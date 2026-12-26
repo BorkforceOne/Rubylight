@@ -123,10 +123,10 @@ fn parse_message(message: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Message
             }
         }
         "commandResult" => Message::CommandResult {
-            command: text(&message, "command"),
-            request_id: text(&message, "requestId"),
+            command: text(message, "command"),
+            request_id: text(message, "requestId"),
             success: message.get("success").and_then(Value::as_bool) == Some(true),
-            error: text(&message, "error"),
+            error: text(message, "error"),
         },
         _ => Message::Other,
     }
