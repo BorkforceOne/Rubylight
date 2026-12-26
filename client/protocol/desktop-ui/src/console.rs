@@ -341,6 +341,16 @@ impl Merged {
         &self.hidden_meta
     }
 
+    /// Hiding a title or choosing its picture applies to its hidden copies too.
+    pub(crate) fn hide_keys(
+        &self,
+        sources: &[Source<'_>],
+        host: u64,
+        app_id: u32,
+    ) -> Vec<Favourite> {
+        policy::hidden::hide_keys_in(self.all(), &to_policy(sources), host, app_id)
+    }
+
     /// O(1) lookup of the first shown entry owning `(host, app_id)`.
     pub fn shown_entry_for(&self, host: u64, app_id: u32) -> Option<&Entry> {
         let &idx = self.shown_by_copy.get(&(host, app_id))?;
