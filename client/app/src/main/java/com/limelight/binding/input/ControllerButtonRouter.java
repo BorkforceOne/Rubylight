@@ -75,7 +75,7 @@ final class ControllerButtonRouter {
                 handler.classifier.backIsSpareButton())) {
             return false;
         }
-        if (handler.stopped) {
+        if (handler.stopped || !handler.inputEnabled) {
             return true;
         }
 
@@ -114,6 +114,9 @@ final class ControllerButtonRouter {
     }
 
     boolean handleButtonUp(KeyEvent event) {
+        if (handler.stopped || !handler.inputEnabled) {
+            return true;
+        }
         ControllerHandler.InputDeviceContext context = handler.getContextForEvent(event);
         if (context == null) {
             return true;
@@ -264,6 +267,9 @@ final class ControllerButtonRouter {
     }
 
     boolean handleButtonDown(KeyEvent event) {
+        if (handler.stopped || !handler.inputEnabled) {
+            return true;
+        }
         ControllerHandler.InputDeviceContext context = handler.getContextForEvent(event);
         if (context == null) {
             return true;

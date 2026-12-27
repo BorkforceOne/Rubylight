@@ -529,6 +529,9 @@ final class ControllerGamepadRouter {
         if (!isTouchpad && !isMouse) {
             return false;
         }
+        if (handler.stopped || !handler.inputEnabled) {
+            return true;
+        }
 
         // Only get a context if one already exists. We want to ensure we don't report non-gamepads.
         ControllerHandler.InputDeviceContext context = handler.inputDeviceContexts.getInt(event.getDeviceId());
@@ -637,6 +640,9 @@ final class ControllerGamepadRouter {
     }
 
     boolean handleMotionEvent(MotionEvent event) {
+        if (handler.stopped || !handler.inputEnabled) {
+            return true;
+        }
         ControllerHandler.InputDeviceContext context = handler.getContextForEvent(event);
         if (context == null) {
             return true;
