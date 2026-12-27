@@ -133,7 +133,8 @@ impl WaitableLatencyState {
 
     /// Records the result of one wait operation; consecutive timeouts past
     /// [`MAX_CONSECUTIVE_TIMEOUTS`] or a handle error disable waitable waits cleanly until reset
-    /// (for example after display/mode recovery).
+    /// (for example after display/mode recovery) or, after timeouts, until the handle is seen
+    /// signalled without a wait.
     pub fn record(&mut self, outcome: WaitOutcome) -> bool {
         if !self.enabled {
             if self.retrying && matches!(outcome, WaitOutcome::Failed | WaitOutcome::Disabled) {

@@ -761,19 +761,18 @@ fn get_or_create_shared<K: Copy + Eq, T>(
     let created = create()?;
     let mut shared = cache.lock().unwrap();
     shared.retain(|(_, entry)| entry.strong_count() > 0);
-    for (owner, weak) in shared.iter() {
-        if *owner != key {
-            continue;
-        }
-        if let Some(existing) = weak.upgrade()
-            && is_healthy(&existing)
-        {
-            drop(shared);
-            return Ok(existing);
-        }
+    // Held until the lock is gone: dropping the last reference drains the queue.
+    let others: Vec<Arc<T>> = shared
+        .iter()
+        .filter(|(owner, _)| *owner == key)
+        .filter_map(|(_, entry)| entry.upgrade())
+        .collect();
+    let existing = others.iter().find(|entry| is_healthy(entry)).cloned();
+    if existing.is_none() {
+        shared.push((key, Arc::downgrade(&created)));
     }
-    shared.push((key, Arc::downgrade(&created)));
-    Ok(created)
+    drop(shared);
+    Ok(existing.unwrap_or(created))
 }
 
 #[cfg(test)]
