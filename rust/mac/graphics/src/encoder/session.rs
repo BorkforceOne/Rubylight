@@ -106,6 +106,7 @@ impl Session {
         // SAFETY: The session is live.
         let status = unsafe { this.raw.prepare_to_encode_frames() };
         check(status, "the video encoder could not get ready")?;
+        this.keep_fast(plan);
         Ok(this)
     }
 
@@ -157,6 +158,24 @@ impl Session {
             }
         }
         self.set_kbps(plan.kbps)
+    }
+
+    /// Expecting more than the stream's rate keeps the media engine fast. It counts for the speed
+    /// only between preparing the session and its first picture. Later it does nothing.
+    fn keep_fast(&self, plan: &Plan) {
+        let Some(rate) = plan.hurried_fps() else {
+            return;
+        };
+        // SAFETY: The key is a constant string of VideoToolbox, for a number.
+        let set = unsafe {
+            self.set(
+                kVTCompressionPropertyKey_ExpectedFrameRate,
+                &CFNumber::new_f64(rate),
+            )
+        };
+        if let Err(error) = set {
+            tracing::warn!(%error, "macOS may slow the video encoder down");
+        }
     }
 
     fn set(&self, key: &CFString, value: &CFType) -> Result<()> {

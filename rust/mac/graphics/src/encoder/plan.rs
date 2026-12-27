@@ -44,6 +44,15 @@ pub(super) enum Control {
 /// reserve for slower chips and busy moments. H.264 at 4K120 got no picture out of it at all.
 const BOUNDED_PIXELS_PER_SECOND: u64 = 300_000_000;
 
+/// Low-latency control leaves the media engine fast from this size on.
+const STAYS_FAST: u32 = 1920 * 1080;
+/// The most macroblocks a second it is told to expect. Near the 2,073,600 of H.264's level 5.2 it
+/// left out pictures after a keyframe at 20 Mbps, and beyond them it gave no H.264 at all. At
+/// 10 Mbps up to three are left out with less, too.
+const MOST_EXPECTED: f64 = 1_800_000.;
+/// What H.264's level 4.2 allows. Many devices for 1080p60 stop there.
+const LEVEL_4_2: f64 = 522_240.;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Matrix {
     Bt601,
@@ -143,5 +152,24 @@ impl Plan {
 
     pub fn fps(&self) -> f64 {
         f64::from(self.rate_millihz) / 1000.
+    }
+
+    /// The rate to expect so that macOS does not slow the media engine down three seconds into the
+    /// stream. On an M6 a picture then took twice as long: 14 ms at 2560x1440, and at 1728x1080
+    /// too long for 120 fps. None where that does not happen, or would do harm.
+    pub fn hurried_fps(&self) -> Option<f64> {
+        let twice = self.fps() * 2.;
+        let macroblocks = f64::from(self.width.div_ceil(16) * self.height.div_ceil(16));
+        match self.control {
+            Control::Streaming => Some(twice),
+            Control::Bounded if self.width * self.height >= STAYS_FAST => None,
+            // Here it raises the level named in the stream.
+            Control::Bounded
+                if self.codec == Codec::H264 && macroblocks * self.fps() <= LEVEL_4_2 =>
+            {
+                None
+            }
+            Control::Bounded => Some(twice.min(MOST_EXPECTED / macroblocks)),
+        }
     }
 }

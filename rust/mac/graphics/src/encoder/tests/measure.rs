@@ -128,7 +128,8 @@ fn matrix(size: (u32, u32)) {
                         kbps,
                     },
                     &images,
-                    2,
+                    // Long enough to see macOS slow the media engine down.
+                    5,
                 );
             }
         }

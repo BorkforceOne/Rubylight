@@ -238,6 +238,62 @@ fn formats_the_mac_has_no_encoder_for_are_refused_in_words() {
 }
 
 #[test]
+fn keeping_the_encoder_fast_costs_no_picture_and_no_level_beyond_5_2() {
+    let _alone = alone();
+    // At the 20 Mbps of `stream`. With less, pictures after a keyframe can be left out.
+    for (width, height, fps, level) in [
+        (2560, 1440, 120, 52),
+        (3440, 1440, 60, 52),
+        (1920, 1200, 120, 52),
+        (1920, 1080, 60, 42),
+        (1728, 1080, 144, 52),
+        (1728, 1080, 60, 42),
+        (1280, 720, 120, 42),
+    ] {
+        let image = pictures::upload(&pictures::bars(width, height));
+        for codec in [0, 1] {
+            let config = Negotiated {
+                fps,
+                ..stream(codec, width, height)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &image).unwrap();
+            let mut levels = Vec::new();
+            for turn in 0..8 {
+                let out = encode(&mut encoder, &image, turn % 4 == 0);
+                assert_eq!(out.len(), 1, "{width}x{height}@{fps} {codec} {turn}");
+                let sets = nal::units(&out[0].bytes).filter(|u| nal::h264_type(u) == Some(7));
+                levels.extend(sets.map(|set| set[3]));
+            }
+            if codec == 0 {
+                assert_eq!(levels, [level; 2], "{width}x{height}@{fps}");
+            }
+        }
+    }
+}
+
+#[test]
+fn only_streams_that_macos_would_slow_down_are_hurried() {
+    let hurried = |codec, width, height, fps| {
+        let config = Negotiated {
+            fps,
+            ..stream(codec, width, height)
+        };
+        let plan = Plan::new(&config, &Config::default()).unwrap();
+        plan.hurried_fps()
+    };
+    assert_eq!(hurried(1, 2560, 1440, 120), Some(240.));
+    assert_eq!(hurried(1, 1920, 1080, 120), None);
+    assert_eq!(hurried(1, 1728, 1080, 120), Some(240.));
+    assert_eq!(hurried(1, 1728, 1080, 60), Some(120.));
+    assert_eq!(hurried(0, 1728, 1080, 60), None);
+    assert_eq!(hurried(0, 1728, 1080, 120), Some(240.));
+    assert_eq!(hurried(0, 1280, 720, 120), None);
+    assert_eq!(hurried(1, 1280, 720, 120), Some(240.));
+    let capped = hurried(0, 1728, 1080, 144).unwrap();
+    assert!((240. ..250.).contains(&capped), "{capped}");
+}
+
+#[test]
 fn low_latency_control_is_kept_to_what_it_can_carry() {
     let control = |width, height, fps| {
         let config = Negotiated {
