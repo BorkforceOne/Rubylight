@@ -53,6 +53,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 ### Games and clips
 
+- On desktop, Home can load a paired PC’s game library faster. On Android, **Wake and play** can continue as soon as the PC comes online.
 - Game pages show artwork, time played and clips from your PC. Choose **Get game info from Steam** to send that game’s numeric ID directly to Steam. You don’t need an API key.
 - Choose **Share** on a new clip. Android uses a temporary copy and leaves your Movies library alone. iPhone opens the share sheet. On desktop, paste the copied file into another app.
 - On iPhone and iPad, Auto follows the system text size where space allows. Swipe back through the launcher or hold a game to see its actions. A widget opens the most recent visible game, Games or PCs. On supported devices from iOS 16.2, a Live Activity shows status and elapsed time, hides game and PC names and stays off when you use a Nightjar PIN.
@@ -83,6 +84,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **Picture and sound**
 
+- Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover short bursts of missing video packets faster.
 - On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
 - On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.

@@ -77,6 +77,8 @@ When setting up the PC, keep the suggested username or enter your own. **Forgot 
 
 <details><summary>Under the hood</summary>
 
+On encrypted connections with Nightjar 8.1.6, Rubylight can send video, audio and control setup details in one reply. Older clients can still request each separately. PyroWave sends small pictures sooner on known wired links.
+
 Rubylight spends less CPU time resizing video on Linux and packing most PyroWave frames. In our measurements, resizing took 20.6% less time. Packing 4K 4:4:4 frames took 10.5% less time, while wide 1080p records took 2.5% longer. These figures describe individual processing steps.
 
 Rubylight does less work preparing packets that help recover lost video. On Windows, AMF and PyroWave now reuse the output list for each batch of pictures. Quick Sync counts padding once for both bitrate reporting and stall detection. The stream still carries the same bytes.
