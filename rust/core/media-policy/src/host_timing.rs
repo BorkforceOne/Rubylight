@@ -123,7 +123,7 @@ pub fn timing(
     epoch: Instant,
 ) -> Option<(HostTiming, HostTimingExtra)> {
     let [
-        _delivery,
+        delivery,
         capture,
         hold,
         claim,
@@ -136,6 +136,9 @@ pub fn timing(
         send,
     ] = stamps.stages();
     let host_us = u32::try_from(stamps.total()).ok()?;
+    // The local profiler splits delivery from capture. The wire measures
+    // both capture and submission from the picture's present timestamp.
+    let capture = delivery + capture;
     let queue_us = u32::try_from(capture + hold + claim + convert).ok()?;
     let timing = HostTiming {
         frame,
@@ -167,7 +170,7 @@ mod tests {
         let ms = |tenths: u64| at + Duration::from_micros(tenths * 100);
         Stamps {
             presented: at,
-            detected: at,
+            detected: ms(1),
             acquired: ms(2),
             published: ms(3),
             claimed: ms(4),

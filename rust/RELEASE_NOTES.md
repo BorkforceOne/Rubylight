@@ -61,6 +61,7 @@ When setting up the PC, keep the suggested username or enter your own. **Forgot 
 
 - Starting a stream at a different resolution from the physical display could add a quarter of a second. Rubylight now skips that wait when no preparation command ran and the display answered. In our measurements, the median time until the decoder accepted the first picture fell from 328 ms to 75 ms in that case.
 - Devices with a small receive buffer could lose parts of a large picture when **Packet pacing** was set manually. Pictures that fit still use your chosen rate. Large or closely spaced pictures may take longer to send.
+- Timing exports could place capture and encoding too early on the host timeline. They now include the wait for the display to deliver each picture.
 - A menu or background repaint could throw off the timing of the next game pictures. Rubylight now keeps the timing it learned while you played.
 - Some older NVIDIA cards on Linux could lose both H.264 and HEVC. If the encoder refuses an explicit reference frame count, Rubylight now lets it choose the count and tries again with the same codec.
 - Task Manager could show high 3D activity on a nearly still desktop with NVIDIA hardware scheduling. Rubylight checks the GPU sooner after a picture. The effect on power use is unknown.
