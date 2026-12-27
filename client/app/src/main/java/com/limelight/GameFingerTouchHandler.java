@@ -457,6 +457,14 @@ final class GameFingerTouchHandler {
                         (int)(event.getY(1) * coordScale + yOffset),
                         event.getEventTime(), false);
             }
+            if (actionIndex < touchContextMap.length && event.getPointerCount() > 2
+                    && touchContextMap[1] instanceof TrackpadContext) {
+                // The third finger shifts into index 1; its next move must not jump from the old finger's position.
+                ((TrackpadContext) touchContextMap[1]).handOffPointer(
+                        (int)(event.getX(2) * coordScale + xOffset),
+                        (int)(event.getY(2) * coordScale + yOffset),
+                        event.getEventTime());
+            }
             break;
         case MotionEvent.ACTION_MOVE:
             // ACTION_MOVE is special because it always has actionIndex == 0

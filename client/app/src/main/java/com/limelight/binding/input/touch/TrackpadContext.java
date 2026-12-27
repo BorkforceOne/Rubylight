@@ -408,6 +408,14 @@ public class TrackpadContext implements TouchContext {
         }
     }
 
+    /** Moves this context onto the finger now at its index after another one lifted, without a click. */
+    public void handOffPointer(int eventX, int eventY, long eventTime) {
+        originalTouchX = lastTouchX = eventX;
+        originalTouchY = lastTouchY = eventY;
+        pendingDeltaX = pendingDeltaY = 0;
+        lastMoveTime = eventTime;
+    }
+
     @Override
     public boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger) {
         if (moveScale != null) {

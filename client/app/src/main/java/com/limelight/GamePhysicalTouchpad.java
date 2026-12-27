@@ -265,6 +265,10 @@ final class GamePhysicalTouchpad {
                     // The original secondary touch now becomes primary
                     context.touchDownEvent((int) event.getX(1), (int) event.getY(1), event.getEventTime(), false);
                 }
+                if (actionIndex < touchpadContextMap.length && pointerCount > 2) {
+                    // The third finger shifts into index 1; its next move must not jump from the old finger's position.
+                    touchpadContextMap[1].handOffPointer((int) event.getX(2), (int) event.getY(2), event.getEventTime());
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
                 if (context == null) {
