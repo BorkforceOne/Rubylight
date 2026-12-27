@@ -10,17 +10,16 @@ def inputs(root, args):
     # Keep environment values and machine details out of the logs. Catch in-place
     # tool updates as well as a changed PATH or a different Python interpreter.
     env = build_lock.environ_copy()
-    # Stage locks and agent invocation IDs vary even within one build environment.
-    for key in (build_lock.LANES_ENV, 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_TOOL_CALL_ID'):
+    # Bash can change SHLVL for the last command, even in an otherwise identical invocation.
+    for key in (build_lock.LANES_ENV, 'SHLVL', 'CODEX_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_TOOL_CALL_ID'):
         env.pop(key, None)
     home = pathlib.Path.home()
     cargo = pathlib.Path(env.get('CARGO_HOME') or home / '.cargo')
     gradle = pathlib.Path(env.get('GRADLE_USER_HOME') or home / '.gradle')
-    files = [root / 'client/local.properties', gradle / 'gradle.properties', cargo / 'config', cargo / 'config.toml',
-             home / '.npmrc', *(root / folder / '.npmrc' for folder, *_ in dev.NPM_CHECKS.values())]
-    if env.get('NPM_CONFIG_USERCONFIG'):
-        files.append(pathlib.Path(env['NPM_CONFIG_USERCONFIG']))
-    settings = [(str(p), file_digest(p)) for p in files if p.is_file()]
+    files = {root / 'client/local.properties', gradle / 'gradle.properties', cargo / 'config', cargo / 'config.toml'}
+    for folder, *_ in dev.NPM_CHECKS.values():
+        files.update(dev.npm_config_files(root / folder, env))
+    settings = [(str(p), file_digest(p)) for p in sorted(files) if p.is_file()]
     stamps = []
     for name in (sys.executable, 'git', 'cargo', 'rustc', 'cargo-nextest', 'node', 'npm', 'java', 'pwsh'):
         if path := shutil.which(name):

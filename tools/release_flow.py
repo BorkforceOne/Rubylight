@@ -75,6 +75,12 @@ AFTER_TAG = {
 DONE = {"passed", "recorded"}
 
 
+def driver_failure(checks):
+    """A signed driver failure needs immediate attention even after a tag appears."""
+    return next((row for row in checks
+                 if row["id"] == "signed_driver_update" and row["status"] == "failed"), None)
+
+
 def plan(status):
     """A fresh plan, never an authorization. All open, unblocked rows can be inspected now."""
     rows = {r["id"]: r for r in status["checks"] + status["follow_up"]}
@@ -102,6 +108,8 @@ def plan(status):
                 continue
             add(rows.get(key, check(key, "unverified", "", f"Recheck {key} evidence.")),
                 [name for name in needs if name in stages])
+    elif failure := driver_failure(status["checks"]):
+        add(failure)
     gates = list(stages)
     for project, exists in tagged.items():
         key = project + "_tag"

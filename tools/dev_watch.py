@@ -77,11 +77,9 @@ def release(args):
     status = release_status.snapshot(dev.ROOT, version, manifest, args.evidence, args.no_gh)
     if status['candidate_sha'] != args.expect_head or prep.clean_head(dev.ROOT) != args.expect_head:
         return Update({'candidate': 'stale'}, 1, 'Candidate changed during observation.')
+    if failure := release_flow.driver_failure(status['checks']):
+        return Update({failure['id']: 'failed'}, 1, failure['next'])
     rows = release_flow.plan(status)
-    # This failure requires immediate cleanup even if another stage is being watched.
-    for row in rows:
-        if row['id'] == 'signed_driver_update' and row['status'] == 'failed':
-            return Update({row['id']: 'failed'}, 1, row['next'])
     if args.stage:
         rows = [r for r in rows if r['id'] == args.stage]
         if not rows:

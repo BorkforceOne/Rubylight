@@ -194,6 +194,15 @@ class Handoff(unittest.TestCase):
         self.assertEqual(stages["signed_driver_update"]["status"], "failed")
         self.assertEqual(stages["signed_driver_update"]["next"], cleanup)
         self.assertEqual(stages["host_tag"]["status"], "blocked")
+        self.client["tagged"] = True
+        for tagged in (False, True):
+            self.host = (tagged, *self.host[1:])
+            status = self.snapshot()
+            self.assertEqual(status["next"], cleanup)
+            stages = {row["id"]: row for row in flow.plan(status)}
+            self.assertEqual(stages["nightjar_tag"]["status"], "passed")
+            self.assertEqual(stages["signed_driver_update"]["status"], "failed")
+            self.assertEqual(stages["signed_driver_update"]["next"], cleanup)
 
     def test_serial_signing_requires_a_clear_login_queue(self):
         self.host[2][2:] = [dict(id="host_signing", status="missing", next="Inspect sign attempts.")]

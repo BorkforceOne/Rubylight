@@ -1798,6 +1798,15 @@ def run_test_suite_cli(root, start_dir, pattern='test_*.py', jobs=None):
     return 1 if failed else 0
 
 
+def npm_config_files(web, env):
+    """npm accepts mixed-case variables and resolves relative paths from its working directory."""
+    yield web / '.npmrc'
+    yield pathlib.Path.home() / '.npmrc'
+    for key, value in sorted(env.items()):
+        if key.lower() in ('npm_config_userconfig', 'npm_config_globalconfig') and value:
+            yield web / pathlib.Path(value).expanduser()
+
+
 def web_dependencies(web, log, refresh=False, env=None):
     """Reuse only installs made successfully by this checker, for these inputs."""
     stamp = web / 'node_modules/.rubylight-dependencies.json'
@@ -1809,15 +1818,13 @@ def web_dependencies(web, log, refresh=False, env=None):
         versions[program] = result.stdout.strip()
     inputs = {name: hashlib.sha256((web / name).read_bytes()).hexdigest()
               for name in ('package.json', 'package-lock.json')}
-    environ = build_lock.environ_copy()
+    environ = env if env is not None else build_lock.environ_copy()
     config = {k: v for k, v in environ.items() if k.lower().startswith('npm_config_')}
     receipt = dict(inputs=inputs, versions=versions, platform=sys.platform,
                    node_env=environ.get('NODE_ENV'),
                    npm_config=hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest())
-    configs = [web / '.npmrc', pathlib.Path.home() / '.npmrc']
-    if environ.get('NPM_CONFIG_USERCONFIG'):
-        configs.append(pathlib.Path(environ['NPM_CONFIG_USERCONFIG']))
-    receipt['npmrc'] = [hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None for p in configs]
+    receipt['npmrc'] = [hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
+                        for p in npm_config_files(web, environ)]
     installed = web / 'node_modules/.package-lock.json'
     receipt['installed'] = hashlib.sha256(installed.read_bytes()).hexdigest() if installed.exists() else None
     try:

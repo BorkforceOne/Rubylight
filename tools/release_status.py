@@ -225,6 +225,8 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
         state, action = "blocked", blocked[0]["next"]
     else:
         state, action = "awaiting_approval", "Review the evidence and request explicit maintainer approval for each tag."
+    if failure := release_flow.driver_failure(checks):
+        action = failure["next"]
     return dict(version=version, candidate_sha=head, host_sha=host_sha, client_tree=tree, mirror_sha=nj["mirror_sha"],
                 audit_base=manifest.get("audit_base"), approval="explicit maintainer decision required for each new tag",
                 host_tagged=tagged, nightjar_tagged=nj["tagged"], checks=checks, follow_up=follow,

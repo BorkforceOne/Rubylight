@@ -56,7 +56,7 @@ class Reuse(unittest.TestCase):
     def test_only_latest_verified_pass_reused_and_no_extra_summary(self):
         self.assertEqual(self.check(), 0)
         first = self.latest()
-        with mock.patch.dict(os.environ, CODEX_THREAD_ID='another', CODEX_TOOL_CALL_ID='later'):
+        with mock.patch.dict(os.environ, SHLVL='42', CODEX_THREAD_ID='another', CODEX_TOOL_CALL_ID='later'):
             self.assertEqual(self.check(), 0)
         self.assertIn(f'Logs: {first.parent}', self.out.getvalue())
         self.assertEqual([first], list(self.logs.glob('*/summary.json')))
@@ -95,6 +95,16 @@ class Reuse(unittest.TestCase):
             self.assertEqual(self.check(), 0)
             self.assertEqual(self.check(), 0)
         self.assertEqual(self.execute.call_count, 3)
+
+    def test_lowercase_npm_config_resolved_from_web_directory(self):
+        config = self.root / 'www/config'
+        config.parent.mkdir()
+        (self.root / '.git/info/exclude').write_text('www/config\n')
+        with mock.patch.dict(os.environ, npm_config_userconfig='config'):
+            for value in ('first', 'first', 'other'):
+                config.write_text(value)
+                self.assertEqual(self.check(), 0)
+        self.assertEqual(self.execute.call_count, 2)
 
     def test_install_changed_at_lane_release_never_gets_a_receipt(self):
         (self.root / '.git/info/exclude').write_text('www/node_modules/\n')

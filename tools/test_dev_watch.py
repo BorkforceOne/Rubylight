@@ -48,7 +48,7 @@ class Watch(unittest.TestCase):
 
         args = ['release', '--expect-head', sha, '--no-gh']
         with mock.patch.object(release_prep, 'clean_head', return_value=sha), \
-                mock.patch.object(release_status, 'snapshot', return_value={'candidate_sha': sha}) as snap, \
+                mock.patch.object(release_status, 'snapshot', return_value={'candidate_sha': sha, 'checks': []}) as snap, \
                 mock.patch.object(release_flow, 'plan', side_effect=list(map(stages, ['pending', 'passed', 'passed', 'failed']))):
             self.assertEqual(self.observe(*args, '--stage', 'host_build')[-1]['changes'], {'host_build': 'passed'})
             self.assertTrue(snap.call_args.args[-1])
@@ -59,12 +59,12 @@ class Watch(unittest.TestCase):
 
     def test_signed_driver_failure_interrupts_other_observations(self):
         sha = 'a' * 40
-        rows = [dict(id='main_ci', status='stale', next='Check CI'),
-                dict(id='signed_driver_update', status='failed', next='Stop and inspect signed files')]
+        failure = dict(id='signed_driver_update', status='failed', next='Stop and inspect signed files')
+        snapshot = dict(candidate_sha=sha, checks=[failure], nightjar_tagged=True)
         with mock.patch.object(release_prep, 'clean_head', return_value=sha), \
-                mock.patch.object(release_status, 'snapshot', return_value={'candidate_sha': sha}), \
-                mock.patch.object(release_flow, 'plan', return_value=rows):
-            event, = self.observe('release', '--expect-head', sha, '--stage', 'main_ci', code=1)
+                mock.patch.object(release_status, 'snapshot', return_value=snapshot), \
+                mock.patch.object(release_flow, 'plan', side_effect=AssertionError):
+            event, = self.observe('release', '--expect-head', sha, '--stage', 'nightjar_tag', code=1)
         self.assertEqual(event['changes'], {'signed_driver_update': 'failed'})
         self.assertIn('Stop', event['action'])
 

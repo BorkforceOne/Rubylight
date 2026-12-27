@@ -1172,6 +1172,12 @@ class Execution(unittest.TestCase):
                 (web / 'node_modules/.package-lock.json').unlink()
                 self.assertTrue(dev.web_dependencies(web, web / 'log'))
                 self.assertEqual(len(installs), 4)
+                config = web / 'custom.npmrc'
+                env = {'npm_config_userconfig': config.name}
+                for value in ('one', 'one', 'two'):
+                    config.write_text(value)
+                    self.assertTrue(dev.web_dependencies(web, web / 'log', env=env))
+                self.assertEqual(len(installs), 6)
                 with mock.patch.object(dev, 'run', return_value=1):
                     self.assertFalse(dev.web_dependencies(web, web / 'log', refresh=True))
                 self.assertFalse((web / 'node_modules/.rubylight-dependencies.json').exists())
