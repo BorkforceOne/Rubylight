@@ -106,6 +106,15 @@ header extension, capture-clock probes (0x5510/0x5511), <HostPlatform> serverinf
 field, and client-selected Dolby AC-3 / E-AC-3 quality negotiation follow
 Nonary/Vibepollo, Nonary/vibeshine (PR #430), and Nonary/moonlight-qt (GPLv3).
 
+Rubylight and Nightjar changes dated 2026-12-27 to PyroWave and Granite by
+Hans-Kristian Arntzen (MIT), adapted from Punktfunk by Enrico Bühler (unom),
+Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
+- client/app/src/main/jni/pyrowave-renderer/patches/0007-decoder-bound-packet-storage.patch
+  adapts 0015, 0018 and 0019 for pyrowave_decoder.cpp and pyrowave_c.cpp,
+  and adds malformed record tests in pyrowave_c_test.cpp.
+- rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch adapts
+  0022 for Linux encode readback in pyrowave_c.cpp.
+
 PyroWave protocol
 -----------------
 The PyroWave Moonlight protocol and clients are joemossjr16's work

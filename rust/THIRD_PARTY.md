@@ -236,6 +236,11 @@ The gamepad driver's XInput pad (`rust/drivers/rubylight-vgamepad-proto/src/xinp
 
 The PyroWave SDK patches `0002-payload-data-444-sizing` and `0003-decoder-reject-short-block` in `rust/codec-patches/pyrowave` are adapted from patches 0001 and 0008 of [Punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0), used here under the MIT License. They are compiled into the shipped `libpyrowave-shared-1.dll`.
 
+On 2026-12-27 Rubylight adapted Punktfunk (Copyright © 2026 unom - Enrico Bühler, MIT) for the same PyroWave and Granite revisions by Hans-Kristian Arntzen (MIT).
+
+- `client/app/src/main/jni/pyrowave-renderer/patches/0007-decoder-bound-packet-storage.patch` adapts 0015, 0018 and 0019 for packet bounds and exception handling in `pyrowave_decoder.cpp` and `pyrowave_c.cpp`, with new tests in `pyrowave_c_test.cpp`.
+- `rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch` adapts 0022 for bounded Linux GPU readback in `pyrowave_c.cpp`.
+
 ## Nightjar's Android PyroWave renderer from artemis-android-pyrowave
 
 Nightjar's Android PyroWave renderer is adapted from [joemossjr16/artemis-android-pyrowave](https://github.com/joemossjr16/artemis-android-pyrowave) at commit `387d3a5c` (GPL-3.0): `client/app/src/main/jni/pyrowave-renderer/pyrowave_device.cpp`, `pyrowave_hdr_timing.cpp`, `pyrowave_pipeline.cpp`, `pyrowave_present.cpp`, `pyrowave_probe.cpp`, `pyrowave_renderer.cpp` and `pyrowave_warp.cpp`, `pyrowave_renderer_internal.h` and `pyrowave_vulkan.h` in the same folder, and `PyroWaveDecoderRenderer.java` (`client/app/src/main/java/com/limelight/binding/video/PyroWaveDecoderRenderer.java`). The shipped notice is in `client/app/src/main/assets/pyrowave_notices.txt`.
