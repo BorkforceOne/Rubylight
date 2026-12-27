@@ -423,7 +423,7 @@ impl Sc26Manager {
             } else if let Some(w) = worker {
                 let mut data = [0u8; FEATURE_REPORT_SIZE];
                 data[..len].copy_from_slice(&buf[..len]);
-                w.send_output(c, Output::WriteOutput { data, len });
+                w.send_output(c, Output::Write { data, len });
                 delivered = true;
             }
         }

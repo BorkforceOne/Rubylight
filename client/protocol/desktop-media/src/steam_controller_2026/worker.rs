@@ -41,7 +41,7 @@ fn new_link_id() -> u64 {
 }
 
 pub(super) enum Output {
-    WriteOutput {
+    Write {
         data: [u8; FEATURE_REPORT_SIZE],
         len: usize,
     },
@@ -67,7 +67,7 @@ pub(super) struct TargetedOutput {
 
 impl TargetedOutput {
     fn is_haptic(&self) -> bool {
-        matches!(self.output, Output::WriteOutput { .. })
+        matches!(self.output, Output::Write { .. })
     }
 
     fn is_rumble_for(&self, link_id: u64) -> bool {
@@ -283,7 +283,7 @@ impl WorkerDevice {
             return;
         }
         match target.output {
-            Output::WriteOutput { data, len } => {
+            Output::Write { data, len } => {
                 self.steam_haptic_active = true;
                 self.rumble = None;
                 let _ = self.device.write_output(&data[..len]);
@@ -1450,7 +1450,7 @@ mod outbox_tests {
 
     fn old_outputs() -> [Output; 4] {
         [
-            Output::WriteOutput {
+            Output::Write {
                 data: [0x82; FEATURE_REPORT_SIZE],
                 len: 4,
             },
