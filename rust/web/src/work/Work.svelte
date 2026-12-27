@@ -1099,8 +1099,12 @@
               }
             }
             // The requesting clipboard instance owns the reply even after its panel closes.
-            if (request && (request.startsWith('clipboard_') || activeDrawer === 'files')) return;
-            say('Work couldn’t finish the request.', true, null, message);
+            if (request?.startsWith('clipboard_')) return;
+            if (request || policyChanged) {
+              if (activeDrawer !== 'files') say('Could not load shared folders.', true, 'files', message);
+            } else {
+              say('Work couldn’t finish the request.', true, null, message);
+            }
           },
           onEnded: (why) => {
             if (myId !== activeAttachmentId) return;

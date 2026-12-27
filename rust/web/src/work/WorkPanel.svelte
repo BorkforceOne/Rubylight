@@ -1,3 +1,10 @@
+<script module lang="ts">
+  /** Failures can arrive above the visible part of a scrolled panel. Keep keyboard focus in place. */
+  export function revealFailure(element: HTMLElement) {
+    element.scrollIntoView({ block: 'nearest' });
+  }
+</script>
+
 <script lang="ts">
   /**
    * The frame every panel of the browser desktop shares: a sheet at the side of a wide window, from

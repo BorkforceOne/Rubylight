@@ -3,7 +3,7 @@
   import Field from '../components/Field.svelte';
   import FailureText from '../components/FailureText.svelte';
   import WorkButton from './WorkButton.svelte';
-  import WorkPanel from './WorkPanel.svelte';
+  import WorkPanel, { revealFailure } from './WorkPanel.svelte';
   import WorkSegments from './WorkSegments.svelte';
   import { percent } from '../lib/i18n';
   import {
@@ -123,7 +123,7 @@
 
 <WorkPanel title="Display" closeLabel="Close display" {onclose} foot={changed || applying ? foot : undefined}>
   {#if errorMessage}
-    <div class="notice danger" role="alert">
+    <div class="notice danger" role="alert" {@attach revealFailure}>
       <FailureText title="Work couldn’t change the display." detail={errorMessage} />
       <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={ondismiss} />
     </div>

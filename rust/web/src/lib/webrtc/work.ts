@@ -2457,7 +2457,8 @@ export class WorkStream implements SurfaceInputStream {
       this.sendControlJson(channel, entry.payload);
     } catch (error) {
       this.desyncControlChannel(
-        error instanceof Error ? error : new SignallingError(String(error), 'control-send-failed'),
+        error instanceof SignallingError ? error :
+          new SignallingError(error instanceof Error ? error.message : String(error), 'control-channel-desynced'),
       );
     }
   }

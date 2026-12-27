@@ -5,7 +5,7 @@
    */
   import { onDestroy } from 'svelte';
   import WorkButton from './WorkButton.svelte';
-  import WorkPanel from './WorkPanel.svelte';
+  import WorkPanel, { revealFailure } from './WorkPanel.svelte';
   import FailureText from '../components/FailureText.svelte';
   import { errorMessage } from '../lib/errors';
   import { SignallingError } from '../lib/webrtc/signalling';
@@ -57,14 +57,9 @@
   let imageInput = $state<HTMLInputElement>();
   let textInput = $state<HTMLTextAreaElement>();
   let received = $state<HTMLPreElement>();
-  let alertBox = $state<HTMLDivElement>();
   let closed = false;
   onDestroy(() => (closed = true));
   let syncedToken = -1;
-
-  $effect(() => {
-    if (localError) alertBox?.scrollIntoView({ block: 'nearest' });
-  });
 
   $effect(() => {
     if (attachmentToken !== syncedToken) {
@@ -352,7 +347,7 @@
 
 <WorkPanel title="Clipboard" closeLabel="Close clipboard" lead="Nothing is read or sent until you press a button." {onclose}>
   {#if localError}
-    <div class="notice danger" role="alert" bind:this={alertBox}>
+    <div class="notice danger" role="alert" {@attach revealFailure}>
       <FailureText title={localError.title} detail={localError.detail} />
       <WorkButton disabled={busy} onclick={localError.recover}>{localError.label}</WorkButton>
     </div>

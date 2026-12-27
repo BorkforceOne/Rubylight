@@ -147,6 +147,7 @@ async function setupWorkMock(page, options = {}) {
           if (parsed.type === 'clipboard_write' || parsed.type === 'clipboard_write_image') {
             setTimeout(() => this.deliver({ type: 'clipboard_written' }), 5);
           } else if (parsed.type === 'clipboard_read') {
+            if (window.__workMock.breakRead) throw new DOMException('Queue full', 'OperationError');
             if (window.__workMock.holdRead) return;
             if (window.__workMock.refuseNextRead) {
               window.__workMock.refuseNextRead = false;
@@ -209,6 +210,7 @@ async function setupWorkMock(page, options = {}) {
             );
           } else if (parsed.type === 'file_download_request') {
             const tid = parsed.transfer_id;
+            if (window.__workMock.holdDownloads) return;
             if (window.__workMock.refuseNextDownload) {
               window.__workMock.refuseNextDownload = false;
               setTimeout(() => this.deliver({ type: 'work_error', transfer_id: tid, message: 'File unavailable' }), 5);
@@ -1294,6 +1296,15 @@ test('The bar says its names, walks with the arrow keys and stays in one row; a 
   assert.equal(await page.evaluate(() => window.__workMock.inputSent.filter((m) => m.type === 'key' && m.down).length), 0);
 });
 
+async function assertRecoveryVisible(alert) {
+  assert.equal(await alert.getByRole('button').evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const area = el.closest('.content').getBoundingClientRect();
+    return r.top >= Math.max(0, area.top) && r.bottom <= Math.min(innerHeight, area.bottom)
+      && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), true, 'the recovery button is visible and reachable without scrolling');
+}
+
 test('a refused display setting keeps the edit without automatically applying it again', async (t) => {
   const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
   await page.evaluate(() => { window.__workMock.refuseDisplay = true; });
@@ -1301,9 +1312,12 @@ test('a refused display setting keeps the edit without automatically applying it
   const display = page.getByRole('complementary', { name: 'Display' });
   const scale = display.getByRole('radio', { name: '150%' });
   await scale.check();
+  await page.setViewportSize({ width: 740, height: 360 });
+  await display.locator('.content').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await display.getByRole('button', { name: 'Apply' }).click();
   const alert = display.getByRole('alert');
   await alert.getByText('Work couldn’t change the display.').waitFor();
+  await assertRecoveryVisible(alert);
   assert.equal(await alert.getByText('Scale rejected').isVisible(), false);
   await alert.locator('summary').click();
   await alert.getByText('Scale rejected').waitFor();
@@ -1343,12 +1357,7 @@ test('clipboard refusals preserve the draft and require an explicit recovery act
   await page.setViewportSize({ width: 740, height: 360 });
   await clip.getByRole('button', { name: 'Get text' }).click();
   await alert.getByText('Work couldn’t get the text.').waitFor();
-  assert.equal(await alert.getByRole('button').evaluate(el => {
-    const r = el.getBoundingClientRect();
-    const area = el.closest('.content').getBoundingClientRect();
-    return r.top >= Math.max(0, area.top) && r.bottom <= Math.min(innerHeight, area.bottom)
-      && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-  }), true, 'the recovery button is visible and reachable without scrolling');
+  await assertRecoveryVisible(alert);
   assert.equal(await page.locator('.live-notice').count(), 0);
   assert.equal(await alert.getByRole('button').count(), 1);
   assert.equal(await alert.getByText('Clipboard quota exceeded').isVisible(), false);
@@ -1386,6 +1395,37 @@ test('a clipboard refusal after reopening the panel reports once and preserves t
   await alert.getByRole('button', { name: 'Dismiss' }).click();
   assert.equal(await clip.getByLabel('Text to send').inputValue(), 'Current draft');
   assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'clipboard_read').length), 1);
+});
+
+test('a failed control send offers no clipboard retry on the lost channel', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
+  await page.evaluate(() => { window.__workMock.breakRead = true; });
+  const clip = page.getByRole('complementary', { name: 'Clipboard' });
+  await clip.getByRole('button', { name: 'Get text' }).click();
+  const alert = clip.getByRole('alert');
+  await alert.getByText('Reconnect to Work to use the clipboard again.').waitFor();
+  assert.equal(await alert.getByRole('button').count(), 1);
+  await alert.locator('summary').click();
+  await alert.getByText('Queue full').waitFor();
+  await alert.getByRole('button', { name: 'Close clipboard' }).click();
+  await clip.waitFor({ state: 'detached' });
+});
+
+test('opening Files replaces the timeout notice with a single recovery action', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { prepare: p => p.clock.install() });
+  const open = toolbar.getByRole('button', { name: /Files/ });
+  await open.click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await page.evaluate(() => { window.__workMock.holdShares = true; });
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await files.getByRole('button', { name: 'Close files' }).click();
+  await page.clock.fastForward(16_000);
+  await page.locator('.live-notice').getByText('Could not load shared folders.').waitFor();
+  await open.click();
+  await files.getByRole('alert').getByText('Reconnect to Work to use files again.').waitFor();
+  assert.equal(await page.getByRole('alert').count(), 1);
 });
 
 test('Files refreshes once per policy change and stops offering a retry after a timeout', async (t) => {
@@ -1443,6 +1483,23 @@ test('folder and transfer refusals stay in Files and never repeat a download', a
   await row.getByRole('button', { name: 'Dismiss' }).click();
   await row.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_download_request').length), 1);
+});
+
+test('the oldest of four downloads remains visible after it fails', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { folderFiles: 4 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await page.evaluate(() => { window.__workMock.holdDownloads = true; });
+  for (let i = 0; i < 4; i++) {
+    await files.getByRole('button', { name: `Download file-${i}.txt` }).click();
+  }
+  await page.evaluate(() => {
+    const first = window.__workMock.controlSent.find(m => m.type === 'file_download_request');
+    window.__workMock.deliverControl({ type: 'work_error', transfer_id: first.transfer_id, message: 'File unavailable' });
+  });
+  const row = files.getByRole('listitem').filter({ hasText: 'file-0.txt" could not be moved.' });
+  await row.getByRole('button', { name: 'Dismiss' }).click();
+  assert.equal(await files.getByRole('progressbar').count(), 3);
 });
 
 test('A notice leaves by itself and never says what the open panel shows', async (t) => {

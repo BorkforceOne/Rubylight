@@ -6,7 +6,7 @@
   import Icon from '../components/Icon.svelte';
   import FailureText from '../components/FailureText.svelte';
   import WorkButton from './WorkButton.svelte';
-  import WorkPanel from './WorkPanel.svelte';
+  import WorkPanel, { revealFailure } from './WorkPanel.svelte';
   import { percent } from '../lib/i18n';
   import {
     formatTransferBytes,
@@ -80,8 +80,9 @@
   let fileInput = $state<HTMLInputElement>();
   let dragActive = $state(false);
   let allTransfers = $state(false);
-  /** Everything that moves and the latest that did, so the folder under them stays in reach. */
-  const shownTransfers = $derived(allTransfers ? transfers : transfers.filter((item, i) => i < 3 || isActiveState(item.state)));
+  /** Active transfers and undismissed failures stay in view when more files arrive. */
+  const shownTransfers = $derived(allTransfers ? transfers :
+    transfers.filter((item, i) => i < 3 || isActiveState(item.state) || troubled(item.state)));
 
   const activeShare = $derived(
     sharedFolders.find((folder) => folder.id === activeShareId) ?? sharedFolders[0] ?? null,
@@ -146,7 +147,9 @@
     }
   }
 
-  const troubled = (state: WorkFileTransferState) => state === 'failed' || state === 'rejected';
+  function troubled(state: WorkFileTransferState) {
+    return state === 'failed' || state === 'rejected';
+  }
 
   function handlePickedFiles(event: Event & { currentTarget: HTMLInputElement }) {
     const input = event.currentTarget;
@@ -247,7 +250,7 @@
 
   <section aria-label="Shared folders">
     {#if folderError}
-      <div class="notice danger" role="alert">
+      <div class="notice danger" role="alert" {@attach revealFailure}>
         {#if reconnect}
           <FailureText title="Reconnect to Work to use files again." detail={folderError} />
           <WorkButton onclick={onclose}>Close files</WorkButton>
