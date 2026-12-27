@@ -450,6 +450,10 @@ unsafe extern "C" fn encode(raw: *mut c_void, parameters: *mut NV_ENC_PIC_PARAMS
         // SAFETY: The parameters are plain old data; this copy outlives the call.
         d.pictures.push(unsafe { std::ptr::read(p) });
         note(d, "encode");
+        if d.encoder_busy > 0 {
+            d.encoder_busy -= 1;
+            return _NVENCSTATUS_NV_ENC_ERR_ENCODER_BUSY;
+        }
         let mut input = p.inputBuffer;
         let mut signal = None;
         if d.d3d12 {
