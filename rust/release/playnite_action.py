@@ -32,12 +32,14 @@ def patch(folder: Path) -> None:
         # Feed the selected action to the original emulator directory lookup too.
         (b"    $actions = $null\r\n    try { $actions = $Game.GameActions } catch {}",
          b"    $play = $null\r\n"
-         b"    if ($Name -eq 'gameStarted') { $actions = @(Get-StartedAction $Game) }\r\n"
+         b"    $filePlay = $false\r\n"
+         b"    if ($Name -eq 'gameStarted') { $actions = @(Get-StartedAction $Game ([ref]$filePlay)) }\r\n"
          b"    else { $actions = $Game.GameActions }"),
         (status + b"(Get-GameActionInfo -Game $Game).exe }",
          b"if ($Name -eq 'gameStarted') {\r\n"
          b"    $exe = ''\r\n"
          b"    try { $exe = Get-StartedExecutable $Game $play } catch {}\r\n"
+         b"    if ($filePlay -and -not $exe) { $instDir = '' }\r\n"
          b"    try { if ($instDir) { $instDir = $PlayniteApi.ExpandGameVariables($Game, [string]$instDir) } } catch {}\r\n"
          b"  } else { $exe = (Get-GameActionInfo -Game $Game).exe }\r\n"
          b"  " + status + b"$exe }"),

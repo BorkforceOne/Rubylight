@@ -15,11 +15,16 @@ function Set-StartedAction {
 }
 
 function Get-StartedAction {
-  param($Game)
+  param($Game, [ref]$FilePlay)
   $action = $null
-  if ($global:RubylightPlayActions.TryGetValue($Game.Id.ToString(), [ref]$action)) { return $action }
-  # A running game may predate the connector. Never guess between choices.
-  $plays = @($Game.GameActions | Where-Object { $_.IsPlayAction })
+  if ($global:RubylightPlayActions.TryGetValue($Game.Id.ToString(), [ref]$action)) {
+    $plays = @($action)
+  } else {
+    # A running game may predate the connector. Never guess between choices.
+    $plays = @($Game.GameActions | Where-Object { $_.IsPlayAction })
+  }
+  # A shared library folder cannot stand in for an unknown file executable.
+  $FilePlay.Value = [bool]($plays | Where-Object { $_.Type -eq 'File' })
   if ($plays.Count -eq 1) { return $plays[0] }
 }
 

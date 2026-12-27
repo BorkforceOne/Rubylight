@@ -77,8 +77,22 @@ Assert-Started $b 'D:\Portable\B\Bin\Play.exe' 'D:\Portable\B' 1
 
 OnGameStopped @{Game=$a}
 if ($global:RubylightPlayActions.ContainsKey($a.Id.ToString())) { throw 'Stopped game still cached' }
-OnGameStarted @{Game=$a}
+# A shared library folder cannot identify an ambiguous or unresolved File action.
+$a.InstallDirectory = '{PlayniteDir}\Games'
+$running = @($a)
+$messages = @()
+Sync-LauncherConnectionActiveGame -Guid 'fullscreen' -Conn @{GameId=''}
 Assert-Started $a '' ''
+foreach ($path in 'Game.exe','{Missing}\Game.exe') {
+    OnGameStarted @{Game=$a; SourceAction=@{Type='File'; IsPlayAction=$true; Path=$path; WorkingDir=''}}
+    Assert-Started $a '' ''
+}
+OnGameStarted @{Game=$a; SourceAction=@{Type='URL'; IsPlayAction=$true; Path='steam://run/1'}}
+Assert-Started $a '' 'D:\Portable\Games'
+$a.GameActions = @()
+OnGameStarted @{Game=$a}
+Assert-Started $a '' 'D:\Portable\Games'
+$a.InstallDirectory = ''
 $a.GameActions = @(@{ Type='File'; IsPlayAction=$true; Path='Test.exe'; WorkingDir='C:\Games\A' })
 OnGameStarted @{Game=$a}
 Assert-Started $a 'C:\Games\A\Test.exe' ''
