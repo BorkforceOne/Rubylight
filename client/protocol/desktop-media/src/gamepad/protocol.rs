@@ -981,6 +981,8 @@ impl Gamepads {
             if let Some(bt) = &pad.bt_audio {
                 bt.stop_haptics();
             }
+            // Adaptive trigger resistance stays on the controller until it is let go.
+            send_trigger_effect(pad, 0x0C, 0x05, 0x05, &[0; 10], &[0; 10]);
             // SAFETY: open gamepads.
             unsafe {
                 SDL_RumbleGamepad(pad.handle, 0, 0, 0);

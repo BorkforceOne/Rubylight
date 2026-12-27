@@ -98,6 +98,81 @@ impl Output for Accepting {
 
 static BT_RUMBLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static BT_RUMBLE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TRIGGER_EFFECT: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+unsafe extern "C" fn record_trigger_effect(
+    _: *mut std::ffi::c_void,
+    data: *const std::ffi::c_void,
+    size: std::ffi::c_int,
+) -> bool {
+    if data.is_null() || size < 0 {
+        return false;
+    }
+    // SAFETY: SDL passes `size` bytes at `data` for this call.
+    let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size as usize) }.to_vec();
+    *TRIGGER_EFFECT.lock().unwrap() = Some(bytes);
+    true
+}
+
+#[test]
+fn stopping_feedback_lets_go_adaptive_trigger_effects() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    *TRIGGER_EFFECT.lock().unwrap() = None;
+    // SAFETY: SDL calls on this test's thread, which holds the SDL test lock.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.vendor_id = 0x054c;
+        desc.product_id = 0x0ce6;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.name = c"DualSense trigger effect pad".as_ptr();
+        desc.SendEffect = Some(record_trigger_effect);
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        assert_eq!(
+            SDL_GetGamepadType(pads.pads[0].handle),
+            SDL_GAMEPAD_TYPE_PS5,
+            "the virtual DualSense is a PS5 pad"
+        );
+        pads.set_feedback_allowed(false);
+        pads.adaptive_triggers(0, 0x0C, 0x21, 0x21, &[0xFF; 10], &[0xFF; 10]);
+        assert!(
+            TRIGGER_EFFECT.lock().unwrap().is_none(),
+            "feedback waits while stopped"
+        );
+        pads.set_feedback_allowed(true);
+        pads.adaptive_triggers(0, 0x0C, 0x21, 0x21, &[0xFF; 10], &[0xFF; 10]);
+        assert!(
+            TRIGGER_EFFECT.lock().unwrap().is_some(),
+            "allowed effects pass"
+        );
+        *TRIGGER_EFFECT.lock().unwrap() = None;
+        pads.stop_rumble();
+        let effect = TRIGGER_EFFECT
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("stopping feedback sends the trigger reset");
+        assert_eq!(effect.len(), 47);
+        assert_eq!((effect[0], effect[10], effect[21]), (0x0C, 0x05, 0x05));
+        assert!(
+            effect[11..21]
+                .iter()
+                .chain(&effect[22..32])
+                .all(|&byte| byte == 0)
+        );
+
+        pads.removed(id);
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
 
 unsafe extern "C" fn record_bt_rumble(_: *mut std::ffi::c_void, low: u16, high: u16) -> bool {
     BT_RUMBLE.store(
