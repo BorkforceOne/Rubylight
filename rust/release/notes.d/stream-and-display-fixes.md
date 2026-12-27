@@ -1,0 +1,9 @@
+- **The picture comes back sooner after a graphics card reset.** The host no longer starts the capture a second time.
+- A stream you stop while it is still starting ends at once.
+- A busy NVIDIA encoder no longer freezes the picture. The host waits a moment and hands it the same picture again.
+- Older Radeon cards no longer smear moving pictures after a long, quiet stretch in a stream.
+- A window stream never continues with another program's window after yours has closed.
+- When Windows refuses a change to HDR, rotation or scaling during a stream, your display still gets its own settings back afterwards.
+- The startup check says so when a graphics card has no encoder for a codec, and measures with the stream preset you chose.
+- Hi-Res PCM sound now counts in full when the bitrate follows the connection.
+- Frame Warp and AMD's realtime graphics priority now work on the same queue, so a picture is never read before it is finished.

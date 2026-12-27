@@ -1,0 +1,3 @@
+- Disconnect and End work on the first screen of a dual-screen device too while its second screen is open.
+- A second screen that returns after a change of the Windows account comes back to its own account.
+- Voice chat between guests stays complete after a short dropout on the network.

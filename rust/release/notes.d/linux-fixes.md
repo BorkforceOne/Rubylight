@@ -1,0 +1,2 @@
+- On Linux, ending a stream no longer hangs when the graphics driver doesn't answer.
+- On Linux, the PC gets its own sound output back when the sound server restarted between two streams.
