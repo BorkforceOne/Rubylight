@@ -17,6 +17,10 @@ reed-solomon-simd attributions below apply. Rubylight updated PyroWave
 packet pacing in rust/host/stream/src/pyrowave_send/transport.rs. The
 PyroWave protocol attribution below applies.
 
+Nightjar shortened an internal output command name in
+client/protocol/desktop-media/src/steam_controller_2026/reports.rs and
+worker.rs. The Steam Controller (2026) attribution below applies.
+
 Modifications to ported code on 2026-12-26
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
