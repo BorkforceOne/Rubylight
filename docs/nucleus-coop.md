@@ -13,6 +13,8 @@ controller to its own device. This enables two modes:
   someone else keeps using the PC. The PC's displays, focus, keyboard and
   mouse stay with the local user.
 
+For one TV and several controllers, see [Split screen on one device](#split-screen-on-one-device).
+
 ## Quick start
 
 1. At the PC, as an administrator: download [Nucleus Co-op 2.4.2](https://github.com/SplitScreen-Me/splitscreenme-nucleus/releases/tag/v2.4.2), unblock
@@ -45,6 +47,36 @@ rights](#without-administrator-rights) lists what runs on other accounts. When
 a device takes a seat (a background stream or a co-op slot), the PC shows a
 notice, "\<device> started playing \<app>.", once per seat: a reconnect to the
 same seat shows nothing. The sections below describe each step in detail.
+
+## Split screen on one device
+
+To share one TV, start one stream and let Nucleus Co-op split the display.
+
+1. In **Games**, edit a saved game and choose **Play together → Set up
+   split screen**. This option needs a [trusted helper folder](#installing-nucleus-co-op),
+   a compatible handler with the game added and a Windows account that can
+   run Nucleus Co-op as administrator.
+2. Review and save the new **Game name (Split screen)** entry. It opens
+   Nucleus Co-op with the game selected. Rubylight fills in the helper's
+   **Working directory**, enables **Run as administrator** and selects
+   **Xbox One** controllers. You can edit this entry separately.
+3. Start the new entry on the shared device. Assign the controllers to
+   players and choose the screen layout in Nucleus Co-op.
+
+If the game needs windowed mode, add its settings file under
+[Game settings per device](configuration.md#game-settings-per-device) on
+the new entry and choose windowed mode in the game on the first stream.
+To keep a USB controller receiver with Nightjar, open **Stream settings for
+this game → Controller** on the new entry and turn off **Automatic USB
+forwarding**. You can still attach USB devices by hand.
+
+**Adding Nucleus Co-op manually?** For a regular library entry you create
+yourself to run `NucleusCoop.exe`, follow Nucleus Co-op's own folder advice.
+The protected folder under `C:\Program Files` is for Rubylight's helper setup.
+With OpenXInput handlers, menus may respond while the setup screen lists no
+controllers. Change that entry's **Virtual controller type** from **Xbox 360
+(works without focus)** to **Xbox One** (`gamepad = vhf_xbox_one`), quit
+Nucleus Co-op and restart the stream.
 
 ## Background streams
 
@@ -440,9 +472,12 @@ why it can't run from it are under **Advanced → Troubleshoot → Co-op helper*
 
 ## Limits
 
-- **Controllers only.** Each slot gets one virtual Xbox controller (a USB
-  Xbox 360 pad on ViGEmBus when the controller type is **Xbox 360
-  (ViGEmBus)**, `gamepad = vigem_x360`), so up to 4 XInput players. The device's first controller drives its slot. Keyboard,
+- **Controllers only.** Each slot gets one virtual Xbox controller, for up
+  to four XInput players. The helper keeps **Xbox 360 (works without focus)**
+  if you select it. Either ViGEmBus setting gives each player a USB
+  **Xbox 360 (ViGEmBus)**. All other settings, including **Automatic** and
+  **Xbox One**, give each player an **Xbox Series** controller.
+  The device's first controller drives its slot. Keyboard,
   mouse, touch and pen are not sent to the game, and the stream says so. A
   session first unplugs the virtual controllers an earlier session still
   holds, and those that streams which ended still keep plugged in for a

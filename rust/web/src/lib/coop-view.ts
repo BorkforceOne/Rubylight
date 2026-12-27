@@ -1,4 +1,4 @@
-import { PERM, type Client, type CoopEnd, type CoopGame, type CoopInstall, type CoopSession, type CoopSessions, type CoopStatus } from './api';
+import { PERM, type App, type Client, type CoopEnd, type CoopGame, type CoopInstall, type CoopSession, type CoopSessions, type CoopStatus } from './api';
 import { neutral } from './neutral';
 
 /**
@@ -135,6 +135,21 @@ export function handlerRefused(name: string, status: CoopStatus): string {
 
 export function gameOf(status: CoopStatus, app: string): CoopGame | undefined {
   return status.games?.find((game) => game.app === app);
+}
+
+/** Never copy the source game's ID, launcher metadata, commands or per-device settings. */
+export function splitScreenApp(status: CoopStatus, uuid: string): App | null {
+  const game = gameOf(status, uuid);
+  if (!status.available || !status.elevates || game?.status !== 'ready' || !game.split_screen) return null;
+  return {
+    name: `${game.name} (Split screen)`,
+    cmd: game.split_screen.cmd,
+    'working-dir': game.split_screen.working_dir,
+    'prep-cmd': [],
+    elevated: true,
+    gamepad: 'vhf_xbox_one',
+    'allow-client-commands': false,
+  };
 }
 
 /** Older hosts reported an automatic helper decision. Require the owner's explicit selection too. */

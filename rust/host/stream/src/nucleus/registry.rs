@@ -515,6 +515,7 @@ impl Registry {
             )
             .unwrap_or(1),
             handler: handler.name,
+            guid: handler.guid,
         };
         // As the library lists them: a hidden entry is ready (its switch is
         // off), one whose id is taken is not.

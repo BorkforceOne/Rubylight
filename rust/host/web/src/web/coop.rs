@@ -21,7 +21,7 @@ use butterpollo_session::nucleus::{
     coop::Phase,
     elevation::{self, Account, Need, Run, Script},
     handler::Missing,
-    install::{RELEASE_PAGE, VERSION},
+    install::{EXECUTABLE, RELEASE_PAGE, VERSION},
     mode::{Decision, KEY},
 };
 use butterpollo_stream::{
@@ -207,6 +207,31 @@ fn refused(refusal: &Refusal) -> Response {
     )
 }
 
+/// Prefill a normal app for review. Its command goes through Rubylight's
+/// variable expansion and cmd.exe. Quote both words and decline anything
+/// that could expand, end the argument or select a different profile path.
+fn split_screen(install: &Install, guid: &str) -> Option<Value> {
+    let (Install::Configured(folder) | Install::Installed(folder)) = install else {
+        return None;
+    };
+    let folder = folder.to_str()?.trim_end_matches(['\\', '/']);
+    if folder.is_empty()
+        || folder.contains(['"', '%', '!', '^', '&', '|', '<', '>', '$'])
+        || folder.chars().any(char::is_control)
+        || !guid.starts_with(char::is_alphanumeric)
+        || guid.ends_with([' ', '.'])
+        || !guid
+            .chars()
+            .all(|c| c.is_alphanumeric() || " ._-'".contains(c))
+    {
+        return None;
+    }
+    Some(json!({
+        "cmd": format!(r#""{folder}\{EXECUTABLE}" "{guid}""#),
+        "working_dir": folder,
+    }))
+}
+
 /// The panels: the background mode, the install, each app's co-op status
 /// and the sessions.
 fn status(h: &Shared) -> Value {
@@ -219,11 +244,7 @@ fn status(h: &Shared) -> Value {
     let decision =
         Decision::for_setting(setting, butterpollo_stream::workstation::games::closed(h));
     let chosen = butterpollo_stream::nucleus::configured(&config);
-    let install = install_json(
-        &h.nucleus.install(&chosen),
-        &chosen,
-        h.nucleus.notice(&chosen),
-    );
+    let install = h.nucleus.install(&chosen);
     let apps = h
         .apps
         .read()
@@ -264,13 +285,17 @@ fn status(h: &Shared) -> Value {
                 }),
                 _ => None,
             };
+            let mut draft = None;
             let (status, reason, handler, players) = match status {
                 // Started through a launcher: no handler can match it.
                 _ if !butterpollo_stream::nucleus::starts_exe(app) || butterpollo_stream::nucleus::starts_launcher(app) => {
                     ("launcher", None, None, None)
                 }
                 None => ("unknown", None, None, None),
-                Some(GameStatus::Ready { handler, players }) => {
+                Some(GameStatus::Ready { handler, players, guid }) => {
+                    if account.is_some_and(Account::elevates) {
+                        draft = split_screen(&install, &guid);
+                    }
                     ("ready", hub_refusal.clone(), Some(handler), Some(players))
                 }
                 Some(GameStatus::Missing(missing) | GameStatus::Own { missing, .. }) => (
@@ -288,7 +313,7 @@ fn status(h: &Shared) -> Value {
                     None,
                 ),
             };
-            Some(json!({
+            let mut game = json!({
                 "app": uuid,
                 "name": app.name,
                 "status": status,
@@ -297,7 +322,11 @@ fn status(h: &Shared) -> Value {
                 "players": players,
                 "runs": runs,
                 "entry": butterpollo_stream::nucleus::entry_name(&app.name),
-            }))
+            });
+            if let Some(draft) = draft {
+                game["split_screen"] = draft;
+            }
+            Some(game)
         })
         .collect();
     let sessions = session_list(h);
@@ -308,7 +337,7 @@ fn status(h: &Shared) -> Value {
             "label": decision.label,
             "reason": decision.reason,
         },
-        "install": install,
+        "install": install_json(&install, &chosen, h.nucleus.notice(&chosen)),
         "games": games,
         "catalog_error": catalog_error,
         "available": unavailable.is_none(),

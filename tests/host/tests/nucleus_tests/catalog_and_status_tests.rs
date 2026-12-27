@@ -93,6 +93,7 @@ fn an_app_can_hide_its_coop_entry_and_its_status_stays() {
         games[1],
         GameStatus::Ready {
             handler: "Portal 2".into(),
+            guid: fake::GUID.into(),
             players: 2
         }
     );
@@ -202,6 +203,7 @@ fn game_statuses_need_an_install_and_follow_the_player_cap() {
         registry.games(&apps, &config).unwrap().unwrap()[1],
         GameStatus::Ready {
             handler: "Portal 2".into(),
+            guid: fake::GUID.into(),
             players: 1
         }
     );

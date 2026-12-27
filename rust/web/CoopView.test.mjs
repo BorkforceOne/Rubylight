@@ -293,6 +293,32 @@ test('ready: the players, how to start it, the library switch on by default, and
   }
 });
 
+test('split screen starts a fresh, unsaved app only for the checked game', () => {
+  const working_dir = 'C:\\Program Files\\Coop';
+  const cmd = '"' + working_dir + '\\NucleusCoop.exe" "Portal2"';
+  const ready = status({ elevates: true }, { split_screen: { working_dir, cmd } });
+  const app = home.splitScreenApp(ready, 'portal');
+  assert.deepEqual(app, {
+    name: 'Portal 2 (Split screen)', cmd, 'working-dir': working_dir, 'prep-cmd': [],
+    elevated: true, gamepad: 'vhf_xbox_one', 'allow-client-commands': false,
+  });
+  const draft = new AppDraft();
+  draft.app = app;
+  assert.ok(draft.changed);
+  assert.equal(draft.invalid, false);
+  assert.equal(draft.record().uuid, undefined);
+  assert.equal(draft.record().gamepad, 'vhf_xbox_one');
+  assert.equal(draft.record().elevated, true);
+  assert.equal(draft.record()['allow-client-commands'], false);
+  assert.match(html(ready), /Set up split screen/);
+  assert.equal(home.splitScreenApp(ready, 'other'), null);
+  for (const unavailable of [status(), { ...ready, elevates: false }, { ...ready, available: false },
+    status({ elevates: true }, { ...ready.games[0], status: 'anti_cheat' })]) {
+    assert.equal(home.splitScreenApp(unavailable, 'portal'), null);
+    assert.doesNotMatch(html(unavailable), /Set up split screen/);
+  }
+});
+
 test('a second app of the same name is not shown as ready: the library lists only the first one’s entry', () => {
   const view = playTogether(fixtures.taken, 'portal');
   assert.equal(view.reason, 'Another app already lists as "Portal 2 (Co-op)", so the library can\'t show this one: rename one of them.');

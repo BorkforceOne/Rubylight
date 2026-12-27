@@ -286,6 +286,8 @@ pub enum GameStatus {
     /// Nucleus Co-op has a handler and the added game: the entry can list.
     Ready {
         handler: String,
+        /// The added game's key, which can differ from the handler's name.
+        guid: String,
         /// The most players a session of it seats (the handler's, capped by
         /// `nucleus_coop_players`).
         players: usize,

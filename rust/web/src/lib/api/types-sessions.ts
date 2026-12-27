@@ -423,6 +423,8 @@ export interface CoopGame {
   reason: string | null;
   /** The handler's name when ready. */
   handler: string | null;
+  /** A checked launch command for a separate one-device app. */
+  split_screen?: { cmd: string; working_dir: string };
   /** The most players a session seats when ready. */
   players: number | null;
   /**

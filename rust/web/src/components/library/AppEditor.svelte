@@ -45,6 +45,8 @@
 
   let {
     app,
+    splitScreen,
+    onsplit,
     position,
     status,
     offer = null,
@@ -57,6 +59,8 @@
   }: {
     /** Missing for a new app. */
     app?: App;
+    splitScreen?: App;
+    onsplit?: (app: App) => void;
     /** Where the app sits in the library; null when it cannot move. */
     position: { index: number; count: number } | null;
     status: SessionStatus | null;
@@ -74,6 +78,10 @@
   /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
   const draft = new AppDraft(untrack(() => app));
+  // Keep the blank baseline so the user must review and save a new entry.
+  untrack(() => {
+    if (!app && splitScreen) draft.app = { ...splitScreen };
+  });
 
   let saving = $state(false);
   let attemptedSave = $state(false);
@@ -396,7 +404,9 @@
   </a>
 
   {#if isNew}
-    <PageHeader title="New app" subtitle="Give it a name and the command to run, then save." />
+    <PageHeader title="New app" subtitle={splitScreen
+      ? 'Review the command before saving. This entry runs as administrator and uses Xbox One controllers.'
+      : 'Give it a name and the command to run, then save.'} />
   {:else}
     <GameStudioHeader
       name={savedName || 'Unnamed app'}
@@ -496,8 +506,8 @@
       </Panel>
     </div>
 
-    {#if !linuxHost && draft.saved.uuid && editOpen}
-      <PlayTogether uuid={draft.saved.uuid} {draft} />
+    {#if !linuxHost && draft.saved.uuid && editOpen && onsplit}
+      <PlayTogether uuid={draft.saved.uuid} {draft} {onsplit} />
     {/if}
 
     {#if !isNew}

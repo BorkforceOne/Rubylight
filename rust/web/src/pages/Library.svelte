@@ -32,6 +32,22 @@
   const editing = $derived(match('/library/new') ? 'new' : (match('/library/:uuid')?.uuid ?? null));
 
 
+  // Only the immediate transition to the new app editor carries a template.
+  let splitScreen = $state<App>();
+  $effect(() => {
+    if (editing !== 'new') splitScreen = undefined;
+  });
+
+  function setupSplitScreen(entry: App) {
+    const existing = apps?.find(app => app.name === entry.name && app.cmd === entry.cmd);
+    if (existing?.uuid) {
+      navigate(`/library/${encodeURIComponent(existing.uuid)}`);
+      return;
+    }
+    splitScreen = entry;
+    navigate('/library/new');
+  }
+
   async function load() { await reload(); }
 
   async function reload(keepEditor?: string) {
@@ -166,6 +182,7 @@
   {#key editing}
     {#if editing === 'new'}
       <AppEditor
+        {splitScreen}
         position={null}
         {status}
         {reordering}
@@ -177,6 +194,7 @@
     {:else if current}
       <AppEditor
         app={current}
+        onsplit={setupSplitScreen}
         {offer}
         onconflict={reload}
         {position}

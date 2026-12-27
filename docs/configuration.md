@@ -625,6 +625,7 @@ Some games read the controller's name rather than its reports. The VHF DualSense
 
 - **Every open XInput game on this PC receives its input.** If someone plays another game at the desk, that game sees the streamed controller too. Choose this type for the one game or device that needs it, not for all.
 - Only games that use XInput see it. A game that reads only DirectInput, Raw Input, Windows.Gaming.Input or GameInput doesn't. For one that reads PlayStation controllers, **DualShock 4** or **DualSense** also work without focus, unless the game itself ignores input in the background.
+- Some XInput readers can miss this controller. If you launch [Nucleus Co-op for split screen on one device](nucleus-coop.md#split-screen-on-one-device), a handler using OpenXInput may list no controllers even when the menus respond. Set that library entry's **Virtual controller type** to **Xbox One** (`gamepad = vhf_xbox_one`), quit Nucleus Co-op and restart the stream.
 - XInput has four players, physical controllers included. The pad has rumble, but no motion, touchpad or trigger rumble.
 - It needs a gamepad driver that has it. With an older one no other pad takes its place: controllers stay off, and the stream says to run Rubylight setup again.
 

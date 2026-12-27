@@ -273,6 +273,7 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
         body["games"],
         json!([
             {"app": "portal", "name": "Portal 2", "status": "ready", "reason": null,
+             "split_screen": {"working_dir": r"C:\Nucleus", "cmd": r#""C:\Nucleus\NucleusCoop.exe" "Portal 2""#},
              "handler": "Portal 2", "players": 2, "runs": null, "entry": "Portal 2 (Co-op)"},
             // Without a handler, as a background launch would answer.
             {"app": "puzzle", "name": "Puzzle", "status": "refused",
@@ -303,6 +304,7 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     .await;
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(body["elevates"], false);
+    assert!(body["games"][0].get("split_screen").is_none());
     assert_eq!(body["admin_protection"], false);
     // Open Nucleus Co-op on this PC says why before it is pressed.
     #[cfg(target_os = "linux")]
@@ -353,6 +355,7 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     )
     .await;
     assert_eq!(body["elevates"], false);
+    assert!(body["games"][0].get("split_screen").is_none());
     assert_eq!(body["admin_protection"], true);
     #[cfg(target_os = "linux")]
     assert_eq!(
@@ -379,6 +382,23 @@ async fn each_game_with_an_exe_shows_its_coop_status() {
     assert_eq!(body["games"][1]["status"], "unknown");
 }
 
+#[test]
+fn split_screen_accepts_only_literal_arguments_and_folders() {
+    use super::super::split_screen;
+    use butterpollo_stream::nucleus::Install;
+
+    let folder = Install::Configured(r"C:\Program Files\Helper".into());
+    for guid in ["", " ", "..", r"..\other", "-option"] {
+        assert!(split_screen(&folder, guid).is_none(), "{guid:?}");
+    }
+    for text in ["a\nb", "a\"b", "a&b", "%TEMP%", "$(Path)", "!var!", "a|b"] {
+        let path = Install::Configured(format!(r"C:\{text}").into());
+        assert!(split_screen(&path, "Game").is_none(), "{text:?}");
+        assert!(split_screen(&folder, text).is_none(), "{text:?}");
+    }
+    assert!(split_screen(&Install::Missing, "Game").is_none());
+}
+
 #[tokio::test]
 async fn a_second_app_of_the_same_name_is_not_ready_as_the_library_lists_one_entry() {
     let f = Fixture::new();
@@ -394,6 +414,8 @@ async fn a_second_app_of_the_same_name_is_not_ready_as_the_library_lists_one_ent
         extra: [("uuid".to_string(), json!(uuid))].into_iter().collect(),
     };
     let apps = vec![app("first"), app("second")];
+    kept_by_hand(&f, r"C:\Program Files\Helper");
+    pc.catalog.lock().unwrap().handlers[0].name = "Another display name".into();
     *f.host.apps.write().unwrap() = apps.clone();
     assert_eq!(f.host.nucleus.entries(&apps, "").len(), 1);
     let body = value(
@@ -402,7 +424,20 @@ async fn a_second_app_of_the_same_name_is_not_ready_as_the_library_lists_one_ent
     )
     .await;
     assert_eq!(body["games"][0]["status"], "ready");
+    assert_eq!(body["games"][0]["handler"], "Another display name");
+    let draft = &body["games"][0]["split_screen"];
+    assert_eq!(draft["working_dir"], r"C:\Program Files\Helper");
+    let cmd = draft["cmd"].as_str().unwrap();
+    use butterpollo_win_io::process;
+    assert_eq!(
+        process::command_target(cmd),
+        r"C:\Program Files\Helper\NucleusCoop.exe"
+    );
+    assert_eq!(process::command_arguments(cmd), r#""Portal 2""#);
+    #[cfg(windows)]
+    assert_eq!(process::shell_command(cmd), cmd);
     assert_eq!(body["games"][1]["status"], "taken");
+    assert!(body["games"][1].get("split_screen").is_none());
     assert_eq!(
         body["games"][1]["reason"],
         "Another app already lists as \"Portal 2 (Co-op)\", so the library can't show this one: rename one of them"

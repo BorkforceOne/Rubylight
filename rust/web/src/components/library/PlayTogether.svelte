@@ -9,8 +9,8 @@
   import Panel from '../Panel.svelte';
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
-  import { api, type CoopStatus } from '../../lib/api';
-  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, helperForBackground, playTogether, pollsView } from '../../lib/coop-view';
+  import { api, type App, type CoopStatus } from '../../lib/api';
+  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, helperForBackground, playTogether, pollsView, splitScreenApp } from '../../lib/coop-view';
   import { failed } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
   import { statusLoader } from '../maintenance/status-loader';
@@ -21,12 +21,14 @@
   let {
     uuid,
     draft,
+    onsplit,
     initial = null,
   }: {
     /** The saved app's uuid. */
     uuid: string;
     /** The app form: the library entry switch saves with it. */
     draft: AppDraft;
+    onsplit: (app: App) => void;
     /** A status to show before the first load (the tests render with one). */
     initial?: CoopStatus | null;
   } = $props();
@@ -37,6 +39,8 @@
   let busy = $state('');
 
   const view = $derived(status ? playTogether(status, uuid) : null);
+
+  const split = $derived(status && splitScreenApp(status, uuid));
 
   const loader = statusLoader(
     () => api.coop.status(),
@@ -149,6 +153,14 @@
         />
         <p class="muted note">{COOP_LIMITS}</p>
         {#if view.runs}<p class="muted note">{view.runs}</p>{/if}
+        {#if split && !view.refusal}
+          <div>
+            <p class="lead">Playing on one TV?</p>
+            <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
+            <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>
+            {#if draft.changed}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
+          </div>
+        {/if}
         {#if status?.opened}
           <div class="action">
             <span class="muted note">{OPEN_ON_PC}</span>
