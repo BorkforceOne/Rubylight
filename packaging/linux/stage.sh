@@ -25,7 +25,7 @@ for entry in "$web/dist/"{,guest/,play/,work/}index.html; do
   [[ -s $entry ]] || { echo "Missing console page $entry" >&2; exit 1; }
 done
 commit=$(sed -n 's/^PINNED_COMMIT=//p' rust/tools/build_pyrowave.sh)
-patches=$(cat rust/codec-patches/pyrowave/*.patch | git -C "$build" hash-object --stdin)
+patches=$(cat rust/codec-patches/pyrowave/*.patch rust/codec-patches/pyrowave/linux/*.patch | git -C "$build" hash-object --stdin)
 if ! grep -qxF "pyrowave_commit=$commit" "$info" ||
    ! grep -qxF 'platform=linux' "$info" ||
    ! grep -qxF "patch_sha256=$patches" "$info" ||

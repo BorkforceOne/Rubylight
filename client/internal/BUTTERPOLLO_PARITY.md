@@ -212,7 +212,7 @@ Run from the repository root. Use a fresh task directory on D: when available; n
 builds consume the committed prebuilts, so no downloads or CMake build run during ordinary
 application builds. No owner checkout, system services or drivers are modified by these commands.
 
-Apply all three patches in filename order. `0003` retains the malformed short-block rejection.
+Apply every patch of the folder in filename order. `0003` retains the malformed short-block rejection.
 `0004` includes storage-buffer reads in the post-upload dependency: dequantization metadata
 is always an SSBO, even when payload data uses sampled texel buffers or linear images.
 `0005` suppresses Granite's automatic initial image transition. LinearHost still creates the
