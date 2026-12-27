@@ -160,7 +160,11 @@ fn host_image_interleaves_with_playback_mic_and_input_and_applies_once() {
     p.start_download(&board, rev(1));
     assert_eq!(p.calls.board.lock().unwrap().reads, 1);
 
+    let sender = p.member.transport().receive_deadline().unwrap();
+    let receiver = p.channels.transport().receive_deadline().unwrap();
     p.deliver_playback(&speaker, &play, Some(rev(1)));
+    assert_eq!(p.member.transport().receive_deadline(), Some(sender));
+    assert_eq!(p.channels.transport().receive_deadline(), Some(receiver));
     p.speak(&mic);
     p.key_down(&keys);
     assert_eq!(p.marker(), [1, 0, 1, 0, 0]);
