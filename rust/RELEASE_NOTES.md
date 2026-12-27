@@ -67,6 +67,7 @@ When setting up the PC, keep the suggested username or enter your own. **Forgot 
 
 **Library, input and settings**
 
+- In Italian and other languages, **RTSS sync mode** could show a saved choice as custom or fail to save a new one. The menu now translates only the labels.
 - A local Playnite game could stay open after **Quit game**, especially if you chose a different Play action or the game had no install folder. The connector now reports the selected game file. After updating the plugin, fully exit Playnite and open it again.
 - **Quit game** could leave a game running after its launcher exited. Rubylight now recognizes more saved Steam entries and follows directly imported Windows games even when the install folder is missing. It also honors a shutdown timeout saved as text, including zero.
 - Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.

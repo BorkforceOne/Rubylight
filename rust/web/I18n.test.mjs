@@ -230,6 +230,32 @@ test('the browser decides the language until somebody chooses one', () => {
   assert.deepEqual(i18n.LANGUAGES.map(({ id }) => id).sort(), ['en', ...LANGUAGES].sort());
 });
 
+test('Italian frame limiter menus show translated labels and submit the host values', async () => {
+  // The schema reads the language once, when loaded. Include the old translations of the IDs.
+  const italian = await createTestServer();
+  const { render } = await italian.ssrLoadModule('svelte/server');
+  const { useLanguage } = await italian.ssrLoadModule('/src/lib/i18n.ts');
+  const it = readLocale('it');
+  useLanguage('it', languageFile('it', null, 'console', {
+    ...it,
+    'front edge sync': it['Front edge sync'],
+    'back edge sync': it['Back edge sync'],
+    'nvidia reflex': it['NVIDIA Reflex (NVIDIA only)'],
+  }));
+  const { settings } = await italian.ssrLoadModule('/src/lib/schema/display_extras.gen.ts');
+  const { default: SelectControl } = await italian.ssrLoadModule('/src/components/settings/SelectControl.svelte');
+  const menu = (key, value) => {
+    const setting = settings.find((item) => item.key === key);
+    return render(SelectControl, { props: { setting, id: key, value, onchange() {} } }).body;
+  };
+  assert.match(menu('frame_limiter_enable', 'always'), /value="always" selected[^>]*>Sempre/);
+  const sync = menu('rtss_frame_limit_type', 'front edge sync');
+  assert.match(sync, /value="front edge sync" selected[^>]*>Sincronizzazione a inizio frame/);
+  assert.match(sync, /value="back edge sync">Sincronizzazione a fine frame/);
+  assert.match(sync, /value="nvidia reflex">NVIDIA Reflex/);
+  assert.equal(settings.find((item) => item.key === 'rtss_frame_limit_type').aliases.spellings.reflex, 'nvidia reflex');
+});
+
 test('a settings group keeps its address in every language', async () => {
   const { groupAnchor } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
   assert.equal(groupAnchor('Sleep and wake'), 'sleep-and-wake');

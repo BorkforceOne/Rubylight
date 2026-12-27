@@ -403,6 +403,8 @@ export function transform(source, { file, runtime }) {
         visitAll(node.consequent, node, 'consequent', edits);
         return;
       case 'Property':
+        // The host reads schema values verbatim, even multi-word choices like 'front edge sync'.
+        if (file.startsWith('lib/schema/') && ['value', 'default', 'aliases'].includes(node.key.name)) return;
         if (!node.shorthand && !node.computed && node.key.name === 'unit' && unit(node.value, edits)) return;
         // `{ title = 'Untitled' }`: only the default is written here.
         if (node.shorthand) {
