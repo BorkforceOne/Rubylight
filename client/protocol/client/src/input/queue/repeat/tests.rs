@@ -274,6 +274,162 @@ fn a_press_enet_holds_back_leaves_in_a_datagram_at_once() {
 }
 
 #[test]
+fn an_idle_pad_repeats_its_release_until_confirmed_then_only_refreshes() {
+    let (mut q, mut pc) = pair(15, &caps(vec![INPUT_REPEAT_MESSAGE_TYPE]));
+    let mut out = Vec::new();
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), false, &mut out);
+    assert_eq!(pc.enet(&out), [pad(0, 0)]);
+    for messages_left in [true, false] {
+        send_pad(&mut q, 0, 5000);
+        assert_eq!(pc.direct(pc.next().unwrap()), [pad(0, 5000)]);
+        q.repeat_confirmed(pc.receiver.confirmed());
+
+        // The reliable release is lost or stuck in ENet. Drop the first datagram
+        // too. The next USB reports carry it until confirmed, before any timer.
+        out.clear();
+        send_pad(&mut q, 0, 0);
+        let now = Instant::now();
+        q.poll(now, false, &mut out);
+        assert_eq!(out.len(), 1);
+        let copy = q.poll_repeat(now, messages_left).unwrap();
+        if messages_left {
+            assert_eq!(copy, now + Duration::from_millis(2));
+            send_pad(&mut q, 0, 0);
+        }
+        let _lost = pc.next().unwrap();
+        send_pad(&mut q, 0, 0);
+        assert_eq!(pc.direct(pc.next().unwrap()), [pad(0, 0)]);
+        send_pad(&mut q, 0, 0);
+        assert!(pc.direct(pc.next().unwrap()).is_empty());
+        q.repeat_confirmed(pc.receiver.confirmed());
+        assert_eq!(q.poll_repeat(copy, true), None);
+        assert!(pc.enet(&out).is_empty());
+    }
+    for _ in 0..100 {
+        send_pad(&mut q, 0, 0);
+    }
+    assert!(!q.has_work() && !q.needs_wake());
+    assert!(pc.nothing_more());
+    // At the refresh deadline, only a new report from the pad can send a packet.
+    let now = Instant::now();
+    q.repeat.as_mut().unwrap().next_idle[0] = now;
+    assert_eq!(q.poll_repeat(now + Duration::from_secs(1), true), None);
+    send_pad(&mut q, 0, 0);
+    assert_eq!(pc.direct(pc.next().unwrap()), [pad(0, 0)]);
+    // No acknowledgement of this optional refresh. It cannot start a retry loop.
+    assert!(!q.has_work());
+    send_pad(&mut q, 0, 0);
+    assert!(!q.has_work());
+    send_pad(&mut q, 0, 4000);
+    assert_eq!(pc.direct(pc.next().unwrap()), [pad(0, 4000)]);
+}
+
+#[test]
+fn an_idle_pad_still_carries_lost_mouse_motion_before_the_timer() {
+    let (mut q, mut pc) = pair(17, &caps(vec![INPUT_REPEAT_MESSAGE_TYPE]));
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), false, &mut Vec::new());
+    first_datagram(&mut q, false);
+    assert_eq!(pc.direct(pc.next().unwrap()), [pad(0, 0)]);
+    q.repeat_confirmed(pc.receiver.confirmed());
+
+    let mut recover = |q: &mut InputQueue, expected: &[Input]| {
+        let lost = pc.next().unwrap();
+        send_pad(q, 0, 0);
+        assert_eq!(pc.direct(pc.next().unwrap()), expected);
+        assert!(pc.direct(lost).is_empty());
+        q.repeat_confirmed(pc.receiver.confirmed());
+        assert!(!q.has_work());
+    };
+    q.send_mouse_move(7, -3).unwrap();
+    recover(&mut q, &[Input::Relative { x: 7, y: -3 }]);
+    // Continuous mouse activity cannot prevent a due refresh either.
+    q.repeat.as_mut().unwrap().next_idle[0] = Instant::now();
+    q.send_mouse_position(100, 50, 1920, 1080).unwrap();
+    recover(
+        &mut q,
+        &[
+            Input::Absolute {
+                x: 100,
+                y: 50,
+                width: 1919,
+                height: 1079,
+            },
+            pad(0, 0),
+        ],
+    );
+}
+
+#[test]
+fn an_optional_idle_refresh_cannot_displace_a_retry_from_a_full_datagram() {
+    let (mut q, mut pc) = pair(18, &caps(vec![INPUT_REPEAT_MESSAGE_TYPE]));
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), false, &mut Vec::new());
+    first_datagram(&mut q, false);
+    let initial = pc.next().unwrap();
+    let pad_bytes = initial.1.len() - 1; // Exclude the log count.
+    assert_eq!(pc.direct(initial), [pad(0, 0)]);
+    q.repeat_confirmed(pc.receiver.confirmed());
+
+    // Four unconfirmed finger positions per pad. Lose every datagram.
+    let mut full = Vec::new();
+    for i in 0..32u8 {
+        q.send_controller_touch(
+            1 + i / 4,
+            touch_event::MOVE,
+            i / 2 % 2,
+            u32::from(i % 2),
+            0.3,
+            0.4,
+            1.0,
+        )
+        .unwrap();
+        full = pc.next().unwrap().1;
+    }
+    assert!(full.len() + pad_bytes > rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES);
+    let warp = crate::frame_warp::FrameWarp::new(Some(0), 64);
+    q.set_frame_warp(Some(warp.clone()));
+    let before = warp.input_seq();
+    q.repeat.as_mut().unwrap().next_idle[0] = Instant::now();
+    send_pad(&mut q, 0, 0);
+    let (seq, body) = pc.next().unwrap();
+    assert_eq!(body, full);
+    assert_eq!(warp.input_seq(), before, "the pad did not fit");
+    q.repeat_confirmed(seq);
+    q.repeat.as_mut().unwrap().next_idle[0] = Instant::now();
+    send_pad(&mut q, 0, 0);
+    assert_eq!(warp.input_seq(), before + 1, "the pad was sent");
+}
+
+#[test]
+fn an_idle_pad_still_reports_on_reconnect_and_rearrival() {
+    let (mut q, mut pc) = pair(16, &caps(vec![INPUT_REPEAT_MESSAGE_TYPE]));
+    let mut out = Vec::new();
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), false, &mut out);
+    assert_eq!(pc.enet(&out), [pad(0, 0)]);
+    out.clear();
+    pc.contact_lost.store(true, Ordering::Relaxed);
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), true, &mut out);
+    assert!(out.is_empty());
+    pc.contact_lost.store(false, Ordering::Relaxed);
+    q.poll(Instant::now(), false, &mut out);
+    assert_eq!(pc.enet(&out), [pad(0, 0)]);
+
+    out.clear();
+    q.send_controller_arrival(0, 1, 1, 0, 0).unwrap();
+    q.poll(Instant::now(), false, &mut out);
+    assert_eq!(pc.enet(&out).last(), Some(&pad(0, 0)));
+    out.clear();
+    q.direct_input.as_ref().unwrap().clear();
+    send_pad(&mut q, 0, 0);
+    q.poll(Instant::now(), false, &mut out);
+    assert_eq!(pc.enet(&out), [pad(0, 0)]);
+}
+
+#[test]
 fn a_moving_stick_carries_the_lost_press_and_wakes_the_control_thread_rarely() {
     let (mut q, mut pc) = pair(2, &caps(vec![INPUT_REPEAT_MESSAGE_TYPE]));
     let mut out = Vec::new();

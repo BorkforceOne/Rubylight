@@ -2,7 +2,7 @@
   {
     "name": "timing",
     "request": {"op": "timing"},
-    "response": {"ok": {"countdown_ms": 3000, "settled_ms": 10000}}
+    "response": {"ok": {"countdown_ms": 3000, "settled_ms": 10000, "network_settle_ms": 6000}}
   },
   {
     "name": "cold start, last game",

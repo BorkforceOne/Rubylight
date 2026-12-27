@@ -226,14 +226,7 @@ fn poll_writable(socket: &Socket, timeout: Duration) -> io::Result<bool> {
     }
 }
 
-fn connect_interruptible(
-    address: SocketAddr,
-    timeout: Duration,
-    interrupted: &AtomicBool,
-) -> Result<TcpStream, RtspError> {
-    if interrupted.load(Ordering::SeqCst) {
-        return Err(RtspError::Interrupted);
-    }
+fn start_connect(address: SocketAddr) -> io::Result<(Socket, bool)> {
     let address = local_end(address, tunnel::Protocol::Tcp);
     let socket = Socket::new(
         Domain::for_address(address),
@@ -245,30 +238,42 @@ fn connect_interruptible(
     let _ = socket.set_tcp_mss(SEGMENT[usize::from(address.is_ipv6())]);
     socket.set_nonblocking(true)?;
     match socket.connect(&address.into()) {
-        Ok(()) => {}
-        Err(e) if is_connect_pending(&e) => {
-            let deadline = Instant::now() + timeout;
-            loop {
-                if interrupted.load(Ordering::SeqCst) {
-                    return Err(RtspError::Interrupted);
-                }
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    return Err(RtspError::Io(ErrorKind::TimedOut.into()));
-                }
-                let ready = poll_writable(&socket, left.min(INTERRUPT_SLICE))?;
-                if let Some(err) = socket.take_error()? {
-                    return Err(err.into());
-                }
-                if ready && socket.peer_addr().is_ok() {
-                    break;
-                }
-                if Instant::now() >= deadline {
-                    return Err(RtspError::Io(ErrorKind::TimedOut.into()));
-                }
+        Ok(()) => Ok((socket, true)),
+        Err(e) if is_connect_pending(&e) => Ok((socket, false)),
+        Err(e) => Err(e),
+    }
+}
+
+fn connect_interruptible(
+    address: SocketAddr,
+    timeout: Duration,
+    interrupted: &AtomicBool,
+) -> Result<TcpStream, RtspError> {
+    if interrupted.load(Ordering::SeqCst) {
+        return Err(RtspError::Interrupted);
+    }
+    let (socket, connected) = start_connect(address)?;
+    if !connected {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if interrupted.load(Ordering::SeqCst) {
+                return Err(RtspError::Interrupted);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(RtspError::Io(ErrorKind::TimedOut.into()));
+            }
+            let ready = poll_writable(&socket, left.min(INTERRUPT_SLICE))?;
+            if let Some(err) = socket.take_error()? {
+                return Err(err.into());
+            }
+            if ready && socket.peer_addr().is_ok() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(RtspError::Io(ErrorKind::TimedOut.into()));
             }
         }
-        Err(e) => return Err(e.into()),
     }
     socket.set_nonblocking(false)?;
     Ok(socket.into())
@@ -321,6 +326,88 @@ pub fn transact(
     network_priority: bool,
     warn: impl Fn(&str),
 ) -> Result<Vec<u8>, RtspError> {
+    let socket = connect(address, interrupted)?;
+    exchange(socket, request, interrupted, network_priority, warn)
+}
+
+/// One launch, with at most one TCP handshake in flight for the following round.
+/// No request bytes are sent until the preceding answers have been accepted.
+pub(crate) struct Connections {
+    address: SocketAddr,
+    next: Option<(Instant, Socket)>,
+}
+
+impl Connections {
+    pub(crate) fn new(address: SocketAddr) -> Self {
+        Self {
+            address,
+            next: None,
+        }
+    }
+
+    fn ready(&mut self) -> Option<TcpStream> {
+        let (began, socket) = self.next.take()?;
+        // Never wait on a speculative connection or use one near the host's read timeout.
+        if began.elapsed() >= Duration::from_secs(2)
+            || socket.peer_addr().ok()?.as_socket()?
+                != local_end(self.address, tunnel::Protocol::Tcp)
+        {
+            return None;
+        }
+        let stream = TcpStream::from(socket);
+        // A peer at its connection limit may have accepted and then closed the socket.
+        if stream.peek(&mut [0]).err()?.kind() != ErrorKind::WouldBlock {
+            return None;
+        }
+        stream.set_nonblocking(false).ok()?;
+        Some(stream)
+    }
+
+    pub(crate) fn round(
+        &mut self,
+        requests: &[Vec<u8>],
+        prepare_next: bool,
+        interrupted: &AtomicBool,
+        network_priority: bool,
+        warn: impl Fn(&str) + Sync,
+    ) -> Result<Vec<Vec<u8>>, RtspError> {
+        // A SETUP batch may already use every connection the host allows from this peer.
+        let [request] = requests else {
+            return transact_together(self.address, requests, interrupted, network_priority, warn);
+        };
+        let socket = match self.ready() {
+            Some(socket) => socket,
+            None => connect(self.address, interrupted)?,
+        };
+        if prepare_next {
+            self.next = start_connect(self.address)
+                .ok()
+                .map(|(s, _)| (Instant::now(), s));
+        }
+        exchange(socket, request, interrupted, network_priority, warn).map(|answer| vec![answer])
+    }
+}
+
+fn connect(address: SocketAddr, interrupted: &AtomicBool) -> Result<TcpStream, RtspError> {
+    let mut retries = 0;
+    loop {
+        match connect_interruptible(address, CONNECT_TIMEOUT, interrupted) {
+            Err(RtspError::Io(e)) if e.kind() == ErrorKind::ConnectionRefused && retries < 20 => {
+                retries += 1;
+                sleep_interruptible(RETRY_DELAY, interrupted)?;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn exchange(
+    mut socket: TcpStream,
+    request: &[u8],
+    interrupted: &AtomicBool,
+    network_priority: bool,
+    warn: impl Fn(&str),
+) -> Result<Vec<u8>, RtspError> {
     let check = || {
         if interrupted.load(Ordering::SeqCst) {
             Err(RtspError::Interrupted)
@@ -328,18 +415,7 @@ pub fn transact(
             Ok(())
         }
     };
-    let mut retries = 0;
-    let mut socket = loop {
-        check()?;
-        match connect_interruptible(address, CONNECT_TIMEOUT, interrupted) {
-            Ok(socket) => break socket,
-            Err(RtspError::Io(e)) if e.kind() == ErrorKind::ConnectionRefused && retries < 20 => {
-                retries += 1;
-                sleep_interruptible(RETRY_DELAY, interrupted)?;
-            }
-            Err(e) => return Err(e),
-        }
-    };
+    check()?;
     socket.set_nodelay(true)?;
     // "Prioritize stream traffic" raises this connection like the rest, as the former C engine did.
     if let Err(e) = priority::prioritize_socket(&socket, Qos::BestEffort, network_priority) {
@@ -376,10 +452,66 @@ pub fn transact(
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    fn connected() -> (Connections, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut connections = Connections::new(listener.local_addr().unwrap());
+        let client = TcpStream::connect(connections.address).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        client.set_nonblocking(true).unwrap();
+        connections.next = Some((Instant::now(), Socket::from(client)));
+        (connections, peer)
+    }
+
+    #[test]
+    fn play_only_uses_a_fresh_quiet_socket_for_the_same_peer() {
+        let (mut c, peer) = connected();
+        assert_eq!(
+            c.ready().unwrap().local_addr().unwrap(),
+            peer.peer_addr().unwrap()
+        );
+        assert!(c.ready().is_none());
+
+        let (mut c, _peer) = connected();
+        c.address.set_port(0);
+        assert!(c.ready().is_none());
+
+        let (mut c, _peer) = connected();
+        c.next.as_mut().unwrap().0 -= Duration::from_secs(3);
+        assert!(c.ready().is_none());
+
+        let (mut c, peer) = connected();
+        peer.shutdown(std::net::Shutdown::Write).unwrap();
+        // Wait for the peer's FIN before asking the nonblocking readiness check.
+        let mut socket = &c.next.as_ref().unwrap().1;
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        socket.set_nonblocking(true).unwrap();
+        assert!(c.ready().is_none());
+    }
+
+    #[test]
+    fn interrupt_drops_the_ready_socket_without_sending_play() {
+        let (mut c, mut peer) = connected();
+        let result = c.round(
+            &[b"PLAY".to_vec()],
+            false,
+            &AtomicBool::new(true),
+            false,
+            |_| {},
+        );
+        assert!(matches!(result, Err(RtspError::Interrupted)));
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     /// Some networks lose large packets without a word: neither side of the connection sends one.
     #[test]
     fn both_sides_send_small_segments() {

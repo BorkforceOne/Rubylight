@@ -1,8 +1,9 @@
 //! Paced UDP packet transmission loop and route/MTU monitoring for PyroWave video frames.
 
 use super::*;
+use crate::video_send::{link_watch::RouteScope, recovery};
 use butterpollo_media_policy::{
-    network_pacing::{self, ClientPath, Pacer},
+    network_pacing::{self, ClientPath, Pacer, RecvBurst},
     wifi_keepawake::GapKeepAwake,
 };
 use butterpollo_win_graphics::timing::Timer;
@@ -18,12 +19,22 @@ pub(super) fn run(
 ) -> Result<()> {
     let _priority =
         crate::video_send::send_priority(config.boolean("video_send_mmcss_only", false));
-    let pacing_config = crate::video_send::recovery::PacingConfig::from_config(&config, true);
+    let pacing_config = recovery::PacingConfig::from_config(&config, true);
     let timer = Timer::new()?;
     let mut batch = Batch::default();
     batch.dont_fragment = crate::stream::video_refuses_fragmentation();
     batch.waits = Some(Default::default());
     let mut pacer = Pacer::new(Instant::now());
+    // The client can lose its port hint on a roam, but cannot gain one mid-stream.
+    let mut recv_burst = RecvBurst::new(
+        if current.client_link_mbps() > 0 && !current.client_wireless() && pacing_config.wan_pacing
+        {
+            current.config.client_recv_buf_kib
+        } else {
+            0
+        },
+        pacer.due(),
+    );
     let mut route_check = RouteCheck::new(Instant::now());
     let mut send_buffer = SendBuffer::default();
     // The route lookup runs on its own thread, not between frames here.
@@ -99,21 +110,32 @@ pub(super) fn run(
         let report = route_check.due(Instant::now(), frame.peer);
         let route = link_watch.get(frame.peer);
         let client = client_path(&current);
-        let bps = pace_with(
+        let scope = RouteScope::of(frame.peer.ip());
+        let pace = pace_with(
             &current,
             pacing_config,
             frame.kbps,
-            frame.wire_frame,
+            client,
             frame.packet_size,
             route,
+            scope,
         );
+        // Even when the packetizer hands off one block at a time, charge the whole
+        // picture (including parity and encryption) before admitting its first block.
+        let planned = planned_frame_wire_bytes(frame.demand, current.config.fps_millihz());
+        let picture = recovery::picture_pace(
+            &current,
+            pace,
+            pace.burst_bps,
+            Some(planned as u64),
+            (frame.wire_frame, true),
+            dequeued,
+            &mut recv_burst,
+            &mut pacer,
+        );
+        let bps = picture.bps;
         let pipeline_slots = if bps >= 1_500_000_000 { 2 } else { 1 };
-        send_buffer.fit_for_frame(
-            &socket,
-            bps,
-            planned_frame_wire_bytes(frame.demand, current.config.fps_millihz()),
-            pipeline_slots,
-        );
+        send_buffer.fit_for_frame(&socket, bps, planned, pipeline_slots);
         if report {
             crate::video_send::check_route_mtu(
                 &current,
@@ -146,13 +168,16 @@ pub(super) fn run(
         let system_calls_before = batch.system_calls;
         let ipv6 = crate::video_send::peer_is_ipv6(frame.peer.ip());
         let wire_overhead = crate::video_send::peer_wire_overhead(ipv6, frame.peer);
-        let tunnelled = crate::network::tunnelled_ip(frame.peer.ip());
+        let tunnelled = scope.tunnelled();
         current
             .stats
             .video_frame
             .store(u64::from(frame.wire_frame) + 1, Ordering::Release);
+        // Shorten the waits between the same small batches. Keep software pacing
+        // even at line rate for a burst, so earlier batches still set its deadline.
+        let batch_bps = picture.capped_bps.unwrap_or(bps).min(bps);
         let line_rate = network_pacing::is_line_rate(
-            bps,
+            batch_bps,
             route.bps,
             network_pacing::route_is_wireless(
                 route.wireless,
@@ -169,7 +194,7 @@ pub(super) fn run(
             let stride = block.slab.stride();
             let total_in_block = block.slab.len();
             let mut offset = 0;
-            let limit = batch_limit(bps, stride, wire_overhead);
+            let limit = batch_limit(batch_bps, stride, wire_overhead);
             while offset < total_in_block {
                 if shared.stop.load(Ordering::Acquire)
                     || current.stopping()
@@ -217,18 +242,14 @@ pub(super) fn run(
                 first_sent.get_or_insert(finished);
                 sent += bytes;
                 sent_packets += left;
-                pacer.sent(
-                    finished,
-                    bytes
-                        + if tunnelled {
-                            left * crate::video_send::TUNNEL_OVERHEAD
-                        } else {
-                            0
-                        },
-                    left,
-                    ipv6,
-                    bps,
-                );
+                let paced_bytes = bytes
+                    + if tunnelled {
+                        left * crate::video_send::TUNNEL_OVERHEAD
+                    } else {
+                        0
+                    };
+                pacer.sent(finished, paced_bytes, left, ipv6, bps);
+                recv_burst.sent(finished, paced_bytes, left, ipv6, picture.capped_bps);
                 current
                     .stats
                     .packets
@@ -573,36 +594,39 @@ fn client_path(current: &Session) -> ClientPath {
 /// The pace for picture `wire_frame` of `kbps` on `route`.
 #[cfg(test)]
 fn pace(current: &Session, config: &Config, kbps: u32, wire_frame: u32, route: Link) -> u64 {
-    pace_with(
+    let pace = pace_with(
         current,
-        crate::video_send::recovery::PacingConfig::from_config(config, true),
+        recovery::PacingConfig::from_config(config, true),
         kbps,
-        wire_frame,
+        client_path(current),
         current.config.packet_size,
         route,
-    )
+        RouteScope::Lan,
+    );
+    current.keyframe_loss_bps(pace.bps, pace.safe, wire_frame, true)
 }
 
-/// [`pace`] using cached per-stream [`crate::video_send::recovery::PacingConfig`].
+/// The capped pace and the faster wired pace a complete picture may qualify for.
 fn pace_with(
     current: &Session,
-    pacing: crate::video_send::recovery::PacingConfig,
+    pacing: recovery::PacingConfig,
     kbps: u32,
-    wire_frame: u32,
+    client: ClientPath,
     packet_size: usize,
     route: Link,
-) -> u64 {
-    let client = client_path(current);
+    scope: RouteScope,
+) -> recovery::Pace {
     // Use a stable budget so different scene sizes cannot continually
     // reset the controller's feedback window. Warn on actual wire demand.
+    let period = current.stream_mode().period();
     let needed = network_pacing::pyrowave_wire_rate_bps_for_header(
         current.bitrate.load(Ordering::Acquire),
         packet_size,
         current.config.pyrowave_records,
-        current.stream_mode().period(),
+        period,
         butterpollo_media_policy::pyrowave::frame_header_bytes(current.config.capture_timing),
     );
-    let base = network_pacing::pyrowave_route_rate_bps_following_client(
+    let uncapped = network_pacing::pyrowave_route_rate_bps_following_client(
         pacing.manual_pacing_kbps,
         kbps,
         route.bps,
@@ -615,7 +639,7 @@ fn pace_with(
         pacing.follow_client_link,
     );
     let base = network_pacing::apply_recv_buf_pace_cap(
-        base,
+        uncapped,
         pacing.manual_pacing_kbps,
         current.config.client_recv_buf_kib,
         kbps,
@@ -634,7 +658,37 @@ fn pace_with(
         },
     )
     .min(needed.saturating_add(needed / 10).max(1_000_000));
-    current.keyframe_loss_bps(paced, safe, wire_frame, true)
+    // A wired host alone says nothing about a Wi-Fi client's last hop. Require
+    // both ports, and never override the client's calibrated ceiling or a loss latch.
+    // RecvBurst's half-grant limit assumes at least 1408 bytes per datagram.
+    // Smaller packets can each still cost the receiver a full page plus sk_buff.
+    let datagram = packet_size
+        + 16
+        + if current.config.encryption & 2 != 0 {
+            32
+        } else {
+            0
+        };
+    let burst_bps = (base < uncapped
+        && datagram >= 1408
+        && pacing.wan_pacing
+        && !scope.is_wan()
+        && route.bps > 0
+        && !route.wireless
+        && client.link_bps > 0
+        && !current.client_wireless()
+        && !current.automatic_pacing_enabled()
+        && network_pacing::recv_burst_suits(current.config.client_recv_buf_kib, needed, period)
+        && !current.keyframe_loss_active())
+    .then(|| current.adaptive_pacing_bps(uncapped))
+    .filter(|&burst| burst > paced);
+    recovery::Pace {
+        bps: paced,
+        needed,
+        safe,
+        burst_bps,
+        fixed_cap_bps: None,
+    }
 }
 
 /// The socket refused packets of this frame. Unless only the network route is
@@ -665,6 +719,7 @@ fn host_dropped(current: &Session, wire_frame: u32, sent_packets: usize, drops: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
 
     #[test]
@@ -844,6 +899,131 @@ mod tests {
             let demand = super::super::demand_bps(packets, 1392, true, 42, fps);
             assert_eq!(planned_frame_wire_bytes(demand, fps), wire_bytes);
         }
+    }
+
+    fn small_buffer_session(fixture: &Fixture, client_wireless: bool) -> Arc<Session> {
+        let session = Session::new(
+            fixture.launch(fixture.client(0), Role::Stream),
+            butterpollo_media_policy::rtsp::Negotiated {
+                codec: 3,
+                pyrowave_records: true,
+                bitrate_kbps: 30_000,
+                pyrowave_client_link_mbps: 1000,
+                pyrowave_client_pace_mbps: 600,
+                encryption: 2,
+                client_recv_buf_kib: 208,
+                client_wireless,
+                ..Default::default()
+            },
+        );
+        session.bitrate.store(30_000, Ordering::Release);
+        session.configure_keyframe_loss(true);
+        session
+    }
+
+    #[test]
+    fn only_a_known_wired_lan_can_skip_the_small_buffer_cap() {
+        let fixture = Fixture::new();
+        let session = small_buffer_session(&fixture, false);
+        let wired = Link {
+            bps: 1_000_000_000,
+            ..Default::default()
+        };
+        let auto = recovery::PacingConfig::from_config(&Config::default(), true);
+        let select = |s: &Session, route, scope, config| {
+            pace_with(s, config, 30_000, client_path(s), 1392, route, scope)
+        };
+        let lan = RouteScope::Lan;
+        let pace = select(&session, wired, lan, auto);
+        assert_eq!(pace.bps, 79_872_000);
+        assert_eq!(pace.burst_bps, Some(600_000_000));
+        let wifi = Link {
+            wireless: true,
+            ..wired
+        };
+        let off = recovery::PacingConfig {
+            wan_pacing: false,
+            ..auto
+        };
+        for excluded in [
+            select(&session, wifi, lan, auto),
+            select(&small_buffer_session(&fixture, true), wired, lan, auto),
+            select(&session, Link::default(), lan, auto),
+            select(&session, wired, RouteScope::Wan, auto),
+            select(&session, wired, RouteScope::Tunnelled, auto),
+            select(&session, wired, lan, off),
+        ] {
+            assert_eq!(excluded.burst_bps, None);
+        }
+        session.configure_automatic_pacing(true);
+        assert_eq!(select(&session, wired, lan, auto).burst_bps, None);
+        session.configure_automatic_pacing(false);
+        session.roamed("198.51.100.4".parse().unwrap(), Instant::now());
+        assert_eq!(select(&session, wired, lan, auto).burst_bps, None);
+    }
+
+    #[test]
+    fn small_datagrams_keep_the_cap_even_when_their_wire_bytes_fit() {
+        let fixture = Fixture::new();
+        let session = small_buffer_session(&fixture, false);
+        session.bitrate.store(35_000, Ordering::Release);
+        let config = recovery::PacingConfig::from_config(&Config::default(), true);
+        let route = Link {
+            bps: 1_000_000_000,
+            ..Default::default()
+        };
+        let client = client_path(&session);
+        let lan = RouteScope::Lan;
+        let select = |size| pace_with(&session, config, 35_000, client, size, route, lan);
+        // 110 encrypted packets at 512 bytes fit on the wire (68,860 bytes), but
+        // their 110 page allocations plus sk_buffs exceed the doubled 208 KiB grant.
+        assert_eq!(select(512).burst_bps, None);
+        assert_eq!(select(1360).burst_bps, Some(600_000_000));
+    }
+
+    #[test]
+    fn pyrowave_charges_the_whole_picture_and_preserves_the_next_deadline() {
+        let fixture = Fixture::new();
+        let session = small_buffer_session(&fixture, false);
+        let config = recovery::PacingConfig::from_config(&Config::default(), true);
+        let route = Link {
+            bps: 1_000_000_000,
+            ..Default::default()
+        };
+        let client = client_path(&session);
+        let lan = RouteScope::Lan;
+        let select = || pace_with(&session, config, 30_000, client, 1392, route, lan);
+        let now = Instant::now();
+        let mut pacer = Pacer::new(now);
+        let mut burst = RecvBurst::new(208, now);
+        let pace = select();
+        for (frame, packets, rate) in [
+            (1, 80, pace.bps), // The first block fits, the whole picture does not.
+            (2, 60, 600_000_000),
+            (3, 60, pace.bps), // Two such pictures exceed the 16 ms byte budget.
+        ] {
+            let overhead = network_pacing::overhead(false);
+            let demand = super::super::demand_bps(packets, 1392, true, overhead, 60_000);
+            let wire = planned_frame_wire_bytes(demand, 60_000);
+            let picture = recovery::picture_pace(
+                &session,
+                pace,
+                pace.burst_bps,
+                Some(wire as u64),
+                (frame, true),
+                now,
+                &mut burst,
+                &mut pacer,
+            );
+            assert_eq!(picture.bps, rate);
+            if frame == 2 {
+                pacer.sent(now, 1440 * packets, packets, false, rate);
+                burst.sent(now, 1440 * packets, packets, false, picture.capped_bps);
+            }
+        }
+        assert!(pacer.due() >= now + Duration::from_millis(8));
+        session.keyframe_abandoned(3);
+        assert_eq!(select().burst_bps, None);
     }
 
     /// A client's link and pace hints pace a PyroWave stream until the client roams:
@@ -1124,8 +1304,11 @@ mod tests {
         };
         let pacing =
             crate::video_send::recovery::PacingConfig::from_config(&Config::default(), true);
-        let uncapped = pace_with(&session, pacing, 700_000, 1, 1392, route);
-        let capped = pace_with(&session, pacing, 700_000, 1, 1024, route);
+        let client = client_path(&session);
+        let lan = RouteScope::Lan;
+        let rate = |size| pace_with(&session, pacing, 700_000, client, size, route, lan).bps;
+        let uncapped = rate(1392);
+        let capped = rate(1024);
         let expected_needed = network_pacing::pyrowave_wire_rate_bps(
             700_000,
             1024,

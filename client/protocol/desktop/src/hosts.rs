@@ -507,6 +507,7 @@ impl Hosts {
             last_poll: None,
             poll_seq: 0,
             info_seq: 0,
+            paired_poll_seq: 0,
             background_poll: None,
             asked_poll: None,
             asked_again: false,

@@ -265,6 +265,51 @@ fn a_sign_in_start_waits_for_the_network_and_then_hears_from_the_pc_first() {
 }
 
 #[test]
+fn only_a_paired_poll_started_after_the_latest_network_return_shortens_the_wait() {
+    let mut run = Run {
+        at_sign_in: true,
+        ..Run::new(target())
+    };
+    let mut seen = ready();
+    let now = Instant::now();
+    seen.network = false;
+    assert_eq!(run.next(&seen, now), Step::Wait);
+    seen.network = true;
+    seen.poll.seq = 5;
+    assert_eq!(run.next(&seen, now), Step::Repoll);
+    seen.poll.paired = true;
+    assert_eq!(run.next(&seen, now), Step::Wait, "old poll just landed");
+    seen.poll = Poll {
+        seq: 6,
+        paired: false,
+    };
+    assert_eq!(run.next(&seen, now), Step::Wait, "no confirmation");
+
+    seen.network = false;
+    assert_eq!(run.next(&seen, now), Step::Wait);
+    seen.network = true;
+    seen.poll.paired = true;
+    assert_eq!(run.next(&seen, now), Step::Repoll);
+    assert_eq!(
+        run.next(&seen, now),
+        Step::Wait,
+        "from the previous network"
+    );
+    seen.poll.seq = 7;
+    let answered = now + Duration::from_millis(100);
+    assert_eq!(run.next(&seen, answered), Step::Count(3));
+    let end = answered + Duration::from_millis(policy::COUNTDOWN_MS);
+    let free = reading(1, 1, SessionSeen::Free);
+    assert_eq!(
+        run.next(&free, end - Duration::from_millis(1)),
+        Step::Count(1)
+    );
+    assert!(!run.armed());
+    assert_eq!(run.next(&free, end), Step::Begin);
+    assert_eq!(run.next(&free, end), Step::ReadSession);
+}
+
+#[test]
 fn a_sign_in_start_gives_up_on_the_network_in_the_end() {
     let now = Instant::now();
     let mut run = Run {

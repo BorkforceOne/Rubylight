@@ -217,7 +217,8 @@ public class OpenPlayTest {
                     assertEquals(ok.getBoolean("disarm"), OpenPlayModel.streamEndDisarms(request.getLong("connected_ms"), request.getBoolean("left_by_player")));
                     break;
                 case "timing":
-                    assertArrayEquals(new long[] {ok.getLong("countdown_ms"), ok.getLong("settled_ms")}, OpenPlayModel.timing());
+                    assertArrayEquals(new long[] {ok.getLong("countdown_ms"), ok.getLong("settled_ms"),
+                            ok.getLong("network_settle_ms")}, OpenPlayModel.timing());
                     break;
                 // Settings' "When Nightjar opens" reads and writes the pair in Java, held here to the shared mapping.
                 case "start_screen":

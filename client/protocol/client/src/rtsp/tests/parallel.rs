@@ -13,6 +13,10 @@ fn describe() -> String {
 }
 
 fn answer(request: &str, describe: &str) -> Vec<u8> {
+    with_headers(request, describe, "")
+}
+
+fn with_headers(request: &str, describe: &str, headers: &str) -> Vec<u8> {
     let mut words = request.split(' ');
     let (method, target) = (words.next().unwrap(), words.next().unwrap());
     let cseq = request
@@ -20,7 +24,7 @@ fn answer(request: &str, describe: &str) -> Vec<u8> {
         .find_map(|line| line.strip_prefix("CSeq: "))
         .unwrap();
     let raw = match method {
-        "DESCRIBE" => ok(1, "", describe),
+        "DESCRIBE" => ok(1, headers, describe),
         _ => sunshine_host(method, target),
     };
     let text = String::from_utf8(raw).unwrap();
@@ -64,6 +68,11 @@ fn rounds(handshake: &mut Handshake, describe: &str) -> Vec<Vec<String>> {
         if requests.is_empty() {
             return rounds;
         }
+        assert_eq!(
+            handshake.prepare_next(),
+            describe.contains("x-rl-rtsp-parallel:1") && rounds.len() == 3,
+            "only prepare PLAY, and only on a parallel host"
+        );
         let requests: Vec<String> = requests
             .into_iter()
             .map(|raw| String::from_utf8(raw).unwrap())
@@ -110,6 +119,81 @@ fn a_host_that_takes_them_gets_every_setup_at_once() {
     assert_eq!(a.control_connect_data, b.control_connect_data);
     assert_eq!(a.microphone, b.microphone);
     assert_eq!(a.sdp, b.sdp);
+}
+
+const OFFER: &str = "X-RL-Setup: 1 48518 48516 48517 4294967295 ABCDabcd12345678\r\n";
+
+#[test]
+fn encrypted_describe_can_replace_only_the_read_only_setups() {
+    for mic in [false, true] {
+        let mut config = params(Some("rtspenc://192.168.1.20:48010"));
+        config.config.microphone = mic;
+        let mut handshake = Handshake::new(config).unwrap();
+        let description = describe();
+        let mut methods = vec!["OPTIONS", "DESCRIBE"];
+        if mic {
+            methods.push("SETUP streamid=mic/0/0");
+        }
+        methods.extend(["ANNOUNCE", "PLAY"]);
+        for (sequence, method) in (1..).zip(methods) {
+            let requests = handshake.next_requests().unwrap();
+            assert_eq!(requests.len(), 1);
+            let request = opened(&requests[0]);
+            assert!(request.starts_with(method));
+            assert_eq!(
+                handshake.prepare_next(),
+                method.starts_with("SETUP") || method == "ANNOUNCE"
+            );
+            if sequence > 2 {
+                assert!(request.contains("Session: DEADBEEFCAFE\r\n"));
+                assert_eq!(handshake.audio_port(), Some(48518));
+                assert_eq!(handshake.audio_ping_payload(), Some(*b"ABCDabcd12345678"));
+            }
+            handshake
+                .handle_responses(&[sealed(
+                    &with_headers(&request, &description, OFFER),
+                    sequence,
+                )])
+                .unwrap();
+        }
+        let out = handshake.finish().unwrap();
+        assert_eq!(out.video_port, 48516);
+        assert_eq!(out.video_ping_payload, Some(*b"ABCDabcd12345678"));
+        assert_eq!(out.control_port, 48517);
+        assert_eq!(out.control_connect_data, u32::MAX);
+        assert_eq!(out.microphone == MicrophoneState::On, mic);
+    }
+}
+
+#[test]
+fn unencrypted_or_incomplete_offers_still_need_setup() {
+    let secure = Some("rtspenc://192.168.1.20:48010");
+    for (url, description, headers, count) in [
+        (None, describe(), OFFER.to_owned(), 4),
+        (secure, DESCRIBE.to_owned(), OFFER.to_owned(), 1),
+        (secure, describe(), OFFER.repeat(2), 4),
+        (secure, describe(), "X-RL-Setup: 1 5555\r\n".into(), 4),
+    ] {
+        let mut h = Handshake::new(params(url)).unwrap();
+        for seq in 1..=2 {
+            let raw = h.next_requests().unwrap().remove(0);
+            let request = if h.encrypted() {
+                opened(&raw)
+            } else {
+                String::from_utf8(raw).unwrap()
+            };
+            let answer = with_headers(&request, &description, &headers);
+            let response = if h.encrypted() {
+                sealed(&answer, seq)
+            } else {
+                answer
+            };
+            h.handle_responses(&[response]).unwrap();
+        }
+        assert_eq!(h.next_requests().unwrap().len(), count);
+        assert!(!h.prepare_next());
+        assert_eq!(h.audio_port(), None);
+    }
 }
 
 /// An encrypted handshake up to the SETUP round, and that round's plain requests.

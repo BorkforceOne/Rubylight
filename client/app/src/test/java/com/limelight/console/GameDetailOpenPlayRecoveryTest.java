@@ -43,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Open &amp; play network wait, session/read retries, stable-id matching, timeout limits and PIN gating. */
 @RunWith(RobolectricTestRunner.class)
@@ -50,11 +51,23 @@ import java.util.concurrent.ExecutorService;
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
 
+    private ConnectivityManager connectivity;
+    private NetworkInfo network;
+
+    private void openWithoutNetwork() throws Exception {
+        connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        network = connectivity.getActiveNetworkInfo();
+        setNetwork(false);
+        open(true, null, null);
+    }
+
+    private void setNetwork(boolean online) {
+        shadowOf(connectivity).setActiveNetworkInfo(online ? network : null);
+    }
+
     @Test
     public void aNetworkThatStaysAwayOpensAsUsualAfterAMinuteWithoutACountdownOrTheGuard() throws Exception {
-        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        shadowOf(connectivity).setActiveNetworkInfo(null);
-        open(true, null, null);
+        openWithoutNetwork();
         assertEquals(context.getString(R.string.open_play_waiting_network),
                 ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
         pass(59_000);
@@ -73,36 +86,144 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
 
     @Test
     public void aNetworkThatComesBackGivesThePcAPollAndThenTheFullCountdown() throws Exception {
-        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkInfo network = connectivity.getActiveNetworkInfo();
-        shadowOf(connectivity).setActiveNetworkInfo(null);
-        open(true, null, null);
+        openWithoutNetwork();
         loaded();
         pass(30_000);
-        shadowOf(connectivity).setActiveNetworkInfo(network);
-        // The network is seen within a check and read again 250 ms later: that read lands before the clock goes on.
-        pass(1_000);
+        setNetwork(true);
+        assertEquals(GameDetailActivity.Auto.NETWORK, screen.auto);
+        pass(600);
         readsDone();
-        pass(4_000);
-        assertEquals(context.getString(R.string.open_play_waiting_network),
-                ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
-        pass(1_500);
         assertEquals("Starting on Tower in 3", ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
+        pass(screen.countdownEnd - SystemClock.elapsedRealtime() - 150);
         assertFalse(OpenPlay.armed(context));
-        pass(3100);
+        pass(250);
         assertTrue(OpenPlay.armed(context));
         await(() -> !GameDetailWakeTest.Detail.played.isEmpty());
     }
 
     @Test
-    public void whatThePcSaysIsReadAgainOnceTheNetworkIsBack() throws Exception {
-        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkInfo network = connectivity.getActiveNetworkInfo();
-        shadowOf(connectivity).setActiveNetworkInfo(null);
+    public void aPollOfAnotherPcCannotReplaceTheNetworkRecoveryRead() throws Exception {
+        openWithoutNetwork();
+        loaded();
+        rig.transport.calls.clear();
+        CountDownLatch hold = holdReads();
+        try {
+            setNetwork(true);
+            pass(600);
+            feed.update(nativeHost("other", "Other PC", true));
+            pass(300);
+        } finally {
+            hold.countDown();
+        }
+        readsDone();
+        assertEquals(GameDetailActivity.Auto.COUNTING, screen.auto);
+        assertEquals(1, Collections.frequency(rig.transport.calls, "tower|library"));
+        assertFalse(OpenPlay.armed(context));
+    }
+
+    @Test
+    public void pollsDoNotRestartTheReadAfterTheCountdown() throws Exception {
         open(true, null, null);
         loaded();
+        AtomicLong clock = new AtomicLong();
+        ReflectionHelpers.setField(screen, "drawn", new HostsDrawn(clock::get));
+        rig.transport.calls.clear();
+        CountDownLatch hold = holdReads();
+        try {
+            pass(3100);
+            assertEquals(GameDetailActivity.Auto.GOING, screen.auto);
+            feed.update(nativeHost("other", "Other PC", true));
+            pass(1000);
+            // A minute boundary normally redraws relative times.
+            clock.addAndGet(HostsDrawn.CLOCK_STEP_MS);
+            feed.update(nativeHost("tower", "Tower", true));
+            pass(1000);
+            assertTrue(screen.plays.isEmpty());
+        } finally {
+            hold.countDown();
+        }
+        readsDone();
+        assertEquals(Collections.singletonList("Portal"), screen.plays);
+        assertEquals(1, Collections.frequency(rig.transport.calls, "tower|library"));
+        assertEquals(1, Collections.frequency(rig.transport.calls, "tower|session"));
+    }
+
+    @Test
+    public void aFailedRefreshShowingTheSavedGameStillGivesThePcSixSeconds() throws Exception {
+        openWithoutNetwork();
+        loaded();
+        rig.transport.reply("tower", "library", SESSION_FAILS);
+        setNetwork(true);
+        pass(600);
+        readsDone();
+        assertTrue(screen.modelLive && screen.model.source != null && !screen.model.libraryRead);
+        feed.update(nativeHost("other", "Other PC", true));
+        pass(4_500);
+        assertEquals(GameDetailActivity.Auto.NETWORK, screen.auto);
+        pass(1_500);
+        assertEquals(GameDetailActivity.Auto.COUNTING, screen.auto);
+        assertFalse(OpenPlay.armed(context));
+    }
+
+    @Test
+    public void aLiveLibraryWithAFailedSessionReadDoesNotEndTheWait() throws Exception {
+        openWithoutNetwork();
+        loaded();
+        rig.transport.reply("tower", "session", SESSION_FAILS);
+        setNetwork(true);
+        pass(600);
+        readsDone();
+        assertTrue(screen.model.libraryRead && screen.model.sessionUnread);
+        assertEquals(GameDetailActivity.Auto.NETWORK, screen.auto);
+    }
+
+    @Test
+    public void aReadStartedWithoutNetworkCannotEndTheWaitWhenItComesBack() throws Exception {
+        openWithoutNetwork();
+        CountDownLatch hold = holdReads();
+        try {
+            pass(300); // The first read is queued. Only that one will answer.
+            ReflectionHelpers.setField(feed, "binder", null);
+            setNetwork(true);
+            pass(600);
+        } finally {
+            hold.countDown();
+        }
+        readsDone();
+        assertFalse(screen.modelLive);
+        assertEquals(GameDetailActivity.Auto.NETWORK, screen.auto);
+    }
+
+    @Test
+    public void aSecondDropWhileThePcAnswersKeepsTheOriginalWait() throws Exception {
+        openWithoutNetwork();
+        loaded();
+        CountDownLatch hold = holdReads();
+        try {
+            setNetwork(true);
+            pass(600);
+            setNetwork(false);
+            pass(600);
+            setNetwork(true);
+        } finally {
+            hold.countDown();
+        }
+        readsDone();
+        assertTrue(screen.modelLive && screen.model.libraryRead);
+        assertEquals(GameDetailActivity.Auto.NETWORK, screen.auto);
+        pass(5_500);
+        assertEquals(GameDetailActivity.Auto.COUNTING, screen.auto);
+    }
+
+    @Test
+    public void whatThePcSaysIsReadAgainOnceTheNetworkIsBack() throws Exception {
+        openWithoutNetwork();
+        loaded();
+        setNetwork(true);
+        pass(600);
+        readsDone();
+        assertEquals(GameDetailActivity.Auto.COUNTING, screen.auto);
         rig.transport.reply("tower", "session", ok(NativeApiFixtures.session("streaming", "other_device", ZELDA_APP, "[]")));
-        shadowOf(connectivity).setActiveNetworkInfo(network);
         Dialog waiting = shown();
         awaitReads(500, () -> {
             // No dialog while the countdown's end reads the PC.
@@ -115,13 +236,10 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
 
     @Test
     public void leavingThePageEndsTheWaitForTheNetwork() throws Exception {
-        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkInfo network = connectivity.getActiveNetworkInfo();
-        shadowOf(connectivity).setActiveNetworkInfo(null);
-        open(true, null, null);
+        openWithoutNetwork();
         pass(1000);
         controller.pause();
-        shadowOf(connectivity).setActiveNetworkInfo(network);
+        setNetwork(true);
         pass(70_000);
         readsDone();
         pass(100);
@@ -131,9 +249,7 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
 
     @Test
     public void theWaitForTheNetworkCancelsLikeTheCountdown() throws Exception {
-        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-        shadowOf(connectivity).setActiveNetworkInfo(null);
-        open(true, null, null);
+        openWithoutNetwork();
         pass(1000);
         shown().getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
         pass(100);
@@ -324,13 +440,7 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         assertTrue(OpenPlay.armed(context));
     }
 
-    @Test
-    public void aPcThatWokeStillHasALimitWhenItsReadNeverComesBack() throws Exception {
-        open(false, "00:11:22:33:44:55", null);
-        Dialog countdown = shown();
-        pass(3100);
-        await(() -> !GameDetailWakeTest.Detail.woken.isEmpty());
-        // Every read from here on queues behind this one.
+    private CountDownLatch holdReads() {
         CountDownLatch hold = new CountDownLatch(1);
         ReflectionHelpers.<ExecutorService>getField(screen, "worker").execute(() -> {
             try {
@@ -339,6 +449,74 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
                 Thread.currentThread().interrupt();
             }
         });
+        return hold;
+    }
+
+    @Test
+    public void anAutomaticWakeStillChecksThePairingWhenItRetriesTheSession() throws Exception {
+        open(false, "00:11:22:33:44:55", null);
+        loaded();
+        pass(3100);
+        readsDone();
+        assertTrue(screen.isWakeWaiting());
+        rig.transport.reply("tower", "session", SESSION_FAILS);
+        feed.update(nativeHost("tower", "Tower", true));
+        pass(1100);
+        readsDone();
+        replacementPairingCannotStartOnRetry();
+    }
+
+    @Test
+    public void anAlreadyOnlinePcStillChecksThePairingWhenItRetriesTheSession() throws Exception {
+        sessionThere = SESSION_FAILS;
+        open(true, null, null);
+        loaded();
+        pass(3100);
+        readsDone();
+        replacementPairingCannotStartOnRetry();
+    }
+
+    @Test
+    public void aPcThatSleepsDuringTheSessionRetryCanStillWake() throws Exception {
+        sessionThere = SESSION_FAILS;
+        open(true, "00:11:22:33:44:55", null);
+        loaded();
+        pass(3100);
+        readsDone();
+        assertTrue(screen.model.sessionUnread);
+        unknown();
+        pass(500);
+        readsDone();
+        assertEquals(GameDetailActivity.Auto.GOING, screen.auto);
+        ComputerDetails asleep = nativeHost("tower", "Tower", false);
+        asleep.macAddress = "00:11:22:33:44:55";
+        feed.update(asleep);
+        awaitReads(2100, screen::isWakeWaiting);
+        assertTrue(screen.plays.isEmpty());
+    }
+
+    private void replacementPairingCannotStartOnRetry() throws Exception {
+        assertTrue(screen.model.sessionUnread);
+        assertTrue(screen.plays.isEmpty());
+
+        rig.transport.reply("tower", "session", ok(NativeApiFixtures.IDLE));
+        ComputerDetails replacement = nativeHost("tower", "Tower", true);
+        replacement.serverCert = NativeApiFixtures.otherIdentity().certificate;
+        feed.update(replacement);
+        pass(2100);
+        readsDone();
+        assertTrue(screen.plays.isEmpty());
+        assertEquals(context.getString(R.string.scut_not_paired),
+                ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
+    }
+
+    @Test
+    public void aPcThatWokeStillHasALimitWhenItsReadNeverComesBack() throws Exception {
+        open(false, "00:11:22:33:44:55", null);
+        Dialog countdown = shown();
+        pass(3100);
+        await(() -> !GameDetailWakeTest.Detail.woken.isEmpty());
+        CountDownLatch hold = holdReads();
         feed.update(nativeHost("tower", "Tower", true));
         HostWaker waker = ReflectionHelpers.getField(screen, "waker");
         await(() -> {
@@ -349,6 +527,9 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         assertTrue("within the limit", ShadowDialog.getLatestDialog() == countdown);
         pass(16_000);
         hold.countDown();
+        readsDone();
+        assertTrue("the late read cannot turn into a manual start", screen.plays.isEmpty());
+        assertFalse("the timed out read was discarded", screen.modelLive);
         assertEquals(context.getString(R.string.open_play_no_list, "Tower"),
                 ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
         assertTrue(OpenPlay.armed(context));
@@ -361,9 +542,9 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         open(true, null, null);
         Dialog countdown = shown();
         pass(3100);
-        // Nothing is read from here on: the service is gone, so the reload stops at its first line.
-        ReflectionHelpers.setField(feed, "binder", null);
+        // Let the post-countdown read complete before disconnecting the service.
         readsDone();
+        ReflectionHelpers.setField(feed, "binder", null);
         pass(100);
         ReflectionHelpers.callInstanceMethod(screen, "stopAutoLimit");
         ReflectionHelpers.callInstanceMethod(screen, "wakeAndPlay");

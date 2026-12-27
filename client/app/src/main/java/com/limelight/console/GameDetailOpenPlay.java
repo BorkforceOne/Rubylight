@@ -9,6 +9,7 @@ import android.view.View;
 import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.R;
+import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.pin.PinGate;
 import com.limelight.ui.NavigationDialogBuilder;
@@ -25,8 +26,6 @@ final class GameDetailOpenPlay {
     private static final long AUTO_RETRY_MS = 2_000;
     /** As on the desktop: how long a start waits for the network, a TV launcher's at boot being ahead of its Wi-Fi. */
     private static final long NETWORK_LIMIT_MS = 60_000;
-    /** After the network came back: longer than a poll, so the countdown never names a PC not yet heard from. */
-    private static final long NETWORK_SETTLE_MS = 6_000;
     private static final long NETWORK_CHECK_MS = 500;
 
     private final GameDetailActivity activity;
@@ -36,6 +35,8 @@ final class GameDetailOpenPlay {
     private long networkLimit;
     /** When the wait for the network ends, now that it is back; 0 until then. */
     private long networkSettled;
+    /** A second drop leaves the original deadline in charge, even if a read is still in flight. */
+    private boolean awaitingReply;
     /** {@link #autoLoadLimit} is on its way. */
     private boolean autoLimitPosted;
     /** The automatic start has acted on a live page. */
@@ -103,12 +104,14 @@ final class GameDetailOpenPlay {
     private void tickNetwork() {
         if (activity.auto != GameDetailActivity.Auto.NETWORK) return;
         long now = SystemClock.elapsedRealtime();
-        if (networkSettled == 0 && hasNetwork()) {
-            networkSettled = now + NETWORK_SETTLE_MS;
-            // What the page read without a network says nothing.
-            activity.modelLive = false;
+        if (!hasNetwork()) {
+            awaitingReply = false;
+        } else if (networkSettled == 0) {
+            networkSettled = now + OpenPlayModel.timing()[2];
+            awaitingReply = true;
+            // Invalidate even a read still in flight when the network came back.
             activity.loadedSignature = null;
-            activity.scheduleReload();
+            activity.forceLiveReload();
         }
         if (networkSettled == 0 && now >= networkLimit) {
             countdown.dismiss();
@@ -117,12 +120,30 @@ final class GameDetailOpenPlay {
             activity.auto = GameDetailActivity.Auto.GOING;
             autoFailed(WakeFeedback.said(activity, activity.hostNameExtra, activity.getString(R.string.open_play_no_network)));
         } else if (networkSettled != 0 && now >= networkSettled) {
-            countdown.dismiss();
-            countdown = null;
-            startCountdown();
+            finishNetworkWait();
         } else {
             handler.postDelayed(networkTick, NETWORK_CHECK_MS);
         }
+    }
+
+    /** The page already checked the generation and pairing. A finished refresh can still be cached. */
+    void onNetworkRead(ConsoleSnapshot.Host host) {
+        if (!awaitingReply) return;
+        ComputerDetails current = activity.currentHost();
+        if (!hasNetwork()) {
+            awaitingReply = false;
+        } else if (current != null && current.state == ComputerDetails.State.ONLINE
+                && host != null && host.status == ConsoleSnapshot.Status.LIVE
+                && activity.model.source != null && !activity.model.sessionUnread) {
+            finishNetworkWait();
+        }
+    }
+
+    private void finishNetworkWait() {
+        handler.removeCallbacks(networkTick);
+        countdown.dismiss();
+        countdown = null;
+        startCountdown();
     }
 
     /** The 3 seconds in which the player can still say no, naming the game and the PC. */
@@ -262,6 +283,7 @@ final class GameDetailOpenPlay {
     /** An automatic start failed and says so: the player lands on Home, and the guard stays armed. */
     void autoFailed(AlertDialog said) {
         if (activity.auto != GameDetailActivity.Auto.GOING) return;
+        activity.cancelWake();
         endAuto();
         if (said == null) {
             activity.finish();

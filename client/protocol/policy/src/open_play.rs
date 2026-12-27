@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 /// How long the countdown names the game before it starts.
 pub const COUNTDOWN_MS: u64 = 3_000;
+/// After the network returns, give the selected PC this long to answer before counting down anyway.
+pub const NETWORK_SETTLE_MS: u64 = 6_000;
 /// A stream that lasts this long proves the automatic start works.
 pub const SETTLED_MS: u64 = 10_000;
 
@@ -255,7 +257,9 @@ pub mod json {
             Ok(Request::StreamEnd { connected_ms, left_by_player }) => {
                 json!({"disarm": stream_end_disarms(connected_ms, left_by_player)})
             }
-            Ok(Request::Timing) => json!({"countdown_ms": COUNTDOWN_MS, "settled_ms": SETTLED_MS}),
+            Ok(Request::Timing) => json!({
+                "countdown_ms": COUNTDOWN_MS, "settled_ms": SETTLED_MS, "network_settle_ms": NETWORK_SETTLE_MS
+            }),
             Ok(Request::StartScreen { open, console_home }) => {
                 json!({"screen": super::StartScreen::from_saved(&open, console_home).key()})
             }

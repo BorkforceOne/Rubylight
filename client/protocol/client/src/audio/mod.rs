@@ -5,8 +5,8 @@
 //! Ported from moonlight-common-c (GPL-3.0, Cameron Gutman and contributors):
 //! `RtpAudioQueue.c` and the receive and decrypt steps of `AudioStream.c`, with Nightjar's
 //! patches. `protocol/difftest` checks it against that C.
-//! Modified 2026-12-24 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
-//! to stop discarding live audio once the receiver catches up.
+//! Modified 2026-12-27 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
+//! to check for a drained socket after a block of live audio.
 
 pub mod passthrough;
 mod queue;
@@ -289,26 +289,32 @@ impl AudioReceiver {
     /// A continuous stream may never time out. Stop discarding once accepted audio
     /// has kept pace with socket reads for a full poll interval. Use the read clock
     /// because even stale packets can carry perfectly spaced kernel timestamps.
-    pub(crate) fn finish_startup_read(&mut self, before: u32, read_us: u64) {
+    /// Return true to check for an empty socket sooner when a full FEC block
+    /// has arrived within one packet of the negotiated cadence.
+    pub(crate) fn finish_startup_read(&mut self, before: u32, read_us: u64, probing: bool) -> bool {
         let left = self.packets_to_drop;
         if left == 0 || left >= before {
-            return;
+            return left != 0 && probing;
         }
         let (start, first) = *self.paced_since.get_or_insert((read_us, left));
         let elapsed = read_us.saturating_sub(start);
         let packet_us = self.queue.packet_duration_us;
-        let media = u64::from(first - left) * packet_us;
+        let packets = first - left;
+        let drift = (u64::from(packets) * packet_us).abs_diff(elapsed);
         // Allow a 20 ms group of packets and one 5 ms scheduling slip. A burst
         // or a stall restarts the observation, without extending the drop budget.
-        if media.abs_diff(elapsed) > 25_000.max(packet_us) {
+        if drift > 25_000.max(packet_us) {
             self.paced_since = Some((read_us, left));
         } else if elapsed >= 100_000.max(4 * packet_us) {
             self.packets_to_drop = 0;
+        } else {
+            // A group can span several reads, including its trailing parity.
+            return probing || (packets >= 4 && drift <= packet_us);
         }
+        false
     }
 
-    /// The socket had nothing for a receive poll interval: once audio has arrived, there is no
-    /// backlog left to drop.
+    /// Once audio has arrived, an empty receive means there is no backlog left to drop.
     pub fn receive_timeout(&mut self) {
         if self.received_data {
             self.packets_to_drop = 0;

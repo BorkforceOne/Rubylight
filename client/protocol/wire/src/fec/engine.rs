@@ -2623,6 +2623,8 @@ impl Engine for FastGf16Engine {
 /// pipeline on x86_64 GFNI CPUs and [`DefaultRateDecoder<FastGf16Engine>`] elsewhere.
 #[derive(Default)]
 pub(super) struct FastGf16DecoderState {
+    direct_engine: Option<FastGf16Engine>,
+    direct_scratch: Vec<[u8; 64]>,
     fallback: Option<DefaultRateDecoder<FastGf16Engine>>,
     #[cfg(target_arch = "x86_64")]
     tiled: x86::TiledScratch,
@@ -2633,6 +2635,83 @@ pub(super) struct FastGf16DecoderState {
 }
 
 impl FastGf16DecoderState {
+    /// Recover the first of a small set of (missing original, received parity row) pairs.
+    ///
+    /// Leopard splits originals into groups of m = next_power_of_two(parity_count).
+    /// At x = m + i, the normalized size-m subspace polynomial in the Cantor basis
+    /// is the group number x >> log2(m). The interpolation coefficient of original
+    /// i at the parity point row is that number divided by (x XOR row) in GF(2^16).
+    ///
+    /// For a burst, combine the received rows to cancel every other missing original.
+    /// The product of (x XOR (m + other)) divided by the product of (x XOR row)
+    /// has just those zeros. Its partial fraction weights at the parity rows use the
+    /// same products with the zero factor omitted. Normalize at the target.
+    pub(super) fn reconstruct_one(
+        &mut self,
+        bytes: usize,
+        data: &mut [u8],
+        parity: &[u8],
+        parity_count: usize,
+        repairs: &[(usize, usize)],
+    ) {
+        let engine = self
+            .direct_engine
+            .get_or_insert_with(|| FastGf16Engine::new(true));
+        let m = parity_count.next_power_of_two();
+        let shift = m.trailing_zeros();
+        let log = &tables::get_exp_log().log;
+        let (missing, row) = repairs[0];
+        let cancel_others = |mut weight, x| {
+            for &(other, y) in &repairs[1..] {
+                // For parity y itself, omit its pole instead of the first row's.
+                let denominator = if x == y { row } else { y };
+                weight = add_mod(weight, sub_mod(log[x ^ (m + other)], log[x ^ denominator]));
+            }
+            weight
+        };
+        let coefficient = |i| {
+            let x = m + i;
+            cancel_others(sub_mod(log[x >> shift], log[x ^ row]), x)
+        };
+        let inverse = sub_mod(0, coefficient(missing));
+        let n = bytes.div_ceil(64);
+        // Keep vector loads within cache lines even when the allocator returns 16-byte alignment.
+        self.direct_scratch.resize(n * 2 + 1, [0; 64]);
+        let raw = self.direct_scratch.as_flattened_mut();
+        let start = raw.as_ptr().align_offset(64);
+        let (chunks, _) = raw[start..].as_chunks_mut::<64>();
+        let (sum, term) = chunks[..2 * n].split_at_mut(n);
+        sum.fill([0; 64]);
+        // Each 64-byte chunk stores 32 low bytes then 32 high bytes. A short last chunk
+        // stores both halves consecutively on the wire, without the intermediate padding.
+        let tail = bytes % 64;
+        let full = bytes - tail;
+        if tail != 0 {
+            term[n - 1] = [0; 64];
+        }
+        for (i, original) in data.chunks_exact(bytes).enumerate() {
+            let (src, factor) = if let Some(&(_, y)) = repairs.iter().find(|&&(lost, _)| lost == i)
+            {
+                (&parity[y * bytes..][..bytes], cancel_others(inverse, y))
+            } else {
+                (original, add_mod(coefficient(i), inverse))
+            };
+            let raw = term.as_flattened_mut();
+            let (prefix, hi) = src.split_at(full + tail / 2);
+            raw[..prefix.len()].copy_from_slice(prefix);
+            if tail > 0 {
+                raw[full + 32..][..hi.len()].copy_from_slice(hi);
+            }
+            engine.mul(term, factor);
+            utils::xor(sum, term);
+        }
+        let raw = sum.as_flattened_mut();
+        if tail > 0 {
+            raw.copy_within(full + 32..full + 32 + tail / 2, full + tail / 2);
+        }
+        data[missing * bytes..][..bytes].copy_from_slice(&raw[..bytes]);
+    }
+
     #[cfg(target_arch = "x86_64")]
     fn can_use_tiled_high_rate(data_shards: usize, parity_shards: usize) -> bool {
         if parity_shards == 0 || data_shards == 0 || parity_shards > data_shards {

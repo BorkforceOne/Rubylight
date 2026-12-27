@@ -104,10 +104,19 @@ impl DirectInputSender {
             .is_some_and(|seq| self.send(seq, payload, flags))
     }
 
+    fn connected(&self) -> bool {
+        !self.contact_lost.load(Ordering::Relaxed) && self.target().is_some()
+    }
+
+    /// Checks the direct path without consuming a datagram number.
+    pub(crate) fn ready(&self) -> bool {
+        self.connected() && self.seq.load(Ordering::Relaxed) != 0
+    }
+
     /// Takes the number of the next datagram, for a payload that depends on it. None when no
     /// datagram can go out: contact lost, disconnected, or the numbers used up.
     pub(crate) fn next_seq(&self) -> Option<u32> {
-        if self.contact_lost.load(Ordering::Relaxed) || self.target().is_none() {
+        if !self.connected() {
             return None;
         }
         // Never wrap seq back to 0 (nonce reuse): once exhausted, fall back to ENet.

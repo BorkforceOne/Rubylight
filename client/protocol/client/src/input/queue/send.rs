@@ -7,7 +7,7 @@ use nightjar_policy::controller::gyro_button::GyroSample;
 use rubylight_protocol::direct_input::FLAG_ADDITIVE;
 use rubylight_protocol::pen;
 
-use super::repeat::{TRIGGER_BITS, trigger_bits};
+use super::repeat::{IDLE_REFRESH, TRIGGER_BITS, trigger_bits};
 use super::{
     Entry, GFE_CONTROLLERS, InputError, InputQueue, MAX_MOTION_TYPES, Pending, WHEEL_DELTA,
     is_mouse_entry,
@@ -268,13 +268,14 @@ impl InputQueue {
                 }
             }
         }
+        let now = Instant::now();
         self.play.controller(
             usize::from(number),
             active_mask,
             buttons,
             [left_trigger, right_trigger],
             [left_stick, right_stick],
-            Instant::now(),
+            now,
         );
         if self.gyro.controller(
             usize::from(number),
@@ -315,7 +316,7 @@ impl InputQueue {
         // queued for this slot. Any individual stick or trigger returning to neutral
         // (`(prev_axes & !axes_mask) != 0`) stays on reliable ENet so a released control
         // never sticks if a UDP datagram is dropped.
-        if self.direct_input.is_some()
+        if let Some(direct) = &self.direct_input
             && !self.holding
             && self.controller_batch[slot].is_none()
             && !self.has_controller_touch_barrier_for(number as u8)
@@ -324,10 +325,22 @@ impl InputQueue {
             && prev_buttons == buttons
             && (prev_axes & !axes_mask) == 0
             && (axes_mask & !prev_axes & TRIGGER_BITS) == 0
-            && self.try_send_direct(&event, 0)
         {
-            self.keep_controller_state(slot, active_mask, buttons, axes_mask);
-            return Ok(());
+            // A USB pad can report neutral 1000 times a second. Its first report and
+            // each release already travel reliably and repeat until confirmed.
+            if buttons == 0
+                && axes_mask == 0
+                && active_mask & (1 << slot) != 0
+                && self.repeat.is_some()
+                && direct.ready()
+            {
+                if self.send_idle_pad(&event, slot, now) {
+                    return Ok(());
+                }
+            } else if self.try_send_direct(&event, 0) {
+                self.keep_controller_state(slot, active_mask, buttons, axes_mask);
+                return Ok(());
+            }
         }
         let sunshine = self.sunshine;
         let same_buttons = |queued: &InputEvent| match queued {
@@ -383,6 +396,11 @@ impl InputQueue {
         self.controller_direct_state[slot] = Some((active_mask, buttons, axes));
         let in_use = u16::from(buttons != 0 || axes != 0);
         self.controllers_in_use = (self.controllers_in_use & !(1 << slot)) | (in_use << slot);
+        if in_use == 0
+            && let Some(repeat) = &mut self.repeat
+        {
+            repeat.next_idle[slot] = Instant::now() + IDLE_REFRESH;
+        }
     }
 
     /// Tells a host with `ControllerIdentityVersion` which controller `number` is, by its USB

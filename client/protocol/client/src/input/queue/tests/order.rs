@@ -1,4 +1,4 @@
-//! Moves and clicks reach the PC in the order they were made, over ENet and beside it.
+//! Text, moves and clicks reach the PC in the order they were made, over ENet and beside it.
 
 use std::net::UdpSocket;
 use std::sync::Arc;
@@ -24,6 +24,83 @@ fn take_with_window(q: &mut InputQueue, now: Instant, closed: bool) -> (Vec<Inpu
     let mut inputs = Vec::new();
     batch.for_each(|_, data, _, _| inputs.push(decode(data).unwrap()));
     (inputs, waited)
+}
+
+#[test]
+fn overdue_text_leaves_before_a_waiting_click_even_after_a_late_poll() {
+    let mut q = queue(&sunshine());
+    let t = Instant::now();
+    q.send_text("é").unwrap();
+    q.send_mouse_button(1, true).unwrap();
+    assert!(take(&mut q, t).is_empty());
+    assert_eq!(
+        take(&mut q, t + 3 * TEXT_SETTLE),
+        [Input::Text("é".into()), left(true)]
+    );
+}
+
+#[test]
+fn typing_at_human_speed_only_waits_again_after_a_key_or_focus_change() {
+    let mut q = queue(&sunshine());
+    let t = Instant::now();
+    q.send_text("a").unwrap();
+    assert!(take(&mut q, t).is_empty());
+    assert_eq!(take(&mut q, t + TEXT_SETTLE), [Input::Text("a".into())]);
+    q.send_text("b").unwrap();
+    let later = t + Duration::from_millis(100);
+    assert_eq!(take(&mut q, later), [Input::Text("b".into())]);
+
+    let check_settle = |q: &mut InputQueue, now| {
+        q.send_text("文").unwrap();
+        assert_eq!(take(q, now).len(), 1);
+        assert!(take(q, now + TEXT_SETTLE / 2).is_empty());
+        assert_eq!(take(q, now + TEXT_SETTLE), [Input::Text("文".into())]);
+    };
+    q.send_keyboard(0x10, false, 0, 0).unwrap();
+    check_settle(&mut q, later + Duration::from_millis(100));
+    q.send_mouse_button(1, true).unwrap();
+    check_settle(&mut q, later + Duration::from_millis(200));
+}
+
+#[test]
+fn collapsed_pen_button_changes_settle_before_text_but_plain_moves_do_not() {
+    let mut q = queue(&sunshine());
+    let t = Instant::now();
+    q.send_text("a").unwrap();
+    assert!(take(&mut q, t).is_empty());
+    assert_eq!(take(&mut q, t + TEXT_SETTLE), [Input::Text("a".into())]);
+
+    let move_pen = |q: &mut InputQueue, x| {
+        q.send_pen(
+            touch_event::MOVE,
+            1,
+            1,
+            x,
+            0.5,
+            0.5,
+            0.,
+            0.,
+            0,
+            0,
+            pen::ROLL_UNKNOWN,
+        )
+        .unwrap();
+    };
+    move_pen(&mut q, 0.1);
+    move_pen(&mut q, 0.2);
+    q.send_text("b").unwrap();
+    let now = t + 3 * TEXT_SETTLE;
+    let mut out = Vec::new();
+    assert_eq!(q.poll(now, false, &mut out), Some(now + TEXT_SETTLE));
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].delivery, Delivery::Reliable);
+    assert_eq!(take(&mut q, now + TEXT_SETTLE), [Input::Text("b".into())]);
+
+    move_pen(&mut q, 0.3);
+    q.send_text("c").unwrap();
+    let sent = take(&mut q, now + 2 * TEXT_SETTLE);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1], Input::Text("c".into()));
 }
 
 /// A drag made while ENet waits for the PC: press, pull and release each keep their place.

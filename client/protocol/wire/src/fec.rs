@@ -1,6 +1,6 @@
 //! Shared GF(2^16) Leopard-RS coding for video. Each side owns its shard storage and
-//! decides when to send or reconstruct. Keep rate selection, symbol layout and the
-//! final partial 64-byte chunk in `reed-solomon-simd` on all CPUs.
+//! decides when to send or reconstruct. Direct recovery uses the same symbol
+//! layout as `reed-solomon-simd`, including the final partial 64-byte chunk.
 //!
 //! The cached, reshaped coder follows Punktfunk (punktfunk-core/src/fec/gf16.rs),
 //! Copyright (c) 2026 unom - Enrico Bühler, MIT (<https://github.com/punktfunk/punktfunk>).
@@ -154,6 +154,33 @@ impl Gf16Decoder {
         if missing > parity_present {
             return Err(FecError::TooFewShards);
         }
+        // A short burst is cheaper to solve directly than with a block-wide transform.
+        // Leave extra equations, larger losses and non-video shapes to the general decoder.
+        const DIRECT_LIMIT: usize = 3;
+        if missing <= DIRECT_LIMIT
+            && parity_present == missing
+            && parity_shards <= data_shards
+            && data_shards <= fec_gf16::MAX_BLOCK_DATA_SHARDS
+            && shard_bytes <= usize::from(rubylight_protocol::video_packet::MAX_VIDEO_PACKET)
+        {
+            let losses = (0..data_shards).filter(|&i| !have[i]);
+            let rows = (0..parity_shards).filter(|&i| parity_have[i]);
+            let mut repairs = [(0, 0); DIRECT_LIMIT];
+            for (slot, pair) in repairs[..missing].iter_mut().zip(losses.zip(rows)) {
+                *slot = pair;
+            }
+            // Each recovered original replaces one parity row for the next solve.
+            for i in 0..missing {
+                self.state.reconstruct_one(
+                    shard_bytes,
+                    data,
+                    parity,
+                    parity_shards,
+                    &repairs[i..missing],
+                );
+            }
+            return Ok(());
+        }
         self.state
             .reconstruct_flat(shard_bytes, data, have, parity, parity_have)
     }
@@ -198,18 +225,42 @@ mod tests {
                     "shape {data}+{parity}, {bytes} bytes, GFNI allowed {allow_gfni}"
                 );
             }
-            // Recover from just the last parity shard, including a partial final symbol group.
-            let mut have = vec![true; data];
-            have[data / 2] = false;
-            let mut damaged = input.clone();
-            damaged[data / 2 * bytes..(data / 2 + 1) * bytes].fill(0);
-            let mut parity_have = vec![false; parity];
-            parity_have[parity - 1] = true;
+            // Alternate direct and full recovery on one decoder, changing row, shape
+            // and tail so stale scratch bytes cannot pass as a valid repair.
             let recovery: Vec<_> = expected.recovery_iter().flatten().copied().collect();
-            decoder
-                .reconstruct_flat(bytes, &mut damaged, &have, &recovery, &parity_have)
-                .unwrap();
-            assert!(damaged == input, "shape {data}+{parity}, {bytes} bytes");
+            let mut repair = |missing: &[usize], received: &[usize]| {
+                let mut damaged = input.clone();
+                let mut have = vec![true; data];
+                let mut parity_have = vec![false; parity];
+                for &i in missing {
+                    have[i] = false;
+                    damaged[i * bytes..][..bytes].fill(0xa5);
+                }
+                for &row in received {
+                    parity_have[row] = true;
+                }
+                decoder
+                    .reconstruct_flat(bytes, &mut damaged, &have, &recovery, &parity_have)
+                    .unwrap();
+                assert!(
+                    damaged == input,
+                    "{data}+{parity}, {bytes} bytes, {missing:?}, {received:?}"
+                );
+            };
+            repair(&[data / 2], &[parity - 1]);
+            if parity > 1 {
+                repair(&[0, data - 1], &[0, parity - 1]);
+                repair(&[data - 1], &[0]);
+                repair(&[0], &[0, 1]);
+            }
+            if parity >= 7 {
+                let mid = data / 2;
+                repair(&[mid - 1, mid], &[1, 4]);
+                repair(&[1, mid, data - 2], &[2, 4, parity - 1]);
+                repair(&[mid - 1, mid, mid + 1], &[0, 1, 2]);
+                repair(&[0, 1, 2, 3], &[0, 1, 2, 3]);
+            }
+            repair(&[0], &[parity / 2]);
         }
     }
 

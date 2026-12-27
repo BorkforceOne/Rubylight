@@ -1024,6 +1024,9 @@ impl Hosts {
         }
         // A newly found address may belong to a host already listed under another one.
         if let Ok(info) = &result {
+            if path == InfoPath::Pinned && info.paired {
+                self.list[index].paired_poll_seq = self.list[index].info_seq;
+            }
             let record = &self.list[index].record;
             let key = resolved
                 .as_ref()

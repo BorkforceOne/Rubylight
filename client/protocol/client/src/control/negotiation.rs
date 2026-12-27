@@ -47,6 +47,27 @@ pub struct HostCapabilities {
 }
 
 impl HostCapabilities {
+    /// Only take the combined SETUP from an authenticated DESCRIBE on a host
+    /// that explicitly allows independent SETUPs.
+    pub(crate) fn rtsp_setup(
+        encrypted: bool,
+        parallel: bool,
+        headers: &[(String, String)],
+    ) -> Option<rubylight_protocol::rtsp_parallel::Setup> {
+        use rubylight_protocol::rtsp_parallel::{SETUP_HEADER, Setup};
+        if !encrypted || !parallel {
+            return None;
+        }
+        let mut offers = headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(SETUP_HEADER));
+        let (_, value) = offers.next()?;
+        if offers.next().is_some() {
+            return None;
+        }
+        Setup::from_header(value)
+    }
+
     pub fn version_at_least(&self, major: i32, minor: i32, patch: i32) -> bool {
         let [a, b, c, _] = self.app_version;
         a > major || (a == major && b > minor) || (a == major && b == minor && c >= patch)

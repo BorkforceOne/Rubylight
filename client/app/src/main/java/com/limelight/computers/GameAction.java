@@ -62,10 +62,16 @@ public final class GameAction {
 
     /** Use the new address for the same paired PC. Never carry consent over a service rebind or lost grant. */
     public int problem(ComputerDetails pc, ComputerManagerBinder current, boolean launch) {
+        int issue = pairingProblem(pc, current);
+        return issue == 0 ? accessProblem(pc, launch) : issue;
+    }
+
+    /** Check the original pairing while the PC may still be asleep or waiting for a poll. */
+    public int pairingProblem(ComputerDetails pc, ComputerManagerBinder current) {
         if (current == null || binder != current) return R.string.error_manager_not_running;
         if (pc != null && (host == null || !host.equalsIgnoreCase(pc.uuid)
                 || !Objects.equals(certificate, pc.serverCert))) return R.string.scut_not_paired;
-        return accessProblem(pc, launch);
+        return 0;
     }
 
     public static int accessProblem(ComputerDetails pc, boolean launch) {

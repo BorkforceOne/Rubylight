@@ -31,7 +31,7 @@
 //! | 0 | 1 | bytes after this one |
 //! | 1 | 1 | channel, below [`CHANNELS`] |
 //! | 2 | 4 | a transition's number (from 1), or the transitions before a state |
-//! | 6 | 1 | bit 0 ([`FLAG_TOTAL`]): the mouse total is next; bits 1 to 7: a state's report, counted from 1 to 127 and again, 0 for a transition |
+//! | 6 | 1 | bit 0 ([`FLAG_TOTAL`]): the mouse total is next; bits 1 to 7: a state's report, counted from 1 to 127 and again, 0 for transitions and one-shot states |
 //! | 7 | 8 | with the flag: relative mouse total, x and y as wrapping i32 |
 //! | .. | N | the `NV_INPUT_*` packet; empty only for a state that is the total alone |
 //!
@@ -114,7 +114,7 @@ struct Entry<'a> {
     channel: u8,
     number: u32,
     /// Which report a state is, 1 to 127: the same in every repeat of it. 0 for a transition, a
-    /// sensor's reading and the mouse total alone.
+    /// sensor reading, an optional controller refresh or the mouse total alone.
     report: u8,
     total: Option<(i32, i32)>,
     packet: &'a [u8],
@@ -293,7 +293,10 @@ pub struct Sender {
     counts: [u32; CHANNELS],
     log: VecDeque<Logged>,
     states: Vec<State>,
-    /// The last state's report.
+    /// Each pad has its own count. While a pad is idle, 126 reports from other
+    /// devices must not make its next stick movement look like a retransmission.
+    pad_reports: [u8; 16],
+    refreshes_written: u16,
     report: u8,
     /// Relative mouse motion since the connection began.
     total: (i32, i32),
@@ -315,6 +318,8 @@ impl Default for Sender {
             counts: [0; CHANNELS],
             log: VecDeque::with_capacity(LOG_ENTRIES),
             states: Vec::with_capacity(8),
+            pad_reports: [0; 16],
+            refreshes_written: 0,
             report: 0,
             total: (0, 0),
             moved: false,
@@ -387,22 +392,33 @@ impl Sender {
         }
         let mut bytes = [0; MAX_LOGGED_BYTES];
         bytes[..packet.len()].copy_from_slice(packet);
-        if repeat {
-            self.report = self.report % 127 + 1;
-        }
+        let report = if repeat {
+            let last = match key {
+                StreamKey::Controller(id) => &mut self.pad_reports[usize::from(id)],
+                _ => &mut self.report,
+            };
+            *last = *last % 127 + 1;
+            *last
+        } else {
+            0
+        };
         let state = State {
             key,
             channel,
             number: self.counts[usize::from(channel)],
-            report: if repeat { self.report } else { 0 },
+            report,
             packet: bytes,
             len: packet.len() as u8,
             since: 0,
             once: !repeat,
         };
-        // Newest first: what does not fit a datagram waits for the next one.
         self.states.retain(|old| old.key != key);
-        self.states.insert(0, state);
+        if !repeat && matches!(key, StreamKey::Controller(_)) {
+            // An optional idle refresh must never displace a pending input.
+            self.states.push(state);
+        } else {
+            self.states.insert(0, state);
+        }
         self.fresh |= repeat;
         true
     }
@@ -476,11 +492,17 @@ impl Sender {
         })
     }
 
+    /// Frame Warp counts a one-shot pad refresh only if it fit in the last datagram.
+    pub fn wrote_refresh(&self, controller: u16) -> bool {
+        controller < 16 && self.refreshes_written & (1 << controller) != 0
+    }
+
     /// Writes the plaintext of the datagram `seq`: the oldest unconfirmed transitions that fit,
     /// then the states. `seq` must be higher than in every call before. False, with `out`
     /// empty, when there is nothing to send.
     pub fn write(&mut self, seq: u32, out: &mut Vec<u8>) -> bool {
         out.clear();
+        self.refreshes_written = 0;
         if self.log.is_empty() && self.states.is_empty() && !self.moved {
             return false;
         }
@@ -523,6 +545,11 @@ impl Sender {
                 continue;
             }
             state.entry().append(out);
+            if state.once
+                && let StreamKey::Controller(slot) = state.key
+            {
+                self.refreshes_written |= 1 << slot;
+            }
             if state.since == 0 {
                 state.since = seq;
             }

@@ -67,6 +67,7 @@ impl InputQueue {
                 return (None, true);
             }
             self.release_held(out);
+            self.text_ready_at = None;
         }
         let motion_interval = self.motion_interval();
         let relative_interval = self.relative_motion_interval();
@@ -81,12 +82,8 @@ impl InputQueue {
                         index += 1;
                         continue;
                     }
-                    if self
-                        .text_ready_at
-                        .is_some_and(|at| now > at + TEXT_SETTLE)
-                    {
-                        self.text_ready_at = None;
-                    }
+                    // A late wake still satisfies this deadline. Keep it satisfied for later
+                    // text until another key or a change of focus can affect the destination.
                     let at = *self.text_ready_at.get_or_insert(now + TEXT_SETTLE);
                     if now < at {
                         wake = Some(wake.map_or(at, |w| w.min(at)));
@@ -239,20 +236,26 @@ impl InputQueue {
             let (entry, since) = self.entries.remove(index).expect("entry at index exists");
             let made = entry_kind(&entry);
             match entry {
-                Entry::Event(pending) => {
+                Entry::Event(mut pending) => {
                     if let InputEvent::Pen { event, buttons, .. } = pending.event
                         && touch_event::is_batchable(event)
                     {
-                        let latest = self.collapse_pen(index, pending, event, buttons);
+                        pending = self.collapse_pen(index, pending, event, buttons);
                         self.last_pen = Some(now);
-                        self.emit(latest, made, contact_lost, out);
-                        if !contact_lost {
-                            self.watch.left(made, since, now);
-                        }
-                        continue;
                     }
-                    if let InputEvent::Keyboard { .. } = pending.event {
-                        // A key event means Windows needs `TEXT_SETTLE` before later text.
+                    // A pointer event bypassing earlier waiting text cannot restart its timer.
+                    if index == 0
+                        && pending.delivery == Delivery::Reliable
+                        && matches!(
+                            pending.event,
+                            InputEvent::Keyboard { .. }
+                                | InputEvent::MouseButton { .. }
+                                | InputEvent::Touch { .. }
+                                | InputEvent::Pen { .. }
+                                | InputEvent::Touchpad { .. }
+                                | InputEvent::TouchpadFrame { .. }
+                        )
+                    {
                         self.text_ready_at = None;
                     }
                     self.emit(pending, made, contact_lost, out);
@@ -363,9 +366,6 @@ impl InputQueue {
                     );
                 }
                 Entry::Text(text) => {
-                    // Keep the current settle window alive across bursts of text so consecutive
-                    // text commits flow immediately without re-waiting `TEXT_SETTLE` per commit.
-                    self.text_ready_at = Some(now);
                     if contact_lost {
                         // Text typed while the host is silent would arrive late.
                         self.note_held(made);

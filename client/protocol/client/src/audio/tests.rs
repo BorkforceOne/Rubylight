@@ -101,7 +101,7 @@ fn live_reads_end_the_drop_after_catching_up_even_with_regular_kernel_timestamps
                         first.get_or_insert(data[0]);
                     });
                 }
-                rx.finish_startup_read(before, read_us);
+                rx.finish_startup_read(before, read_us, false);
                 if block * 4 >= burst {
                     read_us += 10_000;
                 }
@@ -125,6 +125,37 @@ fn live_reads_end_the_drop_after_catching_up_even_with_regular_kernel_timestamps
 }
 
 #[test]
+fn one_live_block_can_end_startup_only_when_the_socket_drains() {
+    let packets = stream(28, 60);
+    let mut rx = AudioReceiver::new(config());
+    // Each group contains four data packets and two parity packets. The first
+    // probe still finds a backlog, so keep dropping until a later empty read.
+    let mut probing = false;
+    for (group, read_us, probe) in [
+        (0, 0, false),
+        (1, 20_000, true),
+        (2, 20_000, true),
+        (3, 20_000, false),
+        (4, 40_000, true),
+    ] {
+        let before = rx.startup_packets();
+        // The socket delivers the parity in a separate read.
+        for batch in packets[group * 6..][..6].chunks(4) {
+            let pending = rx.startup_packets();
+            assert!(run(&mut rx, batch).is_empty());
+            probing = rx.finish_startup_read(pending, read_us, probing);
+            assert_eq!(probing, probe);
+        }
+        assert_eq!(rx.startup_packets(), before - 4);
+    }
+    rx.receive_timeout();
+    let played = run(&mut rx, &packets[30..]);
+    assert_eq!(played.len(), 4);
+    assert_eq!(played[0].as_deref(), Some(&packets[36][12..]));
+    assert_eq!(rx.stats().packet_count_fec_failed, 0);
+}
+
+#[test]
 fn startup_measures_the_negotiated_duration_and_restarts_after_a_stall() {
     for packet_us in [1_134, 5_000, 6_803, 20_000, 32_000] {
         let mut rx = AudioReceiver::new(config());
@@ -136,7 +167,7 @@ fn startup_measures_the_negotiated_duration_and_restarts_after_a_stall() {
             }
             let before = rx.startup_packets();
             rx.packets_to_drop -= 1;
-            rx.finish_startup_read(before, now);
+            rx.finish_startup_read(before, now, false);
             if rx.packets_to_drop == 0 {
                 assert_eq!(n, 3 + 100_000_u32.div_ceil(packet_us).max(4));
                 break;
@@ -704,7 +735,7 @@ fn aead_authenticates_before_queue_sync_and_fec_and_rejects_spoofed_fec() {
         let mut spoofed_fec = all_packets[4].clone();
         spoofed_fec[14..16].copy_from_slice(&(5001 + i * 4).to_be_bytes()); // unaligned base_seq
         let _ = run(&mut rx, &[spoofed_fec]);
-        rx.finish_startup_read(before, u64::from(i) * 10_000);
+        assert!(!rx.finish_startup_read(before, u64::from(i) * 10_000, false));
     }
     assert_eq!(rx.paced_since, None);
     assert_eq!(rx.packets_to_drop, initial_drop);

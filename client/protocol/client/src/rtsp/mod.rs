@@ -20,6 +20,7 @@ pub use describe::{
 };
 pub use handshake::Handshake;
 pub use message::{parse_response, RtspRequest, RtspResponse};
+pub(crate) use transport::Connections;
 pub use transport::{transact, transact_together};
 
 use crate::sdp::{self, StreamConfig};

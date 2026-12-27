@@ -93,6 +93,9 @@ pub struct Host {
     /// later (two polls overlap after a quit) must not bring back a state the PC has left.
     pub(super) poll_seq: u64,
     pub(super) info_seq: u64,
+    /// The last poll of this card that confirmed the pairing. A merged sighting can advance
+    /// `info_seq` without any poll of this card having answered.
+    pub(super) paired_poll_seq: u64,
     /// The background poll out, if one is: a second one never queues behind it.
     pub(super) background_poll: Option<u64>,
     /// The asked poll out, if one is; `asked_again` when another was asked for meanwhile, which
@@ -130,6 +133,7 @@ pub struct Host {
 
 impl Host {
     pub(super) fn invalidate_identity(&mut self) {
+        self.paired_poll_seq = 0;
         self.native_epoch += 1;
         std::mem::take(&mut self.internet_polls).cancel();
         nightjar_core::internet::end_beside(&self.record.unique_id);
@@ -211,6 +215,16 @@ impl Host {
 
     pub fn paired(&self) -> bool {
         self.record.server_certificate.is_some() && self.info.as_ref().is_none_or(|i| i.paired)
+    }
+
+    pub fn latest_poll(&self) -> crate::open_play::Poll {
+        crate::open_play::Poll {
+            seq: self.poll_seq,
+            paired: self.poll_seq != 0
+                && self.paired_poll_seq == self.poll_seq
+                && self.reach == Reach::Online
+                && self.paired(),
+        }
     }
 
     /// Whether the PC asks the player itself before a start replaces the running app.
