@@ -90,6 +90,8 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     private final Set<Integer> axes = new TreeSet<>();
     private final StringBuilder axesText = new StringBuilder();
     private int usbButtons, lastHat;
+    // Pausing clears the readings, but a held B still belongs to this pad until release.
+    private boolean usbBackDown;
     private float leftX, leftY, rightX, rightY, leftTrigger, rightTrigger;
     private float[] gyro, accel;
     private final float[] gyroValues = new float[3], accelValues = new float[3];
@@ -240,7 +242,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         if (!hasFocus) {
             if (testing) setTesting(false);
             // Cancel an unfinished hold, but keep the USB state until the physical release.
-            if ((usbButtons & ControllerPacket.B_FLAG) != 0 && !mode.leaving()) mode.back(false);
+            if (usbBackDown && !mode.leaving()) mode.back(false);
         }
     }
 
@@ -293,6 +295,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     private void resetReadings(boolean closeCompanion) {
         studio.clearInput();
         confirmDown = false;
+        usbBackDown = false;
         restAxes();
         mode.gone();
         gyro = accel = null;
@@ -633,7 +636,6 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 }
             }
             if (usbController != null && usbController.getControllerId() == stateControllerId) {
-                boolean backChanged = ((buttons ^ usbButtons) & ControllerPacket.B_FLAG) != 0;
                 usbButtons = buttons;
                 if (resumed) studio.showUsb(buttons, lx, ly, rx, ry, lt, rt);
                 leftX = lx;
@@ -644,7 +646,11 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 rightTrigger = rt;
                 renderSticks();
                 // USB BACK_FLAG is Select. B goes Back on both the page and its test.
-                if (backChanged) mode.back(resumed && hasWindowFocus() && (buttons & ControllerPacket.B_FLAG) != 0);
+                boolean backDown = (buttons & ControllerPacket.B_FLAG) != 0;
+                if (usbBackDown != backDown) {
+                    usbBackDown = backDown;
+                    mode.back(resumed && hasWindowFocus() && backDown);
+                }
                 mode.leaveIfReleased();
             }
         }

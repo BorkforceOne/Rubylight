@@ -139,6 +139,26 @@ public class ControllerTestSensorsTest {
     }
 
     @Test
+    public void usbBHeldAcrossPauseNeedsAReleaseBeforeAnotherHold() {
+        Pad pad = new Pad();
+        try (ActivityController<ControllerTestActivity> screen = open(pad)) {
+            ControllerTestActivity page = screen.get();
+            pad.hold(page, ControllerPacket.B_FLAG, 500);
+            focus(screen, false);
+            screen.pause().resume();
+            focus(screen, true);
+            // The first report after the permission dialog still has B down.
+            pad.hold(page, ControllerPacket.B_FLAG, 1100);
+            pad.release(page);
+            assertFalse(page.isFinishing());
+
+            pad.hold(page, ControllerPacket.B_FLAG, 1100);
+            pad.release(page);
+            assertTrue(page.isFinishing());
+        }
+    }
+
+    @Test
     public void losingTheUsbPadCancelsAnUnfinishedHold() {
         Pad pad = new Pad();
         try (ActivityController<ControllerTestActivity> screen = open(pad)) {
