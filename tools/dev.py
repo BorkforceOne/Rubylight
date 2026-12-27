@@ -1514,8 +1514,17 @@ def _ensure_gradle_daemon(root, env, temp_dir=None):
 def run(command, log, cwd, env=None, shell=False, json_messages=False):
     """Run one command of a check into its log, and note there how long it took (step_times())."""
     start = time.monotonic()
-    code = _run(command, log, cwd, env, shell, json_messages)
     words = command.split() if isinstance(command, str) else [str(word) for word in command]
+    with contextlib.ExitStack() as cleanup:
+        # A small Linux /tmp can trip the DVR's real disk-space floor. Give test
+        # processes their own scratch space on the build volume, including on failure.
+        if (sys.platform == 'linux' and not shell and env is not None and not env.get('TMPDIR')
+                and (words[:2] == ['cargo', 'test'] or words[:3] == ['cargo', 'nextest', 'run'])):
+            base = build_lock.lock_directory(env.get('RUBYLIGHT_LOCK_DIRECTORY'))
+            base.mkdir(parents=True, exist_ok=True)
+            scratch = cleanup.enter_context(tempfile.TemporaryDirectory(dir=base, prefix='test-'))
+            env = dict(env, TMPDIR=scratch)
+        code = _run(command, log, cwd, env, shell, json_messages)
     step = ' '.join([pathlib.PurePath(words[0]).name, *itertools.takewhile(lambda word: not word.startswith('-'), words[1:4])])
     with open(log, 'a', encoding='utf-8', errors='replace') as f:
         f.write(f'\n== took {time.monotonic() - start:.0f} s: {step}{" --no-run" if "--no-run" in words else ""}\n')

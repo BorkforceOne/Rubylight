@@ -22,16 +22,39 @@ use super::{
 };
 use crate::http::transport::Host;
 
-fn temp_dir(name: &str) -> std::path::PathBuf {
+struct DownloadDir(std::path::PathBuf);
+
+impl std::ops::Deref for DownloadDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for DownloadDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_dir(name: &str) -> DownloadDir {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "nj-core-update-{}-{}-{name}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    let builder = &mut std::fs::DirBuilder::new();
+    // Linux and macOS: only the current user should see the staged downloads.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
+    loop {
+        let dir = std::env::temp_dir().join(format!(
+            "nj-core-update-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match builder.create(&dir) {
+            Ok(()) => return DownloadDir(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => panic!("cannot create test directory: {error}"),
+        }
+    }
 }
 
 /// Minimal DER/X.509 v3 CA + leaf SAN cert generator for loopback `rustls::ServerConnection` tests.
@@ -674,7 +697,6 @@ fn download_android_apk_rejects_unsafe_asset_name_before_network_or_cleanup() {
     }
     assert_eq!(hits.load(Ordering::SeqCst), 0);
     assert!(sentinel.exists(), "clean_dir must not run for unsafe names");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -709,13 +731,11 @@ fn exchange_and_download_to_path_enforce_tls_headers_and_retry_after() {
     assert!(seen[0].contains("Authorization: Bearer tok\r\n"));
     drop(seen);
 
-    let dir = std::env::temp_dir().join("nightjar-update-dl-test");
-    let _ = std::fs::remove_dir_all(&dir);
-    let target = dir.join("art.bin");
+    let dir = temp_dir("download");
+    let target = dir.join("missing/art.bin");
     let bin_url = Url::parse(&fixture.url("/bin")).unwrap();
     assert_eq!(trusted.download_to_path(&bin_url, &target, false).unwrap(), 200);
     assert_eq!(std::fs::read(&target).unwrap(), vec![0, 1, 2, 3, 4]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -775,5 +795,4 @@ fn download_android_apk_rejects_unpinned_release_urls() {
     let dir = temp_dir("unpinned");
     let res = download_android_apk_with(&Fail, download_host, &rel, false, &dir, None, true, &mut |_, _| {});
     assert!(matches!(res, Err(UpdateError::Address(_))), "{res:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -11,6 +11,8 @@ import { texts } from './i18n/plugin.mjs';
 
 const WEB_ROOT = dirname(fileURLToPath(import.meta.url));
 const CACHE_SCHEMA = 'v1';
+// Shared by the test workers of this install. Removing the worktree or running npm ci reclaims it.
+const SSR_CACHE_ROOT = join(WEB_ROOT, 'node_modules', '.cache', 'rubylight-ssr');
 
 /** Server-rendered markup without Svelte's hydration comments, which also sit inside a sentence with tags. */
 export const visible = (markup) => markup.replace(/<!--[\s\S]*?-->/g, '');
@@ -42,12 +44,13 @@ function computeCacheEpoch(configFile) {
   return hash.digest('hex').slice(0, 20);
 }
 
-function attachSsrCache(server, configFile) {
+function attachSsrCache(server, configFile, cacheRoot) {
   const env = server.environments?.ssr;
   if (!env || typeof env.fetchModule !== 'function') return;
   const epoch = computeCacheEpoch(configFile);
-  const uid = process.getuid?.() ?? 'win';
-  const dir = join(tmpdir(), `rubylight-web-ssr-cache-${uid}`, epoch);
+  // One slot per module and configuration. Replace stale entries atomically instead of
+  // creating a directory for each epoch or pruning files still in use by another worker.
+  const dir = join(cacheRoot, configFile === undefined ? 'default' : 'custom');
   try {
     mkdirSync(dir, { recursive: true });
   } catch {
@@ -88,7 +91,7 @@ function attachSsrCache(server, configFile) {
     }
     try {
       const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return null;
+      if (parsed?.epoch !== epoch) return null;
       if (parsed.filePath) {
         const current = getFileHash(parsed.filePath);
         if (!current || current !== parsed.fileHash) return null;
@@ -151,15 +154,14 @@ function attachSsrCache(server, configFile) {
     const seenEpoch = deliveredEpoch.get(canonicalId);
     const invalidate = Boolean(result.invalidate) || (seenEpoch !== undefined && seenEpoch !== invalidationEpoch);
     deliveredEpoch.set(canonicalId, invalidationEpoch);
-    // Keep cache metadata minimal: source content hash plus backing file path for validation.
-    writeEntry(target, { filePath, fileHash, result: { code: result.code, file: result.file, id: result.id, url: result.url } });
+    writeEntry(target, { epoch, filePath, fileHash, result: { code: result.code, file: result.file, id: result.id, url: result.url } });
     return invalidate ? { ...result, invalidate: true } : result;
   };
 }
 
 // Node runs these suites in parallel processes. Each SSR server needs its own
 // optimizer cache, and hmr:false alone does not disable Vite's WebSocket listener.
-export async function createTestServer({ configFile } = {}) {
+export async function createTestServer({ configFile, ssrCacheRoot = SSR_CACHE_ROOT } = {}) {
   const tempRoot = resolve(tmpdir());
   const cacheDir = resolve(await mkdtemp(join(tempRoot, 'rubylight-web-test-')));
   const removeCache = async () => {
@@ -181,7 +183,7 @@ export async function createTestServer({ configFile } = {}) {
       appType: 'custom',
       optimizeDeps: { noDiscovery: true, include: [] },
     });
-    attachSsrCache(server, configFile);
+    attachSsrCache(server, configFile, ssrCacheRoot);
   } catch (error) {
     await removeCache();
     throw error;

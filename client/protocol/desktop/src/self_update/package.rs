@@ -186,8 +186,9 @@ mod tests {
 
     #[test]
     fn a_star_finds_a_name_by_its_start() {
-        let dir = folder("pacman").to_string_lossy().replace('\\', "/");
-        std::fs::create_dir(format!("{dir}/nightjar-desktop-bin-8.0.1-1")).unwrap();
+        let folder = folder("pacman");
+        std::fs::create_dir(folder.join("nightjar-desktop-bin-8.0.1-1")).unwrap();
+        let dir = folder.display();
         assert!(exists(&format!("{dir}/nightjar-desktop-bin-*")));
         assert!(!exists(&format!("{dir}/nightjar-git-*")));
         assert!(!exists("/no/such/folder/*"));

@@ -1,18 +1,10 @@
 use std::fs::File;
 
 use super::*;
+use crate::tests::Folder;
 
-pub(super) fn folder(name: &str) -> PathBuf {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "nj-self-update-{}-{}-{name}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    // Windows reuses process ids: an earlier run's folder of the same name may still be there.
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+pub(super) fn folder(name: &str) -> Folder {
+    Folder::new(&format!("self-update-{name}"))
 }
 
 #[test]
@@ -732,7 +724,7 @@ fn beside_an_appimage_the_users_setup_stays() {
 }
 
 /// One young set of files proves nothing goes early; then all of it is two hours old.
-fn old_files(name: &str) -> PathBuf {
+fn old_files(name: &str) -> Folder {
     let dir = folder(name);
     for name in [
         ".nightjar-update-1-2.part",
@@ -772,7 +764,8 @@ pub(super) fn left_in(dir: &Path) -> Vec<String> {
 
 #[test]
 fn an_attempt_is_read_once_and_only_from_github() {
-    let path = folder("attempt").join("update-pending.json");
+    let dir = folder("attempt");
+    let path = dir.join("update-pending.json");
     assert_eq!(take_attempt(&path), None);
     let attempt = Attempt {
         version: "4.8.0".into(),
@@ -813,5 +806,4 @@ fn run_setup_rejects_unsafe_asset_names_and_removes_part() {
             "part must be removed on unsafe name {bad:?}"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

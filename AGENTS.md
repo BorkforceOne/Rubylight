@@ -11,6 +11,7 @@ Windows Moonlight host by [RamazanKara](https://github.com/RamazanKara/Rubylight
 - Check current code first, not notes. Settle crate, module and protocol boundaries against `docs/architecture.md` before substantial changes. Set provider, model or effort only when prompted, including for delegates.
 - One lead, at most four builders, one independent reader. Give builders disjoint scopes and focused tests. Each owns an area through device testing and returns changed paths, commit, checks, skips and risks. Do small things yourself. Authors never review their own change. Require independent read-only adversarial review before merge or release.
 - Keep one page of current state and overwrite it. For parallel work use [team claims and handoffs](docs/building.md#coordinate-a-batch). Resume with `python3 tools/dev.py team show <batch>`. One lead [watches for changes](docs/building.md#wait-for-changes). Rules live here and in skills, nowhere else.
+- Keep bulky scratch work off the system temp volume. Remove your own temporary environments, downloads and test fixtures when finished, including after failure. Retain the handoff and relevant logs. Leave other runs and shared caches alone.
 
 ## Batches
 

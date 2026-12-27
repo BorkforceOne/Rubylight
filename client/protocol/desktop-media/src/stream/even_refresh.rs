@@ -636,30 +636,44 @@ mod tests {
             .collect()
     }
 
+    // Keep every screen and seed, but let the test runner schedule each frame rate separately.
+    // The full matrix can outlive a worker's timeout on a busy build machine.
     #[test]
-    fn pictures_miss_the_screens_own_refresh() {
-        // How many of 1000 took 3.8 ms longer than the way, before and after, and what most pay (µs).
-        for (fps, before, after, longer) in [
-            (48.0, 400, 3, 0),
-            (50.0, 400, 3, 0),
-            (55.0, 12, 3, 0),
-            (60.0, 15, 10, 350),
-        ] {
-            let interval = (1e6 / fps) as u64;
-            for (way, refresh_us) in [(2_000, REFRESH), (7_000, 8_319), (7_000, 8_341)] {
-                let screen = Screen { refresh_us, ..TV };
-                let runs = runs(screen, way, |seed| {
-                    pictures_of(seed, 2_000, 1e6 / fps, 30.0)
-                });
-                let which = format!("{fps} fps, way {way}, refresh {refresh_us}");
-                let slow = both(|run| run.slower(way + 3_800) as u64, &runs);
-                assert!(slow[0] >= 4 * before, "{which}: {slow:?} late");
-                assert!(slow[1] <= 4 * after, "{which}: {slow:?} late");
-                let off = both(|run| run.uneven(interval, 4_000) as u64, &runs);
-                assert!(off[1] < off[0], "{which}: {off:?} off");
-                let delay = both(Played::mean_delay, &runs);
-                assert!(delay[1] <= delay[0] + 4 * longer, "{which}: {delay:?} µs");
-            }
+    fn pictures_miss_the_screens_own_refresh_at_48_fps() {
+        check_missed_refresh(48.0, 400, 3, 0);
+    }
+
+    #[test]
+    fn pictures_miss_the_screens_own_refresh_at_50_fps() {
+        check_missed_refresh(50.0, 400, 3, 0);
+    }
+
+    #[test]
+    fn pictures_miss_the_screens_own_refresh_at_55_fps() {
+        check_missed_refresh(55.0, 12, 3, 0);
+    }
+
+    #[test]
+    fn pictures_miss_the_screens_own_refresh_at_60_fps() {
+        check_missed_refresh(60.0, 15, 10, 350);
+    }
+
+    // How many of 1000 took 3.8 ms longer than the way, before and after, and what most pay (µs).
+    fn check_missed_refresh(fps: f64, before: u64, after: u64, longer: u64) {
+        let interval = (1e6 / fps) as u64;
+        for (way, refresh_us) in [(2_000, REFRESH), (7_000, 8_319), (7_000, 8_341)] {
+            let screen = Screen { refresh_us, ..TV };
+            let runs = runs(screen, way, |seed| {
+                pictures_of(seed, 2_000, 1e6 / fps, 30.0)
+            });
+            let which = format!("{fps} fps, way {way}, refresh {refresh_us}");
+            let slow = both(|run| run.slower(way + 3_800) as u64, &runs);
+            assert!(slow[0] >= 4 * before, "{which}: {slow:?} late");
+            assert!(slow[1] <= 4 * after, "{which}: {slow:?} late");
+            let off = both(|run| run.uneven(interval, 4_000) as u64, &runs);
+            assert!(off[1] < off[0], "{which}: {off:?} off");
+            let delay = both(Played::mean_delay, &runs);
+            assert!(delay[1] <= delay[0] + 4 * longer, "{which}: {delay:?} µs");
         }
     }
 

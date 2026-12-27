@@ -1732,7 +1732,7 @@ command=$1; shift; sign=(); rest=()
 for a in "$@"; do case $a in --gpg-*) sign+=("$a");; --*) ;; *) rest+=("$a");; esac; done
 repo=${rest[0]}
 if [ "$command" = build-import-bundle ]; then
-  arch=${rest[1]##*-}; tree=$(mktemp -d); cp "${rest[1]}" "$tree/app"
+  arch=${rest[1]##*-}; tree=$(mktemp -d "$RUNNER_TEMP/tree.XXXXXXXX"); cp "${rest[1]}" "$tree/app"
   ostree --repo="$repo" commit "${sign[@]}" -b "app/io.github.ramazankara.nightjar/${arch%.flatpak}/stable" "$tree"
 else ostree --repo="$repo" summary -u "${sign[@]}"; fi
 ''')

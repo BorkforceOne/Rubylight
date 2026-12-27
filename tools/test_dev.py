@@ -821,6 +821,26 @@ class EnvironmentAndNextest(unittest.TestCase):
                         }):
                     self.assertTrue(dev.same_path(dev.preferred_python(), alt_py))
 
+    def test_linux_cargo_checks_clean_their_scratch_and_respect_explicit_tmpdir(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        env = {'RUBYLIGHT_LOCK_DIRECTORY': str(root / 'build')}
+        seen = []
+
+        def fake_run(command, log, cwd, child, shell, json_messages):
+            folder = pathlib.Path(child['TMPDIR'])
+            (folder / 'test-output').touch()
+            seen.append(folder)
+            return 1
+
+        with mock.patch.object(dev.sys, 'platform', 'linux'), mock.patch.object(dev, '_run', fake_run):
+            for command in (['cargo', 'nextest', 'run'], ['cargo', 'test']):
+                self.assertEqual(dev.run(command, root / 'log', root, env), 1)
+                self.assertEqual(seen[-1].parent, root / 'build')
+                self.assertFalse(seen[-1].exists())
+                self.assertNotIn('TMPDIR', env)
+            dev.run(['cargo', 'test'], root / 'log', root, dict(env, TMPDIR=str(root)))
+            self.assertTrue((root / 'test-output').exists())
+
     def test_programs_come_from_the_env_path_and_a_missing_one_fails_in_its_log(self):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = pathlib.Path(directory, 'bin')

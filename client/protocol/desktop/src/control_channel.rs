@@ -333,6 +333,7 @@ mod tests {
         });
         let mut conn = Fake::new(&[b"\"disconnect\"\n"]);
         serve(&mut conn, &sender, &no_wake(), Duration::from_secs(5));
+        drop(sender);
         window.join().unwrap();
         assert_eq!(conn.output, [HELLO, b"\"no_stream\"\n"].concat());
     }
@@ -445,59 +446,57 @@ mod tests {
     }
 
     #[cfg(windows)]
-    fn place(tag: &str) -> os::Address {
-        format!(r"\\.\pipe\nightjar-ctl-test-{}-{tag}", std::process::id())
+    fn places() -> impl Fn(&str) -> os::Address {
+        |tag| format!(r"\\.\pipe\nightjar-ctl-test-{}-{tag}", std::process::id())
     }
 
-    // Linux and macOS (unix): a socket in a directory of its own, open to this user alone. Its path
-    // is short, as macOS allows 104 bytes.
+    // Linux and macOS: the closure owns the private directory for all four Unix sockets.
     #[cfg(unix)]
-    fn place(tag: &str) -> os::Address {
-        use std::os::unix::fs::DirBuilderExt;
-        let dir = std::path::Path::new("/tmp").join(format!("nj-ct-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut private = std::fs::DirBuilder::new();
-        private.mode(0o700).create(&dir).unwrap();
-        dir.join("s")
-    }
-
-    /// A window whose loop runs, until the test ends: every question in turn gets its answer.
-    fn window(at: &os::Address, answer: impl Fn(&Question) -> Answer + Send + 'static) {
-        let desk = listen_at(at.clone(), no_wake()).unwrap();
-        std::thread::spawn(move || {
-            loop {
-                while let Some(asked) = desk.next() {
-                    let answer = answer(&asked.question);
-                    asked.answer(answer);
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        });
+    fn places() -> impl Fn(&str) -> os::Address {
+        let dir = crate::link_channel::socket_folder();
+        move |tag| dir.join(tag)
     }
 
     #[test]
     fn two_windows_are_asked_over_their_real_channels_and_one_quits() {
-        let places = [place("a"), place("b"), place("c"), place("d")];
-        let ask = |question: &Question| ask_each(|slot| Some(places[slot].clone()), question);
+        let place = places();
+        let addresses = ["a", "b", "c", "d"].map(&place);
+        let ask = |question: &Question| ask_each(|slot| Some(addresses[slot].clone()), question);
         assert_eq!(ask(&Question::State), Some(Vec::new()), "no window is open");
-        for (at, host) in places.iter().zip(["u1", "u2"]) {
-            let shown = stream(host, 7, "app-7");
-            window(at, move |question| match question {
-                Question::Quit { host, game } => shown.on_quit(host, game.as_deref()),
-                _ => Answer::NoStream,
-            });
-        }
         let quit = Question::Quit {
             host: "u1".into(),
             game: Some("app-7".into()),
         };
-        assert_eq!(
-            ask(&quit),
-            Some(vec![
-                Heard::Answer(Answer::Done),
-                Heard::Answer(Answer::NoStream)
-            ])
-        );
+        std::thread::scope(|scope| {
+            for (at, host) in addresses.iter().zip(["u1", "u2"]) {
+                let shown = stream(host, 7, "app-7");
+                let (wake, ready) = channel();
+                let desk = listen_at(
+                    at.clone(),
+                    Arc::new(move || {
+                        let _ = wake.send(());
+                    }),
+                )
+                .unwrap();
+                // Each window wakes for one question and exits after answering it.
+                scope.spawn(move || {
+                    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+                    let asked = desk.next().unwrap();
+                    let answer = match &asked.question {
+                        Question::Quit { host, game } => shown.on_quit(host, game.as_deref()),
+                        _ => Answer::NoStream,
+                    };
+                    asked.answer(answer);
+                });
+            }
+            assert_eq!(
+                ask(&quit),
+                Some(vec![
+                    Heard::Answer(Answer::Done),
+                    Heard::Answer(Answer::NoStream)
+                ])
+            );
+        });
         assert_eq!(
             ask_each(|_| None, &quit),
             None,
@@ -507,6 +506,7 @@ mod tests {
 
     #[test]
     fn a_window_whose_loop_stands_still_is_silent_and_does_nothing_later() {
+        let place = places();
         let at = place("still");
         let desk = listen_at(at.clone(), no_wake()).unwrap();
         assert_eq!(ask_at(&at, &Question::Disconnect), Some(Heard::Silent));

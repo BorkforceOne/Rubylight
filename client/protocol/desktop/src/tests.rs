@@ -1328,6 +1328,77 @@ fn record(unique_id: &str) -> config::HostRecord {
     }
 }
 
+/// A private directory owned by one test. Never reuse or remove a previous
+/// process's directory, even if its process id has been recycled.
+pub(crate) struct Folder(std::path::PathBuf);
+
+impl Folder {
+    pub(crate) fn new(name: &str) -> Self {
+        Self::new_in(&std::env::temp_dir(), name)
+    }
+
+    pub(crate) fn new_in(base: &std::path::Path, name: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let base = base.canonicalize().unwrap();
+        let builder = &mut std::fs::DirBuilder::new();
+        // On Linux and macOS only this user may enter the test socket directory.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = base.join(format!("nj-{name}-{}-{n}", std::process::id()));
+            match builder.create(&dir) {
+                Ok(()) => return Self(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("creating {}: {e}", dir.display()),
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Folder {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Folder {
+    fn as_ref(&self) -> &std::path::Path {
+        self
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0)
+            && e.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("cleaning {}: {e}", self.0.display());
+        }
+    }
+}
+
+#[test]
+fn temporary_folders_keep_other_cases_intact_and_clean_up_on_unwind() {
+    let other = Folder::new("scope");
+    let dir = Folder::new("scope");
+    let path = dir.to_path_buf();
+    std::fs::write(dir.join("leftover"), b"partial download").unwrap();
+    let result = std::panic::catch_unwind(move || {
+        let _dir = dir;
+        panic!("test interrupted");
+    });
+    assert!(result.is_err());
+    assert!(!path.exists());
+    assert!(other.is_dir());
+}
+
 fn temp_store(tag: &str) -> (config::Store, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("nightjar-main-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
