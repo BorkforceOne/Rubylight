@@ -34,6 +34,11 @@ Xbox360Controller.java and UsbDriverService.java under
 client/app/src/main/java/com/limelight/binding/input/driver/. The Moonlight
 Android attribution below applies.
 
+Rubylight updated Nonary's Sunshine Playnite Connector (Vibepollo 2.0.0,
+GPL-3.0) on 2026-12-27. The staged SunshinePlaynite.psm1 now reports the
+selected play action on game start and reconnect. rust/release/playnite_action.py
+inserts rust/release/playnite_started.ps1 and updates extension.yaml.
+
 Modifications to ported code on 2026-12-26
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
