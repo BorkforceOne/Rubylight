@@ -55,6 +55,16 @@ running on the desktop. Launch it from the client. Rubylight gives the game a he
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
+The [optional Rubylight Gamescope package](../packaging/gamescope/README.md)
+can follow the game's frame timing and keep fractional rates such as 59.94 Hz.
+Set `RUBYLIGHT_GAMESCOPE=1` in the host's environment and restart the host.
+Keep system Gamescope installed. Set the variable to `0` or remove it to use
+the system version again. If the private package is missing or incomplete,
+Rubylight logs the reason and uses system Gamescope. Start a new game session
+after switching versions. For HDR, enable HDR on the client before starting
+the game. The game needs a compatible Vulkan layer and the capture path must
+negotiate 10-bit BT.2020 PQ buffers.
+
 A Steam game from the library starts there with Steam's desktop client, whose own questions
 show in the stream too. For Steam’s controller interface choose the built-in Steam Big Picture entry.
 The picture is black until the first window opens. Without the controller interface, a window

@@ -1,0 +1,1 @@
+- The optional Rubylight Gamescope package lets private Linux games follow the game's frame timing, keep rates such as 59.94 Hz and use HDR with a compatible client. System Gamescope remains the default.

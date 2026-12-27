@@ -30,7 +30,7 @@ fn profile(home: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn wrap(command: &mut Command, name: &str) -> Result<()> {
+pub(super) fn wrap(command: &mut Command, name: &str, layer: Option<&Path>) -> Result<()> {
     for program in ["/usr/bin/bwrap", "/usr/bin/dbus-run-session"] {
         ensure!(
             Path::new(program).is_file(),
@@ -51,7 +51,8 @@ pub(super) fn wrap(command: &mut Command, name: &str) -> Result<()> {
             "rubylight-steam",
         ])
         .arg(private)
-        .arg(home);
+        .arg(home)
+        .arg(layer.unwrap_or_else(|| Path::new("")));
     Ok(())
 }
 

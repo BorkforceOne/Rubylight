@@ -1,5 +1,7 @@
 //! A private gamescope for one app. The compositor stays in the app's job, so stopping a
 //! launch ends its display, game and launchers together, even across a disconnect.
+mod compositor;
+
 use super::{Job, Lifetime, Process};
 use crate::process::{
     CommandCancellation, command_arguments, command_target, find_program,
@@ -215,14 +217,13 @@ impl Process {
         };
         let width: u32 = value("SUNSHINE_CLIENT_WIDTH")?.parse()?;
         let height: u32 = value("SUNSHINE_CLIENT_HEIGHT")?.parse()?;
-        let fps = Rate::parse(value("SUNSHINE_CLIENT_FPS")?)?.0.div_ceil(1000);
+        let rate = Rate::parse(value("SUNSHINE_CLIENT_FPS")?)?;
+        let fps = rate.0.div_ceil(1000);
         ensure!(
             (1..=16384).contains(&width) && (1..=16384).contains(&height) && fps > 0,
             "Invalid gamescope display mode"
         );
         let mode = (width, height, fps);
-        // A second vblank gives low-rate games another chance to finish before capture.
-        let refresh = if fps <= 60 { fps * 2 } else { fps };
         let (width, height, fps) = (width.to_string(), height.to_string(), fps.to_string());
         let job = Job::gamescope()?;
         let profile = app
@@ -230,11 +231,13 @@ impl Process {
             .get("gamescope-steam-profile")
             .and_then(serde_json::Value::as_str);
         let (program, args, steam) = game(&app.cmd, action, profile.is_some())?;
-        let mut command = Command::new(gamescope);
+        let hdr = environment
+            .get("SUNSHINE_CLIENT_HDR")
+            .is_some_and(|s| s == "true");
+        let (mut command, layer) = compositor::launch(gamescope, rate, hdr);
         command
             .args(["--backend", "headless", "--expose-wayland"])
-            .args(["-W", &width, "-H", &height, "-w", &width, "-h", &height])
-            .args(["-r", &refresh.to_string(), "--framerate-limit", &fps]);
+            .args(["-W", &width, "-H", &height, "-w", &width, "-h", &height]);
         match steam {
             Some(Steam::Controller) => {
                 command.arg("-e");
@@ -255,7 +258,7 @@ impl Process {
             .arg(format!("PULSE_SINK={sink}"))
             .arg(format!("PIPEWIRE_NODE={sink}"));
         if let Some(name) = profile {
-            super::steam_profile::wrap(&mut command, name)?;
+            super::steam_profile::wrap(&mut command, name, layer.as_deref())?;
         }
         command.arg(program).args(args);
         for key in ["DXVK_FRAME_RATE", "VKD3D_FRAME_RATE"] {

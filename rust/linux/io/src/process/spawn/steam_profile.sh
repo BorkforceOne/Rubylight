@@ -1,12 +1,21 @@
 # Embedded by steam_profile.rs. Gamescope, never the desktop, set these two names.
-profile=$1 home=$2
-shift 2
+profile=$1 home=$2 layer=$3
+shift 3
 display=${DISPLAY#:}
 case "$display" in ''|*[!0-9]*) exit 1 ;; esac
 case "$WAYLAND_DISPLAY" in ''|.|..|*/*) exit 1 ;; esac
 socket=/tmp/.X11-unix/X$display
 runtime=$XDG_RUNTIME_DIR
 set -- -- /usr/bin/dbus-run-session -- "$@"
+# Recreate just this session's Vulkan layer after --clearenv. A user-local
+# package may live outside the profile, so bind only its two files.
+if [ -n "$layer" ]; then
+    set -- --ro-bind "$layer/wsi.so" /run/rubylight-wsi/wsi.so \
+        --ro-bind "$layer/wsi.json" /run/rubylight-wsi/wsi.json \
+        --setenv VK_ADD_IMPLICIT_LAYER_PATH /run/rubylight-wsi \
+        --setenv GAMESCOPE_WAYLAND_DISPLAY "$WAYLAND_DISPLAY" \
+        --setenv ENABLE_GAMESCOPE_WSI 1 --setenv DISABLE_GAMESCOPE_WSI 1 "$@"
+fi
 for gpu in /dev/nvidia[0-9]*; do
     if [ -c "$gpu" ]; then set -- --dev-bind "$gpu" "$gpu" "$@"; fi
 done
