@@ -668,15 +668,31 @@ pub(super) fn cancel_app(
     {
         return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
     }
+    // A vanished game or a return to a parked game still means the original
+    // target is gone. But a launch can pass its last cancellation check and
+    // publish after an empty snapshot. We cannot claim it stopped or adopt it
+    // as the target, even when the owner is the same.
+    let changed = || {
+        if target.generation.is_none() && target.returns == h.quick_suspend.returns() {
+            xml(
+                409,
+                &[("cancel", "0".into())],
+                Some("The running game changed.".into()),
+            )
+        } else {
+            xml(200, &[("cancel", "1".into())], None)
+        }
+    };
     if !target.matches(&h) {
-        return xml(200, &[("cancel", "1".into())], None);
+        return changed();
     }
     // A Quit during the device's own launch stops only that launch.
     h.stop_launch_at(Some(&target), |device| same_device(device, &client.uuid));
     let _transition = h.launch_transition.lock().unwrap();
-    if !target.matches(&h)
-        || quit_nucleus_player(&h, &client.uuid, false, true, Some(&target)).is_some()
-    {
+    if !target.matches(&h) {
+        return changed();
+    }
+    if quit_nucleus_player(&h, &client.uuid, false, true, Some(&target)).is_some() {
         return xml(200, &[("cancel", "1".into())], None);
     }
     if remote_game(&h).is_none() {

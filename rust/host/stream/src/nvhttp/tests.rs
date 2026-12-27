@@ -95,6 +95,48 @@ fn stock_cancel_can_report_busy_while_the_app_lock_is_still_held() {
 }
 
 #[tokio::test]
+async fn stock_cancel_does_not_claim_a_game_published_after_its_snapshot_stopped() {
+    use std::time::{Duration, Instant};
+
+    for queued in [true, false] {
+        let f = crate::state::test_support::Fixture::new();
+        let h = &f.host;
+        let client = f.client(butterpollo_session::state::LAUNCH_APPS);
+        let turn = h.transition().unwrap();
+        let started = h.launch_started(&client.uuid);
+        assert!(!h.launch_stopped()); // The launch's last check before publication.
+        let target = super::QuitTarget::capture(h).unwrap();
+        let host = h.clone();
+        let connection = f.connection(true);
+        let cancel = move || super::quit::cancel_app(host, connection, Some(target));
+        let publish = || {
+            running_app(&f, &client.uuid);
+            drop(started);
+            drop(turn);
+        };
+        let response = if queued {
+            publish();
+            cancel()
+        } else {
+            // Make the signal arrive in the gap between check and publication.
+            let worker = std::thread::spawn(cancel);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !h.launch_stopped() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the preparation was never signalled"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            publish();
+            worker.join().unwrap()
+        };
+        assert_cancel(response, 409).await;
+        assert!(h.current_app.lock().unwrap().is_some());
+    }
+}
+
+#[tokio::test]
 async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
