@@ -233,16 +233,25 @@ fn lease_setting<T: PartialEq + Copy>(
     slot: &mut Option<(T, T)>,
     current: T,
     requested: T,
-    journal: impl FnOnce(T, T) -> Result<()>,
+    mut journal: impl FnMut(T, T) -> Result<()>,
     set: impl FnOnce(T) -> Result<()>,
 ) -> Result<bool> {
     if plan(users, None, &current, &requested) == Plan::Keep {
         return Ok(false);
     }
+    let recorded = *slot;
     journal(current, requested)?;
-    let original = slot.map_or(current, |(original, _)| original);
+    let original = recorded.map_or(current, |(original, _)| original);
     *slot = Some((original, requested));
-    set(requested)?;
+    if let Err(error) = set(requested) {
+        // Refused over an earlier change: the display keeps that one, and teardown and
+        // recovery must find it to put the original back.
+        if let Some((_, applied)) = recorded {
+            *slot = recorded;
+            journal(applied, applied)?;
+        }
+        return Err(error);
+    }
     Ok(true)
 }
 /// A display's rotation, as `DISPLAYCONFIG_ROTATION` (1 upright to 4, 270°).
@@ -298,7 +307,7 @@ fn lease_hdr(
     chosen: &Monitor,
     requested: Option<bool>,
     left: Option<(bool, bool)>,
-    journal: impl FnOnce(bool, bool) -> Result<()>,
+    mut journal: impl FnMut(bool, bool) -> Result<()>,
     set: impl FnOnce(&Monitor, bool) -> Result<()>,
 ) -> Result<bool> {
     match hdr_action(chosen.hdr_supported, chosen.hdr_enabled, requested) {
@@ -334,13 +343,21 @@ fn lease_hdr(
                         previous,
                         "turned HDR off for the stream"
                     ),
-                    Err(error) => tracing::warn!(
-                        output = %chosen.display_name,
-                        previous,
-                        applied = enabled,
-                        error = %format!("{error:#}"),
-                        "could not change HDR for the stream; it starts with the display as it is, an HDR stream in SDR"
-                    ),
+                    Err(error) => {
+                        if left.is_some() {
+                            // The display keeps what the earlier stream left on it: teardown
+                            // must find that state to put the original back.
+                            settings.color = Some((chosen.clone(), previous, on));
+                            journal(on, on)?;
+                        }
+                        tracing::warn!(
+                            output = %chosen.display_name,
+                            previous,
+                            applied = enabled,
+                            error = %format!("{error:#}"),
+                            "could not change HDR for the stream; it starts with the display as it is, an HDR stream in SDR"
+                        );
+                    }
                 }
                 // Kept for teardown: Windows can still have the request.
                 return Ok(result.is_ok());
