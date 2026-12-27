@@ -41,6 +41,31 @@ pub(super) fn within<T: Send + 'static>(
         .unwrap_or_else(|_| Err(format!("no answer within {} ms", wait.as_millis())))
 }
 
+/// A full refresh waits for both sets of answers before publishing the games. Open Play
+/// uses the session as its final check for another player, so always read it after both.
+fn read_native_details<T: Send, U, S>(
+    parallel: bool,
+    wake: impl Fn() -> T + Sync,
+    details: impl FnOnce() -> U,
+    session: impl FnOnce() -> S,
+) -> (T, U, S) {
+    let (wake, details) = if parallel {
+        std::thread::scope(|scope| {
+            let Ok(worker) = std::thread::Builder::new()
+                .name("pc-wake".into())
+                .spawn_scoped(scope, &wake)
+            else {
+                return (wake(), details());
+            };
+            let current = details();
+            (worker.join().expect("PC wake worker panicked"), current)
+        })
+    } else {
+        (wake(), details())
+    };
+    (wake, details, session())
+}
+
 impl Hosts {
     /// Reads the native API of a paired, online PC that has it: the session every time, the
     /// permissions and library when they are due (or `force`). Does nothing while a read runs.
@@ -105,67 +130,81 @@ impl Hosts {
                 } else {
                     (None, None)
                 };
-                let wake = capabilities.as_ref().and_then(|c| {
-                    if !c.capabilities.features.iter().any(|f| f == feature::WAKE) {
-                        return Some((Vec::new(), Vec::new()));
-                    }
-                    match client.wake() {
-                        // Keep the last working adapters if the PC is still
-                        // bringing up its network after resume.
-                        Ok(wake) => {
-                            Some(crate::wol::targets(&wake)).filter(|(macs, _)| !macs.is_empty())
-                        }
-                        Err(e) => {
-                            eprintln!("nightjar: wake targets not read: {}", describe(&e));
-                            None
-                        }
-                    }
-                });
-                let wake_relay = capabilities.as_ref().and_then(|c| {
-                    let offered = server_caps.with_native(c).has(Feature::AwayWakeRelay);
-                    super::wake_relay::fetch_sync(&client, offered)
-                });
-                let update = capabilities.as_ref().and_then(|c| {
-                    if !c
-                        .capabilities
-                        .features
-                        .iter()
-                        .any(|f| f == nightjar_core::http::FEATURE_UPDATE)
-                    {
-                        return None;
-                    }
-                    client
-                        .host_update()
-                        .map_err(|e| eprintln!("nightjar: host update not read: {}", describe(&e)))
-                        .ok()
-                });
-                let pairing_requests = if capabilities
+                let reads_wake = capabilities
                     .as_ref()
-                    .map_or(approves, NativeCapabilities::may_approve_pairing)
-                {
-                    client
-                        .pairing_requests()
-                        .map(|r| r.requests)
-                        .unwrap_or_else(|e| {
-                            eprintln!(
-                                "nightjar: devices waiting to pair not read: {}",
-                                describe(&e)
-                            );
-                            Vec::new()
-                        })
-                } else {
-                    Vec::new()
-                };
-                let work_control_offered = capabilities.as_ref().map_or(
+                    .is_some_and(|c| c.has_feature(feature::WAKE));
+                let reads_relay = capabilities
+                    .as_ref()
+                    .is_some_and(|c| server_caps.with_native(c).has(Feature::AwayWakeRelay));
+                let reads_update = capabilities
+                    .as_ref()
+                    .is_some_and(|c| c.has_feature(feature::UPDATE));
+                let reads_pairing = capabilities
+                    .as_ref()
+                    .map_or(approves, NativeCapabilities::may_approve_pairing);
+                let reads_workstation = capabilities.as_ref().map_or(
                     prev_work_control,
                     NativeCapabilities::offers_workstation_control,
                 );
-                let workstation_status = if work_control_offered {
-                    Some(client.workstation_status().map_err(|e| describe(&e)))
-                } else {
-                    None
+                let wake_details = || {
+                    if !full {
+                        return (None, None);
+                    }
+                    let wake = if reads_wake {
+                        match client.wake() {
+                            // Keep the last working adapters if the PC is still
+                            // bringing up its network after resume.
+                            Ok(wake) => Some(crate::wol::targets(&wake))
+                                .filter(|(macs, _)| !macs.is_empty()),
+                            Err(e) => {
+                                eprintln!("nightjar: wake targets not read: {}", describe(&e));
+                                None
+                            }
+                        }
+                    } else {
+                        Some((Vec::new(), Vec::new()))
+                    };
+                    let wake_relay = super::wake_relay::fetch_sync(&client, reads_relay);
+                    (wake, wake_relay)
                 };
-                let session = client.session().map_err(|e| describe(&e));
+                let details = || {
+                    let update = if reads_update {
+                        client
+                            .host_update()
+                            .map_err(|e| {
+                                eprintln!("nightjar: host update not read: {}", describe(&e))
+                            })
+                            .ok()
+                    } else {
+                        None
+                    };
+                    let pairing_requests = if reads_pairing {
+                        client
+                            .pairing_requests()
+                            .map(|r| r.requests)
+                            .unwrap_or_else(|e| {
+                                eprintln!(
+                                    "nightjar: devices waiting to pair not read: {}",
+                                    describe(&e)
+                                );
+                                Vec::new()
+                            })
+                    } else {
+                        Vec::new()
+                    };
+                    let workstation_status = if reads_workstation {
+                        Some(client.workstation_status().map_err(|e| describe(&e)))
+                    } else {
+                        None
+                    };
+                    (update, pairing_requests, workstation_status)
+                };
+                let parallel = (reads_wake || reads_relay)
+                    && (reads_update || reads_pairing || reads_workstation);
+                let ((wake, wake_relay), (update, pairing_requests, workstation_status), session) =
+                    read_native_details(parallel, wake_details, details, || {
+                        client.session().map_err(|e| describe(&e))
+                    });
                 // Without a library in this read, a failed session is the whole failure; with
                 // one, Home still has the games and shows the session error beside them.
                 match (&session, full) {
@@ -884,6 +923,46 @@ pub(super) fn completed_action(control: AppControl, error: &nightjar_core::http:
     known
         .iter()
         .any(|known| message.eq_ignore_ascii_case(known))
+}
+
+#[cfg(test)]
+mod native_read_tests {
+    use super::*;
+
+    #[test]
+    fn session_sees_a_player_who_started_during_the_slow_wake_read() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let playing = AtomicBool::new(false);
+        let timeout = Duration::from_secs(5);
+        let (started, ready) = channel();
+        let (release, wait) = channel();
+        let wait = Mutex::new(wait);
+        let answers = read_native_details(
+            true,
+            || {
+                started.send(()).unwrap();
+                wait.lock().unwrap().recv_timeout(timeout).unwrap();
+                playing.store(true, Ordering::SeqCst);
+                Err::<(), _>("wake unavailable")
+            },
+            || {
+                ready.recv_timeout(timeout).unwrap();
+                release.send(()).unwrap();
+                "updated"
+            },
+            || playing.load(Ordering::SeqCst),
+        );
+        assert_eq!(answers, (Err("wake unavailable"), "updated", true));
+    }
+
+    #[test]
+    fn routine_session_poll_stays_on_its_pc_worker() {
+        let here = || std::thread::current().id();
+        assert_eq!(
+            read_native_details(false, here, here, here),
+            (here(), here(), here())
+        );
+    }
 }
 
 #[cfg(test)]
