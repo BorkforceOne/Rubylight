@@ -1,0 +1,120 @@
+Round whole-buffer clears and copies only for Mesa's Intel driver.
+Adapted 2026-12-27 for RamazanKara/Rubylight from Punktfunk pyrowave-sys
+0025 by unom - Enrico Bühler (MIT), PyroWave by Hans-Kristian Arntzen
+(MIT). Keep the original payload bounds and the public API.
+
+diff --git a/pyrowave_encoder.cpp b/pyrowave_encoder.cpp
+--- a/pyrowave_encoder.cpp
++++ b/pyrowave_encoder.cpp
+@@ -10,2 +10,4 @@
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ 
+@@ -15,2 +17,16 @@
+ using namespace Vulkan;
++
++// ANV factors whole copies into rectangular surfaces on the CPU. Padding
++// to one full 16384-dword row keeps the divisor search short.
++static constexpr VkDeviceSize allocation_size(VkDriverId driver, VkDeviceSize size)
++{
++	return driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ?
++	       (size + 65535) & ~VkDeviceSize(65535) : size;
++}
++
++static_assert(allocation_size(VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, 65537) == 131072, "round up");
++static_assert(allocation_size(VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, 65536) == 65536, "aligned");
++static_assert(allocation_size(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 65537) == 65537, "Windows");
++static_assert(allocation_size(VK_DRIVER_ID_MESA_RADV, 65537) == 65537, "RADV");
++static_assert(allocation_size(VK_DRIVER_ID_NVIDIA_PROPRIETARY, 65537) == 65537, "NVIDIA");
+ 
+@@ -90,3 +106,8 @@
+ 
+-	void init_block_meta() override;
++	void init_block_meta() override;
++	VkDriverId allocation_driver = {};
++	VkDeviceSize whole_buffer_size(VkDeviceSize size) const
++	{
++		return allocation_size(allocation_driver, size);
++	}
+ 
+@@ -179,3 +200,10 @@
+ {
+-	WaveletBuffers::init_block_meta();
++	WaveletBuffers::init_block_meta();
++	allocation_driver = device->get_device_features().driver_id;
++	if (allocation_driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA &&
++	    std::getenv("RUBYLIGHT_PYROWAVE_DISABLE_INTEL_PADDING"))
++	{
++		allocation_driver = {};
++		std::fprintf(stderr, "PyroWave: Intel buffer padding disabled by environment.\n");
++	}
+ 
+@@ -201,12 +229,13 @@
+ 
+-	info.size = block_count_32x32 * sizeof(uint32_t);
+-	quant_buffer = device->create_buffer(info);
+-	device->set_name(*quant_buffer, "quant-buffer");
+-
+-	info.size = RDOBucketOffset;
+-	info.size += NumRDOBuckets * BlockSpaceSubdivision * sizeof(uint32_t);
+-	info.size += NumRDOBuckets * compute_block_count_per_subdivision(block_count_32x32) *
+-	             BlockSpaceSubdivision * sizeof(RDOperation);
+-	bucket_buffer = device->create_buffer(info);
+-	device->set_name(*bucket_buffer, "bucket-buffer");
++	info.size = whole_buffer_size(block_count_32x32 * sizeof(uint32_t));
++	quant_buffer = device->create_buffer(info);
++	device->set_name(*quant_buffer, "quant-buffer");
++
++	info.size = RDOBucketOffset;
++	info.size += NumRDOBuckets * BlockSpaceSubdivision * sizeof(uint32_t);
++	info.size += NumRDOBuckets * compute_block_count_per_subdivision(block_count_32x32) *
++	             BlockSpaceSubdivision * sizeof(RDOperation);
++	info.size = whole_buffer_size(info.size);
++	bucket_buffer = device->create_buffer(info);
++	device->set_name(*bucket_buffer, "bucket-buffer");
+ }
+@@ -1306,2 +1335,7 @@
+ 
++uint64_t Encoder::whole_buffer_size(uint64_t size) const
++{
++	return impl->whole_buffer_size(size);
++}
++
+ uint64_t Encoder::get_meta_required_size() const
+diff --git a/pyrowave_encoder.hpp b/pyrowave_encoder.hpp
+--- a/pyrowave_encoder.hpp
++++ b/pyrowave_encoder.hpp
+@@ -44,3 +44,4 @@
+ 
+-	uint64_t get_meta_required_size() const;
++	uint64_t whole_buffer_size(uint64_t size) const;
++	uint64_t get_meta_required_size() const;
+ 
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -1042,6 +1042,6 @@
+ 
+-	bufinfo.size = encoder->encoder.get_meta_required_size();
+-	bufinfo.domain = BufferDomain::CachedHost;
+-	if (!context.queued_meta || context.queued_meta->get_create_info().size < bufinfo.size)
+-		context.queued_meta = device->create_buffer(bufinfo);
++	bufinfo.size = encoder->encoder.whole_buffer_size(encoder->encoder.get_meta_required_size());
++	bufinfo.domain = BufferDomain::CachedHost;
++	if (!context.queued_meta || context.queued_meta->get_create_info().size < bufinfo.size)
++		context.queued_meta = device->create_buffer(bufinfo);
+ 
+@@ -1063,6 +1063,6 @@
+ 
+-	bufinfo.size = target_bitstream_size + encoder->encoder.get_meta_required_size();
+-	bufinfo.domain = BufferDomain::CachedHost;
+-	if (!context.queued_bitstream || context.queued_bitstream->get_create_info().size < bufinfo.size)
+-		context.queued_bitstream = device->create_buffer(bufinfo);
++	bufinfo.size = encoder->encoder.whole_buffer_size(target_bitstream_size + encoder->encoder.get_meta_required_size());
++	bufinfo.domain = BufferDomain::CachedHost;
++	if (!context.queued_bitstream || context.queued_bitstream->get_create_info().size < bufinfo.size)
++		context.queued_bitstream = device->create_buffer(bufinfo);
+ 
+--
+Rubylight
