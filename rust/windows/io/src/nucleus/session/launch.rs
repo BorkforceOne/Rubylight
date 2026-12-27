@@ -221,6 +221,25 @@ pub fn open(folder: &Path) -> Result<Opened> {
     Ok(Opened(process))
 }
 
+/// A one-screen library entry starts the helper as an ordinary app. The
+/// setup window might have been opened again since the entry was saved.
+/// Leave it alone, and give new launches the same writable cache as setup.
+pub fn split_screen_environment(
+    extra: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    split_screen_environment_for(extra, running()?)
+}
+
+pub(super) fn split_screen_environment_for(
+    extra: &BTreeMap<String, String>,
+    opened: Option<u32>,
+) -> Result<BTreeMap<String, String>> {
+    if let Some(pid) = opened {
+        bail!(already_running(pid));
+    }
+    environment(extra)
+}
+
 /// WebView2 starts its browser without administrator rights even for an
 /// elevated Nucleus Co-op, so that browser could not write the hub view's
 /// data folder (`webview\cache` in Nucleus' Administrators-only folder) and

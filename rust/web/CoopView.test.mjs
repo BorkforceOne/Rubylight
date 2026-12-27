@@ -312,7 +312,9 @@ test('split screen starts a fresh, unsaved app only for the checked game', () =>
   assert.equal(draft.record()['allow-client-commands'], false);
   assert.match(html(ready), /Set up split screen/);
   assert.equal(home.splitScreenApp(ready, 'other'), null);
-  for (const unavailable of [status(), { ...ready, elevates: false }, { ...ready, available: false },
+  const opened = { ...ready, opened: true };
+  assert.match(html(opened), /Close the co-op helper/);
+  for (const unavailable of [status(), opened, { ...ready, elevates: false }, { ...ready, available: false },
     status({ elevates: true }, { ...ready.games[0], status: 'anti_cheat' })]) {
     assert.equal(home.splitScreenApp(unavailable, 'portal'), null);
     assert.doesNotMatch(html(unavailable), /Set up split screen/);

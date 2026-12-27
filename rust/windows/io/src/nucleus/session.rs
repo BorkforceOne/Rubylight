@@ -38,7 +38,7 @@ mod runner;
 
 pub use launch::{
     Elevated, Opened, Unelevated, already_running, needs_administrator, open, running,
-    steam_environment,
+    split_screen_environment, steam_environment,
 };
 
 use diagnostics::Crashlog;

@@ -25,6 +25,22 @@ fn webview2_keeps_its_data_in_the_users_own_folder() {
 }
 
 #[test]
+fn split_screen_keeps_game_settings_and_uses_the_console_users_webview_folder() {
+    let extra = BTreeMap::from([("SDL_JOYSTICK_RAWINPUT".to_string(), "0".to_string())]);
+    let busy = split_screen_environment_for(&extra, Some(123)).unwrap_err();
+    assert_eq!(busy.to_string(), already_running(123));
+    let env = split_screen_environment_for(&extra, None).unwrap();
+    let local = crate::user_folder::console_local_app_data()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        Path::new(&env["WEBVIEW2_USER_DATA_FOLDER"]),
+        local.join("Butterpollo").join("nucleus-webview")
+    );
+    assert_eq!(env["SDL_JOYSTICK_RAWINPUT"], "0");
+}
+
+#[test]
 fn a_steam_games_app_id_joins_webview2s_folder() {
     // Nucleus needs both: WebView2's folder for its window, and the app
     // id so a Steam game it starts by its .exe doesn't restart via Steam.

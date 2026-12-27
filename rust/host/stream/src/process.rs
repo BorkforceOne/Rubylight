@@ -857,10 +857,24 @@ impl RunningApp {
             } else {
                 app.cmd.clone()
             };
+            let elevated = app_bool(app, "elevated", false);
+            #[cfg(windows)]
+            let game_environment = if elevated
+                && Path::new(target).file_name().is_some_and(|name| {
+                    name.eq_ignore_ascii_case(butterpollo_session::nucleus::install::EXECUTABLE)
+                }) {
+                std::borrow::Cow::Owned(
+                    butterpollo_win_io::nucleus::session::split_screen_environment(
+                        &game_environment,
+                    )?,
+                )
+            } else {
+                game_environment
+            };
             running.child = Some(Process::shell(
                 &command,
                 directory(&running.working),
-                app_bool(app, "elevated", false),
+                elevated,
                 &game_environment,
             )?);
         }
