@@ -113,7 +113,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
     /** The press on Home that opened this page, until the page knows how its PC is ({@link #actOnHomeWake}). */
     private boolean wakePressedOnHome;
     private NvApp wakeGame;
-    private GameAction wakeTarget;
+    private GameAction startTarget;
     Auto auto = Auto.OFF;
     /** The way the device was held when the page was laid out. */
     private int laidOutFor;
@@ -527,6 +527,10 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         final int starVersion = favouriteVersion, hideVersion = hiddenVersion;
         final boolean online = computer.state == ComputerDetails.State.ONLINE;
         final boolean nativeHost = computer.caps.has(HostCapabilities.Feature.NATIVE_API);
+        // A session retry must still refer to the pairing that began the automatic read.
+        if (refresh && online && auto == Auto.GOING && startTarget == null) {
+            startTarget = new GameAction(computer, feed.binder());
+        }
         if (refresh) {
             views.setLoading(true);
         }
@@ -631,9 +635,14 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
                 if (isWakeWaiting() || (auto == Auto.GOING && !live)) return;
                 boolean actOnAuto = auto == Auto.GOING && !openPlay.autoActed;
                 if (playWhenReady || actOnAuto) {
-                    // A retry after an unreadable session still belongs to the PC we woke.
+                    int issue = 0;
+                    if (startTarget != null) {
+                        // Open Play can still wait for a poll or wake the same PC.
+                        issue = actOnAuto && !playWhenReady
+                                ? startTarget.pairingProblem(currentHost(), feed.binder())
+                                : startTarget.problem(currentHost(), feed.binder(), false);
+                    }
                     playWhenReady = false;
-                    int issue = wakeTarget == null ? 0 : wakeTarget.problem(currentHost(), feed.binder(), false);
                     if (issue != 0) {
                         openPlay.wakeFailed(issue, null);
                     } else if (actOnAuto) {
@@ -739,7 +748,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         generation++;
         handler.removeCallbacks(reload);
         playWhenReady = false;
-        wakeTarget = null;
+        startTarget = null;
         if (waker != null) {
             waker.cancel();
         }
@@ -762,7 +771,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             openPlay.wakeFailed(R.string.error_pc_offline, null);
             return;
         }
-        wakeTarget = new GameAction(computer, feed.binder());
+        startTarget = new GameAction(computer, feed.binder());
         if (computer.state == ComputerDetails.State.ONLINE) {
             // It woke by itself since the page was drawn: refresh, then the second press plays.
             // An automatic start has no second press: it plays once the page is fresh.

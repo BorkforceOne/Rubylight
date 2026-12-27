@@ -463,6 +463,39 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         feed.update(nativeHost("tower", "Tower", true));
         pass(1100);
         readsDone();
+        replacementPairingCannotStartOnRetry();
+    }
+
+    @Test
+    public void anAlreadyOnlinePcStillChecksThePairingWhenItRetriesTheSession() throws Exception {
+        sessionThere = SESSION_FAILS;
+        open(true, null, null);
+        loaded();
+        pass(3100);
+        readsDone();
+        replacementPairingCannotStartOnRetry();
+    }
+
+    @Test
+    public void aPcThatSleepsDuringTheSessionRetryCanStillWake() throws Exception {
+        sessionThere = SESSION_FAILS;
+        open(true, "00:11:22:33:44:55", null);
+        loaded();
+        pass(3100);
+        readsDone();
+        assertTrue(screen.model.sessionUnread);
+        unknown();
+        pass(500);
+        readsDone();
+        assertEquals(GameDetailActivity.Auto.GOING, screen.auto);
+        ComputerDetails asleep = nativeHost("tower", "Tower", false);
+        asleep.macAddress = "00:11:22:33:44:55";
+        feed.update(asleep);
+        awaitReads(2100, screen::isWakeWaiting);
+        assertTrue(screen.plays.isEmpty());
+    }
+
+    private void replacementPairingCannotStartOnRetry() throws Exception {
         assertTrue(screen.model.sessionUnread);
         assertTrue(screen.plays.isEmpty());
 
@@ -509,9 +542,9 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         open(true, null, null);
         Dialog countdown = shown();
         pass(3100);
-        // Nothing is read from here on: the service is gone, so the reload stops at its first line.
-        ReflectionHelpers.setField(feed, "binder", null);
+        // Let the post-countdown read complete before disconnecting the service.
         readsDone();
+        ReflectionHelpers.setField(feed, "binder", null);
         pass(100);
         ReflectionHelpers.callInstanceMethod(screen, "stopAutoLimit");
         ReflectionHelpers.callInstanceMethod(screen, "wakeAndPlay");
