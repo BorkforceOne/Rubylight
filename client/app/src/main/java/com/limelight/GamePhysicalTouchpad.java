@@ -258,6 +258,9 @@ final class GamePhysicalTouchpad {
                 if (pointerCount <= 1) {
                     activeFallbackTouchpad = false;
                 }
+                if (actionIndex > 0 && pointerCount == 3) {
+                    touchpadContextMap[0].middleTapAfterLift(event.getEventTime());
+                }
                 if (context == null) {
                     return false;
                 }

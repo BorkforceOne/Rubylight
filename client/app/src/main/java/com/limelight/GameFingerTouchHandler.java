@@ -447,6 +447,10 @@ final class GameFingerTouchHandler {
             for (TouchContext touchContext : touchContextMap) {
                 touchContext.setPointerCount(event.getPointerCount() - 1);
             }
+            if (actionIndex > 0 && event.getPointerCount() == 3
+                    && touchContextMap[0] instanceof TrackpadContext) {
+                ((TrackpadContext) touchContextMap[0]).middleTapAfterLift(event.getEventTime());
+            }
             if (context == null) {
                 return false;
             }
