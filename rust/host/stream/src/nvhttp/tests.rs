@@ -37,6 +37,32 @@ async fn assert_cancel(response: super::Response, status: u16) {
     );
 }
 
+#[test]
+fn stock_cancel_can_only_bind_a_preparation_already_running_at_receipt() {
+    use std::sync::atomic::Ordering;
+
+    let f = crate::state::test_support::Fixture::new();
+    let h = &f.host;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let receive = || {
+        super::quit::cancel_snapshot(
+            h,
+            h.launch_epoch.load(Ordering::Acquire),
+            h.quick_suspend.returns(),
+        )
+    };
+    // Both captures find an empty foreground and the same preparation.
+    // Only the second request arrived after that preparation started.
+    let earlier = receive();
+    let _turn = h.transition().unwrap();
+    let _launch = h.launch_started("phone");
+    assert!(rt.block_on(earlier).is_none());
+    let current = rt.block_on(receive()).unwrap();
+    assert!(current.preparing(&h.launch_cancellation().unwrap()));
+}
+
 #[tokio::test]
 async fn stock_cancel_retries_a_busy_app_but_never_follows_a_launch_between_attempts() {
     use crate::state::test_support::Fixture;

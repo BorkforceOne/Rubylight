@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::workstation::games::IsolatedStart;
-use std::sync::PoisonError;
+use std::sync::{PoisonError, atomic::Ordering};
 
 /// Also said while a device that pressed Continue here is about to take the game.
 pub(super) const QUIT_REFUSED: &str =
@@ -601,14 +601,16 @@ fn accepted(target: &rubylight_native_api::session::GameTarget) -> Response {
 /// Only retry ordinary app-lock contention. A launch already in progress may
 /// publish its game before the retry, and a separate player can leave while
 /// we wait, changing which game a legacy Quit means.
-async fn cancel_snapshot(h: &Shared) -> Option<QuitTarget> {
-    use std::sync::atomic::Ordering;
-
-    let epoch = h.launch_epoch.load(Ordering::Acquire);
-    let returns = h.quick_suspend.returns();
+pub(super) async fn cancel_snapshot(h: &Shared, epoch: u64, returns: u64) -> Option<QuitTarget> {
+    // Even the first capture reads separate games and the preparation
+    // handle after releasing current_app. Never pick up a later launch.
+    let checked = |target: QuitTarget| {
+        (target.returns == returns && h.launch_epoch.load(Ordering::Acquire) == epoch)
+            .then_some(target)
+    };
     let idle = h.transition().is_ok();
     if let Some(target) = QuitTarget::capture(h) {
-        return Some(target);
+        return checked(target);
     }
     if !idle
         || h.background_games
@@ -627,8 +629,7 @@ async fn cancel_snapshot(h: &Shared) -> Option<QuitTarget> {
         }
         let _turn = h.transition().ok()?;
         if let Some(target) = QuitTarget::capture(h) {
-            return (target.returns == returns && h.launch_epoch.load(Ordering::Acquire) == epoch)
-                .then_some(target);
+            return checked(target);
         }
     }
 }
@@ -640,7 +641,9 @@ pub(super) async fn cancel(
     // Stopping waits for the app to exit and runs its undo commands.
     // A worker can sit in the queue longer than the launch it was meant to
     // cancel. Bind the request before either the wait or authentication.
-    let target = cancel_snapshot(&h).await;
+    let epoch = h.launch_epoch.load(Ordering::Acquire);
+    let returns = h.quick_suspend.returns();
+    let target = cancel_snapshot(&h, epoch, returns).await;
     blocking(move || cancel_app(h, connection, target)).await
 }
 pub(super) fn cancel_app(
