@@ -33,7 +33,12 @@ impl std::ops::Deref for DownloadDir {
 
 impl Drop for DownloadDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Err(e) = std::fs::remove_dir_all(&self.0)
+            && e.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("cleaning {}: {e}", self.0.display());
+        }
     }
 }
 

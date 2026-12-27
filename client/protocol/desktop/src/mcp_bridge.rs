@@ -2955,10 +2955,11 @@ mod tests {
             serde_json::from_value(send_req_raw(stream, id, profile, op)).unwrap()
         }
 
-        fn temp_socket(tag: &str) -> PathBuf {
-            std::env::temp_dir()
-                .join(format!("nightjar-mcp-test-{}-{tag}", std::process::id()))
-                .join("mcp.sock")
+        fn temp_socket() -> (crate::tests::Folder, PathBuf) {
+            let dir = crate::link_channel::socket_folder();
+            // Let the bridge create its own private parent, as on first use.
+            let sock = dir.join("bridge/mcp.sock");
+            (dir, sock)
         }
 
         #[test]
@@ -2973,7 +2974,7 @@ mod tests {
 
         #[test]
         fn switching_troubleshooting_off_closes_the_socket_at_once() {
-            let sock = temp_socket("off");
+            let (_dir, sock) = temp_socket();
             let (_woken, wake) = test_waker();
             let mut cli = McpBridgeCli {
                 socket: Some(sock.clone()),
@@ -3010,12 +3011,11 @@ mod tests {
             assert_eq!(follow(&off, &cli), McpBridgeStatus::Ready);
             assert!(sock.exists());
             drop(bridge);
-            let _ = std::fs::remove_dir_all(sock.parent().unwrap());
         }
 
         #[test]
         fn disabled_by_default_rejects_control_and_unlinks_socket_on_drop() {
-            let sock = temp_socket("disabled");
+            let (_dir, sock) = temp_socket();
             let (_woken, wake) = test_waker();
             let cli = McpBridgeCli {
                 enabled: true,
@@ -3051,12 +3051,11 @@ mod tests {
             drop(client);
             drop(bridge);
             assert!(!sock.exists(), "socket file must be unlinked on Drop");
-            let _ = std::fs::remove_dir(sock.parent().unwrap());
         }
 
         #[test]
         fn approval_preemption_kill_switch_disconnect_and_hud_snapshot() {
-            let sock = temp_socket("lifecycle");
+            let (_dir, sock) = temp_socket();
             let (_woken, wake) = test_waker();
             let cfg = AgentGuardConfig {
                 enabled: true,
@@ -3370,12 +3369,11 @@ mod tests {
 
             drop(c2);
             drop(bridge);
-            let _ = std::fs::remove_dir(sock.parent().unwrap());
         }
 
         #[test]
         fn concurrent_probe_disconnect_preserves_owner_lease_and_blocks_configured_panic_hotkey() {
-            let sock = temp_socket("concurrent-probe");
+            let (_dir, sock) = temp_socket();
             let (_woken, wake) = test_waker();
             let cfg = AgentGuardConfig {
                 enabled: true,
@@ -3451,7 +3449,6 @@ mod tests {
             assert_eq!(bridge.hud_snapshot().state, AgentState::Idle);
 
             drop(bridge);
-            let _ = std::fs::remove_dir(sock.parent().unwrap());
         }
 
         #[test]
@@ -3693,10 +3690,7 @@ mod tests {
     #[test]
     fn resolve_socket_path_rejects_broad_permissions_and_symlink_dir() {
         use std::os::unix::fs::PermissionsExt;
-        let base =
-            std::env::temp_dir().join(format!("nightjar-mcp-hardening-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let base = crate::link_channel::socket_folder();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
             os_unix::resolve_socket_path(Some(&base.join("mcp.sock"))).is_err(),
@@ -3712,7 +3706,6 @@ mod tests {
             "must reject symlinked directory"
         );
         assert!(os_unix::resolve_socket_path(Some(&real.join("mcp.sock"))).is_ok());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

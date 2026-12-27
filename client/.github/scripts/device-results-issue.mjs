@@ -12,9 +12,8 @@
 // --dry-run (or DRY_RUN=1) computes everything and prints what would be written, committed,
 // commented and closed, without touching the files, git or the API.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseResults, replaceEntry, textProblems, validateResults } from '../../scripts/add-device-results.mjs';
 import { applyToDocs } from '../../scripts/device-docs.mjs';
@@ -242,11 +241,10 @@ export async function main(args) {
         }
         writeFileSync(dataFile, JSON.stringify(table, null, 2) + '\n');
         writeFileSync(docsFile, docs);
-        const message = join(mkdtempSync(join(tmpdir(), 'commit-')), 'message.txt');
         const verb = result.action === 'updated' ? 'update' : 'add';
-        writeFileSync(message, 'docs(devices): ' + verb + ' results from issue #' + n + '\n\nSigned-off-by: ' + BOT + ' <' + BOT_EMAIL + '>\n');
         git(['add', opts.data, opts.docs]);
-        git(['commit', '-F', message]);
+        git(['commit', '-m', 'docs(devices): ' + verb + ' results from issue #' + n,
+          '-m', 'Signed-off-by: ' + BOT + ' <' + BOT_EMAIL + '>']);
         git(['push', 'origin', 'HEAD:refs/heads/' + opts.branch]);
       }
     );

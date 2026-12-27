@@ -2664,6 +2664,7 @@ class NightjarAutomationScripts(unittest.TestCase):
                        GITHUB_REPOSITORY='o/r', GITHUB_RUN_ID='777', GITHUB_TOKEN='tok',
                        RUNNER_TEMP=str(root / 'rtmp'))
             (root / 'rtmp').mkdir()
+            env.update(TMPDIR=env['RUNNER_TEMP'], TEMP=env['RUNNER_TEMP'], TMP=env['RUNNER_TEMP'])
             script = str(ci.ROOT / 'client/.github/scripts/device-results-issue.mjs')
             ok = subprocess.run(['node', script, '--event', str(event), '--today', '2026-11-25'],
                                 cwd=str(work), env=env, capture_output=True, text=True, timeout=30)
@@ -2672,6 +2673,9 @@ class NightjarAutomationScripts(unittest.TestCase):
             self.assertEqual(_git(origin, 'rev-parse', 'refs/heads/main'), main_before)
             data_tip = _git(origin, 'rev-parse', 'refs/heads/device-results')
             self.assertNotEqual(data_tip, main_before)
+            self.assertEqual(_git(origin, 'log', '-1', '--format=%B', data_tip),
+                             'docs(devices): add results from issue #99\n\n'
+                             'Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>')
             self.assertIn('Pixel Test Device', _git(origin, 'show', f'{data_tip}:site/data/device-results.json'))
             self.assertEqual(len(comments), 1)
             self.assertIn('<!-- device-results-bot -->', comments[0]['body'])
@@ -2700,6 +2704,7 @@ class NightjarAutomationScripts(unittest.TestCase):
             fail = subprocess.run(['node', script, '--event', str(event2), '--today', '2026-11-25'],
                                   cwd=str(work), env=env, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(fail.returncode, 0)
+            self.assertEqual(list((root / 'rtmp').glob('commit-*')), [])
             self.assertEqual(len(comments), 1)
             self.assertIn('<!-- device-results-bot -->', comments[0]['body'])
             self.assertIn('/actions/runs/777', comments[0]['body'])
