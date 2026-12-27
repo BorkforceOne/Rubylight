@@ -257,6 +257,33 @@ impl Encoder {
             idr = true;
             plan = butterpollo_media_policy::ltr::References::disabled_keyframe_plan();
         }
+        if self
+            .unspent
+            .as_ref()
+            .is_some_and(unspent::Watch::feedback_needed)
+        {
+            let name = unspent::statistics_feedback_name(self.codec);
+            match apply(name, gpu::boolean(true)) {
+                Ok(()) => {
+                    if let Some(watch) = self.unspent.as_mut() {
+                        watch.feedback_on();
+                    }
+                    if let Some(thread) = &self.output_thread {
+                        thread.set_extract(false);
+                    }
+                }
+                Err(error) => {
+                    if let Some(watch) = self.unspent.as_mut() {
+                        watch.refuse();
+                    }
+                    tracing::warn!(
+                        %error,
+                        setting = name,
+                        "AMF statistics feedback refused; leaving the encoder alone"
+                    );
+                }
+            }
+        }
         if idr {
             apply(
                 match self.codec {
@@ -406,6 +433,9 @@ impl Encoder {
         Ok(())
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
+        if self.restart_due && self.in_flight.is_empty() {
+            return false;
+        }
         self.matches_capture_device(image)
             && (self.compute.is_none() || crate::compute::shareable(&image.texture))
     }
@@ -599,6 +629,7 @@ impl Encoder {
                 idr: true,
                 after_invalidation: false,
                 ltr_marked: plan.mark.is_some(),
+                repeat: cut.repeat,
                 frame_cap_bytes: cut.frame_cap_bytes,
                 frame_cap_target: cut.frame_cap_target,
                 skipped: plan.skipped,
@@ -628,6 +659,12 @@ impl Encoder {
     ) -> Result<Vec<Encoded>> {
         let started = Instant::now();
         let repeat = std::mem::take(&mut self.repeat);
+        if self.restart_due {
+            self.repeat = repeat;
+            let mut output = Vec::new();
+            self.poll_into(&mut output)?;
+            return Ok(output);
+        }
         // Snapshot of the recovery state for the capacity wait: a recovery
         // frame must never be shed. The authoritative resolution below still
         // runs after the wait; a recovery raised by the wait's own polls
@@ -649,6 +686,10 @@ impl Encoder {
                 return Ok(output);
             }
         };
+        if self.restart_due {
+            self.repeat = repeat;
+            return Ok(output);
+        }
         let rollover_idr = !idr
             && !self.hdr_metadata.needs_idr()
             && !self.recover
@@ -958,6 +999,7 @@ impl Encoder {
                 idr,
                 after_invalidation: plan.after_invalidation,
                 ltr_marked: plan.mark.is_some(),
+                repeat,
                 frame_cap_bytes: self.frame_cap.effective(),
                 frame_cap_target: self.frame_cap_target,
                 skipped: plan.skipped,

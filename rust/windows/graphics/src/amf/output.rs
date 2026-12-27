@@ -125,6 +125,7 @@ fn match_in_flight(
         idr: s.idr,
         after_invalidation: s.after_invalidation,
         ltr_marked: s.ltr_marked,
+        repeat: s.repeat,
         frame_cap_bytes: s.frame_cap_bytes,
         frame_cap_target: s.frame_cap_target,
         reencoded: s.reencoded,
@@ -256,7 +257,7 @@ impl Encoder {
                 output_thread::QueuedOutput::Extracted(ex) => ex.ready_at,
                 output_thread::QueuedOutput::Raw(..) => Instant::now(),
             };
-            let (pts, kind, picture_type, mut extracted_bytes, raw_buffer) = match queued {
+            let (pts, kind, picture_type, mut extracted_bytes, raw_buffer, qp) = match queued {
                 output_thread::QueuedOutput::Extracted(ex) => {
                     self.last_query = Some(AMF_RESULT_AMF_OK);
                     (
@@ -265,6 +266,7 @@ impl Encoder {
                         ex.picture_type,
                         Some(ex.bytes),
                         ptr::null_mut(),
+                        None,
                     )
                 }
                 output_thread::QueuedOutput::Raw(code, data_addr) => {
@@ -334,7 +336,19 @@ impl Encoder {
                     } else {
                         None
                     };
-                    (pts, kind, picture_type, None, buffer)
+                    let qp = if self.unspent.as_ref().is_some_and(unspent::Watch::measuring) {
+                        let mut value: AMFVariantStruct = std::mem::zeroed();
+                        let name = unspent::average_qp_name(self.codec);
+                        ((v.GetProperty.unwrap())(buffer, static_wide(name).as_ptr(), &mut value)
+                            == AMF_RESULT_AMF_OK
+                            && value.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64)
+                            .then_some(value.__bindgen_anon_1.int64Value)
+                            .and_then(|qp| u16::try_from(qp).ok())
+                            .filter(|qp| *qp <= 51)
+                    } else {
+                        None
+                    };
+                    (pts, kind, picture_type, None, buffer, qp)
                 }
             };
             let release_raw = |raw_buffer: *mut AMFBuffer| {
@@ -380,6 +394,21 @@ impl Encoder {
                     crate::frame_pool::give(bytes);
                 }
                 return Ok(more);
+            };
+            let repeat = submission.repeat;
+            let frame_qp = if self.unspent.as_ref().is_some_and(unspent::Watch::measuring) {
+                let carried = self
+                    .frame_qp
+                    .take()
+                    .filter(|(frame, _)| *frame == pts)
+                    .map(|(_, qp)| qp);
+                let frame_qp = qp.or(carried);
+                if !last && let Some(qp) = frame_qp {
+                    self.frame_qp = Some((pts, qp));
+                }
+                frame_qp
+            } else {
+                None
             };
             let latency = Some(submission.started.elapsed());
             let presentation = Some(submission.presentation);
@@ -492,6 +521,7 @@ impl Encoder {
                     );
                 }
                 self.references.encoded(idr, frame_bytes);
+                self.note_unspent_frame(frame_bytes, frame_qp, idr, repeat);
             }
             // Move the already-extracted pooled buffer directly when header repair
             // left the bytes untouched, avoiding a second copy on the session thread
@@ -624,6 +654,41 @@ impl Encoder {
             });
             Ok(more)
         }
+    }
+    /// Feeds one completed picture to the unspent-budget count and its blur or
+    /// stall evidence, requesting one host rebuild when both say so.
+    fn note_unspent_frame(
+        &mut self,
+        bytes: usize,
+        quantizer: Option<u16>,
+        idr: bool,
+        repeat: bool,
+    ) {
+        let Some(watch) = self.unspent.as_mut() else {
+            return;
+        };
+        let kbps = self.rate_control.applied_kbps();
+        let (due, bits, due_bits) = {
+            let due = watch.picture(
+                bytes,
+                quantizer.unwrap_or(0),
+                idr,
+                repeat,
+                &self.config,
+                kbps,
+            );
+            (due, watch.bits(), watch.due_bits())
+        };
+        if !due || self.restart_due {
+            return;
+        }
+        self.restart_due = true;
+        tracing::info!(
+            bits,
+            due_bits,
+            bitrate_kbps = kbps,
+            "AMD encoder's unspent rate budget is due while pictures stay blurred or too small; reopening the encoder"
+        );
     }
     /// [`dynamic::sample`]: a failed statistics pass costs the stream its
     /// dynamic metadata, never a frame.
@@ -871,6 +936,7 @@ mod output_tests {
             idr,
             after_invalidation: false,
             ltr_marked: false,
+            repeat: false,
             frame_cap_bytes: Some(100_000),
             frame_cap_target: Some(100_000),
             skipped: 0,

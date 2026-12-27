@@ -11,7 +11,7 @@ use butterpollo_media_policy::rtsp::Negotiated;
 const PICTURES: u32 = 30;
 
 #[derive(Default)]
-pub(super) struct Stall {
+pub(crate) struct Stall {
     /// New pictures skipped since the last keyframe; none once one of them was not.
     skipped: Option<u32>,
 }
@@ -19,7 +19,7 @@ pub(super) struct Stall {
 impl Stall {
     /// `real` is the encoded picture's length without padding. A `repeat` of the picture before is
     /// rightly skipped.
-    pub(super) fn picture(&mut self, real: usize, idr: bool, repeat: bool, coded: &Negotiated) {
+    pub(crate) fn picture(&mut self, real: usize, idr: bool, repeat: bool, coded: &Negotiated) {
         if idr {
             self.skipped = Some(0);
         } else if real > longest_skipped(coded) {
@@ -30,7 +30,7 @@ impl Stall {
     }
 
     /// Whether that has gone on for half a second.
-    pub(super) fn lasts(&self, coded: &Negotiated) -> bool {
+    pub(crate) fn lasts(&self, coded: &Negotiated) -> bool {
         let half = coded.fps_millihz() / 2000;
         coded.codec == 0 && self.skipped >= Some(half.max(PICTURES))
     }

@@ -220,6 +220,11 @@ pub(super) struct State {
 }
 
 impl State {
+    /// The target the driver runs at now, in Kbps.
+    pub(super) fn applied_kbps(&self) -> u32 {
+        self.applied
+    }
+
     /// The highest target a raise may ask for, in Kbps; none once the driver
     /// refused one.
     pub(super) fn raise_limit(&self) -> Option<u32> {

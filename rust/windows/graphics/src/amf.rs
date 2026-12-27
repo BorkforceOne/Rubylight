@@ -16,6 +16,7 @@ mod rate_control;
 mod repeat_cache;
 mod submit;
 mod units;
+mod unspent;
 
 use crate::text::{static_wide, to_wide};
 use crate::{
@@ -368,6 +369,7 @@ struct Submitted {
     idr: bool,
     after_invalidation: bool,
     ltr_marked: bool,
+    repeat: bool,
     frame_cap_bytes: Option<u64>,
     frame_cap_target: Option<u64>,
     reencoded: bool,
@@ -382,6 +384,7 @@ struct Submission {
     idr: bool,
     after_invalidation: bool,
     ltr_marked: bool,
+    repeat: bool,
     frame_cap_bytes: Option<u64>,
     /// The last [`Encoder::set_frame_cap`] request when it was submitted.
     frame_cap_target: Option<u64>,
@@ -521,6 +524,12 @@ pub struct Encoder {
     /// re-running the colour conversion and HDR statistics passes on static
     /// desktops.
     last_converted: Option<repeat_cache::CachedConverted>,
+    /// Unspent-budget count and evidence, only on adapters without AV1.
+    unspent: Option<unspent::Watch>,
+    /// A reopen was requested; defer through Shed until in_flight is empty.
+    restart_due: bool,
+    /// Carried average QP by PTS for a frame returned in slices.
+    frame_qp: Option<(i64, u16)>,
     #[cfg(test)]
     converted_reuses: u64,
 }

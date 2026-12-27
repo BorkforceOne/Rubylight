@@ -28,6 +28,16 @@ pub(super) fn transfer_characteristic(config: &butterpollo_media_policy::rtsp::N
         }
     }
 }
+/// The DXGI adapter descriptor of the capture device.
+fn adapter_desc(device: &Device) -> Option<windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC> {
+    let dxgi = windows::core::Interface::cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>(
+        &device.device,
+    )
+    .ok()?;
+    // SAFETY: both calls read a live DXGI object and return owned values.
+    unsafe { dxgi.GetAdapter().ok()?.GetDesc().ok() }
+}
+
 pub(super) struct OutputRange {
     pub(super) name: &'static str,
     full: bool,
@@ -465,6 +475,9 @@ impl Encoder {
                 output_thread: None,
                 repeat: false,
                 last_converted: None,
+                unspent: None,
+                restart_due: false,
+                frame_qp: None,
                 #[cfg(test)]
                 converted_reuses: 0,
             };
@@ -783,6 +796,17 @@ impl Encoder {
                 .observe(e.read(rate_control::frame_cap_name(e.codec)));
             e.dynamic = e.enable_dynamic(options);
             e.log_effective();
+            if config.codec != 2 && unspent::carries_unspent(&e._device.display.adapter) {
+                let desc = adapter_desc(&e._device);
+                let due = desc.as_ref().map_or(unspent::DUE_BITS, |d| {
+                    unspent::due_bits(config.codec, d.VendorId, d.DeviceId)
+                });
+                let cbr = unspent::is_cbr(
+                    config.codec,
+                    e.read(unspent::rate_control_name(config.codec)),
+                );
+                e.unspent = Some(unspent::Watch::new(cbr, due));
+            }
             // The component is initialized, and `Encoder::drop` joins the
             // thread before it terminates the component. Extract bitstream
             // bytes and release AMFBuffer on the output thread whenever
