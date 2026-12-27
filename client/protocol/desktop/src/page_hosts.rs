@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use nightjar_core::hosts::client_pool::PooledHostClient;
 use nightjar_core::http::native_api::capabilities::Capabilities;
+use nightjar_core::http::native_api::error::ErrorCode;
 use nightjar_core::http::native_api::radeon::{Radeon, SettingsWrite};
-use nightjar_core::http::native_api::session::{ActionId, GameTarget, Session};
+use nightjar_core::http::native_api::session::{ActionId, GameTarget, Owner, Session, State};
 use nightjar_core::http::{
     ClientIdentity, Coop, CoopJoined, Error, FileError, FileList, FolderEntries, HostCapabilities,
     HostClient, NativeCapabilities, RemoteCheck, SharedFolder, TransferCancel, Uploaded,
@@ -31,11 +32,29 @@ pub struct HostClientPage(PooledHostClient, String, Option<SessionQuit>);
 
 struct SessionQuit {
     target: crate::hosts::QuitTarget,
+    legacy_game: Option<(i32, String)>,
     base: HostCapabilities,
     native: std::sync::OnceLock<HostCapabilities>,
 }
 
 impl SessionQuit {
+    // Older hosts cannot bind Close game to a launch. Recheck the live stream
+    // before sending a Quit that Home's pre-launch snapshot could not confirm.
+    fn check_legacy_game(session: &Session, id: i32, uuid: &str) -> bool {
+        id != 0
+            && session.state == State::Streaming
+            && session.game_running
+            && session.owner == Owner::You
+            && session.app.as_ref().is_some_and(|app| {
+                app.app_id == id as u32
+                    && (uuid.is_empty() || uuid.eq_ignore_ascii_case(&app.install_id))
+            })
+            && session
+                .actions
+                .iter()
+                .any(|a| a.id == ActionId::CloseGame && a.allowed)
+    }
+
     fn check_grants(&self, read: &NativeCapabilities) {
         self.native.get_or_init(|| self.base.with_native(read));
     }
@@ -74,7 +93,17 @@ impl HostClientPage {
     }
 
     fn quit_target(&self, native: bool) -> Result<Option<&GameTarget>, Error> {
-        self.2.as_ref().ok_or(Error::Cancelled)?.quit_target(native)
+        let session = self.2.as_ref().ok_or(Error::Cancelled)?;
+        let target = session.quit_target(native)?;
+        if native
+            && let Some((id, uuid)) = &session.legacy_game
+            && !SessionQuit::check_legacy_game(&self.0.session()?, *id, uuid)
+        {
+            return Err(Error::InvalidArgument(
+                tr("The PC runs another app now. Check the screen and try again.").into(),
+            ));
+        }
+        Ok(target)
     }
 }
 
@@ -435,11 +464,22 @@ pub fn open_session_page(
         None => (None, streaming.quit_target()),
     };
     let base = streaming.plan.info.capabilities.clone();
+    let legacy_game = (exit == Some(HostExit::CloseGame)
+        && matches!(target, Ok(None))
+        && snapshot.before_launch())
+    .then(|| {
+        let info = &streaming.plan.info;
+        let (id, uuid) = streaming
+            .app()
+            .played(info.current_game, info.current_game_uuid.as_deref());
+        (id, uuid.to_owned())
+    });
     let page = session_page::Page::open(
         move || {
             let mut page = HostClientPage::new(&identity, &record, &address)?;
             page.2 = Some(SessionQuit {
                 target,
+                legacy_game,
                 base,
                 native: Default::default(),
             });
@@ -478,8 +518,29 @@ impl SessionSnapshot {
         }
     }
 
+    // The launcher stops polling while streaming. Its last answer can predate
+    // the successful launch. Only that specific Close game refusal is obsolete.
+    fn before_launch(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            let close = session.actions.iter().find(|a| a.id == ActionId::CloseGame);
+            match close.and_then(|a| a.reason) {
+                Some(ErrorCode::NoSession) => session.state == State::Idle,
+                Some(ErrorCode::SessionBusy) => {
+                    matches!(session.state, State::Preparing | State::Launching)
+                }
+                _ => false,
+            }
+        })
+    }
+
     fn exits(&self, host_id: u64, target: &crate::hosts::QuitTarget) -> Vec<HostExit> {
-        session_page::stream_exits(self.hints(host_id), self.session.as_ref(), target)
+        session_page::stream_actions(self.hints(host_id), self.session.as_ref(), target)
+            .into_iter()
+            .filter(|entry| {
+                entry.blocked.is_none() || entry.exit == HostExit::CloseGame && self.before_launch()
+            })
+            .map(|entry| entry.exit)
+            .collect()
     }
 }
 
@@ -569,6 +630,7 @@ mod tests {
             let session = SessionQuit {
                 base: HostCapabilities::from_evidence(fields.clone()),
                 target: Ok(Some(target.clone())),
+                legacy_game: None,
                 native: Default::default(),
             };
             let mut read = crate::hosts::tests::native_caps(&["session.targeted_quit"], false);
@@ -592,6 +654,7 @@ mod tests {
             let session = SessionQuit {
                 base: HostCapabilities::from_evidence(fields.clone()),
                 target: Ok(Some(target.clone())),
+                legacy_game: None,
                 native: Default::default(),
             };
             let features = if offered {
@@ -620,6 +683,7 @@ mod tests {
         let session = SessionQuit {
             base: crate::hosts::tests::native_info().capabilities,
             target: Ok(None),
+            legacy_game: None,
             native: Default::default(),
         };
         let mut read = crate::hosts::tests::native_caps(&["session.targeted_quit"], false);
@@ -628,6 +692,27 @@ mod tests {
         session.check_grants(&read);
         assert!(session.quit_target(true).is_err());
         assert!(session.quit_target(false).is_err());
+    }
+
+    #[test]
+    fn legacy_quit_requires_a_fresh_match_for_the_playing_game() {
+        let mut live: Session = serde_json::from_str(
+            r#"{
+            "revision":2,"state":"streaming","owner":"you","game_running":true,
+            "app":{"app_id":7,"install_id":"game","title":"Game"},
+            "actions":[{"id":"close_game","allowed":true}]
+        }"#,
+        )
+        .unwrap();
+        let allows = SessionQuit::check_legacy_game;
+        assert!(allows(&live, 7, "GAME"));
+        assert!(!allows(&live, 8, "game"));
+        assert!(!allows(&live, 7, "replacement"));
+        live.owner = Owner::OtherDevice;
+        assert!(!allows(&live, 7, "game"));
+        live.owner = Owner::You;
+        live.actions[0].allowed = false;
+        assert!(!allows(&live, 7, "game"));
     }
 
     #[test]
@@ -649,6 +734,30 @@ mod tests {
             [HostExit::End, HostExit::CloseGame]
         );
         assert!(snapshot.exits(4, &target).is_empty());
+        for (state, reason) in [
+            ("idle", "no_session"),
+            ("preparing", "session_busy"),
+            ("launching", "session_busy"),
+        ] {
+            snapshot.session = Some(
+                serde_json::from_value(serde_json::json!({
+                    "revision": 1, "state": state, "owner": "you", "app": null, "game_running": false,
+                    "actions": [{"id": "close_game", "allowed": false, "reason": reason}]
+                }))
+                .unwrap(),
+            );
+            assert_eq!(
+                snapshot.exits(3, &Ok(None)),
+                [HostExit::CloseGame],
+                "{state}"
+            );
+            assert!(snapshot.exits(3, &target).contains(&HostExit::CloseGame));
+            assert!(snapshot.exits(3, &Err(Error::NotPaired)).is_empty());
+            snapshot.session.as_mut().unwrap().actions[0].reason =
+                Some(ErrorCode::PermissionRequired);
+            assert!(snapshot.exits(3, &Ok(None)).is_empty());
+        }
+
         snapshot.session = Some(
             serde_json::from_str(
                 r#"{
