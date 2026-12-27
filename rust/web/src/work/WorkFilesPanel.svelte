@@ -4,6 +4,7 @@
    * where a file from here may go, and how each one is doing.
    */
   import Icon from '../components/Icon.svelte';
+  import FailureText from '../components/FailureText.svelte';
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
   import { percent } from '../lib/i18n';
@@ -48,6 +49,7 @@
     ondeclineoffer,
     onuploadfiles,
     oncanceltransfer,
+    ondismissfailure,
     onclose,
   }: {
     capabilities: EffectiveWorkCapabilities;
@@ -68,6 +70,7 @@
     ondeclineoffer: (offer: WorkFileOffer) => void;
     onuploadfiles: (files: File[], shareId: number | null, path: string) => void;
     oncanceltransfer: (transferId: string) => void;
+    ondismissfailure: (transferId: string) => void;
     onclose: () => void;
   } = $props();
 
@@ -114,6 +117,7 @@
   /** How a transfer is doing, on one line: what happens, how much of it, how far. */
   function progress(record: WorkTransferRecord): string {
     const up = record.direction === 'upload';
+    const label = `"${record.name}"`;
     const size = record.totalBytes > 0 ? formatTransferBytes(record.totalBytes) : '';
     switch (record.state) {
       case 'offered':
@@ -134,9 +138,9 @@
       case 'cancelled':
         return 'Cancelled';
       case 'rejected':
-        return 'The PC refused it';
+        return `The PC refused ${label}.`;
       case 'failed':
-        return 'Failed';
+        return `${label} could not be moved.`;
     }
   }
 
@@ -205,9 +209,13 @@
         {#each shownTransfers as item (item.transferId)}
           <li>
             <div class="what">
-              <span class="name">{item.name}</span>
-              <span class="fact num" class:trouble={troubled(item.state)}>{progress(item)}</span>
-              {#if item.message && !isActiveState(item.state) && item.state !== 'cancelled'}<span class="fact">{item.message}</span>{/if}
+              {#if troubled(item.state)}
+                <div class="fact trouble"><FailureText title={progress(item)} detail={item.message} /></div>
+              {:else}
+                <span class="name">{item.name}</span>
+                <span class="fact num">{progress(item)}</span>
+                {#if item.message && item.state === 'completed'}<span class="fact">{item.message}</span>{/if}
+              {/if}
             </div>
             {#if isActiveState(item.state)}
               <WorkButton variant="ghost" onclick={() => oncanceltransfer(item.transferId)}>Cancel</WorkButton>
@@ -221,6 +229,8 @@
               >
                 <div style:width={`${percentFor(item)}%`}></div>
               </div>
+            {:else if troubled(item.state)}
+              <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => ondismissfailure(item.transferId)} />
             {:else if item.state === 'completed' && item.downloadUrl}
               <WorkButton variant="ghost" href={item.downloadUrl} download={item.name}>Save again</WorkButton>
             {/if}
@@ -234,10 +244,16 @@
   {/if}
 
   <section aria-label="Shared folders">
-    {#if sharedFolders.length === 0}
+    {#if folderError}
+      <div class="notice danger" role="alert">
+        <FailureText title="Could not load shared folders." detail={folderError} />
+        <WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton>
+      </div>
+    {/if}
+    {#if sharedFolders.length === 0 && !folderError}
       <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
       <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
-    {:else}
+    {:else if sharedFolders.length}
       <div class="shares">
         <div class="folders" role="group" aria-label="Choose a folder">
           {#each sharedFolders as folder (folder.id)}
@@ -247,10 +263,10 @@
             </button>
           {/each}
         </div>
-        <WorkButton variant="ghost" icon="refresh" label="Look again" onclick={onrefresh} />
+        {#if !folderError}
+          <WorkButton variant="ghost" icon="refresh" label="Look again" onclick={onrefresh} />
+        {/if}
       </div>
-
-      {#if folderError}<p class="notice danger" role="alert">{folderError}</p>{/if}
 
       {#if activeShare && capabilities.filesRead}
         {#if parentPath !== null}

@@ -119,6 +119,9 @@
     border-top: 1px solid var(--line);
   }
   /* What the panels are made of: a titled part, its list of rows, a row's name and its muted facts. */
+  .content :global(.notice:has(> .failure-text)) {
+    flex-wrap: wrap;
+  }
   .content :global(section) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

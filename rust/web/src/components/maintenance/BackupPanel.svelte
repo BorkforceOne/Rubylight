@@ -8,6 +8,8 @@
   import { session } from '../../lib/session.svelte';
   import { backupFileName, changeLabel, fileProblem, restoreNote } from './backup';
   import { backAfterRestart } from './host';
+  import RestartDelay from './RestartDelay.svelte';
+  import FailureText from '../FailureText.svelte';
   import Topic from './Topic.svelte';
   import { reason } from './util';
 
@@ -16,6 +18,7 @@
   let checking = $state(false);
   let restoring = $state(false);
   let late = $state(false);
+  let saved: string | undefined;
   let problem = $state('');
   let inspection = $state<BackupInspection | null>(null);
   let fileInput = $state<HTMLInputElement>();
@@ -80,7 +83,6 @@
     });
     if (!ok) return;
     restoring = true;
-    let saved: string | undefined;
     try {
       saved = (await api.backup.restore(inspection.token)).saved;
     } catch (error) {
@@ -92,17 +94,18 @@
     if (!alive) return;
     restoring = false;
     inspection = null;
-    if (back) {
-      const restoreWarning = session.metadata?.warnings.find((w) => w.code === 'settings_restore');
-      if (restoreWarning) {
-        problem = restoreWarning.message;
-        failed('Settings restore failed', restoreWarning.message, 'danger');
-      } else {
-        // The pre-restore snapshot is the rollback handle if the restored settings misbehave.
-        notify(`Settings restored. Your previous settings were saved as ${saved ?? 'a backup'}.`, 'info');
-      }
+    if (back) finishRestore();
+    else late = true;
+  }
+
+  function finishRestore() {
+    late = false;
+    const restoreWarning = session.metadata?.warnings.find((w) => w.code === 'settings_restore');
+    if (restoreWarning) {
+      problem = restoreWarning.message;
     } else {
-      late = true;
+      // The pre-restore snapshot is the rollback handle if the restored settings misbehave.
+      notify(`Settings restored. Your previous settings were saved as ${saved ?? 'a backup'}.`, 'info');
     }
   }
 </script>
@@ -114,8 +117,10 @@
   text="One file with the settings, apps, covers, each device’s own settings, game settings files and webhooks. Restore it here on this PC or another one."
 >
   {#snippet actions()}
-    <Button icon="download" busy={exporting} disabled={restoring} onclick={download}>Download backup</Button>
-    <Button icon="upload" busy={checking} disabled={restoring || exporting} onclick={() => fileInput?.click()}>Restore from file</Button>
+    {#if !late}
+      <Button icon="download" busy={exporting} disabled={restoring} onclick={download}>Download backup</Button>
+      <Button icon="upload" busy={checking} disabled={restoring || exporting} onclick={() => fileInput?.click()}>Restore from file</Button>
+    {/if}
   {/snippet}
   <Toggle
     bind:checked={secrets}
@@ -136,10 +141,12 @@
     onchange={check}
   />
   {#if problem}
-    <Banner tone="danger" title="This file can’t be restored" live>{problem}</Banner>
+    <Banner tone="danger" live ondismiss={() => (problem = '')}>
+      <FailureText title="This file can’t be restored." detail={problem} />
+    </Banner>
   {/if}
   {#if late}
-    <Banner tone="warn" live>Rubylight has not come back after 90 seconds. Check the PC, then reload this page.</Banner>
+    <RestartDelay onready={finishRestore} />
   {/if}
   {#if inspection}
     <div class="review" aria-live="polite">

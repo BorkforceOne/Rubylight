@@ -5,6 +5,7 @@
   import { api } from '../../lib/api';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { backAfterRestart, confirmRestart } from './host';
+  import RestartDelay from './RestartDelay.svelte';
   import Topic from './Topic.svelte';
 
   let phase = $state<'running' | 'restarting' | 'late' | 'stopped'>('running');
@@ -73,13 +74,15 @@
   text="Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again."
 >
   {#snippet actions()}
-    <Button icon="refresh" busy={action === 'restart'} disabled={phase === 'stopped' || action !== null} onclick={restart}>Restart</Button>
-    <Button variant="danger" icon="power" busy={action === 'quit'} disabled={phase === 'stopped' || action !== null} onclick={quit}>Quit</Button>
+    {#if phase !== 'late'}
+      <Button icon="refresh" busy={action === 'restart'} disabled={phase === 'stopped' || action !== null} onclick={restart}>Restart</Button>
+      <Button variant="danger" icon="power" busy={action === 'quit'} disabled={phase === 'stopped' || action !== null} onclick={quit}>Quit</Button>
+    {/if}
   {/snippet}
   {#if phase === 'restarting'}
     <p class="notice" role="status">Restarting. This console reconnects when Rubylight is back.</p>
   {:else if phase === 'late'}
-    <p class="notice warn" role="alert">Rubylight has not come back after 90 seconds. Check the PC, then reload this page.</p>
+    <RestartDelay onready={() => (phase = 'running')} />
   {:else if phase === 'stopped'}
     <p class="notice danger" role="status">Rubylight has stopped. This console is offline until Rubylight starts again.</p>
   {/if}

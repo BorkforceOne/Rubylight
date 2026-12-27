@@ -147,11 +147,21 @@ async function setupWorkMock(page, options = {}) {
           if (parsed.type === 'clipboard_write' || parsed.type === 'clipboard_write_image') {
             setTimeout(() => this.deliver({ type: 'clipboard_written' }), 5);
           } else if (parsed.type === 'clipboard_read') {
+            if (window.__workMock.refuseNextRead) {
+              window.__workMock.refuseNextRead = false;
+              setTimeout(() => this.deliver({ type: 'work_error', message: 'Clipboard quota exceeded' }), 5);
+              return;
+            }
             setTimeout(() => this.deliver({ type: 'clipboard-text', text: 'Workstation copied text' }), 5);
           } else if (parsed.type === 'clipboard_read_image') {
             const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
             setTimeout(() => this.deliver({ type: 'clipboard-image', mime: 'image/png', data: tinyPng }), 5);
           } else if (parsed.type === 'files_list_shares') {
+            if (window.__workMock.refuseNextListing) {
+              window.__workMock.refuseNextListing = false;
+              setTimeout(() => this.deliver({ type: 'work_error', message: 'Folder listing refused' }), 5);
+              return;
+            }
             setTimeout(
               () =>
                 this.deliver({
@@ -192,6 +202,11 @@ async function setupWorkMock(page, options = {}) {
             );
           } else if (parsed.type === 'file_download_request') {
             const tid = parsed.transfer_id;
+            if (window.__workMock.refuseNextDownload) {
+              window.__workMock.refuseNextDownload = false;
+              setTimeout(() => this.deliver({ type: 'work_error', transfer_id: tid, message: 'File unavailable' }), 5);
+              return;
+            }
             const rawText = 'hello work!';
             const bytes = new TextEncoder().encode(rawText);
             const b64 = btoa(rawText);
@@ -1266,6 +1281,94 @@ test('The bar says its names, walks with the arrow keys and stays in one row; a 
   assert.equal(await page.evaluate(() => window.__workMock.inputSent.filter((m) => m.type === 'key' && m.down).length), 0);
 });
 
+test('clipboard refusals preserve the draft and require an explicit recovery action', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(10000);
+  t.after(() => page.close());
+  await setupWorkMock(page);
+  await page.goto(`${base}/work/`);
+  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Work controls' }).getByRole('button', { name: /Clipboard/ }).click();
+  const clip = page.getByRole('complementary', { name: 'Clipboard' });
+  const draft = clip.getByLabel('Text to send');
+  await draft.fill('My unsent draft');
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => {
+      window.__workMock.clipboardReads++;
+      throw new Error('test-clipboard-refusal');
+    };
+    navigator.clipboard.writeText = async () => { throw new Error('test-copy-refusal'); };
+    window.__workMock.refuseNextRead = true;
+  });
+  const alert = clip.getByRole('alert');
+  await clip.getByRole('button', { name: 'Send copied text' }).click();
+  await alert.getByText('This browser couldn’t read the clipboard.').waitFor();
+  assert.equal(await alert.getByRole('button').count(), 1);
+  assert.equal(await alert.getByText('test-clipboard-refusal').isVisible(), false);
+  await alert.locator('summary').click();
+  await alert.getByText('test-clipboard-refusal').waitFor();
+  await alert.getByRole('button', { name: 'Edit text' }).click();
+  assert.equal(await draft.evaluate(el => document.activeElement === el), true);
+  assert.equal(await draft.inputValue(), 'My unsent draft');
+  assert.equal(await page.evaluate(() => window.__workMock.clipboardReads), 1);
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.some(m => m.type === 'clipboard_write')), false);
+
+  await clip.getByRole('button', { name: 'Get text' }).click();
+  await alert.getByText('Work couldn’t get the text.').waitFor();
+  assert.equal(await page.locator('.live-notice').count(), 0);
+  assert.equal(await alert.getByRole('button').count(), 1);
+  assert.equal(await alert.getByText('Clipboard quota exceeded').isVisible(), false);
+  await alert.locator('summary').click();
+  await alert.getByText('Clipboard quota exceeded').waitFor();
+  const reads = () => page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'clipboard_read').length);
+  assert.equal(await reads(), 1);
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await clip.getByText('Workstation copied text').waitFor();
+  assert.equal(await reads(), 2);
+  await clip.getByRole('button', { name: 'Copy text' }).click();
+  await alert.getByText('This browser couldn’t copy the text.').waitFor();
+  await alert.getByRole('button', { name: 'Select text' }).click();
+  assert.equal(await page.evaluate(() => window.getSelection().toString()), 'Workstation copied text');
+  assert.equal(await draft.inputValue(), 'My unsent draft');
+  assert.equal(await clip.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+});
+
+test('folder and transfer refusals stay in Files and never repeat a download', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(10000);
+  t.after(() => page.close());
+  await setupWorkMock(page);
+  await page.goto(`${base}/work/`);
+  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Work controls' }).getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await page.evaluate(() => {
+    window.__workMock.refuseNextListing = true;
+    window.__workMock.refuseNextDownload = true;
+  });
+  await files.getByRole('button', { name: 'Look again' }).click();
+  const alert = files.getByRole('alert');
+  await alert.getByText('Could not load shared folders.').waitFor();
+  assert.equal(await files.getByRole('button', { name: 'Look again' }).count(), 1);
+  assert.equal(await alert.getByText('Folder listing refused').isVisible(), false);
+  assert.equal(await page.locator('.live-notice').count(), 0);
+  await alert.getByRole('button', { name: 'Look again' }).click();
+  await alert.waitFor({ state: 'detached' });
+  await files.getByRole('button', { name: 'Download readme.txt' }).click();
+  const row = files.getByRole('listitem').filter({ hasText: 'could not be moved.' });
+  await row.waitFor();
+  assert.equal(await page.locator('.live-notice').count(), 0);
+  assert.equal(await row.getByText('File unavailable').isVisible(), false);
+  await row.locator('summary').click();
+  await row.getByText('File unavailable').waitFor();
+  await row.getByRole('button', { name: 'Dismiss' }).click();
+  await row.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_download_request').length), 1);
+});
+
 test('A notice leaves by itself and never says what the open panel shows', async (t) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(10000);
@@ -1283,7 +1386,12 @@ test('A notice leaves by itself and never says what the open panel shows', async
 
   // A failure waits for someone: news in between replaces it, time does not.
   await page.evaluate(() => window.__workMock.deliverControl({ type: 'work-error', message: 'The private desktop could not do that.' }));
-  await page.getByRole('alert').getByText('The private desktop could not do that.').waitFor();
+  const alert = page.getByRole('alert');
+  await alert.getByText('Work couldn’t finish the request.').waitFor();
+  assert.equal(await alert.getByRole('button').count(), 1);
+  assert.equal(await alert.getByText('The private desktop could not do that.').isVisible(), false);
+  await alert.locator('summary').click();
+  await alert.getByText('The private desktop could not do that.').waitFor();
   await page.waitForTimeout(8600);
   await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
   await notice.waitFor({ state: 'detached' });

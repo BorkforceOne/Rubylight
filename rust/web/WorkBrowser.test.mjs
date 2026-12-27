@@ -1610,14 +1610,18 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
 
     // H2: Serialized FIFO RPC queue + real work-error refusal propagation.
     const firstWrite = live.sendClipboardText('first');
+    const secondRead = live.requestClipboardText();
     const secondWrite = live.sendClipboardText('second');
     assert.equal(control.sent.length, 1, 'second non-correlated RPC must queue behind first');
     control.deliver({ type: 'work_error', message: 'Clipboard quota exceeded' });
     await assert.rejects(() => firstWrite, /Clipboard quota exceeded/);
     assert.equal(control.sent.length, 2, 'second RPC dispatches after first settles');
+    control.deliver({ type: 'clipboard_text', text: 'second' });
+    assert.equal(await secondRead, 'second');
+    assert.equal(control.sent.length, 3, 'the following write still completes');
     control.deliver({ type: 'clipboard_written' });
     assert.equal(await secondWrite, true);
-    assert.ok(workErrors.some((e) => /Clipboard quota exceeded/.test(e.message)));
+    assert.ok(workErrors.some((e) => e.request === 'clipboard_write' && /Clipboard quota exceeded/.test(e.message)));
 
     // H1: Upload rejects on mismatched SHA-256 in file_transfer_complete.
     const upBytes = new TextEncoder().encode('hello upload');

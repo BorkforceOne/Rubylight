@@ -51,7 +51,8 @@ async function fixture(t, intercept = async () => false) {
     const request = route.request(), url = new URL(request.url());
     assert.equal(url.origin, base, 'the fixture must not contact a real host');
     if (!url.pathname.startsWith('/api/')) return route.continue();
-    if (request.method() !== 'GET') writes.push({ path: url.pathname, body: request.postDataJSON() });
+    if (request.method() !== 'GET') writes.push({ path: url.pathname,
+      body: url.pathname === '/api/backup/inspect' ? request.postDataBuffer() : request.postDataJSON() });
     if (await intercept(route, url, request)) return;
     const reply = body => route.fulfill({ json: body });
     if (url.pathname === '/api/pairing/qr') return reply({ status: true, codes: [], name: 'Fixture host', expires_in_seconds: 300 });
@@ -161,6 +162,62 @@ test('host actions are disabled while the restart request is pending and recover
   assert.equal(await quit.isDisabled(), false);
   assert.equal(writes.filter(write => write.path === '/api/restart').length, 1);
 });
+
+for (const restore of [false, true]) {
+  test(`delayed ${restore ? 'restore' : 'restart'} rechecks the PC without repeating the command`, async t => {
+    let waiting = false;
+    const path = restore ? '/api/backup/restore' : '/api/restart';
+    const { page, writes } = await fixture(t, async (route, url) => {
+      if (url.pathname === '/api/backup/inspect') {
+        await route.fulfill({ json: { status: true, token: 'checked-backup',
+          summary: { created_unix: 123, host_version: '2.2.2', secrets: false, changes: [] } } });
+        return true;
+      }
+      if (url.pathname === path) {
+        waiting = true;
+        await route.fulfill({ json: { status: true, saved: 'before.zip' } });
+        return true;
+      }
+      if (waiting && url.pathname === '/api/metadata') {
+        await route.fulfill({ status: 503, body: 'Metadata temporarily unavailable' });
+        return true;
+      }
+      return false;
+    });
+    await page.clock.install();
+    await page.goto(base + '/troubleshoot');
+    const panel = page.locator(restore ? '#backup' : '#host');
+    if (restore) {
+      await panel.locator('input[type=file]').setInputFiles({
+        name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('mock archive'),
+      });
+    }
+    const action = { name: restore ? 'Restore and restart' : 'Restart', exact: true };
+    await panel.getByRole('button', action).click();
+    const firstPoll = page.waitForResponse(r => r.url().endsWith('/api/metadata') && r.status() === 503);
+    await page.getByRole('dialog').getByRole('button', action).click();
+    await firstPoll;
+    await page.clock.fastForward(92_000);
+    await panel.getByText('Rubylight is taking longer than usual to restart.').waitFor();
+    const check = panel.getByRole('button', { name: 'Check again' });
+    await check.click();
+    await panel.locator('summary').waitFor();
+    const detail = panel.getByText('Metadata temporarily unavailable');
+    assert.equal(await detail.isVisible(), false);
+    await panel.locator('summary').click();
+    await detail.waitFor();
+    waiting = false;
+    await check.click();
+    await check.waitFor({ state: 'detached' });
+    if (restore) {
+      await page.getByText('Settings restored. Your previous settings were saved as before.zip.').waitFor();
+      assert.equal(writes.filter(w => w.path === '/api/backup/inspect').length, 1);
+    } else {
+      await panel.getByRole('button', action).waitFor();
+    }
+    assert.equal(writes.filter(w => w.path === path).length, 1);
+  });
+}
 
 test('failed layout refresh keeps the last state visible and offers retry', async t => {
   let failNext = false;

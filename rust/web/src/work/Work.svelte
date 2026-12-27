@@ -4,6 +4,8 @@
   import { linuxHost } from '../lib/platform';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Dialog from '../components/Dialog.svelte';
+  import FailureText from '../components/FailureText.svelte';
+  import { errorMessage } from '../lib/errors';
   import WorkAudiencePanel from './WorkAudiencePanel.svelte';
   import WorkAuthCard from './WorkAuthCard.svelte';
   import WorkButton from './WorkButton.svelte';
@@ -78,6 +80,7 @@
   let connectionState = $state('disconnected');
   let now = $state(Date.now());
   let notice = $state('');
+  let noticeDetail = $state('');
   /** It says that something failed or waits for an answer, so it does not leave by itself. */
   let noticeStays = $state(false);
   /** The panel that shows the same: opening it answers the notice. */
@@ -246,19 +249,20 @@
     onEscape: () => releaseLocalInput(),
   });
 
-  function say(message: string, stays = false, drawer: WorkDrawer | null = null) {
+  function say(message: string, stays = false, drawer: WorkDrawer | null = null, detail = '') {
     notice = message;
+    noticeDetail = detail;
     noticeStays = stays;
     noticeDrawer = drawer;
   }
 
   /** Says what a panel's own action did: in the panel while it is open, as a notice otherwise. */
-  function tell(drawer: WorkDrawer, message: string, stays = false) {
+  function tell(drawer: WorkDrawer, message: string, stays = false, detail = '') {
     if (activeDrawer === drawer) {
-      notice = '';
+      say('');
       spoken = message;
     } else {
-      say(message, stays, drawer);
+      say(message, stays, drawer, detail);
     }
   }
 
@@ -266,11 +270,11 @@
   $effect(() => {
     if (!notice) return;
     if (noticeDrawer !== null && activeDrawer === noticeDrawer) {
-      notice = '';
+      say('');
       return;
     }
     if (noticeStays) return;
-    const timer = setTimeout(() => (notice = ''), NOTICE_MS);
+    const timer = setTimeout(() => say(''), NOTICE_MS);
     return () => clearTimeout(timer);
   });
 
@@ -613,7 +617,7 @@
     transportSuspended = false;
     audioBlocked = false;
     if (options?.clearNotice !== false) {
-      notice = '';
+      say('');
       spoken = '';
     }
     cursor.reset();
@@ -803,7 +807,7 @@
     authError = '';
     authBusy = true;
     ending = null;
-    notice = '';
+    say('');
     let issued: WorkAuthGrant;
     try {
       if (linuxHost && request.requestedRole === 'controller' && !offerControl) {
@@ -923,10 +927,10 @@
         tell('files', update.message || `Checking ${label}…`);
         break;
       case 'rejected':
-        tell('files', update.message || `The PC refused ${label}.`, true);
+        tell('files', `The PC refused ${label}.`, true, update.message);
         break;
       case 'failed':
-        tell('files', update.message || `${label} could not be moved.`, true);
+        tell('files', `${label} could not be moved.`, true, update.message);
         break;
       case 'cancelled':
         tell('files', update.message || `${label} was cancelled.`);
@@ -1033,7 +1037,7 @@
               surfaceInput.resetButtons();
               surfaceFocused = false;
               surface?.blur();
-              notice = '';
+              say('');
             } else {
               // H4: Reconcile DOM focus on transport recovery so indicator and forwarding always agree.
               surfaceFocused = Boolean(surface && document.activeElement === surface);
@@ -1081,8 +1085,11 @@
           onFileOffer: (offer) => handleHostFileOffer(myId, mySignal, offer),
           onFileTransferUpdate: (update) => handleFileTransferUpdate(myId, mySignal, update),
           onFileDownloaded: (file) => handleFileDownloaded(myId, mySignal, file),
-          onWorkError: ({ message, policyChanged }) => {
+          onWorkError: ({ message, policyChanged, request, transferId }) => {
             if (!isAttachmentCurrent(myId, mySignal)) return;
+            // The caller of a failed request already shows it in the open panel.
+            if (request && activeDrawer === (request.startsWith('clipboard_') ? 'clipboard' : 'files')) return;
+            if (transferId && transfers.some(t => t.transferId === transferId && t.state === 'failed')) return;
             if (policyChanged) {
               fileOffers = [];
               folderListing = null;
@@ -1093,7 +1100,7 @@
                 void loadSharesAndInitialListing(myId, mySignal);
               }
             }
-            say(message, true);
+            say('Work couldn’t finish the request.', true, null, message);
           },
           onEnded: (why) => {
             if (myId !== activeAttachmentId) return;
@@ -1309,7 +1316,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say(error instanceof Error ? error.message : String(error), true);
+      say('Work couldn’t switch displays.', true, null, errorMessage(error));
     }
   }
 
@@ -1339,7 +1346,7 @@
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
       // The panel shows it; without the panel (Reset display) it is a notice.
-      tell('display', displayError, true);
+      tell('display', 'Work couldn’t change the display.', true, displayError);
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         applyingDisplay = false;
@@ -1390,7 +1397,7 @@
       say(`Now showing ${label}.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
-      say(error instanceof Error ? error.message : String(error), true);
+      say('Work couldn’t change the view.', true, null, errorMessage(error));
     } finally {
       if (isAttachmentCurrent(myId, mySignal)) {
         switchingPresentation = false;
@@ -1459,7 +1466,11 @@
       throw new SignallingError('Clipboard reads are not available in this Work session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the text…';
-    await activeStream.requestClipboardText({ signal: mySignal ?? undefined });
+    try {
+      await activeStream.requestClipboardText({ signal: mySignal ?? undefined });
+    } finally {
+      if (isAttachmentCurrent(myId, mySignal)) clipboardStatus = '';
+    }
   }
 
   async function handleRequestClipboardImage(): Promise<void> {
@@ -1470,7 +1481,11 @@
       throw new SignallingError('Clipboard image reads are not available in this Work session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the picture…';
-    await activeStream.requestClipboardImage({ signal: mySignal ?? undefined });
+    try {
+      await activeStream.requestClipboardImage({ signal: mySignal ?? undefined });
+    } finally {
+      if (isAttachmentCurrent(myId, mySignal)) clipboardStatus = '';
+    }
   }
 
   function handleSelectShare(shareId: number) {
@@ -1516,7 +1531,7 @@
       });
       tell('files', `Downloading "${entry.name}"…`);
     } catch (error) {
-      say(error instanceof Error ? error.message : String(error), true);
+      say('Work couldn’t download the file.', true, null, errorMessage(error));
     }
   }
 
@@ -1537,7 +1552,7 @@
       stream.acceptFileOffer(offer.transferId);
     } catch (error) {
       requestedDownloadIds.delete(offer.transferId);
-      say(error instanceof Error ? error.message : String(error), true);
+      say('Work couldn’t download the file.', true, null, errorMessage(error));
       return;
     }
     fileOffers = fileOffers.filter((item) => item.transferId !== offer.transferId);
@@ -1655,7 +1670,8 @@
         totalBytes: file.size,
         message: neutral(msg),
       });
-      tell('files', cancelled ? `"${displayName}" was cancelled.` : `Could not upload "${displayName}": ${neutral(msg)}`, !cancelled);
+      if (cancelled) tell('files', `"${displayName}" was cancelled.`);
+      else tell('files', `Could not upload "${displayName}".`, true, neutral(msg));
       return true;
     } finally {
       mySignal?.removeEventListener('abort', onAttachmentAbort);
@@ -2037,8 +2053,12 @@
 
       {#if notice}
         <div class="live-notice" role={noticeStays ? 'alert' : 'status'}>
-          <span>{notice}</span>
-          <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => (notice = '')} />
+          {#if noticeDetail}
+            <FailureText title={notice} detail={noticeDetail} />
+          {:else}
+            <span>{notice}</span>
+          {/if}
+          <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={() => say('')} />
         </div>
       {/if}
       <div class="visually-hidden" role="status">{spoken}</div>
@@ -2164,6 +2184,7 @@
               ondeclineoffer={handleDeclineOffer}
               onuploadfiles={(files, shareId, path) => void handleUploadFiles(files, shareId, path)}
               oncanceltransfer={handleCancelTransfer}
+              ondismissfailure={id => (transfers = transfers.filter(t => t.transferId !== id))}
               onclose={() => (activeDrawer = null)}
             />
           {:else if activeDrawer === 'audience'}

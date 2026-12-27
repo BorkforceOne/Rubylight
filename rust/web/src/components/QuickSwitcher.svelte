@@ -11,7 +11,7 @@
   import Icon from './Icon.svelte';
   import AppCover from './library/AppCover.svelte';
   import { closeApp, confirmClose } from './library/app';
-  import { backAfterRestart, confirmRestart } from './maintenance/host';
+  import { backAfterRestart, confirmRestart, RESTART_DELAY } from './maintenance/host';
   import { api, type App, type Client } from '../lib/api';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import type { ActionId, Entry } from '../lib/quick-switch';
@@ -205,7 +205,7 @@
         return;
       }
       notify('Rubylight is restarting.');
-      if (!(await backAfterRestart())) notify('Rubylight is taking longer than usual to restart. Refresh if it does not come back.', 'danger');
+      if (!(await backAfterRestart())) notify(RESTART_DELAY, 'danger');
     } else if (action === 'sync') {
       await sync();
     } else if (action === 'stop') {

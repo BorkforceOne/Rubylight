@@ -3,6 +3,8 @@ import { confirm } from '../../lib/feedback.svelte';
 import { refreshMetadata } from '../../lib/session.svelte';
 import { sleep } from './util';
 
+export const RESTART_DELAY = 'Rubylight is taking longer than usual to restart.';
+
 /** Asks before a restart: streams in progress end. */
 export function confirmRestart(): Promise<boolean> {
   return confirm({

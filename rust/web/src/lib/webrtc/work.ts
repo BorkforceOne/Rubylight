@@ -1576,7 +1576,7 @@ export interface WorkStreamCallbacks {
   onFileOffer?: (offer: WorkFileOffer) => void;
   onFileTransferUpdate?: (update: WorkFileTransferUpdate) => void;
   onFileDownloaded?: (file: WorkFileDownloaded) => void;
-  onWorkError?: (error: { transferId?: string; message: string; policyChanged?: boolean }) => void;
+  onWorkError?: (error: { transferId?: string; message: string; policyChanged?: boolean; request?: ControlRpcKind }) => void;
   onEnded?: (ending: WorkEnding) => void;
 }
 
@@ -2449,6 +2449,7 @@ export class WorkStream implements SurfaceInputStream {
       );
       this.callbacks.onWorkError?.({
         message: 'Work control request timed out and lost synchronization. Reconnect to continue.',
+        request: entry.kind,
       });
     }, entry.timeoutMs);
     try {
@@ -2773,10 +2774,12 @@ export class WorkStream implements SurfaceInputStream {
         return;
       }
 
+      // Capture the failed operation before settling it can dispatch the next one.
+      const request = this.activeControlRpc?.kind;
       if (this.activeControlRpc) {
         this.settleActiveControlRpc(undefined, new SignallingError(message, 'work-error'));
       }
-      this.callbacks.onWorkError?.({ message });
+      this.callbacks.onWorkError?.({ message, request });
       return;
     }
 

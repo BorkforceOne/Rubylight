@@ -1,0 +1,2 @@
+- **Check on a slow restart.** If the console loses touch with your PC after a restart or a settings restore, Check again looks for the PC without repeating the restart or restore.
+- **Recover in Work.** Clipboard and file errors keep the technical details tucked away. If the browser blocks clipboard access, you can still edit your draft, select received text or save a picture.
