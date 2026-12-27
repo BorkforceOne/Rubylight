@@ -1,5 +1,5 @@
 //! Events, keyframes on request, and sessions that end.
-use super::{pictures::*, *};
+use super::{decode::Decoder, pictures::*, *};
 use crate::capture::GpuImage;
 
 fn key_units(codec: u8) -> &'static [u8] {
@@ -168,4 +168,44 @@ fn a_slow_moment_refuses_pictures_without_losing_count() {
     out.extend(encoder.finish().unwrap());
     assert!(accepted < 40);
     assert_eq!(out.len(), accepted);
+}
+
+#[test]
+fn overlapping_pictures_keep_their_order_and_a_keyframe_goes_alone() {
+    let _alone = alone();
+    let images: Vec<_> = (0..16).map(|n| upload(&numbered(2560, 1440, n))).collect();
+    let low_latency = Encoder::new_gpu(&stream(1, 2560, 1440), &images[0]).unwrap();
+    assert_eq!(low_latency.recovery_backlog_limit(), 1);
+    for codec in [0, 1] {
+        let config = Negotiated {
+            fps: 120,
+            ..stream(codec, 2560, 1440)
+        };
+        let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+        assert_eq!(encoder.recovery_backlog_limit(), 2);
+        let mut out = Vec::new();
+        let mut most = 0;
+        for (number, image) in images.iter().enumerate() {
+            let until = Instant::now() + Duration::from_secs(5);
+            while encoder.backlog() >= encoder.recovery_backlog_limit() {
+                assert!(Instant::now() < until, "codec {codec} picture {number}");
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            // The first is a keyframe without being asked for.
+            if matches!(number, 1 | 9) {
+                assert_eq!(encoder.backlog(), 0);
+            }
+            out.extend(encoder.encode_gpu(image, number == 8, 0).unwrap());
+            most = most.max(encoder.backlog());
+        }
+        out.extend(encoder.finish().unwrap());
+        assert_eq!(most, 2, "codec {codec}");
+        assert_eq!(out.len(), images.len());
+        let mut decoder = Decoder::default();
+        for (number, made) in out.iter().enumerate() {
+            let shown = decoder.decode(codec, false, &made.bytes).number();
+            assert_eq!(usize::from(shown), number, "codec {codec}");
+            assert_eq!(made.idr, matches!(number, 0 | 8), "codec {codec} {number}");
+        }
+    }
 }

@@ -60,6 +60,8 @@ pub struct Encoder {
     cut: u64,
     /// The number of the next picture, which is the stream's frame number.
     next: u64,
+    /// The number of the last keyframe.
+    keyframe: Option<u64>,
     last_submitted: Option<Instant>,
     overlay: Option<Overlay>,
 }
@@ -90,6 +92,7 @@ fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) ->
         cap: None,
         cut: 0,
         next: 1,
+        keyframe: None,
         last_submitted: None,
         overlay: None,
     })
@@ -237,6 +240,9 @@ impl Encoder {
                 overlay: self.overlay.clone(),
                 submitted: now,
             })?;
+            if idr || self.last_submitted.is_none() {
+                self.keyframe = Some(self.next);
+            }
             self.next += 1;
             self.last_submitted = Some(now);
         }
@@ -314,8 +320,14 @@ impl Encoder {
         }
     }
 
+    /// One while a keyframe is under way: the picture after it would wait, and age, until all of
+    /// the keyframe is sent.
     pub fn recovery_backlog_limit(&self) -> usize {
-        1
+        let under_way = self.next - self.backlog() as u64..self.next;
+        match self.keyframe {
+            Some(number) if under_way.contains(&number) => 1,
+            _ => self.backlog_limit(),
+        }
     }
 
     pub fn recovery_lead(&self) -> Option<Duration> {
