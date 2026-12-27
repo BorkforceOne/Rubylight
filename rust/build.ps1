@@ -255,7 +255,7 @@ $pyrowaveIdentity = Get-Content -LiteralPath $pyrowaveInfo -Raw
 foreach ($identity in @(
     'pyrowave_commit=a32b05e03d70826b19d4d11ff74fe166ed74371b',
     'granite_commit=53090429539bf3404250d18fe58db971f0907c04',
-    'patches=0002-payload-data-444-sizing,0003-decoder-reject-short-block,0006-encoder-rate-allocation-and-detail-shaders'
+    'patches=0002-payload-data-444-sizing,0003-decoder-reject-short-block,0006-encoder-rate-allocation-and-detail-shaders,0007-encoder-slot-views'
 )) {
     if ($pyrowaveIdentity -notmatch ('(?m)^' + [regex]::Escape($identity) + '\r?$')) {
         throw "PyroWave SDK does not match the pinned build: expected $identity. Rebuild using -FetchDependencies without -PyrowaveRoot."
