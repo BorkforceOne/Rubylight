@@ -927,7 +927,8 @@ impl Gamepads {
     /// Rumble from the host for gamepad `index`, on every controller sent as it; motor speeds 0-65535.
     pub fn rumble(&self, index: u16, low: u16, high: u16) {
         use nightjar_policy::rumble::shape;
-        if self.disable_rumble {
+        // A zero always reaches the motors, even with vibration turned off mid-rumble.
+        if self.disable_rumble && (low != 0 || high != 0) {
             return;
         }
         self.sc26.rumble(
@@ -955,7 +956,7 @@ impl Gamepads {
 
     pub fn rumble_triggers(&self, index: u16, left: u16, right: u16) {
         use nightjar_policy::rumble::shape;
-        if self.disable_rumble {
+        if self.disable_rumble && (left != 0 || right != 0) {
             return;
         }
         for pad in self.sent_as(index) {
@@ -2493,5 +2494,84 @@ mod tests {
             Some(Action::Quit),
             "genuine LB+RB+Back+Start hold with back_as_guide=true must still trigger Quit"
         );
+    }
+
+    #[test]
+    fn zero_rumble_reaches_sc26_with_vibration_off() {
+        use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        #[derive(Default)]
+        struct St {
+            outputs: Vec<Vec<u8>>,
+        }
+        struct Dev(Arc<Mutex<St>>);
+        impl HidDevice for Dev {
+            fn read_timeout(&mut self, _: &mut [u8], _: i32) -> Result<usize, String> {
+                Ok(0)
+            }
+            fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+                self.0.lock().unwrap().outputs.push(report.to_vec());
+                Ok(report.len())
+            }
+            fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+                Ok(report.len())
+            }
+            fn get_feature_report(&mut self, _: &mut [u8]) -> Result<usize, String> {
+                Ok(0)
+            }
+        }
+        struct Backend(Arc<Mutex<St>>);
+        impl HidBackend for Backend {
+            fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+                vec![HidDeviceInfo {
+                    path: "sc26-stop-0".into(),
+                    vid: 0x28DE,
+                    pid: 0x1302,
+                    usage_page: 0xFF00,
+                    interface_number: 2,
+                    busid: None,
+                }]
+            }
+            fn open(&self, _: &str) -> Result<Box<dyn HidDevice>, String> {
+                Ok(Box::new(crate::steam_controller_2026::reporting_for_test(
+                    Dev(Arc::clone(&self.0)),
+                )))
+            }
+        }
+
+        let state = Arc::new(Mutex::new(St::default()));
+        let mut pads = Gamepads {
+            sc26: Sc26Manager::with_worker_backend(Arc::new(Backend(Arc::clone(&state)))),
+            ..Default::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pads.sc26.count() == 0 {
+            assert!(Instant::now() < deadline, "the SC26 worker did not link");
+            let _ = pads.poll_sc26(None, false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = pads.poll_sc26(None, false);
+
+        let on = [0x80, 0, 0xFF, 0xFF, 0x34, 0x12, 0, 0xCD, 0xAB, 0];
+        let off = [0x80, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0];
+        pads.rumble(0, 0x1234, 0xABCD);
+        let wait_for = |what: &str, done: &mut dyn FnMut() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !done() {
+                assert!(Instant::now() < deadline, "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_for("rumble on", &mut || {
+            state.lock().unwrap().outputs.iter().any(|o| o == &on)
+        });
+        pads.disable_rumble = true;
+        pads.rumble(0, 0, 0);
+        wait_for("rumble off despite vibration off", &mut || {
+            state.lock().unwrap().outputs.iter().any(|o| o == &off)
+        });
+        pads.sc26.shutdown();
     }
 }
