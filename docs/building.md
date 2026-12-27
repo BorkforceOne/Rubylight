@@ -320,6 +320,7 @@ whose files are older would get the other checkout's build (the
 Registry and git dependencies stay built.
 
 The shared directory defaults to `C:\src\butterpollo-release` on Windows (and `$XDG_CACHE_HOME/rubylight-build` or `~/.cache/rubylight-build` on Linux/macOS, with target pool `~/.cache/rubylight-target-pool` so builds use NVMe storage rather than `/tmp` tmpfs).
+On Linux, `tools/dev.py` and `tools/build_lock.py` give build and test processes a private temporary directory under `$XDG_CACHE_HOME/rubylight-build/tmp` (normally `~/.cache/rubylight-build/tmp`). This keeps recording tests clear of the 1 GiB free-space limit on small RAM disks. Set `TMPDIR` to choose another location for a run.
 Set `RUBYLIGHT_LOCK_DIRECTORY` (and `RUBYLIGHT_TARGET_POOL` if needed) consistently for all build callers when using
 another machine directory; pass the same `-LockDirectory` to release checks.
 With a private lock directory (tests), the target pool and the Gradle lane

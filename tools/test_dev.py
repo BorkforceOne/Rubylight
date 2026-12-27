@@ -1376,6 +1376,20 @@ class Execution(unittest.TestCase):
                 self.assertFalse((task / 'jar_extract_2_tmp').exists())
                 self.assertTrue(old.exists() and (task / 'other.tmp').exists() and (root / 'jar_extract_3_tmp').exists())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux build scratch directory')
+    def test_gradle_and_native_tools_use_the_same_linux_scratch_directory(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, {'XDG_CACHE_HOME': directory}), \
+                mock.patch.object(dev, 'apply_sccache'), \
+                mock.patch.object(dev, 'run', return_value=0) as run:
+            os.environ.pop('TMPDIR', None)
+            base = pathlib.Path(directory).resolve()
+            scratch = str(base / 'rubylight-build' / 'tmp')
+            self.assertEqual(dev.tool_env()['TMPDIR'], scratch)
+            self.assertTrue(dev.execute(dev.Check('app', 'gradle', ['example.GameTest']), ROOT,
+                                        base / 'gradle.log', base / 'target'))
+            self.assertIn(f'-Djava.io.tmpdir={scratch}', run.call_args.args[0])
+
     def test_gradle_lane_normalizes_long_windows_temp_and_passes_java_io_tmpdir(self):
         if os.name != 'nt':
             self.skipTest('Windows MAX_PATH temp normalization only')

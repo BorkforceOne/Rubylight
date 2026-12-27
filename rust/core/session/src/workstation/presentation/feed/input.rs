@@ -919,6 +919,8 @@ mod tests {
             let live = coord.complete_paired_start(start, None, current);
             live.unwrap().attachment
         });
+        let granted = access().watch_grant();
+        assert!(granted());
         rig.coord.keep_isolation_watched().unwrap();
         rig.coord.recent_isolation().unwrap();
         let lately = rig.coord.lately_isolated();
@@ -929,10 +931,17 @@ mod tests {
         };
         assert_eq!(press(true), Ok(Outcome::Delivered));
 
-        // Somebody takes the right away at the console. Nobody tells the stream.
-        save(false);
-        assert!(lately(), "the last check is good");
-        assert!(press(false).is_err());
+        // Revocation takes effect before the console finishes syncing the journal to disk.
+        // Check the stream at that moment, while the last isolation check is still fresh.
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| save(false));
+            while granted() && !saving.is_finished() {
+                std::thread::yield_now();
+            }
+            assert!(!granted());
+            assert!(lately(), "the last check is good");
+            assert!(press(false).is_err());
+        });
         let state = rig.state.lock().unwrap();
         assert_eq!(state.delivered.len(), 1);
         assert_eq!(state.closes, 1, "the held key is let go");

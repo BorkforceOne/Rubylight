@@ -605,6 +605,20 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
                 self.assertEqual(build_lock.gradle_lane(), expected / 'gradle-lane')
             self.assertEqual(build_lock.pool_directory(build_lock.DEFAULT_DIRECTORY), build_lock.DEFAULT_POOL)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux build scratch directory')
+    def test_linux_build_scratch_uses_the_cache_unless_overridden(self):
+        xdg = self.root / 'cache with spaces'
+        with mock.patch.dict(os.environ, {'XDG_CACHE_HOME': str(xdg)}):
+            os.environ.pop('TMPDIR', None)
+            scratch = xdg / 'rubylight-build' / 'tmp'
+            for _ in range(2):
+                self.assertEqual(build_lock.build_env()['TMPDIR'], str(scratch.resolve()))
+            self.assertTrue(scratch.is_dir())
+            self.assertEqual(scratch.stat().st_mode & 0o077, 0)
+            self.assertNotIn('TMPDIR', os.environ)
+            os.environ['TMPDIR'] = str(self.root)
+            self.assertEqual(build_lock.build_env()['TMPDIR'], str(self.root))
+
     def test_non_windows_defaults_use_user_cache_dir_and_respect_xdg_and_env_overrides(self):
         if sys.platform == 'win32':
             self.skipTest('non-Windows cache defaults only')

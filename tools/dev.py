@@ -1091,7 +1091,7 @@ def _python_dir(env):
 
 
 def tool_env(fast=False, lock_directory=None):
-    env = build_lock.environ_copy()
+    env = build_lock.build_env()
     env['PATH'] = prepend_path(env.get('PATH', ''), [_python_dir(env)])
     if fast:
         env['NIGHTJAR_ALLOW_UNTRANSLATED'] = '1'
@@ -1768,8 +1768,8 @@ def run_unittest_parallel(root, start_dir, patterns, log, env):
 
 def run_test_suite_cli(root, start_dir, pattern='test_*.py', jobs=None):
     """Run a unittest suite in parallel (for CI and local tooling runs), streaming a concise summary."""
-    py = preferred_python(os.environ)
-    env = dict(os.environ)
+    env = build_lock.build_env()
+    py = preferred_python(env)
     targets = None if env.get('RUBYLIGHT_SERIAL_PYTEST', '').strip() == '1' else _discover_unittest_targets(root, start_dir, [pattern], env)
     if targets is None or len(targets) <= 1:
         res = subprocess.run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pattern, '-v'], cwd=root, env=env)
@@ -1980,6 +1980,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         before = os.environ.get('TEMP'), os.environ.get('TMP')
         env = gradle_env(fast=fast, lock_directory=lock_directory, target=target)
         normalized = env.get('TEMP') if os.name == 'nt' and env.get('TEMP') and (env.get('TEMP'), env.get('TMP')) != before else None
+        if sys.platform == 'linux':
+            normalized = env.get('TMPDIR')
         # Javac tracks incremental changes per checkout. A shared classes directory
         # can retain tests that only exist in the previous checkout, even under a lock.
         app_dir = None
@@ -1991,7 +1993,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             try:
                 command = gradle_command(root, check.items, temp_dir=normalized, app_build_dir=app_dir)
             except ValueError:
-                fd, raw = tempfile.mkstemp(prefix='rubylight-tests-', suffix='.txt', dir=env.get('TEMP') or env.get('TMPDIR'))
+                temp_dir = normalized or env.get('TEMP') or env.get('TMPDIR')
+                fd, raw = tempfile.mkstemp(prefix='rubylight-tests-', suffix='.txt', dir=temp_dir)
                 os.close(fd)
                 list_path = pathlib.Path(raw)
                 command = gradle_command(root, check.items, test_list_path=list_path,

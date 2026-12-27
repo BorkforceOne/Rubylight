@@ -431,6 +431,17 @@ def environ_copy():
         return dict(os.environ)
 
 
+def build_env():
+    """Keep Linux build and test scratch files off small /tmp filesystems."""
+    env = environ_copy()
+    if sys.platform == 'linux' and not env.get('TMPDIR'):
+        # DVR tests need the same free-space reserve as a real recording.
+        scratch = default_directory().resolve() / 'tmp'
+        scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env['TMPDIR'] = str(scratch)
+    return env
+
+
 def own_exclusive(path):
     """This process tree holds BUILD-LOCK at path (a parent took it)."""
     inherited = os.environ.get(OWNER_ENV)
@@ -962,7 +973,7 @@ def main(argv=None):
             return 0
         lease = StageLease(LANE_GROUPS[args.lane](args.lock_directory), args.lock_directory, args.label, args.timeout) if args.lane else BuildLock(args.lock_directory, args.label, args.timeout)
         with lease:
-            return wait_child(subprocess.Popen(command))
+            return wait_child(subprocess.Popen(command, env=build_env()))
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
