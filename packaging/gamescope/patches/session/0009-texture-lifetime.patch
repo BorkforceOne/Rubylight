@@ -6,7 +6,7 @@ Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
 https://github.com/RamazanKara/Rubylight
 
 diff --git a/src/pipewire.cpp b/src/pipewire.cpp
-index c683b3a5f2c8df35a9e8f31123123ffc323aaaf6..3c727e9579845e17614ad7bec58025d70da57d55 100644
+index c683b3a5f2c8df35a9e8f31123123ffc323aaaf6..63518e37ac1604efbf977d1c8df4852c18d31a35 100644
 --- a/src/pipewire.cpp
 +++ b/src/pipewire.cpp
 @@ -9,0 +10 @@
@@ -38,7 +38,11 @@ index c683b3a5f2c8df35a9e8f31123123ffc323aaaf6..3c727e9579845e17614ad7bec58025d7
 @@ -387 +411 @@ static void dispatch_nudge(struct pipewire_state *state, int fd)
 -			destroy_buffer(buffer);
 +			bury_buffer(buffer);
-@@ -697 +721 @@ static void stream_handle_remove_buffer(void *data, struct pw_buffer *pw_buffer)
+@@ -677 +701,2 @@ error:
+-	delete buffer;
++	buffer->buffer = nullptr;
++	bury_buffer(buffer);
+@@ -697 +722 @@ static void stream_handle_remove_buffer(void *data, struct pw_buffer *pw_buffer)
 -		destroy_buffer(buffer);
 +		bury_buffer(buffer);
 diff --git a/src/pipewire.hpp b/src/pipewire.hpp

@@ -19,7 +19,7 @@ for patch in "$here"/patches/*.patch "$here"/patches/session/*.patch; do
     git apply --index --unidiff-zero "$patch"
 done
 # Check the whole patched source tree, including the exact location of each insertion.
-[[ $(git write-tree) == a43975ad0efc182150b82965125c65f86bbbf2a7 ]]
+[[ $(git write-tree) == fc62c7e8f10aeb906a23567d539de700ff504f84 ]]
 cp "$here/wayland-protocols.wrap" subprojects/
 meson setup build --buildtype=release --prefix="$prefix" --libdir=lib \
     -Dforce_fallback_for=libliftoff,vkroots,wlroots,libdisplay-info,wayland-protocols \
