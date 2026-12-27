@@ -1739,28 +1739,7 @@ def run_unittest_parallel(root, start_dir, patterns, log, env):
         return all(run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pat],
                        log, root, env=env) == 0 for pat in patterns)
     workers = min(len(targets), max(2, min(4, (os.cpu_count() or 4) // 2)))
-    child_env = dict(env)
-    child_env['PYTHONPATH'] = prepend_path(child_env.get('PYTHONPATH', ''), [str(root / start_dir)])
-    log_lock = threading.Lock()
-
-    def run_target(target):
-        names = [target] if isinstance(target, str) else list(target)
-        cmd = [py, '-m', 'unittest', *names]
-        proc = subprocess.Popen(cmd, cwd=root, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding='utf-8', errors='replace')
-        build_lock.lower_handle_priority(getattr(proc, '_handle', None))
-        out, _ = proc.communicate()
-        with log_lock, open(log, 'a', encoding='utf-8', errors='replace') as f:
-            f.write(f'\n== {" ".join(cmd)}\n')
-            if out:
-                f.write(out)
-                if not out.endswith('\n'):
-                    f.write('\n')
-        return proc.returncode == 0
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(run_target, targets))
-    return all(results)
+    return _run_unittest_targets(root, start_dir, py, env, targets, workers, log)
 
 
 def run_test_suite_cli(root, start_dir, pattern='test_*.py', jobs=None):
@@ -1772,30 +1751,51 @@ def run_test_suite_cli(root, start_dir, pattern='test_*.py', jobs=None):
         res = subprocess.run([py, '-m', 'unittest', 'discover', '-s', start_dir, '-p', pattern, '-v'], cwd=root, env=env)
         return res.returncode
     workers = jobs if jobs and jobs > 0 else min(len(targets), max(2, min(8, os.cpu_count() or 4)))
+    return 0 if _run_unittest_targets(root, start_dir, py, env, targets, workers) else 1
+
+
+def _unittest_batches(targets, workers):
+    """Share interpreter and import costs within one module. Keep small suites parallel."""
+    width = 2 if len(targets) >= 2 * workers else 1
+
+    def module(target):
+        return target.rsplit('.', 1)[0] if isinstance(target, str) else target[0].rsplit('.', 2)[0]
+
+    for _, group in itertools.groupby(targets, module):
+        while batch := list(itertools.islice(group, width)):
+            yield [name for unit in batch for name in ([unit] if isinstance(unit, str) else unit)]
+
+
+def _run_unittest_targets(root, start_dir, py, env, targets, workers, log=None):
     child_env = dict(env)
     child_env['PYTHONPATH'] = prepend_path(child_env.get('PYTHONPATH', ''), [str(root / start_dir)])
     started = time.monotonic()
+    log_lock = threading.Lock()
 
-    def run_target(target):
-        names = [target] if isinstance(target, str) else list(target)
+    def run_target(names):
         cmd = [py, '-m', 'unittest', *names]
         t0 = time.monotonic()
         proc = subprocess.Popen(cmd, cwd=root, env=child_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding='utf-8', errors='replace')
         build_lock.lower_handle_priority(getattr(proc, '_handle', None))
         out, _ = proc.communicate()
-        label = target if isinstance(target, str) else f'{names[0].rsplit(".", 1)[0]}[{len(names)}]'
-        return proc.returncode == 0, label, time.monotonic() - t0, out
+        took = time.monotonic() - t0
+        if log is not None:
+            with log_lock, open(log, 'a', encoding='utf-8', errors='replace') as f:
+                f.write(f'\n== {" ".join(cmd)}\n{out}')
+                if out and not out.endswith('\n'):
+                    f.write('\n')
+        elif proc.returncode:
+            with log_lock:
+                print(f'FAIL {" ".join(names)} ({took:.1f}s)\n{out}', flush=True)
+        return proc.returncode == 0
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(run_target, targets))
-    failed = [r for r in results if not r[0]]
-    for ok, label, took, out in results:
-        if not ok:
-            print(f'FAIL {label} ({took:.1f}s)\n{out}', flush=True)
-    elapsed = time.monotonic() - started
-    print(f'{start_dir}: {len(results) - len(failed)}/{len(results)} units passed in {elapsed:.1f}s ({workers} workers)', flush=True)
-    return 1 if failed else 0
+        results = list(pool.map(run_target, _unittest_batches(targets, workers)))
+    if log is None:
+        elapsed = time.monotonic() - started
+        print(f'{start_dir}: {sum(results)}/{len(results)} units passed in {elapsed:.1f}s ({workers} workers)', flush=True)
+    return all(results)
 
 
 def npm_config_files(web, env):

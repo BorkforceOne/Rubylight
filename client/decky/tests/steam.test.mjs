@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import {
   ART,
   addToLibrary,
@@ -44,8 +45,26 @@ function shortcutOverview(appid, displayName, extra = {}) {
   };
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+// Advance Steam callbacks and the plugin's deadlines together, leaving
+// promise continuations a turn between ticks. Bound even a stalled launch.
+function steamTest(name, run) {
+  test(name, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+    let finished = false;
+    async function advance() {
+      for (let ms = 0; ms < 10_000; ms += 10) {
+        await setImmediate();
+        if (finished) return;
+        t.mock.timers.tick(10);
+      }
+      assert.fail("Steam test exceeded 10 seconds of virtual time");
+    }
+    try {
+      await Promise.race([run(), advance()]);
+    } finally {
+      finished = true;
+    }
+  });
 }
 
 beforeEach(() => {
@@ -59,7 +78,7 @@ test("shortcutGameId encodes non-Steam shortcut AppIDs cleanly", () => {
   assert.equal(shortcutGameId(2774512345), ((2774512345n << 32n) | 0x02000000n).toString());
 });
 
-test("launchViaSteamShortcut says so when SteamClient.Apps is unavailable", async () => {
+steamTest("launchViaSteamShortcut says so when SteamClient.Apps is unavailable", async () => {
   delete globalThis.SteamClient;
   delete globalThis.appStore;
   let saved = null;
@@ -88,7 +107,7 @@ test("launchViaSteamShortcut says so when SteamClient.Apps is unavailable", asyn
   assert.equal(saved, null);
 });
 
-test("launchViaSteamShortcut creates and runs a dedicated shortcut without touching other shortcuts", async () => {
+steamTest("launchViaSteamShortcut creates and runs a dedicated shortcut without touching other shortcuts", async () => {
   const calls = [];
   const overviews = new Map([
     [999, { appid: 999, display_name: "Another game", app_type: 1073741824, BIsShortcut: () => true, gameid: "user-shortcut" }],
@@ -189,7 +208,7 @@ test("launchViaSteamShortcut creates and runs a dedicated shortcut without touch
   delete globalThis.appStore;
 });
 
-test("SteamOS flatpak-named shortcut is renamed before save and reused on the next launch", async () => {
+steamTest("SteamOS flatpak-named shortcut is renamed before save and reused on the next launch", async () => {
   const calls = [];
   const overviews = new Map();
   const savedIds = [];
@@ -266,7 +285,7 @@ test("SteamOS flatpak-named shortcut is renamed before save and reused on the ne
   ]);
 });
 
-test("persisted managed AppID pointing at a user flatpak shortcut is not overwritten", async () => {
+steamTest("persisted managed AppID pointing at a user flatpak shortcut is not overwritten", async () => {
   const calls = [];
   const overviews = new Map([
     [888, shortcutOverview(888, "flatpak", { gameid: "user-flatpak-gameid" })],
@@ -322,7 +341,7 @@ test("persisted managed AppID pointing at a user flatpak shortcut is not overwri
   assert.equal(calls.find((c) => c[0] === "RunGame")[1], "managed-gameid");
 });
 
-test("saveManagedId failure retains pending AppID and the retry reuses the shortcut", async () => {
+steamTest("saveManagedId failure retains pending AppID and the retry reuses the shortcut", async () => {
   const calls = [];
   const overviews = new Map();
   globalThis.SteamClient = {
@@ -397,7 +416,7 @@ test("saveManagedId failure retains pending AppID and the retry reuses the short
   ]);
 });
 
-test("delayed shortcut overview and delayed rename reflection are awaited", async () => {
+steamTest("delayed shortcut overview and delayed rename reflection are awaited", async () => {
   const calls = [];
   const overviews = new Map();
   globalThis.SteamClient = {
@@ -458,7 +477,7 @@ test("delayed shortcut overview and delayed rename reflection are awaited", asyn
   assert.ok(saveIdx > renameIdx);
   assert.ok(calls.some((c) => c[0] === "RunGame" && c[1] === "delayed-gameid"));
 
-  await sleep(140);
+  assert.ok(calls.findIndex((c) => c[0] === "renameReflected") > renameIdx);
   assert.equal(overviews.get(MANAGED_ID).display_name, MANAGED_NAME);
 
   calls.length = 0;
@@ -472,7 +491,7 @@ test("delayed shortcut overview and delayed rename reflection are awaited", asyn
   assert.equal(calls.filter((c) => c[0] === "AddShortcut").length, 0);
 });
 
-test("invalid AppIDs returned by AddShortcut are rejected before pending state is set", async () => {
+steamTest("invalid AppIDs returned by AddShortcut are rejected before pending state is set", async () => {
   for (const invalid of [0, Number.NaN, -5, 0x100000000]) {
     resetSteamShortcutStateForTests();
     const calls = [];
@@ -516,7 +535,7 @@ test("invalid AppIDs returned by AddShortcut are rejected before pending state i
   }
 });
 
-test("missing SetShortcutName is an error before anything is created", async () => {
+steamTest("missing SetShortcutName is an error before anything is created", async () => {
   let addCalls = 0;
   let saves = 0;
   let runCalls = 0;
@@ -551,7 +570,7 @@ test("missing SetShortcutName is an error before anything is created", async () 
   assert.equal(runCalls, 0);
 });
 
-test("concurrent overlapping launches serialize and create only one shortcut", async () => {
+steamTest("concurrent overlapping launches serialize and create only one shortcut", async () => {
   const calls = [];
   const overviews = new Map();
   globalThis.SteamClient = {
@@ -615,7 +634,7 @@ test("concurrent overlapping launches serialize and create only one shortcut", a
   assert.ok(secondOptionsIdx > firstRunIdx, "second launch must run after the first finishes");
 });
 
-test("rejects an unrelated shortcut returned by AddShortcut before calling any setter", async () => {
+steamTest("rejects an unrelated shortcut returned by AddShortcut before calling any setter", async () => {
   const calls = [];
   const overviews = new Map([
     [999, shortcutOverview(999, "Another game", { gameid: "other-game" })],
@@ -660,7 +679,7 @@ test("rejects an unrelated shortcut returned by AddShortcut before calling any s
   assert.equal(calls.filter((c) => c[0] === "RunGame").length, 0);
 });
 
-test("persisted managed_app_id matching pendingCreatedAppId never bypasses name verification", async () => {
+steamTest("persisted managed_app_id matching pendingCreatedAppId never bypasses name verification", async () => {
   const calls = [];
   const overviews = new Map();
   let nextId = MANAGED_ID;
@@ -725,7 +744,7 @@ test("persisted managed_app_id matching pendingCreatedAppId never bypasses name 
   assert.equal(overviews.get(MANAGED_ID).display_name, "flatpak");
 });
 
-test("delayed rename reflection (250 ms) is polled on immediate relaunch without duplicating", async () => {
+steamTest("delayed rename reflection (250 ms) is polled on immediate relaunch without duplicating", async () => {
   const calls = [];
   const overviews = new Map();
   globalThis.SteamClient = {
@@ -765,6 +784,7 @@ test("delayed rename reflection (250 ms) is polled on immediate relaunch without
   });
   assert.deepEqual(res1, { launched: true, error: null });
   // Immediate relaunch while display_name is still "flatpak" until the 250 ms rename settles.
+  assert.equal(overviews.get(MANAGED_ID).display_name, "flatpak");
   const res2 = await launchViaSteamShortcut(
     baseSpec({ managed_app_id: MANAGED_ID, launch_options: "second" }),
     async (id) => {
@@ -776,7 +796,7 @@ test("delayed rename reflection (250 ms) is polled on immediate relaunch without
   assert.deepEqual(savedIds, [MANAGED_ID]);
 });
 
-test("transient missing overview after rename failure polls pendingCreatedAppId without duplicating", async () => {
+steamTest("transient missing overview after rename failure polls pendingCreatedAppId without duplicating", async () => {
   const calls = [];
   const overviews = new Map();
   let failRenameOnce = true;
@@ -836,7 +856,7 @@ test("transient missing overview after rename failure polls pendingCreatedAppId 
   assert.deepEqual(savedIds, [MANAGED_ID]);
 });
 
-test("reuses pendingCreatedAppId on retry when overview appears shortly after the initial timeout", async () => {
+steamTest("reuses pendingCreatedAppId on retry when overview appears shortly after the initial timeout", async () => {
   const calls = [];
   const overviews = new Map();
   let allowOverview = false;
@@ -869,24 +889,15 @@ test("reuses pendingCreatedAppId on retry when overview appears shortly after th
     },
   };
 
-  // Simulate Date.now advancing past the 5 s wait on the first attempt.
-  const realNow = Date.now;
-  let fakeNow = 1_000_000;
-  Date.now = () => {
-    fakeNow += 6000;
-    return fakeNow;
-  };
-  try {
-    const res1 = await launchViaSteamShortcut(baseSpec(), async () => {});
-    assert.deepEqual(res1, {
-      launched: false,
-      error: "Steam did not confirm the Nightjar shortcut.",
-    });
-  } finally {
-    Date.now = realNow;
-  }
+  const start = Date.now();
+  const res1 = await launchViaSteamShortcut(baseSpec(), async () => {});
+  assert.deepEqual(res1, {
+    launched: false,
+    error: "Steam did not confirm the Nightjar shortcut.",
+  });
+  assert.equal(Date.now() - start, 5000);
 
-  // Overview arrives just after the timeout (e.g. 5,050 ms), then retry runs.
+  // The pending shortcut appears while the retry is polling for it.
   overviews.set(MANAGED_ID, shortcutOverview(MANAGED_ID, "flatpak", { gameid: "late-gid" }));
   setTimeout(() => {
     allowOverview = true;
@@ -902,7 +913,7 @@ test("reuses pendingCreatedAppId on retry when overview appears shortly after th
   assert.deepEqual(calls.find((c) => c[0] === "RunGame"), ["RunGame", "late-gid"]);
 });
 
-test("aborts launch when final overview conflicts on shortcut type, appid, or display_name", async () => {
+steamTest("aborts launch when final overview conflicts on shortcut type, appid, or display_name", async () => {
   for (const conflicting of [
     { appid: 4242, display_name: "Other App", BIsShortcut: () => true, gameid: "wrong-other-gameid" },
     { appid: MANAGED_ID, display_name: "Another game", BIsShortcut: () => true, gameid: "wrong-same-id" },
@@ -987,7 +998,7 @@ function gameSpec(name, managed = null) {
   });
 }
 
-test("a game gets its own library entry with artwork and is not started", async () => {
+steamTest("a game gets its own library entry with artwork and is not started", async () => {
   const { shortcuts, done } = fakeSteam();
   const saved = [];
   const result = await addToLibrary(gameSpec("Hades"), async (id) => void saved.push(id), {
@@ -1005,7 +1016,7 @@ test("a game gets its own library entry with artwork and is not started", async 
   ]);
 });
 
-test("a second game and the panel's own start never take each other's shortcut", async () => {
+steamTest("a second game and the panel's own start never take each other's shortcut", async () => {
   const { shortcuts, done } = fakeSteam();
   const save = async () => {};
   await addToLibrary(gameSpec("Hades"), save, {});
@@ -1022,7 +1033,7 @@ test("a second game and the panel's own start never take each other's shortcut",
   assert.deepEqual(done.at(-1), ["options", 101, "stream u1 Hades"]);
 });
 
-test("an entry whose artwork Steam refuses stays and says so", async () => {
+steamTest("an entry whose artwork Steam refuses stays and says so", async () => {
   fakeSteam();
   const result = await addToLibrary(gameSpec("Hades"), async () => {}, {
     portrait: "data:image/png;base64,broken",
@@ -1030,7 +1041,7 @@ test("an entry whose artwork Steam refuses stays and says so", async () => {
   assert.deepEqual(result, { appId: 101, error: null, missingArt: true });
 });
 
-test("a renamed entry still starts and a removed one is told from it", async () => {
+steamTest("a renamed entry still starts and a removed one is told from it", async () => {
   const { shortcuts, done } = fakeSteam();
   await addToLibrary(gameSpec("Hades"), async () => {}, {});
   shortcuts.get(101).display_name = "Hades on the PC";
@@ -1046,7 +1057,7 @@ test("a renamed entry still starts and a removed one is told from it", async () 
   assert.equal(done.length, before, "nothing left to touch");
 });
 
-test("an entry of another copy of Nightjar is pointed at the one in use and keeps its name", async () => {
+steamTest("an entry of another copy of Nightjar is pointed at the one in use and keeps its name", async () => {
   const { shortcuts, done } = fakeSteam();
   const { Apps } = globalThis.SteamClient;
   Apps.SetShortcutExe = (id, exe) => done.push(["exe", id, exe]);
@@ -1073,7 +1084,7 @@ test("an entry of another copy of Nightjar is pointed at the one in use and keep
   await assert.rejects(repointLibraryEntry(101, gameSpec("Hades")), /does not offer shortcuts/);
 });
 
-test("a shortcut that is no non-Steam entry is never removed", async () => {
+steamTest("a shortcut that is no non-Steam entry is never removed", async () => {
   const { shortcuts, done } = fakeSteam();
   shortcuts.set(570, { appid: 570, display_name: "Dota 2", BIsShortcut: () => false });
   await removeFromLibrary(570);
@@ -1091,7 +1102,7 @@ test("a wake goes on past a failed ask, and ends at its limit", () => {
   assert.equal(stillWaking(wake, 1000, away), null);
 });
 
-test("an existing game reports missing Steam launch and removal commands", async () => {
+steamTest("an existing game reports missing Steam launch and removal commands", async () => {
   const { shortcuts } = fakeSteam();
   shortcuts.set(101, shortcutOverview(101, "Hades"));
   delete globalThis.SteamClient.Apps.RunGame;
@@ -1102,7 +1113,7 @@ test("an existing game reports missing Steam launch and removal commands", async
   await assert.rejects(removeFromLibrary(101), /Steam/);
 });
 
-test("adding a removed game again ignores the old overview while Steam catches up", async () => {
+steamTest("adding a removed game again ignores the old overview while Steam catches up", async () => {
   fakeSteam();
   const saved = [];
   const save = async (id) => void saved.push(id);

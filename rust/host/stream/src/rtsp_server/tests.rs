@@ -107,94 +107,82 @@ fn the_floor_uses_the_whole_frame_rate_not_the_fractional_one() {
     assert!(warnings.snapshot().is_empty());
 }
 
-/// A `Media` on free loopback ports for this test process.
-///
-/// `Media::new` binds the video/audio ports synchronously, tries the microphone
-/// port (a failure there only costs the microphone) and spawns a control worker
-/// on the control port: a running installed host or a parallel test process
-/// holding any of them, or a Windows excluded-port range (Hyper-V/WinNAT)
-/// covering them, fails or cripples the bind before the behavior under test
-/// runs. Probe a pid-staggered port slot instead — every UDP port `Media::new`
-/// binds (video, control, audio, mic), plus the spare claim port held until
-/// `Media::new` returns, as `stream::hdr::media_fixture` does — then point the
-/// host config at it. `extra` is any further config lines for the slot.
-fn media_fixture(
-    f: &crate::state::test_support::Fixture,
-    extra: &str,
-) -> Arc<crate::stream::Media> {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    const SLOTS: u16 = (40000 - 22000) / 32;
-    let bind: std::net::IpAddr = "127.0.0.1".parse().unwrap();
-    let start = (std::process::id() % u32::from(SLOTS)) as u16;
-    let mut chosen = None;
-    for _ in 0..SLOTS {
-        let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let base = 22000 + (start.wrapping_add(index) % SLOTS) * 32;
-        let ports = butterpollo_config::config::Ports::from_base(base);
-        let Ok(claim) = std::net::UdpSocket::bind((bind, base + 22)) else {
-            continue;
-        };
-        let free = [ports.video, ports.control, ports.audio, ports.mic]
-            .into_iter()
-            .all(|port| std::net::UdpSocket::bind((bind, port)).is_ok());
-        if !free {
-            continue;
+/// RTSP negotiation stops before PLAY. Advertise a working microphone to the
+/// server without starting control, ping or microphone workers for each case.
+struct Rtsp {
+    host: Shared,
+    media: Arc<crate::stream::Media>,
+    configs: Arc<Mutex<HashMap<String, Negotiated>>>,
+    mics: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Rtsp {
+    fn new(host: &Shared, mut launch: Launch, config: &str) -> Self {
+        launch.rtsp_encrypted = false;
+        host.sessions.lock().unwrap().queue(launch).unwrap();
+        *host.config.write().unwrap() = butterpollo_config::config::Config::parse(config).unwrap();
+        let mut media = crate::stream::Media::loopback().unwrap();
+        Arc::get_mut(&mut media).unwrap().mic = Some(Arc::default());
+        Self {
+            host: host.clone(),
+            media,
+            configs: Arc::default(),
+            mics: Arc::default(),
         }
-        chosen = Some((base, ports, claim));
-        break;
     }
-    let (base, ports, _claim) =
-        chosen.expect("media fixture: no free loopback UDP port slot in 22000..40000");
-    *f.host.config.write().unwrap() =
-        butterpollo_config::config::Config::parse(&format!("port = {base}\n{extra}")).unwrap();
-    let attempted = format!(
-        "media fixture bind {bind}:{} (video), {bind}:{} (audio) from port setting {base}",
-        ports.video, ports.audio
-    );
-    crate::stream::Media::new(f.host.clone(), bind).expect(&attempted)
+
+    async fn describe(&self) -> String {
+        self.ask("DESCRIBE", "control/13/0", Some("")).await
+    }
+
+    async fn announce(&self, sdp: &str) -> String {
+        self.ask("ANNOUNCE", "control/13/0", Some(sdp)).await
+    }
+
+    /// Like the client, open a fresh TCP connection and read each response to EOF.
+    async fn ask(&self, method: &str, target: &str, sdp: Option<&str>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (socket, accepted) =
+            tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
+        let (server, peer) = accepted.unwrap();
+        let mut socket = socket.unwrap();
+        let task = tokio::spawn(connection(
+            server,
+            peer,
+            tokio::time::Instant::now(),
+            self.host.clone(),
+            self.media.clone(),
+            self.configs.clone(),
+            self.mics.clone(),
+        ));
+        let mut request =
+            format!("{method} rtsp://{addr}/streamid={target} RTSP/1.0\r\nCSeq: 1\r\n");
+        if let Some(sdp) = sdp {
+            request.push_str(&format!(
+                "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+                sdp.len()
+            ));
+        } else {
+            request.push_str("\r\n");
+        }
+        socket.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = Vec::new();
+        socket.read_to_end(&mut reply).await.unwrap();
+        task.await.unwrap().unwrap();
+        String::from_utf8_lossy(&reply).into_owned()
+    }
 }
 
 #[tokio::test]
 async fn rejected_rtsp_requests_sanitize_wire_errors_and_ignore_unoffered_mic_setup() {
     let f = crate::state::test_support::Fixture::new();
     let h = f.host.clone();
-    let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
-    launch.peer = "127.0.0.1".parse().unwrap();
-    launch.rtsp_encrypted = false;
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
     let client_uuid = launch.client.uuid.clone();
-    h.sessions.lock().unwrap().queue(launch).unwrap();
-
-    let media = media_fixture(&f, "stream_mic = false\n");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(addr), async {
-        listener.accept().await.unwrap()
-    });
-    let mut client = socket.unwrap();
-    let (server_sock, peer) = peer;
-    let configs = Arc::new(Mutex::new(HashMap::new()));
-    let mics = Arc::new(Mutex::new(HashSet::new()));
-
-    let server_task = tokio::spawn(connection(
-        server_sock,
-        peer,
-        tokio::time::Instant::now(),
-        h.clone(),
-        media,
-        configs,
-        mics,
-    ));
-
-    let req = format!(
-        "SETUP rtsp://127.0.0.1:{}/streamid=mic RTSP/1.0\r\nCSeq: 1\r\n\r\n",
-        addr.port()
-    );
-    client.write_all(req.as_bytes()).await.unwrap();
-
-    let mut reply = vec![0u8; 1024];
-    let n = client.read(&mut reply).await.unwrap();
-    let text = String::from_utf8_lossy(&reply[..n]);
+    let rtsp = Rtsp::new(&h, launch, "stream_mic = false\n");
+    let text = rtsp.ask("SETUP", "mic", None).await;
     assert!(text.starts_with("RTSP/1.0 400 Bad Request\r\n"), "{text}");
     assert!(
         !text.contains("unknown stream setup target"),
@@ -205,8 +193,6 @@ async fn rejected_rtsp_requests_sanitize_wire_errors_and_ignore_unoffered_mic_se
         "unoffered mic SETUP must not record a launch failure"
     );
 
-    drop(client);
-    let _ = server_task.await;
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
 
@@ -246,34 +232,10 @@ async fn packed_444_announce_refusal_uses_packed_status_reason_for_client_fallba
     h.codecs.store(0x200, std::sync::atomic::Ordering::Release);
     h.packed_modes
         .store(0, std::sync::atomic::Ordering::Release);
-    let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
-    launch.peer = "127.0.0.1".parse().unwrap();
-    launch.rtsp_encrypted = false;
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
     let client_uuid = launch.client.uuid.clone();
-    h.sessions.lock().unwrap().queue(launch).unwrap();
-
-    let media = media_fixture(&f, "");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(addr), async {
-        listener.accept().await.unwrap()
-    });
-    let mut client = socket.unwrap();
-    let (server_sock, peer) = peer;
-    let configs = Arc::new(Mutex::new(HashMap::new()));
-    let mics = Arc::new(Mutex::new(HashSet::new()));
-
-    let server_task = tokio::spawn(connection(
-        server_sock,
-        peer,
-        tokio::time::Instant::now(),
-        h.clone(),
-        media,
-        configs,
-        mics,
-    ));
-
+    let rtsp = Rtsp::new(&h, launch, "");
     let sdp = format!(
         "a=x-nv-video[0].clientViewportWd:2560\r\n\
          a=x-nv-video[0].clientViewportHt:1440\r\n\
@@ -283,17 +245,7 @@ async fn packed_444_announce_refusal_uses_packed_status_reason_for_client_fallba
          a={}:1\r\n",
         rubylight_protocol::packed444::REQUEST_ATTRIBUTE
     );
-    let req = format!(
-        "ANNOUNCE rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
-        addr.port(),
-        sdp.len(),
-        sdp
-    );
-    client.write_all(req.as_bytes()).await.unwrap();
-
-    let mut reply = vec![0u8; 1024];
-    let n = client.read(&mut reply).await.unwrap();
-    let text = String::from_utf8_lossy(&reply[..n]);
+    let text = rtsp.announce(&sdp).await;
     assert!(
         text.starts_with("RTSP/1.0 400 Packed 4:4:4 unavailable\r\n"),
         "ANNOUNCE refusal must carry 'packed' in the RTSP status reason so clients auto-fallback: {text}"
@@ -305,8 +257,6 @@ async fn packed_444_announce_refusal_uses_packed_status_reason_for_client_fallba
         "launch failure must preserve detailed packed refusal"
     );
 
-    drop(client);
-    let _ = server_task.await;
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
 
@@ -371,57 +321,21 @@ async fn announce_refuses_plaintext_rtsp_when_encryption_is_required() {
     let f = crate::state::test_support::Fixture::new();
     let h = f.host.clone();
     h.codecs.store(0x100, std::sync::atomic::Ordering::Release);
-    let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
-    launch.peer = "127.0.0.1".parse().unwrap();
-    launch.rtsp_encrypted = false;
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
-    h.sessions.lock().unwrap().queue(launch).unwrap();
-
-    let media = media_fixture(&f, "lan_encryption_mode = 2\n");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(addr), async {
-        listener.accept().await.unwrap()
-    });
-    let mut client = socket.unwrap();
-    let (server_sock, peer) = peer;
-    let configs = Arc::new(Mutex::new(HashMap::new()));
-    let mics = Arc::new(Mutex::new(HashSet::new()));
-
-    let server_task = tokio::spawn(connection(
-        server_sock,
-        peer,
-        tokio::time::Instant::now(),
-        h.clone(),
-        media,
-        configs.clone(),
-        mics,
-    ));
-
+    let rtsp = Rtsp::new(&h, launch, "lan_encryption_mode = 2\n");
     let sdp = "a=x-nv-video[0].clientViewportWd:1920\r\n\
                a=x-nv-video[0].clientViewportHt:1080\r\n\
                a=x-nv-video[0].maxFPS:60\r\n\
                a=x-nv-vqos[0].bitStreamFormat:1\r\n\
                a=x-ss-general.encryptionEnabled:7\r\n";
-    let req = format!(
-        "ANNOUNCE rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
-        addr.port(),
-        sdp.len(),
-        sdp
-    );
-    client.write_all(req.as_bytes()).await.unwrap();
-
-    let mut reply = vec![0u8; 1024];
-    let n = client.read(&mut reply).await.unwrap();
-    let text = String::from_utf8_lossy(&reply[..n]);
+    let text = rtsp.announce(sdp).await;
     assert!(
         text.starts_with("RTSP/1.0 403 "),
         "plaintext RTSP must be refused with 403 when encryption is required: {text}"
     );
-    assert!(configs.lock().unwrap().is_empty());
+    assert!(rtsp.configs.lock().unwrap().is_empty());
 
-    drop(client);
-    let _ = server_task.await;
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
 }
 
@@ -430,53 +344,10 @@ async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusa
     let f = crate::state::test_support::Fixture::new();
     let h = f.host.clone();
     h.codecs.store(0x100, std::sync::atomic::Ordering::Release);
-    let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
-    launch.peer = "127.0.0.1".parse().unwrap();
-    launch.rtsp_encrypted = false;
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
-    h.sessions.lock().unwrap().queue(launch).unwrap();
-
-    let media = media_fixture(&f, "");
-    let configs = Arc::new(Mutex::new(HashMap::new()));
-    let mics = Arc::new(Mutex::new(HashSet::from([launch_id.clone()])));
-
-    let send_announce = |sdp: &str,
-                         h: Shared,
-                         media: Arc<crate::stream::Media>,
-                         configs: Arc<Mutex<HashMap<String, Negotiated>>>,
-                         mics: Arc<Mutex<HashSet<String>>>| {
-        let sdp = sdp.to_owned();
-        async move {
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            let (socket, peer) = tokio::join!(tokio::net::TcpStream::connect(addr), async {
-                listener.accept().await.unwrap()
-            });
-            let mut client = socket.unwrap();
-            let (server_sock, peer) = peer;
-            let task = tokio::spawn(connection(
-                server_sock,
-                peer,
-                tokio::time::Instant::now(),
-                h,
-                media,
-                configs,
-                mics,
-            ));
-            let req = format!(
-                "ANNOUNCE rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{}",
-                addr.port(),
-                sdp.len(),
-                sdp
-            );
-            client.write_all(req.as_bytes()).await.unwrap();
-            let mut reply = vec![0u8; 1024];
-            let n = client.read(&mut reply).await.unwrap();
-            drop(client);
-            let _ = task.await;
-            String::from_utf8_lossy(&reply[..n]).into_owned()
-        }
-    };
+    let rtsp = Rtsp::new(&h, launch, "");
+    rtsp.mics.lock().unwrap().insert(launch_id.clone());
 
     let good_sdp = format!(
         "a=x-nv-video[0].clientViewportWd:1920\r\n\
@@ -486,74 +357,26 @@ async fn announce_retains_mic_setup_until_play_and_clears_stale_config_on_refusa
          a=x-ss-general.encryptionEnabled:{}\r\n",
         1 | butterpollo_session::mic::ENCRYPTION
     );
-    let first = send_announce(
-        &good_sdp,
-        h.clone(),
-        media.clone(),
-        configs.clone(),
-        mics.clone(),
-    )
-    .await;
+    let first = rtsp.announce(&good_sdp).await;
     assert!(first.starts_with("RTSP/1.0 200 OK\r\n"), "{first}");
-    assert!(configs.lock().unwrap()[&launch_id].mic);
-    assert!(mics.lock().unwrap().contains(&launch_id));
+    assert!(rtsp.configs.lock().unwrap()[&launch_id].mic);
+    assert!(rtsp.mics.lock().unwrap().contains(&launch_id));
 
     // A second ANNOUNCE before PLAY still retains the SETUP microphone state.
-    let second = send_announce(
-        &good_sdp,
-        h.clone(),
-        media.clone(),
-        configs.clone(),
-        mics.clone(),
-    )
-    .await;
+    let second = rtsp.announce(&good_sdp).await;
     assert!(second.starts_with("RTSP/1.0 200 OK\r\n"), "{second}");
-    assert!(configs.lock().unwrap()[&launch_id].mic);
+    assert!(rtsp.configs.lock().unwrap()[&launch_id].mic);
 
     // A refused follow-up ANNOUNCE (unavailable AV1 codec) clears the stale config.
     let bad_sdp = "a=x-nv-video[0].clientViewportWd:1920\r\n\
                    a=x-nv-video[0].clientViewportHt:1080\r\n\
                    a=x-nv-video[0].maxFPS:60\r\n\
                    a=x-nv-vqos[0].bitStreamFormat:2\r\n";
-    let refused = send_announce(bad_sdp, h.clone(), media, configs.clone(), mics).await;
+    let refused = rtsp.announce(bad_sdp).await;
     assert!(refused.starts_with("RTSP/1.0 406 "), "{refused}");
-    assert!(!configs.lock().unwrap().contains_key(&launch_id));
+    assert!(!rtsp.configs.lock().unwrap().contains_key(&launch_id));
 
     let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);
-}
-
-/// Sends one request over a connection of its own, as a device does.
-async fn ask(
-    h: &Shared,
-    media: &Arc<crate::stream::Media>,
-    configs: &Arc<Mutex<HashMap<String, Negotiated>>>,
-    method: &str,
-    sdp: &str,
-) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (socket, accepted) = tokio::join!(tokio::net::TcpStream::connect(addr), listener.accept());
-    let (server, peer) = accepted.unwrap();
-    let mut socket = socket.unwrap();
-    let task = tokio::spawn(connection(
-        server,
-        peer,
-        tokio::time::Instant::now(),
-        h.clone(),
-        media.clone(),
-        configs.clone(),
-        Arc::new(Mutex::new(HashSet::new())),
-    ));
-    let request = format!(
-        "{method} rtsp://127.0.0.1:{}/streamid=control/13/0 RTSP/1.0\r\nCSeq: 1\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
-        addr.port(),
-        sdp.len()
-    );
-    socket.write_all(request.as_bytes()).await.unwrap();
-    let mut reply = Vec::new();
-    socket.read_to_end(&mut reply).await.unwrap();
-    let _ = task.await;
-    String::from_utf8_lossy(&reply).into_owned()
 }
 
 /// Its worker can't encode PyroWave, and the game would already run when that shows. Without
@@ -568,15 +391,11 @@ async fn a_background_game_is_not_offered_pyrowave() {
             std::sync::atomic::Ordering::Release,
         );
         let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
-        launch.peer = "127.0.0.1".parse().unwrap();
         launch.ping = "0123456789abcdef".into();
-        launch.rtsp_encrypted = false;
         launch.isolated = isolated;
         let launch_id = launch.id.clone();
-        h.sessions.lock().unwrap().queue(launch).unwrap();
-        let media = media_fixture(&f, "");
-        let configs = Arc::default();
-        let described = ask(&h, &media, &configs, "DESCRIBE", "").await;
+        let rtsp = Rtsp::new(&h, launch, "");
+        let described = rtsp.describe().await;
         assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
         assert!(!described.contains(rubylight_protocol::rtsp_parallel::SETUP_HEADER));
         assert_eq!(described.contains("PYROWAVE/90000"), !isolated);
@@ -611,24 +430,23 @@ async fn remote_input_accepts_stored_frames_without_a_live_encoder() {
         let f = crate::state::test_support::Fixture::new();
         let h = f.host.clone();
         h.codecs.store(0, std::sync::atomic::Ordering::Release);
-        let mut launch = f.launch(f.client(0), role);
-        launch.peer = "127.0.0.1".parse().unwrap();
-        launch.rtsp_encrypted = false;
-        h.sessions.lock().unwrap().queue(launch).unwrap();
-        let media = media_fixture(&f, "");
-        let configs = Arc::default();
+        let launch = f.launch(f.client(0), role);
+        let rtsp = Rtsp::new(&h, launch, "");
         let sdp = format!(
             "a=x-nv-video[0].clientViewportWd:1280\r\n\
              a=x-nv-video[0].clientViewportHt:720\r\n\
              a=x-nv-video[0].maxFPS:60\r\n\
              a=x-nv-vqos[0].bitStreamFormat:{codec}\r\n{extra}"
         );
-        let reply = ask(&h, &media, &configs, "ANNOUNCE", &sdp).await;
+        let reply = rtsp.announce(&sdp).await;
         assert!(
             reply.starts_with(&format!("RTSP/1.0 {expected} ")),
             "{role:?} {codec}: {reply}"
         );
-        assert_eq!(configs.lock().unwrap().len(), usize::from(expected == 200));
+        assert_eq!(
+            rtsp.configs.lock().unwrap().len(),
+            usize::from(expected == 200)
+        );
     }
 }
 
@@ -646,29 +464,24 @@ async fn a_codec_turned_off_for_the_device_is_neither_described_nor_accepted() {
         serde_json::json!({"hevc_mode": 1}),
     );
     let uuid = client.uuid.clone();
-    let mut launch = f.launch(client, butterpollo_session::session::Role::Stream);
-    launch.peer = "127.0.0.1".parse().unwrap();
-    launch.rtsp_encrypted = false;
+    let launch = f.launch(client, butterpollo_session::session::Role::Stream);
     let launch_id = launch.id.clone();
     let warnings = launch.warnings.clone();
-    h.sessions.lock().unwrap().queue(launch).unwrap();
-    let media = media_fixture(&f, "");
-    let configs = Arc::new(Mutex::new(HashMap::new()));
-    let send = |method, sdp| ask(&h, &media, &configs, method, sdp);
-    let described = send("DESCRIBE", "").await;
+    let rtsp = Rtsp::new(&h, launch, "");
+    let described = rtsp.describe().await;
     assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
     assert!(!described.contains("sprop-parameter-sets"), "{described}");
     assert!(described.contains("AV1/90000"), "{described}");
-    let refused = send(
-        "ANNOUNCE",
-        "a=x-nv-video[0].clientViewportWd:1920\r\n\
+    let refused = rtsp
+        .announce(
+            "a=x-nv-video[0].clientViewportWd:1920\r\n\
          a=x-nv-video[0].clientViewportHt:1080\r\n\
          a=x-nv-video[0].maxFPS:60\r\n\
          a=x-nv-vqos[0].bitStreamFormat:1\r\n",
-    )
-    .await;
+        )
+        .await;
     assert!(refused.starts_with("RTSP/1.0 406 "), "{refused}");
-    assert!(configs.lock().unwrap().is_empty());
+    assert!(rtsp.configs.lock().unwrap().is_empty());
     assert!(
         warnings
             .snapshot()

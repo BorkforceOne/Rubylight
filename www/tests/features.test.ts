@@ -145,13 +145,16 @@ test(
   () => {
     const repository = openRepository()
     const files = new Map([...openLibrary(repository).byFile.values()].map(({ address, file }) => [address, file]))
+    const headings = new Map<string, Set<string>>()
     for (const { id, guide } of features) {
       const [address = '', anchor] = `/docs/${guide}`.split('#')
       const file = files.get(address)
       assert.ok(file, `${id}: there is no ${address}`)
       if (!anchor) continue
       const text = repository.text(file)
-      assert.ok(text.includes(`id="${anchor}"`) || read(text).headings.some((heading) => heading.id === anchor), `${id}: ${file} has no #${anchor}`)
+      if (text.includes(`id="${anchor}"`)) continue
+      if (!headings.has(file)) headings.set(file, new Set(read(text).headings.map((heading) => heading.id)))
+      assert.ok(headings.get(file)?.has(anchor), `${id}: ${file} has no #${anchor}`)
     }
   },
 )

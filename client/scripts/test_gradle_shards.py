@@ -283,23 +283,26 @@ def estimate_weight(
     return weight
 
 
-def select_shard(
+def shard_inputs(
     test_files: dict[str, Path],
-    shard_idx: int,
-    shard_total: int,
     timing_map: dict[str, int],
     indirect_activity_tests: set[str] | None = None,
-) -> list[str]:
-    """Mirror TestShardPlanner.selectShard in client/app/build.gradle."""
-    weighted: list[tuple[str, int, set[int]]] = []
+) -> list[tuple[str, int, set[int]]]:
+    """Read each suite's weight and SDKs once per timing mode, independent of the shard count."""
+    return [
+        (rel, estimate_weight(rel, path, timing_map, indirect_activity_tests),
+         extract_config_sdks(path.read_text(encoding="utf-8")))
+        for rel, path in test_files.items()
+    ]
+
+
+def plan_shards(entries: list[tuple[str, int, set[int]]], shard_total: int) -> list[list[str]]:
+    """Mirror TestShardPlanner.selectShard, keeping all buckets from one pass."""
     sdk_candidates: dict[int, list[tuple[str, int, set[int]]]] = {}
-    for rel, path in test_files.items():
-        text = path.read_text(encoding="utf-8")
-        entry = (rel, estimate_weight(rel, path, timing_map, indirect_activity_tests), extract_config_sdks(text))
-        weighted.append(entry)
+    for entry in entries:
         for sdk in entry[2]:
             sdk_candidates.setdefault(sdk, []).append(entry)
-    weighted.sort(key=lambda item: (-item[1], item[0]))
+    weighted = sorted(entries, key=lambda item: (-item[1], item[0]))
     loads = [0] * shard_total
     counts = [0] * shard_total
     buckets: list[list[str]] = [[] for _ in range(shard_total)]
@@ -335,7 +338,7 @@ def select_shard(
         buckets[best].append(rel)
         loads[best] += weight
         counts[best] += 1
-    return sorted(buckets[shard_idx - 1])
+    return [sorted(bucket) for bucket in buckets]
 
 
 def partition_abis(abi_list: list[str], parallelism: int) -> list[list[str]]:
@@ -599,9 +602,6 @@ class TestShardPlannerTests(unittest.TestCase):
                     result[rel] = path
         return result
 
-    def _discover_repo_tests(self) -> dict[str, Path]:
-        return {rel: path for rel, path in self._discover_repo_sources().items() if rel.endswith("Test")}
-
     def test_real_suite_partition_is_complete_disjoint_deterministic_and_balanced(self):
         all_sources = self._discover_repo_sources()
         test_files = {rel: path for rel, path in all_sources.items() if rel.endswith("Test")}
@@ -621,8 +621,11 @@ class TestShardPlannerTests(unittest.TestCase):
 
         timings = load_timing_map(CLIENT_ROOT / "app/test-shard-timings.properties")
         self.assertTrue(timings.keys() & test_files.keys())
+        measured = shard_inputs(test_files, timings, indirect_activity)
+        estimated = shard_inputs(test_files, {}, indirect_activity)
         for total in (1, 2, 3, 4):
-            shards = [select_shard(test_files, idx, total, timings, indirect_activity) for idx in range(1, total + 1)]
+            shards = plan_shards(measured, total)
+            self.assertEqual(len(shards), total)
             combined = [item for shard in shards for item in shard]
             self.assertEqual(len(combined), len(test_files), f"shard total={total}")
             self.assertEqual(set(combined), set(test_files.keys()), f"shard total={total}")
@@ -721,12 +724,10 @@ class TestShardPlannerTests(unittest.TestCase):
             all_sdks.update(extract_config_sdks(path.read_text(encoding="utf-8")))
         self.assertIn(26, all_sdks)
         self.assertIn(32, all_sdks)
-        reversed_files = dict(reversed(list(test_files.items())))
-        for timing_map in (timings, {}):
+        for entries, timing_map in ((measured, timings), (estimated, {})):
             for total in (2, 3, 4):
-                shards = [select_shard(test_files, idx, total, timing_map, indirect_activity)
-                          for idx in range(1, total + 1)]
-                self.assertEqual(shards[0], select_shard(reversed_files, 1, total, timing_map, indirect_activity))
+                shards = plan_shards(entries, total)
+                self.assertEqual(shards, plan_shards(entries[::-1], total))
                 shard1_sdks: set[int] = set()
                 for rel in shards[0]:
                     shard1_sdks.update(extract_config_sdks(test_files[rel].read_text(encoding="utf-8")))
@@ -738,7 +739,7 @@ class TestShardPlannerTests(unittest.TestCase):
 
         # Without measured runtimes, the heuristics also balance the number of Robolectric suites.
         for total in (2, 4):
-            shards = [select_shard(test_files, idx, total, {}, indirect_activity) for idx in range(1, total + 1)]
+            shards = plan_shards(estimated, total)
             robo_counts = [
                 sum(1 for r in s if classify_tier(test_files[r].read_text(encoding="utf-8"), r, indirect_activity) != "pure")
                 for s in shards
@@ -847,11 +848,11 @@ class TestShardPlannerTests(unittest.TestCase):
                 p = root / (Path(rel).name + ".java")
                 p.write_text(body + "\n", encoding="utf-8")
                 files[rel] = p
-            shard1 = select_shard(files, 1, 4, {})
+            all_shards = plan_shards(shard_inputs(files, {}), 4)
+            shard1 = all_shards[0]
             self.assertIn("com/limelight/RareOreoTest", shard1)
             self.assertIn("com/limelight/Rare32Test", shard1)
             self.assertIn("com/limelight/HeavyBTest", shard1)
-            all_shards = [select_shard(files, idx, 4, {}) for idx in range(1, 5)]
             self.assertEqual(set().union(*all_shards), set(files.keys()))
             self.assertEqual(sum(len(s) for s in all_shards), len(files))
 
@@ -895,8 +896,7 @@ class TestShardPlannerTests(unittest.TestCase):
             self.assertEqual(timings["com/limelight/BHeavyTest"], 44000)
             self.assertNotIn("com/limelight/IgnoredZero", timings)
 
-            shard1 = select_shard(files, 1, 2, timings)
-            shard2 = select_shard(files, 2, 2, timings)
+            shard1, shard2 = plan_shards(shard_inputs(files, timings), 2)
             # Heavy classes must be placed on opposite shards.
             self.assertNotEqual(
                 "com/limelight/AHeavyTest" in shard1,

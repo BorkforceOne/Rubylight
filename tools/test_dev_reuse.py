@@ -1,5 +1,5 @@
 """Check duplicate scheduling and invalidation with real Git and locks but no builds."""
-import concurrent.futures, contextlib, io, json, os, pathlib, sys, tempfile, threading, unittest
+import concurrent.futures, contextlib, io, json, os, pathlib, shutil, sys, tempfile, threading, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -8,21 +8,29 @@ import dev_reuse
 
 
 class Reuse(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.template = pathlib.Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+
+        def git(*args):
+            return dev.git(*args, root=cls.template).strip()
+
+        git('init', '-q')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.invalid')
+        git('config', 'commit.gpgSign', 'false')
+        for version in ('base', 'candidate'):
+            (cls.template / 'file.py').write_bytes(version.encode())
+            git('add', '.')
+            git('commit', '-qm', version)
+        git('branch', 'base', 'HEAD~')
+        cls.head = git('rev-parse', 'HEAD')
+
     def setUp(self):
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.root = temp / 'checkout'
-        self.root.mkdir()
+        # Cases change branch refs, ignore rules and files. Isolate all three.
+        self.root = shutil.copytree(self.template, temp / 'checkout')
         self.logs = temp / 'logs' / self.root.name
-        self.git('init', '-q')
-        self.git('config', 'user.name', 'Test')
-        self.git('config', 'user.email', 'test@example.invalid')
-        self.git('config', 'commit.gpgSign', 'false')
-        for version in ('base', 'candidate'):
-            (self.root / 'file.py').write_bytes(version.encode())
-            self.git('add', '.')
-            self.git('commit', '-qm', version)
-        self.git('branch', 'base', 'HEAD~')
-        self.head = self.git('rev-parse', 'HEAD')
         self.enterContext(mock.patch.object(dev, 'ROOT', self.root))
         self.enterContext(mock.patch.object(dev, 'default_log_root', return_value=self.logs.parent))
         self.enterContext(mock.patch.object(dev.build_lock, 'end_children_with_me'))

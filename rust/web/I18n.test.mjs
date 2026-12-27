@@ -24,6 +24,10 @@ const step = (source, file = 'pages/Sample.svelte') => {
 const say = (english, translation) => ({ texts: { [textId(english)]: translation }, host: [] });
 const inEnglish = () => i18n.useLanguage('en', null);
 
+// Scan the source tree once, and only when a test needs the full catalogue.
+let catalogue;
+const allTexts = () => (catalogue ??= everything().all);
+
 test('a sentence is one text, with names for its values and tags for its elements', () => {
   assert.deepEqual(step('<p>Loading {what}…</p>').keys, ['Loading {what}…']);
   assert.deepEqual(step('<p>Add them in <a href="/settings">Settings, Network</a>.</p>').keys, ['Add them in <a>Settings, Network</a>.']);
@@ -65,7 +69,7 @@ test('a unit is a text however short, and a comparison with it follows', () => {
 
 test('defaults of properties, small words and the shared tables are texts too', () => {
   assert.deepEqual(step("<script lang=\"ts\">let { empty = 'Use the host setting' } = $props();</script><p>{empty}</p>").keys, ['Use the host setting']);
-  assert.ok(everything().all.has('yesterday') && everything().all.has('Lowest latency') && everything().all.has('Competitive'));
+  for (const key of ['yesterday', 'Lowest latency', 'Competitive']) assert.ok(allTexts().has(key), key);
 });
 
 test('names, identifiers, paths and what a person typed are no texts', () => {
@@ -331,7 +335,7 @@ test('warnings name settings as the console does today', () => {
   const said = [...new Set(hostTexts().map(({ key }) => key))];
   const old = /Maximum stream resolution|Mouse input method|DSU server port|HDR policy|display policy|capture sink|under Input\b/;
   assert.deepEqual(said.filter((key) => old.test(key)), []);
-  const { all } = everything();
+  const all = allTexts();
   for (const label of ['Max encode resolution', 'Mouse driver mode', 'Windows injection', 'Motion server port', 'Windows HDR mode', 'Match stream', 'Audio output device', 'Keyboard layout']) {
     assert.ok(all.has(label), `${label} is a name in the console`);
     assert.ok(said.some((key) => key.includes(label)), `a warning names ${label}`);
@@ -438,7 +442,7 @@ test('a warning put together from parts is shown whole in the language', () => {
 
 test('every text has a name of its own, the same in the build and on the page', async () => {
   const { textId: onPage } = await server.ssrLoadModule('/src/lib/text-id.ts');
-  const { all } = everything(); // throws when two texts share a name
+  const all = allTexts(); // throws when two texts share a name
   for (const key of [...all.keys()].slice(0, 200)) assert.equal(textId(key), onPage(key));
 });
 
@@ -460,7 +464,7 @@ test('the Quick Suspend refusal names the setting and its group in every languag
 });
 
 test('no text is missing in every language', () => {
-  assert.deepEqual(untranslated(everything().all.keys()), []);
+  assert.deepEqual(untranslated(allTexts().keys()), []);
   assert.deepEqual(untranslated(['Games', 'A new sentence.'], [{}, { Games: 'Spiele' }]), ['A new sentence.']);
 });
 

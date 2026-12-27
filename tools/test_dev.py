@@ -1726,6 +1726,14 @@ class HandRunCargo(unittest.TestCase):
         self.assertIn('local', cfg['profile'])
         self.assertIn('default-filter', cfg['profile']['local'])
 
+    def test_unittest_batches_keep_modules_separate_and_run_every_target_once(self):
+        names = [f'pkg.first.Large.test_{i}' for i in range(7)]
+        targets = [names[:5], names[5:], 'pkg.first.Small', 'pkg.second.One', 'pkg.second.Two']
+        self.assertEqual(list(dev._unittest_batches(targets, 2)),
+                         [names, ['pkg.first.Small'], ['pkg.second.One', 'pkg.second.Two']])
+        self.assertEqual(list(dev._unittest_batches(targets, 4)),
+                         [*targets[:2], *([t] for t in targets[2:])])
+
     def test_test_suite_cli_runs_discovered_unittest_directory(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
@@ -1748,6 +1756,19 @@ class HandRunCargo(unittest.TestCase):
                 code2 = dev.run_test_suite_cli(root, 'mini', jobs=2)
             self.assertEqual(code2, 1, out2.getvalue())
             self.assertIn('boom', out2.getvalue())
+
+    def test_grouped_suite_reports_failure_in_second_class_and_runs_both(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        suite = root / 'mini'
+        suite.mkdir()
+        (suite / 'test_group.py').write_text(
+            'import unittest\n'
+            'class A(unittest.TestCase):\n    def test_one(self): pass\n'
+            'class B(unittest.TestCase):\n    def test_two(self): self.fail("second class")\n')
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.run_test_suite_cli(root, 'mini', jobs=1), 1)
+        self.assertIn('Ran 2 tests', out.getvalue())
+        self.assertIn('second class', out.getvalue())
 
 
 class LinuxTier0(unittest.TestCase):

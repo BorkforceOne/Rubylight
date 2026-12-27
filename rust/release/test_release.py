@@ -1463,20 +1463,18 @@ def _run_driver_policy_cases(driver):
     return json.loads(result.stdout.strip())
 
 
-@unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
-class DisplayDriverPolicy(unittest.TestCase):
-    """install-local.ps1's Get-Refusal against the policies that refuse a
-    driver signed on the PC, with the registry and WMI answers mocked."""
+class _DriverPolicyCases:
+    """The two install-local.ps1 scripts share policy expectations but have different remediation text."""
 
     @classmethod
     def setUpClass(cls):
-        cls.results = _run_driver_policy_cases('rubylight-vdisplay')
+        cls.results = _run_driver_policy_cases(cls.driver)
 
     def test_smart_app_control_on_refuses_and_says_what_to_do(self):
         text = self.results['sac_on']
         self.assertTrue(text.startswith('Smart App Control is on'), text)
         self.assertIn('signed Rubylight release', text)
-        self.assertIn('physical display', text)
+        self.assertIn(self.alternative, text)
 
     def test_smart_app_control_evaluating_does_not_refuse(self):
         self.assertEqual(self.results['sac_evaluating'], 'NONE')
@@ -1494,31 +1492,15 @@ class DisplayDriverPolicy(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
-class GamepadDriverPolicy(unittest.TestCase):
-    """install-local.ps1's Get-Refusal for the virtual gamepad driver against the
-    policies that refuse a driver signed on the PC."""
+class DisplayDriverPolicy(_DriverPolicyCases, unittest.TestCase):
+    driver = 'rubylight-vdisplay'
+    alternative = 'physical display'
 
-    @classmethod
-    def setUpClass(cls):
-        cls.results = _run_driver_policy_cases('rubylight-vgamepad')
 
-    def test_smart_app_control_on_refuses_and_says_what_to_do(self):
-        text = self.results['sac_on']
-        self.assertTrue(text.startswith('Smart App Control is on'), text)
-        self.assertIn('signed Rubylight release', text)
-        self.assertIn('controller input', text)
-
-    def test_smart_app_control_evaluating_does_not_refuse(self):
-        self.assertEqual(self.results['sac_evaluating'], 'NONE')
-
-    def test_s_mode_refuses(self):
-        self.assertTrue(self.results['s_mode'].startswith('Windows runs in S mode'))
-
-    def test_an_enforced_app_control_policy_refuses(self):
-        self.assertTrue(self.results['umci_enforced'].startswith('An App Control policy'))
-
-    def test_memory_integrity_alone_does_not_refuse(self):
-        self.assertEqual(self.results['hvci_only'], 'NONE')
+@unittest.skipUnless(os.name == 'nt', 'Windows PowerShell')
+class GamepadDriverPolicy(_DriverPolicyCases, unittest.TestCase):
+    driver = 'rubylight-vgamepad'
+    alternative = 'controller input'
 
 
 class OfflineDriver(unittest.TestCase):

@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,18 +21,23 @@ from test_release_prep import _git, _init_fixture_repo
 
 
 class Handoff(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Reuse the committed history. Each case gets private evidence files.
+        cls.root = pathlib.Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+        cls.version, _ = _init_fixture_repo(cls.root)
+        cls.base = _git(cls.root, "rev-parse", "HEAD")
+        _git(cls.root, "tag", "v1.0.0")
+        _git(cls.root, "commit", "--allow-empty", "-q", "-m", f"release({cls.version}): candidate")
+        cls.head, cls.tree = _git(cls.root, "rev-parse", "HEAD", "HEAD:client").splitlines()
+
+    def dirty_checkout(self):
+        path = self.root / "uncommitted"
+        self.addCleanup(path.unlink, missing_ok=True)
+        path.write_text("different")
+
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        base = pathlib.Path(temp.name)
-        self.root = base / "repo"
-        self.root.mkdir()
-        self.version, _ = _init_fixture_repo(self.root)
-        self.base = _git(self.root, "rev-parse", "HEAD")
-        _git(self.root, "tag", "v1.0.0")
-        _git(self.root, "commit", "--allow-empty", "-q", "-m", f"release({self.version}): candidate")
-        self.head = _git(self.root, "rev-parse", "HEAD")
-        self.tree = _git(self.root, "rev-parse", "HEAD:client")
+        base = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = base / "manifest.json"
         self.evidence = base / "evidence.json"
         self.report = base / "VALIDATION.json"
@@ -126,7 +132,7 @@ class Handoff(unittest.TestCase):
         result = self.snapshot()
         self.assertEqual(result["status"], "blocked")
         self.assertNotIn("recorded", [row["status"] for row in result["checks"]])
-        (self.root / "uncommitted").write_text("different")
+        self.dirty_checkout()
         self.assertEqual(status.evidence_template(self.snapshot()), {})
 
     def test_compact_keeps_approval_and_follow_up_separate(self):
@@ -159,7 +165,7 @@ class Handoff(unittest.TestCase):
                 old, obj[key] = obj[key], new
                 self.assertEqual(self.snapshot()["status"], "blocked")
                 obj[key] = old
-        (self.root / "uncommitted").write_text("different")
+        self.dirty_checkout()
         self.assertEqual(self.snapshot()["status"], "blocked")
 
     def stages(self, get=None):
@@ -307,6 +313,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.stages(get)["nightjar_publication"]["status"], "unverified")
 
     def test_only_a_complete_range_can_be_audited(self):
+        # Preparation imports helpers from the checkout, which may leave bytecode behind.
+        self.root = shutil.copytree(self.root, self.path.parent / "repo")
         self.assertEqual(prep.audit_base(self.root, "v1.0.0", self.head, {self.head}), self.base)
         self.assertIsNone(prep.audit_base(self.root, "v1.0.0", self.head, set()))
         self.assertIsNone(prep.audit_base(self.root, "v0.0.1", self.head, {self.head}))

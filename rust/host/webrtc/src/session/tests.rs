@@ -99,9 +99,8 @@ fn session(f: &Fixture) -> Arc<Session> {
 /// covering them, fails or cripples the bind before the behavior under test
 /// runs. Probe a pid-staggered port slot instead — every UDP port `Media::new`
 /// binds (video, control, audio, mic), plus the spare claim port held until
-/// `Media::new` returns, as `stream::hdr::media_fixture` does — then point the
-/// host config at it. The shared counter also keeps fixtures created by
-/// parallel tests in this process on distinct slots.
+/// `Media::new` returns, then point the host config at it. The shared counter
+/// also keeps fixtures created by parallel tests in this process on distinct slots.
 fn test_media(f: &Fixture) -> Arc<butterpollo_stream::stream::Media> {
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     const SLOTS: u16 = (40000 - 22000) / 32;

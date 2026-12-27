@@ -268,7 +268,9 @@ class FakeSocket {
   send(data) {
     this.sent.push(JSON.parse(data));
   }
-  close() {}
+  close() {
+    this.onclose?.({ reason: '' });
+  }
   receive(message) {
     this.onmessage?.({ data: JSON.stringify({ version: 2, ...message }) });
   }
@@ -289,7 +291,7 @@ function browserGlobals() {
   globalThis.RTCRtpReceiver = { getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264' }] }) };
 }
 
-async function consoleStream() {
+async function consoleStream(t) {
   browserGlobals();
   const opening = client.ConsoleStream.connect('token', 'wss://pc/api/webrtc/signal');
   const socket = FakeSocket.last;
@@ -299,11 +301,14 @@ async function consoleStream() {
   socket.receive({ type: 'authenticated' });
   await settle(0);
   socket.receive(CAPABILITIES);
-  return { stream: await opening, socket };
+  const stream = await opening;
+  // Leaving the page closes the socket and clears pending offer timers, even after disconnect().
+  t.after(() => stream.close());
+  return { stream, socket };
 }
 
-test('the Stream page says why, tells the host to stop, and leaves the reason in its log', async () => {
-  const { stream, socket } = await consoleStream();
+test('the Stream page says why, tells the host to stop, and leaves the reason in its log', async (t) => {
+  const { stream, socket } = await consoleStream(t);
   const ended = [];
   stream.onended = (reason, closed) => ended.push({ reason, closed });
   const choice = { codec: 'h264', width: 1920, height: 1080, fps: 60 };
@@ -323,8 +328,8 @@ test('the Stream page says why, tells the host to stop, and leaves the reason in
   assert.match(log.lines[0], /connection failed: no-try, offered 127\.0\.0\.1:8001/);
 });
 
-test('what the host offers later counts for the page and for the next start', async () => {
-  const { stream, socket } = await consoleStream();
+test('what the host offers later counts for the page and for the next start', async (t) => {
+  const { stream, socket } = await consoleStream(t);
   let told = 0;
   stream.oncapabilities = () => told++;
   const receivable = ['h264'];
