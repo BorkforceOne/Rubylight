@@ -2623,8 +2623,8 @@ impl Engine for FastGf16Engine {
 /// pipeline on x86_64 GFNI CPUs and [`DefaultRateDecoder<FastGf16Engine>`] elsewhere.
 #[derive(Default)]
 pub(super) struct FastGf16DecoderState {
-    single_engine: Option<FastGf16Engine>,
-    single_scratch: Vec<[u8; 64]>,
+    direct_engine: Option<FastGf16Engine>,
+    direct_scratch: Vec<[u8; 64]>,
     fallback: Option<DefaultRateDecoder<FastGf16Engine>>,
     #[cfg(target_arch = "x86_64")]
     tiled: x86::TiledScratch,
@@ -2635,36 +2635,52 @@ pub(super) struct FastGf16DecoderState {
 }
 
 impl FastGf16DecoderState {
-    /// Recover one missing original by solving the received parity row directly.
+    /// Recover the first of a small set of (missing original, received parity row) pairs.
     ///
     /// Leopard splits originals into groups of m = next_power_of_two(parity_count).
     /// At x = m + i, the normalized size-m subspace polynomial in the Cantor basis
     /// is the group number x >> log2(m). The interpolation coefficient of original
     /// i at the parity point row is that number divided by (x XOR row) in GF(2^16).
-    /// Scaling the entire row by the inverse of the missing coefficient leaves one
-    /// multiply and XOR per received shard. The wire caps keep x below GF_ORDER.
+    ///
+    /// For a burst, combine the received rows to cancel every other missing original.
+    /// The product of (x XOR (m + other)) divided by the product of (x XOR row)
+    /// has just those zeros. Its partial fraction weights at the parity rows use the
+    /// same products with the zero factor omitted. Normalize at the target.
     pub(super) fn reconstruct_one(
         &mut self,
         bytes: usize,
         data: &mut [u8],
-        missing: usize,
         parity: &[u8],
-        row: usize,
         parity_count: usize,
+        repairs: &[(usize, usize)],
     ) {
         let engine = self
-            .single_engine
+            .direct_engine
             .get_or_insert_with(|| FastGf16Engine::new(true));
-        let shift = parity_count.next_power_of_two().trailing_zeros();
+        let m = parity_count.next_power_of_two();
+        let shift = m.trailing_zeros();
         let log = &tables::get_exp_log().log;
+        let (missing, row) = repairs[0];
+        let cancel_others = |mut weight, x| {
+            for &(other, y) in &repairs[1..] {
+                // For parity y itself, omit its pole instead of the first row's.
+                let denominator = if x == y { row } else { y };
+                weight = add_mod(weight, sub_mod(log[x ^ (m + other)], log[x ^ denominator]));
+            }
+            weight
+        };
         let coefficient = |i| {
-            let x = (1usize << shift) + i;
-            sub_mod(log[x >> shift], log[x ^ row])
+            let x = m + i;
+            cancel_others(sub_mod(log[x >> shift], log[x ^ row]), x)
         };
         let inverse = sub_mod(0, coefficient(missing));
         let n = bytes.div_ceil(64);
-        self.single_scratch.resize(n * 2, [0; 64]);
-        let (sum, term) = self.single_scratch.split_at_mut(n);
+        // Keep vector loads within cache lines even when the allocator returns 16-byte alignment.
+        self.direct_scratch.resize(n * 2 + 1, [0; 64]);
+        let raw = self.direct_scratch.as_flattened_mut();
+        let start = raw.as_ptr().align_offset(64);
+        let (chunks, _) = raw[start..].as_chunks_mut::<64>();
+        let (sum, term) = chunks[..2 * n].split_at_mut(n);
         sum.fill([0; 64]);
         // Each 64-byte chunk stores 32 low bytes then 32 high bytes. A short last chunk
         // stores both halves consecutively on the wire, without the intermediate padding.
@@ -2674,16 +2690,16 @@ impl FastGf16DecoderState {
             term[n - 1] = [0; 64];
         }
         for (i, original) in data.chunks_exact(bytes).enumerate() {
-            let (src, factor) = if i == missing {
-                (&parity[row * bytes..][..bytes], inverse)
+            let (src, factor) = if let Some(&(_, y)) = repairs.iter().find(|&&(lost, _)| lost == i)
+            {
+                (&parity[y * bytes..][..bytes], cancel_others(inverse, y))
             } else {
                 (original, add_mod(coefficient(i), inverse))
             };
             let raw = term.as_flattened_mut();
-            raw[..full].copy_from_slice(&src[..full]);
+            let (prefix, hi) = src.split_at(full + tail / 2);
+            raw[..prefix.len()].copy_from_slice(prefix);
             if tail > 0 {
-                let (lo, hi) = src[full..].split_at(tail / 2);
-                raw[full..][..lo.len()].copy_from_slice(lo);
                 raw[full + 32..][..hi.len()].copy_from_slice(hi);
             }
             engine.mul(term, factor);
