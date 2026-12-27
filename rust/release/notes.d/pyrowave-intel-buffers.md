@@ -1,1 +1,0 @@
-- On Linux, PyroWave reduces CPU work when preparing frames for encoding with Intel Mesa graphics.
