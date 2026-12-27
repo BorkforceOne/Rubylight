@@ -119,10 +119,13 @@ public class KeyWalkTest {
             width = Math.round(window.screenWidthDp * density);
             height = Math.round(window.screenHeightDp * density);
             settle(screen);
-            // Advancing the main looper can run Home's settle timer before its real library worker
-            // has finished even the first read. Wait for the queued reads, then apply their UI posts.
-            if (screen instanceof DemoConsoleHome && screen.findViewById(R.id.console_loading).isShown()
-                    && screen.<RecyclerView>findViewById(R.id.console_list).getAdapter().getItemCount() == 0) {
+            // Advancing the main looper can supersede the first read on Home or game detail
+            // while the real worker is still loading. Let its queued reads post their UI work.
+            boolean loadingHome = screen instanceof DemoConsoleHome && screen.findViewById(R.id.console_loading).isShown()
+                    && screen.<RecyclerView>findViewById(R.id.console_list).getAdapter().getItemCount() == 0;
+            boolean loadingDetail = screen instanceof DemoGameDetail && screen.findViewById(R.id.detail_loading).isShown()
+                    && !screen.findViewById(R.id.detail_favourite).isEnabled();
+            if (loadingHome || loadingDetail) {
                 ExecutorService worker = ReflectionHelpers.getField(screen, "worker");
                 worker.submit(() -> { }).get(5, TimeUnit.SECONDS);
                 settle(screen);
