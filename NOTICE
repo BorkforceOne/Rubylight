@@ -696,6 +696,10 @@ land in:
   (crates/core/punktfunk-core/src/reanchor.rs, crates/client/punktfunk-ffi/src/reanchor.rs
   and the acknowledged-reference model of crates/host/pf-encode-core):
   client/protocol/policy/src/reanchor_gate.rs and rust/core/media-policy/src/ltr.rs.
+- Reopening an AMD encoder before the rate budget its firmware counts as unspent overflows
+  (crates/host/pf-encode-core/src/unspent.rs and crates/host/pf-encode-win/src/windows/amf.rs,
+  adapted 2026-12-28): rust/windows/graphics/src/amf/unspent.rs, with its calls in amf.rs,
+  amf/create.rs, amf/output.rs and amf/submit.rs.
 
 rusty_enet and ENet
 
@@ -1039,6 +1043,23 @@ time unit and how a frame is written are facts documented by these projects:
   Nova 2 Lite, strengths 0 to 100, and that command 04 vibrates at once.
 - G9 Control documentation by JRobertoMA (https://github.com/JRobertoMA/g9-control-center, commit
   f280a2e, docs/, CC BY-SA 4.0): frames are written without a report ID or padding.
+
+TCL televisions and trigger motors (Nightjar Android)
+
+These files in client/app/src/main/java/com/limelight/binding/ port or adapt parts of moonlight-tcl
+(https://github.com/pabragin/moonlight-tcl) by Pavel Bragin, a fork of Moonlight Android, GPL-3.0.
+Added and changed for Nightjar on 2026-12-28:
+- video/TclTvPolicy.java, used by GameStreamUiSetup.java, GameVideoOutput.java and
+  GameConnection.java: which TCL firmware needs a layer above the video, no request for game mode, and
+  the video stopped before that layer goes on (commits 55163275, 1a94a069, fb46b35c and 278c6881).
+- input/AdaptiveTriggerEffect.java and its test: DualSense adaptive trigger effects played on a
+  controller's trigger motors (commit 6d254ff0). AdaptiveTriggerPlayback.java and
+  AdaptiveTriggerQueue.java, which play them, were written for Nightjar.
+- input/InputRumbleThrottle.java: at most ten vibration calls a second on TCL televisions with
+  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd).
+- input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
+  controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
+  authentication packets sent to every controller (commit 6d254ff0).
 
 Share on wired Xbox controllers (Nightjar Android)
 
