@@ -500,6 +500,9 @@ test('an app without an .exe, or an older host, shows no panel', () => {
 test('the panel polls only while something changes on its own', () => {
   const polling = Object.entries(fixtures).filter(([, fixture]) => pollsView(playTogether(fixture, 'portal'))).map(([name]) => name);
   assert.deepEqual(polling, ['checking', 'handler', 'added']);
+  const ready = playTogether(fixtures.ready, 'portal');
+  assert.equal(pollsView(ready, true), true);
+  assert.equal(pollsView(ready, false), false);
 });
 
 test('no panel text says Experimental or names a child session', () => {

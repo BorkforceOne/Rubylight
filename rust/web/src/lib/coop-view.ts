@@ -242,9 +242,9 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
   }
 }
 
-/** The panel polls while something changes on its own: a handler being added on the PC. */
-export function pollsView(view: PlayTogetherView): boolean {
-  return view.kind === 'handler' || view.kind === 'checking';
+/** The user can add a handler or close the setup window directly on the PC. */
+export function pollsView(view: PlayTogetherView, opened = false): boolean {
+  return view.kind === 'handler' || view.kind === 'checking' || (view.kind === 'ready' && opened);
 }
 
 /** The limits, said where co-op is ready. */

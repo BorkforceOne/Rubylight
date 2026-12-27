@@ -227,16 +227,19 @@ pub fn open(folder: &Path) -> Result<Opened> {
 pub fn split_screen_environment(
     extra: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
-    split_screen_environment_for(extra, running()?)
+    split_screen_environment_for(extra, running()?, crate::process::user_account()?)
 }
 
 pub(super) fn split_screen_environment_for(
     extra: &BTreeMap<String, String>,
     opened: Option<u32>,
+    account: Account,
 ) -> Result<BTreeMap<String, String>> {
     if let Some(pid) = opened {
         bail!(already_running(pid));
     }
+    // A different user may have signed in since the entry was saved.
+    require_administrator(account, Refused::Game)?;
     environment(extra)
 }
 

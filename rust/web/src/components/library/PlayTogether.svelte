@@ -82,7 +82,7 @@
     if (!status) load();
     // Marked as a poll and paused while the tab is hidden, so a page left open lets the PC sleep.
     return poll(() => {
-      if (view && pollsView(view) && !busy) return loader.tick();
+      if (view && pollsView(view, status?.opened) && !busy) return loader.tick();
     }, 3000);
   });
 </script>
