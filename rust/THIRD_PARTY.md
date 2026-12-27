@@ -615,3 +615,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Optional Linux Gamescope package
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight)
+(formerly Butterpollo, GPL-3.0-only) adapted [Punktfunk](https://github.com/punktfunk/punktfunk)
+b8dac8a8, packaging/gamescope/patches. The [numbered patches](../packaging/gamescope/README.md)
+credit Enrico Bühler (unom), luxus (0009) and Maxime Imperatori (0068).
+The single-stream adaptations use the [MIT licence](../third-party/licenses/punktfunk-LICENSE-MIT.txt),
+Copyright (c) 2026 unom - Enrico Bühler.
+
+The optional package builds [Gamescope 3.17.3](https://github.com/ValveSoftware/gamescope/tree/87b52b06af91aaf5339264a437ea97f070793c7e),
+Copyright (c) 2013-2022 Valve Corporation and (c) 2022 NVIDIA Corporation,
+under [BSD-2-Clause](https://github.com/ValveSoftware/gamescope/blob/87b52b06af91aaf5339264a437ea97f070793c7e/LICENSE).
+The staged package carries both notices and bundled dependency licences in
+`share/licenses/rubylight-gamescope`.
