@@ -70,8 +70,10 @@ public class XboxOneController extends AbstractXboxController {
             new InitPacket(0x045e, 0x0b05, SERIES_S_INIT),
             new InitPacket(0x045e, 0x0b12, SERIES_S_INIT),
             new InitPacket(0x045e, 0x0b13, SERIES_S_INIT),
-            new InitPacket(0x0e6f, 0x0000, PDP_INIT1),
-            new InitPacket(0x0e6f, 0x0000, PDP_INIT2),
+            // "LED on" and "authentication done" go to every pad, as in the Linux xpad driver:
+            // licensed third-party pads (8BitDo's 2.4G dongle) send no input until they get the second one
+            new InitPacket(0x0000, 0x0000, PDP_INIT1),
+            new InitPacket(0x0000, 0x0000, PDP_INIT2),
             new InitPacket(0x24c6, 0x541a, RUMBLE_INIT1),
             new InitPacket(0x24c6, 0x542a, RUMBLE_INIT1),
             new InitPacket(0x24c6, 0x543a, RUMBLE_INIT1),
