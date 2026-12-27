@@ -68,7 +68,7 @@ pub(super) fn switch_on_device_with_vdd(
     let opened = (|| -> Result<Wgc> {
         if let Some(target) = &target {
             window::require_capture(crate::process_info::windows_build())?;
-            window::check(target.handle())?;
+            check_owned_window(target)?;
         }
         let cursor = if window.is_some() {
             window_cursor(config)

@@ -479,6 +479,18 @@ fn window_targets_never_fall_back_to_display_capture() -> Result<()> {
 }
 
 #[test]
+fn a_window_handle_reused_by_another_process_is_refused_before_capture_opens() -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::WS_POPUP;
+    let window = TestWindow::new(WS_POPUP)?;
+    let target = WindowTarget::new(window.0.0 as u64, r"\\.\DISPLAY1")
+        .owned_by(std::process::id() + 1)
+        .to_string();
+    let error = open_error(&target, "wgc");
+    assert!(error.contains("belongs to process"), "{error}");
+    Ok(())
+}
+
+#[test]
 #[ignore = "shows a test window and captures it with WGC; needs an idle interactive desktop"]
 fn wgc_window_capture_follows_resize_and_fails_on_minimise_and_close() -> Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{
