@@ -66,11 +66,16 @@ def remove_copy(path, original):
         pass
 
 
-def check_path(path):
+def check_path(path, *, before_build=False):
     for item in (path, *path.parents):
-        state = item.lstat()
+        try:
+            state = item.lstat()
+        except FileNotFoundError:
+            if before_build:  # Cargo creates a cold target.
+                continue
+            raise
         if stat.S_ISLNK(state.st_mode) or getattr(state, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError(f'Linked path in the test slot: {item}')
+            raise OSError(f'Linked path in the test slot: {item}')
 
 
 @contextlib.contextmanager
@@ -113,6 +118,11 @@ def staged(metadata, target):
 def run_tests(pair, cwd, env, target, log=None):
     """Both phases run in the same leased slot, including on failure or Ctrl+C."""
     build, run = pair
+    target = pathlib.Path(target).absolute()
+    for index, word in enumerate(build):
+        if word == '--target-dir' and pathlib.Path(cwd) / build[index + 1] != target:
+            raise OSError('Pass --target-dir before the cargo separator to lease that folder.')
+    check_path(target, before_build=True)
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / 'tests.json'
         with path.open('wb') as out:

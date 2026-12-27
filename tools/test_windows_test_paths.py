@@ -13,7 +13,7 @@ class TestPaths(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.target = pathlib.Path(tmp.name) / 'warm slot'
+        self.target = pathlib.Path(tmp.name).resolve() / 'warm slot'
         self.deps = self.target / 'debug' / 'deps'
         self.deps.mkdir(parents=True)
 
@@ -67,12 +67,21 @@ class TestPaths(unittest.TestCase):
         except OSError:
             # Windows developer mode is optional. A junction has the same reparse flag.
             with mock.patch.object(pathlib.Path, 'lstat', return_value=mock.Mock(st_mode=0, st_file_attributes=1024)):
-                with self.assertRaisesRegex(ValueError, 'Linked path'):
+                with self.assertRaisesRegex(OSError, 'Linked path'):
                     paths.check_path(self.deps)
             return
-        with self.assertRaisesRegex(ValueError, 'Linked path'), paths.staged(data, self.target):
+        with self.assertRaisesRegex(OSError, 'Linked path'), paths.staged(data, self.target):
             self.fail('escaped through a symlink')
         self.assertFalse(list(unlinked.glob('*-local-test.exe')))
+
+    def test_conflicting_target_is_rejected_before_starting_the_compiler(self):
+        with mock.patch.object(paths.subprocess, 'Popen') as start:
+            for args in (['--target-dir', 'other'], ['--target-dir=other']):
+                pair = paths.commands(['cargo', 'nextest', 'run', *args])
+                with self.assertRaisesRegex(OSError, 'before the cargo separator'):
+                    paths.run_tests(pair, dev.ROOT, {}, self.target)
+            start.assert_not_called()
+        paths.check_path(self.target / 'cold' / 'client', before_build=True)
 
     def test_cargo_target_triple_and_common_manual_arguments(self):
         self.deps = self.target / 'x86_64-pc-windows-msvc' / 'debug' / 'deps'
