@@ -269,6 +269,81 @@ fn a_sent_pyrowave_picture_is_recorded_for_the_link_rate_controller() {
 }
 
 #[test]
+fn demand_uses_encoder_intervals_before_either_queue_replaces_a_picture() {
+    use butterpollo_media_policy::{network_pacing, pyrowave::encode::picture};
+    let fixture = crate::state::test_support::Fixture::new();
+    for fec_gf16 in [false, true] {
+        let session = Session::new(
+            fixture.launch(
+                fixture.client(0),
+                butterpollo_session::session::Role::Stream,
+            ),
+            butterpollo_media_policy::rtsp::Negotiated {
+                rate_millihz: 120_000,
+                fec_gf16,
+                encryption: 2,
+                ..Default::default()
+            },
+        );
+        let period = session.stream_mode().period();
+        let start = Instant::now() - Duration::from_secs(1);
+        let sender = Sender::packetizer(
+            session,
+            fixture.host.config.read().unwrap().clone(),
+            fixture.host.clone(),
+            start,
+            None,
+        )
+        .unwrap();
+        // Keep capture time fixed as for a cached repeat. GPU latency and the poll
+        // returning several pictures together must not become the picture interval.
+        let frame = |tick, latency_ms| {
+            let mut frame = picture(vec![42; 3000], None, start, start);
+            let latency = Duration::from_millis(latency_ms);
+            frame.latency = Some(latency);
+            frame.ready_at = Some(start + period * tick + latency);
+            frame
+        };
+        let submit = |frames, index, expected| {
+            sender
+                .submit(
+                    frames,
+                    "127.0.0.1:12345".parse().unwrap(),
+                    Duration::ZERO,
+                    start,
+                    &mut Claims::default(),
+                )
+                .unwrap();
+            let ready = sender.slot.ready.lock().unwrap();
+            let (ready, timeout) = sender
+                .slot
+                .ready_changed
+                .wait_timeout_while(ready, Duration::from_secs(4), |r| {
+                    r.open || r.frame.as_ref().is_none_or(|f| f.wire_frame != index)
+                })
+                .unwrap();
+            assert!(!timeout.timed_out());
+            let frame = ready.frame.as_ref().unwrap();
+            assert_eq!(frame.interval, expected);
+            let wire = frame
+                .blocks
+                .iter()
+                .chain(&ready.blocks)
+                .map(|block| {
+                    block.slab.len() * (block.slab.stride() + network_pacing::overhead(false))
+                })
+                .sum::<usize>();
+            assert_eq!(frame.wire_bytes, wire);
+        };
+        submit(vec![frame(0, 3)], 1, period);
+        submit(vec![frame(2, 6)], 2, period * 2);
+        // Two 120 fps pictures, only the last one survives the pending slot.
+        submit(vec![frame(3, 5), frame(4, 2)], 3, period);
+        submit(vec![frame(4, 3)], 4, period);
+    }
+}
+
+#[test]
 fn prepared_intra_frames_freeze_timing_and_keep_only_the_newest_waiter() {
     let wait = Duration::from_secs(4);
     for encrypted in [false, true] {
