@@ -478,8 +478,8 @@ fn on_screen_steam_controls_get_a_steam_controller_in_a_steam_app_while_steam_ru
 #[test]
 fn physical_steam_controller_2026_selects_vhf_steam_and_avoids_steam_deck_under_automatic() {
     use rubylight_protocol::controller_identity::{
-        STEAM_CONTROLLER_2026_BLE, STEAM_CONTROLLER_2026_PUCK, STEAM_CONTROLLER_2026_USB,
-        STEAM_DECK, VALVE,
+        STEAM_CONTROLLER_2026_BLE, STEAM_CONTROLLER_2026_NEREID, STEAM_CONTROLLER_2026_PUCK,
+        STEAM_CONTROLLER_2026_USB, STEAM_DECK, VALVE,
     };
     use rubylight_protocol::steam_controller::{
         LI_CCAP_STEAM_ATTRIBUTES, LI_CCAP_STEAM_HAPTIC, LI_CCAP_STEAM_SETTINGS,
@@ -492,7 +492,7 @@ fn physical_steam_controller_2026_selects_vhf_steam_and_avoids_steam_deck_under_
     let sc26_full = 0x7f7b;
     let sc26_ble_no_motion = 0x7f4b;
 
-    // Physical SC26 over USB, BLE, wireless puck (28de:1304, nightjar#395), or pre-attach
+    // Physical SC26 over USB, BLE, either wireless receiver, or pre-attach
     // without identity: never attaches as Steam Deck under Auto, and selects VHF_STEAM_CONTROLLER
     // on both Desktop and Steam apps whenever Steam is running and the driver supports it.
     for (caps, identity) in [
@@ -500,6 +500,7 @@ fn physical_steam_controller_2026_selects_vhf_steam_and_avoids_steam_deck_under_
         (sc26_full, Some((VALVE, STEAM_CONTROLLER_2026_PUCK))),
         (sc26_ble_no_motion, Some((VALVE, STEAM_CONTROLLER_2026_BLE))),
         (0x0138, Some((VALVE, STEAM_CONTROLLER_2026_PUCK))),
+        (0x0138, Some((VALVE, STEAM_CONTROLLER_2026_NEREID))),
         (sc26_full, None),
         (sc26_ble_no_motion, None),
         (LI_CCAP_STEAM_SETTINGS, None),

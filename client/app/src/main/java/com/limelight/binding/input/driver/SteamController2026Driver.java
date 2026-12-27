@@ -1,6 +1,7 @@
 /**
  * Direct Android {@link android.hardware.usb.UsbManager} HID driver for the physical Steam
- * Controller (2026) over USB ({@code 28de:1302}) and its wireless puck ({@code 28de:1304}).
+ * Controller (2026) over USB ({@code 28de:1302}) and external or built-in receivers
+ * ({@code 28de:1304} and {@code 28de:1305}).
  * A puck has one HID interface for each controller paired to it, and each gets its own driver.
  *
  * <p>Claims the vendor HID interface, disables lizard mode, reads hardware firmware attributes
@@ -48,6 +49,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     public static final int PRODUCT_ID_USB = 0x1302;
     public static final int PRODUCT_ID_BLE = 0x1303;
     public static final int PRODUCT_ID_PUCK = 0x1304;
+    public static final int PRODUCT_ID_NEREID = 0x1305;
     // The puck's controller interfaces, as in SDL's SDL_hidapi_steam_triton.c (zlib).
     private static final int PUCK_FIRST_CONTROLLER_INTERFACE = 2;
     private static final int PUCK_LAST_CONTROLLER_INTERFACE = 5;
@@ -302,7 +304,11 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     }
 
     public static boolean isPuckDevice(int vendorId, int productId) {
-        return vendorId == VALVE_VENDOR_ID && productId == PRODUCT_ID_PUCK;
+        return vendorId == VALVE_VENDOR_ID && isPuckProduct(productId);
+    }
+
+    private static boolean isPuckProduct(int productId) {
+        return productId == PRODUCT_ID_PUCK || productId == PRODUCT_ID_NEREID;
     }
 
     public boolean isPuck() {
@@ -319,7 +325,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     }
 
     public static boolean isUsbOrPuck(int vendorId, int productId) {
-        return vendorId == VALVE_VENDOR_ID && (productId == PRODUCT_ID_USB || productId == PRODUCT_ID_PUCK);
+        return vendorId == VALVE_VENDOR_ID && (productId == PRODUCT_ID_USB || isPuckProduct(productId));
     }
 
     public static boolean isSc26Device(int vendorId, int productId) {
@@ -333,7 +339,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     public static byte transportForProductId(int productId) {
         if (productId == PRODUCT_ID_BLE) return LI_SCATTR_TRANSPORT_BLE;
-        if (productId == PRODUCT_ID_PUCK) return LI_SCATTR_TRANSPORT_PUCK;
+        if (isPuckProduct(productId)) return LI_SCATTR_TRANSPORT_PUCK;
         return LI_SCATTR_TRANSPORT_USB;
     }
 
@@ -375,7 +381,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     public static boolean canClaimDevice(UsbDevice device) {
         return device != null
                 && isSc26Device(device.getVendorId(), device.getProductId())
-                && findHidInterface(device) != null;
+                && !findHidInterfaces(device).isEmpty();
     }
 
     /** The HID interfaces that carry a controller: one, or one per pairing slot of a wireless puck. */
@@ -394,7 +400,8 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                     lastId = id;
                 }
             }
-            if (!slots.isEmpty()) {
+            // A built-in receiver also exposes interfaces unrelated to the gamepad.
+            if (!slots.isEmpty() || device.getProductId() == PRODUCT_ID_NEREID) {
                 return slots;
             }
         }
@@ -1495,8 +1502,9 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return false;
         }
         boolean isWiredInput = reportId == INPUT_REPORT_ID && len >= INPUT_REPORT_SIZE;
-        boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
-                && len >= INPUT_REPORT_WIRELESS_SIZE;
+        // Receiver firmware can send 0x42 without the trailing quaternion, like 0x45.
+        boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID
+                || (reportId == INPUT_REPORT_ID && isPuck())) && len >= INPUT_REPORT_WIRELESS_SIZE;
         if (isWiredInput || isWirelessInput) {
             if (isPuck() && !linked) {
                 onWirelessConnect();

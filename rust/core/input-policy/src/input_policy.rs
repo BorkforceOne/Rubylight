@@ -581,7 +581,7 @@ impl Policy {
 /// PlayStation, Nintendo) is respected and PlayStation's shared `0x4000` speaker
 /// capability never collides with `LI_CCAP_STEAM_ATTRIBUTES`. An explicit Steam
 /// Deck identity (`28de:1205`) is never matched; an explicit SC26 identity
-/// (`28de:1302`/`1303`/`1304`) is; when identity is absent (such as launch
+/// (`28de:1302`/`1303`/`1304`/`1305`) is; when identity is absent (such as launch
 /// pre-attachment or clients without `ControllerIdentity`), the SC26-only
 /// capabilities (`LI_CCAP_STEAM_SETTINGS` / `LI_CCAP_STEAM_ATTRIBUTES`) identify
 /// it without matching a Steam Deck or a non-SC26 pad pinned to `LI_CTYPE_STEAM`.

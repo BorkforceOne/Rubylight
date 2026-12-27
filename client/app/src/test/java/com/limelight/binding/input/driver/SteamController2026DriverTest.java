@@ -181,6 +181,46 @@ public class SteamController2026DriverTest {
     }
 
     @Test
+    public void builtInReceiverUsesOnlyControllerSlotsAndWaitsForACompleteReport() throws Exception {
+        UsbDevice receiver = sc26Device("/dev/bus/usb/001/084", 0x1305);
+        UsbInterface mouse = receiver.getInterface(0);
+        UsbInterface first = receiver.getInterface(1);
+        UsbInterface last = hidInterface(5, 0, 0, intEndpoint(0x86, 64));
+        UsbInterface other = hidInterface(6, 0, 0, intEndpoint(0x87, 64));
+        ReflectionHelpers.setField(receiver, "mInterfaces", new UsbInterface[]{mouse, other});
+        assertFalse(SteamController2026Driver.canClaimDevice(receiver));
+        ReflectionHelpers.setField(receiver, "mInterfaces", new UsbInterface[]{mouse, first, last, other});
+        assertTrue(SteamController2026Driver.canClaimDevice(receiver));
+        assertEquals(java.util.Arrays.asList(first, last), SteamController2026Driver.findHidInterfaces(receiver));
+        assertEquals(SteamController2026Driver.LI_SCATTR_TRANSPORT_PUCK,
+                SteamController2026Driver.transportForProductId(receiver.getProductId()));
+        assertFalse(SteamController2026Driver.isPuckDevice(0x045e, 0x1305));
+
+        byte[] report = wirelessState(SteamController2026Driver.SC26_BTN_A);
+        report[0] = SteamController2026Driver.INPUT_REPORT_ID;
+        SteamController2026Driver driver = new SteamController2026Driver(receiver,
+                Shadow.newInstanceOf(UsbDeviceConnection.class), 6, listener);
+        UsbPads.Connection.readGate = new java.util.concurrent.CountDownLatch(1);
+        assertTrue(driver.start());
+        try {
+            UsbPads.await(UsbPads.Connection.readHeld::get);
+            assertFalse(driver.handleReport(report, report.length - 1));
+            assertFalse(driver.isLinked());
+            assertTrue(driver.handleReport(report, report.length));
+            assertEquals(1, listener.count("added"));
+            assertTrue(listener.has("state"));
+        } finally {
+            UsbPads.releaseReads();
+            driver.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+
+        UsbDevice wired = sc26Device("/dev/bus/usb/001/085", SteamController2026Driver.PRODUCT_ID_USB);
+        assertFalse(new SteamController2026Driver(wired, Shadow.newInstanceOf(UsbDeviceConnection.class),
+                7, listener).handleReport(report, report.length));
+    }
+
+    @Test
     public void decodesInputDualTrackpadsMotionAndBatteryReports() {
         UsbDevice usb = sc26Device("/dev/bus/usb/001/023", SteamController2026Driver.PRODUCT_ID_USB);
         UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);

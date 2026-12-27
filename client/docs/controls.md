@@ -134,6 +134,8 @@ For gyro aiming and radial menus, use the game’s **Steam Input** controller la
 
 The separate **USB controller driver** setting supplies Xbox USB support. **Always use the USB driver** prefers that path even if Android already recognizes the controller.
 
+For an **8BitDo Pro 3** on Android, open **Controller test** and press a button. If the receiver shows **Xbox 360** and `2dc8:310b`, Nightjar can read its analog triggers over USB even when Android sees only the receiver’s keyboard. If you see **Switch Pro** and `057e:2009`, each trigger reports only pressed or released. Changing **Connect as** on that connection can’t restore the missing trigger range. Reconnect in the receiver’s Xbox mode and check the trigger bars and **Try rumble** again.
+
 If a wired Xbox controller doesn't vibrate, the reason is usually Android: many devices run these controllers but can't make them vibrate. Nightjar then asks, a few seconds into a stream, whether it should try while you play. A press at that moment is often meant for the game, so B only closes the question until the next stream, and so does A if you haven't moved to a choice yet. **Let Nightjar do it** disconnects the controller for a moment, and Android may ask for USB access. After the stream, and while it is in picture-in-picture, Android has the controller back. In Android's split screen the controller works only while the stream is the window you last touched. You can change the answer in **Controller test**.
 
 If Nightjar is closed in the middle of a stream and the controller stays dead, open Nightjar again or reconnect the controller. If Android doesn't take a controller back, Nightjar tells you to reconnect it. Unless a second controller of that model is connected, it then leaves the model to Android until you choose **Let Nightjar do it** in **Controller test** again.
@@ -148,11 +150,11 @@ Other controllers with GameSir's vendor number (`3537`) and the same kind of sec
 
 #### Steam Controller (2026)
 
-Nightjar reads the **Steam Controller (2026)** directly over USB (`28de:1302`) and the wireless puck (`28de:1304`) on Android and desktop. On desktop it also reads the **Steam Machine’s built-in receiver** (`28de:1305`). Both receivers have one interface per paired controller. Nightjar forwards both trackpads, back grips, stick touch, gyro, accelerometer and firmware attributes, and returns haptics and settings from the PC (`0x5504`, `0x5505`). It releases the controller or receiver when you forward it over USB.
+Nightjar reads the **Steam Controller (2026)** directly over USB (`28de:1302`), the wireless puck (`28de:1304`) and the **Steam Machine’s built-in receiver** (`28de:1305`). Both receivers have one interface per paired controller. Nightjar forwards both trackpads, back grips, stick touch, gyro, accelerometer and firmware attributes, and returns haptics and settings from the PC (`0x5504`, `0x5505`). It releases the controller or receiver when you forward it over USB.
 
 Nightjar reserves the controller's mouse and keyboard mode, gyro mode, Steam watchdog, wireless report format and trackpad click pressures on every connection. It forwards other settings from the PC. After a reset, Nightjar restores gamepad mode and the requested gyro mode. It refreshes gamepad mode every second and keeps the gyro on while the PC requests motion. Android filters duplicate mouse and keyboard events when Nightjar drives all attached controllers of that model.
 
-On desktop, Nightjar waits for the first state report before assigning a player number. A wireless puck can also announce a controller directly. After three seconds without a state report, Nightjar releases held controls and frees the player number. The next report reconnects the controller. On Android this timeout applies to the wireless puck.
+On desktop, Nightjar waits for the first state report before assigning a player number. A wireless puck can also announce a controller directly. After three seconds without a state report, Nightjar releases held controls and frees the player number. The next report reconnects the controller. On Android this timeout applies to both wireless receivers.
 
 **SteamOS Game Mode.** When launched by Steam or under Gamescope, Nightjar normally leaves the controller to Steam Input to avoid double presses. The log says `through Steam Input` for a virtual gamepad. Steam can give it the physical controller's name and hardware ID while sending only an Xbox layout. Even if Rubylight picks a Steam Controller on the PC, it can only use the inputs Nightjar receives.
 

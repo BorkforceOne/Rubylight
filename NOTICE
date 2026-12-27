@@ -22,6 +22,18 @@ Nightjar shortened an internal output command name in
 client/protocol/desktop-media/src/steam_controller_2026/reports.rs and
 worker.rs. The Steam Controller (2026) attribution below applies.
 
+For the Steam Machine receiver, Nightjar updated controller_identity.rs,
+sc26_hid.rs, the desktop steam_controller_2026 driver and Android's
+SteamController2026Driver.java. The receiver IDs, controller interfaces
+and compact input layout follow SDL's src/joystick/usb_ids.h and
+hidapi/SDL_hidapi_steam_triton.c (Sam Lantinga and contributors) and
+hidapi/steam/controller_structs.h (Valve Corporation), zlib license.
+
+Nightjar updated the 8BitDo receiver handling in AbstractXboxController.java,
+Xbox360Controller.java and UsbDriverService.java under
+client/app/src/main/java/com/limelight/binding/input/driver/. The Moonlight
+Android attribution below applies.
+
 Modifications to ported code on 2026-12-26
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, GPL-3.0-only)
