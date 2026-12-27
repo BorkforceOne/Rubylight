@@ -972,6 +972,7 @@ impl Gamepads {
 
     /// Stops local rumble and trigger rumble across every open pad (e.g. when Quick Suspend pauses).
     pub fn stop_rumble(&self) {
+        self.feedback_suppressed.set(true);
         self.sc26.rumble(None, 0, 0);
         for pad in &self.pads {
             if let Some(audio) = &pad.audio {
@@ -1068,6 +1069,9 @@ impl Gamepads {
         left: &[u8; 10],
         right: &[u8; 10],
     ) {
+        if self.feedback_suppressed.get() {
+            return;
+        }
         for pad in self.sent_as(index) {
             send_trigger_effect(pad, flags, type_left, type_right, left, right);
         }
@@ -1202,6 +1206,7 @@ impl Gamepads {
         self.limit = None;
         self.forced_ctype = CTYPE_UNKNOWN;
         self.refused_notice_shown = false;
+        self.feedback_suppressed.set(false);
         #[cfg(windows)]
         for sp in &mut self.suspended_pads {
             sp.reset_stream_state();

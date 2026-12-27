@@ -100,6 +100,8 @@ pub struct Gamepads {
     mouse_lines: i32,
     touchpad_as_mouse: bool,
     disable_rumble: bool,
+    /// Feedback is held back while the stream menu, focus or streaming state does not allow it.
+    feedback_suppressed: std::cell::Cell<bool>,
     rumble_feel: nightjar_policy::rumble::RumbleFeel,
     /// How long Guide is held to open the stream menu; None: Guide always goes to the PC.
     guide_hold: Option<std::time::Duration>,
@@ -507,6 +509,11 @@ impl Gamepads {
     /// True while at least one physical SC26 HID controller is currently linked and active.
     pub fn has_sc26(&self) -> bool {
         self.sc26.count() > 0
+    }
+
+    /// Whether host feedback (haptic PCM and adaptive triggers) may reach the controllers now.
+    pub(crate) fn set_feedback_allowed(&self, allowed: bool) {
+        self.feedback_suppressed.set(!allowed);
     }
 
     /// True while direct SC26 HID owns a linked physical Steam Controller and must suppress

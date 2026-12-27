@@ -299,6 +299,7 @@ impl Streaming {
     /// starts the hidraw reader on Steam Deck announce independently of motion settings,
     /// and flushes any pending back-grip/pad-click button transitions.
     pub fn sync_deck_imu(&self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        pads.set_feedback_allowed(self.rumble_allowed());
         let sending = self.direct_rules(window).pads && !self.quick_suspend.paused();
         pads.set_deck_imu_sending(sending);
         if sending {

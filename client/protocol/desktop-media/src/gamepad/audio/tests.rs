@@ -208,6 +208,20 @@ fn stopping_feedback_drops_queued_bluetooth_haptics() {
         let mut pads = Gamepads::default();
         pads.added(id).unwrap();
         pads.pads[0].bt_audio = Some(BtAudio::start(Accepting).unwrap());
+        pads.set_feedback_allowed(false);
+        pads.pcm(
+            Pcm {
+                controller: 0,
+                sequence: 0,
+                samples: vec![0x10; 960],
+            },
+            false,
+        );
+        assert!(
+            !pads.pads[0].bt_audio.as_ref().unwrap().active(),
+            "haptics wait while feedback is off"
+        );
+        pads.set_feedback_allowed(true);
         pads.pcm(
             Pcm {
                 controller: 0,
@@ -220,6 +234,16 @@ fn stopping_feedback_drops_queued_bluetooth_haptics() {
         assert!(audio.active(), "haptics are playing");
         pads.stop_rumble();
         assert!(!audio.active(), "stopping feedback drops them");
+        pads.set_feedback_allowed(true);
+        pads.pcm(
+            Pcm {
+                controller: 0,
+                sequence: 1,
+                samples: vec![0x10; 960],
+            },
+            false,
+        );
+        assert!(audio.active(), "haptics resume once allowed again");
 
         pads.removed(id);
         SDL_DetachVirtualJoystick(id);
