@@ -7,10 +7,11 @@ import java.util.regex.Pattern;
  * Decisions about TCL TV firmware that change how the stream keeps its picture on screen.
  *
  * <p>Ported from pabragin/moonlight-tcl (Pavel Bragin, GPL-3.0):
- * {@code isTclFirmwareWithExitFreeze()} in
+ * {@code isTclFirmwareWithExitFreeze()} and {@code isTclG15WithCorruptGameMode()} in
  * {@code app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java}
- * (commits 55163275 and 1a94a069). Changed for Nightjar: an unreadable or unrecognised version
- * keeps the layer that Nightjar uses today.
+ * (commits 55163275, 1a94a069, fb46b35c, 278c6881). Changed for Nightjar: an unreadable or
+ * unrecognised version keeps the layer that Nightjar uses today, and an unreadable G15 version
+ * keeps today's minimal-post-processing request.
  */
 public final class TclTvPolicy {
     private static final Pattern LF1V = Pattern.compile("LF1V(\\d+)(?:\\.(\\d+))?");
@@ -40,6 +41,33 @@ public final class TclTvPolicy {
             return Long.parseLong(m.group(1)) < fixedIn;
         } catch (NumberFormatException e) {
             return true;
+        }
+    }
+
+    /**
+     * Whether the TV's game mode (minimal post-processing / ALLM) corrupts pictures above
+     * 1080p. This is TCL's G15 platform (Realtek, firmware 0016T01 or board 6748) before
+     * V048.000462; an unreadable version keeps today's request.
+     */
+    public static boolean disablesMinimalPostProcessing(String softwareVersion, String hardware, String board) {
+        String sw = softwareVersion == null ? "" : softwareVersion;
+        String hw = hardware == null ? "" : hardware;
+        String brd = board == null ? "" : board;
+        boolean g15 = sw.contains("0016T01") || sw.contains("6748")
+                || hw.contains("6748") || brd.contains("6748");
+        if (!g15) {
+            return false;
+        }
+        Matcher m = LF1V.matcher(sw);
+        if (!m.find()) {
+            return false;
+        }
+        try {
+            long major = Long.parseLong(m.group(1));
+            long build = m.group(2) != null ? Long.parseLong(m.group(2)) : Long.MAX_VALUE;
+            return major < 48 || (major == 48 && build < 462);
+        } catch (NumberFormatException e) {
+            return false;
         }
     }
 

@@ -31,4 +31,25 @@ public class TclTvPolicyTest {
         assertTrue(TclTvPolicy.keepsCompositorLayer("V8-T653T99-LF1V999"));
         assertTrue(TclTvPolicy.keepsCompositorLayer("some other build"));
     }
+
+    @Test
+    public void g15FirmwareBeforeV048000462TurnsGameModeOff() {
+        assertTrue(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V047", "6748", "6748"));
+        assertTrue(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V048.000461", "", ""));
+        assertTrue(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V047", "other", "other"));
+        // Board 6748 with a readable version.
+        assertTrue(TclTvPolicy.disablesMinimalPostProcessing("V8-T653T01-LF1V047", "something6748", "board"));
+        assertTrue(TclTvPolicy.disablesMinimalPostProcessing("V8-T653T01-LF1V047", "hardware", "6748-board"));
+    }
+
+    @Test
+    public void fixedOrUnknownG15FirmwareLeavesGameModeOn() {
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V048.000462", "6748", "6748"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V048", "6748", "6748"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-LF1V049.000001", "6748", "6748"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("V8-T653T01-LF1V047", "mt5896", "mt5896"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("", "6748", "6748"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing("V8-0016T01-unknown", "6748", "6748"));
+        assertFalse(TclTvPolicy.disablesMinimalPostProcessing(null, null, null));
+    }
 }
