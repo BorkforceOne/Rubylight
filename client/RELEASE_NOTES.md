@@ -17,6 +17,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 - You can now [remap buttons and back paddles for a single PC or game](https://github.com/RamazanKara/Rubylight/issues/401). Thanks to **NickMagic25** (@NickMagic25, [#388](https://github.com/RamazanKara/Rubylight/pull/388)).
+- Apple TV can play HDR10 streams, and [HDR calibration responds to the remote and controller](https://github.com/RamazanKara/nightjar/issues/473). Thanks to **NickMagic25** (@NickMagic25, [#400](https://github.com/RamazanKara/Rubylight/pull/400)).
 - The virtual Steam Controller now sends reports on a [4 ms timer](https://github.com/RamazanKara/Rubylight/pull/391). Nightjar keeps the [gyro available](https://github.com/RamazanKara/Rubylight/pull/389), recognizes a [wired controller on Linux](https://github.com/RamazanKara/Rubylight/pull/392) and picks up input again after wake. Thanks to **Jonathan LoBue** (@jlobue10, [#393](https://github.com/RamazanKara/Rubylight/pull/393)).
 - While browsing games on TV, [the selected row](https://github.com/RamazanKara/Rubylight/pull/390) stays in view, [the top bar](https://github.com/RamazanKara/Rubylight/pull/399) scrolls away and [the focus ring](https://github.com/RamazanKara/Rubylight/pull/396) stays clear of other covers. [Apple TV scrolling](https://github.com/RamazanKara/Rubylight/pull/395) follows the screen refresh rate. Back takes you to the top. Thanks to **freender** (@freender, [#398](https://github.com/RamazanKara/Rubylight/pull/398)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
@@ -37,6 +38,8 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
 - **Browse games on TV.** In Games and All games, press Back to jump to the top and again to leave. Apple TV and LG TVs keep the selected row in view, show game names below the covers and scroll the top bar away to make room. On Home you can switch between Grid and List.
 
+- **HDR on Apple TV.** Turn on **Match Dynamic Range** or choose **4K HDR** on Apple TV. With only **Match Frame Rate** enabled, Nightjar may report HDR while the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR.
+
 ### Fixes
 
 **Steam Controller (2026)**
@@ -47,6 +50,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **TV menus and playback**
 
+- On Apple TV, **A** on a controller or **Select** on the remote now advances HDR calibration. Hold **Select** to reset the current step.
 - On older LG TVs, video could stay frozen while audio continued. If the decoder refuses pictures for five seconds, Nightjar now tries to restart it once. If playback still stalls, Nightjar ends the stream so you can reconnect.
 - On Apple TV and LG TVs, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
 
@@ -58,6 +62,8 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
 
 <details><summary>Under the hood</summary>
+
+Apple TV uses an extra rendering pass for HDR10. Switching the TV into or out of HDR can briefly blank the screen.
 
 Nightjar skips extra work when packets arrive in order or a PyroWave block is already complete. In our measurements, this step cut processing time by 8.8% for a 30-packet HEVC picture and by 12.3% for early delivery of a PyroWave picture. These figures cover packet handling alone.
 
