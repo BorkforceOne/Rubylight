@@ -2,6 +2,8 @@
 
 use super::super::*;
 use super::{decoded, frame, holding};
+// Quitting SDL video destroys every renderer, including those made on a surface without a window.
+use crate::sdl::TEST_LOCK;
 
 #[test]
 fn a_packed_picture_on_the_other_path_than_the_made_reconstruction_rebuilds_it() {
@@ -479,6 +481,7 @@ fn a_picture_that_loses_its_own_peak_falls_back_as_one_that_never_had_one() {
 #[cfg(unix)]
 #[test]
 fn sdls_texture_takes_the_pictures_peak_then_the_streams_then_the_unnamed_one() {
+    let _sdl = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: SDL calls on a surface and renderer made and used on this thread.
     unsafe {
         let surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
@@ -561,6 +564,7 @@ fn packed_hdr_without_a_peak_is_not_drawn_straight_into_an_output_without_hdr() 
 /// here once, and the stream ended although the notice says that it goes on in SDR.
 #[test]
 fn an_hdr10_plane_picture_is_drawn_on_an_output_without_hdr() {
+    let _sdl = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: SDL calls on a surface and renderer made and used on this thread.
     unsafe {
         let surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
@@ -608,6 +612,7 @@ fn an_hdr10_plane_picture_is_drawn_on_an_output_without_hdr() {
 /// white was cut off instead of tone mapped.
 #[test]
 fn an_hdr10_picture_without_a_peak_is_tone_mapped_on_an_output_without_hdr() {
+    let _sdl = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: SDL calls on a surface and renderer made and used on this thread.
     unsafe {
         let surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_RGBA32);
@@ -1389,6 +1394,7 @@ fn a_new_texture_drops_the_crop() {
 fn an_uploaded_padded_picture_is_shown_without_its_padding() {
     // A real decoded 256x256 picture through `upload` on a software renderer (no window), as a
     // 248x248 stream's picture with its padding.
+    let _sdl = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: SDL calls on a surface and renderer made and used on this thread.
     unsafe {
         let surface = SDL_CreateSurface(256, 256, SDL_PIXELFORMAT_RGBA32);
