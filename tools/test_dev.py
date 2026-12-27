@@ -1036,6 +1036,31 @@ class Execution(unittest.TestCase):
             summary = json.loads(next(pathlib.Path(directory).glob('*/summary.json')).read_text())
             self.assertEqual([c['name'] for c in summary['checks']], ['web', 'generated-docs', 'code-map'])
 
+    def test_windows_local_gradle_shares_the_build_limit_with_host_and_client(self):
+        checks_list = [dev.Check(kind, kind, []) for kind in ('host', 'client', 'gradle')]
+        pair = threading.Barrier(2, timeout=5)
+        finished = []
+
+        def execute(check, *args, **kwargs):
+            if check.kind == 'gradle':
+                self.assertTrue(finished, 'both Cargo builds still running')
+            else:
+                pair.wait()
+            finished.append(check.kind)
+            return True
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev.sys, 'platform', 'win32'), \
+                mock.patch.object(dev.build_lock, 'cargo_slots', return_value=2), \
+                mock.patch.object(dev, 'plan', return_value=(checks_list, [])), \
+                mock.patch.object(dev, 'stage_groups', return_value=[]), \
+                mock.patch.object(dev, 'execute', side_effect=execute), \
+                mock.patch.object(dev, 'git', return_value='deadbeef\n'), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = dev.main(['check', '--local', '--paths', 'tools/dev.py', '--log-dir', directory])
+        self.assertEqual(code, 0)
+        self.assertCountEqual(finished, ['host', 'client', 'gradle'])
+
     def test_fast_mode_plan_and_env_gating(self):
         planned, _ = dev.plan([
             'rust/core/session/src/lib.rs',

@@ -2303,8 +2303,8 @@ def execute_plan(root, args, log_dir, checks, report):
     # Share one post-selection check across all the lightweight stages.
     if not report.revalidate():
         stop_event.set()
-    cargo_limit = max(1, build_lock.cargo_slots())
-    cargo_sem = threading.Semaphore(cargo_limit)
+    build_limit = max(1, build_lock.cargo_slots())
+    build_sem = threading.Semaphore(build_limit)
 
     def safe_say(*a, **k):
         with print_lock:
@@ -2364,29 +2364,32 @@ def execute_plan(root, args, log_dir, checks, report):
         report.record(idx, result, f'{time.monotonic() - start:.0f} s', wait,
                       check.describe() if ok else str(log))
 
-    def run_cargo(idx, check):
-        with cargo_sem:
+    def run_build(idx, check):
+        with build_sem:
             run_one(idx, check)
 
     def run_lane(items):
         for position, (idx, check) in enumerate(items):
             run_one(idx, check, queued=position > 0)
 
-    cargo_items = []
+    build_items = []
     lane_queues = {}
     for idx, check in enumerate(checks):
         if check.skip:
             continue
         lane = check_lane(check)
-        if lane == 'cargo':
-            cargo_items.append((idx, check))
+        # A Windows Gradle stage can start four 2 GB test JVMs plus a Rust build.
+        # Share the local build concurrency limit, but keep the independent Gradle
+        # lock and target. On a 32 GB laptop start host and client builds first.
+        if lane == 'cargo' or (lane == 'gradle' and args.local and sys.platform == 'win32'):
+            build_items.append((idx, check))
         else:
             lane_queues.setdefault(lane, []).append((idx, check))
 
-    workers = max(1, len(lane_queues) + min(len(cargo_items), cargo_limit))
+    workers = max(1, len(lane_queues) + min(len(build_items), build_limit))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(run_lane, items) for items in lane_queues.values()]
-        futures += [pool.submit(run_cargo, idx, check) for idx, check in cargo_items]
+        futures += [pool.submit(run_build, idx, check) for idx, check in build_items]
         for future in futures:
             future.result()
 
