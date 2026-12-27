@@ -672,6 +672,11 @@ impl Audio {
         queue.offer(pcm, Instant::now());
     }
 
+    /// Drops queued haptics, e.g. when feedback is stopped on focus loss or the stream menu.
+    pub fn stop_haptics(&self) {
+        lock(&self.playback).haptics.reset();
+    }
+
     pub fn active(&self) -> bool {
         lock(&self.playback).haptics.active(Instant::now())
     }

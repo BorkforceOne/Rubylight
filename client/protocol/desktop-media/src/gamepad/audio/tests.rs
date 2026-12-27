@@ -191,6 +191,44 @@ fn bluetooth_haptics_zeroes_and_suppresses_sdl_rumble_while_active() {
 }
 
 #[test]
+fn stopping_feedback_drops_queued_bluetooth_haptics() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread, which holds the SDL test lock.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.name = c"Nightjar BT haptics stop pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        pads.pads[0].bt_audio = Some(BtAudio::start(Accepting).unwrap());
+        pads.pcm(
+            Pcm {
+                controller: 0,
+                sequence: 0,
+                samples: vec![0x10; 960],
+            },
+            false,
+        );
+        let audio = pads.pads[0].bt_audio.as_ref().unwrap();
+        assert!(audio.active(), "haptics are playing");
+        pads.stop_rumble();
+        assert!(!audio.active(), "stopping feedback drops them");
+
+        pads.removed(id);
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+    crate::dualsense_bt_audio::settle(Duration::from_secs(2));
+}
+
+#[test]
 fn bt_audio_open_failure_and_refused_probe_are_recorded_and_not_retried() {
     let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
     // SAFETY: SDL calls on this test's thread, which holds the SDL test lock.

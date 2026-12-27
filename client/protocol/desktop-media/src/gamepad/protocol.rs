@@ -974,6 +974,12 @@ impl Gamepads {
     pub fn stop_rumble(&self) {
         self.sc26.rumble(None, 0, 0);
         for pad in &self.pads {
+            if let Some(audio) = &pad.audio {
+                audio.stop_haptics();
+            }
+            if let Some(bt) = &pad.bt_audio {
+                bt.stop_haptics();
+            }
             // SAFETY: open gamepads.
             unsafe {
                 SDL_RumbleGamepad(pad.handle, 0, 0, 0);
