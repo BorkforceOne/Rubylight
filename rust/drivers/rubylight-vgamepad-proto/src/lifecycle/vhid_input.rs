@@ -571,7 +571,12 @@ impl VhidMouseState {
             return DriverStatus::InvalidParameter;
         };
         let multi = |v: u8| if v != 0 { MOUSE_WHEEL_MULTIPLIER } else { 1 };
-        self.multiplier = [multi(bits & 0x03), multi((bits >> 2) & 0x03)];
+        let multiplier = [multi(bits & 0x03), multi((bits >> 2) & 0x03)];
+        if multiplier != self.multiplier {
+            self.multiplier = multiplier;
+            // A partial wheel remainder was measured in the old notch size.
+            self.scroll = [0; 2];
+        }
         DriverStatus::Success
     }
 }
