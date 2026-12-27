@@ -61,15 +61,17 @@ scripts:
 overrides:
   deb:
     depends: ["libc6 (>= $glibc)", libdrm2, libgbm1, libgcc-s1, libopus0, "libpipewire-0.3-0t64 | libpipewire-0.3-0", libsqlite3-0, libstdc++6, libva2, libva-drm2, libvulkan1, libwayland-client0, libxkbcommon0, pipewire, systemd, udev, wireplumber, xdg-utils]
-    recommends: [pipewire-pulse, pkexec, rtkit, "va-driver-all | va-driver", xdg-desktop-portal]
+    recommends: [libcap2-bin, libcap2, pipewire-pulse, pkexec, rtkit, "va-driver-all | va-driver", xdg-desktop-portal]
     suggests: [bubblewrap, dbus-daemon, libei1, openbox, xterm, xvfb, xwayland]
   rpm:
     depends: ["libc.so.6(GLIBC_$glibc)(64bit)", "libdrm.so.2()(64bit)", "libgbm.so.1()(64bit)", "libgcc_s.so.1()(64bit)", "libopus.so.0()(64bit)", "libpipewire-0.3.so.0()(64bit)", "libsqlite3.so.0()(64bit)", "libstdc++.so.6()(64bit)", "libva.so.2()(64bit)", "libva-drm.so.2()(64bit)", "libvulkan.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libxkbcommon.so.0()(64bit)", pipewire, systemd, wireplumber, xdg-utils]
-    recommends: [pipewire-pulseaudio, polkit, rtkit, xdg-desktop-portal]
+    recommends: [libcap, pipewire-pulseaudio, polkit, rtkit, xdg-desktop-portal]
     suggests: [bubblewrap, gamescope, openbox, xterm]
   archlinux:
-    depends: [gcc-libs, "glibc>=$glibc", libdrm, libpipewire, libva, libxkbcommon, mesa, opus, pipewire-audio, pipewire-session-manager, polkit, sqlite, systemd, vulkan-icd-loader, wayland, xdg-utils]
+    depends: [libcap, gcc-libs, "glibc>=$glibc", libdrm, libpipewire, libva, libxkbcommon, mesa, opus, pipewire-audio, pipewire-session-manager, polkit, sqlite, systemd, vulkan-icd-loader, wayland, xdg-utils]
 archlinux:
+  scripts:
+    postupgrade: packaging/linux/postinstall.sh
   packager: "RamazanKara <github@r-kara.de>"
 contents:
 YAML

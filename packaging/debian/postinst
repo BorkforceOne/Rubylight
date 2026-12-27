@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$1" = configure ]; then
+	setcap cap_sys_nice=ep /usr/lib/rubylight/rubylight-encode-worker 2>/dev/null || echo "Rubylight GPU worker unavailable. Normal GPU priority remains available."
+fi
+#DEBHELPER#
+exit 0

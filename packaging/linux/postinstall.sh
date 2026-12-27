@@ -7,4 +7,5 @@ udevadm control --reload 2>/dev/null
 for device in uinput uhid; do
 	udevadm trigger --action=add --name-match=$device 2>/dev/null
 done
+setcap cap_sys_nice=ep /usr/lib/rubylight/rubylight-encode-worker 2>/dev/null || echo "Rubylight GPU worker unavailable. Normal GPU priority remains available."
 exit 0

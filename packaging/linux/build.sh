@@ -8,9 +8,9 @@ cd "$(dirname "$0")/../.."
 # dev.py picks an available shared target directory. Collect this build's
 # outputs as Cargo reports them, without guessing or scanning other slots.
 python3 tools/dev.py cargo -- build --release --locked -p butterpollo \
-  -p rubylight-mcp -p rubylight-linux-limiter --message-format=json-render-diagnostics |
+  -p rubylight-mcp -p rubylight-linux-limiter -p rubylight-linux-encode --message-format=json-render-diagnostics |
   jq -r 'select(.reason=="compiler-artifact") | .filenames[] |
-         select(test("/(butterpollo(-start)?|rubylight-(mcp|update)|librubylight_linux_limiter[.]so)$"))' |
+         select(test("/(butterpollo(-start)?|rubylight-(mcp|update|encode-worker)|librubylight_linux_limiter[.]so)$"))' |
   while IFS= read -r file; do install -Dm755 -t "$build/bin" "$file"; done
 python3 tools/dev.py cargo -- metadata --format-version 1 --locked --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
   jq '[.packages[] | {name,version,license,repository,source}]' >"$build/rust-dependencies.json"

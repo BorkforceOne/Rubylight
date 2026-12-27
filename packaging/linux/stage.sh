@@ -38,7 +38,7 @@ prefix=$dest/usr
 runtime=$prefix/lib/rubylight
 licenses=$prefix/share/licenses/rubylight
 assets=$prefix/share/rubylight/assets
-install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start} "$sdk/lib/libpyrowave-shared.so.1"
+install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start,rubylight-encode-worker} "$sdk/lib/libpyrowave-shared.so.1"
 install -Dm755 -t "$prefix/bin" "$build/bin/rubylight-mcp"
 ln -s ../lib/rubylight/butterpollo "$prefix/bin/rubylight"
 ln -s ../lib/rubylight/butterpollo-start "$prefix/bin/rubylight-start"
