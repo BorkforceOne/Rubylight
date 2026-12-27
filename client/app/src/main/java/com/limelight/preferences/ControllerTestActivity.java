@@ -48,7 +48,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -87,7 +86,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     private AbstractController usbController;
     private ControllerTestModel.Layout layout = new ControllerTestModel.Layout();
     private boolean nonStandardDs4;
-    private final Set<Integer> axes = new TreeSet<>();
+    private Set<Integer> axes = java.util.Collections.emptySet();
     private final StringBuilder axesText = new StringBuilder();
     private int usbButtons, lastHat;
     // Pausing clears the readings, but a held B still belongs to this pad until release.
@@ -172,7 +171,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         remapButton.setOnClickListener(v -> startActivity(new Intent(this, ControllerMappingActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 .putExtra(ControllerMappingActivity.EXTRA_KEY, deviceKey())
-                .putExtra(ControllerMappingActivity.EXTRA_NAME, deviceView.getText().toString())));
+                .putExtra(ControllerMappingActivity.EXTRA_NAME, deviceName())));
         pressedView = body.findViewById(R.id.controller_test_pressed);
         stickValuesView = body.findViewById(R.id.controller_test_stick_values);
         axesView = body.findViewById(R.id.controller_test_axes);
@@ -240,6 +239,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         super.onWindowFocusChanged(hasFocus);
         // Something stands over the page: the controller belongs to that.
         if (!hasFocus) {
+            if (usbController != null) outputs.stopRumble();
             if (testing) setTesting(false);
             // Cancel an unfinished hold, but keep the USB state until the physical release.
             if (usbBackDown && !mode.leaving()) mode.back(false);
@@ -300,7 +300,10 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         mode.gone();
         gyro = accel = null;
         touch = null;
-        axes.clear();
+        axesText.setLength(0);
+        axes = java.util.Collections.emptySet();
+        nonStandardDs4 = false;
+        studio.setRumbleDevice(null);
         if (closeCompanion) {
             outputs.reset();
         } else {
@@ -315,11 +318,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         activeUsbControllerId = Integer.MIN_VALUE;
         device = dev;
         studio.setRumbleDevice(dev);
-        for (InputDevice.MotionRange range : dev.getMotionRanges()) {
-            if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
-                axes.add(range.getAxis());
-            }
-        }
+        axes = ControllerTestModel.axes(dev);
         nonStandardDs4 = dev.getVendorId() == 0x054c && dev.hasKeys(KeyEvent.KEYCODE_BUTTON_C)[0];
         layout = ControllerTestModel.layout(axes, nonStandardDs4);
         outputs.selectInputDevice(dev);
@@ -412,11 +411,13 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         if ((event.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 && isController(dev, event.getSource()) &&
                 event.getActionMasked() == MotionEvent.ACTION_MOVE) {
             if (!mode.leaving() && turnTo(dev)) return true;
-            if (usbController == null) studio.observe(event);
+            // A second pad must not move the trigger bars under the USB controller's name.
+            if (usbController != null) return true;
+            studio.observe(event);
             readAxes(event);
             return true;
         }
-        if (event.getSource() == InputDevice.SOURCE_TOUCHPAD && dev != null) {
+        if (usbController == null && event.getSource() == InputDevice.SOURCE_TOUCHPAD && dev != null) {
             readTouchpad(event, dev);
             return true;
         }
@@ -813,7 +814,8 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
 
     private void showControllerMappings() {
         if (usbController == null) studio.showMappings(deviceKey());
-        else studio.showUsbMappings(usbController.getVendorId(), usbController.getProductId());
+        else studio.showUsbMappings(usbController.getVendorId(), usbController.getProductId(),
+                (usbController.getCapabilities() & MoonBridge.LI_CCAP_RUMBLE) != 0 ? outputs::testUsbRumble : null);
     }
 
     /** The player ends the test. {@code released} waits with the way back until the controller is let go. */
@@ -861,22 +863,28 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
         if (!words.contentEquals(hint.getText())) hint.setText(words);
     }
 
+    private String deviceName() {
+        if (usbController != null) {
+            return getString(R.string.controller_test_usb_device, ControllerTestModel.usbIdentity(usbController));
+        }
+        if (device == null) return getString(R.string.controller_test_waiting);
+        String name = device.getName();
+        return name == null || name.trim().isEmpty() ? getString(R.string.controller_mapping_unnamed) : name.trim();
+    }
+
     private void render() {
         showControllerMappings();
         renderHint();
         remapButton.setEnabled(!testing && deviceKey() != null);
-        if (usbController != null) {
-            deviceView.setText(getString(R.string.controller_test_usb_device,
-                    String.format(Locale.ROOT, "%04x:%04x", usbController.getVendorId(), usbController.getProductId())));
+        String title = deviceName();
+        if (device != null) {
+            title += String.format(Locale.ROOT, " · Android %04x:%04x", device.getVendorId(), device.getProductId());
+            if (layout.leftTrigger >= 0 && layout.rightTrigger >= 0) {
+                title += " · " + MotionEvent.axisToString(layout.leftTrigger).replace("AXIS_", "") + "/"
+                        + MotionEvent.axisToString(layout.rightTrigger).replace("AXIS_", "");
+            }
         }
-        else if (device != null) {
-            String name = device.getName() == null || device.getName().trim().isEmpty() ?
-                    getString(R.string.controller_mapping_unnamed) : device.getName().trim();
-            deviceView.setText(name);
-        }
-        else {
-            deviceView.setText(R.string.controller_test_waiting);
-        }
+        deviceView.setText(title);
         renderSticks();
         renderMotion();
         renderTouch();

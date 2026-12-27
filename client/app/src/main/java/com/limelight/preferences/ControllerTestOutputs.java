@@ -692,7 +692,7 @@ final class ControllerTestOutputs {
             if ((caps & MoonBridge.LI_CCAP_RUMBLE) != 0) {
                 addAction(rumbleActions, R.string.controller_test_rumble_strong, v -> usbRumble((short) 0xFFFF, (short) 0));
                 addAction(rumbleActions, R.string.controller_test_rumble_weak, v -> usbRumble((short) 0, (short) 0xFFFF));
-                addAction(rumbleActions, R.string.controller_test_rumble_all, v -> usbRumble((short) 0xFFFF, (short) 0xFFFF));
+                addAction(rumbleActions, R.string.controller_test_rumble_all, v -> testUsbRumble());
             }
             if ((caps & MoonBridge.LI_CCAP_TRIGGER_RUMBLE) != 0) {
                 addAction(rumbleActions, R.string.controller_test_rumble_left_trigger, v -> usbTriggerRumble((short) 0xFFFF, (short) 0));
@@ -872,6 +872,10 @@ final class ControllerTestOutputs {
         }
     }
 
+    void testUsbRumble() {
+        usbRumble((short) 0xFFFF, (short) 0xFFFF);
+    }
+
     private void usbRumble(short strong, short weak) {
         AbstractController usb = usbSupplier.get();
         if (usb == null) {
@@ -902,7 +906,7 @@ final class ControllerTestOutputs {
         handler.postDelayed(rumbleTimeout, RUMBLE_MS);
     }
 
-    private void stopRumble() {
+    void stopRumble() {
         handler.removeCallbacks(rumbleTimeout);
         AbstractController usbController = usbSupplier.get();
         if (usbController != null) {

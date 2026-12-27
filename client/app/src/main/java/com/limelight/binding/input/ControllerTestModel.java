@@ -1,8 +1,13 @@
 package com.limelight.binding.input;
 
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.driver.SwitchProController;
+import com.limelight.binding.input.driver.Xbox360Controller;
+import com.limelight.binding.input.driver.XboxOneController;
 import com.limelight.nvstream.input.ControllerPacket;
 
 import java.util.Set;
@@ -149,6 +154,27 @@ public final class ControllerTestModel {
             float value = triggersIdleNegative ? (raw + 1) / 2 : raw;
             return Math.max(0, Math.min(1, value));
         }
+    }
+
+    /** Identify the protocol actually reading reports. A receiver can expose several different ones. */
+    public static String usbIdentity(AbstractController pad) {
+        String id = String.format(java.util.Locale.ROOT, "%04x:%04x", pad.getVendorId(), pad.getProductId());
+        if (pad instanceof SwitchProController) return "Switch Pro · " + id;
+        if (pad instanceof Xbox360Controller) return "Xbox 360 · " + id;
+        if (pad instanceof XboxOneController) return "Xbox One · " + id;
+        return id;
+    }
+
+    /** Some Android drivers list trigger ranges under GAMEPAD even for JOYSTICK motion events. */
+    public static Set<Integer> axes(InputDevice device) {
+        Set<Integer> axes = new java.util.TreeSet<>();
+        for (InputDevice.MotionRange range : device.getMotionRanges()) {
+            if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0 ||
+                    range.getSource() == InputDevice.SOURCE_GAMEPAD) {
+                axes.add(range.getAxis());
+            }
+        }
+        return axes;
     }
 
     public static Layout layout(Set<Integer> axes, boolean nonStandardDualShock4) {

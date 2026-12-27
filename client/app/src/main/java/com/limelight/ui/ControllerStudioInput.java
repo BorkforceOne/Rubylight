@@ -17,9 +17,7 @@ import com.limelight.binding.input.GamepadStickCalibration;
 import com.limelight.nvstream.jni.NightjarInputJni;
 import com.limelight.preferences.ControllerMapLayers;
 
-import java.util.HashSet;
 import java.util.Objects;
-import java.util.Set;
 
 final class ControllerStudioInput {
     private final Context context;
@@ -104,13 +102,9 @@ final class ControllerStudioInput {
         activeDevice = device;
         key = ControllerButtonMap.deviceKey(device.getVendorId(), device.getProductId(), device.getName());
         reload();
-        Set<Integer> ranges = new HashSet<>();
-        for (InputDevice.MotionRange range : device.getMotionRanges()) {
-            if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) ranges.add(range.getAxis());
-        }
         boolean sony = device.getVendorId() == 0x054c;
         boolean nonStandard = sony && device.hasKeys(KeyEvent.KEYCODE_BUTTON_C)[0];
-        layout = ControllerTestModel.layout(ranges, nonStandard);
+        layout = ControllerTestModel.layout(ControllerTestModel.axes(device), nonStandard);
         faceQuirks = 0;
         if (sony && layout.triggersIdleNegative) {
             faceQuirks = nonStandard ? NightjarInputJni.QUIRK_NON_STD_DS4 : NightjarInputJni.QUIRK_LINUX_STD_FACE;
