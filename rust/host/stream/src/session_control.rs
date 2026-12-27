@@ -824,6 +824,12 @@ impl Host {
             machine.plan_close(facts.game_running)
         })?
         else {
+            // Stopping may mean only a display is being released. A legacy
+            // repeat is harmless, but a named Quit must not confirm a game
+            // that this teardown can leave running.
+            if expected.is_some() {
+                return Err(Refusal::Busy);
+            }
             return Ok(Outcome::Unchanged);
         };
         let canceled = locked(&self.sessions).stop_host_streams();

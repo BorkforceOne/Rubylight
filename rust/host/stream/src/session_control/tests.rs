@@ -254,6 +254,22 @@ fn close_game_ends_the_game_too_in_every_state_that_has_a_session_or_a_game() {
 }
 
 #[test]
+fn a_named_quit_cannot_report_success_while_only_the_display_is_stopping() {
+    let setup = Setup::new("");
+    let _session = setup.suspended();
+    let host = setup.host();
+    let target = host.foreground_target(host.current_app.lock().unwrap().as_ref().unwrap());
+    let quit = || host.close_game_for(setup.uuid(), CloseGame::Confirmed(&target));
+    let teardown = host.session_teardown(Scope::Displays(&[setup.uuid().to_owned()]));
+    assert_eq!(setup.state(), State::Stopping);
+    assert_eq!(quit(), Err(Refusal::Busy));
+    assert!(setup.game_running());
+    drop(teardown);
+    assert_eq!(quit(), Ok(Outcome::Done));
+    assert!(!setup.game_running());
+}
+
+#[test]
 fn end_session_and_close_game_are_busy_while_a_launch_prepares_or_starts() {
     let setup = Setup::new("");
     setup.run_game();
