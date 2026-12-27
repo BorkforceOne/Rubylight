@@ -3,8 +3,8 @@
 //!
 //! Host and Nightjar share this. Each keeps a [`Book`] of its own: one [`Record`] per stream (no
 //! pictures, names or addresses) and the player's answers. [`Book::peek`] is the whole decision: it
-//! reads no clock, file or device. Nothing here changes a setting. The client shows the finding and
-//! applies it when the player says so.
+//! reads no clock, file or device. Nothing here changes a setting. The client may apply a finding
+//! to an automatic setting on Home, or ask first if the player chose a value.
 //!
 //! It never goes back and forth. What a change left behind is not suggested again for
 //! [`SETTLED_DAYS`], in either direction, whether it helped or not ([`book`]).

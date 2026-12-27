@@ -24,9 +24,9 @@ final class DemoMetrics {
         float fps = 119.9f + (float) Math.sin(tick * 0.7) * 0.04f;
         // About what a Snapdragon 8 Elite reports for a 1080p frame (docs/devices.md).
         float decode = 0.55f + (float) Math.sin(tick * 0.5) * 0.05f;
-        String video = context.getString(R.string.perf_overlay_streamdetails, "1920x1080", 120f) + '\n' +
+        String video = context.getString(R.string.perf_overlay_streamdetails, "1920 × 1080", 120f) + '\n' +
                 context.getString(R.string.perf_overlay_incomingfps, 120f) + '\n' +
-                context.getString(R.string.perf_overlay_shownfps, String.format(Locale.ROOT, "%.2f FPS", fps)) +
+                context.getString(R.string.perf_overlay_shownfps, String.format(Locale.ROOT, "%.2f fps", fps)) +
                 "\n" + DemoSample.detail(sample) + "\nUpscaling: FSR 1\nDemo profile · 120 Hz panel";
         String network = context.getString(R.string.perf_overlay_netdrops, 0.1f) + '\n' +
                 context.getString(R.string.perf_overlay_netlatency, 8, 1) + '\n' +
@@ -34,12 +34,12 @@ final class DemoMetrics {
         String decoder = context.getString(R.string.perf_overlay_decoder, DemoSample.decoderName(sample) + " (scripted)") + '\n' +
                 context.getString(R.string.perf_overlay_dectime, decode) + '\n' +
                 context.getString(R.string.perf_overlay_low_latency, context.getString(R.string.perf_overlay_low_latency_android_vendor)) +
-                "\nGPU: system driver (scripted)\nSample playback: 1080p60 SDR\n" +
+                "\nGPU: system driver (scripted)\nSample playback: 1920 × 1080 · 60 fps SDR\n" +
                 MediaCodecDecoderRenderer.formatLatencyOverlay(context, new double[][] {
                         {600, 0.4, 0.8, 1.2, 0.4}, {600, decode, 0.8, 1.1, decode}, {600, 1.2, 1.8, 2.5, 1.1},
                         {600, 2.2, 3.1, 4.0, 2.1}, {600, 3.1, 3.8, 4.2, 3.0}
                 });
-        CharSequence statistics = PerformanceOverlay.statisticsText(context, "1920×1080 · " + DemoSample.label(sample),
+        CharSequence statistics = PerformanceOverlay.statisticsText(context, "1920 × 1080 · " + DemoSample.label(sample),
                 fps, 120, 38.6f, 0.1f, 8, 1, 3.1f, -1, decode, 1.2f, false);
         listener.onPerfUpdate(video, network, decoder,
                 PerformanceOverlay.withHardwareMetrics(context, statistics, hardware(tick), false),

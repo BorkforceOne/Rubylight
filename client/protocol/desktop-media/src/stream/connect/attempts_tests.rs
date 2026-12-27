@@ -101,15 +101,12 @@ fn a_start_that_stops_answering_ends_at_the_deadline() {
 /// The timeout is a local decoder or device call that cannot answer: its words name this device's
 /// graphics driver, not a PC that stopped answering (the network reads are bounded well below it).
 #[test]
-fn the_timeout_names_the_graphics_driver_and_its_remedy() {
+fn the_timeout_names_the_graphics_driver_without_asking_for_a_technical_change() {
     let text = connect_timeout_text();
-    assert!(text.contains("graphics driver"), "{text}");
-    assert!(text.contains("decoder"), "{text}");
-    assert!(
-        text.contains("update or reinstall the graphics driver"),
-        "{text}"
+    assert_eq!(
+        text,
+        "Nightjar timed out waiting for video on this device. The graphics driver or video decoder stopped responding."
     );
-    assert!(!text.contains("restart this PC"), "{text}");
 }
 
 /// The result is read before the deadline is applied (`App::launcher_frame`): a worker that

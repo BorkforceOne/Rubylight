@@ -541,6 +541,7 @@ public class NvHTTP implements AutoCloseable {
         if (!ok.optBoolean("ok", false)) return false;
         context.streamAddress = NvHttpJson.optNullString(ok, "stream_address");
         context.rtspSessionUrl = NvHttpJson.optNullString(ok, "session_url");
+        context.gameQuitTarget = GameQuitTarget.read(ok);
         // Checked and cleaned by the shared parser (launch_warning.rs); shown once after connecting.
         context.launchWarningCode = NvHttpJson.optNullString(ok, "warning_code");
         context.launchWarningMessage = NvHttpJson.optNullString(ok, "warning_message");
@@ -552,7 +553,14 @@ public class NvHTTP implements AutoCloseable {
     }
 
     public boolean quitApp() throws IOException, XmlPullParserException {
-        return NvHttpJson.unwrapOk(NightjarHttpJni.quitApp(handle), true).optBoolean("ok", false);
+        return NvHttpJson.unwrapOk(NightjarHttpJni.quitApp(handle, ""), true).optBoolean("ok", false);
+    }
+
+    /** Only legacy hosts use null. Never retry a failed targeted quit without its target. */
+    public boolean quitApp(String target) throws IOException, XmlPullParserException {
+        if (target == null) return quitApp();
+        if (target.isEmpty()) throw new HostHttpResponseException(409, "The running game changed.");
+        return NvHttpJson.unwrapOk(NightjarHttpJni.quitApp(handle, target), true).optBoolean("ok", false);
     }
 
     public String getClipboard() throws IOException {

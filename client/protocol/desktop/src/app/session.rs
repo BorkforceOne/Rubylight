@@ -392,7 +392,7 @@ impl App {
             ))
         } else if selected.is_some_and(|id| !profiles.entries.iter().any(|p| p.id == id)) {
             Some(tr(
-                "The selected profile is missing; main settings and PC/game overrides apply.",
+                "This profile is missing, so Nightjar uses your defaults and custom PC and game settings.",
             ))
         } else if profiles.automatic
             && profiles.home.is_some()
@@ -443,6 +443,18 @@ impl App {
             streaming.facts.bitrate_lowered,
         ) {
             streaming.add_toast(metered);
+        }
+        if let Some(restored) = streaming
+            .plan
+            .recovery
+            .as_mut()
+            .and_then(|budget| budget.take_video_restored())
+        {
+            streaming.add_toast(if restored {
+                tr("Nightjar undid the last automatic change after video stopped.")
+            } else {
+                tr("Video stopped, so Nightjar reconnected with simpler picture settings.")
+            });
         }
         // Controllers this PC has no player slot for: said below the start's own notice.
         if !settings.hide_connection_warnings
@@ -692,7 +704,7 @@ impl App {
                     .is_some_and(|h| h.record.quits_on_leave(&app.uuid, app.id))
             });
         nightjar_policy::launch::quits_on_leave(
-            chosen,
+            chosen && streaming.can_quit_game(),
             ui::policy_role(streaming.facts.role),
             true,
             second_screen::this_process(),
@@ -743,14 +755,21 @@ impl App {
         self.open_play.left_by_player = matches!(exit, Exit::User | Exit::CloseWindow);
         let renderer_lost = self.note_stream_end_device(&exit, &mut streaming);
         // Microphone only has no video; it is going once connected.
-        let reconnect = if matches!(exit, Exit::Reconnect)
+        let local_video = matches!(exit, Exit::DecoderFailed(_));
+        let reconnect = if local_video
+            || matches!(exit, Exit::Reconnect)
             || exit.retryable(streaming.video_started() || streaming.audio_only())
         {
             // SAFETY: the window lives as long as the app.
             let away = unsafe {
                 SDL_GetWindowFlags(self.window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN) != 0
             };
-            streaming.reconnect_plan(!matches!(exit, Exit::Reconnect), away)
+            let plan = streaming.reconnect_plan(!matches!(exit, Exit::Reconnect), away);
+            if local_video {
+                plan.and_then(|plan| self.recover_video(plan))
+            } else {
+                plan
+            }
         } else {
             None
         };
@@ -763,7 +782,9 @@ impl App {
         }
         // The stream doctor's report when it found something, unless the stream goes on.
         let health = streaming.health_summary().filter(|_| reconnect.is_none());
-        self.keep_tip_stream(&mut streaming);
+        if !local_video {
+            self.keep_tip_stream(&mut streaming);
+        }
         // Whatever Home said was about the streams before this one.
         self.launcher.tip = None;
         let http_port = streaming.http_port();
@@ -779,7 +800,7 @@ impl App {
                 Exit::NetworkReturned =>
                     "the network is back where the connection cannot carry on, reconnecting"
                         .to_owned(),
-                Exit::RenderDeviceLost(m) => m.clone(),
+                Exit::RenderDeviceLost(m) | Exit::DecoderFailed(m) => m.clone(),
                 Exit::Terminated(code) => format!("host or transport error {code}"),
                 Exit::Ended(None) => "ended by the PC".to_owned(),
                 Exit::Ended(Some(m)) => m.clone(),
@@ -804,9 +825,24 @@ impl App {
             self.launcher
                 .toast(trf("Quitting {} on the PC…", &[&app.name]));
             self.quitting_on_leave = Some((host, app.name.clone()));
-            self.hosts.quit_app(host);
+            self.hosts.quit_app(host, streaming.quit_target());
         }
         let streaming_app = streaming.app().id;
+        if !streaming.closes_app
+            && !second_screen::this_process()
+            && !streaming.audio_only()
+            && streaming.facts.role == nightjar_core::http::AppRole::Stream
+            && let Some((ids, finishing)) = streaming.recent_clips()
+            && let Some(pc) = self.hosts.get(host)
+        {
+            self.launcher.remember_clips(
+                host,
+                &pc.record,
+                &streaming.facts.app_name,
+                ids,
+                (finishing > 0).then(|| (streaming.since_start(), finishing)),
+            );
+        }
         // Settings → Advanced → Export latency CSV saves this file: the measurements of the last
         // stream, written once now.
         let csv = self
@@ -820,7 +856,7 @@ impl App {
         // A reconnect of the same stream starts on the decoder this one leaves when its
         // parameters still hold and the render device is still alive: never keep a decoder on a
         // lost device.
-        streaming.keep_decoder_for_reconnect(reconnect.is_some() && !renderer_lost);
+        streaming.keep_decoder_for_reconnect(reconnect.is_some() && !renderer_lost && !local_video);
         // Kept for the next stream, which turns the PC's automatic bitrate on only after it is off.
         let stopped_host = streaming.host_id;
         let closes_app = streaming.closes_app;
@@ -937,7 +973,9 @@ impl App {
                 Exit::NetworkReturned => {
                     stream::termination_text(nightjar_core::session::error::FAILED, http_port)
                 }
-                Exit::RenderDeviceLost(message) | Exit::Ended(Some(message)) => Some(message),
+                Exit::RenderDeviceLost(message)
+                | Exit::DecoderFailed(message)
+                | Exit::Ended(Some(message)) => Some(message),
             };
             if self.running && reason_poll.is_none() && ended.is_none() {
                 self.refresh_tip();
@@ -983,7 +1021,7 @@ impl App {
             && streaming.shortcut_sheet.is_none()
         {
             // Who waits to join is on the Control Center's Guests page.
-            self.overlay.menu.center.select(
+            self.overlay.menu.select(
                 &self.gui.ctx,
                 nightjar_policy::control_center::Module::Guests,
             );
@@ -1507,11 +1545,13 @@ impl App {
         };
         streaming.pump();
         if let Some(host) = self.hosts.get(streaming.host_id) {
-            self.overlay.hints = host.native.session_hints();
+            self.overlay.session_snapshot.update(host);
             self.overlay.curtain_art = streaming
                 .curtain_down()
                 .then(|| host.art.get(&streaming.app().id).cloned())
                 .flatten();
+        } else {
+            self.overlay.session_snapshot = Default::default();
         }
         if std::mem::take(&mut streaming.close_session_page_requested) {
             self.overlay.close_session_page(streaming);
@@ -1527,6 +1567,7 @@ impl App {
                 streaming,
                 self.waker.clone(),
                 self.overlay.pending_exit.take(),
+                &self.overlay.session_snapshot,
             ));
         }
         self.overlay.sync_to_stream(streaming);
@@ -3203,36 +3244,39 @@ impl App {
             return;
         };
         let offers = control_center::wheel_offers(s, &self.overlay, &self.pads);
-        match control_center::wheel_tile(&offers, id) {
-            Some("shortcuts") => {
+        let Some(id) = control_center::wheel_tile(&offers, id) else {
+            return;
+        };
+        if control_center::run_action(
+            s,
+            &mut self.pads,
+            self.window,
+            &mut self.overlay.screenshot_after_menu,
+            id,
+        ) {
+            return;
+        }
+        match id {
+            "shortcuts" => {
                 s.toggle_menu(self.window, &mut self.pads);
                 self.overlay.menu.page = stream_menu::Page::Shortcuts;
             }
-            Some("bitrate") => {
+            "bitrate" => {
                 s.toggle_menu(self.window, &mut self.pads);
-                self.overlay.menu.center.select(
+                self.overlay.menu.select(
                     &self.gui.ctx,
                     nightjar_policy::control_center::Module::Picture,
                 );
             }
-            Some("native_page") => {
+            "native_page" => {
                 s.toggle_menu(self.window, &mut self.pads);
                 self.overlay.session_page_requested = true;
             }
-            Some("keyboard") => s.open_screen_keyboard(self.window),
-            Some("clipboard_send") => s.clipboard(true),
-            Some("clipboard_receive") => s.clipboard(false),
-            Some("onscreen_controls") => s.toggle_onscreen_controls(&self.pads),
-            Some("magnifier") => {
+            "keyboard" => s.open_screen_keyboard(self.window),
+            "magnifier" => {
                 self.overlay.magnifier.toggle(s, self.window);
             }
-            Some("touch_mode") => {
-                s.settings.touch_mode = s.settings.touch_mode.next();
-                let label = ui::touch_mode_name(s.settings.touch_mode);
-                s.show_toast(trf("Touch input: {}", &[&label]));
-            }
-            Some(other) => eprintln!("nightjar: the wheel has no action for the tile {other}"),
-            None => {}
+            other => eprintln!("nightjar: the wheel has no action for the tile {other}"),
         }
         s.needs_redraw = true;
     }
@@ -3267,77 +3311,39 @@ impl App {
 
     fn execute_radial_sector(&mut self, sector: nightjar_policy::radial_wheel::Sector) {
         use nightjar_policy::radial_wheel::Sector;
-        match sector {
+        let Some((s, _)) = self.streaming.as_mut() else {
+            return;
+        };
+        let id = match sector {
             Sector::ControlCenter => {
-                if let Some((streaming, _)) = self.streaming.as_mut()
-                    && !streaming.menu_visible
-                {
-                    streaming.toggle_menu(self.window, &mut self.pads);
+                if !s.menu_visible {
+                    s.toggle_menu(self.window, &mut self.pads);
                 }
+                return;
             }
-            Sector::ControllerMouse => {
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    streaming.toggle_controller_mouse(&mut self.pads);
-                }
-            }
-            Sector::VirtualKeyboard => {
-                self.toggle_pc_keyboard();
-            }
-            Sector::StatsOverlay => {
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    streaming.overlay_visible = !streaming.overlay_visible;
-                    streaming.needs_redraw = true;
-                }
-            }
-            Sector::Screenshot => {
-                // Capture runs on the next clean video frame after the radial wheel closes.
-                self.overlay.screenshot_after_menu = true;
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    streaming.needs_redraw = true;
-                }
-            }
-            Sector::SaveClip => {
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    if let Some(entries) = streaming.dvr_menu() {
-                        if entries[0].enabled {
-                            streaming.dvr_request(rubylight_protocol::stream_dvr::Op::SaveClip);
-                        } else if !entries[0].detail.is_empty() {
-                            streaming.show_toast(entries[0].detail.clone());
-                        }
-                    } else {
-                        streaming.show_toast(tr(strings::en(
-                            "Instant Replay is not available on this PC.",
-                        )));
-                    }
-                }
-            }
-            Sector::MicMute => {
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    if streaming.microphone_available() {
-                        let muted = !streaming.microphone_muted;
-                        streaming.mute_microphone(muted, &mut self.pads);
-                        streaming.show_toast(tr(if muted {
-                            strings::en("Microphone muted")
-                        } else {
-                            strings::en("Microphone unmuted")
-                        }));
-                    } else {
-                        streaming.show_toast(tr(strings::en(
-                            "Microphone is not active in this stream.",
-                        )));
-                    }
-                }
-            }
+            Sector::VirtualKeyboard => return self.toggle_pc_keyboard(),
             Sector::Disconnect => {
                 let now_ms = self.overlay.radial_now_ms();
                 self.overlay
                     .radial_wheel
                     .start_disconnect_countdown(sector.place(), now_ms);
-                if let Some((streaming, _)) = self.streaming.as_mut() {
-                    streaming.needs_redraw = true;
-                }
+                s.needs_redraw = true;
+                return;
             }
-        }
+            Sector::ControllerMouse if s.controller_mouse_offered(&self.pads) => "controller_mouse",
+            Sector::StatsOverlay => "overlay",
+            Sector::Screenshot if control_center::screenshot_available(s) => "screenshot",
+            Sector::SaveClip if s.dvr_menu().is_some() => "save_clip",
+            Sector::MicMute if s.microphone_available() => "microphone",
+            _ => return,
+        };
+        control_center::run_action(
+            s,
+            &mut self.pads,
+            self.window,
+            &mut self.overlay.screenshot_after_menu,
+            id,
+        );
     }
 
     fn dispatch_pc_keyboard_event(
@@ -4697,8 +4703,7 @@ pub(crate) fn kms_no_hdr(work: Option<&'static str>, planes: bool) -> String {
             &[&tr(work)],
         ),
         None if planes => tr("HDR10 is not available on this display.").to_owned(),
-        None => tr("The GPU renderer has no HDR output here. Set Renderer to Automatic for HDR.")
-            .to_owned(),
+        None => tr("HDR is unavailable on this display with the current renderer.").to_owned(),
     }
 }
 
@@ -4820,7 +4825,7 @@ fn controls_hint() -> String {
     let keys = |action| chord_for(Scope::Stream, action).map(Chord::text);
     let parts = [
         controls_key_hint(),
-        keys(Action::Disconnect).map(|k| trf("{} disconnects", &[&k])),
+        keys(Action::Disconnect).map(|k| trf("{} leaves the stream", &[&k])),
         keys(Action::Capture).map(|k| trf("{} frees the mouse", &[&k])),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
@@ -7301,7 +7306,7 @@ mod pc_keyboard_routing_tests {
                         egui::Pos2::new(640.0, 360.0),
                         egui::Vec2::new(200.0, 64.0),
                     );
-                    if ui.put(rect, egui::Button::new("Disconnect")).clicked() {
+                    if ui.put(rect, egui::Button::new("Leave")).clicked() {
                         *clicked = true;
                     }
                 },

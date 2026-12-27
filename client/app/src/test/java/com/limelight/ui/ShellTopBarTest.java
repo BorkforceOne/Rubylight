@@ -8,6 +8,9 @@ import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
 
+import androidx.core.graphics.ColorUtils;
+
+import com.google.android.material.color.MaterialColors;
 import com.limelight.R;
 
 import org.junit.Test;
@@ -55,5 +58,33 @@ public class ShellTopBarTest {
             View control = bar.findViewById(id);
             assertEquals("their middle is 36 dp under the edge", 72, (control.getTop() + control.getBottom()) / 2f, .5f);
         }
+    }
+
+    @Test public void theRemoteHasFullContrastEvenOnATabThatIsNotSelected() {
+        checkContrast(R.style.AppTheme, false);
+        checkContrast(R.style.DarkTheme, false);
+        checkContrast(R.style.OledBlackTheme, false);
+        // AppTheme.isOledBlack always supplies the black canvas for high contrast.
+        checkContrast(R.style.OledBlackTheme, true);
+    }
+
+    private static void checkContrast(int style, boolean high) {
+        ContextThemeWrapper context = new ContextThemeWrapper(RuntimeEnvironment.getApplication(), style);
+        if (high) context.getTheme().applyStyle(R.style.ThemeOverlay_Nightjar_HighContrast, true);
+        ShellItem tab = (ShellItem) LayoutInflater.from(context).inflate(R.layout.view_shell_item, null);
+        int[] focus = {android.R.attr.state_enabled, android.R.attr.state_focused};
+        int[] selected = {android.R.attr.state_enabled, android.R.attr.state_selected};
+        int ink = tab.getTextColors().getColorForState(focus, 0);
+        assertEquals(ink, tab.getIconTint().getColorForState(focus, 0));
+        assertEquals(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, 0), ink);
+        int surface = MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurface, 0);
+        int fill = MaterialColors.getColor(context, R.attr.glassSelectedFill, 0);
+        assertTrue("focused ink on " + Integer.toHexString(surface),
+                ColorUtils.calculateContrast(ink, surface) >= (high ? 7 : 4.5));
+        assertTrue(ColorUtils.calculateContrast(tab.getTextColors().getColorForState(selected, 0),
+                ColorUtils.compositeColors(fill, surface)) >= (high ? 7 : 4.5));
+        int ring = MaterialColors.getColor(context, R.attr.glassRing, 0);
+        int gap = MaterialColors.getColor(context, R.attr.glassGap, 0);
+        assertTrue(ColorUtils.calculateContrast(ring, gap) >= 3);
     }
 }

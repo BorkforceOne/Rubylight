@@ -412,6 +412,50 @@ pub fn build_launch(
         warnings: Default::default(),
     }
 }
+
+/// Check the request before superseding streams, replacing an app or starting
+/// an isolated session. A second game can never silently start a third one.
+pub(super) fn pause_before_launch<'a>(
+    h: &'a Shared,
+    args: &Args,
+    launch: &Launch,
+    app: Option<&App>,
+    ordinary_start: bool,
+) -> Result<Option<crate::quick_suspend::switch::Switch<'a>>> {
+    use crate::quick_suspend::{
+        Who,
+        switch::{REFUSED, Switch, occupied},
+    };
+    let Some(generation) = args.get("rlPauseAndPlay") else {
+        if occupied(h)
+            && launch.plain_stream()
+            && !launch.is_guest_room()
+            && h.current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|app| app.id != launch.app_id)
+        {
+            return Err(
+                LaunchFailure(409, "Quit the current game to return to the paused game.").into(),
+            );
+        }
+        return Ok(None);
+    };
+    if !ordinary_start
+        || !launch.plain_stream()
+        || launch.guest().is_some()
+        || launch.is_guest_room()
+        || launch.speakers_only()
+        || launch.mic_only()
+    {
+        return Err(LaunchFailure(409, REFUSED).into());
+    }
+    let switch = app
+        .and_then(|app| Switch::begin(h, Who::Device(&launch.client), generation, app))
+        .ok_or(LaunchFailure(409, REFUSED))?;
+    Ok(Some(switch))
+}
 pub(super) fn replace_launch_app(
     h: &Shared,
     launch: &Launch,
@@ -964,7 +1008,12 @@ pub(super) fn launch_warning(
     butterpollo_session::launch_warning::pick(&launch.warnings.snapshot())
 }
 /// A started session's reply key (`gamesession` or `resume`), RTSP URL and launch warning.
-pub type Started = (String, String, Option<(String, String)>);
+pub struct Started {
+    key: String,
+    url: String,
+    warning: Option<(String, String)>,
+    target: Option<String>,
+}
 /// The session URL a launch reply names, on the address the client reached.
 pub(super) fn rtsp_url(scheme: &str, local: std::net::IpAddr, port: u16) -> String {
     match local {
@@ -972,13 +1021,36 @@ pub(super) fn rtsp_url(scheme: &str, local: std::net::IpAddr, port: u16) -> Stri
         std::net::IpAddr::V6(ip) => format!("{scheme}://[{ip}]:{port}"),
     }
 }
-pub(super) fn started(
+pub fn started(
+    h: &Shared,
     launch: &Launch,
     control: Option<Control>,
     reply: &str,
     url: String,
 ) -> Started {
-    (reply.into(), url, launch_warning(launch, control))
+    let target = if launch.runs_apart() {
+        Some(
+            rubylight_native_api::session::GameTarget::for_stream(launch.app_id, &launch.id)
+                .to_string(),
+        )
+    } else if !launch.plain_stream() {
+        Some("separate".into())
+    } else if launch.guest().is_none() {
+        remote_game(h)
+            .filter(|game| {
+                same_device(&game.owner, &launch.client.uuid)
+                    && names_game(h, launch.app_id, Some(game))
+            })
+            .map(|game| game_target(h, &game).to_string())
+    } else {
+        None
+    };
+    Started {
+        key: reply.into(),
+        url,
+        warning: launch_warning(launch, control),
+        target,
+    }
 }
 pub fn launch_response(
     result: Result<Started>,
@@ -988,13 +1060,21 @@ pub fn launch_response(
     driver_ready: bool,
 ) -> Response {
     match result {
-        Ok((key, url, warning)) => {
+        Ok(Started {
+            key,
+            url,
+            warning,
+            target,
+        }) => {
             let mut fields = vec![
                 (key.as_str(), "1".into()),
                 ("sessionUrl0", url),
                 ("VirtualDisplayDriverReady", driver_ready.to_string()),
             ];
             // Additive: clients that do not know these tags ignore them.
+            if let Some(game) = target {
+                fields.push(("GameQuitTarget", game));
+            }
             if let Some((code, message)) = warning {
                 fields.push(("clientWarning", code));
                 fields.push(("clientWarningMessage", message));

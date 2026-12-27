@@ -11,7 +11,7 @@
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { returnFocus } from '../../lib/design/focus';
   import { link } from '../../lib/router.svelte';
-  import { closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
+  import { canPauseAndPlay, type PauseOffer, closeApp, confirmClose, coverPath, coverStyle, isRunningApp, launchApp, runningName } from './app';
   import {
     AppSelection,
     availableFilters,
@@ -30,6 +30,7 @@
   let {
     apps,
     status,
+    offer = null,
     reordering,
     onreorder,
     onstatus,
@@ -37,6 +38,7 @@
   }: {
     apps: App[];
     status: SessionStatus | null;
+    offer?: PauseOffer | null;
     reordering: boolean;
     /** The whole list in its new order. */
     onreorder: (next: App[]) => void;
@@ -134,7 +136,7 @@
 
   async function launch(app: App) {
     busy = `launch:${app.uuid}`;
-    await launchApp(app);
+    await launchApp(app, offer);
     busy = '';
     onstatus();
   }
@@ -426,7 +428,7 @@
             <!-- Only a game with settings of its own says so; the rest use the default ones. -->
             {#if overrides.count}
               <a class="overrides" href="/library/{encodeURIComponent(app.uuid)}?edit=overrides" use:link draggable="false"
-                aria-label="{overrides.label} · Edit stream overrides for {app.name}" title={overrides.label}>
+                aria-label="{overrides.label} · Edit stream settings for {app.name}" title={overrides.label}>
                 <Icon name="settings" size={15} /><span class="word">{overrides.label}</span>
               </a>
             {/if}
@@ -458,17 +460,18 @@
                 <span class="visually-hidden">Remove {app.name}</span>
               </button>
             {:else if app.uuid}
+              {@const switching = canPauseAndPlay(app, offer)}
               <button
                 type="button"
                 class="fab launch reveal"
                 class:busy={busy === `launch:${app.uuid}`}
-                title={running ? `Quit ${running} first` : 'Launch on PC'}
+                title={switching ? 'Pause and play' : running ? `Quit ${running} first` : 'Launch on PC'}
                 aria-busy={busy === `launch:${app.uuid}`}
-                disabled={running !== '' || busy !== ''}
+                disabled={(running !== '' && !switching) || busy !== ''}
                 onclick={() => launch(app)}
               >
                 {#if busy === `launch:${app.uuid}`}<span class="spinner" aria-hidden="true"></span>{:else}<Icon name="play" size={18} />{/if}
-                <span class="visually-hidden">Launch {app.name} on PC</span>
+                <span class="visually-hidden">{#if switching}Pause and play {app.name}{:else}Launch {app.name} on PC{/if}</span>
               </button>
             {/if}
           </div>

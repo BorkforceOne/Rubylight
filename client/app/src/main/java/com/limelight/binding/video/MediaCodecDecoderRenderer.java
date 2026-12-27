@@ -78,7 +78,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     Packed444 packing;
     volatile int maxDecodeWidth, maxDecodeHeight, expectedWidth, expectedHeight, framesOutAtHangReset = -1, hottestThermalLevel = ThermalMonitor.NORMAL, thermalLevel = ThermalMonitor.NORMAL, refreshRate, streamFrameRateMilliHz, streamBitrateKbps, heldAnchorRefreshes = 1, numFramesIn, numFramesOut, decoderDepthBase;
     int[] coveringSize;
-    Surface renderTarget;
+    volatile Surface renderTarget;
+    private final BackgroundOutput backgroundOutput = new BackgroundOutput(this);
     // Published under codecRecoveryMonitor (MediaCodecVulkanHelper.publishUpscaler, which drops
     // the candidate when stopping); volatile for the unsynchronized readers (presenter, pacing,
     // prepareForStop on the UI thread, which must not wait on that monitor).
@@ -844,6 +845,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
     private static boolean hostAnnouncesClockSync() { return MediaCodecSession.hostAnnouncesClockSync(); }
     private float maxDisplayRefreshRate() { return session.maxDisplayRefreshRate(); }
+    public boolean hideOutput() { return backgroundOutput.hide(); }
+    public boolean showOutput(Surface surface) { return backgroundOutput.show(surface); }
     public void prepareForStop() { session.prepareForStop(); }
     @Override public void stop() { session.stop(); }
     @Override public void cleanup() {
@@ -852,6 +855,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         }
         colorLut.shutdown();
         session.cleanup();
+        backgroundOutput.close();
     }
     @Override public void setHdrMode(boolean enabled, byte[] hdrMetadata) { MediaCodecHdrControl.setHdrMode(this, enabled, hdrMetadata); }
     static HdrChange hdrChange(boolean previousMode, boolean enabled, byte[] previousMetadata, byte[] metadata, int sdkInt) { return HdrChange.values()[NightjarPolicyJni.videoHdrChange(previousMode, enabled, previousMetadata, metadata, sdkInt)]; }

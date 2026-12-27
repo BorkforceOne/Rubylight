@@ -39,7 +39,7 @@ fn host_supports(work: &WorkHostState, class: PeripheralClass) -> bool {
 /// Why nothing of a class can be attached, if so.
 fn refusal(work: &WorkHostState, class: PeripheralClass) -> Option<&'static str> {
     if !work.grants.has_peripheral(class) {
-        Some(tr("Not granted on PC"))
+        Some(tr("No permission on this PC"))
     } else if host_supports(work, class) {
         None
     } else {
@@ -75,7 +75,7 @@ fn show_peripherals(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInt
         }
         if none {
             let line = refusal(work, class).unwrap_or(if class == PeripheralClass::SecurityKey {
-                tr("Security keys are controller-only and separate from USB forwarding. Prompts appear when a workstation app asks for a key.")
+                tr("Only the device in control can use a security key. Work asks for approval when an app needs one. USB forwarding stays separate.")
             } else {
                 tr("No devices detected in this class.")
             });
@@ -85,9 +85,7 @@ fn show_peripherals(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInt
     if not_granted {
         rows::note_row(
             ui,
-            tr(
-                "Enable this peripheral class in Workstations → Device access on the PC to attach devices.",
-            ),
+            tr("On the PC, open Work → Device access and allow this type of device."),
         );
     }
     flush_group_run(ui.ctx());
@@ -98,7 +96,7 @@ fn show_peripherals(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInt
         tr("Remember approved peripheral identities (opt-in)"),
         work.device_settings.remember_identities_opt_in,
         work.grants.can_control(),
-        tr("Requires “Control workstation” on the PC."),
+        tr("This device needs Control access on the PC."),
         intents,
         WorkIntent::SetRememberIdentitiesOptIn,
     );
@@ -208,7 +206,7 @@ fn show_clipboard(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInten
     switch(
         ui,
         CLIPBOARD_READ_ID,
-        tr("Read workstation clipboard (PC → this device)"),
+        tr("Read the Work clipboard on this device"),
         settings.clipboard_read_enabled,
         work.grants.can_clipboard_read(),
         tr("Requires “Read clipboard” on the PC."),
@@ -218,7 +216,7 @@ fn show_clipboard(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInten
     switch(
         ui,
         CLIPBOARD_WRITE_ID,
-        tr("Send local clipboard to workstation (this device → PC)"),
+        tr("Send this device’s clipboard to Work"),
         settings.clipboard_write_enabled,
         work.grants.can_clipboard_write(),
         tr("Requires “Write clipboard” on the PC."),
@@ -246,7 +244,7 @@ fn show_clipboard(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInten
     switch(
         ui,
         NOTIFICATIONS_ID,
-        tr("Workstation notifications (opt-in)"),
+        tr("Work notifications"),
         settings.notifications_enabled,
         work.grants.notifications,
         tr("Requires “Forward notifications” on the PC."),

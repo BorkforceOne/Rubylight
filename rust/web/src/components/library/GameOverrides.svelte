@@ -38,16 +38,16 @@
   <div class="intro">
     <p>Changes apply only to this game. Your <a href="/settings" use:link>default settings</a> apply unless a game or device sets its own value.</p>
     {#if overrides.count || draft.gameOverrideInvalid}
-      <Button size="sm" onclick={reset}>Reset game overrides</Button>
+      <Button size="sm" onclick={reset}>Use default</Button>
     {/if}
   </div>
   {#if overrides.fields.length}
-    <p class="muted">Reset includes this game’s stream settings in the sections below. Device profiles and launch options stay as saved.</p>
+    <p class="muted">This resets the stream settings below. Device profiles and launch options stay as saved.</p>
   {/if}
   <label class="preset">
     Stream preset
     <select class="select" value={preset} onchange={(event) => setGameOverride(draft.app, STREAM_PRESET, event.currentTarget.value || undefined)}>
-      <option value="">Use the host or device preset</option>
+      <option value="">Use default</option>
       {#if preset && !presets.some(item => item.id === preset)}<option value={preset}>{preset}</option>{/if}
       {#each presets as item (item.id)}<option value={item.id}>{item.label}</option>{/each}
     </select>
@@ -55,7 +55,7 @@
   {#each others as key (key)}
     <div class="extra">
       <span>{cascadeSetting(key)?.label ?? key.replaceAll('_', ' ')}</span>
-      <Button size="sm" variant="ghost" onclick={() => setGameOverride(draft.app, key, undefined)}>Reset to inherited</Button>
+      <Button size="sm" variant="ghost" onclick={() => setGameOverride(draft.app, key, undefined)}>Use default</Button>
     </div>
   {/each}
   {#key `${draft.resetCount}-${resets}`}

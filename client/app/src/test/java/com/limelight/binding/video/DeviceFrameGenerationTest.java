@@ -35,7 +35,7 @@ public class DeviceFrameGenerationTest {
         generation.update(2000, numbers(DeviceFrameGeneration.ON, 0, 0, 1));
         generation.update(4000, numbers(DeviceFrameGeneration.ON, 0, 118, 1));
         assertEquals("Frame generation: 119 fps shown, 60 fps from the PC", generation.overlayLine(context, 60f));
-        assertEquals(" (Qualcomm at 1280x720, 1.3 ms GPU)", generation.debugDetail());
+        assertEquals(" (Qualcomm at 1280 × 720, 1.3 ms GPU)", generation.debugDetail());
         assertEquals(0, generation.takeNotice());
     }
 

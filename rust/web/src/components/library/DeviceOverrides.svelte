@@ -189,7 +189,7 @@
       </div>
       <div class="more">
         <h4>More stream settings</h4>
-        <p class="note">Left on “Inherit”, a setting follows this game, then the device, then the host.</p>
+        <p class="note">“Use default” follows this game, then the device, then the PC.</p>
         {#key draft.resetCount}
           <OverrideCascadeCards
             id="{uid}-{device}-cascade"

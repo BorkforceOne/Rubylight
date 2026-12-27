@@ -5,7 +5,7 @@
     <string name="host_profile_width">Largura</string>
     <string name="host_profile_height">Altura</string>
     <string name="host_profile_native">Tamanho da tela (segue esta tela)</string>
-    <string name="host_profile_refresh">Taxa de quadros (FPS)</string>
+    <string name="host_profile_refresh">Taxa de quadros (fps)</string>
     <string name="host_profile_bitrate">Taxa de bits (Mbps)</string>
     <string name="host_profile_scale">Resolução de renderização do PC (%)</string>
     <string name="host_profile_hdr">HDR</string>
@@ -13,7 +13,7 @@
     <string name="host_profile_saved">Configurações de transmissão do PC salvas</string>
     <string name="host_profile_reset_done">Este PC agora usa as configurações de todos os PCs</string>
     <string name="host_profile_invalid_number">Insira um número inteiro de %1$d a %2$d</string>
-    <string name="host_profile_invalid_refresh">Insira de 1 a 1000 FPS com no máximo duas casas decimais</string>
+    <string name="host_profile_invalid_refresh">Insira de 1 a 1000 fps com no máximo duas casas decimais</string>
     <string name="host_profile_invalid_bitrate">Insira de 0,5 a %1$d Mbps</string>
     <string-array name="host_profile_codecs">
         <item>Automático</item>

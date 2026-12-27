@@ -193,6 +193,64 @@ fn ask(request: Value) -> Value {
 }
 
 #[test]
+fn measured_start_uses_the_most_recent_matching_measurement_and_never_raises_a_cap() {
+    let now = DAY * 10;
+    let mut stream = Record {
+        ended: now - 20,
+        seconds: MIN_SECONDS,
+        place: Place {
+            peer: "pc".into(),
+            network: "net".into(),
+            link: Link::Wifi,
+            ..Place::default()
+        },
+        setup: setup(22_000),
+        room_kbps: Some(24_000),
+        lossy: Some(20),
+        ..Record::default()
+    };
+    let test = TestSpeed {
+        peer: "pc".into(),
+        network: "net".into(),
+        kbps: 15_000,
+        at: now - 5,
+    };
+    let start = |usual, record: &Record, test| {
+        measured_start(usual, "pc", "net", now, test, std::slice::from_ref(record))
+    };
+    assert_eq!(start(50_000, &stream, Some(&test)), 10_000);
+    assert_eq!(start(5_000, &stream, Some(&test)), 5_000);
+    assert_eq!(start(50_000, &stream, None), 16_000);
+    stream.lossy = Some(0);
+    stream.ended = now;
+    assert_eq!(
+        start(50_000, &stream, Some(&test)),
+        22_000,
+        "a clean stream does not ratchet down"
+    );
+    stream.ended = now - DAY - 1;
+    assert_eq!(start(50_000, &stream, None), 50_000);
+    stream.ended = now + 1;
+    assert_eq!(start(50_000, &stream, None), 50_000);
+    stream.ended = now;
+    stream.place.network = "other".into();
+    assert_eq!(start(50_000, &stream, None), 50_000);
+}
+
+#[test]
+fn android_can_start_from_just_a_test_on_this_network() {
+    let test = json!({"peer": "pc", "network": "net", "kbps": 15_000, "at": DAY});
+    let rate = |peer: &str, net: &str, now: u64| {
+        ask(json!({"do":"start", "usual":50_000, "peer":peer, "network":net, "now":now, "test":test}))["kbps"].as_u64()
+    };
+    assert_eq!(rate("pc", "net", DAY + 10), Some(10_000));
+    assert_eq!(rate("pc", "net", DAY - 1), Some(50_000));
+    assert_eq!(rate("pc", "net", DAY + 3_601), Some(50_000));
+    assert_eq!(rate("other", "net", DAY), Some(50_000));
+    assert_eq!(rate("pc", "other", DAY), Some(50_000));
+}
+
+#[test]
 fn the_app_gets_from_a_stream_to_a_tip_and_back() {
     let start = 1_796_083_200u64;
     let record = |day: u64| {
@@ -220,6 +278,17 @@ fn the_app_gets_from_a_stream_to_a_tip_and_back() {
     }
     let now = start + 3 * DAY;
     let here = json!({"settings": "s", "codecs": ["hevc", "av1"], "frame_rates": [60], "usual_kbps": 36_000});
+    let auto =
+        ask(json!({"do":"show", "book":book, "now":now, "here":here, "auto":{"bitrate":true}}));
+    assert_eq!(auto["tip"]["automatic"], true);
+    let taken =
+        ask(json!({"do":"automatic", "book":auto["book"], "now":now, "id":auto["tip"]["id"]}));
+    assert_eq!(taken["done"], true);
+    let undone = ask(json!({"do":"undo", "book":taken["book"], "now":now}));
+    assert_eq!(undone["change"]["to"], 20_000);
+    let codec =
+        ask(json!({"do":"show", "book":book, "now":now, "here":here, "auto":{"codec":true}}));
+    assert!(codec["tip"]["automatic"].is_null());
     let mut shown = ask(json!({"do": "show", "book": book, "now": now, "here": here}));
     let tip = &shown["tip"];
     assert_eq!(tip["template"], "room_wifi");

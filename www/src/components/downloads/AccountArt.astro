@@ -16,9 +16,9 @@ const { picture, form } = Astro.props.t
     <div class="page">
       <p class="heading">{form.title}</p>
       <p class="text">{form.text}</p>
-      <p class="field"><span>{form.name}</span><b>Alex</b></p>
+      <p class="field"><span>{form.name}</span><b>admin</b></p>
       <p class="field"><span>{form.password}</span><b class="secret">••••••••••</b><small>{form.hint}</small></p>
-      <p class="field"><span>{form.again}</span><b class="secret">••••••••••</b></p>
+      <p class="remember"><span>✓</span> {form.remember}</p>
       <p class="go">{form.button}</p>
     </div>
     <svg class="hand" viewBox="0 0 24 24" width="30" height="30"><path d="M6 3 19 13.500 12.600 14.200 9.500 20Z"></path></svg>
@@ -117,6 +117,20 @@ const { picture, form } = Astro.props.t
     color: var(--muted);
     font-size: 13px;
     line-height: 1.2;
+  }
+
+  .remember {
+    color: var(--ink);
+    font-size: var(--text-sm);
+  }
+
+  .remember span {
+    display: inline-block;
+    inline-size: 1.25em;
+    border-radius: 4px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    text-align: center;
   }
 
   .go {

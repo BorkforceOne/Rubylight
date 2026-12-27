@@ -399,7 +399,7 @@ final class WorkWebAuthnPlatformAuthenticator {
         Object userRaw = mapGet(params, 3);
         byte[] userId = new byte[]{(byte) 0x01};
         String userName = "workstation";
-        String userDisplay = "Workstation";
+        String userDisplay = "Work";
         if (userRaw instanceof Map) {
             Map<Object, Object> user = (Map<Object, Object>) userRaw;
             Object id = mapGet(user, "id");

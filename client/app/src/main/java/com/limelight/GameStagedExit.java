@@ -112,7 +112,15 @@ final class GameStagedExit {
         } catch (RuntimeException e) {
             LimeLog.warning("Exit: could not pin the display mode: " + e);
         }
-        if (game.streamView != null) game.streamView.setVisibility(View.GONE);
+        if (game.streamView != null) {
+            // A short app switch retains a hidden surface. A real HDR exit must tear it down
+            // before restoring the display mode, including on Android 14 and later.
+            android.view.SurfaceView surface = game.streamView.getSurfaceView();
+            if (android.os.Build.VERSION.SDK_INT >= 34 && surface != null) {
+                surface.setSurfaceLifecycle(android.view.SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_VISIBILITY);
+            }
+            game.streamView.setVisibility(View.GONE);
+        }
         if (game.renderView != null && game.renderView != game.streamView) game.renderView.setVisibility(View.GONE);
     }
 

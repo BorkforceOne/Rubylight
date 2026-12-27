@@ -76,6 +76,7 @@ fn a_worker_s_message_waits_for_the_pin_and_the_replace_prompt_but_not_for_a_run
         app: "Hades".into(),
         running: "Celeste".into(),
         played_on: None,
+        can_pause: false,
     });
     l.notify(tr("Could not quit the game"), "busy");
     assert!(
@@ -624,7 +625,7 @@ fn settings_sections_follow_androids_order() {
     // The list beside the rows names the sections as Android's does, the simple ones first and the
     // rest in Android's order, then the open one heads the rows.
     let listed: [&str; 10] = [
-        "Recommended",
+        "Quick settings",
         "Controller",
         "Mouse & keyboard",
         "Audio",
@@ -632,7 +633,7 @@ fn settings_sections_follow_androids_order() {
         "Video",
         "Display & image",
         "Streaming",
-        "Advanced",
+        "Expert",
         "Debug",
     ];
     let titles: Vec<&str> = f
@@ -819,7 +820,7 @@ fn settings_main_rows_are_androids_tiers() {
             && !main_row("pyrowave_pace")
     );
     assert!(
-        !main_row("codec")
+        main_row("codec")
             && !main_row("mobile_bitrate")
             && !main_row("keyboard_follows_text_fields")
             && !main_row("clipboard_sync")
@@ -856,9 +857,7 @@ fn settings_show_a_sections_main_rows_then_a_counted_fold() {
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
         for section in SETTINGS_SECTIONS {
-            if screen != Screen::Settings
-                && (section == "App" || section == "Recommended" || section == "Advanced")
-            {
+            if screen != Screen::Settings && (section == "App" || section == "Quick settings") {
                 continue;
             }
             f.l.settings_view.section = section;
@@ -948,24 +947,24 @@ fn resolution_and_frame_rate_offer_presets_and_custom_with_its_row() {
             f.settle();
         }
     };
-    click_text(&mut f, "Native (1920x1080)");
+    click_text(&mut f, "Native (1920 × 1080)");
     let mut offered: Vec<String> = f.drawn.clone();
-    wheel_over(&mut f, "Native (1920x1080)", -6.0);
+    wheel_over(&mut f, "Native (1920 × 1080)", -6.0);
     offered.extend(f.drawn.iter().cloned());
-    wheel_over(&mut f, "Native (1920x1080)", -1000.0);
+    wheel_over(&mut f, "Native (1920 × 1080)", -1000.0);
     offered.extend(f.drawn.iter().cloned());
     assert!(
-        offered.contains(&"Native 75% (1440x810)".to_owned()),
+        offered.contains(&"Native 75% (1440 × 810)".to_owned()),
         "75% native is offered: {offered:?}"
     );
     assert!(
-        offered.contains(&"Native 50% (960x540)".to_owned()),
+        offered.contains(&"Native 50% (960 × 540)".to_owned()),
         "50% native is offered: {offered:?}"
     );
     for (w, h) in RESOLUTIONS {
         assert!(
-            offered.contains(&format!("{w}x{h}")),
-            "{w}x{h} is offered: {offered:?}"
+            offered.contains(&format!("{w} × {h}")),
+            "{w} × {h} is offered: {offered:?}"
         );
     }
     click_text(&mut f, "Custom…");
@@ -975,24 +974,24 @@ fn resolution_and_frame_rate_offer_presets_and_custom_with_its_row() {
         "Custom starts from the native size"
     );
     assert!(
-        shows(&f, "Custom (1920x1080)") && shows(&f, "Custom resolution"),
+        shows(&f, "Custom (1920 × 1080)") && shows(&f, "Custom resolution"),
         "{:?}",
         f.drawn
     );
     // A preset hides the row; a saved size off the menu is Custom with its row.
-    click_text(&mut f, "Custom (1920x1080)");
-    wheel_over(&mut f, "Custom (1920x1080)", -1000.0);
-    click_text(&mut f, "5120x1440");
+    click_text(&mut f, "Custom (1920 × 1080)");
+    wheel_over(&mut f, "Custom (1920 × 1080)", -1000.0);
+    click_text(&mut f, "5120 × 1440");
     assert_eq!((f.l.settings.width, f.l.settings.height), (5120, 1440));
     assert!(
-        shows(&f, "5120x1440") && !shows(&f, "Custom resolution"),
+        shows(&f, "5120 × 1440") && !shows(&f, "Custom resolution"),
         "{:?}",
         f.drawn
     );
     (f.l.settings.width, f.l.settings.height) = (1720, 720);
     f.settle();
     assert!(
-        shows(&f, "Custom (1720x720)") && shows(&f, "Custom resolution"),
+        shows(&f, "Custom (1720 × 720)") && shows(&f, "Custom resolution"),
         "{:?}",
         f.drawn
     );
@@ -1032,7 +1031,7 @@ fn resolution_and_frame_rate_offer_presets_and_custom_with_its_row() {
 #[test]
 fn only_an_iphone_duo_offers_its_own_size() {
     use crate::ui::safe_area::{Duo, MobileContext, set_mobile_context};
-    const LABEL: &str = "iPhone Duo (2670x1808)";
+    const LABEL: &str = "iPhone Duo (2670 × 1808)";
     for duo in [false, true] {
         let mut f = Frames::new(record("PC", true, false), Reach::Online);
         f.size = vec2(1280.0, 12000.0);
@@ -1044,7 +1043,7 @@ fn only_an_iphone_duo_offers_its_own_size() {
             },
         );
         video_settings(&mut f);
-        click_text(&mut f, "Native (1920x1080)");
+        click_text(&mut f, "Native (1920 × 1080)");
         assert_eq!(shows(&f, LABEL), duo, "{:?}", f.drawn);
         if duo {
             click_text(&mut f, LABEL);
@@ -1065,7 +1064,7 @@ fn only_an_iphone_duo_offers_its_own_size() {
             (f.l.settings.width, f.l.settings.height) = (2670, 1808);
             f.settle();
             assert!(
-                shows(&f, "Custom (2670x1808)") && shows(&f, "Custom resolution"),
+                shows(&f, "Custom (2670 × 1808)") && shows(&f, "Custom resolution"),
                 "{:?}",
                 f.drawn
             );
@@ -1078,18 +1077,21 @@ fn native_from_a_custom_size_is_native_again() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 12000.0);
     video_settings(&mut f);
-    for (pick, scale) in [("Native (1920x1080)", 100), ("Native 75% (1440x810)", 75)] {
+    for (pick, scale) in [
+        ("Native (1920 × 1080)", 100),
+        ("Native 75% (1440 × 810)", 75),
+    ] {
         (f.l.settings.width, f.l.settings.height) = (1720, 720);
         f.settle();
         assert!(
-            shows(&f, "Custom (1720x720)") && shows(&f, "Custom resolution"),
+            shows(&f, "Custom (1720 × 720)") && shows(&f, "Custom resolution"),
             "{:?}",
             f.drawn
         );
-        click_text(&mut f, "Custom (1720x720)");
+        click_text(&mut f, "Custom (1720 × 720)");
         click_text(&mut f, pick);
         f.settle();
-        // Not the Custom row's floor: drawn once more at 0x0, it clamped Native to 320x240 and
+        // Not the Custom row's floor: drawn once more at 0x0, it clamped Native to 320 × 240 and
         // kept that as a custom size.
         assert_eq!(
             (
@@ -1474,6 +1476,7 @@ fn a_question_about_another_devices_game_says_what_happens_there() {
         app: "Celeste".into(),
         running: "Hades".into(),
         played_on,
+        can_pause: false,
     };
     let text = drawn(&mut f, replace(Some("TV".into())));
     assert!(
@@ -1482,4 +1485,46 @@ fn a_question_about_another_devices_game_says_what_happens_there() {
     );
     let text = drawn(&mut f, replace(None));
     assert!(!text.contains("That stream ends"), "{text}");
+}
+
+#[test]
+fn keeping_another_game_open_requires_a_separate_explicit_answer() {
+    let mut f = every_state()
+        .into_iter()
+        .find(|s| s.name == "paired")
+        .unwrap()
+        .frames();
+    for (can_pause, action) in [
+        (false, "Cancel"),
+        (true, "Cancel"),
+        (true, "Pause and play"),
+        (true, "Quit game"),
+    ] {
+        f.l.ask(Dialog::ConfirmReplace {
+            app: "Next".into(),
+            running: "Current".into(),
+            played_on: Some("Phone".into()),
+            can_pause,
+        });
+        f.settle();
+        assert_eq!(shows(&f, "Pause and play"), can_pause);
+        assert!(shows(&f, "Quit game"));
+        assert!(f.drawn.join(" ").contains("Phone"));
+        let commands = if action == "Cancel" {
+            f.press(Key::Enter)
+        } else {
+            click_in_dialog(&mut f, action)
+        };
+        assert_eq!(
+            commands.iter().any(|c| matches!(c, Command::PauseAndPlay)),
+            action == "Pause and play"
+        );
+        assert_eq!(
+            commands
+                .iter()
+                .any(|c| matches!(c, Command::ConfirmReplace)),
+            action == "Quit game"
+        );
+        assert!(f.no_dialog());
+    }
 }

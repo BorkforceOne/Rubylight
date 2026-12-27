@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">O codificador do PC não conseguiu funcionar com esse valor, então a transmissão ficou como estava.</string>
     <string name="stream_rate_change_reason_superseded">Uma alteração mais recente a substituiu.</string>
     <string name="stream_rate_change_reason_other">O PC não conseguiu aplicar a alteração.</string>
-    <string name="stream_rate_change_auto_stopped">A taxa de bits baseada em perdas parou nesta transmissão: o PC recusou uma alteração. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">A taxa de bits baseada em perdas parou nesta transmissão: não foi possível enviar uma alteração ao PC.</string>
+    <string name="stream_rate_change_auto_stopped">O Nightjar parou de ajustar automaticamente a taxa de bits desta transmissão. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">A mudança na taxa de bits não chegou ao PC, então o modo “Automático” foi desativado nesta transmissão.</string>
     <string name="stream_rate_change_no_answer">O PC não respondeu à alteração.</string>
-    <string name="stream_rate_change_auto_no_answer">A taxa de bits baseada em perdas parou nesta transmissão: o PC não respondeu a uma alteração.</string>
-    <string name="summary_rate_change_bitrate">Reduz a taxa de bits assim que quadros são perdidos e a aumenta quando a rede normaliza, no lugar da Taxa de bits adaptativa. Requer suporte do PC.</string>
+    <string name="stream_rate_change_auto_no_answer">O PC não respondeu à mudança na taxa de bits, então o modo “Automático” foi desativado nesta transmissão.</string>
+    <string name="summary_rate_change_bitrate">O modo “Automático” reduz a taxa de bits quando há perda de quadros e volta a aumentá-la quando a conexão melhora.</string>
 </resources>

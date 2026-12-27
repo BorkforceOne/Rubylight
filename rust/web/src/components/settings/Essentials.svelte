@@ -8,9 +8,10 @@
   import type { ConfigValue } from '../../lib/api';
   import { link } from '../../lib/router.svelte';
   import { groupAnchor, placeOf } from '../../lib/settings-schema';
+  import { MAIN_SECTIONS } from '../../lib/schema/main';
   import type { Setting } from '../../lib/settings-types';
 
-  // Settings opens here: the few settings most people change, in one list. Everything else is in the
+  // Settings opens here: four groups of everyday choices. Everything else is in the
   // categories beside it.
   let {
     settings,
@@ -66,11 +67,19 @@
   </div>
 {/if}
 
+{#each MAIN_SECTIONS as section (section.id)}
+  {@const rows = settings.filter((setting) => section.keys.includes(setting.key))}
+  {#if rows.length}
+    <Panel title={section.title} level={3} flush>
+      <div class="list">
+        {#each rows as setting (setting.key)}{@render row(setting)}{/each}
+      </div>
+    </Panel>
+  {/if}
+{/each}
+
 <Panel flush>
-  <div class="list">
-    {#each settings as setting (setting.key)}{@render row(setting)}{/each}
-    <WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />
-  </div>
+  <WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />
 </Panel>
 
 <Panel title="For one game or device" level={3} flush>

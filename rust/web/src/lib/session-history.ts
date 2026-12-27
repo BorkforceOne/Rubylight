@@ -54,7 +54,7 @@ export function matches(entry: SessionHistoryEntry, query: string): boolean {
 
 /** The picture's size; a dash for a stream that never had one. */
 export function pictureText(entry: SessionHistoryEntry): string {
-  return entry.width && entry.height ? `${entry.width}×${entry.height}` : '–';
+  return entry.width && entry.height ? `${entry.width} × ${entry.height}` : '–';
 }
 
 /** How the picture was sent: the codec, and HDR. */

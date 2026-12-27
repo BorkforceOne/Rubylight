@@ -335,6 +335,33 @@ pub fn at_sentence_start(name: &str) -> String {
     })
 }
 
+/// A live, movable game. A reused number in either the saved library or the app list is not
+/// enough to show another device's name. Wait for the list before accepting a press.
+pub(super) fn other_player(
+    host: &Host,
+    game: &rubylight_native_api::library::Game,
+    known: Option<&nightjar_policy::http::App>,
+) -> Option<String> {
+    use nightjar_policy::http::{Feature, session_held_by_other_device};
+    let session = host.native.session.as_ref()?;
+    let playing = session.playing_on.as_ref()?;
+    if !session_held_by_other_device(session)
+        || !session.game_running
+        || !host.info.as_ref()?.capabilities.has(Feature::ContinueHere)
+        || matches!(host.apps, Apps::Loaded(_) | Apps::Failed(_)) && known.is_none()
+    {
+        return None;
+    }
+    let app = &playing.app;
+    let same = if !game.install_id.is_empty() && !app.install_id.is_empty() {
+        game.install_id.eq_ignore_ascii_case(&app.install_id)
+    } else {
+        game.app_id == app.app_id
+    };
+    (same && known.is_none_or(|a| plays_this_game(Some(a), a.id, playing)))
+        .then(|| playing.device.trim().to_owned())
+}
+
 /// The game's title and the device playing it, when selecting `app` asks first because another
 /// device plays that very game. Never on a PC that does not offer moving the stream.
 pub fn playing_elsewhere(

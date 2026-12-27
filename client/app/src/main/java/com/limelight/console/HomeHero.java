@@ -4,7 +4,13 @@ import android.content.Context;
 
 import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
+import com.limelight.computers.GameAction;
 import com.limelight.nativeapi.ConsoleSnapshot;
+import com.limelight.nativeapi.KnownCapabilities;
+import com.limelight.nativeapi.NativeCapabilities;
+import com.limelight.nativeapi.NativeSession;
+import com.limelight.nativeapi.StreamMove;
+import com.limelight.utils.ContinueHereGate;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
@@ -100,7 +106,8 @@ final class HomeHero {
             return;
         }
         int label = checking ? R.string.pc_checking : check ? R.string.files_refresh : saved ? R.string.title_details
-                : open ? R.string.console_hint_open : playLabel(listener.resumes(card));
+                : open ? R.string.console_hint_open : listener.playingOn(card) != null ? R.string.continue_here_action
+                : playLabel(listener.resumes(card));
         button.setIconResource(check ? R.drawable.ic_refresh : open ? R.drawable.ic_glass_right : R.drawable.ic_glass_play);
         button.setText(label);
         button.setEnabled(!checking);
@@ -115,6 +122,26 @@ final class HomeHero {
                 listener.onHeroPlay(card);
             }
         });
+    }
+
+    /** The same game and grant that Continue here checks again when pressed. No extra poll on Home. */
+    static String playingOn(HomeModel.GameCard card, ComputerDetails pc, ConsoleSnapshot snapshot) {
+        if (card.badge != HomeModel.Badge.RUNNING || opensPage(card, pc) || GameAction.accessProblem(pc, true) != 0
+                || pc.serverCert == null || !card.hostUuid.equals(pc.uuid)) return null;
+        ConsoleSnapshot.Host host = snapshot.host(pc.uuid);
+        if (host == null || host.status != ConsoleSnapshot.Status.LIVE) return null;
+        NvApp app = CoverLoaders.appOf(card.title, card.appId, card.source);
+        if (pc.hasRunningGame() && !app.matchesRunningApp(pc.runningGameId, pc.runningGameUuid)) return null;
+        return playingOn(app, host.session, NativeCapabilities.offersContinueHere(KnownCapabilities.of(pc.uuid)));
+    }
+
+    static String playingOn(NvApp app, NativeSession session, boolean offered) {
+        if (!offered || session == null || !session.heldByOtherDevice()
+                || session.state != NativeSession.State.STREAMING) return null;
+        StreamMove move = session.move;
+        if (move == null || move.ownedHere || move.movedTo != null || move.playingOn == null
+                || move.playingOn.trim().isEmpty() || !ContinueHereGate.asks(true, true, move, app)) return null;
+        return move.playingOn.trim();
     }
 
     /** What the game's page would know of this game, from what Home last read of the PC. */

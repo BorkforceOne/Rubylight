@@ -14,11 +14,13 @@ use super::store::{HOTKEYS_FILE, PAD_SHORTCUTS_FILE, each_profiles_settings};
 /// the settings page with several keys are all here (a test in `settings.rs` holds them to it).
 pub const SETTINGS_TOGETHER: &[&[&str]] = &[
     &["width", "height", "native_scale"],
+    &["bitrate_kbps", "lower_bitrate"],
     &["vrr", "vrr_tear_free"],
     &["host_display", "virtual_display"],
     &["controllers", "multi_controller"],
     &["disable_rumble", "rumble_feel"],
     &["back_opens_menu", "back_as_guide"],
+    &["native_touchpad", "exclusive_trackpad"],
     &["capture_system_keys", "system_keys_fullscreen_only"],
     &["overlay", "overlay_mode"],
     &["client_roaming", "roaming_metered"],

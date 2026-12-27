@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Taxa de bits adaptativa</string>
     <string name="lower_bitrate_pc">Padrão do PC</string>
-    <string name="lower_bitrate_lost">Agressivo</string>
-    <string name="lower_bitrate_keep">Desativado (taxa de bits fixa)</string>
-    <string name="summary_lower_bitrate">Desativado (taxa de bits fixa) pode travar em redes fracas. Padrão do PC reduz a taxa de bits ao perder pacotes; Agressivo reduz mais cedo para evitar engasgos.</string>
+    <string name="lower_bitrate_keep">Taxa de bits fixa</string>
     <string name="title_back_button">Botão Voltar</string>
     <string name="back_button_back">Voltar</string>
     <string name="back_button_menu">Central de controle</string>

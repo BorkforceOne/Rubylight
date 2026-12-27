@@ -32,8 +32,9 @@ public class DecoderSetupFailureTest {
         String message = failure.message(context);
         assertTrue(message, message.contains("OMX.amlogic.hevc.decoder.awesome"));
         assertTrue(message, message.contains("HEVC"));
-        assertTrue(message, message.contains("2560x1440"));
-        assertTrue(message, message.contains("60 FPS"));
+        assertTrue(message, message.startsWith("This device couldn’t start the video.\n\n"));
+        assertTrue(message, message.contains("2560 × 1440"));
+        assertTrue(message, message.contains("60 fps"));
         assertTrue(message, message.contains("IllegalStateException: configure failed"));
         assertFalse(message, message.contains(context.getString(R.string.startup_host_error, -5)));
         assertTrue(failure.toString(), failure.toString().contains("OMX.amlogic.hevc.decoder.awesome"));

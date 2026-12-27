@@ -100,14 +100,13 @@ public final class HubProfileSheet {
         Set<String> names = new LinkedHashSet<>();
         for (String setting : set) names.add(name(activity, setting));
         sheet.addAction(group, icon, ActionSheetRows.withNote(sheet.getContext(), game, String.join(", ", names))).setOnClickListener(v ->
-                Dialog.displayDialog(activity, game, activity.getString(R.string.hub_override_explain) + "\n\n• " + String.join("\n• ", names), false));
+                Dialog.displayInformation(activity, game, activity.getString(R.string.hub_override_explain) + "\n\n• " + String.join("\n• ", names)));
     }
 
     /** What Nightjar calls one of the PC's settings that it has as well. Any other keeps the PC's own name for it. */
     private static String name(Context context, String setting) {
         int name = switch (setting) {
-            case "max_bitrate" -> R.string.title_seekbar_bitrate;
-            case "bitrate_adaptation" -> R.string.title_lower_bitrate;
+            case "max_bitrate", "bitrate_adaptation" -> R.string.title_seekbar_bitrate;
             case "hevc_mode", "av1_mode" -> R.string.title_video_format;
             case "dd_hdr_option" -> R.string.title_enable_hdr;
             case "rtx_hdr" -> R.string.title_rtx_hdr;

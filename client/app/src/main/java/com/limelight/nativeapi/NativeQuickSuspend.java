@@ -23,6 +23,8 @@ public final class NativeQuickSuspend {
     /** The anti-cheat's name with {@code anti_cheat_detected}; empty otherwise, or from an older host. */
     public final String antiCheat;
     public final String appTitle;
+    /** Short-lived guard for starting a different game. A plain Quick Suspend reply never grants it. */
+    public final String pauseAndPlay;
     public final int suspendedCount;
     /** When the game was paused, Unix ms; 0 unless it is. */
     public final long suspendedSinceUnixMs;
@@ -31,6 +33,12 @@ public final class NativeQuickSuspend {
 
     NativeQuickSuspend(String state, String reason, String message, String antiCheat, String appTitle, int suspendedCount,
                        long suspendedSinceUnixMs, String suspendedBy) {
+        this(state, reason, message, antiCheat, appTitle, suspendedCount, suspendedSinceUnixMs, suspendedBy, null);
+    }
+
+    private NativeQuickSuspend(String state, String reason, String message, String antiCheat, String appTitle,
+                               int suspendedCount, long suspendedSinceUnixMs, String suspendedBy, String pauseAndPlay) {
+        this.pauseAndPlay = pauseAndPlay;
         this.state = state;
         this.reason = reason;
         this.message = message;
@@ -96,7 +104,7 @@ public final class NativeQuickSuspend {
                 nullable(json, "message"), json.isNull("anti_cheat") ? "" : json.optString("anti_cheat", ""),
                 nullable(json, "app_title"), json.optInt("suspended_count", 0),
                 json.isNull("suspended_since_unix_ms") ? 0L : json.optLong("suspended_since_unix_ms"),
-                nullable(json, "suspended_by"));
+                nullable(json, "suspended_by"), nullable(json, "pause_and_play"));
     }
 
     private static String nullable(Json.Obj json, String key) {

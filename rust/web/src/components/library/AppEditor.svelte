@@ -14,6 +14,8 @@
   import CoverPicker from './CoverPicker.svelte';
   import GameStudioHeader from './GameStudioHeader.svelte';
   import HdrDisplayCard from './HdrDisplayCard.svelte';
+  import RecentClips from '../dvr/RecentClips.svelte';
+  import { gameActivity } from './game-activity';
   import { studioFacts } from './game-studio';
   import DetachedList from './DetachedList.svelte';
   import DisplaySettings from './DisplaySettings.svelte';
@@ -32,12 +34,12 @@
   import DeviceOverrides from './DeviceOverrides.svelte';
   import PlayTogether from './PlayTogether.svelte';
   import DisclosureMeta from '../settings/DisclosureMeta.svelte';
-  import { api, type App, type SessionStatus } from '../../lib/api';
+  import { api, type App, type SessionStatus, type SessionHistoryEntry } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { session } from '../../lib/session.svelte';
   import { guardNavigation, link, query } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
-  import { closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName, saveApp } from './app';
+  import { canPauseAndPlay, type PauseOffer, closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName, saveApp } from './app';
   import { AppDraft, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
@@ -45,6 +47,7 @@
     app,
     position,
     status,
+    offer = null,
     reordering = false,
     onsaved,
     onconflict,
@@ -57,6 +60,7 @@
     /** Where the app sits in the library; null when it cannot move. */
     position: { index: number; count: number } | null;
     status: SessionStatus | null;
+    offer?: PauseOffer | null;
     /** An order change from the grid is still being saved. */
     reordering?: boolean;
     onsaved: (uuid: string, created: boolean) => Promise<void>;
@@ -237,6 +241,9 @@
   let settingsFilesOpen = $state(false);
   let devicesOpen = $state(false);
   let overridesOpen = $state(query('edit') === 'overrides');
+  let streamOpen = $state(query('edit') === 'overrides');
+  let editOpen = $state(false);
+  let history = $state<SessionHistoryEntry[]>([]);
   let overridesVisited = $state(false);
   const overrides = $derived(gameOverrides(draft.app));
   // Read once for both the game and its per-device previews.
@@ -251,12 +258,23 @@
     }
   }
   onMount(() => {
-    void loadHost();
+    if (!isNew) {
+      // Launcher time is authoritative. History is optional on an older PC.
+      void api.sessions.history().then(data => { history = data.sessions ?? []; }).catch(() => {});
+    }
     if (overridesOpen) void tick().then(() => {
       const summary = formEl?.querySelector<HTMLElement>('#game-overrides > summary');
       summary?.focus({ preventScroll: true });
       summary?.scrollIntoView({ block: 'nearest' });
     });
+  });
+  // The host profile is only needed when the stream controls are visible.
+  let requested = false;
+  $effect(() => {
+    if ((isNew || streamOpen) && !requested) {
+      requested = true;
+      void loadHost();
+    }
   });
   // Once visited, retain invalid input text when the panel folds.
   $effect(() => { if (overridesOpen) overridesVisited = true; });
@@ -282,6 +300,8 @@
 
   /** Open every panel with a problem and bring the first one into view. */
   async function reviewProblems() {
+    if (draft.nameMissing) editOpen = true;
+    if (draft.problems.length > Number(draft.nameMissing)) streamOpen = true;
     if (draft.gameOverrideInvalid) overridesOpen = true;
     if (draft.menuError) menuOpen = true;
     if (draft.radeonError) radeonOpen = true;
@@ -303,13 +323,6 @@
     formEl?.querySelector<HTMLElement>('input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"]')?.focus({ preventScroll: true });
   }
 
-  /** Brings the Cover panel into view and puts the keyboard on its first control. */
-  function editCover() {
-    const panel = document.getElementById('cover');
-    panel?.scrollIntoView({ block: 'center' });
-    panel?.querySelector<HTMLElement>('button, input, [href]')?.focus({ preventScroll: true });
-  }
-
   /** A cover chosen in this visit: the stage shows it before it is saved. */
   let coverPreview = $state<string>();
   // The stage shows the cover being edited. The saved image is all the host can serve.
@@ -319,9 +332,9 @@
     'cover-style': draft.text('cover-style'),
   } as App);
 
-  async function launch() {
+  async function launch(switching: PauseOffer | null = null) {
     busy = 'launch';
-    await launchApp(draft.saved);
+    await launchApp(draft.saved, switching);
     busy = '';
     onstatus();
   }
@@ -391,7 +404,7 @@
       src={coverPreview}
       launcher={launcherName}
       status={isRunning ? (status?.paused ? 'paused' : 'running') : null}
-      facts={studioFacts(draft.saved)}
+      facts={gameActivity(draft.saved, history)}
     >
       {#snippet actions()}
         {#if isRunning}
@@ -400,6 +413,9 @@
           </Button>
         {:else if linuxHost && draft.savedFlag('gamescope')}
           <span class="note">Start this game from a streaming device.</span>
+        {:else if canPauseAndPlay(draft.saved, offer)}
+          <Button variant="primary" icon="play" busy={busy === 'launch'} disabled={busy !== ''}
+            onclick={() => offer && launch(offer)}>Pause and play</Button>
         {:else}
           <Button
             variant="primary"
@@ -407,26 +423,26 @@
             busy={busy === 'launch'}
             disabled={running !== '' || busy !== ''}
             title={running ? `Quit ${running} first` : draft.changed ? 'Starts on this PC with the saved settings' : 'Starts on this PC (does not start a stream)'}
-            onclick={launch}
+            onclick={() => launch()}
           >
             Launch on PC
           </Button>
         {/if}
-        <Button icon="image" onclick={editCover}>Edit cover</Button>
+        <Button icon="settings" expanded={streamOpen} controls="{uid}-settings" onclick={() => {
+          streamOpen = !streamOpen;
+          if (streamOpen) editOpen = false;
+        }}>Stream settings</Button>
+        <Button icon="edit" expanded={editOpen} controls="{uid}-edit" onclick={() => {
+          editOpen = !editOpen;
+          if (editOpen) streamOpen = false;
+        }}>Edit game</Button>
       {/snippet}
     </GameStudioHeader>
-    {#if !linuxHost}
-      <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
-    {/if}
+    {#if savedName}<RecentClips game={savedName} />{/if}
   {/if}
 
-
   <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
-    <Panel collapsible id="game-overrides" title="Stream overrides" description={overrides.label} bind:open={overridesOpen}>
-      {#if overridesOpen || overridesVisited}
-        <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
-      {/if}
-    </Panel>
+    <div class="fields-group" id="{uid}-edit" hidden={!isNew && !editOpen}>
     <div class="top">
       <Panel title="General">
         <div class="fields">
@@ -480,10 +496,48 @@
       </Panel>
     </div>
 
-    {#if !linuxHost && draft.saved.uuid}
+    {#if !linuxHost && draft.saved.uuid && editOpen}
       <PlayTogether uuid={draft.saved.uuid} {draft} />
     {/if}
 
+    {#if !isNew}
+      <!-- What happens to the game itself sits in the page; the bar below is only for unsaved changes. -->
+      <div class="game-actions">
+        {#if position}
+          <div class="order">
+            <span class="num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count} in the library`}</span>
+            <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
+              Move earlier
+            </Button>
+            <Button
+              size="sm"
+              disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
+              onclick={() => move(1)}
+            >
+              Move later
+            </Button>
+          </div>
+        {/if}
+        <Button variant="danger" icon="trash" busy={busy === 'delete'} disabled={saving} onclick={remove}>
+          Delete
+        </Button>
+      </div>
+    {/if}
+
+    </div>
+
+    <div class="fields-group" id="{uid}-settings" hidden={!isNew && !streamOpen}>
+    {#if !isNew}
+      <p class="profile">{studioFacts(draft.saved).map(fact => fact.text).join(' · ')}</p>
+    {#if !linuxHost}
+      <HdrDisplayCard app={draft.saved} edited={draft.changed} onchanged={() => onsaved(String(draft.saved.uuid), false)} />
+    {/if}
+    {/if}
+    <Panel collapsible id="game-overrides" title="Custom for this game" description={overrides.label} bind:open={overridesOpen}>
+      {#if overridesOpen || overridesVisited}
+        <GameOverrides {draft} {overrides} {host} {hostError} {loadHost} />
+      {/if}
+    </Panel>
     <div class="more">
     <section class="more-group" aria-labelledby="{uid}-stream-group">
       <h2 class="group-heading" id="{uid}-stream-group">Stream &amp; display</h2>
@@ -570,7 +624,7 @@
           </div>
           <div class="form-grid behaviour-numbers">
             <TristateField
-              label="Close app on disconnect" id="{uid}-terminate"
+              label="Quit game when everyone leaves" id="{uid}-terminate"
               bind:value={() => draft.tristate('terminate-on-pause'), (value) => draft.setTristate('terminate-on-pause', value)}
             >
               <p class="hint" id="{uid}-terminate-hint">
@@ -664,29 +718,7 @@
     </section>
     </div>
 
-    {#if !isNew}
-      <!-- What happens to the game itself sits in the page; the bar below is only for unsaved changes. -->
-      <div class="game-actions">
-        {#if position}
-          <div class="order">
-            <span class="num" role="status">{reordering ? 'Saving the library order…' : `${position.index + 1} of ${position.count} in the library`}</span>
-            <Button size="sm" disabled={position.index === 0 || busy === 'move' || reordering} onclick={() => move(-1)}>
-              Move earlier
-            </Button>
-            <Button
-              size="sm"
-              disabled={position.index >= position.count - 1 || busy === 'move' || reordering}
-              onclick={() => move(1)}
-            >
-              Move later
-            </Button>
-          </div>
-        {/if}
-        <Button variant="danger" icon="trash" busy={busy === 'delete'} disabled={saving} onclick={remove}>
-          Delete
-        </Button>
-      </div>
-    {/if}
+    </div>
 
     <p class="visually-hidden" role="status">{draft.changed ? 'This page has unsaved changes.' : ''}</p>
     <!-- Nothing to save, no bar: it floats over the page only while a change waits. A new app keeps it in place. -->
@@ -732,7 +764,8 @@
     transform: rotate(180deg);
   }
   .sections :global(#game-overrides > summary) { scroll-margin-block-start: calc(var(--bar-height) + var(--space-3)); }
-  .sections {
+  .profile { color: var(--ink-2); }
+  .sections, .fields-group:not([hidden]) {
     display: grid;
     gap: var(--space-6);
     min-width: 0;

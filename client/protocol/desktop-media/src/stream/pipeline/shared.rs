@@ -10,6 +10,7 @@ use super::{GuardedList, lock};
 use crate::hosts::Waker;
 use crate::media::Picture;
 use nightjar_core::control::ControlEvent;
+use nightjar_core::http::native_api::session::GameTarget;
 use nightjar_core::route::WaitingFor;
 use nightjar_core::session::{Listener, Stage, VideoSetup};
 
@@ -120,7 +121,7 @@ pub enum Notice {
     /// A Foundation PC's answer to a network report; None when the report failed.
     HostAbrAction(Option<nightjar_core::http::foundation::AbrAction>),
     /// A step of the stream doctor's bitrate trial came back.
-    HealthTrial(super::super::doctor::TrialOutcome),
+    HealthTrial(super::super::doctor::TrialOutcome, bool),
     /// The Stream Doctor's read of the host's doctor, or the host's answer to a remedy.
     Doctor(super::super::doctor_v2::Answer),
     /// The network watcher saw this device change networks; true when it came back after the
@@ -209,6 +210,8 @@ pub struct Shared {
     pub fps_millihz: AtomicU32,
     pub decode_window: Mutex<DecodeWindow>,
     pub host_client: Mutex<Option<Arc<nightjar_core::http::HostClient>>>,
+    /// The launch reply identifies this stream's game, even after a Home poll finds another.
+    pub game_target: Mutex<(bool, Option<GameTarget>)>,
     pub frames: Mutex<VecDeque<Decoded>>,
     pub frame_sizes: FrameSizes,
     /// The pacer's queue (`Pacer::with_backlog`), reachable from the decoder thread for `evict_oldest`.
@@ -222,6 +225,8 @@ pub struct Shared {
     pub host_reason: Mutex<Option<String>>,
     /// The game another device plays, which this start would close: named in the question.
     pub replaces: Mutex<Option<nightjar_core::http::PlayingOn>>,
+    /// The named game and generation for this particular replacement question.
+    pub pause_offer: Mutex<Option<nightjar_policy::quick_suspend::PauseOffer>>,
     /// The connect attempt whose listener may still end the stream; changed only with
     /// `notices` locked, so a late termination of an earlier attempt is dropped, not queued.
     attempt: AtomicU32,
@@ -298,11 +303,23 @@ pub struct DecodeWindow {
 }
 
 impl Shared {
+    pub fn quit_target(&self) -> Result<Option<GameTarget>, nightjar_core::http::Error> {
+        let (targeted, game) = lock(&self.game_target).clone();
+        if targeted && game.is_none() {
+            return Err(nightjar_core::http::Error::Status {
+                code: 409,
+                message: crate::strings::tr("The running app changed").into(),
+            });
+        }
+        Ok(game)
+    }
+
     pub fn new(waker: Waker, queue_limit: usize) -> Arc<Self> {
         Arc::new(Self {
             fps_millihz: AtomicU32::new(60_000),
             decode_window: Mutex::new(DecodeWindow::default()),
             host_client: Mutex::new(None),
+            game_target: Mutex::new((true, None)),
             frames: Mutex::new(VecDeque::new()),
             frame_sizes: FrameSizes::default(),
             pacer_backlog: Default::default(),
@@ -310,6 +327,7 @@ impl Shared {
             last_failure: Mutex::new(None),
             host_reason: Mutex::new(None),
             replaces: Mutex::new(None),
+            pause_offer: Mutex::new(None),
             attempt: AtomicU32::new(0),
             decoder_name: Mutex::new(String::new()),
             packed_from_memory: Mutex::new(None),
@@ -572,6 +590,19 @@ impl Listener for Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_quit_keeps_the_launch_target_and_never_promotes_a_guest() {
+        let shared = Shared::new(Arc::new(|| {}), 8);
+        let target = GameTarget::parse("7.321cc676-7410-4bdf-bd40-ad077d399d19.1").unwrap();
+        *lock(&shared.game_target) = (true, Some(target.clone()));
+        let queued = shared.quit_target().unwrap();
+        *lock(&shared.game_target) = (true, None);
+        assert!(shared.quit_target().is_err());
+        assert_eq!(queued, Some(target));
+        *lock(&shared.game_target) = (false, None);
+        assert_eq!(shared.quit_target().unwrap(), None);
+    }
 
     #[test]
     fn decode_totals_never_split_duration_from_sample_count() {

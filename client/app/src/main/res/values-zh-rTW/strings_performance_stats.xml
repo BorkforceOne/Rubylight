@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">CPU 提交時間: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">完整解碼</string>
     <string name="stats_waiting">正在等待串流統計資料…</string>
-    <string name="stats_frame_rates">FPS：顯示 %1$s · 接收 %2$s</string>
+    <string name="stats_frame_rates">影格率 · 顯示 %1$s fps · 接收 %2$s fps</string>
     <string name="stats_network">網路：%1$s ms ±%2$s · 遺失 %3$s%%</string>
     <string name="stats_host">主機：%1$s ms</string>
     <string name="stats_client">解碼：%1$s ms · 顯示等待：%2$s ms</string>

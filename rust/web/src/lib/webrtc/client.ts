@@ -3,6 +3,7 @@
 // surround, HDR and gamepads come later (docs/webrtc.md, "Stream in the console").
 import { sourceText } from '../i18n';
 import { UNKNOWN_ACCESS, type Access } from './access';
+import { AutoBitrate } from './automatic';
 import { stopRumble } from './gamepad';
 import { Held, INPUT_LABEL, INPUT_OPTIONS, motionClock, MoveQueue, type InputMessage } from './input';
 import { consoleFailure, offeredAddress, reaches, watchConnection } from './reach';
@@ -28,15 +29,20 @@ export type Choice = { codec: Codec; width: number; height: number; fps: number 
 /** One resolution and codec both sides can do, with the frame rates the host's encoder takes. */
 export type StreamOption = { codec: Codec; width: number; height: number; frameRates: number[]; bitrateKbps: number };
 
-export type AppEntry = { id: string; title: string; artworkAvailable: boolean; running: boolean };
+export type AppEntry = { id: string; title: string; artworkAvailable: boolean; running: boolean; quitTarget?: string; pauseAndPlay?: string };
 
 type VideoMode = { width: number; height: number; frameRates: number[]; codecs: string[]; defaultBitrateKbps: number };
 type CodecFrameRates = { width: number; height: number; codec: string; frameRates: number[] };
+/** Sent only for a press on Home, never during reconnection or a game switch. */
+export type ContinueFrom = { launch: string; device: string };
 export type Capabilities = {
   videoModes?: VideoMode[];
   /** The bitrates the host suggests to choose from. */
   bitratesKbps?: number[];
   extensions?: {
+    continueHere?: boolean;
+    pauseAndPlay?: boolean;
+    targetedQuit?: boolean;
     input?: { label: string; version: number; keyboard: boolean; mouse: boolean };
     codecFrameRates?: CodecFrameRates[];
     access?: Access;
@@ -224,6 +230,8 @@ export class ConsoleStream {
   /** The newest the host told: it tells them again when its encoder check ends or the console changes something. */
   capabilities: Capabilities = {};
   private pc: RTCPeerConnection | null = null;
+  private readonly auto = new AutoBitrate();
+  private stopMeasuring?: () => void;
   private sessionId: unknown = null;
   private renegotiating: Promise<void> = Promise.resolve();
   /** The newest restart offer: the host waits for the answer to that one only. */
@@ -252,6 +260,8 @@ export class ConsoleStream {
   oncursor: ((data: ArrayBuffer) => void) | null = null;
   /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
   onmuted: (() => void) | null = null;
+  /** A measured Auto start that changes the initial rate. */
+  onautobitrate?: (kbps: number) => void;
 
   /** The console changed what this device may do. */
   onaccess: ((access: Access) => void) | null = null;
@@ -355,16 +365,23 @@ export class ConsoleStream {
    * Starts `appId` and plays it in `video`; resolves once the input channel is open. A failure
    * stops the half-started session on the host before it rejects. Call it from the click: up to
    * `video.play()` it runs within the user's gesture, which Safari needs to play sound. Without
-   * a `bitrateKbps` of its own the choice gets the host's default for the resolution.
+   * a `bitrateKbps` of its own the choice uses a fresh connection measurement where available,
+   * capped by the host's default for the resolution.
    *
-   * `quits` is the id of the game the player agreed to quit for this one. When another game runs
+   * `quits` is the game the player agreed to quit for this one. When another game runs
    * by now, nothing quits and the host refuses the start as if nobody had been asked.
    */
-  async start(appId: string, choice: Choice & { bitrateKbps?: number }, video: HTMLVideoElement, status: (text: string) => void, { quits }: { quits?: string } = {}): Promise<void> {
+  async start(appId: string, choice: Choice & { bitrateKbps?: number }, video: HTMLVideoElement, status: (text: string) => void, { quits, continueFrom, pauseAndPlay }: { quits?: AppEntry; continueFrom?: ContinueFrom; pauseAndPlay?: string } = {}): Promise<void> {
+    if (pauseAndPlay !== undefined && (!pauseAndPlay || quits !== undefined || continueFrom || !this.capabilities.extensions?.pauseAndPlay)) {
+      throw new SignallingError('The PC can no longer keep both games open.');
+    }
+    if (continueFrom && (quits !== undefined || !this.capabilities.extensions?.continueHere)) {
+      throw new SignallingError('This PC can’t move the game to this browser.');
+    }
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     const option = optionFor(streamOptions(this.capabilities, receivable), choice);
     if (!option) {
-      throw new SignallingError(`This browser and the host cannot stream ${codecName(choice.codec)} at ${choice.width}×${choice.height} and ${choice.fps} fps.`);
+      throw new SignallingError(`This browser and the host cannot stream ${codecName(choice.codec)} at ${choice.width} × ${choice.height} and ${choice.fps} fps.`);
     }
     const run = (this.run = {});
     let fail: (error: Error) => void = () => {};
@@ -390,7 +407,14 @@ export class ConsoleStream {
       handlePlayError(error);
     });
     try {
-      await this.connectStream(appId, { ...choice, bitrateKbps: choice.bitrateKbps ?? option.bitrateKbps }, media, status, failed, fail, quits);
+      const automatic = choice.bitrateKbps === undefined && !!this.capabilities.bitratesKbps?.length;
+      if (!automatic) this.auto.clear();
+      const bitrateKbps = automatic ? this.auto.start(option.bitrateKbps, performance.now()) : choice.bitrateKbps ?? option.bitrateKbps;
+      await this.connectStream(appId, { ...choice, bitrateKbps }, media, status, failed, fail, quits, continueFrom, pauseAndPlay);
+      if (this.run === run && automatic && this.pc) {
+        if (typeof this.pc.getStats === 'function') this.stopMeasuring = this.auto.watch(this.pc, bitrateKbps);
+        if (bitrateKbps < option.bitrateKbps) this.onautobitrate?.(bitrateKbps);
+      }
     } catch (error) {
       // stop() or end() has told the host already when they ended the start.
       if (this.abort === fail) {
@@ -410,10 +434,19 @@ export class ConsoleStream {
     status: (text: string) => void,
     failed: Promise<never>,
     fail: (error: Error) => void,
-    quits: string | undefined,
+    quits: AppEntry | undefined,
+    continueFrom: ContinueFrom | undefined,
+    pauseAndPlay: string | undefined,
   ) {
     // The question may have waited for hours: only the game it named may quit.
-    const replace = quits !== undefined && (await Promise.race([this.apps(), failed])).some((app) => app.running && app.id === quits);
+    const current = quits && (await Promise.race([this.apps(), failed])).find((app) => app.running && app.id === quits.id);
+    const replace = current !== undefined;
+    const targeted = this.capabilities.extensions?.targetedQuit === true;
+    if (current && (targeted || quits?.quitTarget !== undefined) &&
+        (!targeted || !quits?.quitTarget || current.quitTarget !== quits.quitTarget)) {
+      throw new SignallingError('The game changed before it could be closed.');
+    }
+    const quitTarget = targeted && replace && quits?.quitTarget;
     const request = replace ? 'switch-session' : 'start-session';
     this.stopListening = this.sig.on((message: Message) => {
       if (message.type === 'error' && STREAM_REQUESTS.includes(String(message.requestType))) {
@@ -448,7 +481,7 @@ export class ConsoleStream {
     const answers = replace ? ['offer', 'host-session-status'] : ['offer'];
     const answered = (message: Message) => message.type !== 'host-session-status' || message.state === 'failed';
     const offer = await Promise.race([
-      this.sig.request(request, { appId, video, audio: { channels: CHANNELS } }, answers, replace ? QUIT_TIMEOUT_MS + CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS, answered),
+      this.sig.request(request, { appId, video, audio: { channels: CHANNELS }, ...(continueFrom && { continueFrom }), ...(pauseAndPlay && { pauseAndPlay }), ...(quitTarget && { quitTarget }) }, answers, replace ? QUIT_TIMEOUT_MS + CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS, answered),
       failed,
     ]);
     if (offer.type !== 'offer') throw new SignallingError(String(offer.message ?? 'The host did not quit the app.'));
@@ -550,14 +583,25 @@ export class ConsoleStream {
    * Rejects with the host's reason when it did not.
    */
   async quit(): Promise<void> {
-    this.drop();
-    // stop-host-session ends this connection's stream too.
-    let reply = await this.sig.request('stop-host-session', {}, 'host-session-status', QUIT_TIMEOUT_MS);
-    while (reply.state !== 'stopped') {
-      if (reply.state === 'failed') {
-        throw new SignallingError(reply.message ? `The host did not quit the app: ${String(reply.message)}.` : 'The host did not quit the app.');
+    const targeted = this.capabilities.extensions?.targetedQuit === true;
+    const sessionId = this.sessionId;
+    if (targeted && (typeof sessionId !== 'number' || !Number.isSafeInteger(sessionId) || sessionId <= 0)) {
+      throw new SignallingError('The game changed before it could be closed.');
+    }
+    // Release the player's input immediately. Keep the peer alive until
+    // the host checks the stream under its launch lock, even after "stopping".
+    const peer = targeted ? this.pc : null;
+    this.drop(targeted);
+    try {
+      let reply = await this.sig.request('stop-host-session', targeted ? { sessionId } : {}, 'host-session-status', QUIT_TIMEOUT_MS);
+      while (reply.state !== 'stopped') {
+        if (reply.state === 'failed') {
+          throw new SignallingError(reply.message ? `The host did not quit the app: ${String(reply.message)}.` : 'The host did not quit the app.');
+        }
+        reply = await this.sig.expect('host-session-status', QUIT_TIMEOUT_MS, 'stop-host-session');
       }
-      reply = await this.sig.expect('host-session-status', QUIT_TIMEOUT_MS, 'stop-host-session');
+    } finally {
+      peer?.close();
     }
   }
 
@@ -569,13 +613,13 @@ export class ConsoleStream {
   }
 
   /** Ends the stream or the start in progress on this side; false when there was none. */
-  private drop(): boolean {
+  private drop(keepPeer = false): boolean {
     const starting = this.abort;
     if (!this.pc && !starting) return false;
     this.abort = null;
     this.releaseAll();
     this.releaseExtra();
-    this.teardown();
+    this.teardown(keepPeer);
     starting?.(new SignallingError('The stream was stopped.'));
     return true;
   }
@@ -595,6 +639,7 @@ export class ConsoleStream {
     this.newestOffer = sdp;
     const next = this.renegotiating.then(async () => {
       if (this.pc !== pc || this.sig.closed || this.newestOffer !== sdp) return;
+      this.auto.clear();
       try {
         await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(sdp) });
         const answer = await pc.createAnswer();
@@ -622,7 +667,9 @@ export class ConsoleStream {
     return next;
   }
 
-  private teardown() {
+  private teardown(keepPeer = false) {
+    this.stopMeasuring?.();
+    this.stopMeasuring = undefined;
     this.run = null;
     this.sessionId = null;
     stopRumble();
@@ -635,7 +682,7 @@ export class ConsoleStream {
       this.input.onopen = null;
       this.input.onclose = null;
     }
-    this.input?.close();
+    if (!keepPeer) this.input?.close();
     this.input = null;
     if (this.control) {
       this.control.onopen = null;
@@ -647,7 +694,7 @@ export class ConsoleStream {
       this.pc.ontrack = null;
       this.pc.ondatachannel = null;
     }
-    this.pc?.close();
+    if (!keepPeer) this.pc?.close();
     this.pc = null;
   }
 }

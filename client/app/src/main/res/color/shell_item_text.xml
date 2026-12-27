@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The current destination has full ink, the others the quieter one. -->
+<!-- The active page and the destination under the remote both need full contrast. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_selected="true" android:color="?attr/glassOnSelected" />
+    <item android:state_focused="true" android:color="?attr/colorOnSurface" />
     <item android:color="?attr/colorOnSurfaceVariant" />
 </selector>

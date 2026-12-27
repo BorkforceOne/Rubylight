@@ -214,6 +214,8 @@ export interface App {
   'device-overrides'?: Record<string, Record<string, unknown>>;
   /** When Steam or Playnite last saw its game played, in seconds since the epoch; listed, never saved. */
   'last-played'?: number;
+  /** Longest playtime reported by a local store, listed but never saved. */
+  'playtime-minutes'?: number;
   /** Changes with every change to the app; listed, never saved. */
   revision?: string;
   [extra: string]: unknown;

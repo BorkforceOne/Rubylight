@@ -22,13 +22,16 @@ const NAMES: [&str; SECTOR_COUNT] = [
 ];
 
 const HELP: &str = en(
-    "Select a place, then choose what it runs. Disconnect and Quit game always count down for two seconds first, so you can still cancel.",
+    "Select a place, then choose what it runs. Leave and Quit game always count down for two seconds first, so you can still cancel.",
 );
-const LAST_WAY_OUT: &str = en("The wheel always keeps one place for Control Center or Disconnect.");
+const LAST_WAY_OUT: &str = en("The wheel always keeps one place for Control Center or Leave.");
 
 /// In the settings nothing streams: every place shows as it does on a stream that has it all.
 const EVERYTHING: WheelToggles = WheelToggles {
     controller_mouse_active: false,
+    controller_mouse_available: true,
+    screenshot_available: true,
+    disconnect_quits: false,
     virtual_keyboard_visible: false,
     stats_overlay_visible: false,
     dvr_available: true,

@@ -271,6 +271,58 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+#[test]
+fn targeted_quit_accepts_only_the_confirmed_ack_and_never_cancels_the_restored_game() {
+    use rubylight_native_api::session::GameTarget;
+    const GAME: &str = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.2";
+    let target = GameTarget::parse(GAME).unwrap();
+    for echo in [GAME, "42.30e6ba23-1050-46c1-8c28-994183afe3e0.3", ""] {
+        SENT.take();
+        let (client, server) = https_host(1, move |head| {
+            assert!(head.starts_with("GET /cancel-game?"));
+            assert!(head.contains(&format!("target={GAME}")));
+            let body = format!(
+                r#"<root status_code="200"><cancel>1</cancel><GameQuitTarget>{echo}</GameQuitTarget><currentgame>18</currentgame></root>"#
+            );
+            ("200 OK", body)
+        });
+        let result = client.cancel_game(Some(&target));
+        server.join().unwrap();
+        assert_eq!(result.is_ok_and(|ack| ack), echo == GAME);
+        let sent = SENT.take();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "cancel-game");
+        assert_eq!(sent[0].1.read, None);
+    }
+    let (client, server) = https_host(1, |_| ("404 Not Found", String::new()));
+    assert!(client.cancel_game(Some(&target)).is_err());
+    server.join().unwrap();
+    assert_eq!(SENT.take().len(), 1);
+    let mut invalid = target;
+    invalid.generation.push_str("&target=wrong");
+    assert!(matches!(
+        client.cancel_game(Some(&invalid)),
+        Err(Error::InvalidArgument(_))
+    ));
+    assert!(SENT.take().is_empty());
+}
+
+#[test]
+fn quitting_a_separate_game_after_teardown_cannot_cancel_the_foreground() {
+    use rubylight_native_api::session::GameTarget;
+    let game = GameTarget::for_stream(42, "30e6ba23-1050-46c1-8c28-994183afe3e0");
+    SENT.take();
+    let (client, server) = https_host(1, |head| {
+        assert!(head.starts_with("GET /cancel-game?"));
+        assert!(head.contains("target=42.30e6ba23-1050-46c1-8c28-994183afe3e0.stream"));
+        let body = r#"<root status_code="200"><cancel>1</cancel><GameQuitTarget>42.30e6ba23-1050-46c1-8c28-994183afe3e0.stream</GameQuitTarget><currentgame>18</currentgame></root>"#;
+        ("200 OK", body.into())
+    });
+    assert!(client.cancel_game(Some(&game)).unwrap());
+    server.join().unwrap();
+    assert_eq!(SENT.take().len(), 1);
+}
+
 // The PC answers once the game has closed, which may take longer than any read timeout.
 #[test]
 fn the_cancel_request_has_no_read_timeout() {

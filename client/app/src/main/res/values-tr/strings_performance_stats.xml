@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">CPU gönderim süresi: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">Tam kod çözme</string>
     <string name="stats_waiting">Yayın istatistikleri bekleniyor…</string>
-    <string name="stats_frame_rates">FPS: %1$s gösterilen · %2$s alınan</string>
+    <string name="stats_frame_rates">Kare hızı · gösterilen %1$s fps · alınan %2$s fps</string>
     <string name="stats_network">Ağ: %1$s ms ±%2$s · %%%3$s kayıp</string>
     <string name="stats_host">Ana bilgisayar: %1$s ms</string>
     <string name="stats_client">Kod çözme: %1$s ms · Gösterimi bekleme: %2$s ms</string>

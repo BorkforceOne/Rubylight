@@ -150,6 +150,9 @@ pub const LEGACY_FIREWALL_RULE: &str = "Butterpollo";
 pub fn start_menu_link() -> PathBuf {
     system::program_data().join("Microsoft\\Windows\\Start Menu\\Programs\\Rubylight.lnk")
 }
+pub fn password_reset_link() -> PathBuf {
+    start_menu_link().with_file_name("Reset Rubylight password.lnk")
+}
 pub fn legacy_start_menu_link() -> PathBuf {
     system::program_data().join("Microsoft\\Windows\\Start Menu\\Programs\\Butterpollo.lnk")
 }
@@ -162,10 +165,16 @@ pub fn refresh_entries(install: &Path, notes: &mut Vec<String>) {
             "The Windows Firewall rule could not be updated: {error:#}"
         )),
     }
+    shortcuts(install, notes);
+}
+/// Initial setup, repair and upgrades all install the same two local actions.
+fn shortcuts(install: &Path, notes: &mut Vec<String>) {
+    let launcher = install.join("Start Rubylight.exe");
     match system::shortcut(
         &start_menu_link(),
-        &install.join("Start Rubylight.exe"),
+        &launcher,
         "Open the Rubylight console",
+        "",
     ) {
         Ok(()) => {
             let _ = std::fs::remove_file(legacy_start_menu_link());
@@ -174,6 +183,19 @@ pub fn refresh_entries(install: &Path, notes: &mut Vec<String>) {
             "The Start menu shortcut could not be created: {error:#}"
         )),
     }
+    if let Err(error) = password_shortcut(&password_reset_link(), &launcher) {
+        notes.push(format!(
+            "The password reset shortcut could not be created: {error:#}"
+        ));
+    }
+}
+fn password_shortcut(link: &Path, launcher: &Path) -> Result<()> {
+    system::shortcut(
+        link,
+        launcher,
+        "Reset the Rubylight console password on this PC",
+        "--reset-password",
+    )
 }
 /// The service's name in Windows Services; its key stays as it was installed.
 pub fn refresh_service_name() -> Result<()> {
@@ -576,18 +598,7 @@ fn install_with(
     }
 
     progress.set("Adding Rubylight to Start and Apps…");
-    match system::shortcut(
-        &start_menu_link(),
-        &install.join("Start Rubylight.exe"),
-        "Open the Rubylight console",
-    ) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(legacy_start_menu_link());
-        }
-        Err(error) => notes.push(format!(
-            "The Start menu shortcut could not be created: {error:#}"
-        )),
-    }
+    shortcuts(&install, &mut notes);
     if plan.remove_hosts {
         let _ = std::fs::remove_dir_all(
             system::program_data().join("Microsoft\\Windows\\Start Menu\\Programs\\Vibepollo"),

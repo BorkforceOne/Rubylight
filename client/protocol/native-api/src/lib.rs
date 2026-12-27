@@ -125,6 +125,12 @@ pub mod feature {
     /// [`crate::quick_suspend`]: `GET /session/suspend`, `POST /session/suspend` and
     /// `POST /session/resume`, while Quick Suspend is on in the host's settings.
     pub const QUICK_SUSPEND: &str = "session.quick_suspend";
+    /// A guarded launch can keep one previous game paused until the new game ends.
+    pub const PAUSE_AND_PLAY: &str = "session.pause_and_play";
+    /// Paired clients with Launch and Host control can POST a GameTarget to /session/quit-game.
+    pub const TARGETED_QUIT: &str = "session.targeted_quit";
+    /// Paired clients with Launch may restore their PC for a named foreground game.
+    pub const TARGETED_END: &str = "session.targeted_end";
     /// [`crate::dvr`]: `GET /dvr`, `POST /dvr/clip`, `POST /dvr/record`, `GET /dvr/clips` and
     /// `DELETE /dvr/clips/{id}` answer: the host keeps instant-replay clips. Whether the
     /// replay buffer runs for this stream is in `GET /dvr`.

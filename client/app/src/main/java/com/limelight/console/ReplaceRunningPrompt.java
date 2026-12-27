@@ -69,7 +69,7 @@ final class ReplaceRunningPrompt {
             PlayPlan.Check check = PlayPlan.recheck(running, pc.runningGameId, pc.runningGameUuid);
             if (current == null || !page.hostUuid.equals(current.hostUuid)
                     || check == PlayPlan.Check.CHANGED || check == PlayPlan.Check.GONE && !replace
-                    || pc.hasRunningGame() && !shown.sameSession(pc)
+                    || pc.hasRunningGame() && !(replace ? shown.sameQuit(pc, running) : shown.sameSession(pc))
                     || plan.runningTitle != null && current.otherRunningTitle != null
                     && !GameAction.sameApp(running, CoverLoaders.appOf(current.otherRunningTitle,
                             current.otherRunningAppId, current.otherRunningSource))) {

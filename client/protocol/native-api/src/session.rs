@@ -3,6 +3,68 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ErrorCode;
 
+/// A specific run of a game, as seen by the device confirming Quit.
+/// Returning from another game invalidates earlier confirmations, even
+/// when the PC resumes the same process. This grants no permission.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameTarget {
+    pub app_id: u32,
+    pub generation: String,
+    pub returns: u64,
+    /// The generation identifies this device's own launch instead of the foreground game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separate: bool,
+}
+
+impl GameTarget {
+    pub fn for_stream(app_id: u32, id: &str) -> Self {
+        Self {
+            app_id,
+            generation: id.into(),
+            returns: 0,
+            separate: true,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.app_id != 0
+            && (!self.separate || self.returns == 0)
+            && crate::quick_suspend::valid_generation(&self.generation)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let (id, rest) = text.split_once('.')?;
+        let (generation, count) = rest.split_once('.')?;
+        if generation.len() != 36 {
+            return None;
+        }
+        let app_id = id.parse().ok()?;
+        let target = if count == "stream" {
+            Self::for_stream(app_id, generation)
+        } else {
+            Self {
+                app_id,
+                generation: generation.into(),
+                returns: count.parse().ok()?,
+                separate: false,
+            }
+        };
+        (target.is_valid() && target.to_string() == text).then_some(target)
+    }
+}
+
+impl std::fmt::Display for GameTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.", self.app_id, self.generation)?;
+        if self.separate {
+            f.write_str("stream")
+        } else {
+            write!(f, "{}", self.returns)
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -210,9 +272,38 @@ pub struct CouchMenu {
 
 #[cfg(test)]
 mod tests {
-    use super::{CouchMenu, CouchMenuRequest, Session};
+    use super::{CouchMenu, CouchMenuRequest, GameTarget, Session};
     use crate::capabilities::Capabilities;
     use crate::feature;
+
+    #[test]
+    fn game_target_distinguishes_a_separate_stream_from_the_foreground() {
+        let id = "894b8bf0-26b8-4efb-838e-d28159281a1b";
+        let stream = GameTarget::for_stream(17, id);
+        assert_eq!(stream.to_string(), format!("17.{id}.stream"));
+        assert_eq!(
+            GameTarget::parse(&stream.to_string()).as_ref(),
+            Some(&stream)
+        );
+        let json = serde_json::to_value(&stream).unwrap();
+        assert_eq!(json["separate"], true);
+        assert_eq!(serde_json::from_value::<GameTarget>(json).unwrap(), stream);
+        let old = format!(r#"{{"app_id":17,"generation":"{id}","returns":0}}"#);
+        let foreground: GameTarget = serde_json::from_str(&old).unwrap();
+        assert_eq!(serde_json::to_string(&foreground).unwrap(), old);
+        assert_eq!(foreground.to_string(), format!("17.{id}.0"));
+        assert_ne!(stream, foreground);
+        assert!(
+            !GameTarget {
+                returns: 1,
+                ..stream
+            }
+            .is_valid()
+        );
+        for invalid in ["separate", "17.bad.stream", &format!("017.{id}.stream")] {
+            assert!(GameTarget::parse(invalid).is_none());
+        }
+    }
 
     #[test]
     fn couch_menu_request_round_trips_and_stays_strict() {

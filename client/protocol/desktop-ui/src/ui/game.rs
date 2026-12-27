@@ -1,5 +1,5 @@
-//! A game's page: the stage with its state, Play, Favourite and Options, then how it streams beside what it
-//! is.
+//! A game's page puts the artwork, time played and game information first. Stream controls
+//! stay together under a single disclosure.
 
 use super::design_tokens as t;
 use super::dialogs::{open_game_of, picture_of};
@@ -15,6 +15,11 @@ mod rows;
 
 /// What a row of the page does when chosen.
 enum RowAct {
+    Streams {
+        panel: Id,
+        open: bool,
+    },
+    Store(u32),
     Settings(nightjar_policy::http::App),
     QuitOnLeave {
         uuid: String,
@@ -79,6 +84,9 @@ impl GameRow {
     fn mark(&self) -> Option<Icon> {
         match self.act {
             RowAct::Nothing => None,
+            RowAct::Streams { open: true, .. } => Some(Icon::Up),
+            RowAct::Streams { open: false, .. } => Some(Icon::Down),
+            RowAct::Store(_) => Some(Icon::Download),
             RowAct::CopyLink(_) => Some(Icon::Link),
             RowAct::Picture(_) => Some(Icon::Picture),
             RowAct::Shortcut(_) => Some(Icon::Plus),
@@ -130,6 +138,10 @@ impl Launcher {
             .map(|s| (s.source.as_str(), s.id.as_str()));
         let looked_up = crate::hosts::game_of(&game.title, game.game_id.as_deref(), store_ref);
         let facts_key = nightjar_policy::game_info::names::key(&looked_up.name, looked_up.steam);
+        let steam = looked_up
+            .steam
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|&id| id > 0);
         if view.hosts.facts_offered() && !view.hosts.facts_asked(&facts_key) {
             commands.push(Command::WantFacts(vec![looked_up]));
         }
@@ -149,10 +161,18 @@ impl Launcher {
             .as_ref()
             .filter(|_| problem.is_none() && state.detail.can_start)
             .map(|other| {
-                let words = trf(
-                    "{} is running. Playing this game quits it.",
-                    &[&at_sentence_start(other)],
-                );
+                // Only the PC can tell us during launch whether it can keep this game open.
+                let words = if host.info.as_ref().is_some_and(|info| {
+                    info.capabilities
+                        .has(nightjar_policy::http::Feature::PauseAndPlay)
+                }) {
+                    trf("{}, running", &[&at_sentence_start(other)])
+                } else {
+                    trf(
+                        "{} is running. Playing this game quits it.",
+                        &[&at_sentence_start(other)],
+                    )
+                };
                 Line::new(words, *ON_SURFACE_VARIANT).dot(*WARN).rows(2)
             });
         // That it ends another game is the one fact that matters then.
@@ -198,14 +218,32 @@ impl Launcher {
             Form::Desktop => space::L,
             _ => space::S,
         });
-        let facts = view.hosts.facts(&facts_key);
+        let facts = view
+            .hosts
+            .facts(&facts_key)
+            .filter(|f| about::says_something(f));
+        let personal = about::personal(source, game, steam);
+        let store = if facts.is_none_or(|f| f.steam_id.is_none())
+            && host.paired()
+            && library::has_list_access(host)
+        {
+            steam.and_then(|id| rows::store_lookup(view.hosts, id, &facts_key, commands))
+        } else {
+            None
+        };
         let page = ui.available_rect_before_wrap();
         let gap = if form == Form::Desktop {
             space::XXXL
         } else {
             space::XXL
         };
-        let about = facts.is_some_and(about::says_something);
+        let clips = self.dvr_clips.state_for(host_id).is_some_and(|open| {
+            open.clips.iter().any(|clip| {
+                clip.app_title == game.title && rubylight_native_api::dvr::valid_clip_id(&clip.id)
+            })
+        });
+        let info = facts.is_some() || !personal.is_empty() || store.is_some();
+        let about = info || clips;
         let beside = about && page.width() >= COLUMNS_FROM && !frame::is_narrow(ui.ctx());
         // iPhone Duo open and held sideways: a column at each side of its fold.
         let columns = safe_area::duo_columns(ui.ctx(), page.left(), page.right());
@@ -229,10 +267,54 @@ impl Launcher {
                 .max_rect(rect)
                 .layout(Layout::top_down(Align::Min))
         };
-        ui.scope_builder(room(left), |ui| {
-            ui.set_max_width(left.width().min(ROWS_MOST));
-            column_heading(ui, tr("Stream & controls"));
-            let rows = self.game_rows(host, source, game, &state, update, &sources);
+        if about {
+            ui.scope_builder(room(left), |ui| {
+                ui.set_max_width(left.width().min(ROWS_MOST));
+                if clips {
+                    column_heading(ui, tr("Clips"));
+                    self.clip_rows(ui, host_id, |clip| clip.app_title == game.title);
+                    ui.add_space(space::XL);
+                }
+                if info {
+                    about::show(ui, facts, personal, self.tv);
+                }
+                if let Some(store) = store {
+                    self.paint_rows(ui, &[store], host, commands);
+                    flush_group_run(ui.ctx());
+                }
+                bottom = ui.cursor().top();
+            });
+        }
+        let controls = if about && !beside {
+            right.with_min_y(bottom + space::XXL)
+        } else {
+            right
+        };
+        ui.scope_builder(room(controls), |ui| {
+            ui.set_max_width(controls.width().min(ROWS_MOST));
+            column_heading(ui, tr("Options"));
+            let mut rows = self.game_rows(host, source, game, &state, update, &sources);
+            let panel = Id::unique(("game-streams", host_id, app_id, &game.install_id));
+            let open = ui.data(|d| d.get_temp::<bool>(panel)).unwrap_or_default();
+            let at = usize::from(
+                rows.first()
+                    .is_some_and(|row| matches!(row.act, RowAct::Update { .. })),
+            );
+            rows.insert(
+                at,
+                GameRow {
+                    key: "stream".into(),
+                    label: tr("Stream settings").to_owned(),
+                    sub: None,
+                    brief: None,
+                    said: None,
+                    enabled: true,
+                    act: RowAct::Streams { panel, open },
+                },
+            );
+            if open {
+                rows.splice(at + 1..at + 1, self.stream_controls(host, &state));
+            }
             self.paint_rows(ui, &rows, host, commands);
             flush_group_run(ui.ctx());
             let end = ui.cursor().top();
@@ -240,23 +322,12 @@ impl Launcher {
                 ui,
                 &host.native.hub,
                 game.app_id,
-                left.left(),
-                left.left() + ui.available_width(),
+                controls.left(),
+                controls.left() + ui.available_width(),
                 end,
             );
-            bottom = notice.max(end);
+            bottom = bottom.max(notice.max(end));
         });
-        if let Some(facts) = facts.filter(|_| about) {
-            let right = if beside {
-                right
-            } else {
-                right.with_min_y(bottom + space::XXL)
-            };
-            ui.scope_builder(room(right), |ui| {
-                about::show(ui, facts, self.tv);
-                bottom = bottom.max(ui.min_rect().bottom());
-            });
-        }
         ui.advance_cursor_after_rect(Rect::from_min_max(page.min, pos2(page.right(), bottom)));
     }
 

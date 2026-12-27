@@ -411,7 +411,7 @@ public class PcPowerFlowTest {
             actions.startPcPower(office(), NativePcPower.Action.SHUT_DOWN, () -> api, Runnable::run, slept::add);
             latestDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             AlertDialog shown = latestDialog();
-            assertEquals(refusal, message(shown));
+            HostFailureDialog.check(shown, "Windows refused to shut down the PC", refusal);
             assertEquals(screen.getString(R.string.host_shutdown_refused_title, "Office"),
                     ((TextView) shown.findViewById(androidx.appcompat.R.id.alertTitle)).getText().toString());
         }
@@ -428,7 +428,8 @@ public class PcPowerFlowTest {
             actions.startPcPower(office(), NativePcPower.Action.RESTART, () -> api, Runnable::run, slept::add);
             latestDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             AlertDialog shown = latestDialog();
-            assertEquals(UNANSWERED, message(shown));
+            HostFailureDialog.check(shown, "Windows did not confirm the request in time; the PC may still restart",
+                    UNANSWERED);
             assertEquals(screen.getString(R.string.host_restart_unconfirmed_title, "Office"), title(shown));
 
             script("pc_power", offer(TOKEN_B, null, true), offer(null, STREAMING, true, UNANSWERED, true));
@@ -652,8 +653,8 @@ public class PcPowerFlowTest {
             ui.cameBackOn("3.3.0", null);
             assertEquals(screen.getString(R.string.host_update_old_version, "3.3.0"), message(latestDialog()));
             ui.cameBackOn("3.3.0", "Setup exited with code 1603.");
-            assertEquals(screen.getString(R.string.host_update_old_version, "3.3.0") + " Setup exited with code 1603.",
-                    message(latestDialog()));
+            String version = screen.getString(R.string.host_update_old_version, "3.3.0");
+            HostFailureDialog.check(latestDialog(), version, version + " Setup exited with code 1603.");
         }
     }
 

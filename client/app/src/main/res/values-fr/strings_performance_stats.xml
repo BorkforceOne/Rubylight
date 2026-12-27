@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">Temps de soumission CPU: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">Décodage terminé</string>
     <string name="stats_waiting">En attente des statistiques du stream…</string>
-    <string name="stats_frame_rates">FPS : %1$s affichées · %2$s reçues</string>
+    <string name="stats_frame_rates">Fréquence · %1$s fps affichés · %2$s fps reçus</string>
     <string name="stats_network">Réseau : %1$s ms ±%2$s · perte %3$s %%</string>
     <string name="stats_host">Hôte : %1$s ms</string>
     <string name="stats_client">Décodage : %1$s ms · Attente d’affichage : %2$s ms</string>
@@ -22,8 +22,8 @@
     <string name="hardware_gpu_memory">VRAM : %1$s Mo (%2$s %%)</string>
     <string name="hardware_gpu_encoder_summary">Encodeur %1$s%%</string>
     <string name="hardware_gpu_encoder">Encodeur vidéo : %1$s%%</string>
-    <string name="stats_video">Vidéo : %1$s Mbit/s</string>
-    <string name="stats_video_wire">Vidéo : %1$s Mbit/s · %2$s sur le réseau</string>
+    <string name="stats_video">Vidéo : %1$s Mbps</string>
+    <string name="stats_video_wire">Vidéo : %1$s Mbps · %2$s sur le réseau</string>
     <string name="stats_host_send">Hôte : %1$s ms · %2$s avec envoi</string>
     <string name="stats_capture_to_display">De la capture à l’affichage : %1$s ms (±%2$s ms)</string>
 </resources>

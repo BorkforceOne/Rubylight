@@ -6,6 +6,7 @@
  * layer wins, so the chain reads winner first: game on device, game, device, host. The keys are
  * the ones the catalog marks `override_allowed` (rust/core/config/settings.toml).
  */
+import { showField, storeField } from '../../lib/stream-units';
 import { linuxHost } from '../../lib/platform';
 import { schema } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
@@ -128,11 +129,13 @@ export function shown(setting: Setting, value: unknown): string {
     if (setting.defaultText && sameValue(value, setting.default)) return setting.defaultText;
     const number = toNumber(value);
     if (number === null) return toText(value);
-    return control.presets?.find((preset) => preset.value === number)?.label ?? withUnit(number, control.unit);
+    return control.presets?.find((preset) => preset.value === number)?.label ?? withUnit(Number(showField(setting.key, String(number))), control.unit);
   }
   const text = toText(value).trim();
-  if (control.kind === 'text' && control.presets) return control.presets.find((preset) => preset.value === text)?.label ?? text;
-  return text;
+  const choiceName = control.kind === 'text' && control.presets?.find((preset) => preset.value === text)?.label;
+  if (choiceName) return choiceName;
+  const shown = showField(setting.key, text);
+  return setting.key === 'packet_pacing' && toNumber(text) !== null ? `${shown} Mbps` : shown;
 }
 
 /** A layer's stored value as its control holds it: `''` is "not set here". */
@@ -143,12 +146,12 @@ export function controlText(setting: Setting, value: unknown): string {
     return on === null ? toText(value) : on ? 'on' : 'off';
   }
   if (setting.control.kind === 'select') return choice(setting, toText(value));
-  return toText(value);
+  return showField(setting.key, toText(value));
 }
 
 /** What a control's text stores; `undefined` clears the layer's value, so the next layer decides. */
 export function storedValue(setting: Setting, text: string): string | number | boolean | undefined {
-  const value = text.trim();
+  const value = storeField(setting.key, text.trim());
   if (value === '') return undefined;
   if (setting.control.kind === 'toggle') return value === 'on';
   if (setting.control.kind === 'number') return toNumber(value) ?? undefined;

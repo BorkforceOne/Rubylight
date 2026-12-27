@@ -27,8 +27,8 @@ const alts: Record<string, Text> = {
     de: 'Nightjar auf dem Handy: Das letzte Spiel, Racing Game, füllt die obere Hälfte der Startseite, mit dem Knopf „Fortsetzen“. Darunter stehen die zuletzt gespielten Spiele.',
   },
   'handheld-center': {
-    en: 'The Control Center over the running game on a handheld: eight sections from Quick to Power, then keyboard, mouse, overlay, touch mode and shortcuts, and at the bottom Return to stream, Disconnect and Quit game.',
-    de: 'Das Kontrollzentrum über dem laufenden Spiel auf einem Handheld: acht Bereiche von „Schnell“ bis „Ein/Aus“, darunter Tastatur, Maus, Overlay, Touch-Modus und Kürzel, unten „Zurück zum Stream“, „Trennen“ und „Spiel beenden“.',
+    en: 'The Control Center over a game on a handheld, with keyboard, mouse and overlay shortcuts above the buttons for returning to the stream or leaving the game.',
+    de: 'Das Kontrollzentrum über einem Spiel auf einem Handheld. Unter den Kürzeln für Tastatur, Maus und Overlay kannst du zum Stream zurückkehren oder das Spiel verlassen.',
   },
   'tv-home': {
     en: 'Nightjar on a TV: the last game, Racing Game, fills the whole screen. The Resume button is selected, and the recently played games are in a row below.',
@@ -43,8 +43,8 @@ const alts: Record<string, Text> = {
     de: 'Das Controller-Studio am Computer: Eine Zeichnung des angeschlossenen PlayStation-Controllers zeigt die gedrückte Taste, den rechten Stick und den Trigger, daneben steht die Kennlinie des Sticks.',
   },
   'console-home': {
-    en: 'Rubylight’s settings page on the PC: Racing Game is playing on the living room TV in 4K at 60 fps, with buttons to disconnect, suspend or quit it, and the games below.',
-    de: 'Die Einstellungsseite von Rubylight auf dem PC: Racing Game läuft auf dem Wohnzimmer-TV in 4K mit 60 fps, mit Knöpfen zum Trennen, Pausieren und Beenden, darunter die Spiele.',
+    en: 'Rubylight Home shows Racing Game on the living room TV in 4K at 60 fps. The controls to leave, pause or quit the game sit above the library.',
+    de: 'Rubylights Startseite zeigt Racing Game auf dem Wohnzimmer-TV in 4K mit 60 fps. Über der Bibliothek kannst du das Spiel verlassen, pausieren oder beenden.',
   },
 }
 

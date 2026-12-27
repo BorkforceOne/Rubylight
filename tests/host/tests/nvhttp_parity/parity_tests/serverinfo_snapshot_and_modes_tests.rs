@@ -91,6 +91,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <ControllerPreparation>1</ControllerPreparation>\
              <VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>\
              <PairingGuide>1</PairingGuide>\
+             <GameQuitTarget>none</GameQuitTarget>\
              <PowerActionVersion>1</PowerActionVersion>\
              <SleepSupported>{sleep}</SleepSupported>\
              <SleepAllowed>0</SleepAllowed>\
@@ -387,8 +388,10 @@ async fn successful_launch_and_resume_xml_include_driver_readiness_and_the_calle
     for (reply, resume) in [("gamesession", false), ("resume", true)] {
         for ready in [false, true] {
             let url = "rtspenc://[::1]:48010";
+            let f = Fixture::new();
+            let launch = f.launch(f.client(u32::MAX), Role::Stream);
             let root = document(launch_response(
-                Ok((reply.into(), url.into(), None)),
+                Ok(started(&f.host, &launch, None, reply, url.into())),
                 1,
                 reply,
                 resume,

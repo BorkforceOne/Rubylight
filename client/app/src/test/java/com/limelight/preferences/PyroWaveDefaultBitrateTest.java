@@ -4,11 +4,9 @@ import android.app.Application;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.preference.ListPreference;
-import android.preference.Preference;
 import android.preference.PreferenceManager;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.ListView;
 import android.widget.TextView;
 
 import com.limelight.R;
@@ -188,7 +186,7 @@ public class PyroWaveDefaultBitrateTest {
 
             chooseCodec(video, "forceh265");
             assertEquals(List.of("2000 Mbps", "2000 Mbps"), shownAndMost(video));
-            assertEquals("2000 Mbps", String.valueOf(video.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING).getSummary()));
+            assertTrue(String.valueOf(video.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING).getSummary()).endsWith("2000 Mbps"));
             assertEquals(2_000_000, PreferenceConfiguration.readPreferences(app, "a-pc", TestHosts.rubylight()).bitrate);
             assertEquals("still saved", 5_000_000, prefs().getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));
 
@@ -256,18 +254,17 @@ public class PyroWaveDefaultBitrateTest {
         ShadowLooper.idleMainLooper();
     }
 
-    /** What the bitrate row says, and what it says with its slider moved to the end and not let go. */
+    /** Opening Manual exposes the slider and its current codec limit without committing a choice. */
     private static List<String> shownAndMost(StreamSettings.SettingsFragment video) {
-        Preference bitrate = video.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING);
-        View row = bitrate.getView(null, new ListView(video.getActivity()));
-        TextView value = row.findViewById(android.R.id.summary);
+        BitrateSeekBarPreference bitrate = (BitrateSeekBarPreference) video.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING);
+        View dialog = bitrate.onCreateDialogView();
+        dialog.findViewWithTag(BitrateSeekBarPreference.Mode.MANUAL).performClick();
+        TextView value = ReflectionHelpers.getField(bitrate, "valueText");
+        StepSlider slider = ReflectionHelpers.getField(bitrate, "seekBar");
         String shown = value.getText().toString();
-        StepSlider slider = row.findViewById(R.id.settings_slider);
         KeyEvent right = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT);
         while (slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, right));
-        String most = value.getText().toString();
-        ReflectionHelpers.setField(bitrate, "moved", null);
-        return List.of(shown, most);
+        return List.of(shown, value.getText().toString());
     }
 
     @Test

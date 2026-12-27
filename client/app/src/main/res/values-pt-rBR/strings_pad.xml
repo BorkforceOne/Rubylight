@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Botões do controle</string>
     <string name="pad_edit_auto_hide_desktop">Ocultar automaticamente em sessões de Área de trabalho</string>
     <string name="pad_haptic_title">Resposta tátil</string>
-    <string name="pad_haptic_inherit">Padrão</string>
+    <string name="pad_haptic_inherit">Usar padrão</string>
     <string name="pad_haptic_off">Desativado</string>
     <string name="pad_haptic_light">Leve</string>
     <string name="pad_haptic_medium">Médio</string>

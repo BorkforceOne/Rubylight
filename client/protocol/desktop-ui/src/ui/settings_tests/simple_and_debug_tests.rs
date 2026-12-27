@@ -99,8 +99,8 @@ fn a_pc_without_display_modes_offers_only_the_virtual_display_switch() {
         (kept.host_display, kept.virtual_display),
         (HostDisplay::HostDefault, false)
     );
-    assert_eq!(row_words(&f, row), ["Use PC setting", "Reset"]);
-    click_value(&mut f, row, "Reset");
+    assert_eq!(row_words(&f, row), ["Use PC setting", "Use default"]);
+    click_value(&mut f, row, "Use default");
     assert_eq!(f.l.edit_settings.host_display, HostDisplay::Exclusive);
     click_value(&mut f, row, "Use PC setting");
     assert!(
@@ -110,7 +110,7 @@ fn a_pc_without_display_modes_offers_only_the_virtual_display_switch() {
     );
     click_last(&mut f, "Virtual display");
     f.settle();
-    assert_eq!(row_words(&f, row), ["Virtual display", "Reset"]);
+    assert_eq!(row_words(&f, row), ["Virtual display", "Use default"]);
     assert!(!shows(&f, note), "a choice made here clears it");
 }
 
@@ -351,7 +351,7 @@ fn recommended_rows_remove_static_preview_strip_and_contextualize_details_on_int
     f.l.tearing_supported = true;
     f.l.hdr_display = true;
     f.l.settings_view.hdr_probed = true;
-    f.l.settings_view.section = "Recommended";
+    f.l.settings_view.section = "Quick settings";
     f.settle();
 
     // No static top preview strip duplicating Pacing / Video fit / HDR above the controls.
@@ -713,14 +713,14 @@ fn a_lowest_latency_kept_from_before_reads_as_auto() {
 fn the_setup_section_shows_the_simple_layer_and_back_applies_it() {
     let mut f = settings_with(Settings::default());
     f.l.tearing_supported = true;
-    f.l.settings_view.section = "Recommended";
+    f.l.settings_view.section = "Quick settings";
     f.settle();
     for row in [
         "Stream smoothness",
         "Picture quality",
         "Screen",
         "HDR",
-        "Console mode",
+        "Bitrate",
         "Reset stream settings",
     ] {
         assert!(shows(&f, row), "{row} is not drawn: {:?}", f.drawn);
@@ -812,7 +812,7 @@ fn custom_recommended_rows_reset_independently_even_when_auto_was_last_chosen() 
         fps: 90,
         ..Settings::default()
     });
-    f.l.settings_view.section = "Recommended";
+    f.l.settings_view.section = "Quick settings";
     f.settle();
     for row in ["Stream smoothness", "Picture quality"] {
         assert!(row_words(&f, row).contains(&"Custom"));
@@ -834,7 +834,7 @@ fn recommended_row_reset_reapplies_simple_profile_without_corrupting_to_custom()
     f.l.tearing_supported = true;
     f.l.hdr_display = true;
     f.l.settings_view.hdr_probed = true;
-    f.l.settings_view.section = "Recommended";
+    f.l.settings_view.section = "Quick settings";
     f.settle();
 
     // Pick Smoothest, then click per-row Reset on Stream smoothness.
@@ -964,14 +964,24 @@ fn settings_search_finds_recommended_rows_from_any_section_only_on_main_settings
         f.l.settings_view.found
     );
 
-    // Layered settings (PC/game/profile) have no Recommended section and must not leak its rows in search.
+    f.l.settings_view.query.clear();
+    in_section(&mut f, "App");
+    assert!(shows(&f, "Startup screen"));
+    assert!(!shows(&f, "Console mode"));
+    f.l.settings_view.query = "console mode".into();
+    f.settle();
+    assert!(
+        shows(&f, "Startup screen"),
+        "legacy search finds the picker"
+    );
+    // Scoped settings have neither Quick settings nor App. Search respects those limits.
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.l.settings_view.query = "console mode".into();
     f.settle();
     assert!(
-        !shows(&f, "Console mode"),
-        "layered search must not leak Recommended rows: {:?}",
+        !shows(&f, "Startup screen"),
+        "layered search must not leak App rows: {:?}",
         f.drawn
     );
     assert_eq!(f.l.settings_view.found[0], 0);
@@ -988,10 +998,10 @@ fn resolution_offers_native_aspect_scales_and_windowed_launcher_saves_live() {
     };
     f.l.settings_view.section = "Video";
     f.settle();
-    click_value(&mut f, "Resolution", "Native (3024x1964)");
-    assert!(shows(&f, "Native 75% (2268x1474)"), "{:?}", f.drawn);
-    assert!(shows(&f, "Native 50% (1512x982)"), "{:?}", f.drawn);
-    click_last(&mut f, "Native 75% (2268x1474)");
+    click_value(&mut f, "Resolution", "Native (3024 × 1964)");
+    assert!(shows(&f, "Native 75% (2268 × 1474)"), "{:?}", f.drawn);
+    assert!(shows(&f, "Native 50% (1512 × 982)"), "{:?}", f.drawn);
+    click_last(&mut f, "Native 75% (2268 × 1474)");
     f.settle();
     assert_eq!(
         (
@@ -1008,7 +1018,7 @@ fn resolution_offers_native_aspect_scales_and_windowed_launcher_saves_live() {
             &f.l.display,
             crate::glyphs::Style::Xbox
         ),
-        "Native 75% (2268x1474)"
+        "Native 75% (2268 × 1474)"
     );
     assert!(
         simple_state(
@@ -1065,6 +1075,13 @@ fn row_counts_at_defaults() {
         }
         in_section(&mut f, section);
         let rows = f.l.settings_view.drawn.len();
+        assert!(
+            f.l.settings_view.drawn.iter().all(|(id, _)| !matches!(
+                *id,
+                "steamgriddb_key" | "igdb_client_id" | "igdb_client_secret"
+            )),
+            "a first visit should not request developer credentials"
+        );
         total += rows;
         println!(
             "{section:18} {rows:3} {:?}",
@@ -1079,7 +1096,8 @@ fn row_counts_at_defaults() {
     assert_eq!(total, ROWS_AT_DEFAULTS, "rows shown at the defaults");
 }
 
-/// The main settings' rows at their defaults, every fold open, the new "Show debug settings" included.
+/// At defaults, including Quick settings' borrowed rows with every fold open.
+/// SteamGridDB setup and the IGDB client ID are now shown only on request or for saved accounts.
 /// Each platform lists only the rows its build can use, so the number is its own: Linux has the
 /// renderer and display output, Windows the updates, and macOS three for its keyboard, wheel and
 /// mouse, but no Fractional V-Sync.
@@ -1294,17 +1312,24 @@ fn the_igdb_secret_is_left_out_until_the_client_id_is_set() {
     let (label, reason) = ("IGDB client secret", "Not used without IGDB client ID");
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
-    assert!(!shows(&f, label), "{:?}", f.drawn);
+    in_section(&mut f, "Expert");
+    assert!(
+        !shows(&f, label) && !shows(&f, "IGDB client ID") && !shows(&f, "SteamGridDB API key"),
+        "{:?}",
+        f.drawn
+    );
     f.l.game_info_keys.igdb_client_id = "id".into();
     f.settle();
     assert!(shows(&f, label), "{:?}", f.drawn);
     let mut f = settings_with(Settings::default());
     f.l.game_info_keys.igdb_client_secret = "secret".into();
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
+    in_section(&mut f, "Expert");
     assert!(shows(&f, label) && shows(&f, reason), "{:?}", f.drawn);
     let mut f = settings_with(Settings::default());
+    f.l.settings_view.query = "game info".into();
+    f.settle();
+    assert!(!shows(&f, label) && !shows(&f, "IGDB client ID") && !shows(&f, "SteamGridDB API key"));
     f.l.settings_view.query = label.to_lowercase();
     f.settle();
     assert!(
@@ -1324,7 +1349,7 @@ fn a_row_set_back_to_its_default_stays_while_its_field_has_focus() {
     f.ctx.enable_accesskit();
     f.l.game_info_keys.igdb_client_secret = "secret".into();
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
+    in_section(&mut f, "Expert");
     assert!(shows(&f, label), "held by its secret: {:?}", f.drawn);
     let field = f
         .access
@@ -1344,8 +1369,9 @@ fn a_row_set_back_to_its_default_stays_while_its_field_has_focus() {
     );
     assert!(f.ctx.text_edit_focused(), "the field has focus");
     // Cleared while it keeps focus: the row stays, the caret with it.
+    let mut commands = Vec::new();
     for _ in 0..12 {
-        f.press(egui::Key::Backspace);
+        commands.extend(f.press(egui::Key::Backspace));
     }
     assert!(
         f.l.game_info_keys.igdb_client_secret.is_empty(),
@@ -1357,9 +1383,11 @@ fn a_row_set_back_to_its_default_stays_while_its_field_has_focus() {
         "kept while in use: {:?}",
         f.drawn
     );
-    // Focus leaves: the row does nothing without the client ID and holds nothing, so it goes.
+    // The opt-out is saved while the empty field still has focus.
+    assert!(commands.iter().any(
+        |c| matches!(c, Command::SetGameInfoKeys(keys) if keys.igdb_client_secret.is_empty())
+    ));
     f.press(egui::Key::Escape);
-    f.settle();
     assert!(!f.ctx.text_edit_focused());
     assert!(!shows(&f, label), "gone once focus left: {:?}", f.drawn);
 }

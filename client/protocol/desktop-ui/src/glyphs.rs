@@ -230,7 +230,7 @@ pub fn chord(chord: Chord, without_nightjar_keys: bool) -> Vec<Piece> {
         if !pieces.is_empty() {
             pieces.push(Piece::Plus);
         }
-        pieces.push(Piece::Key(tr(cap.as_ref()).to_owned()));
+        pieces.push(Piece::Key(Chord::keycap(cap).to_owned()));
     }
     pieces
 }

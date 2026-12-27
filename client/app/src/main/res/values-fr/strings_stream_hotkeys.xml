@@ -19,7 +19,7 @@
     <string name="key_cap_del">Suppr</string>
     <string name="stream_hotkey_unsupported">Touche non prise en charge : %1$s</string>
     <string name="stream_hotkey_repeated">Touche répétée : %1$s</string>
-    <string name="stream_hotkey_action_quit">Se déconnecter</string>
+    <string name="stream_hotkey_action_quit">Quitter</string>
     <string name="stream_hotkey_action_capture">Libérer ou capturer les entrées</string>
     <string name="stream_hotkey_action_overlay">Superposition des performances</string>
     <string name="stream_hotkey_action_stream_menu">Centre de contrôle</string>

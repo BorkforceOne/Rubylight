@@ -10,6 +10,7 @@ import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
+import com.limelight.preferences.StreamLayers;
 import com.limelight.utils.LaunchSource;
 import com.limelight.ui.ConnectingScreen;
 import android.content.ComponentName;
@@ -36,6 +37,7 @@ final class GameRecovery {
     private Intent pendingRecoveryIntent;
 
     private static final String EXTRA_OUTPUT_RESUME_ONLY = "rubylight.outputResumeOnly";
+    private static final String EXTRA_GUARDED_RESUME = "rubylight.guardedResume";
 
     // This start joins the game the PC runs, also another device's. Only the press that asked for it does.
     static final String EXTRA_JOIN_RUNNING = Game.EXTRA_JOIN_RUNNING;
@@ -88,10 +90,20 @@ final class GameRecovery {
         game.conn.setMicrophoneMuted(game.getIntent().getBooleanExtra(Game.EXTRA_MICROPHONE_MUTED, false));
     }
 
+    // Permission to pause another game belongs to a single press, even if the connection
+    // failed before the host answered. Every handoff can only rejoin the requested game.
+    static void consumePauseAndPlay(Intent again) {
+        if (again.hasExtra(Game.EXTRA_PAUSE_AND_PLAY)) {
+            again.removeExtra(Game.EXTRA_PAUSE_AND_PLAY);
+            again.putExtra(EXTRA_GUARDED_RESUME, true);
+        }
+    }
+
     /** The stream started again, {@code why} (a {@link LaunchSource}); the log keeps the start that opened it. */
     private Intent createStreamHandoffIntent(String why) {
         rememberMicrophoneMute();
         Intent again = LaunchSource.put(new Intent(game.getIntent()), LaunchSource.again(why, game.getIntent()));
+        consumePauseAndPlay(again);
         // The game this start replaced may be long gone: another device's could be running by now.
         again.removeExtra(Game.EXTRA_REPLACED_APP_NAME);
         // Only a resume after the user's trip carries them; any other start spends the budget it has.
@@ -326,6 +338,7 @@ final class GameRecovery {
     }
 
     boolean isResumeOnlyStream() {
+        if (game.getIntent().getBooleanExtra(EXTRA_GUARDED_RESUME, false)) return true;
         // After a Windows session switch the game is usually gone with the old session: start it again.
         if (game.getIntent().getBooleanExtra(EXTRA_RECOVERY_RELAUNCH, false)) return false;
         return NightjarPolicyJni.recoveryIsResumeOnly(
@@ -411,6 +424,7 @@ final class GameRecovery {
      */
     void onStreamConnected(long now) {
         connectedAt = now - connectedBeforeTrip;
+        GameVideoRecovery.connected(game);
         game.bitrateHandler.removeCallbacks(game.recoveryTimeout);
         String host = game.getIntent().getStringExtra(Game.EXTRA_HOST);
         if (host == null) return;
@@ -504,6 +518,7 @@ final class GameRecovery {
         rememberMicrophoneMute();
         Intent again = LaunchSource.put(new Intent(game.getIntent()), LaunchSource.again(LaunchSource.RECONNECT, game.getIntent()))
                 .putExtra(Game.EXTRA_PACKED_OFF, true);
+        consumePauseAndPlay(again);
         // Read and cleared when this start was configured; the same press still stands.
         if (joinedRunning) again.putExtra(EXTRA_JOIN_RUNNING, true);
         startReconnect(false, again, false, game.getString(R.string.conn_establishing_msg));
@@ -716,6 +731,16 @@ final class GameRecovery {
 
     /** {@code immediate}: no delay before the attempt (it still spends one); a network came back. */
     boolean tryAutomaticRecovery(boolean packedOff, boolean immediate) {
+        return tryAutomaticRecovery(packedOff, immediate, null);
+    }
+
+    /** Called only for a local decoder or renderer failure, never for a host or network error. */
+    boolean tryVideoRecovery() {
+        int[] picture = GameVideoRecovery.plan(game, joinedRunning);
+        return picture != null && tryAutomaticRecovery(false, false, picture);
+    }
+
+    private boolean tryAutomaticRecovery(boolean packedOff, boolean immediate, int[] picture) {
         if (game.prefConfig == null || (!packedOff && !game.prefConfig.autoReconnect) || game.displayedFailureDialog ||
                 (!game.connected && !game.connecting) || !game.foreground || game.isFinishing() || game.isDestroyed() ||
                 game.app == null || game.app.getRole() != NvApp.Role.STREAM || game.app.isControlAction()) return false;
@@ -740,7 +765,11 @@ final class GameRecovery {
         putSessionBitrate(retry, true);
         // Only a drop after video marks the chain; a restart before it (packed chroma) carries what it had.
         if (videoStarted()) retry.putExtra(EXTRA_RECOVERY_VIDEO, true);
-        if (relaunchesNext()) retry.putExtra(EXTRA_RECOVERY_RELAUNCH, true);
+        if (picture != null) {
+            GameVideoRecovery.prepare(retry, picture);
+        } else if (relaunchesNext() && !retry.getBooleanExtra(EXTRA_GUARDED_RESUME, false)) {
+            retry.putExtra(EXTRA_RECOVERY_RELAUNCH, true);
+        }
         return queueAutomaticRecovery(retry, packedOff, false, immediate);
     }
 
@@ -902,6 +931,9 @@ final class GameRecovery {
         // reconnect screen says it waits for the network, and offers Cancel.
         boolean holds = !tripResume && !immediate;
         if (holds) beginHoldIfVideo();
+        // Snapshot what failed before stopConnection clears the connection and session settings.
+        final StreamLayers.Result layers = game.prefConfig == null ? null : game.prefConfig.layers;
+        final int trialBitrate = layers == null ? 0 : GameStreamTips.trialBitrate(game);
         game.displayedFailureDialog = true;
         game.touchInput.setInputGrabState(false);
         game.streamConnection.stopConnection();
@@ -930,6 +962,9 @@ final class GameRecovery {
                 try {
                     // Never overlap the native global connection with a previous stop.
                     if (stopping != null) stopping.join(10000);
+                    if (layers != null && recoveryGeneration == recovery && (stopping == null || !stopping.isAlive())) {
+                        GameVideoRecovery.restoreTrial(game.getApplicationContext(), retry, layers, trialBitrate);
+                    }
                     waitForRouteToHost(routeHost, routePort, deadlineFrom + windowMs, recovery);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -1038,7 +1073,8 @@ final class GameRecovery {
                 || reason == R.string.startup_launch_cancelled || reason == R.string.input_only_other_game
                 || reason == R.string.guest_game_ended || reason == R.string.guest_blocked
                 || reason == R.string.guest_nothing_to_join) return Actions.BACK;
-        if (decoderFailed || reason == R.string.startup_host_resolution_unsupported
+        if (decoderFailed) return Actions.BACK;
+        if (reason == R.string.startup_host_resolution_unsupported
                 || reason == R.string.startup_device_resolution_unsupported) return Actions.SETTINGS;
         if (reason == R.string.startup_invalid_host || reason == R.string.startup_permission_denied
                 || reason == R.string.continue_here_browser_stream || reason == R.string.stream_stop_timeout
@@ -1070,6 +1106,10 @@ final class GameRecovery {
 
     void showReconnectDialog(int title, String message) {
         showFailure(title, message, Actions.ALL);
+    }
+
+    void showVideoFailure(String message) {
+        showFailure(R.string.conn_terminated_title, message, Actions.RETRY);
     }
 
     private void showFailure(int title, String message, Actions actions) {

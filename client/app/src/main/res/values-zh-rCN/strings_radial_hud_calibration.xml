@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">长按 Start 快捷轮盘</string>
-    <string name="summary_gamepad_radial_wheel">按住 Start 约 0.4 秒打开 8 扇区快捷轮盘，快速调用控制中心、鼠标模式、键盘、性能层切换、截图、保存片段、麦克风静音及可取消断开。短按仍正常传给游戏，关闭时零额外延迟。</string>
+    <string name="summary_gamepad_radial_wheel">按住开始键约 0.4 秒可打开控制中心快捷操作。松开即可执行所选操作。短按仍会发送到游戏。</string>
     <string name="radial_wheel_control_center">控制\n中心</string>
     <string name="radial_wheel_mouse">鼠标</string>
     <string name="radial_wheel_keyboard">键盘</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">麦克风静音</string>
     <string name="radial_wheel_mic_unmute">取消\n静音</string>
     <string name="radial_wheel_save_clip">保存片段</string>
-    <string name="radial_wheel_disconnect">断开连接</string>
+    <string name="radial_wheel_disconnect">离开</string>
     <string name="radial_wheel_cancel">取消</string>
     <string name="radial_wheel_release_to_run">松开 Start 执行</string>
     <string name="radial_wheel_flick_hint">拨动摇杆或方向键</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">详细</string>
     <string name="hud_style_classic">经典</string>
     <string name="hud_metrics_heading">显示指标</string>
-    <string name="hud_metric_fps">帧率 (FPS)</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">解码耗时 (ms)</string>
     <string name="hud_metric_bitrate">码率</string>
     <string name="hud_metric_rtt_loss">延迟与丢帧</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">不可用</string>
     <string name="wheel_places_title">轮盘上的位置</string>
     <string name="wheel_places_summary">选择八个位置各放什么：轮盘操作、Alt+Tab 等内置快捷键、控制中心磁贴、已保存的快捷键，或留空。</string>
-    <string name="wheel_places_help">选择一个位置，然后选择它执行的操作。“断开连接”和“退出游戏”总会先倒计时两秒，期间仍可取消。</string>
-    <string name="wheel_places_last_way_out">轮盘始终保留一个位置给控制中心或断开连接。</string>
+    <string name="wheel_places_help">选择一个位置，然后选择它执行的操作。“离开”和“退出游戏”总会先倒计时两秒，期间仍可取消。</string>
+    <string name="wheel_places_last_way_out">轮盘始终保留一个位置给控制中心或离开。</string>
     <string name="wheel_places_windows">Windows 推荐布局</string>
     <string name="wheel_places_actions">轮盘操作</string>
     <string name="wheel_places_built_in">内置快捷键</string>

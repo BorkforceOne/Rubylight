@@ -73,7 +73,7 @@ impl Page {
             Page::Editor(draft) if draft.id.is_some() => tr("Edit shortcut"),
             Page::Editor(_) => tr("New shortcut"),
             Page::Confirm(exit) => tr(exit.label()),
-            Page::ConfirmDisconnect => tr("Disconnect"),
+            Page::ConfirmDisconnect => tr("Leave"),
             Page::ConfirmUpdateHost { .. } => tr("Update host"),
         }
     }
@@ -299,7 +299,7 @@ pub const ASSIGNABLE: [(&str, &str); 13] = [
     ("clipboard_receive", en("Get clipboard")),
     ("server_commands", en("PC commands")),
     ("native_page", en("Session and graphics")),
-    ("disconnect", en("Disconnect")),
+    ("disconnect", en("Leave")),
     ("quit_game", en("Quit game")),
 ];
 
@@ -326,8 +326,9 @@ pub fn label(id: &str) -> &'static str {
         "clipboard_receive" => tr("Get clipboard"),
         "server_commands" => tr("PC commands"),
         "native_page" => tr("Session and graphics"),
-        "suspend_game" => tr("Suspend game"),
+        "suspend_game" => tr("Pause"),
         "resume_game" => tr("Resume game"),
+        "reconnect" => tr("Reconnect"),
         "save_clip" => tr("Save clip"),
         "record" => tr("Start recording"),
         "party_mix" => tr("Party audio"),
@@ -348,6 +349,7 @@ pub fn icon(id: &str) -> Icon {
         "shortcuts" => Icon::Shortcut,
         "microphone" => Icon::Microphone,
         "bitrate" => Icon::Gauge,
+        "reconnect" => Icon::Reconnect,
         "clipboard_send" => Icon::ClipboardUp,
         "clipboard_receive" => Icon::ClipboardDown,
         "server_commands" => Icon::Terminal,
@@ -480,6 +482,48 @@ pub fn row_tile(id: &str) -> Option<AppTile<'static>> {
 /// A card's own id, so the focus finds it again the next time the Control Center opens.
 pub fn card_id(id: &str) -> egui::Id {
     egui::Id::unique(("control-center-card", id))
+}
+
+/// Shortcuts to cards in the same dock. More opens its full module rail.
+pub fn primary_cards(
+    ui: &mut Ui,
+    dock: &Dock,
+    saved: &Shortcuts,
+    hotkey: Option<Hotkey>,
+    focus_first: bool,
+    platform: HostPlatform,
+) -> Option<Chosen> {
+    let mut picked = None;
+    cards::grid(ui, dock.primary.len() + 1, |ui, index, width| {
+        let (response, choice) = if let Some(cell) = dock.primary.get(index) {
+            (tile(ui, cell, saved, width, platform), chosen(cell))
+        } else {
+            let more = cards::Card {
+                icon: Some(Icon::More),
+                label: tr("More"),
+                state: None,
+                on: None,
+                cap: None,
+            };
+            (
+                cards::card(ui, card_id("more"), width, &more),
+                Chosen::Tile("more"),
+            )
+        };
+        if focus_first && index == 0 {
+            response.request_focus();
+            response.ctx.request_repaint();
+        }
+        if response.clicked() {
+            response.request_focus();
+            picked = Some(choice);
+        }
+    });
+    hotkey
+        .and_then(|key| dock.hotkey(key))
+        .and_then(|(module, index)| dock.page(module)?.cards.get(index))
+        .map(chosen)
+        .or(picked)
 }
 
 /// The chosen module's tiles two to a row, then the rows that lead one level down.
@@ -710,7 +754,7 @@ pub fn dock_footer_with_policy(
                             ui,
                             width,
                             Some(Icon::Power),
-                            tr("Leave and quit"),
+                            tr("Quit game"),
                             keys.as_deref(),
                             Tone::Danger,
                         )
@@ -719,7 +763,7 @@ pub fn dock_footer_with_policy(
                             ui,
                             width,
                             Some(Icon::Leave),
-                            tr("Disconnect"),
+                            tr("Leave"),
                             keys.as_deref(),
                             Tone::Quiet,
                         )
@@ -754,15 +798,15 @@ pub fn confirm_disconnect(ui: &mut Ui, disconnect_quits: bool, focus_first: bool
     if disconnect_quits {
         ask(
             ui,
-            tr("This game is set to quit on disconnect. Unsaved progress will be lost."),
-            tr("Leave and quit"),
+            tr("This game is set to quit when you leave. Unsaved progress will be lost."),
+            tr("Quit game"),
             focus_first,
         )
     } else {
         ask(
             ui,
             tr("Nightjar won’t quit the game. You can resume if the PC keeps the session open."),
-            tr("Disconnect"),
+            tr("Leave"),
             focus_first,
         )
     }

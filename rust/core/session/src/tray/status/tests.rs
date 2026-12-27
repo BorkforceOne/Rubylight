@@ -1,4 +1,5 @@
 //! Tests for the tray colors, badge compositing, contrast and menu.
+use super::super::TEST_GAME;
 use super::*;
 
 const SIZES: [usize; 4] = [16, 24, 32, 48];
@@ -251,7 +252,7 @@ fn actions(items: &[Item]) -> Vec<(Action, bool)> {
 
 #[test]
 fn the_menu_leads_with_the_status_and_keeps_every_entry() {
-    let items = menu(Status::Streaming, Some("Portal 2"), false);
+    let items = menu(Status::Streaming, Some(("Portal 2", TEST_GAME)), false);
     assert_eq!(items[0], Item::Header("Streaming Portal 2".into()));
     assert_eq!(items[1], Item::Separator);
     assert_eq!(
@@ -260,7 +261,7 @@ fn the_menu_leads_with_the_status_and_keeps_every_entry() {
             (Action::Open, true),
             (Action::PairDevice, true),
             (Action::EnterPin, true),
-            (Action::QuitApp, true),
+            (Action::QuitApp(Some(TEST_GAME)), true),
             (Action::StopSessions, true),
             (Action::CheckUpdates, true),
             (Action::BackupSettings, true),
@@ -276,7 +277,7 @@ fn the_menu_leads_with_the_status_and_keeps_every_entry() {
             matches!(
                 item,
                 Item::Entry {
-                    action: Action::QuitApp,
+                    action: Action::QuitApp(Some(_)),
                     ..
                 }
             )
@@ -292,7 +293,7 @@ fn the_menu_leads_with_the_status_and_keeps_every_entry() {
     ));
     assert!(items.iter().any(|item| matches!(
         item,
-        Item::Entry { action: Action::QuitApp, label, .. } if label == "Quit Portal 2"
+        Item::Entry { action: Action::QuitApp(Some(_)), label, .. } if label == "Quit Portal 2"
     )));
     // Never two separators in a row, nor one at the end.
     assert!(
@@ -303,7 +304,7 @@ fn the_menu_leads_with_the_status_and_keeps_every_entry() {
     assert_ne!(items.last(), Some(&Item::Separator));
 
     let idle = menu(Status::Idle, None, false);
-    assert!(actions(&idle).contains(&(Action::QuitApp, false)));
+    assert!(actions(&idle).contains(&(Action::QuitApp(None), false)));
     assert!(
         actions(&idle).contains(&(Action::StopSessions, false)),
         "nothing to stop while idle"
@@ -356,7 +357,7 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
     // hide_controls also suppresses the live bitrate submenu.
     let hidden = menu_with_bitrate(
         Status::Streaming,
-        Some("Portal 2"),
+        Some(("Portal 2", TEST_GAME)),
         true,
         Some(LiveBitrate {
             current_kbps: 20_000,
@@ -372,7 +373,7 @@ fn tray_bitrate_formatting_bounds_presets_and_active_checkmark() {
     // Streaming with a matching preset shows checkmark on 50 Mbps.
     let streaming = menu_with_bitrate(
         Status::Streaming,
-        Some("Portal 2"),
+        Some(("Portal 2", TEST_GAME)),
         false,
         Some(LiveBitrate {
             current_kbps: 50_000,

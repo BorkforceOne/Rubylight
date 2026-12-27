@@ -53,6 +53,9 @@ final class GameDetailView {
     private HomeHints hints;
     private GameInfoModel.Details known;
     private String knownFor;
+    private Long steamId;
+    private boolean fromSteam;
+    private boolean loadingSteam;
     private ComputerDetails shownComputer;
     private ActionSheet profileSheet;
     /** Play could not take the focus at the start, so another button holds it until Play can or a key says otherwise. */
@@ -253,6 +256,7 @@ final class GameDetailView {
         picture.show(new StagePicture.Subject(HomeAmbience.gameKey(activity.hostUuid, m.appId, m.title), m.title, activity.hostUuid,
                 m.appId, m.source), false);
         lookUp(m);
+        renderAbout(m);
         renderWords(m);
         renderPlay(m);
         renderUpdate(m);
@@ -317,16 +321,44 @@ final class GameDetailView {
         String id = game.name + "\n" + game.gameId + "\n" + game.storeSource + "\n" + game.storeId;
         if (id.equals(knownFor)) return;
         knownFor = id;
+        steamId = GameInfo.steamId(game);
+        loadingSteam = false;
+        about.loading(false);
         applyFacts(null);
         activity.lookUpFacts(game, found -> {
-            if (!activity.isFinishing() && !activity.isDestroyed() && id.equals(knownFor)) applyFacts(found);
+            // A late background answer must not replace the store entry the player chose.
+            if (!fromSteam && !activity.isFinishing() && !activity.isDestroyed() && id.equals(knownFor)) applyFacts(found);
         });
     }
 
     void applyFacts(JSONObject found) {
         known = GameInfoModel.details(found);
-        about.show(known);
+        fromSteam = found != null && "steam".equals(found.optString("nightjar_source"));
+        renderAbout(activity.model);
         if (activity.model != null && found != null && shownComputer != null) renderWords(activity.model);
+    }
+
+    private void renderAbout(GameDetailModel game) {
+        about.show(known, game == null ? null : game.source, fromSteam,
+                steamId == null || game == null || activity.quiet() ? null : this::fetchSteam);
+    }
+
+    private void fetchSteam() {
+        if (loadingSteam || steamId == null || !com.limelight.computers.GameAction.inFront(activity)) return;
+        String key = knownFor;
+        loadingSteam = true;
+        about.loading(true);
+        GameInfo.get(activity).requestSteam(steamId, facts -> {
+            if (activity.isFinishing() || activity.isDestroyed() || !key.equals(knownFor)) return;
+            loadingSteam = false;
+            about.loading(false);
+            if (facts != null) applyFacts(facts);
+            else if (com.limelight.computers.GameAction.inFront(activity)) {
+                UiHelper.showDialog(activity, new NavigationDialogBuilder(activity)
+                        .setMessage(R.string.game_info_steam_unavailable)
+                        .setPositiveButton(R.string.library_retry, (dialog, which) -> fetchSteam()).create());
+            }
+        });
     }
 
     void renderFavourite(boolean starred) {
@@ -435,8 +467,6 @@ final class GameDetailView {
             actions.add(end::performClick);
         }
         if (configurable(m)) {
-            labels.add(text(R.string.game_settings_action));
-            actions.add(() -> openStreamOptions(activity.model, null));
             String key = m.source == null ? "" : m.source.stableId();
             labels.add(OpenPlay.menuLabel(activity, m.hostUuid, m.appId, key));
             actions.add(() -> OpenPlay.toggle(activity, m.hostUuid, m.hostName, m.appId, key, m.title));

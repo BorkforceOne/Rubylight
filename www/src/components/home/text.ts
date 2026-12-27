@@ -268,7 +268,7 @@ export const one = {
   how: { en: 'How we measured', de: 'So haben wir gemessen' },
   method: {
     en: 'October 23, 2026, with a test build of version 3.0: 1080p at 60 frames per second, HEVC at 40 Mbps, very good Wi-Fi, medians of four runs of 75 seconds each. Today Rubylight spreads the packets of a picture over a few more milliseconds on Wi-Fi, so that even fewer get lost.',
-    de: '23. Oktober 2026, mit einer Testversion von 3.0: 1080p mit 60 Bildern pro Sekunde, HEVC mit 40 Mbit/s, sehr gutes WLAN, Mediane aus vier Läufen von je 75 Sekunden. Heute verteilt Rubylight die Pakete eines Bildes im WLAN auf ein paar Millisekunden mehr, damit noch weniger verloren gehen.',
+    de: '23. Oktober 2026, mit einer Testversion von 3.0: 1080p mit 60 Bildern pro Sekunde, HEVC mit 40 Mbps, sehr gutes WLAN, Mediane aus vier Läufen von je 75 Sekunden. Heute verteilt Rubylight die Pakete eines Bildes im WLAN auf ein paar Millisekunden mehr, damit noch weniger verloren gehen.',
   },
   more: { en: 'What the numbers mean', de: 'Was die Zahlen bedeuten (Englisch)' },
   lose: { en: 'Lose a packet', de: 'Ein Paket verlieren' },

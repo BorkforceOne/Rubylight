@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   /**
    * AI troubleshooting under its switch: who asks, who has access and until when,
    * what was read, and suggested settings to apply, decline or undo. Everything the
@@ -93,7 +94,7 @@
   {#if unsaved}
     <p class="hint" role="status">Save your changes first. Then an assistant on this PC can ask for access.</p>
   {:else if loadError}
-    <p class="hint warn" role="status">The assistant's state could not be read: {loadError}</p>
+    <div class="hint warn" role="status"><FailureText title="The assistant’s state could not be read." detail={loadError} /><Button size="sm" onclick={refresh}>Retry</Button></div>
   {/if}
 
   {#if status?.pending}

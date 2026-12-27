@@ -1,6 +1,6 @@
 // The Rubylight 7.0 command palette (Ctrl+K, QuickSwitcher.svelte): quick-switch.ts's search,
 // grouped as Recent, Games, Devices, Pages, Host actions, Diagnostics and Settings. Host actions
-// know the host's state: a theme the console doesn't use yet, Disconnect every stream while a
+// know the host's state: a theme the console doesn't use yet, Leave all streams while a
 // device streams, and Quit game while a game runs. Pure, so QuickSwitch70.test.mjs checks it
 // without a browser.
 import { searchSettings, searchWords } from '../components/settings/search';
@@ -41,7 +41,7 @@ const THEMES: Record<Theme, Entry> = {
   system: { id: 'action:theme-system', label: 'Follow the system theme', icon: 'monitor', action: 'theme-system', keywords: 'appearance automatic windows toggle switch colours mode' },
 };
 
-const STOP: Entry = { id: 'action:stop', label: 'Disconnect every stream', icon: 'stop', action: 'stop', keywords: 'stop streams end kick all devices' };
+const STOP: Entry = { id: 'action:stop', label: 'Leave all streams', icon: 'stop', action: 'stop', keywords: 'stop streams end kick disconnect all devices' };
 const QUIT: Entry = { id: 'action:quit', label: 'Quit game', icon: 'power', action: 'quit', keywords: 'quit close stop exit end running game app' };
 const DISPLAYS: Entry = {
   id: 'action:displays', label: 'Restore displays', detail: 'Troubleshoot', icon: 'monitor', href: '/troubleshoot#displays',

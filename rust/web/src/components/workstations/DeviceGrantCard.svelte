@@ -6,6 +6,7 @@
   import Button from '../Button.svelte';
   import Toggle from '../Toggle.svelte';
   import {
+    ACCESS_PRESETS,
     EMPTY_GRANT,
     GRANT_GROUPS,
     GRANT_META,
@@ -18,6 +19,7 @@
     grantsEqual,
     hasAnyGrant,
     normalizeGrant,
+    presetGrant,
     requiresGrantConfirmation,
     setGrantField,
     type GrantKey,
@@ -72,11 +74,17 @@
     if (key === 'require_approval') return provisionable?.local_approval === true;
     return !['webcam', 'printer', 'usb', 'tablet', 'security_key'].includes(key);
   }
+  let custom = $state(false);
+  const choices = $derived(ACCESS_PRESETS.map(option => ({ ...option, grant: presetGrant(option.id, available, saved.require_approval) })));
+  const selected = $derived(custom ? 'custom' : choices.find(option => grantsEqual(option.grant, currentDraft))?.id ??
+    (currentDraft.view ? 'custom' : null));
+
   /** The saved access in words; the ones that let a device in from outside or unasked stand out. */
   const rights = $derived(
     [
       !device.enabled && { text: 'Disabled', risk: true },
-      { text: savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View only' : 'No access' },
+      { text: choices.find(option => grantsEqual(option.grant, saved))?.label ??
+        (savedLevel === 'control' ? 'Control' : savedLevel === 'view' ? 'View' : 'No access') },
       saved.wan && { text: 'Internet', risk: true },
       saved.require_approval
         ? { text: 'Approval required' }
@@ -95,6 +103,7 @@
 
   function clearDraft() {
     if (saving || disabled) return;
+    custom = false;
     ondraftchange({ ...EMPTY_GRANT });
   }
 
@@ -108,13 +117,13 @@
     const meta = GRANT_META[key];
     if (!available(key)) return 'Unavailable on this host.';
     if (!device.enabled && !saved[key]) {
-      return 'Disabled devices cannot acquire workstation rights.';
+      return 'Disabled devices cannot acquire Work rights.';
     }
     if (meta.requires === 'view' && !currentDraft.view) {
-      return 'Requires View workstation.';
+      return 'Requires View.';
     }
     if (meta.requires === 'control' && !currentDraft.control) {
-      return 'Requires Control workstation.';
+      return 'Requires Control desktop.';
     }
     return meta.hint;
   }
@@ -182,14 +191,14 @@
   </div>
 
   {#if open}
-    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Workstation access for {displayName}">
+    <form id={panelId} class="grant-form" onsubmit={handleSubmit} aria-label="Work access for {displayName}">
       {#if !device.enabled}
         <Banner tone="warn" title="Device is disabled">
           {#snippet actions()}<Button size="sm" href="/devices?view=paired">Open Devices</Button>{/snippet}
           {#if hasAnyGrant(saved)}
             This device is disabled in Devices and cannot acquire new rights. You can still revoke existing rights below.
           {:else}
-            This device is disabled in Devices and cannot acquire workstation rights until it is enabled again.
+            This device is disabled in Devices and cannot acquire Work rights until it is enabled again.
           {/if}
         </Banner>
       {/if}
@@ -199,25 +208,52 @@
           {linuxHost ? 'Work runs under your Linux account. Only allow devices you trust. Saving access won’t start a session.' : 'Work uses your signed-in Windows account. Only allow devices you trust. Saving access won’t start a session.'}
         </p>
 
-        {#each GRANT_GROUPS as group (group.id)}
-          {@const keys = group.keys.filter(key => available(key) || saved[key] || currentDraft[key])}
-          {#if group.id === 'access'}
-            <fieldset class="base-access">
-              <legend>{group.title}</legend>
-              {@render fields(keys)}
-            </fieldset>
-          {:else if currentDraft.control && keys.length}
-            {@const count = keys.filter((key) => currentDraft[key]).length}
-            <details class="optional">
-              <summary>{group.title} <span>{count} allowed</span></summary>
-              {@render fields(keys)}
-            </details>
+        <fieldset class="levels">
+          <legend>Access</legend>
+          <div class="presets">
+            {#each choices as choice (choice.id)}
+              <label>
+                <input type="radio" name={panelId} checked={selected === choice.id}
+                  disabled={saving || disabled || !device.enabled}
+                  onchange={() => { custom = false; ondraftchange(choice.grant); }} />
+                {choice.label}
+              </label>
+            {/each}
+            <label>
+              <input type="radio" name={panelId} checked={selected === 'custom'} disabled={saving || disabled}
+                onchange={() => (custom = true)} />
+              Custom
+            </label>
+          </div>
+          {#if selected === 'full'}
+            <p class="trust-note">Allow all supported local permissions, including access to files and connected devices.</p>
+          {:else if selected === 'control'}
+            <p class="trust-note">Use the keyboard and mouse on the private desktop.</p>
+          {:else if selected === 'view'}
+            <p class="trust-note">See the private desktop without controlling it.</p>
           {/if}
-        {/each}
-        {#if !currentDraft.control}
-          <p class="prerequisites">
-            Control workstation is required to share files, clipboard, notifications, audio, peripherals or terminal access.
-          </p>
+        </fieldset>
+        {#if selected === 'custom'}
+          {#each GRANT_GROUPS as group (group.id)}
+            {@const keys = group.keys.filter(key => available(key) || saved[key] || currentDraft[key])}
+            {#if group.id === 'access'}
+              <fieldset class="base-access">
+                <legend>{group.title}</legend>
+                {@render fields(keys)}
+              </fieldset>
+            {:else if currentDraft.control && keys.length}
+              {@const count = keys.filter((key) => currentDraft[key]).length}
+              <details class="optional">
+                <summary>{group.title} <span>{count} allowed</span></summary>
+                {@render fields(keys)}
+              </details>
+            {/if}
+          {/each}
+          {#if !currentDraft.control}
+            <p class="prerequisites">
+              Control is required to share files, clipboard, notifications, audio, peripherals or terminal access.
+            </p>
+          {/if}
         {/if}
       {/if}
 
@@ -230,7 +266,9 @@
             {/if}
           </div>
 
-          <div class="diff-columns">
+          <details open={selected === 'custom'}>
+            <summary>Permissions that will change</summary>
+            <div class="diff-columns">
             {#if diff.added.length > 0}
               <div class="diff-block">
                 <p class="diff-title added">Granting ({diff.added.length})</p>
@@ -263,7 +301,8 @@
                 </ul>
               </div>
             {/if}
-          </div>
+            </div>
+          </details>
 
           {#if diff.approval === 'unattended'}
             <p class="review-note">{temporaryApproval ? 'After Rubylight restarts, this device can connect without approval when Work is available.' : 'When Work is available, this device can connect without approval at this PC.'}</p>
@@ -294,7 +333,7 @@
           </div>
           {#if dirty}
             <div class="footer-right" use:returnFocus>
-              <Button size="sm" disabled={saving} onclick={onreset}>Reset</Button>
+              <Button size="sm" disabled={saving} onclick={() => { custom = false; onreset(); }}>Reset</Button>
               <Button size="sm" variant="primary" type="submit" disabled={disabled || !allowed} busy={saving}>Save access</Button>
             </div>
           {/if}
@@ -395,6 +434,25 @@
     font-weight: var(--weight-semibold);
     padding: var(--space-2) 0;
   }
+  .levels { padding: 0; margin: 0; min-width: 0; border: 0; }
+  .presets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: var(--space-2);
+  }
+  .presets label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+    padding: var(--space-2) var(--space-3);
+    background: var(--control);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+  .presets label:has(:checked) { box-shadow: var(--ring-selected); }
+  .presets label:has(:disabled) { cursor: default; }
+  .levels p { margin-top: var(--space-2); }
   .optional { border-top: 1px solid var(--line); }
   .optional summary {
     display: flex;

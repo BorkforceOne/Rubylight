@@ -117,6 +117,81 @@ fn running_is_said_only_while_the_pc_says_so() {
     assert!(!shows(&f, &words));
 }
 
+/// The PC with a live session on a different device, selecting a game other than the first.
+fn another_player() -> Frames {
+    let mut f = home_with_games(2);
+    let pc = &mut f.hosts.list[0];
+    let native = files::tests::native("\"session.continue_here\"", false, false);
+    let mut info = files::tests::native_answer();
+    crate::hosts::merge_native(&mut info, Some(&native));
+    pc.info = Some(info);
+    pc.native.capabilities = Some(native);
+    pc.native.session = Some(serde_json::from_str(
+        r#"{"revision":7,"state":"streaming","owner":"other_device","app":null,"game_running":true,"actions":[],
+        "playing_on":{"device":"Phone","app":{"install_id":"INSTALL-1","app_id":1001,"title":"Game 01"}}}"#,
+    ).unwrap());
+    pc.apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+        uuid: "install-1".into(),
+        ..game(1001)
+    }]));
+    f.settle();
+    f
+}
+
+#[test]
+fn home_offers_the_other_players_game_through_the_checked_resume() {
+    for size in [vec2(1280.0, 720.0), vec2(393.0, 852.0)] {
+        let mut f = another_player();
+        f.size = size;
+        f.settle();
+        assert!(shows(&f, "Playing on Phone"), "{:?}", f.drawn);
+        assert!(shows(&f, "Continue here"));
+        let at = rect_of(&f, Id::unique("hero-play")).center();
+        let commands = f.click_at(at, egui::PointerButton::Primary);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::Launch {
+                app: 1001,
+                resume: true,
+                ..
+            }]
+        ));
+    }
+}
+
+#[test]
+fn an_old_or_unavailable_offer_never_names_the_other_device() {
+    for changed in 0..5 {
+        let mut f = another_player();
+        let pc = &mut f.hosts.list[0];
+        match changed {
+            0 => pc.reach = Reach::Offline,
+            1 => pc.native.error = Some("unreachable".into()),
+            2 => pc.info = Some(files::tests::native_answer()),
+            3 => {
+                pc.native
+                    .session
+                    .as_mut()
+                    .unwrap()
+                    .playing_on
+                    .as_mut()
+                    .unwrap()
+                    .app
+                    .install_id = "reassigned".into()
+            }
+            _ => {
+                pc.apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+                    uuid: "different".into(),
+                    ..game(1001)
+                }]))
+            }
+        }
+        f.settle();
+        assert!(!shows(&f, "Playing on Phone"), "{changed}: {:?}", f.drawn);
+        assert!(!shows(&f, "Continue here"));
+    }
+}
+
 /// Half open, iPhone Duo has the stage above its fold and the shelves below it.
 #[test]
 fn duo_keeps_the_stages_buttons_clear_of_the_fold() {

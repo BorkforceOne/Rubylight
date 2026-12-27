@@ -11,10 +11,10 @@
     <string name="crash_report_not_now">Not now</string>
     <string name="stream_restore_help">Stream interrupted.\nOpen your PC’s app list to resume.</string>
     <string name="stream_presets">Presets</string>
-    <string name="stream_presets_help">Native: screen resolution and refresh rate with low-latency defaults.\nSmooth TV: screen resolution and refresh rate paced for smoothest motion.\nWi-Fi / Away: 2/3 resolution at 60 FPS for weaker networks.\nBattery saver: 2/3 resolution at 30 FPS.\nPer-PC overrides still take priority.</string>
+    <string name="stream_presets_help">Native: screen resolution and refresh rate with low-latency defaults.\nSmooth TV: screen resolution and refresh rate paced for smoothest motion.\nWi-Fi / Away: 2/3 resolution at 60 fps for weaker networks.\nBattery saver: 2/3 resolution at 30 fps.\nCustom settings for this PC still take priority.</string>
     <string name="summary_frame_pacing">Ultra low latency shows every frame at once, but motion can be less even. Low latency holds one briefly when two come together. Balanced and Smoothest video wait for screen refreshes: steadier motion, slightly more delay.</string>
     <string name="summary_language">Display language for Nightjar menus.</string>
-    <string name="overlay_mode_help">Off hides the overlay. Compact shows one line: rendered FPS, network round trip (RTT) and frame loss, behind a dot that turns amber or red when the stream struggles. Micro shows the same three numbers without their labels, in smaller text, for an overlay you keep on. Statistics shows live stream measurements. Debug adds timing percentiles and decoder diagnostics; scroll to see all details. You can also change it from the Control Center.</string>
+    <string name="overlay_mode_help">Off hides the overlay. Compact shows one line: rendered fps, network round trip (RTT) and frame loss, behind a dot that turns amber or red when the stream struggles. Micro shows the same three numbers without their labels, in smaller text, for an overlay you keep on. Statistics shows live stream measurements. Debug adds timing percentiles and decoder diagnostics; scroll to see all details. You can also change it from the Control Center.</string>
     <string name="overlay_statistics">Statistics</string>
     <string name="overlay_debug">Debug</string>
     <string name="overlay_copy">Copy stats</string>

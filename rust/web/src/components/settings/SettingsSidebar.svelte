@@ -41,7 +41,7 @@
     <span class="visually-hidden">Settings tab</span>
     <select aria-label="Settings tab" class="select" onchange={(event) => onopen(event.currentTarget.value)}>
       {#if browsingResults}<option value="results" disabled selected>All tabs</option>{/if}
-      <option value="" selected={!browsingResults && activeId === ''}>Essentials</option>
+      <option value="" selected={!browsingResults && activeId === ''}>Quick settings</option>
       {#each tabs as tab (tab.id)}
         {@const count = changedIn[tab.id] ?? 0}
         <option value={tab.id} selected={!browsingResults && tab.id === activeId}>
@@ -55,7 +55,7 @@
     <ul>
       <li>
         <a href="/settings" aria-current={!browsingResults && activeId === '' ? 'page' : undefined} onclick={(event) => onopen('', event)}>
-          <span class="name">Essentials</span>
+          <span class="name">Quick settings</span>
         </a>
       </li>
       {#each tabs as tab (tab.id)}

@@ -4,6 +4,39 @@
 //! its refusals in the player's language. Each [`Words`] has a `key` naming Android's
 //! `quick_suspend_<key>` string and the English desktop Nightjar translates with `tr`.
 
+use rubylight_native_api::quick_suspend::{QuickSuspendStatus, SuspendState};
+
+/// A short-lived offer from this PC. Never persist or log the generation.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PauseOffer {
+    /// A pause or resume after the prompt requires a fresh choice, even for the same running process.
+    pub state: SuspendState,
+    pub title: String,
+    pub generation: String,
+}
+
+/// Only the PC can assess headroom, ownership and the running game's eligibility.
+/// A normal pause action, by itself, says nothing about launching two games.
+pub fn can_pause_and_play(advertised: bool, state: SuspendState, title: &str, guard: &str) -> bool {
+    advertised
+        && matches!(state, SuspendState::Ready | SuspendState::Suspended)
+        && !title.trim().is_empty()
+        && rubylight_native_api::quick_suspend::valid_generation(guard)
+}
+
+impl PauseOffer {
+    pub fn from_status(advertised: bool, status: QuickSuspendStatus) -> Option<Self> {
+        let state = status.state;
+        let title = status.app_title?;
+        let generation = status.pause_and_play?;
+        can_pause_and_play(advertised, state, &title, &generation).then_some(Self {
+            state,
+            title,
+            generation,
+        })
+    }
+}
+
 /// A line both clients show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Words {
@@ -111,6 +144,46 @@ pub fn paused(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_and_play_needs_an_explicit_offer_and_a_stable_state() {
+        let generation = "10672b53-d060-48bd-a9e2-72c543257acd";
+        for state in [SuspendState::Ready, SuspendState::Suspended] {
+            assert!(can_pause_and_play(true, state, "Game", generation));
+            assert!(!can_pause_and_play(false, state, "Game", generation));
+            assert!(!can_pause_and_play(true, state, " ", generation));
+            assert!(!can_pause_and_play(true, state, "Game", ""));
+            assert!(!can_pause_and_play(true, state, "Game", "stale"));
+        }
+        for state in [
+            SuspendState::Resuming,
+            SuspendState::Refused,
+            SuspendState::Unavailable,
+            SuspendState::Unknown,
+        ] {
+            assert!(!can_pause_and_play(true, state, "Game", generation));
+        }
+    }
+
+    #[test]
+    fn pause_and_play_can_keep_the_returned_game_paused_after_the_second_game_quits() {
+        let generation = "10672b53-d060-48bd-a9e2-72c543257acd";
+        let read = |state: &str, title: &str, guard: Option<&str>| {
+            let status = serde_json::from_value(serde_json::json!({
+                "state": state, "reason": "none", "app_title": title,
+                "suspended_count": if state == "suspended" { 1 } else { 0 },
+                "pause_and_play": guard,
+            }))
+            .unwrap();
+            PauseOffer::from_status(true, status)
+        };
+        let playing = read("ready", "A", Some(generation)).unwrap();
+        assert!(read("ready", "B", None).is_none());
+        let restored = read("suspended", "A", Some(generation)).unwrap();
+        assert!(restored != playing);
+        assert!(read("suspended", "A", Some(generation)).as_ref() == Some(&restored));
+        assert!(read("suspended", "A", None).is_none());
+    }
 
     #[test]
     fn every_reason_the_host_names_has_words_and_an_unknown_one_reads_as_a_failure() {

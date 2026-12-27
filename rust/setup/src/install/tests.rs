@@ -3,6 +3,39 @@ mod drivers;
 mod profile;
 mod staging;
 
+#[test]
+fn password_shortcut_only_requests_the_local_dialog() -> Result<()> {
+    use windows::Win32::{
+        System::Com::*,
+        UI::Shell::{IShellLinkW, ShellLink},
+    };
+    use windows::core::{HSTRING, Interface};
+
+    let temp = tempfile::tempdir()?;
+    let link = temp.path().join(password_reset_link().file_name().unwrap());
+    assert_eq!(link.file_name().unwrap(), "Reset Rubylight password.lnk");
+    // Load the real shell link back without opening it or touching Start.
+    password_shortcut(&link, &std::env::current_exe()?)?;
+    let mut args = [0u16; 256];
+    // SAFETY: COM stays initialized until both interfaces drop. The path
+    // and argument buffer live through their synchronous calls.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = (|| -> Result<()> {
+            let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let file: IPersistFile = shell.cast()?;
+            file.Load(&HSTRING::from(link.as_os_str()), STGM_READ)?;
+            shell.GetArguments(&mut args)?;
+            Ok(())
+        })();
+        CoUninitialize();
+        result?;
+    }
+    let end = args.iter().position(|&unit| unit == 0).unwrap();
+    assert_eq!(String::from_utf16(&args[..end])?, "--reset-password");
+    Ok(())
+}
+
 /// 2.4.2 trusted the root only on a fresh install; an update, the way
 /// every existing host got 2.4.2, left the console untrusted.
 #[test]

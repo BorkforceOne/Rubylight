@@ -239,6 +239,7 @@ pub(crate) enum PinPending {
         host: u64,
         app: i32,
         named: Option<i32>,
+        target: Option<nightjar_core::http::native_api::session::GameTarget>,
     },
     /// Continue here's press, and with it the stream start it leads to.
     ContinueHere { host: u64, app: i32 },

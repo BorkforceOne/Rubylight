@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import Field from '../Field.svelte';
   import { link } from '../../lib/router.svelte';
   import { grantRows, withGrant, type FolderAccess, type SharedFolder } from '../../lib/shared-folders';
@@ -26,7 +27,7 @@
 {#if sharedFolders === null}
   <p class="note">Loading folders…</p>
 {:else}
-  {#if foldersError}<p class="error">{foldersError}</p>{/if}
+  {#if foldersError}<div class="error"><FailureText title="Could not load shared folders." detail={foldersError} /></div>{/if}
   {#if folderRows.length === 0}
     <p class="note">
       This PC shares no folders. Add them under Shared folders in <a href="/settings/network" use:link>Settings, Network</a>.

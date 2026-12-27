@@ -61,6 +61,37 @@ fn listed(app: &App) -> anyhow::Result<Value> {
     Ok(value)
 }
 
+pub(super) fn close(
+    h: &Shared,
+    data: &Value,
+    target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+) -> anyhow::Result<Value> {
+    let _transition = h.launch_transition.lock().unwrap();
+    if !target.is_some_and(|target| target.matches(h)) {
+        return Err(Stale::Replaced.into());
+    }
+    // The confirmation may predate this request. A game can have left and
+    // returned to the foreground without starting a new process.
+    if let Some(value) = data.get("launch") {
+        let launch = value.as_str().ok_or(Stale::Replaced)?;
+        let current = h.current_app.lock().unwrap();
+        let Some(app) = current.as_ref() else {
+            return Ok(json!({"status":true}));
+        };
+        let shown = h.foreground_target(app);
+        // Older consoles received just the generation, before the first return.
+        if !(shown.returns == 0 && shown.generation == launch) && shown.to_string() != launch {
+            return Err(Stale::Replaced.into());
+        }
+    }
+    // While the stream a move waited for still runs: see `Host::stop_app`.
+    h.settle_move();
+    let canceled = h.sessions.lock().unwrap().stop_host_streams();
+    drop(canceled);
+    h.stop_app(butterpollo_stream::state::AppStop::WebUi);
+    Ok(json!({"status":true}))
+}
+
 pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     // A library another program changed on disk is what the console lists and changes.
     if method == "POST" && matches!(path, "/api/apps" | "/api/apps/delete" | "/api/apps/reorder") {
@@ -134,6 +165,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             app.extra.remove(butterpollo_session::library::SYNCED_BY);
             app.extra.remove(butterpollo_session::native::NOT_INSTALLED);
             app.extra.remove(LAST_PLAYED);
+            app.extra.remove(PLAYTIME);
             app.extra.remove(REVISION);
             app.extra.remove(butterpollo_session::card_hdr::VIEW);
             butterpollo_session::card_hdr::keep(
@@ -206,23 +238,6 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             *h.app_document.write().unwrap() = document;
             json!({"status":true})
         }
-        ("POST", "/api/apps/close") => {
-            let _transition = h.launch_transition.lock().unwrap();
-            // The launch the console showed when it asked. No other can begin from here on.
-            if let Some(launch) = data.get("launch").and_then(Value::as_str) {
-                match h.current_app.lock().unwrap().as_ref() {
-                    None => return Ok(json!({"status":true})),
-                    Some(app) if app.generation != launch => return Err(Stale::Replaced.into()),
-                    Some(_) => {}
-                }
-            }
-            // While the stream a move waited for still runs: see `Host::stop_app`.
-            h.settle_move();
-            let canceled = h.sessions.lock().unwrap().stop_host_streams();
-            drop(canceled);
-            h.stop_app(butterpollo_stream::state::AppStop::WebUi);
-            json!({"status":true})
-        }
         ("POST", "/api/apps/launch") => {
             let _transition = h.launch_transition.lock().unwrap();
             if butterpollo_stream::updater::installing(h) {
@@ -252,6 +267,20 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             // running app: the console shows it and closes it, instead of starting a second copy
             // beside it (issue #187).
             butterpollo_stream::game_settings::adopt(h);
+            let switch = if let Some(generation) = data.get("pause_and_play") {
+                use butterpollo_stream::quick_suspend::{
+                    Who,
+                    switch::{REFUSED, Switch},
+                };
+                Some(
+                    generation
+                        .as_str()
+                        .and_then(|expected| Switch::begin(h, Who::Console, expected, &app))
+                        .ok_or_else(|| anyhow::anyhow!(REFUSED))?,
+                )
+            } else {
+                None
+            };
             if h.current_app.lock().unwrap().is_some() {
                 anyhow::bail!("application already running");
             }
@@ -278,6 +307,9 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             let started = running.started_event();
             *current = Some(running);
             drop(current);
+            if let Some(switch) = switch {
+                switch.commit();
+            }
             // The maintenance loop follows a running app every tick.
             h.wake_maintenance();
             h.app_started_webhook(started);
@@ -859,6 +891,8 @@ pub(super) async fn library(h: &Shared, method: &Method, action: &str, data: &Va
 /// When the stores (Steam, Playnite) last saw an app's game played, in seconds since
 /// the epoch: Home's last-played game. Sent with the list, never stored.
 const LAST_PLAYED: &str = "last-played";
+/// Store time belongs to the scan, not the editable app or its revision.
+const PLAYTIME: &str = "playtime-minutes";
 
 /// The apps, each whose launcher game the last scan read and did not find marked
 /// `not-installed`, so the console can offer to remove it, and each the stores saw
@@ -885,6 +919,13 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
             .filter(|at| *at > 0)
         {
             value[LAST_PLAYED] = json!(at);
+        }
+        if let Some(minutes) = scan
+            .as_ref()
+            .and_then(|scan| scan.playtime_minutes(app))
+            .filter(|minutes| *minutes > 0)
+        {
+            value[PLAYTIME] = json!(minutes);
         }
         if butterpollo_session::native::card_hdr_game(app).is_some() {
             let screens = screens.get_or_insert_with(crate::card_hdr::screens);

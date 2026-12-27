@@ -1023,20 +1023,18 @@ const CUDA_FALLBACK_TOAST: &str = crate::strings::en(
 );
 
 /// The end of a stream whose packed 4:4:4 has no hardware decoder.
-const PACKED_NEEDS_HARDWARE: &str = crate::strings::en(
-    "4:4:4 full color requires a hardware decoder. Pick one under Decoder in Settings, or turn off 4:4:4 full color, then restart the stream.",
-);
+const PACKED_NEEDS_HARDWARE: &str = crate::strings::en("This device can’t play 4:4:4 video.");
 
 /// The end of a stream no decoder opens for: the setup's failure, which the failed start shows.
 fn no_decoder(shared: &Shared, error: &dyn std::fmt::Display) {
     eprintln!("nightjar: no video decoder opens for the stream: {error}");
-    shared.notify(Notice::DecoderFailed(crate::strings::tr("No video decoder on this device can play this stream. Choose another Video codec in Settings, then start the stream again.").to_owned()));
+    shared.notify(Notice::DecoderFailed(
+        crate::strings::tr("This device can’t play this video.").to_owned(),
+    ));
 }
 
 /// The end of a stream whose pictures the presenter could not show from any decoder, software last.
-const PICTURES_UNSHOWN: &str = crate::strings::en(
-    "This stream’s picture cannot be shown with any decoder on this device. Choose another Video codec or Decoder in Settings, then start the stream again.",
-);
+const PICTURES_UNSHOWN: &str = crate::strings::en("This device stopped showing video.");
 
 /// The notice that a decoder on `hardware` took the stream over, in the words of `text`.
 fn taken_over(hardware: Hardware, text: String) -> Notice {

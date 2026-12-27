@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Bitrate adattivo</string>
     <string name="lower_bitrate_pc">Predefinito del PC</string>
-    <string name="lower_bitrate_lost">Aggressivo</string>
-    <string name="lower_bitrate_keep">Disattivato (bitrate fisso)</string>
-    <string name="summary_lower_bitrate">Disattivato (bitrate fisso) può bloccare l’immagine su reti deboli. Predefinito del PC abbassa il bitrate quando si perdono pacchetti; Aggressivo lo abbassa prima per evitare scatti.</string>
+    <string name="lower_bitrate_keep">Bitrate fisso</string>
     <string name="title_back_button">Pulsante Indietro</string>
     <string name="back_button_back">Indietro</string>
     <string name="back_button_menu">Centro di controllo</string>

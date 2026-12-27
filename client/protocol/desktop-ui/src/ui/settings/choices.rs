@@ -521,6 +521,15 @@ pub(super) fn back_button_name(choice: BackButton) -> &'static str {
     }
 }
 
+/// The two saved switches form one choice on a Mac. Older profiles have only the first.
+pub(super) fn trackpad_name((native, exclusive): (bool, bool)) -> &'static str {
+    match (native, exclusive) {
+        (false, _) => en("Off"),
+        (true, false) => en("On"),
+        (true, true) => en("Exclusive"),
+    }
+}
+
 /// "Send system keys" as the list says each choice (English; the caller translates).
 pub(super) fn system_keys_name(choice: SystemKeys) -> &'static str {
     match choice {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   /**
    * The play page's pairing screen: the PIN this browser made, large enough to read from the couch,
    * and where to enter it. The page waits for the PC to confirm it; a wrong or expired one offers a
@@ -6,7 +7,7 @@
    */
   import { brandStone } from '../components/library/cover-generator';
 
-  let { pin, name, error, onretry }: { pin: string; /** This browser, as the PC's Devices page will name it. */ name: string; error: string; onretry: () => void } = $props();
+  let { pin, name, error, detail, onretry }: { pin: string; /** This browser, as the PC's Devices page will name it. */ name: string; error: string; detail?: string; onretry: () => void } = $props();
   const stone = brandStone();
 </script>
 
@@ -18,7 +19,7 @@
       {#each pin.split('') as digit, index (index)}<span aria-hidden="true">{digit}</span>{/each}
     </p>
     {#if error}
-      <p class="error" role="alert">{error}</p>
+      <div class="error" role="alert"><FailureText title={error} {detail} /></div>
       <div><button class="action" data-nav onclick={onretry}>New PIN</button></div>
     {:else}
       <p class="waiting" role="status"><span class="pulse" aria-hidden="true"></span>Waiting for the PC…</p>

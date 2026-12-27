@@ -32,7 +32,7 @@ public class GamePerformanceOverlayTest {
         android.view.View scroll = game.findViewById(R.id.performanceOverlayScroll);
         scroll.setVisibility(android.view.View.VISIBLE);
         ReflectionHelpers.setField(game, "performanceOverlayScroll", scroll);
-        ReflectionHelpers.setField(game.overlays, "statisticsPerformanceText", "1920×1080 · AV1 · HDR\nDisplayed: 60.0 FPS\nVideo payload: 10.0 Mbps\nNetwork RTT: 8 ms\nHost processing: — ms\nDecode: 4.0 ms");
+        ReflectionHelpers.setField(game.overlays, "statisticsPerformanceText", "1920 × 1080 · AV1 · HDR\nDisplayed: 60.0 fps\nVideo payload: 10.0 Mbps\nNetwork RTT: 8 ms\nHost processing: — ms\nDecode: 4.0 ms");
         ReflectionHelpers.setField(game.overlays, "debugPerformanceText", "Video\nAV1\n\nDecode\nDriver fallback\np95/p99: 5/6 ms");
         return game;
     }
@@ -88,8 +88,8 @@ public class GamePerformanceOverlayTest {
         ReflectionHelpers.setField(game.overlays, "compactPerformanceText", com.limelight.binding.video.PerformanceOverlay
                 .compactText(game, 119.94f, 120, 8, 0.14f, 4.6f));
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss", overlay.getText().toString());
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss", overlay.getContentDescription().toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss", overlay.getText().toString());
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss", overlay.getContentDescription().toString());
     }
 
     /** Automatic is smaller than the full text size; a size chosen in the Control Center shows at once and is stored. */
@@ -140,8 +140,8 @@ public class GamePerformanceOverlayTest {
                 .compactText(game, 119.94f, 120, 8, 0.14f, 4.6f));
         game.linkNotice(1, 150_000, 37_500);
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss\n" + notice, overlay.getText().toString());
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss. " + notice,
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss\n" + notice, overlay.getText().toString());
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss. " + notice,
                 overlay.getContentDescription().toString());
         setMode(game, "statistics");
         assertTrue(overlay.getText().toString().endsWith("Decode: 4.0 ms\n" + notice));
@@ -156,8 +156,8 @@ public class GamePerformanceOverlayTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         assertTrue(overlay.getText().toString().endsWith("p95/p99: 5/6 ms"));
         setMode(game, "compact");
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss", overlay.getText().toString());
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss", overlay.getContentDescription().toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss", overlay.getText().toString());
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss", overlay.getContentDescription().toString());
     }
 
     @Test
@@ -176,7 +176,7 @@ public class GamePerformanceOverlayTest {
         messages.note("This screen can’t show HDR, so the stream is in SDR.");
         setMode(game, "statistics");
         String text = overlay.getText().toString();
-        assertTrue(text.startsWith("1920×1080"));
+        assertTrue(text.startsWith("1920 × 1080"));
         assertTrue(text.endsWith("\nThis screen can’t show HDR, so the stream is in SDR."));
         setMode(game, "compact");
         assertFalse("The compact line stays one line", overlay.getText().toString().contains("HDR"));
@@ -282,14 +282,14 @@ public class GamePerformanceOverlayTest {
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
 
         TextView overlay = game.findViewById(R.id.performanceOverlay);
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss", overlay.getText().toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss", overlay.getText().toString());
 
         prefs.compactOverlayDeviceInfo = true;
         // While not yet in foreground (e.g. onCreate / PiP), sticky battery is read without registering a persistent receiver.
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
         assertFalse((Boolean) ReflectionHelpers.getField(game.overlays, "batteryReceiverRegistered"));
         String shown = overlay.getText().toString();
-        assertTrue(shown, shown.startsWith("● 119.9 FPS · 8 ms RTT · 0.1% loss · 84% · "));
+        assertTrue(shown, shown.startsWith("● 119.9 fps · 8 ms RTT · 0.1% loss · 84% · "));
         assertTrue(overlay.getContentDescription().toString().contains("· 84% · "));
 
         // Once in foreground, the BroadcastReceiver caches battery updates without per-tick IPC, and pause/destroy unregisters it.
@@ -304,7 +304,7 @@ public class GamePerformanceOverlayTest {
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
         String clockOnly = overlay.getText().toString();
         assertFalse(clockOnly, clockOnly.contains("84%"));
-        assertTrue(clockOnly, clockOnly.startsWith("● 119.9 FPS · 8 ms RTT · 0.1% loss · "));
+        assertTrue(clockOnly, clockOnly.startsWith("● 119.9 fps · 8 ms RTT · 0.1% loss · "));
 
         // Pausing into PiP unregisters the receiver, and a subsequent 1 Hz tick while paused does not re-register it.
         ReflectionHelpers.setField(game, "foreground", false);
@@ -338,7 +338,7 @@ public class GamePerformanceOverlayTest {
         // Trigger both background-thread onPerfUpdate while hidden (no UI wakeup, no View read)
         // and enabled-in-PiP hidden UI guard (View.GONE).
         Thread bg = new Thread(() -> game.overlays.onPerfUpdate(
-                "120 FPS video", "8 ms net", "2 ms dec", "120 FPS stats", compact, "120 FPS"));
+                "120 fps video", "8 ms net", "2 ms dec", "120 fps stats", compact, "120 fps"));
         bg.start();
         try {
             bg.join(2000);
@@ -347,7 +347,7 @@ public class GamePerformanceOverlayTest {
         }
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         prefs.enablePerfOverlay = true;
-        game.overlays.onPerfUpdate("120 FPS video", "8 ms net", "2 ms dec", "120 FPS stats", compact, "120 FPS");
+        game.overlays.onPerfUpdate("120 fps video", "8 ms net", "2 ms dec", "120 fps stats", compact, "120 fps");
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
 
@@ -365,17 +365,17 @@ public class GamePerformanceOverlayTest {
         ClipboardManager clipboard = (ClipboardManager) game.getSystemService(Context.CLIPBOARD_SERVICE);
         String copied = clipboard.getPrimaryClip().getItemAt(0).getText().toString();
         assertTrue("copyPerformanceStats must include video telemetry even when HUD is off: " + copied,
-                copied.contains("120 FPS video") && copied.contains("8 ms net") && copied.contains("2 ms dec"));
+                copied.contains("120 fps video") && copied.contains("8 ms net") && copied.contains("2 ms dec"));
         String diagnostics = game.overlays.buildStreamDiagnosticsText();
         assertTrue("Stream diagnostics must include Stream telemetry even when HUD is off: " + diagnostics,
-                diagnostics.contains("120 FPS video") && diagnostics.contains("2 ms dec"));
+                diagnostics.contains("120 fps video") && diagnostics.contains("2 ms dec"));
 
         // Revealing on PiP exit / custom layout materializes and renders the cached snapshot immediately.
         scroll.setVisibility(android.view.View.VISIBLE);
         game.overlays.reapplyCustomOverlayPosition();
         assertFalse((Boolean) ReflectionHelpers.getField(game.overlays, "perfOverlayDirtyWhileHidden"));
         assertTrue(overlay.getText().toString(),
-                overlay.getText().toString().startsWith("● 120.0 FPS · 4 ms RTT · 0.0% loss · "));
+                overlay.getText().toString().startsWith("● 120.0 fps · 4 ms RTT · 0.0% loss · "));
         assertNotNull("visible compact overlay resolves clock format",
                 ReflectionHelpers.getField(game.overlays, "cachedTimeFormat"));
     }

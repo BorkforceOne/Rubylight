@@ -440,6 +440,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     /** Clears active and focus-cached rumble across all slots (e.g. when Quick Suspend pauses the game). */
     public void stopAllRumble() { hostOutputs.stopAllRumble(); }
 
+    /** A hidden stream keeps its pad connections and control messages but discards the game's sound and effects. */
+    public void holdGameOutput(boolean held) {
+        hostOutputs.hold(held);
+        usb.holdGameOutput(held);
+    }
+
     /** The PC's outputs for a controller, on the thread that receives them: {@link #hostOutputs} runs them. */
     public void hostRumble(short controllerNumber, short lowFreqMotor, short highFreqMotor) { hostOutputs.rumble(controllerNumber, lowFreqMotor, highFreqMotor); }
     public void hostRumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) { hostOutputs.rumbleTriggers(controllerNumber, leftTrigger, rightTrigger); }
@@ -447,7 +453,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     public void hostAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft, byte typeRight, byte[] left, byte[] right) {
         hostOutputs.adaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
-    public void hostSteamHaptic(short controllerNumber, byte[] report) { hostOutputs.post(() -> handleSteamHaptic(controllerNumber, report)); }
+    public void hostSteamHaptic(short controllerNumber, byte[] report) { hostOutputs.haptic(() -> handleSteamHaptic(controllerNumber, report)); }
 
     public void submitAudioHapticsRumble(short low, short high) {
         rumble.submitAudioHapticsRumble(low, high, SystemClock.uptimeMillis());

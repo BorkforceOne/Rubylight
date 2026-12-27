@@ -8,51 +8,33 @@ pub const SENTENCES: &[(&str, &str)] = &[
         "not_allowed",
         "This device's Work grant does not allow that action.",
     ),
-    (
-        "confirm_restart",
-        "Confirm that you want to restart the workstation. Its apps will stop and start again.",
-    ),
-    (
-        "confirm_end",
-        "Confirm that you want to end the workstation. Unsaved work may be lost.",
-    ),
-    (
-        "changed",
-        "The workstation changed since this device last read its status. Refresh and retry.",
-    ),
+    ("confirm_restart", "Restart Work and reopen its apps?"),
+    ("confirm_end", "End Work and risk losing unsaved changes?"),
+    ("changed", "Work changed on the PC since the last refresh."),
     (
         "blocked",
-        "The workstation is blocked until its isolation is re-verified.",
+        "Work is waiting for the PC to repeat its safety checks.",
     ),
     (
         "already_attached",
-        "This device already holds a workstation attachment.",
+        "This device is already connected to Work.",
     ),
-    ("other_controls", "Another device controls the workstation."),
-    ("not_running", "No workstation is running on this PC."),
-    (
-        "not_running",
-        "No active workstation is running on this PC.",
-    ),
+    ("other_controls", "Another device controls Work."),
+    ("not_running", "Work isn’t running on this PC."),
+    ("not_running", "No Work session is active on this PC."),
     (
         "handoff_controller_only",
-        "Only the controller can hand off control.",
+        "Only the device in control can hand over Work.",
     ),
-    (
-        "no_other_controller",
-        "No other device controls the workstation.",
-    ),
-    (
-        "not_attached",
-        "This device holds no workstation attachment.",
-    ),
+    ("no_other_controller", "No other device controls Work."),
+    ("not_attached", "This device isn’t connected to Work."),
     (
         "end_controller_only",
-        "Only the controller can end or restart the workstation.",
+        "Only the device in control can end or restart Work.",
     ),
     (
         "presentation_controller_only",
-        "Only the controller can change the workstation presentation.",
+        "Only the device in control can change how Work is displayed.",
     ),
     (
         "no_window_start",
@@ -77,10 +59,82 @@ pub const SENTENCES: &[(&str, &str)] = &[
     ("ending", "Work is ending on the PC. Try again in a moment."),
 ];
 
-/// The code for one of the PC's sentences.
+// Older hosts and saved replies use these sentences with the same stable codes.
+const LEGACY: &[(&str, &str)] = &[
+    (
+        "confirm_restart",
+        "Confirm that you want to restart the workstation. Its apps will stop and start again.",
+    ),
+    (
+        "confirm_end",
+        "Confirm that you want to end the workstation. Unsaved work may be lost.",
+    ),
+    (
+        "changed",
+        "The workstation changed since this device last read its status. Refresh and retry.",
+    ),
+    (
+        "blocked",
+        "The workstation is blocked until its isolation is re-verified.",
+    ),
+    (
+        "already_attached",
+        "This device already holds a workstation attachment.",
+    ),
+    ("other_controls", "Another device controls the workstation."),
+    ("not_running", "No workstation is running on this PC."),
+    (
+        "handoff_controller_only",
+        "Only the controller can hand off control.",
+    ),
+    (
+        "no_other_controller",
+        "No other device controls the workstation.",
+    ),
+    (
+        "not_attached",
+        "This device holds no workstation attachment.",
+    ),
+    (
+        "end_controller_only",
+        "Only the controller can end or restart the workstation.",
+    ),
+    (
+        "not_running",
+        "No active workstation is running on this PC.",
+    ),
+    (
+        "presentation_controller_only",
+        "Only the controller can change the workstation presentation.",
+    ),
+];
+
+/// The code for one of the PC's sentences, including earlier host wording.
 pub fn code_for(sentence: &str) -> Option<&'static str> {
     SENTENCES
         .iter()
+        .chain(LEGACY)
         .find(|(_, words)| *words == sentence)
         .map(|(code, _)| *code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_work_refusals_keep_their_codes_without_becoming_current_copy() {
+        for &(code, current) in SENTENCES {
+            assert_eq!(code_for(current), Some(code), "{current}");
+        }
+        for &(code, previous) in LEGACY {
+            assert_eq!(code_for(previous), Some(code), "{previous}");
+            assert!(
+                SENTENCES.iter().any(|&(active, _)| active == code),
+                "{code}"
+            );
+            assert!(SENTENCES.iter().all(|&(_, words)| words != previous));
+        }
+        assert_eq!(code_for("Unknown Work refusal."), None);
+    }
 }

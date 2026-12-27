@@ -154,6 +154,14 @@ impl HostCapabilities {
         // Pausing or resuming takes Launch or Host control.
         evidence.quick_suspend_offered = listed(rubylight_native_api::feature::QUICK_SUSPEND)
             && (permissions.launch || permissions.host_control);
+        evidence.pause_and_play_offered = permissions.launch
+            && evidence.quick_suspend_offered
+            && listed(rubylight_native_api::feature::PAUSE_AND_PLAY);
+        evidence.targeted_end_offered =
+            permissions.launch && listed(rubylight_native_api::feature::TARGETED_END);
+        evidence.targeted_quit_offered = permissions.launch
+            && permissions.host_control
+            && listed(rubylight_native_api::feature::TARGETED_QUIT);
         evidence.stream_dvr_offered = listed(rubylight_native_api::feature::STREAM_DVR);
         evidence.wake_relay_offered =
             listed("wake.relay") && (permissions.launch || permissions.host_control);
@@ -184,6 +192,40 @@ impl HostCapabilities {
         evidence.game_updates_offered =
             listed(rubylight_native_api::feature::LIBRARY_UPDATES) && permissions.launch;
         Self::from_evidence(evidence)
+    }
+
+    /// Once the paired PC advertises targeted Quit, never issue a legacy
+    /// cancel, even if its other response is missing the game identity.
+    pub fn targeted_quit(&self) -> bool {
+        self.evidence
+            .as_ref()
+            .is_some_and(|e| e.paired && (e.game_quit_target.is_some() || e.targeted_quit_offered))
+    }
+
+    /// Home can confirm only the foreground game. A device's separate game
+    /// must be identified by the reply that started its stream.
+    pub fn quit_target(&self) -> Option<rubylight_native_api::session::GameTarget> {
+        let e = self.evidence.as_ref().filter(|e| e.paired)?;
+        rubylight_native_api::session::GameTarget::parse(e.game_quit_target.as_deref()?)
+            .filter(|target| !target.separate)
+    }
+
+    /// Capture the game shown on Home before the request can wait in a queue.
+    /// A missing target on a supporting host is never an unscoped Quit.
+    pub fn confirmed_quit(
+        &self,
+        app_id: u32,
+    ) -> Result<Option<rubylight_native_api::session::GameTarget>, super::Error> {
+        if !self.targeted_quit() {
+            return Ok(None);
+        }
+        self.quit_target()
+            .filter(|target| target.app_id == app_id)
+            .map(Some)
+            .ok_or_else(|| super::Error::Status {
+                code: 409,
+                message: "The running game changed.".into(),
+            })
     }
 
     pub fn native_api_version(&self) -> i32 {

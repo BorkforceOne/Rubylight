@@ -55,12 +55,12 @@
     <string name="doctor_stage_packetize">Pakietowanie</string>
     <string name="doctor_stage_send">Wysyłanie</string>
     <string name="doctor_remedy_bitrate">Obniż szybkość transmisji do %1$s Mbps (ten strumień)</string>
-    <string name="doctor_remedy_resolution">Obniż rozdzielczość do %1$d×%2$d (ten strumień)</string>
+    <string name="doctor_remedy_resolution">Obniż rozdzielczość do %1$d × %2$d (ten strumień)</string>
     <string name="doctor_undo_bitrate">Cofnij: wróć do %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Cofnij: wróć do %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Cofnij: wróć do %1$d × %2$d</string>
     <string name="doctor_host_only">Tylko urządzenie hosta: poprawki może zastosować urządzenie, które uruchomiło ten strumień.</string>
-    <string name="doctor_resize_not_sent">Nie udało się zmienić strumienia na %1$d×%2$d. Nic nie zostało zmienione.</string>
-    <string name="doctor_resize_kept">Komputer zachował rozmiar strumienia zamiast %1$d×%2$d. Nic nie zostało zmienione.</string>
+    <string name="doctor_resize_not_sent">Nie udało się zmienić strumienia na %1$d × %2$d. Nic nie zostało zmienione.</string>
+    <string name="doctor_resize_kept">Komputer zachował rozmiar strumienia zamiast %1$d × %2$d. Nic nie zostało zmienione.</string>
     <string name="doctor_host_unread">Nie udało się odczytać pomiarów samego komputera: %1$s</string>
     <string name="doctor_advice_wifi">Użyj kabla lub mniej zatłoczonego kanału Wi-Fi 5 lub 6 GHz.</string>
     <string name="doctor_advice_scans">Przycięcia powtarzały się mniej więcej co %1$s: taki rytm powodują skanowania Wi-Fi w tle na tym urządzeniu lub komputerze.</string>

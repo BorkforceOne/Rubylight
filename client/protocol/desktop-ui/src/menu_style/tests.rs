@@ -666,9 +666,9 @@ fn the_stream_menu_keeps_every_action() {
         "s.clipboard_image(true)",
         "s.clipboard_image(false)",
         "s.send_shortcut(",
-        "s.enable_adaptive_bitrate(",
+        "s.choose_live_bitrate(mode)",
         "s.set_bitrate(s.bitrate_kbps)",
-        "s.set_bitrate_kept(",
+        "s.keep_start_bitrate()",
         "s.change_rates()",
         // The doctor's trial and its undo (the classic `health_trial` on a host without Stream
         // Doctor 2.0) and Copy report, from the Stream Doctor card.
@@ -770,7 +770,7 @@ fn a_closed_menu_adds_nothing_to_the_stream() {
 }
 
 /// The ways out sit under every page: the module's page, then the footer with Return to stream
-/// and Disconnect, each drawn once. Reconnect is one row, on Power and under a problem it solves.
+/// and Leave, each drawn once. Reconnect is one row, on Power and under a problem it solves.
 #[test]
 fn leaving_sits_right_under_the_grid() {
     let (overlay, center) = stream_overlay_source();
@@ -797,24 +797,21 @@ fn leaving_sits_right_under_the_grid() {
             .unwrap_or_else(|| panic!("{needle} in the footer"))
     };
     assert!(
-        at("tr(\"Return to stream\")") < at("tr(\"Disconnect\")"),
-        "Return to stream, then Disconnect"
+        at("tr(\"Return to stream\")") < at("tr(\"Leave\")"),
+        "Return to stream, then Leave"
     );
     assert_eq!(
-        footer.matches("tr(\"Disconnect\")").count(),
+        footer.matches("tr(\"Leave\")").count(),
         1,
-        "Disconnect is drawn once"
+        "Leave is drawn once"
     );
     assert_eq!(
-        footer.matches("tr(\"Leave and quit\")").count(),
+        footer.matches("tr(\"Quit game\")").count(),
         1,
         "one exit when leaving quits"
     );
     for source in [overlay.as_str(), center.as_str()] {
-        assert!(
-            !source.contains("tr(\"Disconnect\")"),
-            "Disconnect is the footer's"
-        );
+        assert!(!source.contains("tr(\"Leave\")"), "Leave is the footer's");
     }
     let cards = function_source(menu, "pub fn tab_cards_for_platform(");
     assert!(

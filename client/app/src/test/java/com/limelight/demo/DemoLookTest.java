@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.view.View;
+import android.widget.TextView;
 
 import org.robolectric.RuntimeEnvironment;
 
@@ -36,9 +38,15 @@ public class DemoLookTest {
         android.content.Intent intent = new android.content.Intent(context(), DemoConnecting.class).putExtra("state", "conn-error");
         try (var screen = org.robolectric.Robolectric.buildActivity(DemoConnecting.class, intent).setup()) {
             android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-            CharSequence message = ((android.widget.TextView) dialog.findViewById(R.id.conn_error_message)).getText();
-            assertTrue(message.toString(), message.toString().startsWith("Der PC hat geantwortet"));
-            assertTrue(message.toString(), message.toString().endsWith("UDP 47999"));
+            TextView message = dialog.findViewById(R.id.conn_error_message);
+            assertEquals("Der PC hat geantwortet, aber der Stream konnte sich nicht verbinden.", message.getText().toString());
+            TextView detail = dialog.findViewById(R.id.conn_error_detail_text);
+            assertEquals(View.GONE, detail.getVisibility());
+            assertTrue(dialog.findViewById(R.id.conn_error_details).performClick());
+            assertEquals(View.VISIBLE, detail.getVisibility());
+            assertEquals(screen.get().getString(R.string.startup_stream_blocked) + "\n\n"
+                    + screen.get().getString(R.string.check_ports_msg) + "\nUDP 47999",
+                    message.getText() + " " + detail.getText());
         }
         assertFalse(DemoConsole.PAIRING_DEVICE, DemoConsole.PAIRING_DEVICE.contains("Fold"));
     }

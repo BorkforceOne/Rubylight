@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { linuxHost } from '../../lib/platform';
   import { api, type App } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
@@ -78,11 +79,9 @@
     resetSignal = 0,
     saving = false,
     repairing = false,
-    refreshing = false,
     disabled = false,
     stale = false,
     serverError = '',
-    onrefresh,
     onrepair,
     onendsession,
     onsave,
@@ -106,11 +105,9 @@
     resetSignal?: number;
     saving?: boolean;
     repairing?: boolean;
-    refreshing?: boolean;
     disabled?: boolean;
     stale?: boolean;
     serverError?: string;
-    onrefresh?: () => Promise<void> | void;
     onrepair?: (action: WorkstationRepairAction) => void;
     onendsession?: () => Promise<void> | void;
     onsave: (next: WorkstationProvisioning, options?: { basedOnSaved?: boolean }) => Promise<void> | void;
@@ -294,10 +291,10 @@
     if (setupState === 'starting') {
       return {
         tone: 'info' as const,
-        title: 'Starting Workstation Mode…',
+        title: 'Starting Work…',
         body:
           setupMessage ||
-          'Rubylight is starting the Workstation listener and confirming readiness.',
+          'Rubylight is starting the Work listener and confirming readiness.',
       };
     }
     if (setupState === 'repairing') {
@@ -306,7 +303,7 @@
         title: 'Applying repair…',
         body:
           setupMessage ||
-          'Rubylight is applying the repair and re-checking Workstation readiness.',
+          'Rubylight is applying the repair and re-checking Work readiness.',
       };
     }
     if (setupState === 'needs_sign_out') {
@@ -324,7 +321,7 @@
         title: 'Windows restart required',
         body:
           setupMessage ||
-          'Restart this PC to finish applying the Workstation Mode changes, then return here to verify.',
+          'Restart this PC to finish applying changes to Work, then return here to verify.',
       };
     }
     return null;
@@ -340,7 +337,6 @@
     [
       `${draft.applications.length} ${draft.applications.length === 1 ? 'app' : 'apps'}`,
       `${draft.shared_folders.length} shared ${draft.shared_folders.length === 1 ? 'folder' : 'folders'}`,
-      draft.port === 0 ? 'Port 0 (disabled)' : `Port ${draft.port}`,
       ...(playbackSupported || draft.playback ? [draft.playback ? 'Playback on' : 'Playback off'] : []),
       ...(microphoneSupported || draft.microphone ? [draft.microphone ? 'Mic on' : 'Mic off'] : []),
       ...(!linuxHost && draft.background_games && draft.playback ? ['Background games on'] : []),
@@ -627,17 +623,17 @@
     <div id="{uid}-steps" class="steps">
       {#if hasUnsafeIds && unsafeIdsError}
         <div class="step">
-          <Banner tone="danger" live title="Saved Workstation IDs cannot be edited in browser">
+          <Banner tone="danger" live title="Saved Work IDs cannot be edited in browser">
             {unsafeIdsError}
           </Banner>
         </div>
       {/if}
 
       <section class="step" aria-labelledby="{uid}-step-1">
-        {@render stepHead(1, 'PC checks', linuxHost ? 'Disconnect to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.' : 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
+        {@render stepHead(1, 'PC checks', linuxHost ? 'Choose Leave to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.' : 'What an isolated desktop needs from Windows, the encoder, the sound and the clipboard.', checksDone, dueChecks ? `${checkSummary.pass} of ${dueChecks} passed` : '')}
         <div class="step-body">
           {#if orderedChecks.length === 0}
-            <p class="empty-note">No PC checks have been reported yet. Check again after Rubylight finishes startup.</p>
+            <p class="empty-note">PC checks will appear when Rubylight finishes starting.</p>
           {:else}
             <ul class="rows">
               {#each orderedChecks as check (check.id)}
@@ -656,23 +652,18 @@
               {/each}
             </ul>
           {/if}
-          {#if onrefresh}
-            <Button size="sm" icon="refresh" disabled={saving || repairing} busy={refreshing} onclick={() => void onrefresh()}>
-              Check again
-            </Button>
-          {/if}
         </div>
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-2">
-        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Only these Windows programs (.exe) can start in the workstation, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
+        {@render stepHead(2, 'Approved applications', linuxHost ? 'Choose native Linux executables by absolute path. Leave out commands and arguments.' : `Only these Windows programs (.exe) can start in the private desktop, up to ${MAX_WORKSTATION_APPLICATIONS}.`, draft.applications.length > 0 && !applicationsBanner, draft.applications.length ? `${draft.applications.length} of ${MAX_WORKSTATION_APPLICATIONS}` : '')}
         <div class="step-body">
           {#if applicationsBanner}
             <Banner tone="warn" live title="Approved applications required">{applicationsBanner}</Banner>
           {/if}
 
           {#if draft.applications.length > 0}
-            <ol class="item-list rows" aria-label="Approved workstation applications" {@attach keepRowFocus}>
+            <ol class="item-list rows" aria-label="Approved Work applications" {@attach keepRowFocus}>
               {#each draft.applications as app, index (app.id)}
                 {@const err = appErrorFor(app.id)}
                 <li class="item">
@@ -743,7 +734,7 @@
               {#if libraryLoading && libraryApps === null}
                 <p class="empty-note">Loading your games…</p>
               {:else if libraryError}
-                <p class="field-error" role="alert">Could not load your games: {libraryError}</p>
+                <div class="field-error" role="alert"><FailureText title="Could not load your games." detail={libraryError} /></div>
               {:else if importableLibraryApps.length === 0}
                 <p class="empty-note">
                   No library entries point directly to a local Windows <code>.exe</code> path. Use Browse above to choose any installed program.
@@ -782,7 +773,7 @@
           {/if}
 
           {#if draft.shared_folders.length > 0}
-            <ul class="item-list rows" aria-label="Approved workstation shared folders" {@attach keepRowFocus}>
+            <ul class="item-list rows" aria-label="Approved Work shared folders" {@attach keepRowFocus}>
               {#each draft.shared_folders as folder (folder.id)}
                 {@const err = folderErrorFor(folder.id)}
                 <li class="item">
@@ -823,45 +814,48 @@
       </section>
 
       <section class="step" aria-labelledby="{uid}-step-4">
-        {@render stepHead(4, 'Port, sound and view', 'How devices reach the workstation, and what they see and hear.', !portError && !presentationError)}
+        {@render stepHead(4, 'Picture and sound', 'What your devices see and hear.', !portError && !presentationError)}
         <div class="step-body">
           <div class="options">
-            <div class="option">
-              <div class="option-copy">
-                <label for="{uid}-port">Dedicated Workstation TCP port</label>
-                {#if portError}
-                  <p id="{uid}-port-hint" class="field-error" role="alert">{portError}</p>
-                {:else if isHostReservedPort(draft.port, portReservations)}
-                  <p id="{uid}-port-hint" class="field-error" role="alert">
-                    {formatHostPortConflict(draft.port, portReservations)}
-                  </p>
-                {:else if draft.port === 0 && !saved.enabled}
-                  <p id="{uid}-port-hint">
-                    Port 0 keeps the listener disabled until you choose a port (default {DEFAULT_WORK_PORT}) and enable Workstation Mode.
-                  </p>
-                {:else}
-                  <p id="{uid}-port-hint">Default is {DEFAULT_WORK_PORT}. {formatReservedPortsHint(portReservations)}</p>
-                {/if}
+            <details open={Boolean(portError || enableValidation.port)}>
+              <summary>Connection details</summary>
+              <div class="option">
+                <div class="option-copy">
+                  <label for="{uid}-port">Dedicated Work TCP port</label>
+                  {#if portError}
+                    <p id="{uid}-port-hint" class="field-error" role="alert">{portError}</p>
+                  {:else if isHostReservedPort(draft.port, portReservations)}
+                    <p id="{uid}-port-hint" class="field-error" role="alert">
+                      {formatHostPortConflict(draft.port, portReservations)}
+                    </p>
+                  {:else if draft.port === 0 && !saved.enabled}
+                    <p id="{uid}-port-hint">
+                      Port 0 keeps the listener disabled until you choose a port (default {DEFAULT_WORK_PORT}) and enable Work.
+                    </p>
+                  {:else}
+                    <p id="{uid}-port-hint">Default is {DEFAULT_WORK_PORT}. {formatReservedPortsHint(portReservations)}</p>
+                  {/if}
+                </div>
+                <div class="port">
+                  {#if draft.port !== DEFAULT_WORK_PORT || effectivePortText.trim() !== String(DEFAULT_WORK_PORT)}
+                    <Button size="sm" variant="ghost" disabled={locked} onclick={handleUseDefaultPort}>Use {DEFAULT_WORK_PORT}</Button>
+                  {/if}
+                  <input
+                    id="{uid}-port"
+                    class="input num"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    spellcheck="false"
+                    disabled={locked}
+                    aria-invalid={Boolean(portError)}
+                    aria-describedby="{uid}-port-hint"
+                    value={effectivePortText}
+                    oninput={(e) => handlePortInput(e.currentTarget.value)}
+                  />
+                </div>
               </div>
-              <div class="port">
-                {#if draft.port !== DEFAULT_WORK_PORT || effectivePortText.trim() !== String(DEFAULT_WORK_PORT)}
-                  <Button size="sm" variant="ghost" disabled={locked} onclick={handleUseDefaultPort}>Use {DEFAULT_WORK_PORT}</Button>
-                {/if}
-                <input
-                  id="{uid}-port"
-                  class="input num"
-                  type="text"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  spellcheck="false"
-                  disabled={locked}
-                  aria-invalid={Boolean(portError)}
-                  aria-describedby="{uid}-port-hint"
-                  value={effectivePortText}
-                  oninput={(e) => handlePortInput(e.currentTarget.value)}
-                />
-              </div>
-            </div>
+            </details>
             <div class="option">
               <div class="option-copy">
                 <label for="{uid}-height">Resolution</label>
@@ -902,7 +896,7 @@
                   <p id="{uid}-playback-hint">
                     {linuxHost
                       ? playbackSupported ? 'Send sound from approved applications to the controlling device.' : 'Unavailable on this host.'
-                      : 'Workstation sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.'}
+                      : 'Work sound goes to the controlling device through Steam Streaming Speakers, a virtual output that comes with Steam. The PC’s speakers never change.'}
                   </p>
                 </div>
                 <Switch id="{uid}-playback" describedby="{uid}-playback-hint" checked={draft.playback} disabled={locked} onchange={(next) => (draft = { ...draft, playback: next })} />
@@ -914,7 +908,7 @@
                 <label for="{uid}-microphone">Isolated microphone</label>
                 <p id="{uid}-microphone-hint">
                   {microphoneSupported
-                    ? 'Nightjar controllers with Microphone permission can send their voice into the workstation. Browser sessions only play sound.'
+                    ? 'Nightjar devices with Microphone permission can send their voice into the private desktop. Browser sessions only play sound.'
                     : draft.microphone
                       ? 'Saved on (unsupported): this host cannot forward an isolated microphone. Turn it off before saving.'
                       : 'Unavailable on this host.'}
@@ -939,7 +933,7 @@
                   A device can play a game in a Windows session of its own while you use this PC. It needs Isolated audio playback and Rubylight’s gamepad driver.
                 </p>
                 <p id="{uid}-background-games-limits">
-                  One device at a time, with one controller and stereo sound, and not while Workstation Mode is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.
+                  One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.
                 </p>
               </div>
               <Switch
@@ -970,24 +964,24 @@
               { id: 'apps', label: 'Approved applications', tag: linuxHost ? undefined : 'Default', hint: linuxHost ? 'View one app at a time. Choose Desktop to use the keyboard and mouse.' : 'Devices see only the windows of the programs above. The rest of the session stays private.' },
               {
                 id: 'desktop',
-                label: 'Full workstation desktop',
+                label: 'Full desktop',
                 tag: desktopSupported ? (linuxHost ? 'Default' : undefined) : 'Not verified on this host',
-                hint: desktopSupported ? 'Devices see the whole workstation desktop with all its windows.' : 'Use Approved applications for now.',
+                hint: desktopSupported ? 'Devices see the whole private desktop with all its windows.' : 'Use Approved applications for now.',
                 disabled: !desktopSupported,
               },
             ]}
           />
           {#if presentationError}<p class="field-error" role="alert">{presentationError}</p>{/if}
-          <p class="empty-note">{linuxHost ? 'The workstation has one SDR display.' : 'The workstation has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
+          <p class="empty-note">{linuxHost ? 'The private desktop has one SDR display.' : 'The private desktop has one display. A device can set its resolution, its scale (100–500%) and its rotation.'}</p>
         </div>
       </section>
 
       <footer class="setup-footer">
         {#if policySizeError}
-          <Banner tone="danger" live title="Workstation policy exceeds 64 KiB limit">{policySizeError}</Banner>
+          <Banner tone="danger" live title="Work policy exceeds 64 KiB limit">{policySizeError}</Banner>
         {/if}
         {#if serverError}
-          <Banner tone="danger" live title="Could not save Workstation setup">{serverError}</Banner>
+          <Banner tone="danger" live title="Could not save Work setup."><FailureText detail={serverError} /></Banner>
         {/if}
         {#if setupStatusBanner}
           <Banner tone={setupStatusBanner.tone} live title={setupStatusBanner.title}>{setupStatusBanner.body}</Banner>
@@ -1008,7 +1002,7 @@
             {:else if !saved.enabled}
               <!-- A repair comes first: it is the page's one ruby until then. -->
               <Button variant={repairFirst ? 'secondary' : 'primary'} disabled={!canEnableOrSave} busy={saving} onclick={handleEnableOrSave}>
-                Enable &amp; verify Workstation Mode
+                Enable &amp; verify Work
               </Button>
               {#if dirty}
                 <Button disabled={!canSaveDraft} busy={saving} onclick={handleSaveDraft}>Save draft</Button>
@@ -1020,12 +1014,12 @@
           </div>
 
           {#if saved.enabled}
-            <Button variant="danger" disabled={locked} busy={saving} onclick={handleRequestTurnOff}>Turn off Workstation Mode</Button>
+            <Button variant="danger" disabled={locked} busy={saving} onclick={handleRequestTurnOff}>Turn off Work</Button>
           {/if}
         </div>
 
         {#if !enableValidation.valid && !saved.enabled}
-          <p class="empty-note">To enable Workstation Mode: {enableValidation.summary[0]}</p>
+          <p class="empty-note">To enable Work: {enableValidation.summary[0]}</p>
         {/if}
       </footer>
     </div>
@@ -1034,19 +1028,19 @@
 
 <Dialog
   bind:open={turnOffDialogOpen}
-  title={activeSessionRunning ? 'End active workstation session first' : 'Turn off Workstation Mode?'}
+  title={activeSessionRunning ? 'End active Work session first' : 'Turn off Work?'}
   description={activeSessionRunning
-    ? 'A workstation session is currently running or detached. Rubylight refuses to retire Workstation Mode until the active session is ended.'
-    : 'Turning off Workstation Mode uses your currently saved configuration and discards unsaved edits in this form.'}
+    ? 'A Work session is currently running or detached. Rubylight refuses to retire Work until the active session is ended.'
+    : 'Turning off Work uses your currently saved configuration and discards unsaved edits in this form.'}
   dismissible={!saving && !endingSession}
 >
   {#if activeSessionRunning}
     <p class="dialog-note">
-      End the running workstation session first (this closes apps running inside the workstation), then turn off Workstation Mode. Your approved applications, shared folders and saved device permissions stay preserved.
+      End the running Work session first (this closes apps running inside the private desktop), then turn off Work. Your approved applications, shared folders and saved device permissions stay preserved.
     </p>
   {:else}
     <p class="dialog-note">
-      Unrelated draft changes will not be saved. Your saved approved applications, shared folders and device permissions stay preserved so you can turn Workstation Mode back on later.
+      Unrelated draft changes will not be saved. Your saved approved applications, shared folders and device permissions stay preserved so you can turn Work back on later.
     </p>
   {/if}
   {#snippet actions()}
@@ -1061,7 +1055,7 @@
           disabled={saving}
           onclick={() => void onendsession()}
         >
-          End active workstation session
+          End active Work session
         </Button>
       {/if}
     {:else}

@@ -349,7 +349,7 @@ fn numbers_are_written_as_the_language_writes_them() {
         assert_eq!(copy::remedy(&KEEP_AWAKE), "Keep Wi-Fi awake (this stream)");
         assert_eq!(
             copy::remedy(&RESIZE),
-            "Lower resolution to 2176×1224 (this stream)"
+            "Lower resolution to 2176 × 1224 (this stream)"
         );
         assert_eq!(copy::mbps(4_500), "4.5");
         let verdict = UpscalerVerdict::NotNeeded;
@@ -376,7 +376,7 @@ fn numbers_are_written_as_the_language_writes_them() {
         );
         assert_eq!(copy::mbps(4_500), "4,5");
         assert!(
-            copy::remedy(&RESIZE).contains("2176×1224"),
+            copy::remedy(&RESIZE).contains("2176 × 1224"),
             "sizes are not grouped"
         );
         let lines = copy::host_lines(&host_snapshot()).unwrap();

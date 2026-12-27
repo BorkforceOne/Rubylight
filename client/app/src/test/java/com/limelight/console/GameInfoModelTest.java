@@ -259,6 +259,43 @@ public class GameInfoModelTest {
         return new GameInfoModel.Reply(404, "", null);
     }
 
+    @Test
+    public void steamUsesOnlyAnExplicitStoreIdAndCachesOnlyTheRequestedGamesFacts() throws Exception {
+        File dir = temp();
+        GameInfoModel.Keys none = new GameInfoModel.Keys("", "", "");
+        AtomicInteger sent = new AtomicInteger();
+        GameInfo.Game game = new GameInfo.Game("My private title", null, "steam", "7");
+        GameInfo info = new GameInfo(dir, plan -> { throw new AssertionError("no automatic request"); }, () -> none, false);
+        assertEquals(Long.valueOf(7), GameInfo.steamId(game));
+        assertNull(GameInfo.steamId(new GameInfo.Game("Steam game 7", null, null, null)));
+        assertNull(GameInfo.steamId(new GameInfo.Game("Steam game 7", "steam:0", null, null)));
+        assertNull(info.cachedFacts(game));
+        String body = "{\"7\":{\"success\":true,\"data\":{\"steam_appid\":7,\"name\":\"Test\","
+                + "\"short_description\":\"On a boat.\",\"publishers\":[\"Paper\"]}}}";
+        JSONObject facts = info.fetchSteam(7, plan -> {
+            sent.incrementAndGet();
+            assertEquals("GET", plan.optString("method"));
+            assertTrue(plan.optString("url").startsWith("https://store.steampowered.com/api/appdetails?appids=7&"));
+            assertEquals(2, plan.length());
+            assertFalse(plan.toString().contains("private"));
+            return new GameInfoModel.Reply(200, body, null);
+        });
+        assertEquals(1, sent.get());
+        assertNotNull(facts);
+        assertEquals("Paper", GameInfoModel.details(facts).publisher);
+        assertEquals("On a boat.", new GameInfo(dir, null, () -> none, false).cachedFacts(game).getString("summary"));
+        // An older background lookup can finish after the player's press and be cached too.
+        JSONObject old = new JSONObject().put("facts", new JSONObject().put("summary", "Earlier result"));
+        Files.write(new File(dir, GameInfoModel.files("steam:7", null)[0]).toPath(),
+                old.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        GameInfo configured = new GameInfo(dir, plan -> { throw new AssertionError("cache only"); }, () -> IGDB, false);
+        assertEquals("On a boat.", configured.cachedFacts(game).getString("summary"));
+        assertNull(info.fetchSteam(8, plan -> new GameInfoModel.Reply(200, body, null)));
+        assertNull(info.fetchSteam(7, plan -> new GameInfoModel.Reply(301, body, null)));
+        assertNull(info.cachedSteam(8L));
+        assertNotNull("a failed refresh leaves the local copy", info.cachedSteam(7L));
+    }
+
     private static File temp() throws Exception {
         File dir = Files.createTempDirectory("game-info-test").toFile();
         dir.deleteOnExit();

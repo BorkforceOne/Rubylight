@@ -250,6 +250,7 @@ impl Evidence {
                 "SleepSupported" => e.sleep_supported = flag(&text) == Some(true),
                 "SleepAllowed" => e.sleep_allowed = flag(&text) == Some(true),
                 "currentgameuuid" => e.current_game_uuid = true,
+                "GameQuitTarget" => e.game_quit_target = Some(text),
                 _ => {}
             }
         }

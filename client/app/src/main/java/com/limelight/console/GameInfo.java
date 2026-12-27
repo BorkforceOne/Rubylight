@@ -433,8 +433,59 @@ public final class GameInfo {
 
     /** The facts a record on disk holds, without any request; call off the main thread. Null when there are none. */
     public JSONObject cachedFacts(Game game) {
+        JSONObject selected = cachedSteam(steamId(game));
+        if (selected != null) return selected;
         JSONObject record = cachedRecord(game);
         return record == null ? null : record.optJSONObject("facts");
+    }
+
+    /** A Steam identity supplied by the library. Never guess from a title. */
+    static Long steamId(Game game) {
+        try {
+            GameInfoModel.Cleaned c = GameInfoModel.clean(game.name, game.gameId, game.storeSource, game.storeId);
+            return c.game && c.steam != null && c.steam > 0 && c.steam <= 0xffff_ffffL ? c.steam : null;
+        } catch (JSONException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    /** Separate from credential-backed lookups so prefetch and artwork never initiate a store request. */
+    JSONObject cachedSteam(Long id) {
+        if (id == null) return null;
+        String key = "steam-store-" + id;
+        JSONObject facts = read(key, new File(dir, key + ".json"));
+        return facts != null && facts.optLong("steam_id") == id ? facts : null;
+    }
+
+    void requestSteam(long id, Consumer<JSONObject> done) {
+        executor.execute(() -> {
+            JSONObject facts = fetchSteam(id, plan -> send(plan, false));
+            main.post(() -> done.accept(facts));
+        });
+    }
+
+    @VisibleForTesting
+    JSONObject fetchSteam(long id, GameInfoModel.Transport net) {
+        try {
+            JSONObject request = new JSONObject().put("op", "steam_store").put("steam", id);
+            JSONObject plan = GameInfoModel.ask(request);
+            if (plan.isNull("url")) return null;
+            int limit = plan.getInt("limit");
+            GameInfoModel.Reply reply = net.send(new JSONObject().put("method", "GET").put("url", plan.getString("url")));
+            if (reply.status != 200 || reply.body.length() > limit
+                    || reply.body.getBytes(StandardCharsets.UTF_8).length > limit) return null;
+            JSONObject facts = GameInfoModel.ask(request.put("body", reply.body)).optJSONObject("facts");
+            if (facts == null || facts.optLong("steam_id") != id) return null;
+            facts.put("nightjar_source", "steam");
+            String key = "steam-store-" + id;
+            synchronized (ioLock(key)) {
+                write(new File(dir, key + ".json"), facts);
+                records.put(key, facts);
+            }
+            return facts;
+        } catch (JSONException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
     }
 
     /** The cover image a record on disk points at, without any request (nothing is downloaded); null when none is kept. */

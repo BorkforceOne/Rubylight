@@ -161,7 +161,7 @@ fn terminations_read_well() {
     // Large (HRESULT-style) codes read in hex through the shared formatter, small ones decimal.
     assert_eq!(
         termination_text(0x8000_4005_u32 as i32, 47989).unwrap(),
-        "The PC ended the stream with an error (0x80004005). Check the PC’s screen and its streaming app, then connect again."
+        "The PC ended the stream unexpectedly.\n\nCheck the streaming app on the PC (0x80004005)."
     );
     // Every lost connection says so plainly: the core's DISCONNECTED (-1), the classifier's
     // disconnected code (-105) and a socket's own errors on Linux and Windows.
@@ -181,11 +181,11 @@ fn terminations_read_well() {
     // The renderer's and decoder's own failures name the device part that failed, decimal.
     assert_eq!(
         termination_text(-106, 47989).unwrap(),
-        "The video renderer failed on this device (error -106)."
+        "Nightjar couldn’t show the video on this device.\n\nVideo display error (-106)."
     );
     assert_eq!(
         termination_text(-107, 47989).unwrap(),
-        "The video decoder failed on this device (error -107)."
+        "Nightjar couldn’t show the video on this device.\n\nVideo decoding error (-107)."
     );
 }
 

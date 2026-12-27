@@ -98,7 +98,7 @@ fn presets_show_only_on_the_sections_they_change_with_chips_of_one_size() {
         "Audio",
         "Streaming",
         "App",
-        "Advanced",
+        "Expert",
     ] {
         f.l.settings_view.section = SETTINGS_SECTIONS
             .iter()
@@ -337,12 +337,10 @@ fn frame_pacing_is_one_row_when_vrr_is_off() {
             ..Settings::default()
         });
         f.l.tearing_supported = true;
-        f.l.settings_view.section = "Essentials";
+        f.l.settings_view.section = "Quick settings";
         f.settle();
-        assert_eq!(
-            setting_keys(&f).contains(&"frame_pacing"),
-            frame_pacing_shown
-        );
+        assert!(setting_keys(&f).contains(&"simple_smoothness"));
+        assert!(!setting_keys(&f).contains(&"frame_pacing"));
         open_folds(&mut f);
         f.l.settings_view.section = "Display & image";
         f.settle();

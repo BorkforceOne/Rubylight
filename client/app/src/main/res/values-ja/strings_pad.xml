@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">ゲームパッドボタン</string>
     <string name="pad_edit_auto_hide_desktop">デスクトップのストリーミング時は自動で非表示</string>
     <string name="pad_haptic_title">触覚フィードバック</string>
-    <string name="pad_haptic_inherit">デフォルト</string>
+    <string name="pad_haptic_inherit">デフォルトを使用</string>
     <string name="pad_haptic_off">オフ</string>
     <string name="pad_haptic_light">弱</string>
     <string name="pad_haptic_medium">中</string>

@@ -10,18 +10,19 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Essentials, the first of Settings' sections: the few settings most people change, in groups of their own. They are the rows of Video,
- * Display, Controller and Audio themselves, with their listeners, not copies (StreamSettingsFragment.place).
+ * Quick settings borrows the actual profile, video, audio and input controls. A single
+ * preference and listener serve each setting in both places (StreamSettingsFragment.place).
  */
 final class SettingsEssentials {
     static final String SECTION = "essentials";
     /** Each group's rows, in the page's order. */
     private static final List<List<String>> ROWS = Arrays.asList(
-            Arrays.asList(PreferenceConfiguration.RESOLUTION_PREF_STRING, PreferenceConfiguration.FPS_PREF_STRING, SettingsPreviews.HDR,
-                    PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, SettingRules.FRAME_PACING),
-            Arrays.asList(StreamSettings.AUTOMATIC_BITRATE_KEY, PreferenceConfiguration.BITRATE_PREF_STRING, AutoBitrateChoice.SETTINGS_KEY),
-            Arrays.asList(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, StreamSettings.CONTROLLERS_KEY));
-    private static final int[] TITLES = {R.string.control_center_picture, R.string.settings_category_connection, R.string.settings_group_sound_input};
+            Arrays.asList("simple_smoothness", PreferenceConfiguration.BITRATE_PREF_STRING),
+            Arrays.asList("simple_picture", "simple_screen", "simple_hdr", "simple_back_to_recommended"),
+            Arrays.asList(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, "checkbox_enable_mic"),
+            Arrays.asList(StreamSettings.CONTROLLERS_KEY, "touch_mode"));
+    private static final int[] TITLES = {R.string.game_preset_smoothness, R.string.control_center_picture,
+            R.string.settings_quick_sound, R.string.settings_quick_controls};
     static final List<String> KEYS = new ArrayList<>();
     static {
         for (List<String> rows : ROWS) KEYS.addAll(rows);

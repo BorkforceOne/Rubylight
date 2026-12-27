@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { linuxHost } from '../../lib/platform';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
@@ -122,7 +123,7 @@
       <section class="fix" aria-label="Wake-on-LAN changes">
         <p class="notice" class:warn={ready.tone === 'warn'} class:danger={ready.tone === 'danger'} role="status">{ready.text}</p>
         {#if power.fix.error}
-          <p class="notice danger" role="alert">Could not read the adapters' wake settings: {power.fix.error}</p>
+          <div class="notice danger" role="alert"><FailureText title="Could not read the adapters' wake settings." detail={power.fix.error} /></div>
         {:else if changes.length}
           <p class="lead">Applying these changes lets devices wake this PC:</p>
           <ul class="changes">{#each changes as change (change)}<li>{hostText(change)}</li>{/each}</ul>
@@ -138,8 +139,7 @@
         {:else if last}
           {#if last.errors.length}
             <div class="notice danger" role="alert">
-              <span>The last change {ago(last.at)} failed:</span>
-              <ul>{#each last.errors as error (error)}<li>{error}</li>{/each}</ul>
+              <FailureText title={`The last change ${ago(last.at)} failed.`} detail={last.errors.join('\n')} />
             </div>
           {:else}
             <p class="notice" role="status">
@@ -198,7 +198,7 @@
         <dt>Last sleep</dt>
         <dd>
           {#if !power.last_sleep}<span class="muted">Not since Rubylight started</span>
-          {:else if power.last_sleep.error}<span class="tone-danger">Failed {ago(power.last_sleep.at)}: {power.last_sleep.error}</span>
+          {:else if power.last_sleep.error}<div class="tone-danger"><FailureText title={`This PC could not sleep ${ago(power.last_sleep.at)}.`} detail={power.last_sleep.error} /></div>
           {:else}{ago(power.last_sleep.at)}{/if}
         </dd>
       </dl>
@@ -278,8 +278,7 @@
   .lead {
     margin: 0;
   }
-  .changes,
-  .notice ul {
+  .changes {
     margin: 0;
     padding-left: var(--space-5);
   }

@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Zu den PCs</string>
     <string name="console_detail_profile">Stream-Einstellungen</string>
     <string name="console_detail_replaces">%1$s läuft und wird beendet, wenn du dieses Spiel startest.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbit/s</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Zuletzt gespielt</string>
     <string name="console_row_other">Andere Apps</string>
@@ -64,7 +64,7 @@
     <string name="console_pc_off_title">PC nicht erreichbar</string>
     <string name="console_host_cached_games">Gespeicherte Spiele: %1$d</string>
     <string name="console_running_on">Läuft auf %1$s</string>
-    <string name="console_suspended_on">Pausiert auf %1$s</string>
+    <string name="console_suspended_on">Auf %1$s pausiert</string>
     <string name="console_played_time">%1$s gespielt</string>
     <string name="game_update_waiting">Update steht aus</string>
     <string name="game_update_waiting_size">Update steht aus, %1$s</string>
@@ -75,4 +75,12 @@
     <string name="game_update_now">Jetzt aktualisieren</string>
     <string name="game_update_asked">%1$s soll jetzt %2$s aktualisieren</string>
     <string name="game_update_failed">%1$s konnte nicht aktualisiert werden</string>
+    <string name="game_pause_play">Pausieren und spielen</string>
+    <string name="home_playing_on">Spiel läuft auf %1$s</string>
+    <string name="game_pause_play_message">%1$s pausieren und %2$s starten? Du kannst später zu %1$s zurückkehren.</string>
+    <string name="game_new_clips">Neue Clips</string>
+    <string name="game_share">Teilen</string>
+    <string name="game_info_steam_get">Spielinfos von Steam holen</string>
+    <string name="game_info_steam_disclosure">Die Spiel-ID wird an Steam gesendet.</string>
+    <string name="game_info_steam_unavailable">Steam konnte keine Details zu diesem Spiel liefern.</string>
 </resources>

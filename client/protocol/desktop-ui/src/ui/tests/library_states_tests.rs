@@ -569,16 +569,31 @@ fn enter_on_a_reassigned_number_waits_until_the_player_sees_its_new_game() {
 fn a_replacement_prompt_rechecks_both_games_before_resuming_or_quitting() {
     for (change, action) in [
         ("running", "Resume App 1"),
-        ("running", "Quit and start"),
-        ("refocus", "Quit and start"),
+        ("running", "Quit game"),
+        ("refocus", "Quit game"),
         ("reassigned", "Resume App 1"),
-        ("control", "Quit and start"),
-        ("revoked", "Quit and start"),
-        ("offline", "Quit and start"),
-        ("unchanged", "Quit and start"),
+        ("returned", "Quit game"),
+        ("restarted", "Quit game"),
+        ("control", "Quit game"),
+        ("revoked", "Quit game"),
+        ("offline", "Quit game"),
+        ("unchanged", "Quit game"),
     ] {
         let mut f = app_grid(3, 1);
         let host = f.hosts.list[0].id;
+        let game = |generation, returns| {
+            let mut info = answer(true, 1);
+            let mut fields = info.capabilities.evidence().unwrap().clone();
+            fields.game_quit_target = Some(format!(
+                "1.321cc676-7410-4bdf-bd40-ad077d399d1{generation}.{returns}"
+            ));
+            info.capabilities = nightjar_policy::http::HostCapabilities::from_evidence(fields);
+            assert!(info.capabilities.quit_target().is_some());
+            info
+        };
+        if matches!(change, "returned" | "restarted") {
+            f.hosts.list[0].info = Some(game(1, 0));
+        }
         f.press(Key::ArrowRight);
         no_start(&f.press(Key::Enter));
         assert!(matches!(
@@ -588,6 +603,8 @@ fn a_replacement_prompt_rechecks_both_games_before_resuming_or_quitting() {
         let pc = &mut f.hosts.list[0];
         match change {
             "running" => pc.info = Some(answer(true, 3)),
+            "returned" => pc.info = Some(game(1, 1)),
+            "restarted" => pc.info = Some(game(2, 0)),
             "refocus" => {
                 pc.record.unique_id = "another-pc".into();
                 f.l.focus_dialog = true;
@@ -971,7 +988,7 @@ fn covers_keep_their_places_and_their_words_follow_the_host() {
     };
     Arc::make_mut(apps)[1].control = nightjar_policy::http::AppControl::DisconnectMonitor;
     no_start(&f.settle());
-    assert!(shows(&f, "Disconnect") && !shows(&f, "View only"));
+    assert!(shows(&f, "Leave") && !shows(&f, "View only"));
     f.press(Key::ArrowRight);
     no_start(&f.press(Key::Enter));
     assert!(matches!(f.l.dialog, Dialog::ConfirmAction { app: 2, .. }));

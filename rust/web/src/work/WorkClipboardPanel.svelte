@@ -299,9 +299,9 @@
     if (!receivedImage || !receivedImageUrl) return;
     const anchor = document.createElement('a');
     anchor.href = receivedImageUrl;
-    anchor.download = 'workstation-clipboard.png';
+    anchor.download = 'work-clipboard.png';
     anchor.click();
-    localFeedback = 'Saved as workstation-clipboard.png.';
+    localFeedback = 'Saved as work-clipboard.png.';
   }
 </script>
 
@@ -314,7 +314,7 @@
 
   {#if canWrite}
     <section aria-labelledby="{uid}-send">
-      <h3 id="{uid}-send">To the workstation</h3>
+      <h3 id="{uid}-send">To the private desktop</h3>
       <textarea
         class="textarea"
         rows="3"
@@ -339,7 +339,7 @@
             type="file"
             accept="image/png,image/jpeg,image/webp"
             tabindex="-1"
-            aria-label="Picture for the workstation’s clipboard"
+            aria-label="Picture for the private desktop’s clipboard"
             onchange={handleImagePicked}
           />
         {/if}
@@ -349,7 +349,7 @@
 
   {#if canRead}
     <section aria-labelledby="{uid}-recv">
-      <h3 id="{uid}-recv">From the workstation</h3>
+      <h3 id="{uid}-recv">From the private desktop</h3>
       <div class="buttons">
         <WorkButton disabled={busy} onclick={() => void handleRequestText()}>Get text</WorkButton>
         {#if canImage}
@@ -369,7 +369,7 @@
 
       {#if receivedImage && receivedImageUrl}
         <figure>
-          <img src={receivedImageUrl} alt="On the workstation’s clipboard" />
+          <img src={receivedImageUrl} alt="On the private desktop’s clipboard" />
           <figcaption>
             <span class="fact">{formatTransferBytes(receivedImage.byteLength)}</span>
             {#if browserCaps.clipboardImageWrite}

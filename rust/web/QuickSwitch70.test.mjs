@@ -52,7 +52,7 @@ test('with nothing typed: recent entries, top games and devices, everyday pages,
   assert.deepEqual(groups.map(group => group.title), ['Games', 'Devices', 'Pages', 'Host actions', 'Diagnostics']);
   assert.deepEqual(labels(groups, 'games'), ['Portal 2', 'The Witcher 3']);
   assert.deepEqual(labels(groups, 'devices'), ['Pixel 9', 'Living room TV', 'Old tablet']);
-  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Workstations', 'Devices', 'Settings', 'Help']);
+  assert.deepEqual(labels(groups, 'pages'), ['Home', 'Games', 'Work', 'Devices', 'Settings', 'Help']);
   assert.deepEqual(labels(groups, 'actions'),
     ['Pair a device', 'Sync games now', 'Restore displays', 'Use the light theme', 'Use the dark theme', 'Restart Rubylight']);
   assert.deepEqual(labels(groups, 'diagnostics'), ['Troubleshoot', 'Sessions', 'Logs', 'Download support bundle']);
@@ -67,14 +67,14 @@ test('with nothing typed: recent entries, top games and devices, everyday pages,
   assert.equal(new Set(allIds).size, allIds.length);
 });
 
-test('host actions follow the host: only other themes, and Disconnect every stream only while a device streams', () => {
+test('host actions follow the host: only other themes, and Leave all streams only while a device streams', () => {
   const themes = context => lib.hostActions(context).filter(entry => entry.action?.startsWith('theme-')).map(entry => entry.action);
   assert.deepEqual(themes({ theme: 'system', streams: 0 }), ['theme-light', 'theme-dark']);
   assert.deepEqual(themes({ theme: 'dark', streams: 0 }), ['theme-light', 'theme-system']);
   assert.deepEqual(themes({ theme: 'light', streams: 0 }), ['theme-dark', 'theme-system']);
   assert.equal(lib.hostActions(idle).some(entry => entry.action === 'stop'), false);
   const stop = lib.hostActions({ theme: 'system', streams: 2 }).find(entry => entry.action === 'stop');
-  assert.equal(stop.label, 'Disconnect every stream');
+  assert.equal(stop.label, 'Leave all streams');
   assert.equal(stop.detail, '2 streams');
   assert.equal(lib.hostActions({ theme: 'system', streams: 1 }).find(entry => entry.action === 'stop').detail, '1 stream');
   // Restoring displays writes the display layout: the palette only leads to the panel that asks first.
@@ -95,7 +95,7 @@ test('a query finds across the groups: the closest group first, settings last, d
   const bitrate = lib.palette('bitrate', found, idle);
   assert.equal(bitrate.at(-1).id, 'settings');
   for (const group of bitrate) assert.ok(group.entries.length <= lib.PALETTE_LIMITS[group.id], group.id);
-  assert.equal(labels(lib.palette('stop', found, { theme: 'system', streams: 1 }), 'actions')[0], 'Disconnect every stream');
+  assert.equal(labels(lib.palette('stop', found, { theme: 'system', streams: 1 }), 'actions')[0], 'Leave all streams');
   assert.deepEqual(lib.palette('zzzz no such thing', found, idle), []);
 });
 
@@ -126,6 +126,6 @@ test('the palette draws its groups, the legend and nothing a mod is named by', (
   assert.doesNotMatch(palette, /nucleus|\banr\b/i);
   // The palette's writes are the console's own: a confirmed disconnect, and the theme through App.
   const switcher = source('components/QuickSwitcher.svelte');
-  assert.match(switcher, /const ok = await confirm\(\{[\s\S]*?confirm: 'Disconnect',[\s\S]*?\}\);\s*if \(!ok\) return;/);
+  assert.match(switcher, /const ok = await confirm\(\{[\s\S]*?confirm: 'Leave',[\s\S]*?\}\);\s*if \(!ok\) return;/);
   assert.match(source('App.svelte'), /<QuickSwitcher bind:open=\{switcherOpen\} \{theme\} ontheme=\{setTheme\}/);
 });

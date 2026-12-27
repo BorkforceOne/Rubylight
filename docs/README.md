@@ -10,7 +10,7 @@ Use the task lists below to find a guide or search the [configuration reference]
 
 ## Get started
 
-For a first stream, [install the host](getting-started.md#install-or-run-portable), [open the console](getting-started.md#open-the-console) and [pair a device](getting-started.md#pair-a-device-and-start-desktop). Start **Desktop** at 1080p60 in SDR. Already running another host? Read [Coming from another host](getting-started.md#coming-from-another-host) first.
+For a first stream, [install the host](getting-started.md#install-or-run-portable), [open the console](getting-started.md#open-the-console) and [pair a device](getting-started.md#pair-a-device-and-start-desktop). Start **Desktop** to check the picture, sound and controls. Already running another host? Read [Coming from another host](getting-started.md#coming-from-another-host) first.
 
 | I want to | Read |
 | --- | --- |
@@ -29,11 +29,11 @@ Start with the [everyday use guide](everyday-use.md). **Home** shows live stream
 | I want to | Read |
 | --- | --- |
 | Find my way around the console and its settings | [The console](everyday-use.md#the-console) · [How configuration works](configuration.md#how-configuration-works) |
-| Stream isolated Windows apps or manage Work permissions | [Workstation Mode](workstation-mode.md) · [Workstations in the console](everyday-use.md#workstations) |
+| Stream isolated Windows apps or manage Work permissions | [Work](workstation-mode.md) · [Work in the console](everyday-use.md#work) |
 | Add games from Steam, Playnite or other launchers, or my own apps | [Games and apps](everyday-use.md#games-and-apps) · [Game library](features.md#game-library) |
 | Have the PC's covers on every Nightjar device | [Games and apps](everyday-use.md#games-and-apps) |
-| Leave a game running, end a stream or close the game | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
-| Pause a game and pick it up later, from any device | [Quick Suspend](configuration.md#quick-suspend) |
+| Leave, return to a game or quit | [Start, leave and end a game](everyday-use.md#start-leave-and-end-a-game) · [Session actions](configuration.md#session-actions) |
+| Pause a game and pick it up later, from any device | [Pause games](configuration.md#pause-games) |
 | Save the last moments of a stream as a clip, or record it | [Stream DVR and clips](configuration.md#stream-dvr-and-clips) |
 | See the game's cover instead of the desktop while a game starts | [Launch curtain](configuration.md#launch-curtain) |
 | Open a menu inside the stream from any client | [Couch menu](configuration.md#couch-menu) |
@@ -99,6 +99,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 
 | I want to | Read |
 | --- | --- |
+| Remap a button or a key | [Remap a button](controllers.md#remap-a-button) · [Key remapping](configuration.md#keyboard-touch-pen-and-cursor) |
 | Choose the controller games see | [Controller types](controllers.md#controller-types) · [Controllers](configuration.md#controllers) |
 | Get DualSense haptics, speaker and microphone, or Steam Deck trackpads and back grips | [DualSense USB audio and haptics](dualsense-haptics.md) |
 | Use a mouse games read like a real one, or a touchpad's gestures | [Virtual mouse and touchpad](virtual-mouse.md) |
@@ -130,7 +131,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | --- | --- |
 | [Configuration](configuration.md) | Every feature's settings by topic, then every setting in the console with its configuration key and default. |
 | [Features](features.md) | Everything Rubylight does, by area, with a link to where each is set up. |
-| [Workstation Mode](workstation-mode.md) | Guided Console setup, isolated Windows apps, prerequisites, per-device grants, shared folders and `/work/` browser access. |
+| [Work](workstation-mode.md) | Guided Console setup, isolated Windows apps, prerequisites, per-device grants, shared folders and `/work/` browser access. |
 | [Intel Quick Sync](quick-sync.md) | GPU selection, codec probing and Windows verification. |
 | [NVENC](nvenc.md) | The NVIDIA encoder, feature by feature next to AMF. |
 | [Privacy](privacy.md) | Every connection the host makes, what it sends, and how to turn it off. |
@@ -182,7 +183,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 Working documents from the project's development: plans, designs, investigations and audits. Each records the state on the date it was written and is not maintained as user documentation; where a note and a guide disagree, the guide is current.
 
 - Status: [the status table](status.md), the living record of each feature.
-- Designs: [couch menu](couch-menu-design.md), [encoder focus](encoder-focus-design.md), [Wake-on-LAN, sleep and couch audio](wake-and-audio-design.md), [WebRTC server](webrtc-design.md), [slice delivery](b2-slice-delivery.md).
+- Designs: [Couch menu](couch-menu-design.md), [encoder focus](encoder-focus-design.md), [Wake-on-LAN, sleep and couch audio](wake-and-audio-design.md), [WebRTC server](webrtc-design.md), [slice delivery](b2-slice-delivery.md).
 - Finished plans and audits, as of 8.0.1: [Rubylight 3.0 plan](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/rubylight-3.0-plan.md), [streaming stability, October 18](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/stability-audit-2026-10-18.md), [PyroWave and D3D12, October 18](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/pyrowave-d3d12-audit-2026-10-18.md), [bug hunt, October 28](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/bug-hunt-2026-10-28.md), [the 7.0 designs](designs/README.md#finished-designs).
 - Work log: [Windows performance work, October 2](../rust/PERFORMANCE_WORK.md).
 

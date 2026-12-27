@@ -57,6 +57,27 @@ public class NvConnectionFirstBitrateTest {
         assertEquals(40000, NvConnectionHapticsFlagTest.CapturingBridge.bitrate);
     }
 
+    @Test public void earlierMeasurementsOnlyApplyToNewAutomaticVideo() {
+        ConnectionContext context = new ConnectionContext();
+        StreamConfiguration.Builder builder = new StreamConfiguration.Builder()
+                .setApp(new NvApp("Game", 73, false)).setAutomaticBitrate(true);
+        context.streamConfig = builder.build();
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+        context.streamConfig = builder.setMeasuredStart(true).build();
+        assertTrue(NvConnectionLaunch.usesMeasuredStart(context));
+        context.negotiatedVideoFormats = MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE;
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+        context.negotiatedVideoFormats = MoonBridge.VIDEO_FORMAT_H264;
+        context.streamConfig = builder.setAutomaticBitrate(false).build();
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+        context.streamConfig = builder.setAutomaticBitrate(true).setResumeOnly(true).build();
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+        context.streamConfig = builder.setResumeOnly(false).setAutomaticReconnect(true).build();
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+        context.streamConfig = builder.setAutomaticReconnect(false).setJoinRunning(true).build();
+        assertFalse(NvConnectionLaunch.usesMeasuredStart(context));
+    }
+
     // A failed test is logged and the stream still launches, at the configured bitrate.
     @Test public void aFailedLinkTestStartsAtTheConfiguredBitrate() throws Exception {
         NvConnectionRecoveryTest.FakeHost.linkFailure = new IOException("409 Conflict");

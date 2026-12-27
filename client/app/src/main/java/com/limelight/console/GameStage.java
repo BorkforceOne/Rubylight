@@ -55,6 +55,7 @@ public final class GameStage extends ViewGroup {
     /** Between two actions. */
     private final int actionGap;
     private final StageArt art;
+    GameLaunchArt launchArt;
     private final View words;
     private final TextView status, title, facts;
     private final View statusLine, factsLine, statusDot, factsDot;

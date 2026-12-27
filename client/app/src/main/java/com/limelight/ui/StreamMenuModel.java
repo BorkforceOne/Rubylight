@@ -68,6 +68,30 @@ public final class StreamMenuModel {
         }
     }
 
+    public enum LiveBitrate { AUTO, MANUAL, KEEP }
+
+    /** A single selection and the modes offered by this stream, from the desktop policy. */
+    static final class BitrateEditor {
+        final LiveBitrate selected;
+        final List<LiveBitrate> choices = new ArrayList<>();
+
+        BitrateEditor(boolean canAuto, boolean automatic, Boolean kept) throws Refused {
+            try {
+                JSONObject answer = (JSONObject) ask(op("bitrate_editor")
+                        .put("can_auto", canAuto).put("automatic", automatic).put("kept", kept));
+                selected = mode(answer.getString("selected"));
+                for (String value : strings(answer.getJSONArray("choices"))) choices.add(mode(value));
+                if (!choices.contains(selected)) throw new IllegalArgumentException();
+            } catch (JSONException | IllegalArgumentException | ClassCastException | NullPointerException e) {
+                throw new Refused("invalid", "unreadable bitrate choices: " + e.getMessage());
+            }
+        }
+
+        private static LiveBitrate mode(String value) {
+            return LiveBitrate.valueOf(value.toUpperCase(java.util.Locale.ROOT));
+        }
+    }
+
     private static JSONArray array(String[] values) {
         JSONArray array = new JSONArray();
         for (String value : values) array.put(value);
@@ -316,7 +340,7 @@ public final class StreamMenuModel {
     }
 
     /**
-     * The menu header's line for the stream's mode, as desktop Nightjar shows it: {@code 1440p · 144 FPS · HEVC HDR}.
+     * The menu header's line for the stream's mode, as desktop Nightjar shows it: {@code 2560 × 1440 · 144 fps · HEVC HDR}.
      * Null while the mode is not known (a size or rate of 0). {@code format} is Moonlight's video format bits.
      */
     public static String modeLine(int width, int height, int fps, int format, boolean hdr) throws Refused {

@@ -29,6 +29,7 @@ REQUIRED_INFO_KEYS = COMMON_KEYS + (
     "NSMicrophoneUsageDescription",
     "NSCameraUsageDescription",
     "NSPhotoLibraryAddUsageDescription",
+    "NSSupportsLiveActivities",
 )
 TVOS_KEYS = COMMON_KEYS + ("DTPlatformName", "DTPlatformVersion", "DTSDKName", "DTSDKBuild")
 
@@ -61,6 +62,8 @@ def check_info_plist(info, *, platform):
     if not info["LSRequiresIPhoneOS"]:
         raise ValueError("LSRequiresIPhoneOS must be true")
     if tvos:
+        if "NSSupportsLiveActivities" in info:
+            raise ValueError("Apple TV does not use Live Activities")
         if info.get("UIDeviceFamily") != [3] or info["DTPlatformName"] != "appletvos":
             raise ValueError("Expected the Apple TV device family and platform")
         if not info["DTSDKBuild"] or info["DTSDKName"] != "appletvos" + info["DTPlatformVersion"]:
@@ -68,6 +71,8 @@ def check_info_plist(info, *, platform):
         profiles = {controller.get("ProfileName") for controller in info["GCSupportedGameControllers"]}
         if not {"MicroGamepad", "ExtendedGamepad"} <= profiles:
             raise ValueError("Both the Siri Remote and extended gamepads must be supported")
+    elif info["NSSupportsLiveActivities"] is not True:
+        raise ValueError("NSSupportsLiveActivities must be true")
     elif not info["CADisableMinimumFrameDurationOnPhone"]:
         raise ValueError("CADisableMinimumFrameDurationOnPhone must be true for 120 Hz ProMotion")
     if "_nvstream._tcp" not in info["NSBonjourServices"]:
@@ -113,6 +118,44 @@ def check_vtool(binary, *, platform, max_minos):
         raise ValueError(f"{binary.name} minos {got_minos} exceeds allowed {allowed_minos}")
 
 
+def check_widget_info(info, widget):
+    expected = {
+        "CFBundleIdentifier": info["CFBundleIdentifier"] + ".widget",
+        "CFBundleExecutable": "NightjarWidget",
+        "CFBundlePackageType": "XPC!",
+        "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"},
+    }
+    for key in ("CFBundleVersion", "CFBundleShortVersionString", "MinimumOSVersion",
+                "CFBundleSupportedPlatforms", "UIDeviceFamily", "DTPlatformName"):
+        if key not in info:
+            raise ValueError(f"Missing app {key} for widget")
+        expected[key] = info[key]
+    for key, value in expected.items():
+        if widget.get(key) != value:
+            raise ValueError(f"Unexpected widget {key}: {widget.get(key)!r}")
+
+
+def check_activity_link(binary):
+    # Both processes have to launch on iOS 16.0, which shipped without ActivityKit.
+    commands = subprocess.check_output(["otool", "-l", str(binary)], text=True)
+    links = [block for block in commands.split("Load command ")
+             if "/ActivityKit.framework/ActivityKit " in block]
+    if not links or not all("cmd LC_LOAD_WEAK_DYLIB" in block for block in links):
+        raise ValueError(f"{binary.name} must weak-link ActivityKit for iOS 16.0")
+
+
+def check_binary(binary, *, platform, arch, max_minos):
+    if not binary.is_file():
+        raise ValueError(f"Missing executable {binary}")
+    slices = subprocess.check_output(["lipo", "-archs", str(binary)], text=True).split()
+    if slices != [arch]:
+        raise ValueError(f"{binary.name}: expected [{arch}], found {slices}")
+    check_vtool(binary, platform=platform, max_minos=max_minos)
+    check_links(binary)
+    if platform != "tvos":
+        check_activity_link(binary)
+
+
 def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0)):
     app = Path(app_path)
     if not app.is_dir():
@@ -128,17 +171,18 @@ def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0)):
     info = plistlib.loads(info_path.read_bytes())
     check_info_plist(info, platform=platform)
 
-    binary = app / info["CFBundleExecutable"]
-    if not binary.is_file():
-        raise ValueError(f"{app} is missing executable {binary.name}")
+    check_binary(app / info["CFBundleExecutable"], platform=platform, arch=arch, max_minos=max_minos)
 
-    slices = subprocess.check_output(["lipo", "-archs", str(binary)], text=True).split()
-    if slices != [arch]:
-        raise ValueError(f"{binary.name}: expected [{arch}], found {slices}")
-    check_vtool(binary, platform=platform, max_minos=max_minos)
-    check_links(binary)
-
-    if platform != "tvos":
+    bundle = app / "PlugIns/NightjarWidget.appex"
+    if platform == "tvos":
+        if bundle.exists():
+            raise ValueError("The iOS widget must not be embedded on Apple TV")
+    else:
+        if not (bundle / "Info.plist").is_file():
+            raise ValueError("Missing NightjarWidget.appex or its Info.plist")
+        widget = plistlib.loads((bundle / "Info.plist").read_bytes())
+        check_widget_info(info, widget)
+        check_binary(bundle / widget["CFBundleExecutable"], platform=platform, arch=arch, max_minos=max_minos)
         storyboardc = app / f"{info['UILaunchStoryboardName']}.storyboardc"
         if not storyboardc.is_dir():
             raise ValueError(f"{app} is missing compiled launch storyboard {storyboardc.name}")

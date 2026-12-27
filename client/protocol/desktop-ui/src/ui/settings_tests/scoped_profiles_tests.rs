@@ -22,7 +22,7 @@ fn action(f: &Frames, label: &str) -> Rect {
 fn keeping_hdr_persists_the_current_choice_only_in_the_open_scope() {
     for (width, scope) in [
         (1280.0, "For this PC"),
-        (720.0, "For this game"),
+        (720.0, "Custom for this game"),
         (410.0, "In this profile"),
     ] {
         let mut f = settings_with(Settings {
@@ -37,7 +37,7 @@ fn keeping_hdr_persists_the_current_choice_only_in_the_open_scope() {
         let profile = f.l.profiles.create("Couch", Overrides::default()).unwrap();
         match scope {
             "For this PC" => f.l.open_host_settings(pc, &f.hosts.list[0]),
-            "For this game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
+            "Custom for this game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
             _ => {
                 f.l.inherited_settings = f.l.settings.clone();
                 f.l.edit_settings = f.l.settings.clone();
@@ -75,7 +75,7 @@ fn keeping_hdr_persists_the_current_choice_only_in_the_open_scope() {
         let back = f.press(Key::Escape);
         assert!(back.iter().any(|command| match command {
             Command::SaveHostSettings(id) => scope == "For this PC" && *id == pc,
-            Command::SaveAppSettings(id) => scope == "For this game" && *id == pc,
+            Command::SaveAppSettings(id) => scope == "Custom for this game" && *id == pc,
             Command::SaveProfile(id) => scope == "In this profile" && *id == profile,
             _ => false,
         }));
@@ -106,7 +106,7 @@ fn controller_keeps_then_resets_a_whole_choice_without_losing_focus() {
         };
         assert!(focused_on(&f, "Keep this value"), "at {width}");
         f.press(Key::Enter);
-        assert!(focused_on(&f, "Reset"), "at {width}");
+        assert!(focused_on(&f, "Use default"), "at {width}");
         for field in ["width", "height", "native_scale"] {
             assert!(f.l.edit_overrides.has(&[field]), "{field} at {width}");
         }
@@ -120,7 +120,7 @@ fn controller_keeps_then_resets_a_whole_choice_without_losing_focus() {
 #[test]
 fn controller_can_reset_the_value_it_just_selected_in_each_scope() {
     for (width, scope) in [
-        (1280.0, "For this game"),
+        (1280.0, "Custom for this game"),
         (720.0, "For this PC"),
         (410.0, "In this profile"),
     ] {
@@ -132,7 +132,7 @@ fn controller_can_reset_the_value_it_just_selected_in_each_scope() {
         f.l.input_source = crate::input_source::InputSource::Pad(crate::glyphs::Style::Xbox);
         let pc = f.hosts.list[0].id;
         match scope {
-            "For this game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
+            "Custom for this game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
             "For this PC" => f.l.open_host_settings(pc, &f.hosts.list[0]),
             _ => {
                 let id = f.l.profiles.create("Desk", Overrides::default()).unwrap();
@@ -186,7 +186,7 @@ fn controller_can_reset_the_value_it_just_selected_in_each_scope() {
             Key::ArrowLeft
         };
         pad_press(&mut f, reset);
-        assert_visible(&f, "Reset");
+        assert_visible(&f, "Use default");
         pad_press(&mut f, Key::Enter);
         f.settle();
         assert_visible(&f, "Keep this value");
@@ -204,17 +204,17 @@ fn clear_all_starts_on_cancel_and_back_preserves_the_search() {
     f.l.open_host_settings(pc, &f.hosts.list[0]);
     f.settle();
     pad_press(&mut f, Key::ArrowUp);
-    assert!(focus_shows(&f, "Reset overrides"));
+    assert!(focus_shows(&f, "Use defaults"));
     pad_press(&mut f, Key::Enter);
     assert!(focus_shows(&f, "Cancel"));
     pad_press(&mut f, Key::Enter);
-    assert!(focus_shows(&f, "Reset overrides") && f.l.edit_overrides.has(&["fps"]));
+    assert!(focus_shows(&f, "Use defaults") && f.l.edit_overrides.has(&["fps"]));
     f.l.settings_view.query = "frame rate".into();
     f.settle();
     pad_press(&mut f, Key::Enter);
     assert!(focus_shows(&f, "Cancel"));
     pad_press(&mut f, Key::Escape);
-    assert!(focus_shows(&f, "Reset overrides") && f.l.edit_overrides.has(&["fps"]));
+    assert!(focus_shows(&f, "Use defaults") && f.l.edit_overrides.has(&["fps"]));
     assert_eq!(f.l.settings_view.query, "frame rate");
     for key in [Key::Enter, Key::ArrowLeft, Key::Enter] {
         pad_press(&mut f, key);
@@ -245,7 +245,7 @@ fn a_game_keeps_the_pc_choice_over_a_profile_and_reset_follows_it_again() {
     f.l.open_app_settings(pc, &f.hosts.list[0], game(7));
     f.settle();
     assert!(
-        shows(&f, "Using inherited settings")
+        shows(&f, "Using defaults")
             && shows(&f, "Set for this PC")
             && shows(&f, "From profile Travel"),
         "{:?}",
@@ -254,7 +254,7 @@ fn a_game_keeps_the_pc_choice_over_a_profile_and_reset_follows_it_again() {
     click_value(&mut f, "Frame rate", "Keep this value");
     assert_eq!(f.l.edit_overrides.apply(&f.l.settings).fps, 120);
     click_text(&mut f, "Clear all for this game");
-    click_value(&mut f, "Frame rate", "Reset");
+    click_value(&mut f, "Frame rate", "Use default");
     assert_eq!(f.l.edit_settings.fps, 120);
     assert!(
         f.l.edit_settings.hdr && f.l.edit_overrides.is_empty() && !f.l.settings_view.confirm_reset
@@ -335,7 +335,7 @@ fn profiles_surface_the_effective_choice_and_keep_inactive_rules() {
             assert!(
                 shows(
                     f,
-                    &format!("Next stream: {name}, then PC and game overrides.")
+                    &format!("Your next stream uses {name} with any custom PC and game settings.")
                 ),
                 "{:?}",
                 f.drawn
@@ -406,7 +406,10 @@ fn profile_pickers_keep_names_and_save_only_the_selected_rule() {
     assert!(commands.iter().any(|c| matches!(c, Command::SaveProfiles)));
     assert_eq!(f.l.profiles.for_screen(), Some(desk));
     assert_eq!(f.l.profiles.wifi, Some(travel));
-    assert!(shows(&f, "Next stream: Desk, then PC and game overrides."));
+    assert!(shows(
+        &f,
+        "Your next stream uses Desk with any custom PC and game settings."
+    ));
     let at = action(&f, "More, Desk").center();
     f.click_at(at, egui::PointerButton::Primary);
     let commands = click_text(&mut f, "Forget screen");
@@ -415,7 +418,7 @@ fn profile_pickers_keep_names_and_save_only_the_selected_rule() {
     assert_eq!(f.l.profiles.active, Some(desk));
     assert!(shows(
         &f,
-        "Next stream: Travel, then PC and game overrides."
+        "Your next stream uses Travel with any custom PC and game settings."
     ));
 
     f.l.settings.language = Language::German;
@@ -448,7 +451,8 @@ fn custom_bitrate_has_one_action_and_no_pins_on_the_main_page() {
     let pc = f.hosts.list[0].id;
     f.l.open_host_settings(pc, &f.hosts.list[0]);
     f.settle();
-    assert!(shows(&f, "Automatic bitrate") && shows(&f, "Bitrate"));
+    assert!(shows(&f, "Custom · 40 Mbps") && shows(&f, "Bitrate"));
+    assert!(!shows(&f, "Automatic bitrate") && !shows(&f, "Adaptive bitrate"));
     let count = |f: &Frames| {
         f.access
             .as_ref()
@@ -463,7 +467,7 @@ fn custom_bitrate_has_one_action_and_no_pins_on_the_main_page() {
             .count()
     };
     assert_eq!(count(&f), 1);
-    click_value(&mut f, "Automatic bitrate", "Keep this value");
+    click_value(&mut f, "Bitrate", "Keep this value");
     assert_eq!(count(&f), 0);
     assert_eq!(
         f.l.edit_overrides.apply(&Settings::default()).bitrate_kbps,
@@ -504,6 +508,7 @@ fn edit_then_back_restores_the_named_profile_and_its_actions() {
 #[test]
 fn back_from_network_profiles_returns_to_the_game_and_its_profile_row() {
     let mut f = game_page_with_profiles(&["Desk", "Travel"]);
+    click_text(&mut f, "Stream settings");
     f.ctx.enable_accesskit();
     f.l.network.wifi = true;
     f.l.profiles.automatic = true;
@@ -627,5 +632,88 @@ fn scoped_profiles_screenshots() {
         shoot(&mut f, "recommended");
         f.l.open(Screen::Profiles);
         shoot(&mut f, "first");
+    }
+}
+
+#[test]
+fn manual_bitrate_is_reachable_at_narrow_and_wide_widths_without_rounding() {
+    for width in [375.0, 720.0, 1280.0] {
+        let mut f = fresh_settings(width);
+        f.ctx.enable_accesskit();
+        f.l.settings.bitrate_kbps = 23_456;
+        f.l.settings.lower_bitrate = LowerBitrate::Keep;
+        open_page(&mut f, "Quick settings");
+        f.settle();
+        let tree = f.access.as_ref().unwrap();
+        let slider = tree.nodes.iter().find_map(|(_, node)| {
+            (node.role() == egui::Role::Slider && node.label() == Some("Bitrate"))
+                .then(|| node.bounds().unwrap())
+        });
+        let rail = slider.unwrap_or_else(|| panic!("missing bitrate slider at {width}"));
+        assert!(rail.x0 >= 0.0 && rail.x1 <= f64::from(width), "{rail:?}");
+        // DragValue paints its number and suffix separately.
+        let parts = f
+            .placed
+            .windows(2)
+            .find(|pair| pair[0].0 == "23.456" && pair[1].0 == " Mbps")
+            .unwrap_or_else(|| panic!("missing exact value at {width}: {:?}", f.drawn));
+        let value = parts[0].1.union(parts[1].1);
+        assert!(value.left() >= 0.0 && value.right() <= width, "{value:?}");
+        assert_eq!(unnamed(&f), Vec::<String>::new(), "at {width}");
+        assert_eq!(f.l.settings.bitrate_kbps, 23_456);
+        let at = pos2(rail.x0 as f32 + 3.0, ((rail.y0 + rail.y1) / 2.0) as f32);
+        f.click_at(at, egui::PointerButton::Primary);
+        f.settle();
+        assert!(f.l.settings.bitrate_kbps < 23_456, "slider at {width}");
+        assert_eq!(f.l.settings.lower_bitrate, LowerBitrate::Keep);
+    }
+}
+
+#[test]
+fn the_bitrate_picker_preserves_custom_rates_until_a_different_mode_is_chosen() {
+    use nightjar_policy::choices::LowerBitrate::{Keep, Off, WhenFramesLost};
+    let mut f = settings_with(Settings {
+        bitrate_kbps: 23_456,
+        lower_bitrate: WhenFramesLost,
+        ..Settings::default()
+    });
+    let saved = f.l.settings.clone();
+    click_value(&mut f, "Bitrate", "Custom · 23.456 Mbps");
+    f.settle();
+    assert!(shows(&f, "Adjust sooner") && shows(&f, "Manual"));
+    f.press(Key::Escape);
+    f.settle();
+    assert_eq!(f.l.settings, saved);
+    click_value(&mut f, "Bitrate", "Custom · 23.456 Mbps");
+    click_last(&mut f, "Manual");
+    f.settle();
+    assert_eq!(
+        (f.l.settings.bitrate_kbps, f.l.settings.lower_bitrate),
+        (23_456, Keep)
+    );
+    click_last(&mut f, "Manual");
+    click_last(&mut f, "Adjust sooner");
+    f.settle();
+    assert_eq!(
+        (f.l.settings.bitrate_kbps, f.l.settings.lower_bitrate),
+        (0, WhenFramesLost)
+    );
+    // The slider can leave the selector below its label on a narrow row.
+    click_last(&mut f, "Adjust sooner");
+    click_last(&mut f, "Auto");
+    f.settle();
+    assert_eq!(
+        (f.l.settings.bitrate_kbps, f.l.settings.lower_bitrate),
+        (0, Off)
+    );
+    for query in ["automatic bitrate", "adaptive bitrate", "bitrate"] {
+        f.l.settings_view.query = query.into();
+        f.settle();
+        let drawn = setting_keys(&f);
+        assert_eq!(
+            drawn.iter().filter(|&&key| key == "bitrate_kbps").count(),
+            1
+        );
+        assert!(!drawn.contains(&"lower_bitrate"));
     }
 }

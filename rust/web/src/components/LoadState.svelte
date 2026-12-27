@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from './FailureText.svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
@@ -33,7 +34,9 @@
 {#if error}
   <div class="notice danger failure" role="alert">
     <Icon name="alert" size={18} />
-    <span class="words">Could not {stale ? 'refresh' : 'load'} {what}: {error}{#if stale}. Showing the last known state.{/if}</span>
+    <div class="words">
+      <FailureText title={stale ? `Could not refresh ${what}, so the previous information is still shown.` : `Could not load ${what}.`} detail={error} />
+    </div>
     <Button size="sm" busy={retrying} onclick={retry}>Retry<span class="visually-hidden"> {what}</span></Button>
   </div>
 {:else}

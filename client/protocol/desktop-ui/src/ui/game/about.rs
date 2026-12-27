@@ -1,5 +1,5 @@
-//! What a game is: its synopsis, how it is rated as two rings, and its facts in a small grid. All of it is
-//! IGDB's, which the heading says.
+//! A game's history and collections come from its PC. Extra descriptions and ratings name
+//! the store or provider that supplied them.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -183,18 +183,72 @@ fn rating(ui: &mut Ui, score: u8, who: &str, count: Option<String>) {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, facts: &Facts, tv: bool) {
+pub(super) fn personal(
+    source: &Source<'_>,
+    game: &rubylight_native_api::library::Game,
+    steam: Option<u32>,
+) -> Vec<(&'static str, String)> {
+    let mut result = Vec::new();
+    if !source.paired {
+        return result;
+    }
+    if game.store.is_none() && steam.is_some() {
+        result.push((tr("Store"), "Steam".to_owned()));
+    }
+    if let Some(at) = source
+        .last_played
+        .and_then(|m| m.get(&game.install_id).copied())
+        .or(game.last_played)
+    {
+        let when = console::played_when(
+            at,
+            home::unix_now(),
+            crate::platform_hooks::hooks().local_day,
+        );
+        result.push((tr("Last played"), when));
+    }
+    let collections = source
+        .collections
+        .and_then(|m| m.get(&game.install_id))
+        .unwrap_or(&game.collections);
+    let names = collections
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .take(6)
+        .collect::<Vec<_>>();
+    if !names.is_empty() {
+        result.push((tr("Collections"), names.join(", ")));
+    }
+    result
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    extra: Option<&Facts>,
+    mut personal: Vec<(&'static str, String)>,
+    tv: bool,
+) {
     let heading = column_heading(ui, tr("About"));
-    let quiet = *ON_SURFACE_VARIANT;
-    let font = regular(t::TYPE_CAPTION_SIZE);
-    let source = ui
-        .painter()
-        .layout_no_wrap("IGDB.com".to_owned(), font, quiet);
-    let at = pos2(
-        heading.right() - source.size().x,
-        heading.center().y - source.size().y / 2.0,
-    );
-    ui.painter().galley(at, source, quiet);
+    if let Some(facts) = extra {
+        let provider = if facts.steam_id.is_some() {
+            "Steam"
+        } else {
+            "IGDB.com"
+        };
+        let quiet = *ON_SURFACE_VARIANT;
+        let font = regular(t::TYPE_CAPTION_SIZE);
+        let source = ui
+            .painter()
+            .layout_no_wrap(provider.to_owned(), font, quiet);
+        let at = pos2(
+            heading.right() - source.size().x,
+            heading.center().y - source.size().y / 2.0,
+        );
+        ui.painter().galley(at, source, quiet);
+    }
+    let empty = Facts::default();
+    let facts = extra.unwrap_or(&empty);
     let room = ui.available_width();
     let mut between = 0.0;
     if let Some(summary) = filled(facts.summary.as_ref()) {
@@ -244,19 +298,15 @@ pub(super) fn show(ui: &mut Ui, facts: &Facts, tv: bool) {
         });
         between = space::L;
     }
-    let facts = grid(facts, tv);
+    personal.extend(grid(facts, tv));
+    let facts = personal;
     if facts.is_empty() {
         return;
     }
     ui.add_space(between);
-    let columns = if tv { facts.len() } else { 2 };
+    let columns = if room < 280.0 { 1 } else { 2 };
     let gap = vec2(space::XL, space::M);
-    let width = if tv {
-        // As wide as they need: three short facts in one line.
-        None
-    } else {
-        Some(((room - gap.x) / 2.0).max(1.0))
-    };
+    let width = Some(((room + gap.x) / columns as f32 - gap.x).max(1.0));
     for line in facts.chunks(columns) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap.x;

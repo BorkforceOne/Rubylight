@@ -2145,7 +2145,7 @@ impl WorkCoordinator {
                         rt.host_id() == identity.host_id && rt.clipboard_file_upload_ready()
                     }) {
                         drop(local_file);
-                        let msg = en("Upload cancelled. The workstation clipboard disconnected.");
+                        let msg = en("The upload stopped when the Work clipboard disconnected.");
                         if let Some(work) = hosts
                             .get_mut(identity.host_id)
                             .and_then(|h| h.native.work.as_mut())
@@ -2191,7 +2191,7 @@ impl WorkCoordinator {
                             launcher.toast(err);
                         }
                         None => {
-                            launcher.toast(en("The previous workstation connection expired. Reconnect to continue."));
+                            launcher.toast(en("Your connection to Work expired."));
                         }
                     }
                 }
@@ -2405,9 +2405,7 @@ impl WorkCoordinator {
                                     } if queued == &identity
                                 )
                             });
-                            let msg = en(
-                                "The workstation clipboard is unavailable. Reconnect and try again.",
-                            );
+                            let msg = en("The Work clipboard is unavailable.");
                             if let Some(work) = hosts
                                 .get_mut(identity.host_id)
                                 .and_then(|h| h.native.work.as_mut())
@@ -2696,7 +2694,7 @@ impl WorkCoordinator {
             return;
         };
         if !self.is_live_controller(&identity) {
-            launcher.toast(en("Take control of the workstation to transfer files."));
+            launcher.toast(en("Take control of Work to transfer files."));
             return;
         }
         self.pending_file_queue
@@ -2724,7 +2722,7 @@ impl WorkCoordinator {
         };
         let entry = self.hosts.entry(host_id).or_default();
         let Some(ticket) = entry.ticket.as_ref() else {
-            launcher.toast(en("Attach to the workstation before uploading files."));
+            launcher.toast(en("Connect to Work before uploading files."));
             return false;
         };
         let Ok(request_id) = entry.request_ids.next_id() else {
@@ -2955,9 +2953,9 @@ impl WorkCoordinator {
                 id.generation == work_snapshot.generation && self.is_live_controller(id)
             }) {
                 let reason = if needs_viewer_control {
-                    en("Attach to the workstation before performing this action.")
+                    en("Connect to Work first.")
                 } else {
-                    en("Take control of the workstation to transfer files.")
+                    en("Take control of Work to transfer files.")
                 };
                 dispatch = DispatchedWorkAction::RefusedLocally(reason.to_owned());
             }
@@ -2972,7 +2970,7 @@ impl WorkCoordinator {
                 if !dispatched
                     && let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                 {
-                    apply_error(work, en("Could not reach this PC's workstation worker."));
+                    apply_error(work, en("This PC isn’t responding to Work."));
                 }
             }
             DispatchedWorkAction::Local(local) => {
@@ -3237,7 +3235,7 @@ impl WorkCoordinator {
                     let _ = self.video_sink.flush_to_windows(rt.windows_mut());
                 }
                 self.pause_local_media();
-                launcher.toast(en("Workstation input released locally."));
+                launcher.toast(en("This device stopped sending input to Work."));
             }
             WorkLocalAction::TogglePinApp { app_id, pinned } => {
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
@@ -3290,9 +3288,7 @@ impl WorkCoordinator {
                     .filter(|id| id.host_id == host_id)
                 else {
                     self.mic_source.set_muted(true);
-                    launcher.toast(en(
-                        "Attach to the workstation before toggling the microphone.",
-                    ));
+                    launcher.toast(en("Connect to Work to change the microphone."));
                     return;
                 };
                 let _ = identity;
@@ -3362,7 +3358,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en("Attach to the workstation before downloading files."));
+                    launcher.toast(en("Connect to Work before downloading files."));
                     return;
                 };
                 // H4: Queue behind any active transfer rather than issuing overlapping Stat/RWFT.
@@ -3381,7 +3377,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    let msg = en("Attach to the workstation before uploading files.");
+                    let msg = en("Connect to Work before uploading files.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
                         work.status_notice = Some(msg.to_owned());
@@ -3414,7 +3410,7 @@ impl WorkCoordinator {
                     .as_ref()
                     .is_some_and(|rt| rt.host_id() == host_id && rt.is_active())
                 {
-                    let msg = en("Attach to the workstation before uploading files.");
+                    let msg = en("Connect to Work before uploading files.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
                         work.status_notice = Some(msg.to_owned());
@@ -3456,7 +3452,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en("Attach to the workstation before uploading files."));
+                    launcher.toast(en("Connect to Work before uploading files."));
                     return;
                 };
                 let target = ApprovedUploadTarget {
@@ -3496,9 +3492,7 @@ impl WorkCoordinator {
                     .clone()
                     .filter(|id| id.host_id == host_id)
                 else {
-                    launcher.toast(en(
-                        "Attach to the workstation before accepting file offers.",
-                    ));
+                    launcher.toast(en("Connect to Work before accepting files."));
                     return;
                 };
                 let offer = self
@@ -3678,7 +3672,7 @@ impl WorkCoordinator {
                 let msg = if has_workspace {
                     en("Use the Workspaces panel below to restore a saved workspace.")
                 } else {
-                    en("Attach as controller before restoring a saved workspace.")
+                    en("Take control of Work to restore a saved workspace.")
                 };
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut()) {
                     work.status_notice = Some(msg.to_owned());
@@ -3693,7 +3687,7 @@ impl WorkCoordinator {
             | WorkLocalAction::ApplySavedLayout { .. }
             | WorkLocalAction::ToggleDriveMount { .. } => {
                 // H8: Refuse host-unsupported controls honestly instead of faking local mutation.
-                let msg = en("This workstation control is not supported by the host yet.");
+                let msg = en("This PC doesn’t support that control in Work.");
                 if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut()) {
                     work.status_notice = Some(msg.to_owned());
                 }
@@ -3720,9 +3714,7 @@ impl WorkCoordinator {
             .clone()
             .filter(|id| id.host_id == host_id && id.role == WorkRole::Control)
         else {
-            launcher.toast(en(
-                "An active controller attachment is required to switch presentation.",
-            ));
+            launcher.toast(en("Take control of Work to switch how it’s displayed."));
             return;
         };
         // B5: Serialize overlapping switches — never overwrite an in-flight SwitchPresentation!
@@ -3791,9 +3783,7 @@ impl WorkCoordinator {
                     (false, Vec::new())
                 }
                 Some((exp_gen, exp_rev, confirmed_ids, reauthorize)) => {
-                    let drift_msg = en(
-                        "Viewer audience changed before confirmation; review viewers and try again.",
-                    );
+                    let drift_msg = en("The list of viewers changed before you confirmed.");
                     if exp_gen != current_gen || exp_rev != current_rev {
                         if let Some(work) =
                             hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
@@ -3856,9 +3846,7 @@ impl WorkCoordinator {
         };
 
         let Some(ticket) = self.hosts.get(&host_id).and_then(|e| e.ticket.clone()) else {
-            launcher.toast(en(
-                "Attach to the workstation before switching presentation.",
-            ));
+            launcher.toast(en("Connect to Work to switch how it’s displayed."));
             return;
         };
         let Some(entry) = self.hosts.get_mut(&host_id) else {
@@ -4526,7 +4514,7 @@ impl WorkCoordinator {
                     if !self.pending_request_is_current(host_id, &pending, was_latest_attach) {
                         return;
                     }
-                    let msg = en("The host returned an unrecognized workstation session reply.");
+                    let msg = en("The PC sent a reply that Nightjar couldn’t read.");
                     if let Some(work) = hosts.get_mut(host_id).and_then(|h| h.native.work.as_mut())
                     {
                         apply_error(work, msg);

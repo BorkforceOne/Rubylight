@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">지원되지 않는 키: %1$s</string>
     <string name="stream_hotkey_repeated">중복된 키: %1$s</string>
-    <string name="stream_hotkey_action_quit">연결 끊기</string>
+    <string name="stream_hotkey_action_quit">나가기</string>
     <string name="stream_hotkey_action_capture">입력 해제 또는 캡처</string>
     <string name="stream_hotkey_action_overlay">성능 오버레이</string>
     <string name="stream_hotkey_action_stream_menu">제어 센터</string>

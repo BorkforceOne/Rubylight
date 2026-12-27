@@ -49,12 +49,12 @@
     <string name="doctor_stage_packetize">Đóng gói</string>
     <string name="doctor_stage_send">Gửi</string>
     <string name="doctor_remedy_bitrate">Giảm tốc độ bit xuống %1$s Mbps (stream này)</string>
-    <string name="doctor_remedy_resolution">Giảm độ phân giải xuống %1$d×%2$d (stream này)</string>
+    <string name="doctor_remedy_resolution">Giảm độ phân giải xuống %1$d × %2$d (stream này)</string>
     <string name="doctor_undo_bitrate">Hoàn tác: trở lại %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Hoàn tác: trở lại %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Hoàn tác: trở lại %1$d × %2$d</string>
     <string name="doctor_host_only">Chỉ thiết bị đã bắt đầu stream này mới áp dụng được các cách khắc phục này.</string>
-    <string name="doctor_resize_not_sent">Không thể chuyển stream sang %1$d×%2$d. Không có gì thay đổi.</string>
-    <string name="doctor_resize_kept">PC giữ nguyên kích thước stream thay vì đổi sang %1$d×%2$d. Không có gì thay đổi.</string>
+    <string name="doctor_resize_not_sent">Không thể chuyển stream sang %1$d × %2$d. Không có gì thay đổi.</string>
+    <string name="doctor_resize_kept">PC giữ nguyên kích thước stream thay vì đổi sang %1$d × %2$d. Không có gì thay đổi.</string>
     <string name="doctor_host_unread">Không đọc được số đo của chính PC: %1$s</string>
     <string name="doctor_advice_wifi">Dùng cáp, hoặc một kênh Wi-Fi 5 hay 6 GHz ít đông hơn.</string>
     <string name="doctor_advice_scans">Giật lặp lại khoảng mỗi %1$s: quét Wi-Fi nền trên thiết bị này hoặc PC gây ra nhịp như vậy.</string>

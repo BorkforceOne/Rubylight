@@ -87,6 +87,11 @@ public final class WheelSlots {
 
     private WheelSlots() { }
 
+    /** The built-in places without reading the player's shortcut list. */
+    public static Seat[] usual() {
+        return USUAL.clone();
+    }
+
     private static Seat action(StartRadialWheelState.Sector sector, boolean lastWayOut) {
         return new Seat(Kind.ACTION, "action:" + ACTIONS[sector.index], null, null, sector, null,
                 sector == StartRadialWheelState.Sector.DISCONNECT, lastWayOut);

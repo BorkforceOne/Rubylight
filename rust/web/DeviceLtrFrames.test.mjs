@@ -58,7 +58,7 @@ test('a stored null follows the host and is not sent back', () => {
 
 test('the editor shows the frames and opens on a value it does not offer', () => {
   const body = props => render(DeviceEditor, { props: { client: client(props), sleepUnavailable: null } }).body;
-  const section = html => /<details class="override[^>]*><summary[^>]*>Encoder overrides.*?<\/summary>/.exec(html)[0];
+  const section = html => /<details class="override[^>]*><summary[^>]*>Encoder for this device.*?<\/summary>/.exec(html)[0];
   assert.match(body({}), /Long-term reference frames/);
   assert.doesNotMatch(section(body({})), /\sopen/);
   assert.doesNotMatch(section(body({ config_overrides: { amd_ltr_frames: 0 } })), /\sopen/);

@@ -178,8 +178,8 @@ test('the canvas draws both read-only and interactive arrangement modes cleanly'
   // Loading, empty, an error with and without stale data, and no places.
   assert.match(render(Canvas, { props: { displays: null } }).body, /Loading the displays/);
   assert.match(render(Canvas, { props: { displays: [] } }).body, /No display is connected/);
-  assert.match(render(Canvas, { props: { displays: null, error: 'access denied' } }).body, /The displays could not be read: access denied/);
-  assert.match(render(Canvas, { props: { displays: desk, error: 'timeout' } }).body, /This may be out of date[^<]*timeout/);
+  assert.match(render(Canvas, { props: { displays: null, error: 'access denied' } }).body, /Could not list displays\.[\s\S]*<details(?![^>]*open)[\s\S]*access denied/);
+  assert.match(render(Canvas, { props: { displays: desk, error: 'timeout' } }).body, /Could not refresh the displays\.[\s\S]*<details(?![^>]*open)[\s\S]*timeout/);
   assert.match(render(Canvas, { props: { displays: [display(1, 'Studio')] } }).body, /Windows did not report where these displays sit/);
 });
 

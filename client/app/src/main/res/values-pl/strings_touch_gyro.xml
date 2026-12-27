@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Czułość żyroskopu</string>
     <string name="touch_gyro_accel">Przyspieszenie żyroskopu</string>
     <string name="touch_gyro_forwarded">Celowanie wstrzymane. Żyroskop urządzenia jest już używany do wykrywania ruchu kontrolera.</string>
-    <string name="touch_gyro_unavailable">Celowanie niedostępne. Nie znaleziono sprawnego żyroskopu.</string>
+    <string name="touch_gyro_unavailable">Urządzenie nie ma sprawnego żyroskopu do celowania.</string>
 </resources>

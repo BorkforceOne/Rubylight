@@ -459,14 +459,39 @@ async fn a_quit_after_the_stream_ended_ends_the_background_stream() -> Result<()
     assert!(pc.started.lock().unwrap()[1].stopped());
     assert_eq!(generation(), before);
 
-    // Native End too. A device that owns the host's app quits that app, as
-    // Moonlight shows it running, and its background stream stays.
+    // A device that owns the host's app quits that app, as Moonlight
+    // shows it running. Only a scoped Quit names its other game.
     assert!(
         launch_app(&h, 0, portal)
             .await?
             .contains("status_code=\"200\"")
     );
+    let first = pending_of(&h, 0).unwrap();
+    let queued = butterpollo_stream::nvhttp::QuitTarget::capture(&h.h).unwrap();
+    let first_target = rubylight_native_api::session::GameTarget::for_stream(portal, &first.id);
     let seat = vacate(&h);
+    drop(first);
+    let again = launch_app(&h, 0, portal).await?;
+    let next = pending_of(&h, 0).unwrap();
+    assert_eq!(next.nucleus, Some(seat));
+    let target = rubylight_native_api::session::GameTarget::for_stream(portal, &next.id);
+    assert_ne!(target, first_target);
+    assert_eq!(xml(&again, "GameQuitTarget"), target.to_string());
+    let client = h.h.paired.read().unwrap().clients[0].clone();
+    butterpollo_stream::session_actions::session_action_at(
+        &h.h,
+        &client,
+        butterpollo_stream::session_actions::Action::CloseGame,
+        Some(queued),
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert!(
+        butterpollo_stream::session_actions::close_named_game(&h.h, &client, &first_target)
+            .is_err()
+    );
+    assert_eq!(pending_of(&h, 0).unwrap().id, next.id);
+    assert_eq!(vacate(&h), seat);
+    drop(next);
     let owner = |who: &str| {
         let mut app = h.h.current_app.lock().unwrap();
         std::mem::replace(&mut app.as_mut().unwrap().owner, who.into())
@@ -492,6 +517,15 @@ async fn a_quit_after_the_stream_ended_ends_the_background_stream() -> Result<()
     })
     .await?
     .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert!(!ended(seat));
+    assert!(!pc.started.lock().unwrap()[2].stopped());
+    let host = h.h.clone();
+    let client = h.h.paired.read().unwrap().clients[0].clone();
+    tokio::task::spawn_blocking(move || {
+        butterpollo_stream::session_actions::close_named_game(&host, &client, &target)
+    })
+    .await?
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
     assert!(ended(seat));
     assert!(pc.started.lock().unwrap()[2].stopped());
     assert_eq!(generation(), before);
@@ -510,7 +544,13 @@ async fn a_background_launch_without_a_hub_handler_runs_with_ours() -> Result<()
     let (h, pc, _) = helper_harness().await?;
     let mut ice = h.h.apps.read().unwrap().last().unwrap().clone();
     ice.name = "Ice".into();
-    ice.cmd = r"C:\NoSuchGames\Ice\Ice.exe".into();
+    // The fake PC requires an absolute path on the test runner.
+    ice.cmd = if cfg!(windows) {
+        r"C:\NoSuchGames\Ice\Ice.exe"
+    } else {
+        "/NoSuchGames/Ice/Ice.exe"
+    }
+    .into();
     ice.extra.insert("background-stream".into(), true.into());
     let id = ice.id();
     h.h.apps.write().unwrap().push(ice);

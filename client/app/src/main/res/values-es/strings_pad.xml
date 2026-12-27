@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Botones de mando</string>
     <string name="pad_edit_auto_hide_desktop">Ocultar automáticamente en sesiones de escritorio</string>
     <string name="pad_haptic_title">Háptica</string>
-    <string name="pad_haptic_inherit">Predeterminado</string>
+    <string name="pad_haptic_inherit">Usar valor predeterminado</string>
     <string name="pad_haptic_off">Desactivada</string>
     <string name="pad_haptic_light">Suave</string>
     <string name="pad_haptic_medium">Media</string>

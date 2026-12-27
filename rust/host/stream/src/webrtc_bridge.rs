@@ -282,6 +282,8 @@ impl GuestNetworkState {
 /// Console sign-in proof passed across the WebRTC websocket upgrade seam.
 pub struct ConsoleSignIn {
     pub client_id: String,
+    /// A Home handoff must never evict a stream on another signed-in tab.
+    pub handoff: bool,
     pub name: String,
     pub peer: SocketAddr,
     pub local: SocketAddr,

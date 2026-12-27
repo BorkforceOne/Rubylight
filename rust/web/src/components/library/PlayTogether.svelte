@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The game page's co-op: choose Nucleus Co-op's folder, get the game's handler, then play together.
   // States come from lib/coop-view.ts; this file only draws them and runs the two actions.
   import { onMount, untrack } from 'svelte';
@@ -106,11 +107,11 @@
         {#if !helperForBackground(status)}<BackgroundGameHint />{/if}
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'failed' && status}
-        <Banner tone="danger" title={view.title} live>{view.error}</Banner>
+        <Banner tone="danger" title={view.title} live><FailureText detail={view.error} /></Banner>
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'broken'}
         <Banner tone="danger" title="The co-op handlers didn’t load">
-          {view.error}
+          <FailureText detail={view.error} />
           {#snippet actions()}<Button size="sm" icon="refresh" onclick={load}>Try again</Button>{/snippet}
         </Banner>
         {#if status && !status.install.notice}<NucleusFolder {status} onchosen={load} />{/if}

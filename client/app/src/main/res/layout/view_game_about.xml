@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What a game is, on its page: the description, how it is rated and its facts, all of them IGDB's. GameAbout fills it. -->
+<!-- What a game is, on its page: the description, ratings, local facts and optional online details. GameAbout fills it. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/detail_about" android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="vertical" android:clipChildren="false" android:clipToPadding="false" android:visibility="gone">
@@ -25,4 +25,6 @@
     </com.limelight.ui.WrapRow>
     <LinearLayout android:id="@+id/detail_facts" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" />
+    <LinearLayout android:id="@+id/detail_steam" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:clipChildren="false" android:clipToPadding="false" android:visibility="gone" />
 </LinearLayout>

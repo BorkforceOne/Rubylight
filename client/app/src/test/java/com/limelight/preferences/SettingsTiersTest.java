@@ -108,8 +108,8 @@ public class SettingsTiersTest {
             }
             // The main rows come first, in the tier's order (Customize's switches sit among them), then the More row.
             List<String> rows = sections.get(section);
-            if (section.equals("simple")) {
-                // The simple layer has no More row: all six of its rows are main.
+            if (SettingsEssentials.SECTION.equals(section)) {
+                // Quick settings also borrows controls from their primary sections.
                 assertEquals(section + " shows its main rows", main, rows);
                 continue;
             }
@@ -158,6 +158,15 @@ public class SettingsTiersTest {
                 StreamSettings.SettingsFragment fragment = openFolded(screen, section);
                 List<String> folded = visible(fragment);
                 Preference more = fragment.findPreference(moreKey);
+                if (SettingsEssentials.SECTION.equals(section)) {
+                    assertNull(more);
+                    List<String> expected = new ArrayList<>(SettingsEssentials.KEYS);
+                    expected.retainAll(folded);
+                    assertEquals("quick controls retain their order without duplicates", expected, folded);
+                    assertTrue(folded.contains(PreferenceConfiguration.BITRATE_PREF_STRING));
+                    assertEquals(4, fragment.getPreferenceScreen().getPreferenceCount());
+                    continue;
+                }
                 if (sections.get(section).stream().noneMatch(key -> !key.equals(moreKey) &&
                         StreamSettings.foldsInSection(context(), section, key))) {
                     // Debug: every row is main, so nothing folds and the More row stays hidden.
@@ -334,34 +343,22 @@ public class SettingsTiersTest {
     }
 
     @Test
-    public void lowerBitrateSaysThePcAdaptsWhileItIsOff() {
+    public void oldSearchTermsOpenTheCombinedBitrateEditor() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            String line = "PC default";
             StreamSettings.SettingsFragment video = SettingsStructureTest.open(screen, "video");
-            android.preference.ListPreference lower =
-                    (android.preference.ListPreference) video.findPreference(AutoBitrateChoice.SETTINGS_KEY);
-            assertEquals(line, String.valueOf(lower.getEntry()));
-
-            Preference result = search(screen, "Adaptive bitrate").getPreferenceScreen()
-                    .findPreference("search_result_" + AutoBitrateChoice.SETTINGS_KEY);
-            assertNotNull(result);
-        }
-    }
-
-    @Test
-    public void lowerBitrateIsOneRowForBothControllersAndSearchFindsIt() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings screen = controller.get();
-            assertNull("the loss-based switch left Debug",
-                    SettingsStructureTest.open(screen, "debug").findPreference("checkbox_rate_change_bitrate"));
-            assertArrayEquals(new String[] {"PC default", "Aggressive", "Off (fixed bitrate)"},
-                    screen.getResources().getStringArray(R.array.lower_bitrate_names));
-            PreferenceScreen results = search(screen, "bitrate").getPreferenceScreen();
-            Preference lower = results.findPreference("search_result_" + AutoBitrateChoice.SETTINGS_KEY);
-            assertNotNull(lower);
-            assertEquals("Adaptive bitrate", String.valueOf(lower.getTitle()));
-            assertNull(results.findPreference("search_result_checkbox_rate_change_bitrate"));
+            BitrateSeekBarPreference bitrate = (BitrateSeekBarPreference) video.findPreference("seekbar_bitrate_kbps");
+            assertEquals(screen.getString(R.string.bitrate_mode_auto), bitrate.getValueText());
+            for (String query : new String[] {"Adaptive bitrate", "Automatic bitrate", "Bitrate"}) {
+                PreferenceScreen results = search(screen, query).getPreferenceScreen();
+                Preference result = results.findPreference("search_result_seekbar_bitrate_kbps");
+                assertNotNull(query, result);
+                assertEquals(screen.getString(R.string.title_seekbar_bitrate), String.valueOf(result.getTitle()));
+                assertNull(results.findPreference("search_result_automatic_bitrate"));
+                assertNull(results.findPreference("search_result_lower_bitrate"));
+                assertNull(results.findPreference("search_result_checkbox_rate_change_bitrate"));
+            }
+            assertNull(SettingsStructureTest.open(screen, "debug").findPreference("checkbox_rate_change_bitrate"));
         }
     }
 
@@ -394,7 +391,7 @@ public class SettingsTiersTest {
     }
 
     @Test
-    public void searchFindsAFoldedRowOfVideo() {
+    public void searchFindsThePixelFormatInExpert() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment results = search(screen, screen.getString(R.string.title_enable_sdr10));
@@ -443,7 +440,7 @@ public class SettingsTiersTest {
         prefs.edit().putBoolean(PreferenceConfiguration.YUV444_PREF_STRING, true).commit();
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            StreamSettings.SettingsFragment fragment = openFolded(screen, "video");
+            StreamSettings.SettingsFragment fragment = openFolded(screen, "advanced");
             assertTrue("customized sharp_color stays visible",
                     visible(fragment).contains(StreamSettings.SHARP_COLOR_KEY));
             prefs.edit().putBoolean(PreferenceConfiguration.YUV444_PREF_STRING, false).commit();

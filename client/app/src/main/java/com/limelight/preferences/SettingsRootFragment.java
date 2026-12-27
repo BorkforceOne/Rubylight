@@ -68,7 +68,7 @@ public abstract class SettingsRootFragment extends PreferenceFragment {
         String bitrate = config.bitrate % 1000 == 0 ? Integer.toString(config.bitrate / 1000) :
                 String.format(Locale.getDefault(), "%.1f", config.bitrate / 1000f);
         findPreference("video").setSummary(getString(R.string.settings_section_video_summary,
-                config.width * 9 == config.height * 16 ? config.height + "p" : config.width + "×" + config.height,
+                config.width + " × " + config.height,
                 config.fps + " " + getString(R.string.fps_suffix_fps),
                 bitrate + " " + getString(R.string.suffix_seekbar_bitrate_mbps),
                 StreamSettings.entryFor(context, R.array.video_format_names, R.array.video_format_values,
@@ -90,9 +90,8 @@ public abstract class SettingsRootFragment extends PreferenceFragment {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Essentials and Customized settings are views of existing keys, separate from the catalog sections, and stand above them.
+        // Customized settings follows the first page and lists only current changes.
         addPreferencesFromResource(R.xml.preferences_root);
-        addView(SettingsEssentials.SECTION, -2);
         addView(SettingsCustomized.SECTION, -1);
         for (int i = 0; i < getPreferenceScreen().getPreferenceCount(); i++) {
             Preference row = getPreferenceScreen().getPreference(i);

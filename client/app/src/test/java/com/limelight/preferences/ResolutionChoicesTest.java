@@ -76,12 +76,28 @@ public class ResolutionChoicesTest {
         ListPreference resolution = choices(PreferenceConfiguration.RESOLUTION_PREF_STRING);
         assertEquals(Arrays.asList("1600x720", "1520x720", "1280x720", "1360x612", "1200x540", "1068x480", "854x480", "800x360", "640x360"), values(resolution));
         Application app = RuntimeEnvironment.getApplication();
-        assertEquals(app.getString(R.string.resolution_screen, "1600×720"), resolution.getEntries()[0].toString());
-        assertEquals(app.getString(R.string.resolution_screen_cutout, "1520×720"), resolution.getEntries()[1].toString());
-        assertEquals(app.getString(R.string.resolution_720p), resolution.getEntries()[2].toString());
+        assertEquals(app.getString(R.string.resolution_screen, "1600 × 720"), resolution.getEntries()[0].toString());
+        assertEquals(app.getString(R.string.resolution_screen_cutout, "1520 × 720"), resolution.getEntries()[1].toString());
+        assertEquals("1280 × 720", resolution.getEntries()[2].toString());
         // The screen's own size at 85, 75, 67 and 50 % (#137), each named by its share; 50 % of 720 high is 360p's height
         // but not its width, so both stay.
-        assertEquals(app.getString(R.string.resolution_screen_percent, "85%", "1360×612"), resolution.getEntries()[3].toString());
+        assertEquals(app.getString(R.string.resolution_screen_percent, "85%", "1360 × 612"), resolution.getEntries()[3].toString());
+    }
+
+    @Test
+    public void fixedSizesNameBothDimensionsOnEitherScreenAndKeepTheirStoredValues() {
+        var resources = RuntimeEnvironment.getApplication().getResources();
+        String[] names = resources.getStringArray(R.array.resolution_names);
+        String[] values = resources.getStringArray(R.array.resolution_values);
+        String[] second = resources.getStringArray(R.array.resolution_screen2_names);
+        String[] secondValues = resources.getStringArray(R.array.resolution_screen2_values);
+        assertEquals(values.length, names.length);
+        assertEquals(values.length + 1, second.length);
+        for (int i = 0; i < values.length; i++) {
+            assertEquals(values[i].replace("x", " × "), names[i]);
+            assertEquals(names[i], second[i + 1]);
+            assertEquals(values[i], secondValues[i + 1]);
+        }
     }
 
     @Test

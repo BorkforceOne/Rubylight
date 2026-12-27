@@ -176,10 +176,12 @@ pub enum Event {
     ConfirmReplace {
         session_id: u64,
         played: Option<nightjar_policy::http::PlayingOn>,
+        pause: Option<Box<stream::PauseStart>>,
     },
     StreamFailed {
         session_id: u64,
         message: String,
+        failure: stream::StartFailure,
     },
     /// The game to resume is another device's now.
     StreamMoved {
@@ -224,6 +226,14 @@ pub enum Event {
     Bitrate {
         session_id: u64,
         result: Result<u32, String>,
+    },
+    HealthTrial {
+        session_id: u64,
+        outcome: nightjar_core::http::bitrate_trial::TrialOutcome,
+    },
+    LinkNotice {
+        session_id: u64,
+        notice: rubylight_protocol::control::LinkNotice,
     },
     /// The same over the control stream (0x553C), or the answer to the question at its start.
     RateChange {
@@ -310,6 +320,8 @@ impl Event {
             | Event::Motion { session_id, .. }
             | Event::ConnectionPoor { session_id, .. }
             | Event::Bitrate { session_id, .. }
+            | Event::HealthTrial { session_id, .. }
+            | Event::LinkNotice { session_id, .. }
             | Event::RateChange { session_id, .. }
             | Event::Curtain { session_id, .. }
             | Event::Guests { session_id, .. }
@@ -333,6 +345,25 @@ struct LaunchSpec {
 }
 
 impl LaunchSpec {
+    /// Only a solo game on the same PC can return from a local decoder failure.
+    /// Never reuse a previous Continue here or Quit game confirmation.
+    fn video_rejoin(
+        self,
+        pc: Option<&str>,
+        game: &HostApp,
+        failed: &stream::FailedPicture,
+    ) -> Option<Self> {
+        use nightjar_policy::http::{AppControl, AppRole};
+        (!self.intent.control_tile
+            && !self.intent.join_running
+            && pc == Some(failed.pc_uuid.as_str())
+            && game.id == self.app
+            && game.uuid == failed.game_uuid
+            && game.role(false) == AppRole::Stream
+            && game.control == AppControl::None)
+            .then(|| self.again())
+    }
+
     /// The way back to this stream: it resumes the game, beside another device's stream if it was
     /// so before, and never starts or replaces one. A control tile starts again beside the game.
     fn again(self) -> Self {
@@ -364,6 +395,8 @@ struct Connecting {
     launch: LaunchSpec,
     /// Brings back a stream that dropped, on its own.
     recovering: bool,
+    /// A one-time Pause and play choice cannot become a normal retry.
+    guarded: bool,
     /// The connecting screen says so while no controller is connected.
     wants_controller: bool,
     /// The size, rate and bitrate asked for, on the card of a start that fails.
@@ -434,7 +467,7 @@ pub struct App<'a> {
     /// When the PC being woken was last asked whether it is there.
     wake_checked: Option<Instant>,
     /// A launch waiting on `Dialog::ConfirmReplace` before replacing another running game.
-    pending_replace: Option<LaunchSpec>,
+    pending_replace: Option<(LaunchSpec, Option<Box<stream::PauseStart>>)>,
     running: Option<Running>,
     /// The PC and game of the running stream, for Reconnect.
     running_launch: Option<LaunchSpec>,
@@ -508,9 +541,14 @@ impl<'a> App<'a> {
         let _ = std::fs::remove_file(dir.join("webos_settings.json"));
         let first_start = !dir.join("settings.json").exists();
         let store = Store::at(dir).map_err(|e| e.to_string())?;
+        let mut settings: Settings = store.settings();
+        if !settings.stream_tips
+            && let Err(error) = store.disable_tips(std::iter::empty())
+        {
+            logf!("could not finish disabling stream tips: {error}");
+        }
         // Last of what can fail: it starts polling the PCs.
         let hosts = Hosts::open(tx.clone())?;
-        let mut settings: Settings = store.settings();
         let mut first_save = Ok(());
         if first_start {
             settings.ui_zoom = crate::settings::tv_zoom_percent();

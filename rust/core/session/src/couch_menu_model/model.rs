@@ -12,7 +12,7 @@ use super::panel::{Hit, Panel};
 mod view;
 pub(crate) use view::{Hint, Line, Tint, View, Widget};
 
-/// How long End session and Close game wait for the second press.
+/// How long Leave and restore PC and Close game wait for the second press.
 pub const CONFIRM: Duration = Duration::from_secs(5);
 
 /// Keys of the extension rows (section 4.3). The host's registry implements
@@ -70,7 +70,7 @@ macro_rules! strings {
 }
 
 strings! {
-    /// "Host menu"
+    /// "Couch menu"
     title,
     /// "Back to game"
     back_to_game,
@@ -82,12 +82,15 @@ strings! {
     back,
     /// "Profile: ", before an active `radeon_profile`.
     profile,
-    /// "Disconnect (game keeps running)"
+    /// "Leave"
     disconnect,
-    /// "End session"
+    /// "Leave and restore PC"
     end_session,
     /// "Quit game"
     close_game,
+    /// "Pause" and "Resume" appear only on games the device can pause.
+    pause,
+    resume,
     /// "Run", the value column of a PC command row.
     run,
     /// "Applies from the next stream"
@@ -130,15 +133,17 @@ strings! {
 /// font can draw: one bad translation must not refuse the whole menu.
 fn fallback_for(key: &str) -> &'static str {
     match key {
-        "title" => "Host menu",
+        "title" => "Couch menu",
         "back_to_game" => "Back to game",
         "radeon" => "Radeon settings",
         "restore_radeon" => "Restore Radeon settings",
         "back" => "Back",
         "profile" => "Profile: ",
-        "disconnect" => "Disconnect (game keeps running)",
-        "end_session" => "End session",
+        "disconnect" => "Leave",
+        "end_session" => "Leave and restore PC",
         "close_game" => "Quit game",
+        "pause" => "Pause",
+        "resume" => "Resume",
         "run" => "Run",
         "next_stream" => "Applies from the next stream",
         "next_game_start" => "Applies at the next game start",
@@ -293,6 +298,8 @@ pub struct Snapshot {
     pub status: String,
     /// The caller has `host_control`.
     pub host_control: bool,
+    /// Whether a supported game is paused. Omit the row without access.
+    pub paused: Option<bool>,
     /// The "Radeon settings" row and page, if `radeon.read` applies.
     pub radeon: Option<RadeonPage>,
     /// The stream preset row (always [`Applies::NextStream`]).
@@ -326,6 +333,8 @@ pub enum Target {
 pub enum Action {
     /// Back to game: `Shared::close`.
     Close,
+    Pause,
+    Resume,
     Disconnect,
     EndSession,
     CloseGame,
@@ -357,6 +366,7 @@ enum RowId {
     Preset,
     Item(String),
     Command(usize),
+    Pause,
     Disconnect,
     End,
     CloseGame,
@@ -674,6 +684,11 @@ impl State {
                 };
                 None
             }
+            RowId::Pause => Some(if snap.paused? {
+                Action::Resume
+            } else {
+                Action::Pause
+            }),
             RowId::Disconnect
             | RowId::End
             | RowId::CloseGame
@@ -767,6 +782,12 @@ fn rows<'a>(s: &'a Strings, page: Page, snap: &'a Snapshot) -> Vec<Row<'a>> {
             }
             for (index, name) in snap.commands.iter().enumerate() {
                 rows.push(plain(RowId::Command(index), name));
+            }
+            if let Some(paused) = snap.paused {
+                rows.push(plain(
+                    RowId::Pause,
+                    if paused { &s.resume } else { &s.pause },
+                ));
             }
             rows.push(plain(RowId::Disconnect, &s.disconnect));
             rows.push(plain(RowId::End, &s.end_session));

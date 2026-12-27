@@ -256,13 +256,13 @@ pub fn decide_session(
         Restart { confirm_restart } if !confirm_restart => {
             return refuse(
                 wire::RefusalReason::ConfirmRequired,
-                "Confirm that you want to restart the workstation. Its apps will stop and start again.",
+                "Restart Work and reopen its apps?",
             );
         }
         End { confirm_end } if !confirm_end => {
             return refuse(
                 wire::RefusalReason::ConfirmRequired,
-                "Confirm that you want to end the workstation. Unsaved work may be lost.",
+                "End Work and risk losing unsaved changes?",
             );
         }
         _ => {}
@@ -274,7 +274,7 @@ pub fn decide_session(
     {
         return refuse(
             wire::RefusalReason::RevisionConflict,
-            "The workstation changed since this device last read its status. Refresh and retry.",
+            "Work changed on the PC since the last refresh.",
         );
     }
     match &request.action {
@@ -282,12 +282,12 @@ pub fn decide_session(
             if facts.phase == Phase::Blocked {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "The workstation is blocked until its isolation is re-verified.",
+                    "Work is waiting for the PC to repeat its safety checks.",
                 )
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::AlreadyAttached,
-                    "This device already holds a workstation attachment.",
+                    "This device is already connected to Work.",
                 )
             } else {
                 SessionVerdict::Approved {
@@ -303,25 +303,25 @@ pub fn decide_session(
             }
             Phase::Active if !facts.attached => refuse(
                 wire::RefusalReason::NotPermitted,
-                "Another device controls the workstation.",
+                "Another device controls Work.",
             ),
             Phase::Active => refuse(
                 wire::RefusalReason::AlreadyAttached,
-                "This device already holds a workstation attachment.",
+                "This device is already connected to Work.",
             ),
             _ => refuse(
                 wire::RefusalReason::NotActive,
-                "No workstation is running on this PC.",
+                "Work isn’t running on this PC.",
             ),
         },
         Watch {} => match facts.phase {
             _ if !facts.running() => refuse(
                 wire::RefusalReason::NotActive,
-                "No workstation is running on this PC.",
+                "Work isn’t running on this PC.",
             ),
             _ if facts.attached => refuse(
                 wire::RefusalReason::AlreadyAttached,
-                "This device already holds a workstation attachment.",
+                "This device is already connected to Work.",
             ),
             _ => SessionVerdict::Approved {
                 role: wire::WorkRole::Viewer,
@@ -336,14 +336,14 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the controller can hand off control.",
+                    "Only the device in control can hand over Work.",
                 )
             } else if facts.phase != Phase::Active {
                 // Continue here is a takeover from another live controller;
                 // a detached or ended workstation is resumed or started instead.
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "No other device controls the workstation.",
+                    "No other device controls Work.",
                 )
             } else {
                 // A different paired controller with a live control grant may
@@ -362,7 +362,7 @@ pub fn decide_session(
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device holds no workstation attachment.",
+                    "This device isn’t connected to Work.",
                 )
             }
         }
@@ -374,12 +374,12 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the controller can end or restart the workstation.",
+                    "Only the device in control can end or restart Work.",
                 )
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device holds no workstation attachment.",
+                    "This device isn’t connected to Work.",
                 )
             }
         }
@@ -387,7 +387,7 @@ pub fn decide_session(
             if facts.phase != Phase::Active {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "No active workstation is running on this PC.",
+                    "No Work session is active on this PC.",
                 )
             } else if facts.attached && facts.caller_is_controller {
                 SessionVerdict::Approved {
@@ -396,12 +396,12 @@ pub fn decide_session(
             } else if facts.attached {
                 refuse(
                     wire::RefusalReason::NotPermitted,
-                    "Only the controller can change the workstation presentation.",
+                    "Only the device in control can change how Work is displayed.",
                 )
             } else {
                 refuse(
                     wire::RefusalReason::NotActive,
-                    "This device holds no workstation attachment.",
+                    "This device isn’t connected to Work.",
                 )
             }
         }
@@ -420,7 +420,7 @@ fn require_running_and(caller: &CallerGrant, facts: &Facts, control: bool) -> Re
     if !facts.running() {
         return Err(Refusal::new(
             wire::RefusalReason::NotActive,
-            "No workstation is running on this PC.",
+            "Work isn’t running on this PC.",
         ));
     }
     Ok(())
@@ -468,7 +468,7 @@ pub fn decide_displays(
         if *expected_revision != facts.revision {
             return OpVerdict::Refused(Refusal::new(
                 wire::RefusalReason::RevisionConflict,
-                "The workstation changed since this device last read its status. Refresh and retry.",
+                "Work changed on the PC since the last refresh.",
             ));
         }
     }
@@ -564,25 +564,25 @@ pub fn decide_files(
     if facts.phase != Phase::Active {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotActive,
-            "No active workstation is running on this PC.",
+            "No Work session is active on this PC.",
         ));
     }
     if !facts.attached {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotActive,
-            "This device holds no workstation attachment.",
+            "This device isn’t connected to Work.",
         ));
     }
     if !facts.caller_is_controller || !caller.can_control() {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::NotPermitted,
-            "Only the active controller can access workstation files.",
+            "Only the device in control can access Work files.",
         ));
     }
     if request.generation != facts.generation {
         return OpVerdict::Refused(Refusal::new(
             wire::RefusalReason::StaleAttachment,
-            "The workstation generation no longer matches this attachment.",
+            "This connection belongs to an earlier Work session.",
         ));
     }
     let allowed = match &request.operation {
@@ -814,7 +814,7 @@ mod tests {
     /// Nightjar says a refusal in its user's language only if its sentence has a code.
     #[test]
     fn every_session_refusal_has_a_code() {
-        use rubylight_native_api::workstation_refusals::code_for;
+        use rubylight_native_api::workstation_refusals::{SENTENCES, code_for};
         let actions = [
             json!({"action": "start"}),
             json!({"action": "resume"}),
@@ -857,7 +857,13 @@ mod tests {
                         continue;
                     }
                     if let SessionVerdict::Refused(e) = decide_session(&request, caller, &facts) {
-                        assert!(code_for(&e.message).is_some(), "no code: {}", e.message);
+                        let code = code_for(&e.message)
+                            .unwrap_or_else(|| panic!("no code: {}", e.message));
+                        assert!(
+                            SENTENCES.contains(&(code, e.message.as_str())),
+                            "outdated refusal: {}",
+                            e.message
+                        );
                         seen.insert(e.message);
                     }
                 }
@@ -991,7 +997,7 @@ mod tests {
             decide_session(&attached_start, &controller, &active()),
             SessionVerdict::Refused(Refusal::new(
                 wire::RefusalReason::AlreadyAttached,
-                "This device already holds a workstation attachment.",
+                "This device is already connected to Work.",
             ))
         );
         // A viewer may watch, but not start: the role check comes first.

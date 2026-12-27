@@ -16,12 +16,6 @@ export type BitrateOption = { kbps: number; label: string };
 
 export const sizeId = (width: number, height: number): string => `${width}x${height}`;
 
-export function sizeLabel(width: number, height: number, duplicateHeight = false): string {
-  if (duplicateHeight) return `${width}×${height}`;
-  if (height === 2160 && width >= 3840) return '4K';
-  return `${height}p`;
-}
-
 /** Unique resolutions offered by the host for `codec`, sorted from lowest to highest pixel count. */
 export function sizeOptionsFor(options: readonly StreamOption[], codec: Codec | undefined): SizeOption[] {
   if (!codec) return [];
@@ -32,11 +26,9 @@ export function sizeOptionsFor(options: readonly StreamOption[], codec: Codec | 
     if (!seen.has(id)) seen.set(id, { width: opt.width, height: opt.height });
   }
   const list = [...seen.values()].sort((a, b) => a.width * a.height - b.width * b.height || a.height - b.height || a.width - b.width);
-  const heightCounts = new Map<number, number>();
-  for (const item of list) heightCounts.set(item.height, (heightCounts.get(item.height) ?? 0) + 1);
   return list.map(({ width, height }) => ({
     id: sizeId(width, height),
-    label: sizeLabel(width, height, (heightCounts.get(height) ?? 0) > 1),
+    label: `${width} × ${height}`,
     width,
     height,
   }));
@@ -58,8 +50,8 @@ export function rateOptionsFor(options: readonly StreamOption[], choice: Choice 
 const SHOWN_BITRATES_KBPS = [10_000, 15_000, 20_000, 30_000, 50_000, 80_000, 100_000];
 
 /** Automatic, named with what it means for `choice`, then the bitrates `offered`; none when the host offers none. */
-export function bitrateOptionsFor(offered: readonly number[] | undefined, options: readonly StreamOption[], choice: Choice | null): BitrateOption[] {
-  const automatic = choice && optionFor(options, choice)?.bitrateKbps;
+export function bitrateOptionsFor(offered: readonly number[] | undefined, options: readonly StreamOption[], choice: Choice | null, measuredKbps?: number): BitrateOption[] {
+  const automatic = choice && (measuredKbps ?? optionFor(options, choice)?.bitrateKbps);
   const shown = SHOWN_BITRATES_KBPS.filter((kbps) => offered?.includes(kbps));
   if (!automatic || !shown.length) return [];
   return [

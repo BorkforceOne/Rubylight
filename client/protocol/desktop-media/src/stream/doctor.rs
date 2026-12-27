@@ -3,6 +3,8 @@
 //! second with the host and display p95 times collected here; the stream menu shows its report
 //! and offers the trial, and the launcher shows the report after a stream that had findings.
 
+use nightjar_core::http::bitrate_trial::TrialError;
+pub use nightjar_core::http::bitrate_trial::TrialOutcome;
 use nightjar_core::session::ReceiveBuffer;
 use nightjar_policy::doctor_v2::Platform;
 #[cfg(test)]
@@ -18,6 +20,8 @@ pub use nightjar_desktop_config::failure_text::with_host_reason;
 pub struct Doctor {
     health: StreamHealth,
     pub trial: BitrateTrial,
+    /// Once per stream, including when a player has already undone a reduction.
+    pub(super) tried: bool,
     /// The frame header's host processing time of the frames shown.
     header: RecentP95,
     /// The host timing reports' present to last packet sent.
@@ -97,6 +101,10 @@ impl Doctor {
         self.health.report(now_ms)
     }
 
+    pub(super) fn sustained_loss(&mut self, now_ms: u64) -> bool {
+        !self.tried && self.health.sustained_loss(now_ms)
+    }
+
     /// The note under the report when the OS granted the video socket a smaller receive buffer
     /// than asked: a burst beyond it is lost before it is read, and shows as frame loss. Linux
     /// caps it at `net.core.rmem_max` without an error; the note gives the command that raises it.
@@ -136,7 +144,7 @@ pub fn packed_hint(report: &Report, from_memory: Option<(i32, i32)>) -> Option<S
             .any(|finding| matches!(finding, Finding::Decoder))
     })?;
     Some(trf(
-        "4:4:4 full color: this device copies each {}x{} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.",
+        "4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.",
         &[&width, &height],
     ))
 }
@@ -300,52 +308,6 @@ pub fn log_line(report: &Report) -> String {
     )
 }
 
-#[derive(Debug, PartialEq)]
-pub enum TrialError {
-    Refused(TrialRefused),
-    /// The host could not be asked; the text says why.
-    Failed(String),
-}
-
-/// What the worker brings back from a trial step: the live encoder bitrate it started from (0
-/// when unknown) and the bitrate the host applied.
-#[derive(Debug, PartialEq)]
-pub struct TrialOutcome {
-    pub undo: bool,
-    pub live_kbps: u32,
-    pub result: Result<u32, TrialError>,
-}
-
-/// One trial step off the main thread: `live` reads the host's live encoder bitrate, `set` asks
-/// for a bitrate and returns the one applied. `trial` is a copy; [`finished`] applies the outcome
-/// to the stream's own.
-pub fn run_trial(
-    mut trial: BitrateTrial,
-    undo: bool,
-    live: impl FnOnce() -> Result<u32, String>,
-    set: impl FnOnce(u32) -> Result<u32, String>,
-) -> TrialOutcome {
-    let live_kbps = match live() {
-        Ok(kbps) => kbps,
-        Err(error) => {
-            return TrialOutcome {
-                undo,
-                live_kbps: 0,
-                result: Err(TrialError::Failed(error)),
-            };
-        }
-    };
-    let result = match trial.begin(undo, live_kbps) {
-        Ok(target) => set(target).map_err(TrialError::Failed),
-        Err(refused) => Err(TrialError::Refused(refused)),
-    };
-    TrialOutcome {
-        undo,
-        live_kbps,
-        result,
-    }
-}
-
 /// Applies a trial step's outcome: the bitrate now in effect when it is known, and the toast.
 pub fn finished(trial: &mut BitrateTrial, outcome: TrialOutcome) -> (Option<u32>, String) {
     match outcome.result {
@@ -384,6 +346,7 @@ pub fn finished(trial: &mut BitrateTrial, outcome: TrialOutcome) -> (Option<u32>
 mod tests {
     use super::*;
     use crate::strings::{Lang, set};
+    use nightjar_core::http::bitrate_trial::run_trial;
 
     fn tick(now_ms: u64, loss: f32) -> Stats {
         Stats {
@@ -654,7 +617,7 @@ mod tests {
         let hint = packed_hint(&slow, Some((3840, 4320))).expect("named");
         assert!(
             hint.starts_with(
-                "4:4:4 full color: this device copies each 3840x4320 frame through memory"
+                "4:4:4 full color: this device copies each 3840 × 4320 frame through memory"
             ),
             "{hint}"
         );
@@ -924,7 +887,7 @@ mod tests {
             Some(("Warum hat der Stream geruckelt?", "Netzwerk".to_owned()))
         );
         // The reason is translated before the report joins it; the dialog cannot translate both at once.
-        let reason = "Video arrived, but no complete picture. Lower the bitrate or use a faster network, then try again.";
+        let reason = "No complete picture arrived from the PC.";
         let (title, body) = after_stream(Some(reason.into()), Some("Netzwerk".into())).unwrap();
         assert_eq!(title, "Der Stream wurde beendet");
         assert_eq!(body, format!("{}\n\nNetzwerk", tr(reason)));

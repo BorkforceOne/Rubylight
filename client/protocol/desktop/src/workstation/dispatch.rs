@@ -44,7 +44,7 @@ impl RequestIdGenerator {
         let id = self.next;
         self.next = id
             .checked_add(1)
-            .ok_or(en("Workstation request ID sequence exhausted."))?;
+            .ok_or(en("Reconnect to Work to send another request."))?;
         Ok(id)
     }
 }
@@ -169,7 +169,7 @@ pub enum DispatchedWorkAction {
 
 fn require_attachment<'a>(ctx: &DispatchContext<'a>) -> Result<(&'a str, u64), String> {
     let Some(token) = ctx.attachment_token.filter(|t| !t.is_empty()) else {
-        return Err(en("Attach to the workstation before performing this action.").to_owned());
+        return Err(en("Connect to Work first.").to_owned());
     };
     let generation = ctx
         .attachment_generation
@@ -182,7 +182,7 @@ fn require_control(ctx: &DispatchContext<'_>) -> Result<(), String> {
     if ctx.work.grants.can_control() {
         Ok(())
     } else {
-        Err(en("This device may not control workstations on this PC.").to_owned())
+        Err(en("This device can’t control Work on this PC.").to_owned())
     }
 }
 
@@ -191,7 +191,7 @@ fn require_peripheral(ctx: &DispatchContext<'_>, class: PeripheralClass) -> Resu
         Ok(())
     } else {
         Err(trf(
-            "{} forwarding is not granted for this device on this PC.",
+            "This device can’t share {} with this PC.",
             &[&tr(class.label())],
         ))
     }
@@ -237,7 +237,7 @@ pub fn translate_intent(
         WorkIntent::Watch => {
             if !ctx.work.grants.can_watch() {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("This device may not view workstations on this PC.").to_owned(),
+                    en("This device can’t view Work on this PC.").to_owned(),
                 );
             }
             build_session_request(
@@ -354,7 +354,7 @@ pub fn translate_intent(
                 || ctx.attachment_generation != Some(ctx.work.generation)
             {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Attach to the workstation before performing this action.").to_owned(),
+                    en("Connect to Work first.").to_owned(),
                 );
             }
             let operation = match intent {
@@ -435,7 +435,7 @@ pub fn translate_intent(
         WorkIntent::OpenTerminal => {
             if !ctx.work.grants.can_open_terminal() {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Integrated terminal access is not granted for this device.").to_owned(),
+                    en("This device doesn’t have permission to use the terminal.").to_owned(),
                 );
             }
             build_manage_request(ids, ctx, ManageOperation::OpenTerminal {})
@@ -577,22 +577,19 @@ pub fn translate_intent(
             if reauthorize_viewers {
                 if viewer_visit_ids.is_empty() {
                     return DispatchedWorkAction::RefusedLocally(
-                        en("Reauthorizing viewers requires at least one nonzero viewer visit ID.")
-                            .to_owned(),
+                        en("Select a viewer before confirming.").to_owned(),
                     );
                 }
                 if viewer_visit_ids.len() > MAX_REAUTHORIZE_VIEWERS {
                     return DispatchedWorkAction::RefusedLocally(
-                        en("Too many viewer visit IDs to reauthorize in one presentation switch.")
-                            .to_owned(),
+                        en("Too many viewers were selected for this change.").to_owned(),
                     );
                 }
                 let mut seen = std::collections::BTreeSet::new();
                 for &vid in &viewer_visit_ids {
                     if vid == 0 || !seen.insert(vid) {
                         return DispatchedWorkAction::RefusedLocally(
-                            en("Reauthorized viewer visit IDs must be unique and nonzero.")
-                                .to_owned(),
+                            en("The list of viewers is out of date.").to_owned(),
                         );
                     }
                 }
@@ -629,8 +626,7 @@ pub fn translate_intent(
         WorkIntent::CreateAppShortcut { app_id } => {
             if !ctx.work.capabilities.app_shortcuts {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Desktop shortcuts for workstation apps are not supported by this host yet.")
-                        .to_owned(),
+                    en("This PC doesn’t support desktop shortcuts for Work apps.").to_owned(),
                 );
             }
             DispatchedWorkAction::Local(WorkLocalAction::CreateAppShortcut { app_id })
@@ -709,7 +705,7 @@ pub fn translate_intent(
             }
             if !ctx.work.capabilities.files_download {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("This PC does not advertise workstation file downloads.").to_owned(),
+                    en("This PC doesn’t support downloads from Work.").to_owned(),
                 );
             }
             if let Err(msg) = require_attachment(ctx) {
@@ -845,8 +841,7 @@ pub fn translate_intent(
         WorkIntent::SetQualityMode(mode) => {
             if !ctx.work.capabilities.host_quality_controls {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Host workstation quality controls are not supported by this host yet.")
-                        .to_owned(),
+                    en("This PC doesn’t support changing Work video quality.").to_owned(),
                 );
             }
             DispatchedWorkAction::Local(WorkLocalAction::SetQualityMode(mode))
@@ -854,8 +849,7 @@ pub fn translate_intent(
         WorkIntent::SetBatterySaver(enabled) => {
             if !ctx.work.capabilities.host_quality_controls {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Host workstation battery saver is not supported by this host yet.")
-                        .to_owned(),
+                    en("This PC doesn’t support battery saver in Work.").to_owned(),
                 );
             }
             DispatchedWorkAction::Local(WorkLocalAction::SetBatterySaver(enabled))
@@ -863,8 +857,7 @@ pub fn translate_intent(
         WorkIntent::SetResourceProfile(profile) => {
             if !ctx.work.capabilities.host_resource_controls {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Host workstation resource profiles are not supported by this host yet.")
-                        .to_owned(),
+                    en("This PC doesn’t support performance profiles in Work.").to_owned(),
                 );
             }
             DispatchedWorkAction::Local(WorkLocalAction::SetResourceProfile(profile))
@@ -872,8 +865,7 @@ pub fn translate_intent(
         WorkIntent::ApplyCustomResourceCaps(caps) => {
             if !ctx.work.capabilities.host_resource_controls {
                 return DispatchedWorkAction::RefusedLocally(
-                    en("Host workstation resource caps are not supported by this host yet.")
-                        .to_owned(),
+                    en("This PC doesn’t support custom resource limits in Work.").to_owned(),
                 );
             }
             DispatchedWorkAction::Local(WorkLocalAction::ApplyCustomResourceCaps(caps))

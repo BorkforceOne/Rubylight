@@ -123,7 +123,7 @@ impl LaunchTransport for HostClientLaunch<'_> {
     }
 
     fn quit_app(&self) -> Result<bool, http::Error> {
-        self.client.quit_app()
+        self.client.quit_app(self.info)
     }
 
     fn is_stopped(&self) -> bool {
@@ -132,9 +132,10 @@ impl LaunchTransport for HostClientLaunch<'_> {
 }
 
 impl HostClient {
-    /// Convenience alias for [`HostClient::cancel`] matching the launch flow vocabulary.
-    pub fn quit_app(&self) -> Result<bool, http::Error> {
-        self.cancel()
+    /// Keep a replacement tied to the foreground game shown before launch.
+    pub fn quit_app(&self, info: &ServerInfo) -> Result<bool, http::Error> {
+        let target = info.capabilities.confirmed_quit(info.current_game as u32)?;
+        self.cancel_game(target.as_ref())
     }
 }
 
@@ -727,6 +728,8 @@ mod tests {
                     message: replace_prompt.into(),
                 }),
                 Ok(Some(Launched {
+                    game_target: None,
+                    targeted_quit: false,
                     stream_address: None,
                     rtsp_session_url: Some("rtsp://127.0.0.1".into()),
                     warning: None,

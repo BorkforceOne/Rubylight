@@ -208,6 +208,9 @@ impl Host {
                 return false;
             }
         }
+        if matches!(why, AppStop::Shutdown { .. } | AppStop::OtherAccount) {
+            crate::quick_suspend::switch::close(self, why);
+        }
         // Shutdown's whole stop runs under main's wait: the audio route may hold
         // only the earlier of its own wait and the deadline main passed, which
         // already leaves main's margin for the route to go back.
@@ -250,6 +253,9 @@ impl Host {
             }
             taken
         };
+        if app.is_some() {
+            self.sessions.lock().unwrap().retire_game();
+        }
         // The launcher watch and launch curtain are over with the app they watched:
         // clear them here rather than waiting for a tick to notice the app slot is
         // empty, which on a resting host never comes.
@@ -288,6 +294,7 @@ impl Host {
             || self.app_audio.lock().unwrap().take(),
         );
         drop(teardown);
+        crate::quick_suspend::switch::restore(self, why == AppStop::LaunchFailed);
         self.device_guests.wake_sweeper();
         true
     }
@@ -676,7 +683,7 @@ impl Host {
             certificate,
             key,
         } = files;
-        let mut aliases = butterpollo_session::state::load_json(&aliases_path, json!({"root":{}}))?;
+        let aliases = butterpollo_session::state::load_json(&aliases_path, json!({"root":{}}))?;
         let mut paired = PairedState::load(&paired_path)?;
         // Vibepollo keeps the shared virtual display's GUID in
         // vibeshine_state.json; reuse it so Windows keeps that display's
@@ -756,8 +763,6 @@ impl Host {
         let identity = Identity::load(&certificate, &key)?;
         let console =
             butterpollo_crypto::crypto::ConsoleCertificate::load(&directory.join("credentials"))?;
-        let credentials = Credentials::load(&credentials_path)?;
-        let credentials_stamp = file_stamp(&credentials_path);
         let initial_apps_stamp = file_stamp(&apps_path);
         let mut app_document = load_library(
             &apps_path,
@@ -783,6 +788,12 @@ impl Host {
         let pending_legacy_cleanup = crate::library::legacy_cleanup::has_pending(&app_document);
         let mut apps: Vec<App> =
             serde_json::from_value(app_document.get("apps").cloned().unwrap_or(json!([])))?;
+        // A reset may have completed while the library was being prepared.
+        // Load the account and its sessions together before saving any aliases.
+        let guard = Credentials::lock(&credentials_path)?;
+        let credentials = Credentials::load(&credentials_path)?;
+        let credentials_stamp = file_stamp(&credentials_path);
+        let mut aliases = butterpollo_session::state::load_json(&aliases_path, json!({"root":{}}))?;
         butterpollo_session::catalog::assign(
             &mut apps,
             &mut aliases,
@@ -790,6 +801,7 @@ impl Host {
         )?;
         crate::host_warnings::network_covers(&warnings, &apps);
         butterpollo_session::state::write_json(&aliases_path, &aliases)?;
+        drop(guard);
         let web_sessions = web_sessions::load(
             &aliases,
             credentials
@@ -801,7 +813,7 @@ impl Host {
         let encoder_starts = super::encoder_starts::EncoderStarts::new(directory.clone());
         let session_return = crate::session_return::Returns::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
-        let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
+        let stream_tips = crate::stream_tips::StreamTips::load(&directory);
         let steam_account = crate::steam_account::Keeper::load(&directory);
         let hub = crate::hub_store::HubStore::load(&directory, &warnings);
         let work_access = butterpollo_session::workstation::access::AccessStore::new(&directory);
@@ -991,6 +1003,8 @@ impl Host {
             gamepad_driver: Default::default(),
             device_guests,
         });
+        // An offline change to stream tips must undo any pending Auto limit too.
+        crate::stream_tips::settings_saved(&host);
         Self::register_legacy_cleanup_retry(&host);
         if pending_legacy_cleanup {
             host.ensure_legacy_cleanup_retry();
@@ -1618,49 +1632,35 @@ impl Host {
     /// recovery against a live host.
     pub fn reset_credentials_in_profile(
         directory: &std::path::Path,
+        displayed: Option<&Credentials>,
         username: String,
         password: &str,
     ) -> Result<()> {
-        let credentials = Credentials::new(username, password)?;
-        std::fs::create_dir_all(directory)?;
         let config = Config::load(&directory.join("sunshine.conf"))?;
         let files = ProfileFiles::new(&config, directory);
+        // The Windows dialog supplies the account it displayed. A command-line
+        // reset observes its starting account here, before deriving a new hash.
+        let previous = match displayed {
+            Some(account) => Some(account.clone()),
+            None => Credentials::load(&files.credentials)?,
+        };
+        let credentials = Credentials::new(username, password)?;
+        std::fs::create_dir_all(directory)?;
         files.keep_private(directory);
+        let _guard = Credentials::lock_if_current(&files.credentials, previous.as_ref())?;
 
         // Clear browser sessions and API tokens in `aliases` before updating
         // `credentials` so a running host polling `reload_credentials` observes
         // the revocation in the same order as `Host::revoke_sign_ins`.
         let mut aliases =
             butterpollo_session::state::load_json(&files.aliases, json!({"root":{}}))?;
-        if !aliases.is_object() {
-            aliases = json!({"root":{}});
-        }
-        if !aliases["root"].is_object() {
-            aliases["root"] = json!({});
-        }
-        aliases["root"]["session_tokens"] = json!([]);
-        aliases["root"]["api_tokens"] = json!([]);
+        auth::clear_sign_ins(&mut aliases);
         butterpollo_session::state::write_json(&files.aliases, &aliases)?;
-
-        let default_credentials = if files.credentials == files.paired {
-            json!({"root":{"uniqueid": uuid::Uuid::new_v4().to_string(), "named_devices": []}})
-        } else {
-            json!({})
-        };
-        let mut document =
-            butterpollo_session::state::load_json(&files.credentials, default_credentials)?;
-        let target = document
-            .as_object_mut()
-            .context("credentials file must be a JSON object")?;
-        let values = serde_json::to_value(&credentials)?;
-        for (key, value) in values
-            .as_object()
-            .context("serialized credentials must be a JSON object")?
-        {
-            target.insert(key.clone(), value.clone());
-        }
-        butterpollo_session::state::write_json(&files.credentials, &document)?;
-        Ok(())
+        auth::write_credentials(
+            &files.credentials,
+            files.credentials == files.paired,
+            &credentials,
+        )
     }
 }
 

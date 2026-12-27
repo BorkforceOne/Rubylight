@@ -242,7 +242,7 @@ impl Native {
 
     /// This device's permissions for a stream as last read: the stream menu's ways out and the
     /// Session and graphics page start from them. Unknown counts as no.
-    pub fn session_hints(&self) -> crate::session_page::Hints {
+    pub fn session_hints(&self, info: Option<&ServerInfo>) -> crate::session_page::Hints {
         let permissions = self
             .capabilities
             .as_ref()
@@ -250,6 +250,7 @@ impl Native {
         crate::session_page::Hints {
             launch: permissions.is_some_and(|p| p.launch),
             host_control: self.host_control(),
+            targeted_end: info.is_some_and(|i| i.capabilities.has(Feature::TargetedEnd)),
         }
     }
 }
@@ -699,7 +700,17 @@ pub trait FactsSource: Send + Sync {
     fn cached(&self, key: &str) -> Option<Facts>;
 }
 
-/// The UI-level hosts list and cached IGDB facts.
+/// A cache read or a player-requested lookup of one Steam app id on the facts worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StoreLookup {
+    #[default]
+    Unavailable,
+    Ready,
+    Pending(u32),
+    Failed(u32),
+}
+
+/// The UI-level hosts list and cached game facts.
 pub struct Hosts {
     pub list: Vec<Host>,
     pub discovering: bool,
@@ -707,6 +718,7 @@ pub struct Hosts {
     facts_source: Option<Arc<dyn FactsSource>>,
     pub facts: Arc<HashMap<String, Facts>>,
     pub facts_asked: Arc<std::collections::HashSet<String>>,
+    pub store_lookup: StoreLookup,
     /// The picture an app (its PC, its id) would show without the one chosen for it, while a page
     /// offers both.
     pub automatic_art: Option<(u64, i32, Art)>,
@@ -727,6 +739,7 @@ impl Hosts {
             facts_source: None,
             facts: Arc::new(HashMap::new()),
             facts_asked: Arc::new(std::collections::HashSet::new()),
+            store_lookup: StoreLookup::Unavailable,
             automatic_art: None,
             _waker: waker,
         }

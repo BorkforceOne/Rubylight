@@ -57,7 +57,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     /** Settings behind Customize or their section's More row while it is closed: out of the list, still found by search. */
     final Set<String> folded = new HashSet<>();
     /**
-     * Rows (SettingRules.leavesWhenIdle) that can do nothing now and hold their default: out of the list and its More
+     * Inactive rows and automatic compatibility controls at their defaults leave the list and its More
      * count, found by search with the reason.
      */
     final Set<String> idle = new HashSet<>();
@@ -150,7 +150,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         if (activity == null) return;
         // The same list shows another page now.
         activity.listedPage = activity.shownPage();
-        if (!"simple".equals(newSection) || !activity.searchQuery.isEmpty()) dismissRecommendedReset();
+        if (!SettingsEssentials.SECTION.equals(newSection) || !activity.searchQuery.isEmpty()) dismissRecommendedReset();
         SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
         if (refreshOptions) {
             StreamSettingsDisplayOptions.refreshDynamicOptions(this);
@@ -308,7 +308,6 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     void applySettingRules(SharedPreferences prefs, boolean attachGroups) {
         Context context = getActivity();
         followCodec(prefs);
-        setShown(PreferenceConfiguration.BITRATE_PREF_STRING, SettingRules.bitrateShown(prefs));
         setShown(StreamSettings.SHARP_COLOR_KEY, SettingRules.sharpColorApplies(prefs));
         setShown("checkbox_enable_sdr_10bit", SettingRules.sdr10Applies(prefs));
         setShown(SettingRules.FRAME_PACING, SettingRules.framePacingApplies(context, prefs));
@@ -331,13 +330,20 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         for (String key : SettingRules.MIC_ROWS) setShown(key, mic);
         boolean audioHaptics = prefs.getBoolean(PreferenceConfiguration.AUDIO_HAPTICS_PREF_STRING, false);
         for (String key : SettingRules.AUDIO_HAPTICS_ROWS) setShown(key, audioHaptics);
-        // The rows that do nothing in this mode or on this device leave the list but not search, and a changed value
-        // keeps its row (SettingRules.leavesWhenIdle).
+        // Search still reaches the default controls left out here. A changed value keeps its row.
         StreamSettings activity = (StreamSettings) getActivity();
+        // Keep even a partial account editable and removable, independently of store lookups.
+        com.limelight.console.GameInfoModel.Keys account = com.limelight.console.GameInfo.keys(context);
+        boolean igdb = !account.igdbClientId.isEmpty() || !account.igdbClientSecret.isEmpty()
+                || activity.revealed.contains(SettingRules.IGDB_ID) || activity.revealed.contains(SettingRules.IGDB_SECRET);
+        setShown(SettingRules.IGDB_ID, igdb);
+        setShown(SettingRules.IGDB_SECRET, igdb);
+        setShown(SettingRules.STEAMGRIDDB, account.art() || activity.revealed.contains(SettingRules.STEAMGRIDDB));
         idle.clear();
         Map<String, ?> snapshot = null;
         List<String> canLeave = new ArrayList<>(SettingRules.WHEN_ROWS);
         canLeave.addAll(SettingRules.TAGGED_ROWS);
+        canLeave.addAll(SettingRules.AUTOMATIC_ROWS);
         for (String key : canLeave) {
             if (activity.revealed.contains(key) || !SettingRules.idle(context, key, prefs, activity.devices())) {
                 continue;
@@ -518,7 +524,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         }
     }
 
-    /** A reset belongs to the visible Recommended section, even when two sections share one fragment. */
+    /** A reset belongs to the visible Quick settings page, even when two sections share one fragment. */
     boolean confirmRecommendedReset(Preference row) {
         android.app.Activity activity = getActivity();
         if (!isResumed() || activity == null || activity.isFinishing() || activity.isDestroyed()

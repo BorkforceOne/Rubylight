@@ -171,6 +171,7 @@ public final class FolderBrowserActivity extends NightjarActivity {
         if (work.error != null) {
             TextView error = text(R.style.TextAppearance_Nightjar_Body, work.error);
             error.setTextColor(MaterialColors.getColor(error, androidx.appcompat.R.attr.colorError));
+            com.limelight.ui.FailureMessage.inline(error, content);
             if (work.canRetry && !busy) {
                 button(R.attr.nightjarButtonTonalStyle, getString(R.string.folders_retry), true, 0, "retry", work::reload);
             }

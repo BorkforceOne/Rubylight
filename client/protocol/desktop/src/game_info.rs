@@ -3,7 +3,8 @@
 //! carries the requests over HTTPS ([`crate::update_net::Native::exchange`]), keeps the records
 //! and images on disk and runs one lookup at a time, so the services' pace holds.
 //!
-//! Without keys it asks nothing and every call answers None: Nightjar looks as it did.
+//! Without keys only an explicit press can ask Steam about a known numeric app id. The
+//! automatic path reads that game's cached public details without contacting any service.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,10 @@ pub struct Answer {
 /// Carries one request. The app's is HTTPS; tests answer from fixtures and never reach a network.
 pub trait Http: Send + Sync {
     fn send(&self, request: &Request) -> Answer;
+
+    fn store(&self, _id: u32) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// HTTPS through the update check's transport: WinHTTP on Windows, ureq elsewhere.
@@ -43,6 +48,25 @@ impl Http for Https {
     fn send(&self, request: &Request) -> Answer {
         self.carry(request, request.service == Service::Image)
     }
+
+    fn store(&self, id: u32) -> Option<Vec<u8>> {
+        store_response(&self.0, id)
+    }
+}
+
+/// One anonymous, bounded GET. The update transport does not follow redirects.
+fn store_response(transport: &dyn crate::update_net::Transport, id: u32) -> Option<Vec<u8>> {
+    use nightjar_policy::game_info::steam_store;
+    use std::io::Read;
+    let url = crate::update_net::Url::parse(&steam_store::url(id.into())?)?;
+    let reply = transport.get(&url, false).ok()?;
+    let limit = steam_store::LIMIT as u64;
+    if reply.status != 200 || reply.length.is_some_and(|size| size > limit) {
+        return None;
+    }
+    let mut body = Vec::new();
+    reply.body.take(limit + 1).read_to_end(&mut body).ok()?;
+    (body.len() <= steam_store::LIMIT).then_some(body)
 }
 
 /// The same, but no redirect is followed: what somebody picks from comes from SteamGridDB's own
@@ -247,10 +271,52 @@ impl GameInfo {
             .insert(record.key.clone(), record.clone());
     }
 
+    /// Store records have their own cache, so enabling or removing an optional IGDB key
+    /// never changes their provenance or sends their titles to another service.
+    pub fn store_facts(&self, id: u32, fetch: bool) -> Option<cache::Facts> {
+        if id == 0 {
+            return None;
+        }
+        let key = format!("store:{id}");
+        if let Some(record) = self.kept(&key)
+            && let Some(facts) = record
+                .facts
+                .filter(|f| f.steam_id == Some(id) && !f.is_empty())
+        {
+            return Some(facts);
+        }
+        if !fetch {
+            return None;
+        }
+        let body = self.http.store(id)?;
+        let facts = nightjar_policy::game_info::steam_store::facts(id.into(), &body)?;
+        self.keep(&Record {
+            key,
+            fetched_at: wall_secs(),
+            facts: Some(facts.clone()),
+            info: cache::Outcome::Found,
+            ..Default::default()
+        });
+        Some(facts)
+    }
+
     /// The record of `game`, from the cache while it holds, else looked up now (blocking: call it
     /// off the UI thread). `cover` asks SteamGridDB for a cover too; facts are asked whenever IGDB
     /// has keys. None without keys.
     pub fn record(&self, game: &Game, cover: bool) -> Option<Record> {
+        // An explicitly chosen Steam description stays useful even with an IGDB account.
+        // Never fold it into a cover job or write it under the IGDB record's key.
+        if !cover
+            && let Some(id) = game.steam.and_then(|id| u32::try_from(id).ok())
+            && let Some(facts) = self.store_facts(id, false)
+        {
+            return Some(Record {
+                key: names::key(&game.name, game.steam),
+                facts: Some(facts),
+                info: cache::Outcome::Found,
+                ..Default::default()
+            });
+        }
         let keys = self.keys();
         let wants = Wants {
             cover: cover && keys.art(),

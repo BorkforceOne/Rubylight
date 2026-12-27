@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">Avancé</string>
-    <string name="settings_advanced_summary">Décodage, compatibilité et jaquettes</string>
+    <string name="settings_section_advanced">Mode expert</string>
+    <string name="settings_advanced_summary">Codec vidéo, décodage et compatibilité</string>
     <string name="settings_section_debug">Débogage</string>
     <string name="settings_debug_summary">Dépannage et diagnostics</string>
     <string name="settings_custom">Personnalisé</string>

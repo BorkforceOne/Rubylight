@@ -43,12 +43,7 @@ fn open_page(f: &mut Frames, section: &str) {
 /// The entries of the list of sections, beside the rows or a page of its own, top to bottom: the
 /// sections, Profiles and "More settings". The page's own title is not one of them.
 fn rail_entries(f: &Frames) -> Vec<&str> {
-    let named = |t: &str| {
-        SETTINGS_SECTIONS.contains(&t)
-            || t == "Essentials"
-            || t == "Profiles"
-            || t == "More settings"
-    };
+    let named = |t: &str| SETTINGS_SECTIONS.contains(&t) || t == "Profiles" || t == "More settings";
     let small = f
         .placed
         .iter()
@@ -71,9 +66,8 @@ fn rail_entries(f: &Frames) -> Vec<&str> {
     entries.into_iter().map(|e| e.0).collect()
 }
 
-const RAIL_SIMPLE: [&str; 7] = [
-    "Essentials",
-    "Recommended",
+const RAIL_SIMPLE: [&str; 6] = [
+    "Quick settings",
     "Controller",
     "Mouse & keyboard",
     "Audio",
@@ -82,9 +76,8 @@ const RAIL_SIMPLE: [&str; 7] = [
 ];
 /// The list unfolded at the defaults: Debug is listed only on request
 /// (`debug_is_listed_on_request_or_while_a_debug_setting_is_changed`).
-const RAIL_ALL: [&str; 12] = [
-    "Essentials",
-    "Recommended",
+const RAIL_ALL: [&str; 11] = [
+    "Quick settings",
     "Controller",
     "Mouse & keyboard",
     "Audio",
@@ -94,50 +87,49 @@ const RAIL_ALL: [&str; 12] = [
     "Video",
     "Display & image",
     "Streaming",
-    "Advanced",
+    "Expert",
 ];
 
-/// A first visit opens Essentials and lists the four sections most people need;
+/// A first visit opens Quick settings and lists the five main sections.
 /// More settings unfolds Profiles and the sections of detail under them, and folds them again.
 #[test]
 fn the_list_is_simple_first_and_more_settings_unfolds_the_rest() {
     for width in [1280.0, 800.0] {
         let mut f = fresh_settings(width);
-        assert_eq!(f.l.settings_view.section, "Essentials", "at {width}");
-        assert!(shows(&f, "Essentials") && shows(&f, "All PCs and games"));
-        assert!(!shows(&f, "Manage profiles") && !shows(&f, "Stream smoothness"));
+        assert_eq!(f.l.settings_view.section, "Quick settings", "at {width}");
+        assert!(shows(&f, "Quick settings") && shows(&f, "All PCs and games"));
+        assert!(!shows(&f, "Manage profiles"));
+        assert_eq!(shows(&f, "Stream smoothness"), width >= 860.0);
         assert_eq!(rail_entries(&f), RAIL_SIMPLE, "at {width}");
         // A narrow window shows the list alone; the section is a page after it.
         let narrow = width < 860.0;
         assert_eq!(setting_keys(&f).is_empty(), narrow, "at {width}");
-        open_page(&mut f, "Essentials");
+        open_page(&mut f, "Quick settings");
         assert_eq!(
             setting_keys(&f),
             [
-                "width",
-                "fps",
-                "hdr",
-                "codec",
-                "frame_pacing",
+                "simple_smoothness",
                 "bitrate_kbps",
-                "lower_bitrate",
+                "simple_picture",
+                "simple_hdr",
                 "audio",
-                "controllers"
+                "microphone",
+                "controllers",
             ]
         );
-        // Every row stands in one of the three groups, at any width.
+        // Every row stands in one of the four groups, at any width.
         let heads: Vec<&str> = f
             .drawn
             .iter()
             .map(String::as_str)
-            .filter(|t| ["Picture", "Connection", "Sound and input"].contains(t))
+            .filter(|t| ["Smoothness", "Picture", "Sound", "Controls"].contains(t))
             .collect();
         assert_eq!(
             heads,
-            ["Picture", "Connection", "Sound and input"],
+            ["Smoothness", "Picture", "Sound", "Controls"],
             "at {width}"
         );
-        assert!(shows(&f, "Essentials") && shows(&f, "All PCs and games"));
+        assert!(shows(&f, "Quick settings") && shows(&f, "All PCs and games"));
         if narrow {
             f.press(Key::Escape);
         }
@@ -156,7 +148,7 @@ fn the_list_is_simple_first_and_more_settings_unfolds_the_rest() {
         // never hides what the rows show.
         click_text(&mut f, "More settings");
         assert_eq!(rail_entries(&f), RAIL_SIMPLE, "at {width}");
-        assert_eq!(f.l.settings_view.section, "Essentials", "at {width}");
+        assert_eq!(f.l.settings_view.section, "Quick settings", "at {width}");
     }
 }
 
@@ -173,34 +165,41 @@ fn essentials_keep_defaults_separate_from_pc_and_game_edits() {
         f.size = vec2(1280.0, 1200.0);
         f.l.go(Screen::Settings);
         f.settle();
-        let row = f
-            .placed
-            .iter()
-            .find(|(t, ..)| t == "Automatic bitrate")
-            .map(|p| p.1)
-            .expect("the bitrate's row");
+        // A focused row reveals its hint and moves the following controls. Use the
+        // live selector position instead of the label's position before the first move.
+        let mut target = None;
         for _ in 0..12 {
-            let at = f
+            let focus = f
                 .ctx
                 .memory(|m| m.focused())
-                .and_then(|id| f.ctx.read_response(id))
-                .map(|r| r.rect.center().y);
-            if at.is_some_and(|y| (y - row.center().y).abs() < 24.0) {
+                .and_then(|id| f.ctx.read_response(id));
+            let row = f.placed.iter().find(|(t, ..)| t == "Bitrate").unwrap().1;
+            if let Some(focus) = focus
+                && f.placed.iter().any(|(t, r, _)| {
+                    t == "Auto" && in_row(&f, row, *r) && focus.rect.contains(r.center())
+                })
+            {
+                target = Some(focus);
                 break;
             }
             f.press(Key::ArrowDown);
+            f.settle();
         }
-        let toggle = f
-            .ctx
-            .memory(|m| m.focused())
-            .and_then(|id| f.ctx.read_response(id))
-            .expect("bitrate switch");
+        let selector = target.expect("D-pad reaches the bitrate selector");
         assert!(
-            toggle.rect.height() >= 48.,
+            selector.rect.height() >= 48.,
             "touch target {:?}",
-            toggle.rect
+            selector.rect
         );
         f.press(Key::Enter);
+        f.settle();
+        assert!(shows(&f, "Adjust sooner") && shows(&f, "Manual"));
+        click_last(&mut f, "Manual");
+        f.settle();
+        assert_eq!(
+            f.l.settings.lower_bitrate,
+            nightjar_policy::choices::LowerBitrate::Keep
+        );
         assert!(f.l.settings.bitrate_kbps > 0 && shows(&f, "Bitrate"));
         let defaults = f.l.settings.clone();
         click_text(&mut f, "All PCs and games");
@@ -224,10 +223,7 @@ fn essentials_keep_defaults_separate_from_pc_and_game_edits() {
                 Screen::HostSettings(pc)
             }
         );
-        assert!(shows(
-            &f,
-            "Only settings you change here override your defaults."
-        ));
+        assert!(shows(&f, "Settings you leave unchanged use your defaults."));
         assert!(f.l.edit_overrides.is_empty() && f.l.settings == defaults);
     }
 }
@@ -393,11 +389,11 @@ fn per_section_more_fold_is_remembered_and_customized_folded_rows_stay_visible()
     );
 
     // Customized MCP rows in Advanced stay surfaced above the fold while uncustomized MCP rows
-    // remain behind "More Advanced settings" when Advanced has structural main rows (#422).
+    // remain behind "More Expert settings" when Advanced has structural main rows (#422).
     let mut adv = fresh_settings(1280.0);
     adv.l.settings.mcp_computer_use_enabled = true;
     adv.l.settings.mcp_require_session_approval = false;
-    adv.l.settings_view.section = "Advanced";
+    adv.l.settings_view.section = "Expert";
     adv.settle();
     assert!(
         shows(&adv, "Enable MCP computer use") && shows(&adv, "Require session approval"),
@@ -405,11 +401,11 @@ fn per_section_more_fold_is_remembered_and_customized_folded_rows_stay_visible()
         adv.drawn
     );
     if let Some(more_adv) = fold_words(&adv) {
-        assert!(more_adv.starts_with("More Advanced settings"), "{more_adv}");
+        assert!(more_adv.starts_with("More Expert settings"), "{more_adv}");
         click_text(&mut adv, &more_adv);
         assert!(
             shows(&adv, "Human takeover cooldown") && shows(&adv, "Max agent actions per second"),
-            "expanding More Advanced settings reveals the remaining default rows: {:?}",
+            "expanding More Expert settings reveals the remaining default rows: {:?}",
             adv.drawn
         );
     } else {
@@ -471,7 +467,7 @@ fn a_pcs_settings_do_not_unfold_the_main_list() {
     assert_eq!(f.l.settings_view.section, "Video");
     f.l.go(Screen::Settings);
     f.settle();
-    assert_eq!(f.l.settings_view.section, "Essentials");
+    assert_eq!(f.l.settings_view.section, "Quick settings");
     assert_eq!(rail_entries(&f), RAIL_SIMPLE);
     // The fold stays open but a new visit goes back to the defaults.
     click_text(&mut f, "More settings");
@@ -480,7 +476,7 @@ fn a_pcs_settings_do_not_unfold_the_main_list() {
     f.settle();
     f.l.go(Screen::Settings);
     f.settle();
-    assert_eq!(f.l.settings_view.section, "Essentials");
+    assert_eq!(f.l.settings_view.section, "Quick settings");
     assert_eq!(rail_entries(&f), RAIL_ALL);
 }
 
@@ -492,7 +488,7 @@ fn a_pcs_settings_list_every_section_without_a_fold() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    // Debug by the same rule as Settings (`a_pcs_settings_list_debug_by_the_same_rule`); Advanced only holds app-global keys.
+    // Expert includes the PC's codec settings. Debug follows the same rule as in main Settings.
     assert_eq!(
         rail_entries(&f),
         [
@@ -501,7 +497,8 @@ fn a_pcs_settings_list_every_section_without_a_fold() {
             "Controller",
             "Mouse & keyboard",
             "Audio",
-            "Streaming"
+            "Streaming",
+            "Expert"
         ]
     );
 }
@@ -926,13 +923,13 @@ fn a_sections_fold_counts_its_rows_and_opens_and_closes() {
         "only main rows: {:?}",
         f.l.settings_view.drawn
     );
-    assert!(!shows(&f, "4:4:4 full color"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Frame Warp"), "{:?}", f.drawn);
     let more = fold_words(&f).expect("Video has a fold");
     click_text(&mut f, &more);
     assert!(
         f.l.settings_view.more[video]
             && shows(&f, "Fewer Video settings")
-            && shows(&f, "4:4:4 full color"),
+            && shows(&f, "Frame Warp"),
         "{:?}",
         f.drawn
     );
@@ -963,15 +960,15 @@ fn a_sections_fold_counts_its_rows_and_opens_and_closes() {
     click_text(&mut f, "Video");
     click_text(&mut f, "Fewer Video settings");
     assert!(
-        !f.l.settings_view.more[video] && !shows(&f, "4:4:4 full color"),
+        !f.l.settings_view.more[video] && !shows(&f, "Frame Warp"),
         "{:?}",
         f.drawn
     );
     // The search finds a folded row, and draws no fold.
-    f.l.settings_view.query = "colored text".into();
+    f.l.settings_view.query = "frame warp".into();
     f.settle();
     assert!(
-        shows(&f, "4:4:4 full color") && fold_words(&f).is_none(),
+        shows(&f, "Frame Warp") && fold_words(&f).is_none(),
         "{:?}",
         f.drawn
     );
@@ -1095,7 +1092,7 @@ fn a_rows_hint_shows_on_hover_and_focus_only() {
     let mut f = settings_with(Settings::default());
     let (size_hint, rate_hint) = (
         "Video resolution sent by the PC. Higher looks sharper but needs more bandwidth and decoding power.",
-        "Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.",
+        "Higher frame rates look smoother and use more bandwidth and decoding power.",
     );
     // Resolution has focus on arrival.
     assert!(
@@ -1327,21 +1324,21 @@ fn a_pcs_row_says_whether_it_follows_the_main_settings_or_its_own() {
     );
     for text in [
         "1 setting is set here.",
-        "Only settings you change here override your defaults.",
+        "Settings you leave unchanged use your defaults.",
         "From main settings",
         "For this PC",
         &format!("Otherwise {main_fps}"),
-        "Reset",
+        "Use default",
     ] {
         assert!(shows(&f, text), "{text}: {:?}", f.drawn);
     }
     // Resetting Frame rate gives the row back to the main settings without leaving the PC scope.
-    click_value(&mut f, "Frame rate", "Reset");
+    click_value(&mut f, "Frame rate", "Use default");
     assert!(
         f.l.edit_overrides.is_empty()
             && shows(&f, "Using main settings")
-            && shows(&f, "Only settings you change here override your defaults.")
-            && !shows(&f, "Reset overrides"),
+            && shows(&f, "Settings you leave unchanged use your defaults.")
+            && !shows(&f, "Use defaults"),
         "{:?}",
         f.drawn
     );
@@ -1423,7 +1420,7 @@ fn a_section_without_matches_shows_no_count_and_opens_from_its_entry() {
         f.l.settings_view.query
     );
     assert!(
-        shows(&f, "Video scaling") && !shows(&f, "Automatic bitrate"),
+        shows(&f, "Video scaling") && !shows(&f, "Bitrate"),
         "{:?}",
         f.drawn
     );
@@ -1435,7 +1432,7 @@ fn profiles_sit_above_the_sections_and_open_their_page() {
     let mut f = settings_with(Settings::default());
     // Above the sections of detail, under More settings.
     assert_eq!(
-        rail_entries(&f)[6..9],
+        rail_entries(&f)[5..8],
         ["More settings", "Profiles", "Video"],
         "{:?}",
         f.drawn
@@ -1467,7 +1464,7 @@ fn a_pcs_row_captures_on_edit_and_resets_with_a_named_button() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
     assert!(
-        shows(&f, "Using main settings") && !shows(&f, "Reset"),
+        shows(&f, "Using main settings") && !shows(&f, "Use default"),
         "{:?}",
         f.drawn
     );
@@ -1525,7 +1522,7 @@ fn a_pcs_rows_stay_compact_and_align_provenance_under_each_label() {
     let bitrate = f
         .placed
         .iter()
-        .find(|(t, ..)| t == "Automatic bitrate")
+        .find(|(t, ..)| t == "Bitrate")
         .expect("row")
         .1;
     let from = f
@@ -1534,12 +1531,12 @@ fn a_pcs_rows_stay_compact_and_align_provenance_under_each_label() {
         .filter(|(t, r, _)| t == "From main settings" && r.top() >= bitrate.bottom() - 1.0)
         .map(|p| p.1)
         .min_by(|a, b| a.top().total_cmp(&b.top()))
-        .expect("From main settings under Automatic bitrate");
+        .expect("From main settings under Bitrate");
     assert!(
         (from.left() - bitrate.left()).abs() < 2.0 && from.top() - bitrate.bottom() < 12.0,
         "provenance aligns tightly under label: label={bitrate:?} from={from:?}"
     );
-    // Customized row: "Reset" aligns vertically beside "120 fps".
+    // Customized row: "Use default" aligns vertically beside "120 fps".
     let value = f
         .placed
         .iter()
@@ -1549,8 +1546,8 @@ fn a_pcs_rows_stay_compact_and_align_provenance_under_each_label() {
     let reset = f
         .placed
         .iter()
-        .find(|(t, ..)| t == "Reset")
-        .expect("Reset")
+        .find(|(t, ..)| t == "Use default")
+        .expect("Use default")
         .1;
     assert!(
         (value.center().y - reset.center().y).abs() < 4.0 && reset.right() < value.left(),
@@ -1570,7 +1567,7 @@ fn scoped_headers_explain_scope_the_narrow_list_counts_overrides_and_search_has_
     f.settle();
     assert!(
         shows(&f, "Using main settings")
-            && shows(&f, "Only settings you change here override your defaults."),
+            && shows(&f, "Settings you leave unchanged use your defaults."),
         "{:?}",
         f.drawn
     );
@@ -1580,7 +1577,7 @@ fn scoped_headers_explain_scope_the_narrow_list_counts_overrides_and_search_has_
     f.settle();
     assert!(
         shows(&f, "1 setting is set here.")
-            && shows(&f, "For this game")
+            && shows(&f, "Custom for this game")
             && shows(&f, "Clear all for this game"),
         "{:?}",
         f.drawn
@@ -1628,7 +1625,7 @@ fn scoped_headers_explain_scope_the_narrow_list_counts_overrides_and_search_has_
     f.settle();
     assert!(
         shows(&f, "Using main settings")
-            && shows(&f, "Only settings you change here override your defaults."),
+            && shows(&f, "Settings you leave unchanged use your defaults."),
         "{:?}",
         f.drawn
     );
@@ -1640,7 +1637,7 @@ fn scoped_headers_explain_scope_the_narrow_list_counts_overrides_and_search_has_
 #[test]
 fn left_from_the_rows_goes_to_the_open_sections_entry() {
     for (width, section) in [
-        (1280.0, "Advanced"),
+        (1280.0, "Expert"),
         (1280.0, "Audio"),
         (960.0, "Video"),
         (960.0, "Audio"),
@@ -1700,7 +1697,7 @@ fn a_narrow_window_lists_the_sections_first_and_a_page_leads_back_to_its_entry()
         };
         assert_eq!(rail_entries(&f), RAIL_SIMPLE);
         assert!(
-            setting_keys(&f).is_empty() && focus_shows(&f, "Essentials"),
+            setting_keys(&f).is_empty() && focus_shows(&f, "Quick settings"),
             "the list alone, on its first entry: {:?}",
             f.drawn
         );
@@ -1769,7 +1766,7 @@ fn a_narrow_pages_back_button_leads_to_the_list_and_links_open_the_page() {
 }
 
 /// On a TV (`Launcher::tv`, the webOS app) Settings leaves out what only the desktop app does with
-/// a stream: Advanced and Debug have no entry, Display & image keeps only the PC's display, Mouse &
+/// a stream: Debug has no entry, Display & image keeps only the PC's display, Mouse &
 /// keyboard what a TV stream follows, and a section the TV keeps draws its rows without the
 /// desktop's own (Streaming without Seamless network roaming).
 #[test]
@@ -1785,9 +1782,10 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     f.l.tv = true;
     f.settle();
     let entries = rail_entries(&f);
-    for gone in ["Advanced", "Debug"] {
-        assert!(!entries.contains(&gone), "{gone} is listed: {entries:?}");
-    }
+    assert!(
+        !entries.contains(&"Debug") && entries.contains(&"Expert"),
+        "{entries:?}"
+    );
     assert!(
         entries.contains(&"Mouse & keyboard")
             && entries.contains(&"Controller")
@@ -1803,6 +1801,9 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
             && keys.contains(&"hide_connection_warnings"),
         "{keys:?}"
     );
+    in_section(&mut f, "Expert");
+    open_folds(&mut f);
+    assert_eq!(setting_keys(&f), ["codec", "sdr_10bit"]);
     in_section(&mut f, "Controller");
     open_folds(&mut f);
     let pad_keys = setting_keys(&f);
@@ -1915,7 +1916,7 @@ fn a_tv_names_the_one_overlay_it_draws() {
         (
             "Streaming",
             "Performance overlay",
-            "Compact shows one line",
+            "Compact shows fps, ping and packet loss",
             "Shows live stream stats",
         ),
         (
@@ -2156,7 +2157,13 @@ fn settings_scope_screenshots() {
         ("4k", Theme::Dark, en, FULL, Main),
         ("video", Theme::Dark, en, DESK, Section("Video")),
         ("video-de", Theme::Light, de, LOW, Section("Video")),
-        ("recommended", Theme::Dark, en, DESK, Section("Recommended")),
+        (
+            "recommended",
+            Theme::Dark,
+            en,
+            DESK,
+            Section("Quick settings"),
+        ),
         ("controller", Theme::Dark, en, DESK, Section("Controller")),
         (
             "controller-hc",
@@ -2165,17 +2172,23 @@ fn settings_scope_screenshots() {
             DESK,
             Section("Controller"),
         ),
-        ("advanced", Theme::Dark, en, DESK, Section("Advanced")),
+        ("advanced", Theme::Dark, en, DESK, Section("Expert")),
         ("search", Theme::Dark, en, DESK, Search("hdr")),
         ("small-list", Theme::Dark, en, SMALL, Main),
         ("small-list-de", Theme::Light, de, SMALL, Main),
-        ("small-page", Theme::Dark, en, SMALL, Section("Essentials")),
+        (
+            "small-page",
+            Theme::Dark,
+            en,
+            SMALL,
+            Section("Quick settings"),
+        ),
         (
             "small-page-de",
             Theme::Dark,
             de,
             SMALL,
-            Section("Essentials"),
+            Section("Quick settings"),
         ),
         ("small-page-hc", Theme::Dark, en, SMALL, Section("Audio")),
         ("small-video", Theme::Dark, en, SMALL, Section("Video")),
@@ -2187,7 +2200,7 @@ fn settings_scope_screenshots() {
             Theme::Dark,
             de,
             MEDIUM,
-            Section("Essentials"),
+            Section("Quick settings"),
         ),
     ] {
         if std::env::var("NIGHTJAR_SHOTS_ONLY")
@@ -2256,7 +2269,7 @@ fn settings_scope_screenshots() {
 fn mcp_computer_use_brings_its_settings_and_its_warning() {
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
+    in_section(&mut f, "Expert");
     assert!(shows(&f, "MCP Computer Use"), "{:?}", f.drawn);
     assert!(shows(&f, "Enable MCP computer use"), "{:?}", f.drawn);
     let own = [
@@ -2297,7 +2310,7 @@ fn an_assistant_gets_access_and_changes_a_setting_only_by_a_click() {
 
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
+    in_section(&mut f, "Expert");
     assert!(shows(&f, "Let an AI assistant find stream problems"));
     assert!(!shows(&f, "No assistant has access now."));
 
@@ -2416,7 +2429,7 @@ fn an_assistant_gets_access_and_changes_a_setting_only_by_a_click() {
 fn the_renderer_and_display_rows_say_when_they_apply() {
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
-    in_section(&mut f, "Advanced");
+    in_section(&mut f, "Expert");
     for (row, from, when) in [
         (
             "Renderer",
@@ -2527,11 +2540,7 @@ fn customized_only_lists_the_changed_settings_of_every_section() {
         click_customized(&mut f);
         assert!(!f.l.settings_view.customized_only && !shows(&f, "Customized settings"));
         click_customized(&mut f);
-        assert_eq!(
-            setting_keys(&f),
-            ["frame_warp", "microphone"],
-            "at {width}"
-        );
+        assert_eq!(setting_keys(&f), ["frame_warp", "microphone"], "at {width}");
 
         // Escape turns it off and stays in Settings.
         f.press(Key::Escape);
@@ -2575,11 +2584,7 @@ fn customized_only_narrows_a_search() {
     assert_eq!(setting_keys(&f), ["microphone"]);
     f.l.settings_view.query = "resolution".into();
     f.settle();
-    assert!(
-        shows(&f, "No settings match “resolution”"),
-        "{:?}",
-        f.drawn
-    );
+    assert!(shows(&f, "No settings match “resolution”"), "{:?}", f.drawn);
     // Escape clears the search first, then the switch.
     f.press(Key::Escape);
     assert!(f.l.settings_view.query.is_empty() && f.l.settings_view.customized_only);
@@ -2596,7 +2601,7 @@ fn customized_only_lists_what_recommended_changed_once() {
         hdr: true,
         ..Settings::default()
     });
-    f.l.settings_view.section = "Recommended";
+    f.l.settings_view.section = "Quick settings";
     f.settle();
     click_customized(&mut f);
     assert_eq!(setting_keys(&f), ["hdr"], "{:?}", f.drawn);

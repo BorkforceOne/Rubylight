@@ -79,11 +79,15 @@ pub fn show(ui: &mut Ui, scene: &Scene<'_>) -> Option<Pressed> {
     let (across, _) = words_column(&ctx);
     let rows = rows(ui, &faces, across.span());
     let actions_h = rows.last().map_or(0.0, |last| last.bottom());
-    let game = Id::unique(("curtain-cover", scene.host_id, scene.app_id));
+    let game = Id::unique(("stage", scene.host_id, scene.app_id as u32));
     let under = Under {
         id: Id::unique("curtain-stage"),
         game,
-        picture: picture(&ctx, scene, game),
+        picture: picture(
+            &ctx,
+            scene,
+            Id::unique(("cover-in", scene.host_id, scene.app_id as u32)),
+        ),
     };
     let placed = words(scene, ui, under, actions_h);
     let mut pressed = None;

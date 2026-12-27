@@ -427,15 +427,6 @@ final class StreamSettingsRowBindings {
             settings.edit().putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING,
                     PreferenceConfiguration.isBitrateUserSet(settings)).apply();
         }
-        Preference bitratePref = fragment.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING);
-        bitratePref.setOnPreferenceChangeListener((preference, value) -> {
-            settings.edit().putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, true).apply();
-            return true;
-        });
-        fragment.findPreference(StreamSettings.AUTOMATIC_BITRATE_KEY).setOnPreferenceChangeListener((preference, value) -> {
-            StreamSettingsDisplayOptions.setAutomaticBitrate(settings, (Boolean) value);
-            return true;
-        });
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) fragment.removeSetting("checkbox_phone_performance_hints");
         if (Build.VERSION.SDK_INT < VideoRendererChoice.MIN_SDK) {
             fragment.removeSetting(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING);
@@ -447,14 +438,6 @@ final class StreamSettingsRowBindings {
         // The same check as the driver screen: custom drivers load on arm64 Adreno and Mali devices.
         if (!activity.supportsGpuDrivers()) {
             fragment.removeSetting("gpu_driver");
-        }
-        Preference lowerBitrate = fragment.findPreference(AutoBitrateChoice.SETTINGS_KEY);
-        if (lowerBitrate != null) {
-            lowerBitrate.setOnPreferenceChangeListener((preference, value) -> {
-                // Every PC follows the choice again, including PCs that chose otherwise in the stream menu.
-                AutoBitrateChoice.clearPcChoices(fragment.getActivity());
-                return true;
-            });
         }
         for (SwitchPairChoice pair : SwitchPairChoice.values()) {
             Preference row = fragment.findPreference(pair.key);
@@ -488,6 +471,7 @@ final class StreamSettingsRowBindings {
             return true;
         });
         hdr.setOnPreferenceChangeListener((preference, value) -> {
+            TipSettings.picked(activity, TipSettings.AUTO_HDR);
             StreamSettingsSearchAndSummaries.updateCodecSummary(fragment, codec, codec.getValue(), (Boolean) value);
             return true;
         });
@@ -941,6 +925,7 @@ final class StreamSettingsRowBindings {
         new NavigationDialogBuilder(fragment.getActivity()).setTitle(R.string.title_frame_generation)
                 .setMessage(fragment.getString(R.string.frame_generation_pacing_message, pacing))
                 .setPositiveButton(R.string.frame_generation_pacing_switch, (dialog, which) -> {
+                    TipSettings.picked(fragment.getActivity(), TipSettings.AUTO_PACING);
                     BalancedPacingNotice.nothingToAsk(fragment.getActivity());
                     ((ListPreference) fragment.findPreference(PreferenceConfiguration.FRAME_PACING_PREF_STRING))
                             .setValue(FramePacingChoice.BALANCED);

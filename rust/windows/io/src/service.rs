@@ -39,6 +39,11 @@ fn program(service: &str) -> Option<PathBuf> {
 pub fn installed_in(package: &Path) -> bool {
     installed_with(package, program(name()).as_deref())
 }
+/// Password recovery requires the service registration itself. Setup's
+/// uninstaller alone is enough only for identifying a package during repair.
+pub(crate) fn registered_in(package: &Path) -> bool {
+    holds_service(package, program(name()).as_deref())
+}
 fn installed_with(package: &Path, service: Option<&Path>) -> bool {
     holds_service(package, service) || package.join("uninstall.exe").is_file()
 }

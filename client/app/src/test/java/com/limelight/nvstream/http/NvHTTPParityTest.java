@@ -485,6 +485,66 @@ public class NvHTTPParityTest {
     }
 
     @Test
+    public void aLaunchBindsQuitToThatRunEvenWhenAnotherGameHasAlreadyReturned() throws Exception {
+        String run = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.2";
+        String prior = "18.42045d8b-1a87-4034-9b82-9a9ab8ceb884.0";
+        AtomicReference<String> target = new AtomicReference<>(run);
+        try (TestHttpServer server = new TestHttpServer(req -> {
+            String field = "/launch".equals(req.path) ? "gamesession" : "/resume".equals(req.path) ? "resume" : "cancel";
+            String name = target.get();
+            return TestHttpServer.Response.xml(200, "<root status_code=\"200\"><" + field + ">1</" + field + ">"
+                    + (name == null ? "" : "<GameQuitTarget>" + name + "</GameQuitTarget>")
+                    + "<currentgame>18</currentgame></root>");
+        })) {
+            NvHTTP http = server.newClient();
+            ConnectionContext stream = new ConnectionContext();
+            stream.streamConfig = new StreamConfiguration.Builder().setApp(new NvApp("Game", 42, false)).build();
+            stream.negotiatedWidth = 1920;
+            stream.negotiatedHeight = 1080;
+            stream.riKey = new SecretKeySpec(new byte[16], "AES");
+            stream.hostCaps = TestHosts.caps("<root status_code=\"200\"><PairStatus>1</PairStatus>"
+                    + "<GameQuitTarget>" + prior + "</GameQuitTarget></root>");
+            assertEquals(prior, stream.hostCaps.gameQuitTarget().checked());
+            assertTrue(http.launchApp(stream, "launch", 42, false));
+            assertEquals(run, stream.gameQuitTarget.checked());
+            assertTrue(stream.gameQuitTarget.canRestorePc());
+            assertTrue(http.quitApp(stream.gameQuitTarget.checked()));
+            assertEquals("/cancel-game", server.requests().get(1).path);
+            assertEquals(run, server.requests().get(1).queryParam("target"));
+            target.set(prior);
+            assertThrows(org.xmlpull.v1.XmlPullParserException.class, () -> http.quitApp(stream.gameQuitTarget.checked()));
+            assertEquals("a different reply never prompts a legacy /cancel", 3, server.requests().size());
+            assertEquals("/cancel-game", server.requests().get(2).path);
+            assertEquals(run, server.requests().get(2).queryParam("target"));
+
+            for (String invalid : new String[] {null, "malformed", "separate"}) {
+                target.set(invalid);
+                assertTrue(http.launchApp(stream, "resume", 42, false));
+                assertFalse(stream.gameQuitTarget.canRestorePc());
+                assertFalse(stream.gameQuitTarget.canQuit());
+                assertThrows(HostHttpResponseException.class, () -> stream.gameQuitTarget.checked());
+            }
+            String separate = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.stream";
+            target.set(separate);
+            assertTrue(http.launchApp(stream, "resume", 42, false));
+            assertFalse(stream.gameQuitTarget.canRestorePc());
+            assertEquals(separate, stream.gameQuitTarget.checked());
+            assertTrue(http.quitApp(stream.gameQuitTarget.checked()));
+            TestHttpServer.RecordedRequest quit = server.requests().get(server.requests().size() - 1);
+            assertEquals("/cancel-game", quit.path);
+            assertEquals(separate, quit.queryParam("target"));
+            assertFalse("a separate stream can never become Home's foreground Quit target", TestHosts.caps(
+                    "<root status_code=\"200\"><PairStatus>1</PairStatus><GameQuitTarget>" + separate
+                            + "</GameQuitTarget></root>").gameQuitTarget().canQuit());
+            stream.hostCaps = HostCapabilities.UNKNOWN;
+            target.set(run);
+            assertTrue(http.launchApp(stream, "launch", 42, false));
+            assertFalse(stream.gameQuitTarget.canRestorePc());
+            assertNull("an older host never negotiated targets", stream.gameQuitTarget.checked());
+        }
+    }
+
+    @Test
     public void requestNonceDoesNotReplaceThePersistentDeviceIdentity() throws Exception {
         try (TestHttpServer server = new TestHttpServer(req -> {
             if ("/serverinfo".equals(req.path)) {

@@ -119,7 +119,7 @@
         class="select"
         bind:value={() => modeChoice, (value) => draft.setVirtualDisplay(value)}
       >
-        <option value="">Use the host setting</option>
+        <option value="">Use default</option>
         {#if modeChoice && !modeOptions.some((option) => option.value === modeChoice)}
           <option value={modeChoice}>Saved custom choice</option>
         {/if}
@@ -152,7 +152,7 @@
       {draft}
       key="capture-window"
       label="What to stream"
-      hint="Capture the full display or only this app’s window. Per-device overrides take priority."
+      hint="Capture the full display or only this app’s window. Custom settings for the device take priority."
       options={CAPTURE}
     />
     {#if streamsWindow}
@@ -200,7 +200,7 @@
       {draft}
       key="scale-factor"
       label="Render scale"
-      hint="Sets the streamed display resolution to this percentage of the stream resolution. 100 follows the device; other values override the device’s scale."
+      hint="Sets the streamed display resolution to this percentage of the stream resolution. 100 follows the device. Other values set a custom scale."
       placeholder="100"
       unit="%"
     />

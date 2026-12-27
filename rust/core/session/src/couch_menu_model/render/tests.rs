@@ -168,7 +168,7 @@ fn couch_menu_panel_keeps_everything_apart_in_every_state() {
 fn couch_menu_panel_rows_stay_when_a_message_appears() {
     for target in TARGETS {
         let mut run = open(target);
-        for label in ["End session", "Quit game"] {
+        for label in ["Leave and restore PC", "Quit game"] {
             run.focus(label);
             let places = |run: &Driver| {
                 let panel = run.panel();
@@ -273,7 +273,7 @@ fn couch_menu_render_draws_focus_switches_sliders_and_messages() {
     assert_eq!(colour(&frame, x + 1, y + h / 2), FOCUS, "ring");
     assert_eq!(colour(&frame, x + w / 2, y + h), PANEL);
     // Other rows have no box.
-    let [x, y, w, h] = area(&run, "End session");
+    let [x, y, w, h] = area(&run, "Leave and restore PC");
     for (px, py) in [(x, y + h / 2), (x + w / 2, y), (x + w / 2, y + h / 2)] {
         assert_eq!(colour(&frame, px, py), PANEL);
     }
@@ -282,7 +282,7 @@ fn couch_menu_render_draws_focus_switches_sliders_and_messages() {
         (y..y + h).any(|py| (x..x + w).any(|px| colour(frame, px, py) == ink))
     };
     assert!(uses(&frame, [x, y, w, h], DANGER));
-    let disconnect = area(&run, "Disconnect (game keeps running)");
+    let disconnect = area(&run, "Leave");
     assert!(uses(&frame, disconnect, INK_2) && !uses(&frame, disconnect, DANGER));
 
     // Night mode, off: an outline with a quiet knob on the left.

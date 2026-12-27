@@ -37,7 +37,7 @@ final class GameStreamTips {
         recorder = TipRecorder.start(game, game.getIntent().getStringExtra(Game.EXTRA_PC_UUID),
                 HostLossWatch.parse(MoonBridge.getHostAddress()), game.prefConfig.layers,
                 // A bitrate this early comes from the stream before a reconnect, not from the settings.
-                game.sessionManualBitrate > 0);
+                game.sessionManualBitrate > 0 || game.healthTrialBitrate > 0);
     }
 
     /** The Stream Doctor's sample, once a second. */
@@ -67,9 +67,21 @@ final class GameStreamTips {
         // As it was set, like the desktop: a PC that switches HDR with the game does not make it another setting.
         setup.hdr = game.prefConfig.enableHdr && (format & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0;
         setup.bitrateKbps = game.sessionManualBitrate > 0 ? game.sessionManualBitrate
-                : game.healthTrialBitrate > 0 ? game.healthTrialBitrate : game.prefConfig.bitrate;
+                : game.healthTrialBitrate > 0 ? game.healthTrialBitrate
+                : startBitrate(game);
         setup.pacing = TipSettings.pacing(game.prefConfig);
         return setup;
+    }
+
+    /** A rate held or picked by the player cannot be blamed on an automatic change. */
+    static int trialBitrate(Game game) {
+        return game.sessionManualBitrate > 0 || game.healthTrialBitrate > 0 || game.bitrateKept || game.prefConfig.keepBitrate
+                ? 0 : startBitrate(game);
+    }
+
+    private static int startBitrate(Game game) {
+        int started = game.conn == null ? 0 : game.conn.getStartBitrateKbps();
+        return started > 0 ? started : game.prefConfig.bitrate;
     }
 
     static String codec(int format) {

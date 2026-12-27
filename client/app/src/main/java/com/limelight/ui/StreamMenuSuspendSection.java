@@ -15,7 +15,7 @@ import com.limelight.ui.StreamMenu.Section;
 import java.util.List;
 
 /**
- * Quick Suspend in the stream menu: Suspend game while the host can pause this device's game, Resume game while it is
+ * Quick Suspend in the stream menu: Pause while the host can pause this device's game, Resume game while it is
  * paused, through the native API ({@code session.quick_suspend}). The host decides who may and answers each request; a
  * refusal shows in the player's language by its reason, with the same words as desktop Nightjar
  * ({@code nightjar_policy::quick_suspend}). Reads and requests run on the stream's native menu thread, never on the
@@ -81,9 +81,9 @@ public final class StreamMenuSuspendSection {
                 : StreamMenuCatalog.action(Section.HOST, Item.SUSPEND_GAME, R.string.stream_tile_suspend_game, R.drawable.ic_pause));
     }
 
-    /** The menu offers Suspend game or Resume game. */
+    /** A current state and a host that allows this device to act are both required. */
     public boolean offered() {
-        return state != null && state.offersTile();
+        return host.offered() && state != null && state.offersTile();
     }
 
     /**
@@ -131,6 +131,7 @@ public final class StreamMenuSuspendSection {
      */
     public void onControlState(int requestId, int wireState, int wireReason, int suspendedCount,
                                long suspendedSinceUnixMs) {
+        if (!host.offered()) return;
         NativeQuickSuspend next = NativeQuickSuspend.fromControlState(
                 wireState, wireReason, suspendedCount, suspendedSinceUnixMs);
         if (next == null || next.refused()) return;
@@ -161,8 +162,9 @@ public final class StreamMenuSuspendSection {
         });
     }
 
-    /** Suspend game or Resume game, chosen in the menu. */
+    /** A state change while the menu closed must not turn a stale selection into a different operation. */
     public void choose(Item item) {
+        if (!offered() || item != (paused() ? Item.RESUME_GAME : Item.SUSPEND_GAME)) return;
         NativeApiClient client = host.client();
         if (inFlight > 0 || client == null) return;
         boolean resume = item == Item.RESUME_GAME;

@@ -38,6 +38,7 @@ import com.limelight.preferences.SubPage;
 import com.limelight.ui.AppTheme;
 import com.limelight.ui.FieldLook;
 import com.limelight.ui.GlassButton;
+import com.limelight.ui.FailureMessage;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightjarActivity;
 import com.limelight.ui.SubPageFocus;
@@ -795,9 +796,8 @@ public class BackupSyncActivity extends NightjarActivity {
         if (isFinishing() || isDestroyed()) {
             return;
         }
-        UiHelper.showDialog(this, new NavigationDialogBuilder(this)
+        UiHelper.showDialog(this, FailureMessage.dialog(this, message)
                 .setTitle(R.string.backup_sync_title)
-                .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null)
                 .create());
     }

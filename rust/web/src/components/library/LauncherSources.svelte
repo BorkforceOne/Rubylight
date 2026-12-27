@@ -61,6 +61,7 @@
 </script>
 
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // Where the library's games come from: every launcher in one list, with the same switch,
   // the same status words and one Sync now, Steam no different from the others.
   import { onMount } from 'svelte';
@@ -88,7 +89,6 @@
 
   let catalog = $state<LibraryDiscovery | null>(null);
   let config = $state<Config>({});
-  let configLoaded = $state(false);
   let playnite = $state<PlayniteStatus | null>(null);
   let error = $state('');
   let loading = $state(true);
@@ -103,9 +103,6 @@
     if (value === undefined || value === null || value === '') return fallback;
     return !['false', 'no', '0', 'off', 'disabled'].includes(String(value).trim().toLowerCase());
   };
-  const hasCoverApiKey = $derived(
-    configLoaded ? typeof config.steamgriddb_api_key === 'string' && config.steamgriddb_api_key.trim().length > 0 : undefined,
-  );
   /** Every launcher that is on keeps itself in step; one that does not syncs with Sync now. */
   const automatic = $derived(
     rows.every((source) => source.state === 'disabled' || flag(AUTO_SYNC_KEYS[source.source], flag('library_auto_sync', true))),
@@ -132,7 +129,6 @@
       // A host that has not read its launchers yet answers without lists.
       catalog = { ...found, sources: found.sources ?? [], games: found.games ?? [] };
       config = stored;
-      configLoaded = true;
       playnite = plugin;
       error = '';
     } catch (reason) {
@@ -306,7 +302,7 @@
     <Button icon="refresh" busy={syncing} disabled={loading && !catalog} onclick={() => syncAll()}>Sync now</Button>
   {/snippet}
   {#if error}
-    <div class="problem"><p class="notice danger" role="alert"><span>Could not read the launchers: {error}</span> <Button size="sm" onclick={load}>Retry</Button></p></div>
+    <div class="problem"><div class="notice danger" role="alert"><FailureText title="Could not read the launchers." detail={error} /><Button size="sm" onclick={load}>Retry</Button></div></div>
   {/if}
   {#if !catalog && loading}
     <ul class="sources" aria-busy="true" aria-label="Launchers">
@@ -427,7 +423,6 @@
     <RomProfilesControl
       id="library-rom-profiles"
       value={romDraft}
-      {hasCoverApiKey}
       onchange={(next) => (romDraft = next)}
     />
   </div>

@@ -12,7 +12,7 @@
     <string name="wifi_band_6">6 ГГц</string>
     <string name="wifi_mhz">%1$d МГц</string>
     <string name="wifi_dbm">%1$d дБм</string>
-    <string name="wifi_mbps">%1$d Мбіт/с</string>
+    <string name="wifi_mbps">%1$d Mbps</string>
     <string name="wifi_line_band">Діапазон Wi-Fi: %1$s · канал %2$s · ширина %3$s</string>
     <string name="wifi_line_signal">Сигнал Wi-Fi: %1$s (%2$s)</string>
     <string name="wifi_line_signal_unknown">Сигнал Wi-Fi: недоступно</string>

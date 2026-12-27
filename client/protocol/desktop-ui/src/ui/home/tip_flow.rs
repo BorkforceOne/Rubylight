@@ -2,15 +2,13 @@
 //! launcher: a stream's record goes into the book, Home gets its tip, and an answer changes the
 //! PC's own settings. The apps give what only they know: the PC and the stream that ended.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rubylight_native_api::advice::{Answer, Finding, Here, Record};
 
 use super::tip::{TipAction, TipSays, TipView};
 use super::*;
 use crate::config::{HostRecord, Overrides, QualityMode, Store};
 use crate::network_types::Network;
-use nightjar_desktop_config::tips::{Ran, Tips, codecs, here};
+use nightjar_desktop_config::tips::{Ran, Tips, codecs, here, now};
 use nightjar_policy::choices::LowerBitrate;
 
 /// The PC a tip is about, as the app keeps it.
@@ -32,18 +30,6 @@ pub struct TipStream<'a> {
     pub network: Network,
     /// The played game's own settings.
     pub game: Option<&'a Overrides>,
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_secs())
-}
-
-fn save(store: &Store, tips: &Tips) {
-    if let Err(error) = store.save_tips(tips) {
-        eprintln!("nightjar: saving the stream tips failed: {error}");
-    }
 }
 
 impl Launcher {
@@ -84,8 +70,7 @@ impl Launcher {
             return;
         }
         let settings = self.tip_settings(pc);
-        let mut tips = store.tips();
-        tips.add(Ran {
+        let ran = Ran {
             record: stream.record,
             decoder: &stream.decoder,
             host: pc,
@@ -95,18 +80,17 @@ impl Launcher {
             settings: &settings,
             game: stream.game,
             now: now(),
-        });
-        save(store, &tips);
+        };
+        if let Err(error) = store.edit_tips(|tips| tips.add(ran)) {
+            eprintln!("nightjar: saving the stream tips failed: {error}");
+        }
     }
 
     /// Reads what Home has to say on coming back to it. `pc` is the one `tips` are about
-    /// ([`Tips::about`]), if it is still there. With the tips off their file goes.
-    pub fn refresh_tip(&mut self, store: &Store, tips: &Tips, pc: Option<TipPc<'_>>) {
+    /// ([`Tips::about`]), if it is still there. The app handles disabling alongside its PC list.
+    pub fn refresh_tip(&mut self, tips: &Tips, pc: Option<TipPc<'_>>) {
         if !self.settings.stream_tips {
             self.tip = None;
-            if let Err(error) = store.delete_tips() {
-                eprintln!("nightjar: deleting the stream tips failed: {error}");
-            }
             return;
         }
         let next = pc.and_then(|pc| self.read_tip(tips, &pc));
@@ -118,9 +102,9 @@ impl Launcher {
 
     /// [`Self::refresh_tip`] when nothing asked for it: a tip that was not there yet waits until
     /// Home opens again.
-    pub fn refresh_tip_late(&mut self, store: &Store, tips: &Tips, pc: Option<TipPc<'_>>) {
+    pub fn refresh_tip_late(&mut self, tips: &Tips, pc: Option<TipPc<'_>>) {
         let was_there = self.tip.is_some();
-        self.refresh_tip(store, tips, pc);
+        self.refresh_tip(tips, pc);
         if let Some(tip) = self.tip.as_mut().filter(|_| !was_there) {
             tip.late = self.screen == Screen::Home;
         }
@@ -128,24 +112,37 @@ impl Launcher {
 
     fn read_tip(&self, tips: &Tips, pc: &TipPc<'_>) -> Option<TipView> {
         let says = match tips.peek(&self.tip_here(pc), now()) {
+            Some(finding) if finding.missed && tips.undoable(pc.record).is_none() => return None,
             Some(finding) => TipSays::Finding(Box::new(finding)),
             None => TipSays::Done(tips.just_changed(pc.record)?),
         };
-        Some(TipView::new(pc.name.clone(), says))
+        let mut view = TipView::new(pc.name.clone(), says);
+        if let TipSays::Finding(finding) = &view.says {
+            view.automatic = Tips::automatic(&self.tip_settings(pc.record), finding);
+        }
+        Some(view)
     }
 
-    /// Carries out what the player did with the tip on Home. True when `pc`'s settings changed and
-    /// its record needs saving.
-    pub fn tip_action(&mut self, store: &Store, action: TipAction, pc: Option<TipPc<'_>>) -> bool {
+    /// True when a new choice still needs a PC save. Restores write the PC directly before the
+    /// answer, so a failed write leaves Home's Undo available for another attempt.
+    pub fn tip_action(
+        &mut self,
+        store: &Store,
+        action: TipAction,
+        pc: Option<TipPc<'_>>,
+    ) -> std::io::Result<bool> {
+        if !self.settings.stream_tips {
+            self.tip = None;
+            return Ok(false);
+        }
         let Some(tip) = self.tip.clone() else {
-            return false;
+            return Ok(false);
         };
         let Some(pc) = pc else {
             // The PC was removed meanwhile: there is nothing left to say about it.
             self.tip = None;
-            return false;
+            return Ok(false);
         };
-        let mut tips = store.tips();
         let (here, now) = (self.tip_here(&pc), now());
         let answered = |tips: &mut Tips, finding: &Finding, answer, pc: &mut HostRecord| {
             // The tip is on the screen; a book saved by another window may not know that yet.
@@ -153,29 +150,59 @@ impl Launcher {
                 .is_some_and(|shown| shown.id == finding.id)
                 && tips.answer(finding, answer, pc, now)
         };
-        let changed = match (action, &tip.says) {
+        let restoring = action == TipAction::Undo
+            || matches!((action, &tip.says), (TipAction::Accept, TipSays::Finding(f)) if f.missed);
+        if restoring {
+            store.restore_tip(pc.record, |tips, host| match (action, &tip.says) {
+                (TipAction::Undo, TipSays::Done(change)) => {
+                    tips.just_changed(host) == Some(*change) && tips.undo(host, now)
+                }
+                (TipAction::Accept, TipSays::Finding(finding)) if finding.missed => {
+                    answered(tips, finding, Answer::Accept, host)
+                }
+                _ => false,
+            })?;
+            self.tip = tip.replaced_by(self.read_tip(&store.tips(), &pc));
+            return Ok(false);
+        }
+        if store.is_read_only()
+            || matches!((action, &tip.says), (TipAction::Seen, TipSays::Done(_)))
+        {
+            return Ok(false);
+        }
+        // Applying a change has the opposite order to undoing it. Publish the PC's new
+        // setting only after its Undo was saved successfully.
+        let mut next = pc.record.clone();
+        let (tips, changed) = store.edit_tips(|tips| match (action, &tip.says) {
+            (TipAction::Seen, TipSays::Finding(finding)) if tip.automatic => {
+                let settings = self.tip_settings(pc.record);
+                tips.show(&here, now).is_some_and(|shown| {
+                    shown.id == finding.id
+                        && tips.apply_automatic(&shown, &settings, &mut next, now)
+                })
+            }
             (TipAction::Seen, TipSays::Finding(_)) => {
                 tips.show(&here, now);
-                save(store, &tips);
-                return false;
-            }
-            (TipAction::Accept, TipSays::Finding(finding)) => {
-                answered(&mut tips, finding, Answer::Accept, pc.record)
-            }
-            (TipAction::Dismiss, TipSays::Finding(finding)) => {
-                answered(&mut tips, finding, Answer::Dismiss, pc.record)
-            }
-            (TipAction::Undo, TipSays::Done(_)) => tips.undo(pc.record, now),
-            (TipAction::Close, TipSays::Done(_)) => {
-                tips.close();
                 false
             }
-            _ => return false,
-        };
-        // Before the PC's record: a change without its undo is worse than an undo without a change,
-        // which finds another value and leaves it alone.
-        save(store, &tips);
-        self.tip = self.read_tip(&tips, &pc);
-        changed
+            (TipAction::Accept, TipSays::Finding(finding)) => {
+                answered(tips, finding, Answer::Accept, &mut next)
+            }
+            (TipAction::Dismiss, TipSays::Finding(finding)) => {
+                answered(tips, finding, Answer::Dismiss, &mut next)
+            }
+            (TipAction::Close, TipSays::Done(change)) => {
+                if tips.just_changed(pc.record) == Some(*change) {
+                    tips.close();
+                }
+                false
+            }
+            _ => false,
+        })?;
+        if changed {
+            pc.record.settings = next.settings;
+        }
+        self.tip = tip.replaced_by(self.read_tip(&tips, &pc));
+        Ok(changed)
     }
 }

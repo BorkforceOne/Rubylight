@@ -283,7 +283,8 @@ test('the release build, made in a copied folder, finds the same sentences', () 
 test('what the co-op helper, Battle.net, the tips and the graphics card check answer is found', () => {
   const said = new Set(hostTexts().map(({ key }) => key));
   for (const key of [
-    "Player {value}'s game window is not open", 'This Battle.net product is not recognized. Add it manually.', 'There is nothing to undo.',
+    "Player {value}'s game window is not open", 'This Battle.net product is not recognized. Add it manually.',
+    'This tip no longer applies. Nothing was changed.', "This device's bitrate limit was changed after the tip. It stays as it is now.",
     'The check is already running.', 'This proposal is no longer open.',
   ]) assert.ok(said.has(key), key);
   // Names of games and the check's report stay as they are.
@@ -423,10 +424,10 @@ test('every translation can be shown: placeholders, tags and plural forms', () =
 });
 
 test('the Quick Suspend refusal names the setting and its group in every language', () => {
-  const why = "Quick Suspend is off on this PC. Turn it on in the host's settings, under App behavior, to pause games.";
+  const why = "Pause games is off under App behavior on this PC.";
   for (const language of LANGUAGES) {
     const texts = readLocale(language);
-    for (const name of ['Quick Suspend', 'App behavior']) {
+    for (const name of ['Pause games', 'App behavior']) {
       assert.ok(texts[why].toLowerCase().includes(texts[name].toLowerCase()), `${language}: ${name}`);
     }
   }

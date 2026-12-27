@@ -324,6 +324,112 @@ public class SplitSideInputTest {
         }
     }
 
+    @Test public void aTvRemoteFollowsTheOpenMenuAndThePadsKeepTheirSides() throws Exception {
+        GameSplitFirst side = streamingSide();
+        side.tvWindows = true;
+        try {
+            Messenger mine = besideAnother(side);
+            assertTrue(side.layoutChanges());
+            KeyEvent ok = remote(KeyEvent.KEYCODE_DPAD_CENTER);
+            assertEquals(0, side.split.ownerOf(ok));
+            state(mine, side, 1, 1, false);
+            assertTrue(side.split.route(ok, false));
+            ShadowLooper.idleMainLooper();
+            assertEquals(KeyEvent.KEYCODE_DPAD_CENTER, toOther.get(0).getKeyCode());
+            state(mine, side, 0, 1, false);
+            assertEquals("the menu is here but still operated by the other side", 1, side.split.ownerOf(ok));
+            assertEquals(0, side.split.ownerOf(press(pad(OWN_PAD), KeyEvent.KEYCODE_BUTTON_A)[0]));
+            assertEquals(1, side.split.ownerOf(press(pad(OTHER_PAD), KeyEvent.KEYCODE_BUTTON_A)[0]));
+        } finally {
+            cleanupRecovery(side);
+        }
+    }
+
+    /** A TV window with a real coordinator, counting each reconnect in place. */
+    private static CountingSide tvSide(int which) {
+        CountingSide side = GameRecoveryTestSupport.establishedGame(CountingSide.class);
+        side.setIntent(new android.content.Intent().putExtra(Game.EXTRA_HOST, "pc.test")
+                .putExtra(SplitScreen.EXTRA_SIDE, which));
+        side.tvWindows = true;
+        side.split = new SplitSide(side);
+        side.splitStage = new SplitStage(side);
+        side.splitSelector = new SplitSelector(side);
+        return side;
+    }
+
+    private static KeyEvent remote(int key) {
+        long now = android.os.SystemClock.uptimeMillis();
+        return new KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, 0, 500, 0, 0, InputDevice.SOURCE_DPAD);
+    }
+
+    private static void pressRemote(GameSplitSide upper, int key) {
+        KeyEvent down = remote(key);
+        assertTrue(upper.dispatchKeyEvent(down));
+        assertTrue(upper.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP)));
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test public void aTvRemoteRetriesTheFailedLowerGameWithoutTakingTheUpperGamepad() throws Exception {
+        IBinder service = Robolectric.buildService(SplitScreenService.class).create().get().onBind(null);
+        CountingSide lower = tvSide(0), upper = tvSide(1);
+        try {
+            lower.split.onServiceConnected(null, service);
+            upper.split.onServiceConnected(null, service);
+            upper.split.place("pad:" + OTHER_PAD, 1);
+            lower.connected = false;
+            lower.streamRecovery.showVideoFailure("Lost connection");
+            ShadowLooper.idleMainLooper(2, TimeUnit.SECONDS);
+            assertEquals(1, upper.split.ownerOf(press(pad(OTHER_PAD), KeyEvent.KEYCODE_BUTTON_A)[0]));
+            assertFalse(upper.split.inputTaken());
+            assertEquals(0, upper.split.ownerOf(remote(KeyEvent.KEYCODE_DPAD_CENTER)));
+            assertTrue(lower.streamMenu.findViewById(R.id.conn_back).requestFocusFromTouch());
+            pressRemote(upper, KeyEvent.KEYCODE_DPAD_DOWN);
+            assertTrue(lower.streamMenu.findViewById(R.id.conn_retry).hasFocus());
+            pressRemote(upper, KeyEvent.KEYCODE_DPAD_CENTER);
+            GameRecoveryTestSupport.awaitOnUi(() -> lower.remade == 1);
+            assertNull(lower.streamMenu);
+            assertEquals(1, upper.split.ownerOf(remote(KeyEvent.KEYCODE_BACK)));
+            assertTrue(upper.connected);
+            assertNull(upper.streamMenu);
+            assertEquals(0, upper.remade);
+        } finally {
+            cleanupRecovery(lower);
+            cleanupRecovery(upper);
+        }
+    }
+
+    @Test public void aTvRemoteLeavesTheFailedLowerGameAfterRecreationAndTheSurvivorFillsTheScreen() throws Exception {
+        IBinder service = Robolectric.buildService(SplitScreenService.class).create().get().onBind(null);
+        CountingSide old = tvSide(0), lower = tvSide(0), upper = tvSide(1);
+        try {
+            upper.split.onServiceConnected(null, service);
+            old.streamRecovery.showVideoFailure("Lost connection");
+            old.split.onServiceConnected(null, service);
+            ShadowLooper.idleMainLooper();
+            assertEquals(0, upper.split.ownerOf(remote(KeyEvent.KEYCODE_BACK)));
+            lower.split.onServiceConnected(null, service);
+            ShadowLooper.idleMainLooper();
+            assertEquals(1, upper.split.ownerOf(remote(KeyEvent.KEYCODE_BACK)));
+            lower.connected = false;
+            lower.streamRecovery.showReconnectDialog(R.string.conn_error_title, "Could not start");
+            old.streamMenu.dismiss();
+            ShadowLooper.idleMainLooper();
+            assertEquals(0, upper.split.ownerOf(remote(KeyEvent.KEYCODE_BACK)));
+            pressRemote(upper, KeyEvent.KEYCODE_BACK);
+            assertTrue(lower.isFinishing());
+            assertNull(upper.streamMenu);
+            assertTrue(upper.connected);
+            lower.split.release(true);
+            GameRecoveryTestSupport.awaitOnUi(() -> upper.remade == 1);
+            assertTrue(upper.split.alone());
+            assertTrue(upper.getIntent().getBooleanExtra(SplitScreen.EXTRA_ALONE, false));
+        } finally {
+            cleanupRecovery(old);
+            cleanupRecovery(lower);
+            cleanupRecovery(upper);
+        }
+    }
+
     /** The keyboard plays on the other side: its volume keys are the device's all the same. */
     @Test public void theVolumeKeysBelongToTheWindowThatGotThem() {
         InputDevice keys = ShadowInputDevice.makeInputDeviceNamed("Keys");

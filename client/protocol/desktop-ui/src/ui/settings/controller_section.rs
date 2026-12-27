@@ -393,7 +393,7 @@ pub(super) fn draw_controller_section(
         rows,
         &["gamepad_radial_wheel"],
         "Hold Start radial wheel",
-        "Hold Start to open an 8-sector quick wheel for Control Center, mouse mode, keyboard, stats, screenshot, clip, mic mute, and disconnect. Short-tapping Start still goes to the game, and leaving this off keeps Hold Start for controller mouse mode.",
+        "Hold Start for shortcuts to the stream menu, mouse mode, keyboard, stats, screenshot, clip, microphone and Leave. Tap Start to send it to the game. With the wheel off, holding Start still controls mouse mode.",
         |ui, s| toggle(ui, &mut s.gamepad_radial_wheel),
     );
     if !layered {

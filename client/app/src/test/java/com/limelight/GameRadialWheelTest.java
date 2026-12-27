@@ -110,6 +110,33 @@ public class GameRadialWheelTest {
         game.radialWheel.dismiss(false);
     }
 
+    @Test public void inputShortcutsDimAndCannotRunAfterPermissionIsLost() {
+        PreferenceManager.getDefaultSharedPreferences(game).edit().remove(WheelSlots.PREF).commit();
+        connection.inputAllowed = false;
+        open();
+        RadialQuickWheelView view = ReflectionHelpers.getField(game.radialWheel, "view");
+        assertFalse(view.isSectorEnabled(StartRadialWheelState.Sector.KEYBOARD.index));
+        assertFalse(view.isSectorEnabled(StartRadialWheelState.Sector.MOUSE_EMULATION.index));
+        game.radialWheel.dismiss(false);
+        connection.inputAllowed = true;
+        put(0, "keys:switch_window");
+        open();
+        connection.inputAllowed = false;
+        pushUpAndLetGo();
+        assertTrue(connection.keys.isEmpty());
+    }
+
+    @Test public void theSpokenCountdownUsesTheActualExitForThisGame() {
+        RadialQuickWheelView view = new RadialQuickWheelView(game);
+        boolean[] available = new boolean[StartRadialWheelState.SECTOR_COUNT];
+        java.util.Arrays.fill(available, true);
+        for (boolean quitting : new boolean[] {false, true}) {
+            view.showPlaces(WheelSlots.usual(), available, false, quitting);
+            view.setDisconnectCountdown(true, 1800, 0.1f);
+            assertTrue(view.getContentDescription().toString().startsWith(quitting ? "Quit game" : "Leave"));
+        }
+    }
+
     @Test public void disconnectCountsDownWhereItWasMoved() {
         put(0, "action:disconnect");
         open();

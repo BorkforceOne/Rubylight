@@ -296,7 +296,7 @@ public class PcViewFocusAndTvTest {
     /** The tabs draw the ring themselves: when focus left for the page below, the ring stayed on Settings beside the new one. */
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void theTabsRingGoesWithFocus() {
+    public void theTabsRingGoesWithFocus() throws java.io.IOException {
         ActivityController<Library> controller = readyScreen();
         try {
             Library screen = controller.get();
@@ -305,7 +305,14 @@ public class PcViewFocusAndTvTest {
             android.view.View tabs = screen.findViewById(R.id.shell_bar_items);
             android.view.View plus = screen.findViewById(R.id.manuallyAddPc);
             plus.setVisibility(android.view.View.VISIBLE);
-            assertTrue(screen.findViewById(R.id.shell_settings).requestFocus());
+            android.view.View settings = screen.findViewById(R.id.shell_settings);
+            assertTrue(settings.requestFocus());
+            android.view.View pcs = screen.findViewById(R.id.shell_pcs);
+            assertTrue(pcs.isSelected());
+            int reach = com.limelight.ui.PageMetrics.ringReach(settings.getContext());
+            assertTrue("the frame around Settings must stay clear of the selected PCs tab",
+                    settings.getLeft() - reach > pcs.getRight());
+            com.limelight.ui.TvScreensPreviewTest.previewIfRequested(screen, "pc-tabs-focus");
             org.robolectric.Shadows.shadowOf(tabs).clearWasInvalidated();
             assertTrue(plus.requestFocus());
             assertTrue(org.robolectric.Shadows.shadowOf(tabs).wasInvalidated());

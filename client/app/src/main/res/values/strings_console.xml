@@ -2,6 +2,14 @@
 <resources>
     <!-- Home (the console screens): games to continue, the library across hosts and the hosts; the game detail. -->
     <string name="console_title">Home</string>
+    <string name="home_playing_on">Playing on %1$s</string>
+    <string name="game_pause_play">Pause and play</string>
+    <string name="game_pause_play_message">Pause %1$s and start %2$s? You can return to %1$s later.</string>
+    <string name="game_new_clips">New clips</string>
+    <string name="game_info_steam_get">Get game info from Steam</string>
+    <string name="game_info_steam_disclosure">This sends the game’s ID to Steam.</string>
+    <string name="game_info_steam_unavailable">Steam couldn’t provide details for this game.</string>
+    <string name="game_share">Share</string>
     <string name="console_section_favourites">Favourites</string>
     <string name="console_section_continue">Continue playing</string>
     <string name="console_section_library">Library</string>
@@ -17,7 +25,7 @@
     <string name="console_favourite_remove">Remove from favourites</string>
     <string name="console_favourite_description">Favourite</string>
     <string name="console_badge_running">Running</string>
-    <string name="console_badge_suspended">Suspended</string>
+    <string name="console_badge_suspended">Paused</string>
     <string name="console_card_on_host">On %1$s</string>
     <string name="console_card_on_hosts">On %1$d PCs</string>
     <string name="console_host_games">Games: %1$d</string>
@@ -32,7 +40,7 @@
     <string name="console_empty_wake_pc">Wake up</string>
     <string name="console_detail_profile">Stream settings</string>
     <string name="console_detail_replaces">%1$s is running. Playing this game quits it.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Recently played</string>
     <string name="console_row_other">Other apps</string>
@@ -69,7 +77,7 @@
     <string name="console_filter_all_pcs">Show all PCs on Home</string>
     <string name="console_host_cached_games">Saved games: %1$d</string>
     <string name="console_running_on">Running on %1$s</string>
-    <string name="console_suspended_on">Suspended on %1$s</string>
+    <string name="console_suspended_on">Paused on %1$s</string>
     <string name="console_played_time">%1$s played</string>
     <string name="game_update_waiting">Update waiting</string>
     <string name="game_update_waiting_size">Update waiting, %1$s</string>

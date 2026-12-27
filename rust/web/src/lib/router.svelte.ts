@@ -25,13 +25,14 @@ if (typeof history !== 'undefined' && typeof location !== 'undefined') {
 export const route = $state({
   path: typeof location === 'undefined' ? '/' : location.pathname,
   search: typeof location === 'undefined' ? '' : location.search,
+  hash: typeof location === 'undefined' ? '' : location.hash,
 });
 
 const TITLES: Record<string, string> = {
   '/': 'Home',
   '/library': 'Games',
   '/library/import': 'Add games',
-  '/workstations': 'Workstations',
+  '/workstations': 'Work',
   '/devices': 'Devices',
   '/settings': 'Settings',
   '/logs': 'Logs',
@@ -81,6 +82,7 @@ function sync() {
   if (moved !== location.pathname) history.replaceState(history.state, '', moved + location.search + location.hash);
   route.path = location.pathname;
   route.search = location.search;
+  route.hash = location.hash;
   applyTitle(route.path);
 }
 /** The guard's answer; `moved` is a leave whose page a Back or Forward has already chosen. */
@@ -160,14 +162,14 @@ function coverInView(uuid: string): HTMLElement | null {
  * page and back. Where the browser has none, or motion is reduced, `update` runs at once as before. A
  * transition the browser skips still runs `update`, so navigation never depends on it.
  */
-function transition(from: string, to: string, update: () => void) {
+function transition(from: string, to: string, update: () => void, cover?: string) {
   // Typed here: a browser without them has no startViewTransition at all.
   const start = (document as unknown as Transitions).startViewTransition;
   if (from === to || !start || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     update();
     return;
   }
-  const game = gamePage(to) ?? gamePage(from);
+  const game = cover ?? gamePage(to) ?? gamePage(from);
   // A name belongs to one element per snapshot: the cover carries it for its own page only.
   let named: HTMLElement | null = null;
   const name = () => {
@@ -190,7 +192,7 @@ function transition(from: string, to: string, update: () => void) {
   swap.finished.then(unname, unname);
 }
 
-function go(to: string, replace: boolean) {
+function go(to: string, replace: boolean, cover?: string) {
   const from = location.pathname;
   if (replace) history.replaceState({ ...history.state, rubylightIndex: index }, '', to);
   else history.pushState({ rubylightIndex: ++index }, '', to);
@@ -201,7 +203,7 @@ function go(to: string, replace: boolean) {
   };
   // A replaced entry is the page settling (a redirect, a new app saved): it gets no motion.
   if (replace) show();
-  else transition(from, location.pathname, show);
+  else transition(from, location.pathname, show, cover);
 }
 
 /**
@@ -214,17 +216,17 @@ export async function mayLeave(to: string): Promise<boolean> {
   return (await ask(to, false)) !== 'stay';
 }
 
-export function navigate(to: string, options: { replace?: boolean; force?: boolean } = {}) {
+export function navigate(to: string, options: { replace?: boolean; force?: boolean; cover?: string } = {}) {
   to = canonical(to);
   if (to === location.pathname + location.search + location.hash) return;
   if (!guard || options.force) {
-    go(to, options.replace ?? false);
+    go(to, options.replace ?? false, options.cover);
     return;
   }
   if (deciding) return;
   // After a Back during the question the page is the one the Back chose, not the link's.
   void ask(to, false).then((answer) => {
-    if (answer === 'leave') go(to, options.replace ?? false);
+    if (answer === 'leave') go(to, options.replace ?? false, options.cover);
   });
 }
 

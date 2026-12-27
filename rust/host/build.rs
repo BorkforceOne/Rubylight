@@ -38,6 +38,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=../assets/version_info.rs");
     println!("cargo:rerun-if-changed=workstation-approval.rc");
+    println!("cargo:rerun-if-changed=password-reset.rc");
     let path = icon.display().to_string().replace('\\', "/");
     let icon = format!("1 ICON \"{path}\"\n");
     // The service is a crate of its own, rust/service.
@@ -53,6 +54,8 @@ fn main() {
         let mut resources = icon.clone();
         if bin == "butterpollo" {
             resources.push_str(include_str!("workstation-approval.rc"));
+        } else {
+            resources.push_str(include_str!("password-reset.rc"));
         }
         let rc = write_resource(bin, Some(file), &resources, description, false);
         embed_resource::compile_for(&rc, [bin], embed_resource::NONE)

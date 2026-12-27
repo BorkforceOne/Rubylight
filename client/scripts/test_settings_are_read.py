@@ -85,8 +85,14 @@ def rows_by_section():
         [re.findall(r'"(\w+)"', keys) for keys in re.findall(r"&\[(\s*\"[^\]]+)\]", part)]
         for part in re.split(r"\n    &\[", body)[1:]
     ]
+    # Quick settings shares its translated label with navigation and the page itself.
+    essentials = (SETTINGS_UI / "settings/essentials.rs").read_text(encoding="utf-8")
+    labels = dict(re.findall(r'const (\w+): &str = en\("([^"]+)"\);', essentials))
     names = text[text.index("SETTINGS_SECTIONS: ["):]
-    names = re.findall(r'en\("([^"]+)"\)', names[: names.index("];")])
+    names = [
+        title or labels[symbol]
+        for title, symbol in re.findall(r'^\s*(?:en\("([^"]+)"\)|(\w+)),', names[: names.index("];")], re.M)
+    ]
     assert len(names) == len(sections), "SETTINGS_SECTIONS and SECTION_KEYS differ"
     return dict(zip(names, sections))
 
@@ -183,11 +189,13 @@ class SettingsReferenceTest(unittest.TestCase):
         for section, rows in rows_by_section().items():
             part = text[text.index(f"\n### {section}\n"):]
             part = part[: part.index("\n### ", 5)]
-            listed = re.findall(r"^\| [^|]*<br>`(\w+)` \| \w+ \| ([^|]*) \|", part, re.M)
+            listed = re.findall(r"^\| [^|]*<br>`(\w+)`(?: and `(\w+)`)? \| \w+ \| ([^|]*) \|", part, re.M)
             # The side bar's side is offered on an iPhone Duo alone.
-            drawn = [k[0] for k in rows if k[0] not in ios_only and k[0] != "duo_rail_right"]
-            self.assertEqual([key for key, _ in listed], drawn, section)
-            for key, default in listed:
+            drawn = [k for k in rows if k[0] not in ios_only and k[0] != "duo_rail_right"]
+            self.assertEqual([key for key, _, _ in listed], [keys[0] for keys in drawn], section)
+            for (key, second, default), keys in zip(listed, drawn):
+                if second:
+                    self.assertEqual([key, second], keys, section)
                 value = defaults[key]["default_expr"]
                 if defaults[key]["rust_type"] == "bool" and default in ("On", "Off"):
                     self.assertEqual(default, {"true": "On", "false": "Off"}.get(value, default), key)

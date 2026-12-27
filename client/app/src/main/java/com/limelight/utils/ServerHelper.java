@@ -2,6 +2,7 @@ package com.limelight.utils;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -16,6 +17,7 @@ import com.limelight.ShortcutTrampoline;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.computers.ComputerManagerService;
 import com.limelight.computers.GameAction;
+import com.limelight.console.GameLaunchArt;
 import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.HostEndpoint;
@@ -199,6 +201,13 @@ public class ServerHelper {
         parent.startActivity(own.setClass(parent, Game.class));
     }
 
+    /** Only foreground the existing task. A cold return closes without starting or recovering a stream. */
+    public static PendingIntent returnToStream(Context context) {
+        Intent back = new Intent(context, Game.class).setAction(Game.ACTION_RETURN_TO_STREAM)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(context, 0, back, PendingIntent.FLAG_IMMUTABLE);
+    }
+
     /** The same with this device's unique ID as the PCs know it. */
     private static Intent createStartIntent(Activity parent, NvApp app, ComputerDetails computer, String uniqueId,
                                             boolean record, String source) {
@@ -290,6 +299,17 @@ public class ServerHelper {
         }
     }
 
+    /** The offer is for this app alone. Keep the PIN gate, but never ask to join or quit the running game. */
+    public static void pauseAndPlay(Activity parent, NvApp app, ComputerDetails computer,
+                                    ComputerManagerService.ComputerManagerBinder binder, String generation) {
+        if (generation == null || generation.isEmpty()) return;
+        boolean pin = PinGate.needsPinForStream(parent, computer.uuid);
+        Intent intent = createStartIntent(parent, app, computer, binder, !pin, LaunchSource.CONSOLE_PLAY)
+                .putExtra(Game.EXTRA_PAUSE_AND_PLAY, generation);
+        startFrom(parent, pin ? PinLockActivity.forStream(parent, intent, computer, app) : intent,
+                pin ? null : GameLaunchArt.open(parent, intent, LaunchSource.CONSOLE_PLAY));
+    }
+
     /** {@code from} starts it: {@code parent}, or the application's context once {@code parent} is gone. */
     @androidx.annotation.VisibleForTesting
     static void startStream(android.content.Context from, Activity parent, NvApp app, ComputerDetails computer,
@@ -302,6 +322,9 @@ public class ServerHelper {
         }
         if (joinRunning) {
             intent.putExtra(Game.EXTRA_JOIN_RUNNING, true);
+        }
+        if (options == null && from == parent && !pin && !smallStreamInputOnly) {
+            options = GameLaunchArt.open(parent, intent, source);
         }
         startFrom(from, pin ? PinLockActivity.forStream(parent, intent, computer, app) : intent, options);
     }
@@ -330,9 +353,9 @@ public class ServerHelper {
      * the PC answered but did not quit the game.
      */
     static String quitFailure(Context context, String appName, Exception error) {
-        if (error instanceof NativeApiException
-                && "not_session_owner".equals(((NativeApiException) error).getCode())) {
-            // Only once the PC's library no longer has the named game running: see closeGameIfAllowed.
+        if (error instanceof HostHttpResponseException && ((HostHttpResponseException) error).getErrorCode() == 409
+                || error instanceof NativeApiException && (((NativeApiException) error).getHttpStatus() == 409
+                || "not_session_owner".equals(((NativeApiException) error).getCode()))) {
             return context.getString(R.string.library_replace_changed);
         }
         if (error instanceof HostHttpResponseException && ((HostHttpResponseException) error).getErrorCode() == 599) {
@@ -357,12 +380,20 @@ public class ServerHelper {
 
     /** Like the plain quit, but {@code onDone} learns whether the host closed the game; it runs on any thread. */
     public static void doQuitReporting(final Activity parent,
-                              final ComputerDetails computer,
+                              final ComputerDetails shown,
                               final NvApp app,
                               final ComputerManagerService.ComputerManagerBinder managerBinder,
                               final java.util.function.Consumer<Boolean> onDone) {
+        // The polling service can update the original object while this request waits for the PC.
+        final ComputerDetails computer = new ComputerDetails(shown);
+        final NvApp.Role role = app.getRole();
         if (!computer.hasPermission(ComputerDetails.PERMISSION_LAUNCH)) {
             GameAction.say(parent, R.string.host_launch_permission_denied);
+            onDone.accept(false);
+            return;
+        }
+        if (!computer.caps.gameQuitTarget().matches(app)) {
+            GameAction.say(parent, R.string.library_replace_changed);
             onDone.accept(false);
             return;
         }
@@ -374,13 +405,14 @@ public class ServerHelper {
                 String message;
                 boolean quit = false;
                 try {
+                    String target = role == NvApp.Role.STREAM ? computer.caps.gameQuitTarget().checked() : null;
                     boolean closed = false;
-                    if (app.getRole() == NvApp.Role.STREAM && computer.caps.has(HostCapabilities.Feature.NATIVE_API)) {
+                    if (role == NvApp.Role.STREAM && computer.caps.has(HostCapabilities.Feature.NATIVE_API)) {
                         // Close game needs host control; without it the classic Quit app below still works.
                         HostEndpoint endpoint = HostEndpoint.of(computer, managerBinder.getUniqueId(),
                                 PlatformBinding.getCryptoProvider(parent));
                         closed = endpoint != null && new NativeApiClient(new JniNativeApiTransport(), endpoint)
-                                .closeGameIfAllowed(app);
+                                .closeGameIfAllowed(app, target);
                     }
                     if (closed) {
                         quit = true;
@@ -388,7 +420,7 @@ public class ServerHelper {
                     } else {
                         httpConn = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(computer), computer.httpsPort,
                                 managerBinder.getUniqueId(), computer.serverCert, PlatformBinding.getCryptoProvider(parent));
-                        if (app.getRole() != NvApp.Role.STREAM ? httpConn.disconnectRole(app.getRole()) : httpConn.quitApp()) {
+                        if (role != NvApp.Role.STREAM ? httpConn.disconnectRole(role) : httpConn.quitApp(target)) {
                             quit = true;
                             message = parent.getResources().getString(R.string.applist_quit_success) + " " + app.getAppName();
                         } else {

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
-// Quick Suspend on Home: the banner for a paused game, Suspend game on the running-app card and
+// Quick Suspend on Home: the banner for a paused game, Pause on the running-app card and
 // the live stage, and the wording of the host's answers.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
@@ -27,11 +27,11 @@ const now = 1_763_772_200_000;
 const suspended = quick({ state: 'suspended', suspended_count: 2, suspended_since_unix_ms: now - 25 * 60_000, suspended_by: 'Pixel 9' });
 const running = { status: true, activeSessions: 0, appRunning: true, appName: 'Hollow Knight', paused: true, running: false, app: null };
 
-test('Suspend game shows only when the host says the game can be paused now', () => {
+test('Pause shows only when the host says the game can be paused now', () => {
   assert.equal(view.canSuspend(quick()), true);
   for (const state of ['unavailable', 'suspended', 'resuming', 'refused', 'unknown']) assert.equal(view.canSuspend(quick({ state })), false, state);
   assert.equal(view.canSuspend(null), false);
-  assert.match(render(SuspendButton, { props: { quick: quick() } }).body, />Suspend game</);
+  assert.match(render(SuspendButton, { props: { quick: quick() } }).body, />Pause</);
   // Off (the default) or no game: no button at all, never a disabled one.
   assert.doesNotMatch(render(SuspendButton, { props: { quick: quick({ state: 'unavailable', reason: 'disabled_for_app' }) } }).body, /Suspend/);
   assert.doesNotMatch(render(SuspendButton, { props: { quick: null } }).body, /Suspend/);
@@ -45,7 +45,7 @@ test('the banner names the game, how long it has been paused and the device that
     'Hollow Knight is paused on this PC for 25 min from Pixel 9. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.');
   assert.match(view.suspendedCopy(quick({ state: 'suspended', app_title: null }), now), /^The game is paused on this PC\. /);
   const html = render(Banner, { props: { quick: suspended } }).body;
-  assert.match(html, /Game suspended/);
+  assert.match(html, /Game paused/);
   assert.match(html, />Resume game</);
   assert.match(html, /Hollow Knight is paused on this PC/);
 });
@@ -59,13 +59,14 @@ test('a refusal is a toast with the host’s reason, a pause or resume names the
   assert.equal(view.outcome(quick({ state: 'unavailable', message: null }), 'suspend').ok, false);
 });
 
-test('the running-app card says Suspended and offers Suspend game beside Quit game', () => {
+test('the running-app card says Paused and offers Pause beside Quit game', () => {
   const ready = render(RunningApp, { props: { status: running, quick: quick(), error: null, onchange() {} } }).body;
-  assert.match(ready, />Suspend game<[\s\S]*>Quit game</);
-  assert.match(ready, />Paused</);
+  assert.match(ready, />Pause<[\s\S]*>Quit game</);
+  assert.match(ready, />Waiting for a device</);
   const paused = render(RunningApp, { props: { status: running, quick: suspended, error: null, onchange() {} } }).body;
-  assert.match(paused, />Suspended</);
-  assert.doesNotMatch(paused, />Suspend game</);
+  assert.match(paused, />Paused</);
+  assert.doesNotMatch(paused, /still running/);
+  assert.doesNotMatch(paused, />Pause</);
 });
 
 test('Home reads the state with its poll, and the stage offers the same button', () => {

@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 233;
+pub const ANDROID_SETTING_COUNT: usize = 230;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 193;
+pub const DESKTOP_SETTING_COUNT: usize = 194;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -196,12 +196,6 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
-        android_key: "checkbox_console_home",
-        desktop_key: "console_home",
-        tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
         android_key: "list_resolution",
         desktop_key: "width",
         tier: "main",
@@ -215,12 +209,6 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "layer",
     },
     SharedSetting {
-        android_key: "lower_bitrate",
-        desktop_key: "lower_bitrate",
-        tier: "more",
-        scope: "layer",
-    },
-    SharedSetting {
         android_key: "list_mobile_bitrate_kbps",
         desktop_key: "mobile_bitrate_kbps",
         tier: "more",
@@ -229,7 +217,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "video_format",
         desktop_key: "codec",
-        tier: "more",
+        tier: "main",
         scope: "layer",
     },
     SharedSetting {
@@ -241,7 +229,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "list_hdr_format",
         desktop_key: "hdr_format",
-        tier: "more",
+        tier: "main",
         scope: "layer",
     },
     SharedSetting {
@@ -253,13 +241,13 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "sharp_color",
         desktop_key: "prefer_yuv444",
-        tier: "more",
+        tier: "main",
         scope: "layer",
     },
     SharedSetting {
         android_key: "checkbox_enable_sdr_10bit",
         desktop_key: "sdr_10bit",
-        tier: "more",
+        tier: "main",
         scope: "layer",
     },
     SharedSetting {
@@ -1003,8 +991,10 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("simple_picture", &["blurry", "blocky picture", "compression"]),
     ("list_resolution", &["4k", "1440p", "1080p", "ultrawide", "wrong resolution", "aspect ratio"]),
     ("list_fps", &["120 fps", "60 fps", "120 hz", "144 hz"]),
-    ("seekbar_bitrate_kbps", &["blocky picture", "blurry", "compression", "bandwidth", "mbps"]),
-    ("lower_bitrate", &["dynamic bitrate", "unstable wifi", "lag spikes"]),
+    (
+        "seekbar_bitrate_kbps",
+        &["blocky picture", "blurry", "bandwidth", "mbps", "automatic bitrate", "adaptive bitrate"],
+    ),
     ("list_mobile_bitrate_kbps", &["data usage", "5g", "lte", "cellular", "roaming"]),
     ("video_format", &["h265", "h264", "hevc", "av1", "pyrowave"]),
     (
@@ -1137,7 +1127,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("checkbox_enable_pip", &["small window", "pip", "multitasking"]),
     ("checkbox_input_only_any_host", &["controller only", "no video", "remote control"]),
     ("theme", &["dark mode", "light mode", "oled black", "colors"]),
-    ("list_open_on_start", &["autostart", "skip home", "open game directly"]),
+    ("list_open_on_start", &["autostart", "skip home", "open game directly", "console mode"]),
     ("pin_lock", &["password", "parental control", "kids", "child lock"]),
     ("backup_and_sync", &["export settings", "new phone", "import"]),
     ("list_ui_scale", &["small text", "font size", "text size", "bigger"]),
@@ -1151,8 +1141,10 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
 pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("width", &["4k", "1440p", "1080p", "ultrawide", "wrong resolution", "aspect ratio"]),
     ("fps", &["120 fps", "60 fps", "120 hz", "144 hz"]),
-    ("bitrate_kbps", &["blocky picture", "blurry", "compression", "bandwidth", "mbps"]),
-    ("lower_bitrate", &["dynamic bitrate", "unstable wifi", "lag spikes"]),
+    (
+        "bitrate_kbps",
+        &["blocky picture", "blurry", "bandwidth", "mbps", "automatic bitrate", "adaptive bitrate"],
+    ),
     ("codec", &["h265", "h264", "hevc", "av1", "pyrowave"]),
     ("prefer_yuv444", &["blurry text", "chroma", "yuv444", "remote desktop", "text clarity"]),
     ("sdr_10bit", &["banding", "gradient", "stripes in the sky", "10 bit"]),
@@ -1180,6 +1172,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
         &["relative mouse", "captured mouse", "mouse stuck", "camera spins", "remote desktop"],
     ),
     ("mouse_speed", &["mouse sensitivity", "cursor speed", "pointer speed", "dpi"]),
+    ("exclusive_trackpad", &["trackpad", "mission control", "swipe"]),
     ("swap_macos_modifiers", &["cmd key", "command key"]),
     ("shift_wheel_vertical", &["shift scroll", "horizontal scroll", "scroll wheel"]),
     ("raw_mouse", &["pointer acceleration", "mouse acceleration", "raw mouse", "raw input"]),
@@ -1242,7 +1235,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("upscaling", &["fsr", "sharpen image", "super resolution", "sgsr"]),
     ("upscale_sharpness", &["sharpen image", "cas", "soft picture"]),
     ("frame_generation", &["frame gen", "interpolation", "fluid motion", "generated frames"]),
-    ("open_on_start", &["autostart", "skip home", "open game directly"]),
+    ("open_on_start", &["autostart", "skip home", "open game directly", "console mode"]),
     ("simple_smoothness", &["stutter", "judder", "input lag", "latency", "vsync"]),
     ("simple_picture", &["blurry", "blocky picture", "compression"]),
     ("input_only_any_host", &["controller only", "no video", "remote control"]),

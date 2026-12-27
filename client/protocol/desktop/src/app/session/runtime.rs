@@ -301,7 +301,7 @@ impl App {
             repeat,
             streaming.shortcut_sheet.is_some(),
             self.overlay.session_page.is_some(),
-            page,
+            page || self.overlay.menu.more,
         ) {
             MenuStep::Pass => {}
             MenuStep::Swallow => return true,

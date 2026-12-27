@@ -221,6 +221,7 @@ def build_info_plist(
         "CADisableMinimumFrameDurationOnPhone": True,
         # Enable iPadOS trackpad/mouse pointer and indirect touch events.
         "UIApplicationSupportsIndirectInputEvents": True,
+        "NSSupportsLiveActivities": True,
         # Advertise MFi / DualSense / Xbox / Switch Pro / Joy-Con controller support.
         "GCSupportedGameControllers": [
             {"ProfileName": "ExtendedGamepad"},
@@ -454,6 +455,80 @@ def sdk_build_keys(sdk):
     }
 
 
+def check_binary(binary, arch, platform, simulator, deploy):
+    spec = PLATFORMS[platform]
+    slices = output("lipo", "-archs", binary).split()
+    if slices != [arch]:
+        raise RuntimeError(f"{binary.name} has architectures {slices}, expected {arch}")
+    plat, minos = build_platform_and_minos(binary)
+    expected_plat = spec["macho"][1 if simulator else 0]
+    if plat != expected_plat:
+        raise RuntimeError(f"{binary.name} has Mach-O platform {plat}, expected {expected_plat}")
+    requested_minos = parse_version_tuple(deploy)
+    if minos > requested_minos:
+        raise RuntimeError(f"{binary.name} requires {spec['name']} {minos}, newer than requested {deploy}")
+    for dep in dependencies(binary):
+        if not dep.startswith(("/usr/lib/", "/System/Library/")):
+            raise RuntimeError(f"{binary.name} dynamically links non-system library: {dep}")
+
+
+def widget_info_plist(info):
+    # Sideloaders issue a separate profile for the extension, under the parent identifier.
+    keys = ("CFBundleInfoDictionaryVersion", "CFBundleShortVersionString", "CFBundleVersion",
+            "CFBundleSupportedPlatforms", "MinimumOSVersion", "UIDeviceFamily")
+    return {
+        **{k: v for k, v in info.items() if k in keys or k.startswith("DT")},
+        "CFBundleName": "NightjarWidget",
+        "CFBundleDisplayName": "Nightjar",
+        "CFBundleExecutable": "NightjarWidget",
+        "CFBundleIdentifier": info["CFBundleIdentifier"] + ".widget",
+        "CFBundlePackageType": "XPC!",
+        "CFBundleDevelopmentRegion": "en",
+        "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"},
+    }
+
+
+def widget_strings(bundle):
+    keys = ("Continue", "Games", "PCs", "Recently played", "Streaming",
+            "Reconnecting…", "Open", "Return to stream")
+    locales = {"pt_br": "pt-BR", "zh_hans": "zh-Hans", "zh_hant": "zh-Hant"}
+
+    def write(locale, strings):
+        folder = bundle / f"{locale}.lproj"
+        folder.mkdir()
+        (folder / "Localizable.strings").write_bytes(plistlib.dumps(
+            {key: strings[key] for key in keys}, fmt=plistlib.FMT_BINARY))
+
+    write("en", {key: key for key in keys})
+    for path in (WORKSPACE / "desktop-config/src/strings").glob("*.jsonl"):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        write(locales.get(path.stem, path.stem), dict(json.loads(line) for line in lines if line.startswith("[")))
+
+
+def build_widget(app, info, sdk, arch):
+    """Build and sign the WidgetKit extension before signing its enclosing app."""
+    bundle = app / "PlugIns/NightjarWidget.appex"
+    bundle.mkdir(parents=True)
+    metadata = widget_info_plist(info)
+    (bundle / "Info.plist").write_bytes(plistlib.dumps(metadata, fmt=plistlib.FMT_BINARY))
+    widget_strings(bundle)
+    binary = bundle / metadata["CFBundleExecutable"]
+    deploy = info["MinimumOSVersion"]
+    simulator = sdk == "iphonesimulator"
+    target = f"{arch}-apple-ios{deploy}" + ("-simulator" if simulator else "")
+    subprocess.run([
+        "xcrun", "--sdk", sdk, "swiftc", "-sdk", output("xcrun", "--sdk", sdk, "--show-sdk-path"),
+        "-target", target, "-application-extension", "-parse-as-library", "-O", "-swift-version", "5",
+        "-D", "NIGHTJAR_WIDGET", "-module-name", "NightjarPlay",
+        "-Xfrontend", "-disable-autolink-framework", "-Xfrontend", "ActivityKit",
+        "-Xlinker", "-weak_framework", "-Xlinker", "ActivityKit",
+        str(DESKTOP_MEDIA / "src/ios_bridge/Activity.swift"),
+        str(DESKTOP / "packaging/ios/NightjarWidget.swift"), "-o", str(binary),
+    ], check=True)
+    check_binary(binary, arch, "ios", simulator, deploy)
+    subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)
+
+
 def copy_licenses(notices, prefix):
     """Copies GPL/third-party notices and FFmpeg patches into the bundle's Licenses/ directory."""
     notices.mkdir(parents=True, exist_ok=True)
@@ -616,19 +691,7 @@ def main():
         binary.chmod(0o755)
         (app / "PkgInfo").write_bytes(b"APPL????")
 
-        slices = output("lipo", "-archs", binary).split()
-        if slices != [args.arch]:
-            raise RuntimeError(f"{binary.name} has architectures {slices}, expected {args.arch}")
-        plat, minos = build_platform_and_minos(binary)
-        expected_plat = spec["macho"][1 if args.simulator else 0]
-        if plat != expected_plat:
-            raise RuntimeError(f"{binary.name} has Mach-O platform {plat}, expected {expected_plat}")
-        requested_minos = parse_version_tuple(deploy)
-        if minos > requested_minos:
-            raise RuntimeError(f"{binary.name} requires {spec['name']} {minos}, newer than requested {deploy}")
-        for dep in dependencies(binary):
-            if not dep.startswith(("/usr/lib/", "/System/Library/")):
-                raise RuntimeError(f"{binary.name} dynamically links non-system library: {dep}")
+        check_binary(binary, args.arch, platform, args.simulator, deploy)
 
         if platform == "tvos":
             extra_icon_plist, has_asset_catalog = compile_tv_brand_assets(app, work, deploy, sdk)
@@ -647,6 +710,9 @@ def main():
         info.update(sdk_build_keys(sdk))
         with (app / "Info.plist").open("wb") as plist_file:
             plistlib.dump(info, plist_file, fmt=plistlib.FMT_BINARY)
+
+        if platform == "ios":
+            build_widget(app, info, sdk, args.arch)
 
         # Ad-hoc sign Nightjar.app (required for Apple Silicon Simulator; sideloaders re-sign .ipa).
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)

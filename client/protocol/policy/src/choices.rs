@@ -160,9 +160,76 @@ impl LowerBitrate {
     }
 }
 
+/// The Bitrate row reads the target and the adjustment policy together. The saved
+/// pair remains authoritative, including combinations made by earlier versions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitrateMode {
+    Auto,
+    Sooner,
+    Manual,
+    /// A valid existing combination outside the three choices. Viewing it changes nothing.
+    Custom,
+}
+
+impl BitrateMode {
+    /// Zero is a computed target that follows the stream's resolution, rate and codec.
+    pub fn from_saved(target_kbps: u32, lower: LowerBitrate) -> Self {
+        match (target_kbps, lower) {
+            (0, LowerBitrate::Off) => Self::Auto,
+            (0, LowerBitrate::WhenFramesLost) => Self::Sooner,
+            (1.., LowerBitrate::Keep) => Self::Manual,
+            _ => Self::Custom,
+        }
+    }
+
+    /// The Android picker uses these names to display the same choices as desktop.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "AUTO",
+            Self::Sooner => "SOONER",
+            Self::Manual => "MANUAL",
+            Self::Custom => "CUSTOM",
+        }
+    }
+
+    /// Only a deliberate selection produces a new pair. Manual needs an actual rate.
+    pub fn settings(self, manual_kbps: u32) -> Option<(u32, LowerBitrate)> {
+        match self {
+            Self::Auto => Some((0, LowerBitrate::Off)),
+            Self::Sooner => Some((0, LowerBitrate::WhenFramesLost)),
+            Self::Manual if manual_kbps > 0 => Some((manual_kbps, LowerBitrate::Keep)),
+            Self::Manual | Self::Custom => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitrate_modes_keep_all_six_pairs_distinct_from_a_new_selection() {
+        use BitrateMode::{Auto, Custom, Manual, Sooner};
+        use LowerBitrate::{Keep, Off, WhenFramesLost};
+        for (rate, policy, mode, name) in [
+            (0, Off, Auto, "AUTO"),
+            (0, WhenFramesLost, Sooner, "SOONER"),
+            (0, Keep, Custom, "CUSTOM"),
+            (23_456, Off, Custom, "CUSTOM"),
+            (23_456, WhenFramesLost, Custom, "CUSTOM"),
+            (23_456, Keep, Manual, "MANUAL"),
+        ] {
+            let shown = BitrateMode::from_saved(rate, policy);
+            assert_eq!(shown, mode);
+            assert_eq!(shown.as_str(), name);
+            assert_eq!(
+                shown.settings(23_456),
+                (mode != Custom).then_some((rate, policy))
+            );
+        }
+        assert_eq!(Manual.settings(0), None);
+        assert_eq!(Manual.settings(7_500_001), Some((7_500_001, Keep)));
+    }
 
     #[test]
     fn lower_bitrate_reads_every_saved_switch_combination() {

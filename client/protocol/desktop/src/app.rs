@@ -538,11 +538,7 @@ impl App {
             return;
         }
         // A link to a game leaves the page, and with it what the player has under way there.
-        if self
-            .links
-            .waits_with(rubylight_protocol::play_uri::PlayUri::is_link)
-            && self.busy_for_play_link()
-        {
+        if self.links.waits_with(crate::play_link::opens_page) && self.busy_for_play_link() {
             return;
         }
         let Some(link) = self.links.take() else {
@@ -555,6 +551,11 @@ impl App {
                 SDL_RestoreWindow(self.window);
             }
             SDL_RaiseWindow(self.window);
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(destination) = crate::iphone::Destination::parse(&link) {
+            self.open_widget_page(destination);
+            return;
         }
         if rubylight_protocol::play_uri::PlayUri::is_link(&link) {
             self.open_play_link(&link);
@@ -1115,7 +1116,7 @@ impl PadPoll {
         }
     }
 
-    /// Marks that `SDL_UpdateJoysticks()` just ran.
+    /// Marks the time of an SDL poll or a request for one.
     pub(crate) fn polled(&mut self, now: Instant) {
         self.last_poll = Some(now);
     }
@@ -1425,6 +1426,32 @@ impl App {
         }
     }
 
+    /// One SDL update covers both sides. A Windows rescan with no open controllers can
+    /// take several frames, so let the existing input thread do that scan between presents.
+    #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+    fn poll_due_stream_pads(&mut self, now: Instant, pads_open: bool, pad_active: bool) -> bool {
+        if !self
+            .pad_poll
+            .next_in(now, pads_open, true, pad_active, true)
+            .is_zero()
+        {
+            return false;
+        }
+        self.pad_poll.polled(now);
+        #[cfg(target_os = "windows")]
+        if !pads_open
+            && self
+                .streaming
+                .as_ref()
+                .is_some_and(|(s, _)| s.direct_motion.request_pad_discovery())
+        {
+            return true;
+        }
+        // SAFETY: update on the main thread, including all polls of connected controllers.
+        unsafe { SDL_UpdateJoysticks() };
+        true
+    }
+
     /// Waits for stream events or the next present time, using `SDL_DelayNS` for sub-1.5 ms tails
     /// (and `SDL_DelayPrecise` only for Beam Race) with adaptive joystick polling.
     pub(super) fn wait_stream_events(
@@ -1467,15 +1494,7 @@ impl App {
         // SAFETY: event calls on the main thread.
         unsafe {
             let mut event: SDL_Event = std::mem::zeroed();
-            let pads_open = self.stream_pads_open();
-            if self
-                .pad_poll
-                .next_in(now, pads_open, true, pad_active, true)
-                .is_zero()
-            {
-                SDL_UpdateJoysticks();
-                self.pad_poll.polled(now);
-            }
+            self.poll_due_stream_pads(now, self.stream_pads_open(), pad_active);
             let mut woke = false;
             while SDL_PollEvent(&mut event) {
                 woke |= self.poll_stream_event(&event);
@@ -1503,13 +1522,7 @@ impl App {
                             break;
                         }
                         let pads_open = self.stream_pads_open();
-                        if self
-                            .pad_poll
-                            .next_in(now, pads_open, true, pad_active, true)
-                            .is_zero()
-                        {
-                            SDL_UpdateJoysticks();
-                            self.pad_poll.polled(now);
+                        if self.poll_due_stream_pads(now, pads_open, pad_active) {
                             while SDL_PollEvent(&mut event) {
                                 woke |= self.poll_stream_event(&event);
                             }
@@ -1544,15 +1557,7 @@ impl App {
                     }
                 }
             }
-            let after = Instant::now();
-            if self
-                .pad_poll
-                .next_in(after, self.stream_pads_open(), true, pad_active, true)
-                .is_zero()
-            {
-                SDL_UpdateJoysticks();
-                self.pad_poll.polled(after);
-            }
+            self.poll_due_stream_pads(Instant::now(), self.stream_pads_open(), pad_active);
             while SDL_PollEvent(&mut event) {
                 let _ = self.poll_stream_event(&event);
             }

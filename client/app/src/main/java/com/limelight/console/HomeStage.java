@@ -147,7 +147,9 @@ final class HomeStage {
         view.setTitle(card.title);
         boolean away = OfflineLook.allAway(card.hostUuids, hosts);
         boolean running = card.badge == HomeModel.Badge.RUNNING;
-        CharSequence state = away ? join(context.getString(R.string.console_host_offline), card.hostName)
+        String device = running && !away ? listener.playingOn(card) : null;
+        CharSequence state = device != null ? context.getString(R.string.home_playing_on, device)
+                : away ? join(context.getString(R.string.console_host_offline), card.hostName)
                 : card.badge == HomeModel.Badge.NONE ? null
                 : context.getString(running ? R.string.console_running_on : R.string.console_suspended_on, card.hostName);
         CharSequence missing = ShelfAdapter.CardHolder.availabilityOf(context, card);

@@ -13,6 +13,10 @@ public final class NightjarPolicyJni {
     private NightjarPolicyJni() {
     }
 
+    // One choice for the starting target and adjustments. Zero means a computed target.
+    public static native String bitrateMode(int targetKbps, String lower);
+    public static native String bitrateAdjustment(String mode, int manualKbps);
+
     // AdaptiveBitrateController
     public static native int abrBuiltInFloorKbps(int width, int height, int fps, int codecOrdinal);
     public static native long abrCreate(int ceilingKbps, int currentKbps, int fps, long nowMs,
@@ -125,6 +129,7 @@ public final class NightjarPolicyJni {
                                              int timingSamples, int timingLateFrames);
     public static native void qualityApplied(long handle, int width, int height, int fps, long nowMs);
     public static native void qualitySuspend(long handle);
+    public static native boolean canSmoothLoss(int samples, int hits, float lossPercent, float receivedFps);
     public static native boolean qualityTakesBitrate(boolean held, boolean supported,
                                                      boolean busyOn, boolean hintOn,
                                                      boolean manualBitrate, boolean hostLinkNotice);
@@ -251,6 +256,9 @@ public final class NightjarPolicyJni {
     public static native String recoveryGaveUpText(String cause, String stopped);
     public static native int recoveryAutomaticBitrateStart(int encoderKbps, int resumeKbps);
     public static native int recoveryReconnectBitrateStart(boolean automatic, boolean automaticOwned, boolean manual, int kbps);
+    /** A single local video recovery, or null. Pass zero for each fixed picture setting. */
+    public static native int[] recoveryVideoRetry(boolean automatic, boolean tried, boolean soloVideo,
+                                                 boolean pyroWave, int width, int height, int fps);
     public static native boolean recoveryIsAttempt(int attempts, boolean tripResume);
     public static native boolean recoveryIsResumeOnly(int attempts, boolean tripResume, boolean outputResumeOnly);
     public static native boolean recoveryHandOffInPlace(boolean taskRoot, boolean multiWindow, boolean pictureInPicture);
@@ -264,6 +272,7 @@ public final class NightjarPolicyJni {
             boolean finishingOrDestroyed, boolean cancelledOnPause, boolean handoffInProgress,
             int recoveryAppId, boolean streamRole, boolean controlAction);
 
+    public static native boolean canPauseAndPlay(boolean advertised, String state, String title, String guard);
     public static native boolean continueHereAsksOnSelect(boolean offered, boolean plainStart, boolean sameGame);
     public static native boolean continueHereReadsMoveAfterEnd(boolean offered, boolean leftOnPurpose, boolean recoveryFollows);
     public static native boolean continueHereRecovers(boolean transientFailure, boolean moved);

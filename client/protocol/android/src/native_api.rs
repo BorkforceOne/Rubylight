@@ -24,7 +24,9 @@ use nightjar_core::hosts::client_pool::{HostClientPool, PooledHostClient};
 use nightjar_core::http::native_api::audio::{Audio, AudioWrite};
 use nightjar_core::http::native_api::library::{UpdateReply, UpdateRequest};
 use nightjar_core::http::native_api::radeon::{Radeon, SettingsWrite};
-use nightjar_core::http::native_api::session::{ActionId, CouchMenu, CouchMenuRequest, Session};
+use nightjar_core::http::native_api::session::{
+    ActionId, CouchMenu, CouchMenuRequest, GameTarget, Session,
+};
 use nightjar_core::http::native_api::wake::Wake;
 use nightjar_core::http::native_api::workstation;
 use nightjar_core::http::native_api::workstation_workspaces as workspaces;
@@ -90,7 +92,11 @@ pub trait Host {
     fn add_to_library(&self, game_id: &str) -> Result<Option<AddedGame>, Error>;
     fn update_game(&self, install_id: &str) -> Result<UpdateReply, Error>;
     fn session(&self) -> Result<Session, Error>;
-    fn session_action(&self, action: ActionId) -> Result<Session, Error>;
+    fn session_action(
+        &self,
+        action: ActionId,
+        target: Option<&GameTarget>,
+    ) -> Result<Session, Error>;
     fn stream_move(&self) -> Result<StreamMove, Error>;
     fn continue_here(&self) -> Result<Session, Error>;
     fn couch_menu(&self, open: bool) -> Result<CouchMenu, Error>;
@@ -186,8 +192,12 @@ impl Host for HostClient {
     fn session(&self) -> Result<Session, Error> {
         HostClient::session(self)
     }
-    fn session_action(&self, action: ActionId) -> Result<Session, Error> {
-        HostClient::session_action(self, action)
+    fn session_action(
+        &self,
+        action: ActionId,
+        target: Option<&GameTarget>,
+    ) -> Result<Session, Error> {
+        HostClient::session_action_for(self, action, target)
     }
     fn stream_move(&self) -> Result<StreamMove, Error> {
         HostClient::stream_move(self)
@@ -666,8 +676,17 @@ pub fn execute(host: &dyn Host, op: &str, argument: &str) -> String {
                 "close_game" => ActionId::CloseGame,
                 other => return argument_error(format!("unknown session action: {other:?}")),
             };
-            ok(host.session_action(action))
+            ok(host.session_action(action, None))
         }
+        "close_game_target" | "restore_pc_target" => match GameTarget::parse(argument) {
+            Some(target) if op == "close_game_target" => {
+                ok(host.session_action(ActionId::CloseGame, Some(&target)))
+            }
+            Some(target) if !target.separate => {
+                ok(host.session_action(ActionId::End, Some(&target)))
+            }
+            _ => argument_error("Invalid game target".into()),
+        },
         "couch_menu" => match serde_json::from_str::<CouchMenuRequest>(argument) {
             Ok(request) => ok(host.couch_menu(request.open)),
             Err(e) => argument_error(format!("couch menu: {e}")),

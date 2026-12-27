@@ -8,7 +8,9 @@ import com.limelight.Game;
 import com.limelight.PcViewLifecycleTest;
 import com.limelight.R;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.TestHosts;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.LaunchSource;
@@ -179,5 +181,52 @@ public class NvConnectionNeverReplaceTest {
         assertTrue(connection.launchOrResume(pcRunning(99), start(false, app), freshDetails(), app, ""));
         assertEquals(1, replaced.get());
         assertEquals(0, stopped.get());
+    }
+
+    private static HostCapabilities pauseCapable() throws Exception {
+        String offered = "{\"api_version\":1,\"host\":{\"name\":\"RL\",\"version\":\"8.1.6\",\"unique_id\":\"rl\"},"
+                + "\"features\":[\"session.quick_suspend\",\"session.pause_and_play\"],"
+                + "\"permissions\":{\"list\":true,\"view\":true,\"launch\":true,\"host_control\":false}}";
+        String server = TestHosts.serverInfo("rubylight-30-serverinfo.xml")
+                .replace("</root>", "<QuickSuspendVersion>1</QuickSuspendVersion></root>");
+        return TestHosts.caps(server).withNativeCapabilities(offered);
+    }
+
+    @Test public void pauseAndPlayLaunchesOnceAndEvenAReplacementChallengeNeverClosesAnything() throws Exception {
+        NvApp app = new NvApp("Game B", 11, false);
+        ComputerDetails details = freshDetails();
+        details.caps = pauseCapable();
+        assertTrue(details.caps.has(HostCapabilities.Feature.PAUSE_AND_PLAY));
+        String guard = "d48bdc02-585f-4613-af1e-f29017932a82";
+        ConnectionContext start = start(false, app);
+        start.streamConfig = new StreamConfiguration.Builder().setApp(app).setPauseAndPlay(guard).build();
+        start.hostCaps = details.caps;
+        NvConnection connection = new NvConnection(context, new ComputerDetails.AddressTuple("192.0.2.1", 47989),
+                47984, "device", start.streamConfig, null, null);
+        connection.context.connListener = start.connListener;
+        List<String> sent = new ArrayList<>();
+        NvHTTP host = new NvHTTP(new ComputerDetails.AddressTuple("192.0.2.1", 47989), 47984, "device", null,
+                ConnectionStartup.crypto()) {
+            @Override public boolean quitApp() { quits.incrementAndGet(); return false; }
+            @Override public boolean launchApp(ConnectionContext c, String verb, int id, boolean hdr) throws java.io.IOException {
+                sent.add(verb + " " + id + " " + c.confirmReplace + " " + c.streamConfig.getPauseAndPlay());
+                if (sent.size() == 1) return true;
+                throw new com.limelight.nvstream.http.HostHttpResponseException(410, replacePrompt());
+            }
+        };
+        assertTrue(connection.launchOrResume(host, start, details, app, ""));
+        assertEquals(List.of("launch 11 false " + guard), sent);
+        assertThrows(NvConnection.LocalLaunchFailure.class, () -> connection.launchOrResume(host, start, details, app, ""));
+        assertEquals(2, sent.size());
+        assertEquals("launch 11 false " + guard, sent.get(1));
+        details.caps = HostCapabilities.UNKNOWN;
+        assertFalse(connection.launchOrResume(host, start, details, app, ""));
+        details.caps = pauseCapable();
+        start.streamConfig = new StreamConfiguration.Builder().setApp(app).setPauseAndPlay(guard).setResumeOnly(true).build();
+        assertFalse(connection.launchOrResume(host, start, details, app, ""));
+        assertEquals(2, sent.size());
+        assertEquals(List.of(context.getString(R.string.library_replace_changed),
+                context.getString(R.string.library_replace_changed)), errors);
+        assertEquals(0, quits.get());
     }
 }

@@ -140,7 +140,7 @@ export function streamDisplay(
       'Streams will use a virtual display once the driver is ready; until then, they use a physical monitor. Check Home for status.';
   } else {
     description =
-      'Creates a virtual screen matching each device’s resolution and refresh rate instead of using a physical monitor. Per-device and per-app choices override this.';
+      'Creates a virtual display matching each device’s resolution and refresh rate. You can choose a different display for each device or game.';
   }
   return { ...updated, description };
 }

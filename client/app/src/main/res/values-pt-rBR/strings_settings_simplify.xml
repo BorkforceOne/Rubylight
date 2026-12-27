@@ -2,7 +2,7 @@
 <resources>
     <string name="fps_show_supported">Mostrar só as taxas de quadros compatíveis</string>
     <string name="title_adaptive_quality_setting">Qualidade adaptativa</string>
-    <string name="summary_adaptive_quality_setting">Reduz automaticamente a resolução ou os FPS se a rede ou o dispositivo não der conta e restaura quando estabilizar. Requer suporte do PC.</string>
+    <string name="summary_adaptive_quality_setting">Reduz a resolução ou a taxa de quadros quando a rede ou o dispositivo tem dificuldades e restaura o valor quando a conexão melhora. Requer suporte do PC.</string>
     <string name="settings_category_compatibility">Compatibilidade</string>
     <string name="theme_high_contrast_note">Alto contraste mantém o app preto</string>
     <string name="title_performance_overlay">Sobreposição de desempenho</string>

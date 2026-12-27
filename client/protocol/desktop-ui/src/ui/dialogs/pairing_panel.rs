@@ -112,8 +112,7 @@ pub(in crate::ui) fn body(ui: &mut Ui, rows: usize, first: bool, add: impl FnOnc
         .auto_shrink([false, true])
         .show(ui, |ui| {
             add(ui);
-            // This text has no focusable controls. The D-pad must be able to
-            // read the rest even with focus on the last action in the dialog.
+            // The D-pad must be able to read the rest even with focus on the last action.
             if ui.min_rect().height() > height {
                 let direction = ui.input(|i| {
                     if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::PageDown) {
@@ -303,22 +302,4 @@ pub(super) fn help(ui: &mut Ui, first: bool) -> (Response, Option<Response>) {
             .inner;
         (done, None)
     }
-}
-
-/// Show the complete reason supplied by the pairing policy, including its recovery step.
-pub(super) fn failed(
-    ui: &mut Ui,
-    name: &str,
-    why: &str,
-    first: bool,
-    can_retry: bool,
-) -> (Response, Response) {
-    fit_width(ui, WIDTH);
-    let (retry, close) = (tr("Try again"), tr("Close"));
-    let stack = stacked(ui, retry, close);
-    body(ui, if stack { 2 } else { 1 }, first, |ui| {
-        dialog_title(ui, trf("Pairing with {} failed", &[&name]));
-        ui.add(egui::Label::new(RichText::new(why).color(ERROR)).wrap());
-    });
-    buttons(ui, retry, close, stack, can_retry)
 }

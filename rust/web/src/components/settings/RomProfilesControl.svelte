@@ -5,7 +5,7 @@
   import RemoveButton from '../RemoveButton.svelte';
   import PathPicker from '../PathPicker.svelte';
   import { keepRowFocus } from '../../lib/design/focus';
-  import { api, type ConfigValue } from '../../lib/api';
+  import type { ConfigValue } from '../../lib/api';
   import {
     formatExtensions,
     hasRomProfileErrors,
@@ -21,33 +21,12 @@
     value,
     onchange,
     oninvalid,
-    hasCoverApiKey,
   }: {
     id: string;
     value: ConfigValue;
     onchange: (value: ConfigValue) => void;
     oninvalid?: (text: string | null) => void;
-    hasCoverApiKey?: boolean;
   } = $props();
-
-  let detectedCoverApiKey = $state<boolean | null>(null);
-  const coverApiKeyConfigured = $derived(hasCoverApiKey ?? detectedCoverApiKey);
-
-  $effect(() => {
-    if (hasCoverApiKey !== undefined || typeof window === 'undefined') return;
-    let active = true;
-    api.config
-      .get()
-      .then((cfg) => {
-        if (!active) return;
-        const raw = cfg?.steamgriddb_api_key;
-        detectedCoverApiKey = typeof raw === 'string' && raw.trim().length > 0;
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  });
 
   const profileList = $derived(readRomProfiles(value));
   const profiles = $derived(profileList.profiles);
@@ -214,12 +193,7 @@
   <div>
     <Button size="sm" icon="plus" onclick={addProfile}>Add profile</Button>
   </div>
-  {#if coverApiKeyConfigured === false}
-    <p class="note">
-      For automatic cover art, add a SteamGridDB API key in Settings › Games › Covers, or put matching image files
-      beside your ROMs.
-    </p>
-  {/if}
+  <p class="note">To use your own cover, put a PNG with the same name beside the ROM file.</p>
 </div>
 
 <style>

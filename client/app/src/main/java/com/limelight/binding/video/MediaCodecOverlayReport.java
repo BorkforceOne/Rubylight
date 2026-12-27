@@ -146,7 +146,7 @@ final class MediaCodecOverlayReport {
         int pacing = r.prefs.framePacing;
         return "pacing " + (pacing == PreferenceConfiguration.FRAME_PACING_MIN_LATENCY ? (r.prefs.ultraLowLatency ? "ultra low latency" : "low latency") :
                 pacing == PreferenceConfiguration.FRAME_PACING_BALANCED ? "balanced" :
-                pacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS ? "FPS limit" :
+                pacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS ? "frame rate limit" :
                 pacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS ? "smoothest" : "mode " + pacing) +
                 (pacing == PreferenceConfiguration.FRAME_PACING_BALANCED ? " (release passes as outputs came out " +
                         r.balancedOnOutput + ", outputs queued for vsync " + r.balancedOnVsync + ")" : "") +
@@ -291,7 +291,7 @@ final class MediaCodecOverlayReport {
         }
         if (bitrateKbps > 0) {
             if (any) sb.append(" · ");
-            sb.append(bitrateKbps).append(" kbps");
+            sb.append(java.math.BigDecimal.valueOf(bitrateKbps, 3).stripTrailingZeros().toPlainString()).append(" Mbps");
             any = true;
         }
         if (channels > 0) {
@@ -325,7 +325,7 @@ final class MediaCodecOverlayReport {
         float[] frameRates = r.frameLatencyStats.getFrameRates(System.nanoTime());
         // Rendered FPS counts frames submitted for display, like other Moonlight clients;
         // compositor confirmations (stage 2) only feed the latency diagnostics.
-        String shownFps = MediaCodecTelemetry.metric(PerformanceOverlay.renderedFps(frameRates), " FPS");
+        String shownFps = MediaCodecTelemetry.metric(PerformanceOverlay.renderedFps(frameRates), " fps");
         float displayDropPercent = r.frameLatencyStats.getDisplayDropPercent(System.nanoTime());
         boolean mediaCodec = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) == 0;
         long rttInfo = MoonBridge.getEstimatedRttInfo();
@@ -339,7 +339,7 @@ final class MediaCodecOverlayReport {
         String color = Boolean.TRUE.equals(r.currentHdrMode) ?
                 HdrFormatPolicy.overlayWord(r.announcedHdrFormat, r.dolbyVisionActive, hdr10PlusActive) :
                 Sdr10Policy.overlayColor((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0, r.codecSelector.sdr10, r.currentHdrMode);
-        String stream = r.reconfigure.streamWidth + "×" + r.reconfigure.streamHeight + " · " + codec + " · " + color;
+        String stream = r.reconfigure.streamWidth + " × " + r.reconfigure.streamHeight + " · " + codec + " · " + color;
         StringBuilder video = new StringBuilder();
         video.append(stream).append('\n');
         video.append(r.context.getString(R.string.perf_overlay_resolution_source, r.context.getString(
@@ -358,7 +358,7 @@ final class MediaCodecOverlayReport {
         video.append(r.context.getString(R.string.perf_overlay_shownfps, shownFps)).append('\n');
         if (frameRates[2] >= 0) {
             video.append(r.context.getString(R.string.perf_overlay_onscreenfps,
-                    MediaCodecTelemetry.metric(frameRates[2], " FPS"))).append('\n');
+                    MediaCodecTelemetry.metric(frameRates[2], " fps"))).append('\n');
         }
         video.append(PerformanceOverlay.displayDropsText(r.context, displayDropPercent)).append('\n');
         long vsyncNs;
@@ -533,9 +533,9 @@ final class MediaCodecOverlayReport {
         str += "RFI active: " + renderer.refFrameInvalidationActive + delimiter;
         str += "Using modern SPS patching: " + (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) + delimiter;
         str += "Fused IDR frames: " + renderer.decodeLoop.fusedIdrFrame + delimiter;
-        str += "Video dimensions: " + renderer.initialWidth + "x" + renderer.initialHeight + delimiter;
-        str += "FPS target: " + renderer.refreshRate + delimiter;
-        str += "Bitrate: " + renderer.prefs.bitrate + " Kbps" + delimiter;
+        str += "Video dimensions: " + renderer.initialWidth + " × " + renderer.initialHeight + delimiter;
+        str += "Target: " + renderer.refreshRate + " fps" + delimiter;
+        str += "Bitrate: " + com.limelight.ui.BitrateSlider.text(renderer.context, renderer.prefs.bitrate) + delimiter;
         str += "CSD stats: " + renderer.numVpsIn + ", " + renderer.numSpsIn + ", " + renderer.numPpsIn + delimiter;
         str += "Frames in-out: " + renderer.numFramesIn + ", " + renderer.numFramesOut + delimiter;
         str += "Total frames received: " + renderer.globalVideoStats.totalFramesReceived + delimiter;
@@ -563,9 +563,9 @@ final class MediaCodecOverlayReport {
         MediaCodecInfo.VideoCapabilities caps = codec.getCapabilitiesForType(mime).getVideoCapabilities();
         String s = label + " supported width range: " + caps.getSupportedWidths() + delimiter;
         try {
-            return s + label + " achievable FPS range: " + caps.getAchievableFrameRatesFor(width, height) + delimiter;
+            return s + label + " achievable frame rate range: " + caps.getAchievableFrameRatesFor(width, height) + delimiter;
         } catch (IllegalArgumentException e) {
-            return s + label + " achievable FPS range: UNSUPPORTED!" + delimiter;
+            return s + label + " achievable frame rate range: UNSUPPORTED!" + delimiter;
         }
     }
 

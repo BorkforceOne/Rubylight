@@ -50,7 +50,14 @@ fn quit_target<'a>(
     } else {
         None
     };
-    let target = egui::util::hash((running_target(pc), active, replacement));
+    // The same title, installation and app ID may already be a different run.
+    let game = pc.info.as_ref().map(|info| {
+        (
+            info.capabilities.targeted_quit(),
+            info.capabilities.quit_target(),
+        )
+    });
+    let target = egui::util::hash((running_target(pc), active, replacement, game));
     let layer = ui.layer_id();
     let same = ui.memory_mut(|memory| {
         // A controller can request initial focus again while this very prompt stays open.
@@ -89,24 +96,43 @@ impl Launcher {
         let mut close = false;
         let mut focused = false;
         match dialog {
+            Dialog::NewClips { host, ids, .. } => {
+                if self.dvr_clips.state_for(*host).is_none() {
+                    close = true;
+                } else {
+                    modal(ctx, "new-clips", |ui| {
+                        fit_width(ui, 480.0);
+                        dialog_title(ui, tr("New clips"));
+                        self.clip_rows(ui, *host, |clip| ids.contains(&clip.id));
+                        dialog_buttons(ui, |ui| {
+                            let dismiss = quiet_button(ui, "Close");
+                            if focus_first {
+                                dismiss.request_focus();
+                                focused = true;
+                            }
+                            close = dismiss.clicked();
+                        });
+                    });
+                }
+            }
             Dialog::ConfirmReplace {
                 app,
                 running,
                 played_on,
+                can_pause,
             } => {
                 modal(ctx, "confirm-replace", |ui| {
                     fit_width(ui, 440.0);
-                    dialog_title(ui, trf("Close {} and start {}?", &[&running, &app]));
-                    let why = match played_on {
-                        Some(device) => trf(
-                            "{} is playing on {}. That stream ends, and unsaved progress is lost.",
-                            &[&running, &device],
-                        ),
-                        None => tr("The PC asks before it closes the running app. Unsaved progress in it is lost.").to_owned(),
-                    };
-                    ui.label(RichText::new(why).color(ON_SURFACE_VARIANT));
+                    let (title, body) =
+                        replacement_text(app, running, played_on.as_deref(), *can_pause);
+                    dialog_title(ui, title);
+                    ui.label(RichText::new(body).color(ON_SURFACE_VARIANT));
                     dialog_buttons(ui, |ui| {
-                        if danger_button(ui, "Close and start").clicked() {
+                        if *can_pause && primary_button(ui, "Pause and play").clicked() {
+                            commands.push(Command::PauseAndPlay);
+                            close = true;
+                        }
+                        if danger_button(ui, "Quit game").clicked() {
                             commands.push(Command::ConfirmReplace);
                             close = true;
                         }
@@ -527,26 +553,23 @@ impl Launcher {
                 let permission = crate::device::HAS_APP_SETTINGS
                     && body.contains(tr(crate::ui::help::LOCAL_NETWORK_IOS));
                 modal(ctx, "message", |ui| {
-                    fit_width(ui, 440.0);
-                    dialog_title(ui, title.as_str());
-                    ui.label(RichText::new(tr(body.as_str())).color(ON_SURFACE_VARIANT));
-                    dialog_buttons(ui, |ui| {
-                        let r = primary_button(ui, "OK");
-                        if focus_first {
-                            r.request_focus();
-                            focused = true;
-                        }
-                        if r.clicked() {
-                            close = true;
-                        }
-                        if permission
-                            && quiet_button(ui, tr(crate::ui::first_run::OPEN_APP_SETTINGS))
-                                .clicked()
-                        {
-                            commands.push(Command::OpenAppSettings);
-                            close = true;
-                        }
-                    });
+                    let words = tr(body.as_str());
+                    // Informational notices keep their text. Host reports and errors separate
+                    // additional help and raw diagnostics with a blank line.
+                    let parts = words.split_once("\n\n").unwrap_or((words, ""));
+                    let (action, dismissed) = error_details::dialog(
+                        ui,
+                        title,
+                        parts,
+                        permission.then(|| tr(crate::ui::first_run::OPEN_APP_SETTINGS)),
+                        focus_first,
+                        *ON_SURFACE_VARIANT,
+                    );
+                    focused |= focus_first;
+                    if action.clicked() && permission {
+                        commands.push(Command::OpenAppSettings);
+                    }
+                    close = dismissed || action.clicked();
                 });
             }
             Dialog::WakeFailed { host, title, body } => {
@@ -557,36 +580,24 @@ impl Launcher {
                     pc.reach != Reach::Online && self.wake_enabled_for(Some(&pc.record))
                 });
                 modal(ctx, "wake-failed", |ui| {
-                    fit_width(ui, 440.0);
-                    dialog_title(ui, title.as_str());
-                    ui.add(
-                        egui::Label::new(RichText::new(body.as_str()).color(ON_SURFACE_VARIANT))
-                            .wrap(),
+                    let (action, dismissed) = error_details::dialog(
+                        ui,
+                        title,
+                        error_details::split(body),
+                        target.map(|_| tr("Retry")),
+                        focus_first,
+                        *ON_SURFACE_VARIANT,
                     );
-                    dialog_buttons(ui, |ui| {
-                        let ok = if let Some(pc) = target {
-                            let retry = primary_button(ui, "Retry");
-                            if focus_first {
-                                retry.request_focus();
-                                focused = true;
-                            }
-                            if clicked_for(&retry, (host, &pc.record.unique_id)) {
-                                commands.push(Command::Wake(host));
-                                close = true;
-                            }
-                            quiet_button(ui, "OK")
-                        } else {
-                            let ok = primary_button(ui, "OK");
-                            if focus_first {
-                                ok.request_focus();
-                                focused = true;
-                            }
-                            ok
-                        };
-                        if ok.clicked() {
+                    focused |= focus_first;
+                    close = dismissed;
+                    if let Some(pc) = target {
+                        if clicked_for(&action, (host, &pc.record.unique_id)) {
+                            commands.push(Command::Wake(host));
                             close = true;
                         }
-                    });
+                    } else if action.clicked() {
+                        close = true;
+                    }
                 });
             }
             Dialog::ConfirmClose { host, name } => {
@@ -672,14 +683,7 @@ impl Launcher {
                             .color(ON_SURFACE_VARIANT),
                     );
                     dialog_buttons(ui, |ui| {
-                        let r = danger_button(
-                            ui,
-                            if start.is_some() {
-                                en("Quit and start")
-                            } else {
-                                en("Quit game")
-                            },
-                        );
+                        let r = danger_button(ui, "Quit game");
                         // The question starts on the safe choice (Resume, else Cancel), never on the
                         // button that closes the game.
                         if r.clicked() {

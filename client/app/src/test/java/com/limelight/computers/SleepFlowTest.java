@@ -324,11 +324,13 @@ public class SleepFlowTest {
 
             script("power.capabilities", "{\"ok\":" + reply(200, "", true, false, null, false) + "}");
             actions.startSleep(office(), () -> api, Runnable::run);
-            assertEquals(screen.getString(R.string.host_feature_reason_sleep_permission) + "\n\n"
-                    + screen.getString(R.string.host_sleep_permission_help), message(latestDialog()));
+            String permission = screen.getString(R.string.host_feature_reason_sleep_permission);
+            HostFailureDialog.check(latestDialog(), permission, permission + "\n\n"
+                    + screen.getString(R.string.host_sleep_permission_help));
             script("power.capabilities", "{\"ok\":" + reply(200, "", true, true, null, false) + "}");
             actions.startSleep(office(), () -> api, Runnable::run);
-            assertEquals(screen.getString(R.string.host_sleep_busy), message(latestDialog()));
+            HostFailureDialog.check(latestDialog(), "The PC can’t sleep right now.",
+                    screen.getString(R.string.host_sleep_busy));
         }
     }
 
@@ -359,8 +361,8 @@ public class SleepFlowTest {
                     NativeApiException.Kind.STATUS}) {
                 shown.failed(new NativeApiException(kind, "what " + kind + " says"));
                 AlertDialog dialog = latestDialog();
-                assertEquals(kind.name(), screen.getString(R.string.host_sleep_error, "what " + kind + " says"),
-                        message(dialog));
+                HostFailureDialog.check(dialog, "Couldn’t ask the PC",
+                        screen.getString(R.string.host_sleep_error, "what " + kind + " says"));
                 assertEquals(kind.name(), ok, dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
             }
         }

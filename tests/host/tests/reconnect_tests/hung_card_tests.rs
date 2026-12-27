@@ -98,6 +98,8 @@ async fn a_browser_stream_on_a_hung_card_is_refused_with_the_same_words() -> Res
         this_pc: false,
         guest_room: false,
         output: None,
+        continue_from: None,
+        pause_and_play: None,
         app_id: h.h.apps.read().unwrap()[0].id(),
         width: 1280,
         height: 720,

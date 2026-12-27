@@ -88,9 +88,9 @@ const CASES: [(&str, Look, Color32); 4] = [
 #[test]
 #[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
 fn hud_overlay_screenshots() {
-    let line = "120 FPS · 4 ms · HEVC";
+    let line = "120 fps · 4 ms · HEVC";
     let lines: Vec<(String, String)> = [
-        ("FPS", "119.9 shown · 120.0 received"),
+        ("fps", "119.9 shown · 120.0 received"),
         ("Video", "58.2 Mbps · 71.0 on the wire"),
         ("Network", "4 ms ±1 · 0.00% loss"),
         ("Client", "1.80 ms decode · 0.42 render"),
@@ -119,7 +119,7 @@ fn hud_overlay_screenshots() {
                     compact,
                     StatsLook::default(),
                 );
-                toast(ctx, "The game started at 1920×1080.");
+                toast(ctx, "The game started at 1920 × 1080.");
                 sw_decode_badge(ctx, "");
                 prompt(ctx, "prompt-shot", |ui| {
                     heading(ui, "Remote Input connected");
@@ -135,7 +135,7 @@ fn hud_overlay_screenshots() {
             video,
             |ctx| {
                 let what = Stats::Lines {
-                    title: "2560x1440 120 fps, HEVC · 10-bit",
+                    title: "2560 × 1440 120 fps, HEVC · 10-bit",
                     lines: &lines,
                 };
                 let look = StatsLook::default();
@@ -174,7 +174,7 @@ fn size_overlay_screenshots() {
     };
     let statistics = lines(&STATISTICS);
     let debug = lines(&DEBUG);
-    let stream = "3840x2160 120 fps, AV1";
+    let stream = "3840 × 2160 120 fps, AV1";
     let heading = format!("{stream} · 10-bit");
     for (screen, points, height, scale) in [
         ("4k-200", 2.0, 1080.0, 0),
@@ -191,7 +191,7 @@ fn size_overlay_screenshots() {
                 Stats::Compact {
                     mark: "●",
                     health: [0x69, 0xdb, 0x7c],
-                    text: "119.9 FPS · 1 ms RTT · 0.0% loss",
+                    text: "119.9 fps · 1 ms RTT · 0.0% loss",
                     notice: None,
                 },
             ),
@@ -235,7 +235,7 @@ fn size_overlay_screenshots() {
 
 /// What `stream::overlay::statistics` and `hardware` write for a 4K stream at 120 fps.
 const STATISTICS: [(&str, &str); 7] = [
-    ("FPS", "119.9 shown · 120.0 received"),
+    ("fps", "119.9 shown · 120.0 received"),
     ("Video", "98.3 Mbps · 118.2 on the wire"),
     ("Network", "1 ms ±0 · 0.00% loss"),
     ("Host", "4.4 ms · 6.8 incl. send · 2.1 capture"),
@@ -265,7 +265,7 @@ const DEBUG: [(&str, &str); 26] = [
     ),
     (
         "Audio",
-        "Opus · 512 kbps · stereo · 48 kHz · 32-bit float, 18 ms buffered",
+        "Opus · 0.512 Mbps · stereo · 48 kHz · 32-bit float, 18 ms buffered",
     ),
     ("Bitrate", "111.0 Mbps, automatic"),
     ("Screen", "120 Hz"),

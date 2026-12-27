@@ -44,6 +44,118 @@ import static org.junit.Assert.*;
 @Config(sdk = 34, application = Application.class, qualifiers = ControlCenterTest.HANDHELD)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ControlCenterNavigationTest {
+    @Test
+    public void theFirstPageHasFourToSixActionsPlusMoreOnEveryKindOfStream() {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            for (NvApp.Role role : NvApp.Role.values()) {
+                for (String fixture : List.of("rubylight-serverinfo.xml", "sunshine-serverinfo.xml",
+                        "butterpollo-viewer-serverinfo.xml")) {
+                    StreamMenu.Options state = options(fixture, role);
+                    List<StreamMenu.Item> chosen = new ArrayList<>();
+                    StreamMenu menu = new StreamMenu(activity, () -> state, chosen::add);
+                    menu.show();
+                    String what = role + " on " + fixture;
+                    assertEquals(what, View.GONE, menu.sheet().railView().getVisibility());
+                    int cards = menu.grid().getChildCount();
+                    assertSame(what, menu.row(MORE), menu.grid().getChildAt(cards - 1));
+                    // More is excluded, Return to stream is included.
+                    int actions = cards - 1 + 1 + menu.sheet().exits().getChildCount();
+                    assertTrue(what + " has " + actions, actions >= 4 && actions <= 6);
+                    assertEquals("Leave", menu.row(DISCONNECT).getText().toString());
+                    assertNull(menu.row(SUSPEND_GAME));
+                    assertNull(menu.row(RESUME_GAME));
+                    menu.row(MORE).performClick();
+                    assertEquals(View.VISIBLE, menu.sheet().railView().getVisibility());
+                    menu.back();
+                    assertNotNull(menu.row(MORE));
+                    menu.back();
+                    assertFalse(menu.sheet().isShowing());
+                    assertTrue(chosen.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w852dp-h393dp-land-xxhdpi")
+    public void compactDockKeepsTheNetworkDelayOnScreenWithControllerHints() throws Exception {
+        assertCompactHeader("Network");
+    }
+
+    @Test @Config(qualifiers = "de-w852dp-h393dp-land-xxhdpi")
+    public void compactDockKeepsTheLocalizedNetworkDelayOnScreen() throws Exception {
+        assertCompactHeader("Netzwerk");
+    }
+
+    private static void assertCompactHeader(String network) throws Exception {
+        StreamMenu.gamepadForTest = true;
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            StreamMenu.Options state = everything(NvApp.Role.STREAM);
+            state.streamWidth = 2560;
+            state.streamHeight = 1440;
+            state.streamFps = 144;
+            state.videoFormat = 0x0200;
+            state.hdr = true;
+            state.connection = new com.limelight.console.ConnectionInfo("Gaming PC", 0x0200, 2560, 1440, 144, 40000, null, 84);
+            StreamMenu menu = new StreamMenu(activity, () -> state, item -> { });
+            menu.show();
+            for (boolean more : new boolean[] {false, true}) {
+                if (more) menu.row(MORE).performClick();
+                layOut(activity, menu);
+                ControlCenterDock dock = menu.sheet();
+                assertEquals(more, dock.hint(true).isShown());
+                assertTrue(dock.subtitle().isShown());
+                String facts = network + " 84 ms · 2560 × 1440 · 144 fps";
+                assertEquals(facts + " · HEVC HDR", dock.subtitle().getText().toString());
+                android.text.Layout line = dock.subtitle().getLayout();
+                assertEquals(1, line.getLineCount());
+                int end = line.getEllipsisCount(0) == 0 ? line.getLineVisibleEnd(0) : line.getEllipsisStart(0);
+                assertTrue("Visible on " + (more ? "More" : "Home") + ": " + line.getText().subSequence(0, end),
+                        end >= facts.length());
+            }
+            menu.sheet().dismiss();
+        }
+    }
+
+    @Test
+    public void qualityAndMoreReturnFocusToTheirOwnShortcut() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            StreamMenu.Options state = everything(NvApp.Role.STREAM);
+            state.rateChange = true;
+            state.quickSuspendOffered = true;
+            state.gates = java.util.Collections.singleton("quick_suspend");
+            List<StreamMenu.Item> chosen = new ArrayList<>();
+            StreamMenu menu = new StreamMenu(activity, () -> state, chosen::add);
+            menu.show();
+            settle();
+            byKeys(menu.sheet().panel());
+            layOut(activity, menu);
+            assertEquals("Pause", menu.row(SUSPEND_GAME).getText().toString());
+            state.quickSuspendPaused = true;
+            menu.refresh();
+            assertNull(menu.row(SUSPEND_GAME));
+            assertNotNull(menu.row(RESUME_GAME));
+            assertNull(menu.row(BITRATE));
+            menu.row(RATE_CHANGE).performClick();
+            settle();
+            assertEquals(ControlCenterModel.PICTURE, menu.module());
+            assertSame(menu.bitrateSlider(), menu.sheet().getCurrentFocus());
+            assertSame(menu.row(RATE_CHANGE).getParent().getParent(), menu.bitrateSlider().getParent().getParent());
+            menu.back();
+            assertSame(menu.row(RATE_CHANGE), menu.sheet().getCurrentFocus());
+            menu.row(MORE).performClick();
+            menu.back();
+            assertSame(menu.row(MORE), menu.sheet().getCurrentFocus());
+            assertTrue(chosen.isEmpty());
+            menu.sheet().dismiss();
+        }
+    }
+
     @Before
     public void aDeviceThatDoesNotBlur() {
         quietDevice();
@@ -167,8 +279,11 @@ public class ControlCenterNavigationTest {
             assertSame("not on what ends the side", side.row(SPLIT_LAYOUT), share.focusSearch(View.FOCUS_DOWN));
             side.row(SPLIT_SELECTOR).performClick();
             side.row(SPLIT_LAYOUT).performClick();
-            side.row(SPLIT_END).performClick();
-            assertEquals(Arrays.asList(SPLIT_SELECTOR, SPLIT_LAYOUT, SPLIT_END), chosen);
+            ArrayList<View> leaves = new ArrayList<>();
+            side.sheet().panel().findViewsWithText(leaves, "Leave", View.FIND_VIEWS_WITH_TEXT);
+            assertEquals("only the shared footer may leave the side", List.of(side.row(DISCONNECT)), leaves);
+            side.row(DISCONNECT).performClick();
+            assertEquals(Arrays.asList(SPLIT_SELECTOR, SPLIT_LAYOUT, DISCONNECT), chosen);
         }
     }
 
@@ -381,6 +496,8 @@ public class ControlCenterNavigationTest {
             assertEquals(StreamMenu.Page.MAIN, menu.page());
             assertTrue(dock.isShowing());
             dock.onBackPressed();
+            assertNotNull(menu.row(MORE));
+            dock.onBackPressed();
             settle();
             assertFalse(dock.isShowing());
             assertTrue(chosen.isEmpty());
@@ -417,7 +534,7 @@ public class ControlCenterNavigationTest {
             // Left on a way out, it never opens there: OK right after opening must not disconnect.
             byKeys(again.sheet().panel());
             assertTrue(again.row(DISCONNECT).requestFocus());
-            again.sheet().onBackPressed();
+            again.sheet().dismiss();
             settle();
             assertEquals(ControlCenterModel.PC, session.module);
             assertNull(session.focused);

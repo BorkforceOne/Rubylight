@@ -31,7 +31,7 @@
     <string name="stream_tip_undo">Undo</string>
     <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">Stream tips</string>
-    <string name="summary_stream_tips">After a few streams, Nightjar suggests a setting that does better on this device, with its numbers. It measures on this device only and changes nothing by itself. Turning this off deletes the measurements.</string>
+    <string name="summary_stream_tips">Nightjar can apply tips to settings on Auto and offer Undo on Home. You decide whether to apply other tips. Measurements stay on this device and are deleted when you turn this off.</string>
     <string name="stream_tip_fps" translatable="false">%1$s fps</string>
     <string name="stream_tip_router">Your Wi-Fi router leaves its channel every %1$s seconds to look at others, and the picture stalls each time.</string>
     <string name="stream_tip_router_hint">A fixed Wi-Fi channel in the router’s settings may stop this.</string>

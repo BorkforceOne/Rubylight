@@ -4,7 +4,7 @@ use super::shared::{
     notifications::{NOTICES, launch_failure, show_held},
 };
 use anyhow::{Result, bail};
-use butterpollo_session::tray::{Post, QueuedNotice};
+use butterpollo_session::tray::{Post, QueuedNotice, QuitGame};
 use std::{mem::size_of, sync::Mutex, time::Instant};
 use windows::Win32::{
     Foundation::HWND,
@@ -21,9 +21,11 @@ pub(super) static SHOWING: Mutex<()> = Mutex::new(());
 /// Keep the detached stream open until the user chooses to end it. The host has its running app
 /// locked while it says so, and a stream's start and the devices' requests wait for that app, so
 /// this never waits for Windows to take the notification.
-pub fn launch_error(app: &str, code: u32) {
-    launch_failed(app);
-    show_held(vec![launch_failure(app, code)]);
+pub fn launch_error(app: &str, code: u32, game: Option<QuitGame>) {
+    if let Some(game) = game {
+        launch_failed(game);
+    }
+    show_held(vec![launch_failure(app, code, game)]);
 }
 
 pub(super) fn post_notice(notice: &QueuedNotice) -> Result<()> {

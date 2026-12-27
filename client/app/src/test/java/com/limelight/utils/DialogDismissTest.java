@@ -44,6 +44,44 @@ public class DialogDismissTest {
     }
 
     @Test
+    public void aFileErrorKeepsDiagnosticDetailsReachableWithoutShowingThemImmediately() {
+        Activity activity = activity();
+        android.widget.LinearLayout column = new android.widget.LinearLayout(activity);
+        android.widget.TextView label = new android.widget.TextView(activity);
+        column.addView(label);
+        String full = "Could not load clips: invalid reply 503";
+        label.setText(full);
+        com.limelight.ui.FailureMessage.inline(label, column);
+        assertEquals("Could not load clips", label.getText().toString());
+        column.findViewById(R.id.conn_error_details).performClick();
+        assertEquals(full, label.getText().toString());
+    }
+
+    @Test
+    public void failureHasOneActionAndDisclosingDetailsNeverCompletesIt() {
+        Activity activity = activity();
+        AtomicInteger completed = new AtomicInteger();
+        String first = "The PC at 192.0.2.1 is busy.";
+        String all = first + "\n\nThe previous stream is closing.\nError 503";
+        Dialog.displayDialog(activity, "Couldn’t connect", all, completed::incrementAndGet);
+        shadowOf(Looper.getMainLooper()).idle();
+        AlertDialog alert = latest();
+        android.widget.TextView shown = alert.findViewById(android.R.id.message);
+        assertEquals(first, shown.getText().toString());
+        assertTrue(alert.getButton(AlertDialog.BUTTON_POSITIVE).isShown());
+        assertFalse(alert.getButton(AlertDialog.BUTTON_NEGATIVE).isShown());
+        assertFalse(alert.getButton(AlertDialog.BUTTON_NEUTRAL).isShown());
+        android.view.View details = alert.findViewById(com.limelight.R.id.conn_error_details);
+        details.performClick();
+        assertEquals(all, shown.getText().toString());
+        assertEquals(0, completed.get());
+        alert.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, completed.get());
+        assertTrue(listed().isEmpty());
+    }
+
+    @Test
     public void aDialogTheFrameworkClosesStillRunsItsDismissAction() {
         Activity activity = activity();
         AtomicInteger dismissed = new AtomicInteger();

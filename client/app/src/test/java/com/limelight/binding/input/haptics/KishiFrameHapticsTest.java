@@ -290,6 +290,24 @@ public class KishiFrameHapticsTest {
     }
 
     @Test
+    public void aFastReturnPlaysOnlyTheNewFramesOnTheSameCompanion() throws Exception {
+        attach();
+        ready();
+        // Keep both batches queued until the worker can take them. The left grip is from before Home.
+        Object lock = ReflectionHelpers.getField(streamSink, "lock");
+        synchronized (lock) {
+            for (int i = 0; i < 6; i++) streamSink.offer(i, tone(i, 200, 0.5, 0));
+            streamSink.discardPlayback();
+            for (int i = 0; i < 6; i++) streamSink.offer(i, tone(i, 200, 0, 0.5));
+        }
+        await(() -> !FakeKishi.reports.isEmpty());
+        int[][] frame = decode(FakeKishi.reports.get(0));
+        assertArrayEquals(new int[]{0, 0, 0, 0}, frame[1]);
+        assertTrue(frame[3][0] > 20);
+        assertTrue(streamSink.isOperational());
+    }
+
+    @Test
     public void silentHapticsAreNotSent() throws Exception {
         attach();
         ready();

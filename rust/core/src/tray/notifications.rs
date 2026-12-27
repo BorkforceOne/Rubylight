@@ -2,7 +2,7 @@
 //! Only the platform module posts to the desktop.
 use super::super::notices::post_notice;
 use anyhow::Result;
-use butterpollo_session::tray::{NoticeAction, Notices, QueuedNotice};
+use butterpollo_session::tray::{NoticeAction, Notices, QueuedNotice, QuitGame};
 use std::{sync::Mutex, time::Instant};
 
 pub(crate) static NOTICES: Mutex<Notices> = Mutex::new(Notices::new());
@@ -75,9 +75,9 @@ pub(crate) fn launch_error_notice(app: &str, code: u32) -> butterpollo_session::
     )
 }
 
-pub(crate) fn launch_failure(app: &str, code: u32) -> QueuedNotice {
+pub(crate) fn launch_failure(app: &str, code: u32, game: Option<QuitGame>) -> QueuedNotice {
     let (title, text) = launch_error_notice(app, code);
-    notice(title, &text, Some(NoticeAction::QuitApp))
+    notice(title, &text, game.map(NoticeAction::QuitApp))
 }
 
 /// Put up a launch error, or notices that waited for its notification to go, on a

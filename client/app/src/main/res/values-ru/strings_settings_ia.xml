@@ -22,6 +22,6 @@
     <string name="resolution_screen_cutout">Размер экрана без выреза камеры (%1$s)</string>
     <string name="resolution_screen_portrait">Размер экрана, книжная ориентация (%1$s)</string>
     <string name="resolution_screen_cutout_portrait">Размер экрана, книжная ориентация, без выреза камеры (%1$s)</string>
-    <string name="fps_screen">Частота обновления экрана (%1$d FPS)</string>
+    <string name="fps_screen">Частота обновления экрана (%1$d fps)</string>
     <string name="resolution_screen_percent">%1$s от размера экрана (%2$s)</string>
 </resources>

@@ -6,14 +6,19 @@
     <string name="settings_from_main">Из основных настроек</string>
     <string name="settings_show_details">Показать подробности</string>
     <string name="settings_hide_details">Скрыть подробности</string>
-    <string name="settings_essentials">Основные</string>
+    <string name="settings_essentials">Быстрые настройки</string>
     <string name="settings_customized">Изменённые настройки</string>
     <string name="settings_customized_empty">Все настройки стандартные</string>
     <string name="settings_customized_empty_help">Здесь появляются настройки, которые вы изменили.</string>
-    <string name="settings_only_changes">Значения по умолчанию заменяются только для изменённых здесь настроек.</string>
-    <string name="settings_overrides">Отдельные настройки и профили</string>
-    <string name="settings_reset_overrides">Сбросить отдельные настройки</string>
+    <string name="settings_only_changes">Персональными станут только параметры, изменённые здесь.</string>
+    <string name="settings_overrides">Свои настройки и профили</string>
+    <string name="settings_reset_overrides">По умолчанию</string>
     <string name="game_uses_defaults">Используются настройки по умолчанию</string>
-    <string name="game_uses_overrides">Отдельные настройки для этой игры</string>
+    <string name="game_uses_overrides">Настроить для этой игры</string>
     <string name="game_uses_pc">Используются настройки этого ПК</string>
+    <string name="settings_quick_sound">Звук</string>
+    <string name="settings_quick_controls">Управление</string>
+    <string name="bitrate_mode_auto">Авто</string>
+    <string name="bitrate_mode_sooner">Реагировать раньше</string>
+    <string name="bitrate_mode_manual">Вручную</string>
 </resources>

@@ -202,7 +202,7 @@ public class WorkHostStateTest {
         assertNotNull(state.lastTicket());
         assertEquals("opaque-attachment", state.lastTicket().token);
         assertEquals(2, state.generation());
-        assertEquals("Started the workstation.", state.lastMessage());
+        assertEquals("Started Work.", state.lastMessage());
         assertFalse(state.toString().contains("opaque-attachment"));
         assertFalse(state.lastTicket().toString().contains("opaque-attachment"));
     }
@@ -231,10 +231,10 @@ public class WorkHostStateTest {
         WorkHostState state = state();
         String status = "{\"revision\":2,\"generation\":2,\"phase\":\"ended\",\"ready\":false";
         state.applyStatusJson(Json.parseObject(status + ",\"ending\":true}"));
-        assertEquals("Ending the workstation…", state.lastMessage());
+        assertEquals("Signing out of Work…", state.lastMessage());
         assertTrue(state.isPcEnding());
         state.applyStatusJson(Json.parseObject(status + "}"));
-        assertEquals("Workstation ended.", state.lastMessage());
+        assertEquals("Signed out of Work.", state.lastMessage());
     }
 
     @Test
@@ -312,7 +312,7 @@ public class WorkHostStateTest {
         state.refreshPeripherals();
         state.issueBrowserGrant(300);
         assertTrue(transport.calls.isEmpty());
-        assertEquals("Connect to the workstation first.", state.lastError());
+        assertEquals("Connect to Work first.", state.lastError());
     }
 
     @Test
@@ -423,10 +423,10 @@ public class WorkHostStateTest {
         assertEquals(5, state.displaysRevision());
         assertEquals("portrait", state.displays().get(1).orientation);
         assertTrue(state.displays().get(0).primary);
-        // Rubylight 8.0 supports one virtual monitor and refuses >1 with a clear message.
+        // Rubylight 8.0 supports one virtual display and refuses >1 with a clear message.
         state.applyDisplays(state.displays());
         assertEquals(4, transport.arguments.size());
-        assertTrue(state.lastError().contains("one virtual monitor"));
+        assertTrue(state.lastError().contains("one virtual display"));
         state.applyDisplays(Collections.singletonList(state.displays().get(0)));
         assertEquals("apply", operation(4).getString("op"));
         assertEquals("the newest number, from the viewers", 8, operation(4).getUnsignedLong("expected_revision"));

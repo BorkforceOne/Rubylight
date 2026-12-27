@@ -197,7 +197,7 @@ impl Assist {
             value = json!({
                 "id": id,
                 "state": "waiting",
-                "next": "Tell the player to open Nightjar's Settings, Advanced, and apply or decline it. Nothing has changed yet.",
+                "next": "Tell the player to open Nightjar's Settings, Expert, and apply or decline it. Nothing has changed yet.",
             });
         }
         let mut names = Secrets::new();

@@ -134,10 +134,10 @@ test('SettingControl renders RomProfilesControl and LauncherSources exposes Mana
   assert.match(launcherSources, /Manage profiles/);
   assert.match(launcherSources, /Save &amp; rescan/);
   assert.match(launcherSources, /library_rom_profiles/);
-  assert.match(launcherSources, /\{hasCoverApiKey\}/);
+  assert.doesNotMatch(launcherSources, /steamgriddb_api_key|hasCoverApiKey/);
 });
 
-test('SettingRow renders rom-profiles full-width as a labelled group and propagates hasCoverApiKey', () => {
+test('SettingRow renders rom-profiles full-width as a labelled group and explains local artwork without a key', () => {
   const baseProps = {
     setting,
     value: [sample],
@@ -150,20 +150,19 @@ test('SettingRow renders rom-profiles full-width as a labelled group and propaga
     onundo: () => {},
     oninvalid: () => {},
   };
-  const withKey = render(SettingRow, { props: { ...baseProps, hasCoverApiKey: true } }).body;
-  assert.match(withKey, /class="setting[^"]*\bfull\b/);
-  assert.match(withKey, /<span class="label[^"]*" id="([^"]+-label)">ROM folder profiles<\/span>/);
-  assert.doesNotMatch(withKey, /<label class="label[^"]*" for=/);
-  const labelId = withKey.match(/id="([^"]+-label)"/)[1];
-  assert.match(withKey, new RegExp(`data-kind="rom-profiles"\\s+role="group"\\s+aria-labelledby="${labelId}"`));
-  assert.doesNotMatch(withKey, /SteamGridDB API key/);
+  const rendered = render(SettingRow, { props: baseProps }).body;
+  assert.match(rendered, /class="setting[^"]*\bfull\b/);
+  assert.match(rendered, /<span class="label[^"]*" id="([^"]+-label)">ROM folder profiles<\/span>/);
+  assert.doesNotMatch(rendered, /<label class="label[^"]*" for=/);
+  const labelId = rendered.match(/id="([^"]+-label)"/)[1];
+  assert.match(rendered, new RegExp(`data-kind="rom-profiles"\\s+role="group"\\s+aria-labelledby="${labelId}"`));
+  assert.doesNotMatch(rendered, /SteamGridDB API key/);
 
-  const withoutKey = render(SettingRow, { props: { ...baseProps, hasCoverApiKey: false } }).body;
-  assert.match(withoutKey, /SteamGridDB API key/);
+  assert.match(rendered, /PNG with the same name beside the ROM file/);
 
-  // Essentials rows are drawn by the settings page's row, so one place hands the key state on.
+  // The full page and quick settings share the same row.
   const page = readFileSync(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
-  assert.match(page, /\{#snippet row\([\s\S]*?<SettingRow[\s\S]*?\{hasCoverApiKey\}[\s\S]*?\/>/);
+  assert.match(page, /\{#snippet row\([\s\S]*?<SettingRow[\s\S]*?\/>/);
   assert.match(page, /\{#snippet essential\(setting: Setting\)\}\{@render row\(setting, false, true\)\}\{\/snippet\}/);
 });
 

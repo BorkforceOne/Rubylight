@@ -133,7 +133,7 @@
     <string name="pad_picker_gamepad">Gamepad buttons</string>
     <string name="pad_edit_auto_hide_desktop">Auto-hide on Desktop streams</string>
     <string name="pad_haptic_title">Haptics</string>
-    <string name="pad_haptic_inherit">Default</string>
+    <string name="pad_haptic_inherit">Use default</string>
     <string name="pad_haptic_off">Off</string>
     <string name="pad_haptic_light">Light</string>
     <string name="pad_haptic_medium">Medium</string>

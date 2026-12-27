@@ -96,8 +96,14 @@ impl Launcher {
     }
 
     pub fn go(&mut self, screen: Screen) {
+        if screen != self.screen
+            && let Screen::Game { host, .. } = self.screen
+        {
+            self.dvr_clips.forget_share(host);
+        }
         if screen != self.screen && screen != Screen::Controllers {
             self.controller_test.finish();
+            self.controller_editor.cancel();
         }
         if matches!(
             screen,
@@ -543,6 +549,7 @@ impl Launcher {
         name: String,
         main: Option<crate::gamepad_types::Mapping>,
     ) {
+        self.controller_editor.cancel();
         self.controller_mapping = main.unwrap_or_default();
         self.controller_mapping.name = name;
         self.controller_key = key;
@@ -821,6 +828,9 @@ impl Launcher {
                 | Screen::LatencyBenchmark
                 | Screen::HdrCalibration => self.leave_subpage(),
                 Screen::Controllers => {
+                    if self.controller_editor.cancel() {
+                        return;
+                    }
                     commands.push(Command::SaveControllerMapping);
                     self.leave_subpage();
                 }

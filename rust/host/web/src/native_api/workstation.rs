@@ -37,13 +37,15 @@ pub(super) fn offered(h: &Shared, c: &Connection) -> bool {
 fn failure(code: ErrorCode) -> Failure {
     let message = match code {
         ErrorCode::PermissionRequired => "An active Work grant is required.",
-        ErrorCode::NotSessionOwner => "This workstation attachment has expired.",
-        ErrorCode::RevisionConflict => "The workstation changed. Refresh before acting.",
-        ErrorCode::NoSession => "No workstation is running on this PC.",
-        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "Invalid workstation request.",
-        ErrorCode::SessionBusy => "A workstation request is already in progress.",
-        ErrorCode::TemporarilyUnavailable => "This workstation operation is unavailable.",
-        _ => "Workstation control is unavailable.",
+        ErrorCode::NotSessionOwner => "This device’s connection to Work has expired.",
+        ErrorCode::RevisionConflict => {
+            "Work changed on the PC, so check its status before continuing."
+        }
+        ErrorCode::NoSession => "Work isn’t running on this PC.",
+        ErrorCode::InvalidRequest | ErrorCode::InvalidValue => "This Work request is invalid.",
+        ErrorCode::SessionBusy => "Another Work request is in progress.",
+        ErrorCode::TemporarilyUnavailable => "This Work action is unavailable.",
+        _ => "Control of Work is unavailable.",
     };
     Failure::new(code, message)
 }

@@ -34,6 +34,11 @@ pub enum Command {
     SetGameInfoKeys(nightjar_policy::game_info::job::Keys),
     /// Look up the facts of these games (only the ones not asked for yet are).
     WantFacts(Vec<nightjar_policy::game_info::job::Game>),
+    /// `fetch` requires a press on this Steam game. Otherwise read the local cache only.
+    StoreFacts {
+        id: u32,
+        fetch: bool,
+    },
     Launch {
         host: u64,
         app: i32,
@@ -86,6 +91,8 @@ pub enum Command {
     },
     /// Start the app the PC refused again, closing the one it runs: the answer to its prompt.
     ConfirmReplace,
+    /// Keep the other game open, only with the offer still held by the pending launch.
+    PauseAndPlay,
     /// Move the stream of the running game to this device, then resume it.
     ContinueHere {
         host: u64,
@@ -523,6 +530,13 @@ impl Screen {
 
 pub enum Dialog {
     None,
+    /// Just the new confirmed clips for this return. The PC must still allow the download.
+    NewClips {
+        host: u64,
+        uid: String,
+        certificate: String,
+        ids: Vec<String>,
+    },
     /// Another cover for a game on this device.
     Picture(Box<crate::cover_choice::CoverChoice>),
     /// "Why?" of Home's stream tip (`home::tip`).
@@ -632,6 +646,8 @@ pub enum Dialog {
         running: String,
         /// The device `running` plays on, when that is another one.
         played_on: Option<String>,
+        /// The PC currently offers a guarded start. Its generation stays out of the UI.
+        can_pause: bool,
     },
     /// `name` runs on `device`: move it here, stream it here too, or neither. `join`: the PC makes
     /// the second stream a guest of `device`, which lets it in first, so the button says Join.
@@ -918,11 +934,11 @@ impl AssistView {
     pub fn new_since(&self, before: &Self) -> Option<&'static str> {
         if self.asking().is_some() && self.asking() != before.asking() {
             Some(en(
-                "An AI assistant asks for access. Answer in Settings, Advanced.",
+                "An AI assistant is asking for access in Settings → Expert.",
             ))
         } else if self.suggested().is_some() && self.suggested() != before.suggested() {
             Some(en(
-                "An AI assistant suggests a settings change. Answer in Settings, Advanced.",
+                "Review the AI assistant’s suggestion in Settings → Expert.",
             ))
         } else {
             None

@@ -99,7 +99,7 @@ impl Client {
     }
     /// Whether this device holds "Approve new devices" (`pairing_approve`): the
     /// three `/pairing` routes and nothing else. Only a JSON `true` counts. The
-    /// first device with a certificate on a host gets it
+    /// first paired device gets it if it uses a certificate
     /// ([`PairedState::paired_device_extra`]), any other only from the console;
     /// Host control never reads it.
     pub fn allows_pairing_approve(&self) -> bool {

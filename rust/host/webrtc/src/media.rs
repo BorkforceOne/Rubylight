@@ -128,6 +128,8 @@ pub enum IdrReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportEvent {
     Connected,
+    /// The UDP socket accepted the first primary video RTP datagram.
+    FirstPicture,
     Closed,
     /// The ICE path is down. The session ends after [`DISCONNECT_TIMEOUT`] unless it comes back.
     Disconnected,
@@ -262,8 +264,8 @@ impl From<Vec<u8>> for FrameData {
 pub struct Outgoing {
     pub destination: SocketAddr,
     pub data: Vec<u8>,
-    /// Video RTP, which the pacer spreads. Audio, STUN, DTLS, SCTP and RTCP go out at once: a
-    /// 200-byte Opus packet must not queue behind a keyframe.
+    /// Primary video RTP, even with pacing off. Audio, STUN, DTLS, SCTP, RTCP and RTX
+    /// bypass the pacer so a small Opus packet needn't wait for a keyframe's pacing.
     pub paced: bool,
 }
 

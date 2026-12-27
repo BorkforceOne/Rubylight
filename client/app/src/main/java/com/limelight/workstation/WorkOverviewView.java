@@ -11,6 +11,7 @@ import androidx.annotation.NonNull;
 
 import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
+import com.limelight.ui.FailureMessage;
 import com.limelight.ui.RowGroup;
 
 /**
@@ -28,6 +29,8 @@ public final class WorkOverviewView extends LinearLayout {
     private final LinearLayout workspaceSlot;
     private final TextView workspaceHint;
     private final TextView statusMessageView;
+    private final LinearLayout details;
+    private String shownError;
     private final WorkViewersView viewerManagement;
     private final WorkBrowserInviteView browserInvite;
     private final MaterialButton continueButton;
@@ -75,6 +78,8 @@ public final class WorkOverviewView extends LinearLayout {
         statusMessageView = WorkStyle.supporting(context, "");
         statusMessageView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         WorkStyle.add(actions, statusMessageView, R.dimen.nj_space_m);
+        details = WorkStyle.column(context);
+        actions.addView(details);
 
         columns = WorkStyle.column(context);
         WorkStyle.addSection(this, columns);
@@ -235,12 +240,17 @@ public final class WorkOverviewView extends LinearLayout {
 
         viewerManagement.render();
         browserInvite.render();
-        String message = state.lastError() != null ? state.lastError()
-                : state.lastMessage() != null ? state.lastMessage() : "";
-        statusMessageView.setText(message);
-        statusMessageView.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
-        statusMessageView.setTextColor(state.lastError() != null
-                ? WorkStyle.error(context) : WorkStyle.onSurfaceVariant(context));
+        // A live refresh must preserve the open explanation and TV focus on its button.
+        String error = state.lastError();
+        if (error == null || !error.equals(shownError)) {
+            shownError = error;
+            details.removeAllViews();
+            String message = error != null ? error : state.lastMessage() != null ? state.lastMessage() : "";
+            statusMessageView.setText(message);
+            statusMessageView.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+            statusMessageView.setTextColor(error != null ? WorkStyle.error(context) : WorkStyle.onSurfaceVariant(context));
+            if (error != null) FailureMessage.inline(statusMessageView, details);
+        }
 
         showWorkspaceHint();
         requestLayout();

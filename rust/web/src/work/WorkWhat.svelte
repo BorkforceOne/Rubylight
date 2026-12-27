@@ -44,7 +44,7 @@
 
 {#if displays.length > 1}
   <select class="select" class:wide aria-label="Which display" value={display} onchange={pickDisplay}>
-    {#each displays as d (d.id)}<option value={d.id}>{d.label} ({d.width}×{d.height})</option>{/each}
+    {#each displays as d (d.id)}<option value={d.id}>{d.label} ({d.width} × {d.height})</option>{/each}
   </select>
 {/if}
 {#if presentations.length > 0}

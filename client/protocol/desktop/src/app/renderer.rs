@@ -341,14 +341,17 @@ impl App {
     /// at OpenGL is why; None otherwise (Windows, or the GPU renderer is there).
     pub(crate) fn gpu_missing(&self, need: &'static str) -> Option<String> {
         if let Some(why) = &self.gpu_failure {
-            return Some(trf("The GPU renderer could not be made: {}.", &[why]));
+            return Some(trf(
+                "Nightjar couldn’t start the graphics renderer. {}",
+                &[why],
+            ));
         }
         (cfg!(target_os = "linux")
             && self.launcher.settings.renderer == config::Renderer::OpenGl
             && sdl::renderer_name(self.renderer) != "gpu")
             .then(|| {
                 trf(
-                    "{} needs the GPU renderer. Set Renderer to Automatic or GPU (Vulkan).",
+                    "{} needs the GPU renderer.",
                     &[&tr(config::gpu_need_label(need))],
                 )
             })
@@ -1499,7 +1502,7 @@ impl App {
                         }
                         self.launcher.notify(
                             tr("Renderer"),
-                            trf("The GPU renderer could not be made: {}.", &[&why]),
+                            trf("Nightjar couldn’t start the graphics renderer. {}", &[&why]),
                         );
                     } else {
                         no_renderer(&format!(
@@ -2017,6 +2020,7 @@ mod device_loss_tests {
             recovery: None,
             video_shown: false,
             confirm_replace: false,
+            pause_and_play: None,
             display_luminance: None,
             hdr_calibration: None,
             color_lut_store: Default::default(),
@@ -2033,6 +2037,7 @@ mod device_loss_tests {
             app: "Elden Ring".into(),
             running: "Desktop".into(),
             played_on: None,
+            can_pause: false,
         };
         let mut lost = Vec::new();
 

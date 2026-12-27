@@ -366,7 +366,7 @@ public class GameCallTest {
         game.showStreamMenuFromController();
         StreamMenu menu = ReflectionHelpers.getField(game.menuActions, "streamMenuSheet");
         assertNotNull(menu);
-        menu.row(StreamMenu.Item.KEEP_PLAYING).performClick();
+        menu.reveal(StreamMenu.Item.KEEP_PLAYING).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         game.windowFocusActions.runPending(true, android.os.SystemClock.uptimeMillis());
         assertNull("it closes the menu", ReflectionHelpers.getField(game.menuActions, "streamMenuSheet"));

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
@@ -72,7 +73,7 @@
     loading
       ? ''
       : readError
-        ? `The driver settings could not be read: ${readError}`
+        ? 'The driver settings could not be read.'
         : shown.size
           ? ''
           : (panel?.message ?? 'The graphics driver reports none of these controls as changeable on this GPU.'),
@@ -150,6 +151,8 @@
 
   {#if loading}
     <p class="hint">Reading what this PC’s GPU supports…</p>
+  {:else if readError}
+    <div class="note" role="status"><FailureText title={reason} detail={readError} /></div>
   {:else if reason}
     <p class="note" role="status">{reason} The presets and raw settings still work.</p>
   {:else}
@@ -274,7 +277,7 @@
         <Field
           label="Anti-aliasing"
           id="{uid}-aa"
-          hint="Smooths jagged edges in the driver: Enhance adds to the game’s own anti-aliasing, Override replaces it. Both cost GPU time."
+          hint="Enhance adds to the game’s own anti-aliasing. Replace uses only the driver. Both cost GPU time."
         >
           <div class="line wrap">
             <select
@@ -285,7 +288,7 @@
             >
               <option value="game">Use the game’s</option>
               <option value="enhance">Enhance the game’s</option>
-              <option value="override">Override</option>
+              <option value="override">Replace</option>
             </select>
             {#if controls.antiAliasing === 'override'}
               {#if setting('anti_aliasing.level')}

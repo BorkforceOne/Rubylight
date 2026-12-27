@@ -57,7 +57,7 @@ const APPS_READY: &str =
 const APPS_READY: &str = "Work applications are ready. Windows could not verify isolated full desktop capture. Check the child monitor and hardware encoder, then run verification again.";
 const SIGN_OUT: &str = "Save your work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint.";
 const BUSY: &str =
-    "End the current workstation after saving your work, then apply these settings again.";
+    "Save your changes, end the current Work session, then apply these settings again.";
 const MEASURE: &str = RefusalReason::WorkerCheck.text();
 const CLIPBOARD_HISTORY: &str = RefusalReason::ClipboardHistory.text();
 const CLIPBOARD_ROAMING: &str = RefusalReason::ClipboardRoaming.text();

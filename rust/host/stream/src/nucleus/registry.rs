@@ -7,11 +7,40 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 
+/// Keep a left player's last launch with the retained slot. A reconnect
+/// replaces it, so a delayed Quit cannot follow a player into the new stream.
+#[derive(Clone, Debug)]
+pub(crate) struct PlayerLaunch {
+    pub client: String,
+    pub id: String,
+    pub app_id: u32,
+    pub session: u32,
+    pub background: bool,
+    pub held: bool,
+}
+
+impl PlayerLaunch {
+    fn new(session: u32, request: &Admission<'_>) -> Self {
+        Self {
+            client: request.client.uuid.clone(),
+            id: request.launch.into(),
+            app_id: request.game.app_id(),
+            session,
+            background: request.game.kind() == Kind::Background,
+            held: true,
+        }
+    }
+
+    fn held(holder: &Option<Self>) -> bool {
+        holder.as_ref().is_some_and(|launch| launch.held)
+    }
+}
+
 struct Entry {
     instance: Arc<dyn Instance>,
     app_id: u32,
     /// The launch streaming each slot; a leave from any other launch is stale.
-    holders: Vec<Option<String>>,
+    holders: Vec<Option<PlayerLaunch>>,
     /// Each slot's feedback its stream has not taken yet.
     feedback: Vec<Vec<PadReport>>,
     /// When the registry first saw the session ended.

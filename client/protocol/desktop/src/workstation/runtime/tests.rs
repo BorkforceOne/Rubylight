@@ -4469,10 +4469,7 @@ fn presentation_switch_keeps_stable_presentation_and_latest_continuity_tuple() {
     let err = reattach(saved, reused, &record, &client)
         .err()
         .expect("retired token must be rejected");
-    assert!(
-        err.contains("previous workstation connection expired"),
-        "{err}"
-    );
+    assert!(err.contains("connection to Work expired"), "{err}");
 }
 
 #[test]
@@ -4548,9 +4545,7 @@ fn detached_resume_keeps_selection_history_without_a_transfer_and_rejects_retire
     let result = reattach(saved, ticket, &record, &client);
     assert_eq!(
         result.err().as_deref(),
-        Some(en(
-            "The previous workstation connection expired. Reconnect to continue."
-        ))
+        Some(en("Your connection to Work expired."))
     );
 }
 

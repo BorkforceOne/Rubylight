@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Quick Suspend's Suspend game button, on Home's running-app card and the live stage. Shown
+   * Quick Suspend's Pause button, on Home's running-app card and the live stage. Shown
    * only when the host says the running game can be paused now; a refusal is a toast with the
    * host's reason.
    */
@@ -28,5 +28,5 @@
 </script>
 
 {#if canSuspend(quick)}
-  <Button {size} icon="pause" busy={suspending} onclick={suspend}>Suspend game</Button>
+  <Button {size} icon="pause" busy={suspending} onclick={suspend}>Pause</Button>
 {/if}

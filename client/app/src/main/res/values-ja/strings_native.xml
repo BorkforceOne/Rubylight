@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">テクスチャ フィルタリングの品質</string>
     <string name="native_group_nvidia_anisotropic_filtering">異方性フィルタリング</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">最小 FPS</string>
-    <string name="native_field_max_fps">最大 FPS</string>
+    <string name="native_field_min_fps">最小フレームレート</string>
+    <string name="native_field_max_fps">最大フレームレート</string>
     <string name="native_field_fps">フレームレート</string>
     <string name="native_field_min_resolution">最小解像度</string>
     <string name="native_field_sharpness">シャープネス</string>

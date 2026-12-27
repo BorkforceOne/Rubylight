@@ -10,8 +10,8 @@
     <string name="native_info_resolution">Auflösung</string>
     <string name="native_info_bitrate">Bitrate</string>
     <string name="native_info_link">Verbindung</string>
-    <string name="native_info_resolution_value">%1$d × %2$d bei %3$d FPS</string>
-    <string name="native_info_bitrate_value">%1$s Mbit/s</string>
+    <string name="native_info_resolution_value">%1$d × %2$d bei %3$d fps</string>
+    <string name="native_info_bitrate_value">%1$s Mbps</string>
     <string name="native_link_wifi">WLAN</string>
     <string name="native_link_ethernet">Ethernet</string>
     <string name="native_link_cellular">Mobilfunk</string>
@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">Qualität der Texturfilterung</string>
     <string name="native_group_nvidia_anisotropic_filtering">Anisotrope Filterung</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">Minimale FPS</string>
-    <string name="native_field_max_fps">Maximale FPS</string>
+    <string name="native_field_min_fps">Minimale Bildrate</string>
+    <string name="native_field_max_fps">Maximale Bildrate</string>
     <string name="native_field_fps">Bildrate</string>
     <string name="native_field_min_resolution">Mindestauflösung</string>
     <string name="native_field_sharpness">Schärfe</string>

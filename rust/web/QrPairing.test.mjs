@@ -17,7 +17,10 @@ test('the console router leaves a link to another origin to the browser', () => 
 
 test('the QR way is named in words and the expiry line stays out of the quiet zone', () => {
   const panel = source('components/devices/PairPanel.svelte');
-  assert.match(panel, /aria-controls="qr-method" onclick=\{\(\) => \(method = 'qr'\)\}> Scan QR code <\/button>/);
+  assert.match(panel, /selected === 'qr' \? 'Use PIN' : 'Scan QR code'/);
+  assert.match(panel, /!hasAddress \|\| asking \? 'pin'/);
+  assert.match(panel, /\{#if selected === 'pin'\}\{@render pinWay\(\)\}/);
+  assert.match(panel, /!pairingOff && selected === 'qr'\} <section/);
   assert.match(panel, /<h3 id="pair-qr"[^>]*>Scan with Nightjar<\/h3>/);
   assert.doesNotMatch(panel, /<Icon name="image"/);
 

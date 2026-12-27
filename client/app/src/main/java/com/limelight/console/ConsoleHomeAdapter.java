@@ -62,6 +62,9 @@ final class ConsoleHomeAdapter extends RecyclerView.Adapter<ConsoleHomeAdapter.S
             return false;
         }
 
+        /** The named device offering this game to this player, if the PC allows a move. */
+        default String playingOn(HomeModel.GameCard card) { return null; }
+
         default boolean checking(String uuid) { return false; }
 
         /** The PC shown on a saved game's Check again button. */

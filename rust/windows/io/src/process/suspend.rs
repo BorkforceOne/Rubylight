@@ -20,6 +20,19 @@ use windows::Win32::{
     },
 };
 
+/// Bytes a second game could use without exhausting physical memory or the
+/// remaining commit allowance for this process.
+pub fn available_memory() -> Option<u64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut memory = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the initialized structure is writable for its declared size.
+    unsafe { GlobalMemoryStatusEx(&mut memory) }.ok()?;
+    Some(memory.ullAvailPhys.min(memory.ullAvailPageFile))
+}
+
 /// Why a process could not be suspended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuspendError {

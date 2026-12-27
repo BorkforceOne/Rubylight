@@ -19,7 +19,11 @@ pub(super) fn request_text(error: &HttpError) -> String {
         HttpError::CertificateMismatch => tr(shared::ANOTHER_PC_ANSWERS).to_owned(),
         HttpError::NotPaired => not_paired_text(),
         HttpError::Status { code, message } => refused_text(*code, message),
-        HttpError::Api { error, .. } => trf("The PC reported: {}", &[&error.message]),
+        HttpError::Api { error, .. } => format!(
+            "{}\n\n{}",
+            tr("The PC could not start this stream."),
+            trf("The PC reported: {}", &[&error.message]),
+        ),
         HttpError::Io(io) => io
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<LaunchUnanswered>())
@@ -134,10 +138,10 @@ mod tests {
     }
 
     #[test]
-    fn the_pcs_answer_to_a_launch_leads_with_what_it_said() {
+    fn a_plain_summary_precedes_the_pcs_answer_and_error_code() {
         assert_eq!(
             refused_text(503, " Encoder busy "),
-            "The PC could not start this stream: Encoder busy (error 503)"
+            "The PC could not start this stream.\n\nThe PC reported: Encoder busy (error 503)"
         );
         assert!(refused_text(403, "Device disabled").ends_with("\n\nDevice disabled"));
         assert!(refused_text(500, "").contains("(error 500)"));

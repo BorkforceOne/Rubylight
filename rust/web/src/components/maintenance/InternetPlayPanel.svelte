@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onMount, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
   import Panel from '../Panel.svelte';
@@ -49,7 +50,7 @@
           {#if !status.mapping.enabled}
             <Badge tone="neutral">Off</Badge>
           {:else if status.mapping.error}
-            <Badge tone="warn">Failed</Badge> <span class="muted">{status.mapping.error}</span>
+            <Badge tone="warn">Failed</Badge> <FailureText detail={status.mapping.error ?? undefined} />
           {:else if status.mapping.method && status.mapping.failed.length === 0}
             <Badge tone="ok">Mapped with {status.mapping.method}</Badge>
           {:else if status.mapping.method}
@@ -64,7 +65,7 @@
         {/if}
         {#each status.mapping.failed.filter((entry) => entry.reason && !status?.mapping.error) as entry (entry.protocol + entry.port)}
           <dt>{entry.protocol} {entry.port}</dt>
-          <dd><Badge tone="warn">Not mapped</Badge> <span class="muted">{entry.reason}</span></dd>
+          <dd><Badge tone="warn">Not mapped</Badge> <FailureText detail={entry.reason ?? undefined} /></dd>
         {/each}
         {#if status.mapping.ipv6Method || status.mapping.ipv6Error}
           <dt>IPv6 firewall</dt>
@@ -72,7 +73,7 @@
             {#if status.mapping.ipv6Pinholes > 0}
               <Badge tone="ok">{status.mapping.ipv6Pinholes} ports open with {status.mapping.ipv6Method}</Badge>
             {:else}
-              <Badge tone="warn">Closed</Badge> <span class="muted">{status.mapping.ipv6Error}</span>
+              <Badge tone="warn">Closed</Badge> <FailureText detail={status.mapping.ipv6Error ?? undefined} />
             {/if}
           </dd>
         {/if}
@@ -97,7 +98,7 @@
             <Badge tone="warn">Not running</Badge> <span class="muted">Restart Rubylight to start it.</span>
           {:else if status.rendezvous.stunError || status.rendezvous.dhtError}
             <Badge tone="warn">Not reachable</Badge>
-            <span class="muted">{status.rendezvous.stunError ?? status.rendezvous.dhtError}</span>
+            <FailureText detail={status.rendezvous.stunError ?? status.rendezvous.dhtError ?? undefined} />
           {:else}
             <Badge tone="ok">Reachable</Badge>
           {/if}
@@ -126,7 +127,7 @@
           {/each}
           {#each status.rendezvous.pathErrors ?? [] as problem}
             <dt>{problem.device || 'A device'}</dt>
-            <dd><span class="muted">{problem.error}</span></dd>
+            <dd><FailureText detail={problem.error ?? undefined} /></dd>
           {/each}
         {/if}
       </dl>

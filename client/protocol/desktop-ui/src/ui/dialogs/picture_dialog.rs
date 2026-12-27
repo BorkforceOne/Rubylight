@@ -135,7 +135,7 @@ impl Launcher {
         let page = self.screen;
         self.open_settings();
         self.settings_view.from_layered = false;
-        self.settings_view.open_whole(en("Advanced"));
+        self.settings_view.open_whole(en("Expert"));
         self.restore_key = Some(settings::COVER_KEY_LINK.to_owned());
         self.picture_waits = Some((page, of));
     }
@@ -241,7 +241,25 @@ fn covers_page(
         let top = ui.cursor().top();
         own_choices(ui, view, commands, choice, flow, files);
         ui.add_space(space::XL);
-        ui.label(quiet("SteamGridDB", semibold(text::LABEL)));
+        if choice.listing == Listing::NoKey {
+            if line(
+                ui,
+                "provider",
+                Some(Icon::Search),
+                "SteamGridDB",
+                None,
+                true,
+            )
+            .clicked()
+            {
+                choice.show_provider_setup = !choice.show_provider_setup;
+            }
+            if !choice.show_provider_setup {
+                return;
+            }
+        } else {
+            ui.label(quiet("SteamGridDB", semibold(text::LABEL)));
+        }
         ui.add_space(space::S);
         let was = act_of(ui, choice, flow, commands, now);
         if !matches!(was, Act::None) {

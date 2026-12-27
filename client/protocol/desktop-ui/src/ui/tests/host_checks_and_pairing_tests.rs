@@ -559,9 +559,9 @@ fn settings_scroll_beside_their_column_on_a_wide_window() {
     let top = |f: &Frames| {
         f.placed
             .iter()
-            .find(|(t, ..)| t == "Video codec")
+            .find(|(t, ..)| t == "Frame Warp")
             .map(|p| p.1.top())
-            .expect("the Video codec row")
+            .expect("the Frame Warp row")
     };
     let before = top(&f);
     let beside = Pos2::new(1500.0, 600.0);
@@ -661,9 +661,9 @@ fn controller_mappings_scroll_beside_their_column() {
     let top = |f: &Frames| {
         f.placed
             .iter()
-            .find(|(t, ..)| t == "Axes")
+            .find(|(t, ..)| t == "Press a control on the picture to change it.")
             .map(|p| p.1.top())
-            .expect("the axes under Connect as")
+            .expect("the instruction above the controller picture")
     };
     let before = top(&f);
     f.frame(vec![egui::Event::PointerMoved(Pos2::new(1500.0, 600.0))]);
@@ -790,11 +790,8 @@ fn a_games_page_is_one_play_beside_favourite_over_its_rows() {
             .map(|p| p.1)
             .unwrap_or_else(|| panic!("{text} in {:?}", f.drawn))
     };
-    assert!(
-        f.drawn
-            .iter()
-            .any(|line| line.contains("Uses the default settings"))
-    );
+    assert!(!shows(&f, "Controller") && !shows(&f, "Quit game when I leave"));
+    assert!(!f.drawn.iter().any(|line| line.contains(" fps")));
     let (title, play, star, settings) = (
         at(&f, "Game 00"),
         at(&f, "Play"),
@@ -824,7 +821,8 @@ fn a_games_page_is_one_play_beside_favourite_over_its_rows() {
             .iter()
             .any(|c| matches!(c, Command::SetHidden { hidden: true, games } if !games.is_empty()))
     );
-    f.settle();
+    click_text(&mut f, "Stream settings");
+    assert!(f.drawn.iter().any(|line| line.contains("Use default")));
     let commands = f.click_at(
         at(&f, "Quit game when I leave").center(),
         egui::PointerButton::Primary,
@@ -836,7 +834,7 @@ fn a_games_page_is_one_play_beside_favourite_over_its_rows() {
     );
     f.settle();
     let commands = f.click_at(
-        at(&f, "Stream settings").center(),
+        at(&f, "Game settings").center(),
         egui::PointerButton::Primary,
     );
     assert!(
@@ -879,6 +877,7 @@ fn a_games_page_is_one_play_beside_favourite_over_its_rows() {
 #[test]
 fn a_games_page_offers_the_profile_only_with_profiles() {
     let mut f = game_page_with_profiles(&[]);
+    click_text(&mut f, "Stream settings");
     assert!(!shows(&f, "Active profile"), "{:?}", f.drawn);
     f.l.profiles
         .entries
@@ -901,6 +900,8 @@ fn a_games_page_offers_the_profile_only_with_profiles() {
 #[test]
 fn picking_a_profile_on_the_games_page_sets_and_saves_it() {
     let mut f = game_page_with_profiles(&["Quiet", "Sharp"]);
+    assert!(!shows(&f, "Active profile"));
+    click_text(&mut f, "Stream settings");
     let at = last_text_at(&f, "Active profile");
     f.click_at(at, egui::PointerButton::Primary);
     f.settle();
@@ -929,6 +930,7 @@ fn picking_a_profile_on_the_games_page_sets_and_saves_it() {
 #[test]
 fn a_network_rule_decides_the_profile_and_the_row_opens_the_profiles_page() {
     let mut f = game_page_with_profiles(&["Quiet", "Sharp"]);
+    click_text(&mut f, "Stream settings");
     f.l.network.wifi = true;
     f.l.profiles.automatic = true;
     f.l.profiles.active = Some(1);
@@ -956,6 +958,7 @@ fn game_profile_screenshots() {
     };
     std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
     let mut f = game_page_with_profiles(&["Couch", "Hotel Wi-Fi"]);
+    click_text(&mut f, "Stream settings");
     f.size = vec2(1280.0, 800.0);
     f.l.profiles.active = Some(1);
     f.settle();

@@ -99,14 +99,19 @@ public final class ShellBar {
         GlassTabs items = bar.findViewById(R.id.shell_bar_items);
         items.removeAllViews();
         ViewCompat.setAccessibilityPaneTitle(bar, activity.getString(R.string.shell_destinations));
-        boolean stacked = GlassForm.of(activity) == GlassForm.PHONE;
-        boolean large = PageMetrics.of(activity).large;
+        PageMetrics metrics = PageMetrics.of(activity);
+        boolean stacked = metrics.phone();
+        boolean tv = metrics.form == GlassForm.TELEVISION;
 
         Menu menu = new PopupMenu(activity, bar).getMenu();
         activity.getMenuInflater().inflate(R.menu.shell, menu);
         // The bar's own context: on a screen that is compact on a TV the bar keeps the full size (NightjarActivity.fullSizeContext).
         LayoutInflater inflater = LayoutInflater.from(bar.getContext());
         float density = bar.getResources().getDisplayMetrics().density;
+        // A TV frame reaches outside its tab. Trade inner padding for space between the tabs so
+        // the frame never crosses a neighbour's selected fill or makes the bar wider (#445).
+        int gap = Math.round(2 * density) + (tv ? PageMetrics.ringReach(bar.getContext()) : 0);
+        int inset = Math.round((tv ? 8 : 14) * density);
         for (int i = 0; i < menu.size(); i++) {
             MenuItem item = menu.getItem(i);
             ShellItem button = (ShellItem) inflater.inflate(R.layout.view_shell_item, items, false);
@@ -123,9 +128,9 @@ public final class ShellBar {
                 button.setStacked();
                 params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             } else {
-                if (large) button.setPaddingRelative(Math.round(14 * density), 0, Math.round(14 * density), 0);
+                if (metrics.large || tv) button.setPaddingRelative(inset, 0, inset, 0);
                 params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, bar.getResources().getDimensionPixelSize(R.dimen.shell_item_height));
-                params.setMarginStart(i == 0 ? 0 : Math.round(2 * density));
+                params.setMarginStart(i == 0 ? 0 : gap);
             }
             items.addView(button, params);
         }

@@ -48,6 +48,16 @@ final class StreamMenuCatalog {
                 role == NvApp.Role.INPUT_ONLY ? R.string.stream_input_title : R.string.stream_menu;
     }
 
+    private static boolean runtimeBitrate(Options o) {
+        return o.role != NvApp.Role.INPUT_ONLY && o.host.caps.has(HostCapabilities.Feature.RUNTIME_BITRATE)
+                && o.host.hasPermission(ComputerDetails.PERMISSION_VIEW | ComputerDetails.PERMISSION_LAUNCH);
+    }
+
+    static boolean canAuto(Options o) {
+        return (runtimeBitrate(o) && o.host.encoderBitrateSupported)
+                || (o.role == NvApp.Role.STREAM && o.rateChange && o.rateChangeBitrate);
+    }
+
     static List<Entry> mainPage(Options o) {
         List<Entry> entries = new ArrayList<>();
         ComputerDetails host = o.host;
@@ -159,8 +169,7 @@ final class StreamMenuCatalog {
             // Bitrate and automatic quality change the host's encoder: they need its runtime bitrate
             // control and permission to view and launch. A host that offered this stream 0x553C
             // changes the bitrate and the frame rate in one dialog instead.
-            boolean runtimeBitrate = caps.has(HostCapabilities.Feature.RUNTIME_BITRATE) &&
-                    host.hasPermission(ComputerDetails.PERMISSION_VIEW | ComputerDetails.PERMISSION_LAUNCH);
+            boolean runtimeBitrate = runtimeBitrate(o);
             if (o.rateChange && o.role == NvApp.Role.STREAM) {
                 entries.add(action(Section.QUALITY, Item.RATE_CHANGE, R.string.stream_rate_change, R.drawable.ic_speed));
             } else if (runtimeBitrate) {
@@ -168,11 +177,6 @@ final class StreamMenuCatalog {
             }
             if (runtimeBitrate && o.automaticQuality && o.role == NvApp.Role.STREAM) {
                 entries.add(action(Section.QUALITY, Item.AUTOMATIC_QUALITY, R.string.title_adaptive_quality, R.drawable.ic_tune));
-            }
-            if ((runtimeBitrate && host.encoderBitrateSupported) || o.rateChangeBitrate) {
-                // The setting's own name, checked while it is on, as desktop's switch shows it.
-                entries.add(entry(Section.QUALITY, Item.AUTOMATIC_BITRATE, R.string.title_auto_bitrate,
-                        R.drawable.ic_network, o.automaticBitrateOn));
             }
             StreamMenuFrameGeneration.addTo(entries, o);
         }
@@ -233,10 +237,7 @@ final class StreamMenuCatalog {
         return entries;
     }
 
-    /**
-     * Disconnect first, right under Return to stream; the actions that end the PC's game or session close the group in the
-     * error colour. Under the grid stand Disconnect and the game's end; Reconnect and End session wait on the More page.
-     */
+    /** Leave is always available, including when the host could not identify the game to quit. */
     private static Entry disconnect(Section section, Options o) {
         return o.disconnectQuits
                 ? new Entry(section, Item.DISCONNECT, R.string.stream_leave_and_quit, R.drawable.ic_stop, null, true)
@@ -244,25 +245,26 @@ final class StreamMenuCatalog {
     }
 
     private static void addSession(List<Entry> entries, Options o) {
-        ComputerDetails host = o.host;
-        HostCapabilities caps = host.caps;
         entries.add(disconnect(Section.SESSION, o));
         entries.add(action(Section.SESSION, Item.RECONNECT, R.string.stream_reconnect, R.drawable.ic_refresh));
-        if (host.hasPermission(ComputerDetails.PERMISSION_LAUNCH)) {
-            if (o.role == NvApp.Role.STREAM && caps.has(HostCapabilities.Feature.NATIVE_API)) {
-                // The native API tells ending the session (the game keeps running) from closing the game.
-                entries.add(new Entry(Section.SESSION, Item.END_HOST_SESSION, R.string.stream_end_session, R.drawable.ic_stop, null, true));
-                // Close game needs host control, which is off by default; Quit app (/cancel) does not.
-                entries.add(o.nativeHostControl
-                        ? new Entry(Section.SESSION, Item.CLOSE_GAME, R.string.stream_close_game, R.drawable.ic_stop, null, true)
-                        : new Entry(Section.SESSION, Item.QUIT_GAME, R.string.stream_quit_game, R.drawable.ic_stop, null, true));
-            } else if (o.role == NvApp.Role.STREAM) {
-                entries.add(new Entry(Section.SESSION, Item.QUIT_GAME, R.string.stream_quit_game, R.drawable.ic_stop, null, true));
-            } else {
-                entries.add(new Entry(Section.SESSION, Item.END_SESSION, o.role == NvApp.Role.REMOTE_MONITOR ?
-                        R.string.stream_end_monitor : R.string.stream_end_input, R.drawable.ic_stop, null, true));
-            }
+        if (o.role == NvApp.Role.STREAM) {
+            addGameExits(entries, Section.SESSION, o);
+        } else if (o.host.hasPermission(ComputerDetails.PERMISSION_LAUNCH)) {
+            entries.add(new Entry(Section.SESSION, Item.END_SESSION, o.role == NvApp.Role.REMOTE_MONITOR ?
+                    R.string.stream_end_monitor : R.string.stream_end_input, R.drawable.ic_stop, null, true));
         }
+    }
+
+    private static void addGameExits(List<Entry> entries, Section section, Options o) {
+        if (!o.host.hasPermission(ComputerDetails.PERMISSION_LAUNCH) || !o.gameQuitTarget.canQuit()) return;
+        boolean nativeHost = o.host.caps.has(HostCapabilities.Feature.NATIVE_API);
+        if (nativeHost && o.nativeRestorePc && o.gameQuitTarget.canRestorePc()) {
+            entries.add(new Entry(section, Item.END_HOST_SESSION, R.string.stream_end_session, R.drawable.ic_stop, null, true));
+        }
+        if (section == Section.NATIVE_SESSION && o.disconnectQuits) return;
+        entries.add(nativeHost && o.nativeHostControl
+                ? new Entry(section, Item.CLOSE_GAME, R.string.stream_close_game, R.drawable.ic_stop, null, true)
+                : new Entry(section, Item.QUIT_GAME, R.string.stream_quit_game, R.drawable.ic_stop, null, true));
     }
 
     static Item firstFocus(List<Entry> entries) {
@@ -276,12 +278,7 @@ final class StreamMenuCatalog {
         List<Entry> entries = new ArrayList<>();
         entries.add(action(Section.NATIVE_SESSION, Item.NATIVE_RESUME, R.string.native_resume, R.drawable.ic_play));
         entries.add(disconnect(Section.NATIVE_SESSION, o));
-        if (o.host.hasPermission(ComputerDetails.PERMISSION_LAUNCH)) {
-            entries.add(new Entry(Section.NATIVE_SESSION, Item.END_HOST_SESSION, R.string.stream_end_session, R.drawable.ic_stop, null, true));
-            entries.add(o.nativeHostControl
-                    ? new Entry(Section.NATIVE_SESSION, Item.CLOSE_GAME, R.string.stream_close_game, R.drawable.ic_stop, null, true)
-                    : new Entry(Section.NATIVE_SESSION, Item.QUIT_GAME, R.string.stream_quit_game, R.drawable.ic_stop, null, true));
-        }
+        if (o.role == NvApp.Role.STREAM) addGameExits(entries, Section.NATIVE_SESSION, o);
         return entries;
     }
 
@@ -446,23 +443,12 @@ final class StreamMenuCatalog {
             }
             String host = o.host.name == null ? "" : o.host.name.trim();
             if (mode != null && o.connection != null && o.connection.rttMs >= 0) {
-                mode = withLatency(mode, o.connection.rttMs);
+                // Narrow docks ellipsize the end. Keep the delay and dimensions ahead of optional codec details.
+                mode = activity.getString(R.string.overlay_network) + " " + o.connection.rttMs + " ms · " + mode;
             }
             return new String[] {app, mode != null ? mode : host};
         }
         return new String[] {activity.getString(title(o.role)), subtitle(o)};
-    }
-
-    // Inserts live round-trip latency after FPS in the compact telemetry header (e.g. "1440p · 144 FPS · 4 ms · HEVC HDR").
-    static String withLatency(String mode, int rttMs) {
-        if (mode == null || rttMs < 0) return mode;
-        String latency = rttMs + " ms";
-        int fps = mode.indexOf("FPS");
-        if (fps >= 0) {
-            int after = fps + 3;
-            return mode.substring(0, after) + " · " + latency + mode.substring(after);
-        }
-        return mode + " · " + latency;
     }
 
     private static String subtitle(Options o) {

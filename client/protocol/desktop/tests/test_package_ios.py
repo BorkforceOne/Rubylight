@@ -1,6 +1,7 @@
 """Cross-platform unit tests for iOS packaging metadata, storyboard XML, icons, and verifier checks."""
 import importlib.util
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest import mock
@@ -49,6 +50,7 @@ class IosPackagingTests(unittest.TestCase):
         with mock.patch.object(package_ios, "output", side_effect=["27.0", "test-build"]):
             info.update(package_ios.sdk_build_keys(sdk))
         verify_ios_bundle.check_info_plist(info, platform="tvos")
+        self.assertNotIn("NSSupportsLiveActivities", info)
         self.assertNotIn("NSMicrophoneUsageDescription", info)
         self.assertNotIn("NSCameraUsageDescription", info)
         for key, wrong in (("DTPlatformName", "iphoneos"), ("UIDeviceFamily", [1, 2]),
@@ -104,6 +106,58 @@ class IosPackagingTests(unittest.TestCase):
         del broken["CADisableMinimumFrameDurationOnPhone"]
         with self.assertRaises(ValueError):
             verify_ios_bundle.check_info_plist(broken, platform="device")
+
+    def test_widget_build_and_localization_for_device_and_simulators(self):
+        for sdk, arch in (("iphoneos", "arm64"), ("iphonesimulator", "arm64"), ("iphonesimulator", "x86_64")):
+            with self.subTest(sdk=sdk, arch=arch), tempfile.TemporaryDirectory() as work:
+                sim = sdk == "iphonesimulator"
+                info = package_ios.build_info_plist("8.1.6", "16.0", simulator=sim)
+                self.assertTrue(info["NSSupportsLiveActivities"])
+                info["DTPlatformName"] = sdk
+                app = Path(work)
+                with mock.patch.object(package_ios.subprocess, "run") as run, \
+                        mock.patch.object(package_ios, "output", return_value="/SDK"), \
+                        mock.patch.object(package_ios, "check_binary") as check:
+                    package_ios.build_widget(app, info, sdk, arch)
+                bundle = app / "PlugIns/NightjarWidget.appex"
+                widget = plistlib.loads((bundle / "Info.plist").read_bytes())
+                verify_ios_bundle.check_widget_info(info, widget)
+                command, sign = [call.args[0] for call in run.call_args_list]
+                self.assertIn(f"{arch}-apple-ios16.0" + ("-simulator" if sim else ""), command)
+                self.assertIn("-application-extension", command)
+                self.assertIn("NIGHTJAR_WIDGET", command)
+                self.assertTrue(all(Path(item).is_file() for item in command if item.endswith(".swift")))
+                check.assert_called_once_with(bundle / "NightjarWidget", arch, "ios", sim, "16.0")
+                self.assertEqual(sign, ["codesign", "--force", "--sign", "-", str(bundle)])
+                for locale in ("en", "de", "pt-BR", "zh-Hans", "zh-Hant"):
+                    strings = plistlib.loads((bundle / f"{locale}.lproj/Localizable.strings").read_bytes())
+                    for key in ("Continue", "Games", "PCs", "Recently played", "Streaming",
+                                "Open", "Reconnecting…", "Return to stream"):
+                        self.assertTrue(strings[key])
+
+    def test_rejects_mismatched_widget_identity_or_platform(self):
+        info = package_ios.build_info_plist("8.1.6", "16.0", simulator=False)
+        info["DTPlatformName"] = "iphoneos"
+        widget = package_ios.widget_info_plist(info)
+        for key in ("CFBundleIdentifier", "CFBundleVersion", "NSExtension", "DTPlatformName",
+                    "UIDeviceFamily", "CFBundleSupportedPlatforms", "MinimumOSVersion"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_ios_bundle.check_widget_info(info, {**widget, key: None})
+        with self.assertRaises(ValueError):
+            verify_ios_bundle.check_info_plist({**info, "NSSupportsLiveActivities": False}, platform="device")
+
+    def test_activitykit_is_optional_on_ios_16_0(self):
+        for command in ("LC_LOAD_WEAK_DYLIB", "LC_LOAD_DYLIB", None):
+            link = "" if command is None else (
+                f"Load command 16\n  cmd {command}\n"
+                "  name /System/Library/Frameworks/ActivityKit.framework/ActivityKit (offset 24)\n"
+            )
+            with mock.patch.object(verify_ios_bundle.subprocess, "check_output", return_value=link):
+                if command == "LC_LOAD_WEAK_DYLIB":
+                    verify_ios_bundle.check_activity_link(Path("nightjar"))
+                else:
+                    with self.assertRaises(ValueError):
+                        verify_ios_bundle.check_activity_link(Path("nightjar"))
 
     def test_committed_ios_icons_exist_and_have_no_alpha_channel(self):
         icons_dir = DESKTOP / "packaging/icons/ios"

@@ -423,7 +423,7 @@ impl SetupRepairAction {
         match kind {
             SetupRepairKind::RetryCleanup => Self {
                 kind,
-                title: "Retry workstation cleanup".into(),
+                title: "Retry Work cleanup".into(),
                 detail: "Close any remaining isolated helper session and verify cleanup before admitting new attachments.".into(),
                 requires_elevation: false,
                 requires_sign_out: false,
@@ -448,7 +448,7 @@ impl SetupRepairAction {
             SetupRepairKind::ConfigureVirtualAudio => Self {
                 kind,
                 title: "Configure isolated virtual audio".into(),
-                detail: "Bind dedicated virtual playback and microphone endpoints so workstation audio never leaks to PC speakers.".into(),
+                detail: "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.".into(),
                 requires_elevation: true,
                 requires_sign_out: false,
                 automated: true,
@@ -456,7 +456,7 @@ impl SetupRepairAction {
             SetupRepairKind::DisableClipboardSync => Self {
                 kind,
                 title: "Disable Windows clipboard sync".into(),
-                detail: "Turn off Windows clipboard history and cloud sync so clipboard data stays inside the workstation boundary.".into(),
+                detail: "Turn off Windows clipboard history and cloud sync to keep copied content inside the private desktop.".into(),
                 requires_elevation: false,
                 requires_sign_out: false,
                 automated: false,

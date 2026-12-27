@@ -252,6 +252,8 @@ impl LaunchTransport for AndroidLaunchBridge<'_, '_> {
         let started = v.get("started").and_then(Value::as_bool).unwrap_or(false);
         if started {
             Ok(Some(Launched {
+                game_target: None,
+                targeted_quit: false,
                 stream_address: None,
                 rtsp_session_url: v
                     .get("rtsp_session_url")

@@ -13,6 +13,8 @@
 //!
 //! Lock order: the tracker's lock is taken after `launch_transition` and the
 //! session mutex and before `current_app`; nothing calls in while holding it.
+pub mod switch;
+
 use crate::state::Host;
 use butterpollo_session::{
     quick_suspend::{
@@ -35,12 +37,20 @@ use std::sync::{
 #[derive(Default)]
 pub struct Tracker {
     suspended: Mutex<Option<Suspended>>,
+    /// The one journal belongs to this game until the foreground game exits.
+    /// When both are needed, always take `suspended` before `parked`.
+    parked: Mutex<Option<Box<switch::Parked>>>,
     /// Whether `suspended` holds a game, for [`Self::suspended_now`].
     paused: AtomicBool,
     revision: AtomicU64,
+    /// A Quit waiting for a second launch must never follow it back to the first game.
+    returns: AtomicU64,
 }
 
 struct Suspended {
+    /// A failed freeze or thaw keeps only records still needing recovery.
+    /// That recovery journal cannot hold a whole game for a second launch.
+    complete: bool,
     journal: Journal,
     /// The processes that were suspended.
     count: usize,
@@ -59,6 +69,11 @@ impl Tracker {
     /// Moves on every change of the state, for the control streams to push it.
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+    /// Capture before asking a launch to stop, compare under the launch lock.
+    /// A change means the previous game has taken over from the one being quit.
+    pub fn returns(&self) -> u64 {
+        self.returns.load(Ordering::Acquire)
     }
     /// `slot`, still locked, holds another state now.
     fn changed(&self, slot: &Option<Suspended>) -> u64 {
@@ -80,6 +95,7 @@ impl Tracker {
     pub(crate) fn set_suspended_for_test(&self, title: &str) {
         let mut slot = self.lock();
         *slot = Some(Suspended {
+            complete: true,
             journal: Journal::new((1, 1), title, 1),
             count: 1,
             by: "test".into(),
@@ -200,6 +216,7 @@ impl Status {
             suspended_since_unix_ms: (self.state == State::Suspended)
                 .then_some(self.suspended_since_unix_ms),
             suspended_by: self.suspended_by.clone(),
+            pause_and_play: None,
         }
     }
 }
@@ -257,6 +274,12 @@ pub(crate) fn status_with_revision(h: &Host) -> (Status, u64) {
     }
     let game = running_game(h);
     let title = game.as_ref().map(|(title, _)| title.clone());
+    if switch::occupied(h) {
+        return (
+            Status::new(State::Unavailable, Reason::SessionBusy, title),
+            revision,
+        );
+    }
     if !enabled(h) {
         return (
             Status::new(State::Unavailable, Reason::DisabledForApp, title),
@@ -360,6 +383,20 @@ fn refusal(reason: Reason) -> Refused {
     }
 }
 
+/// Only offer a Couch menu action to a device allowed to perform it.
+/// A game already paused must still be resumable after a settings change.
+pub(crate) fn menu_paused(h: &Host, client: &Client) -> Option<bool> {
+    if !enabled(h) && !h.quick_suspend.suspended_now() {
+        return None;
+    }
+    permitted(h, Who::Device(client)).ok()?;
+    match status(h).state {
+        State::Ready if shared(h).is_none() => Some(false),
+        State::Suspended => Some(true),
+        _ => None,
+    }
+}
+
 /// Suspend the running game for `who`. A repeat while suspended answers the
 /// state; a refusal changes nothing and says why.
 pub fn suspend(h: &Host, who: Who<'_>) -> Status {
@@ -384,6 +421,9 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
             return Err(refusal(Reason::SessionBusy));
         }
         let mut slot = h.quick_suspend.lock();
+        if switch::occupied(h) {
+            return Err(refusal(Reason::SessionBusy));
+        }
         if let Some(suspended) = slot.as_ref() {
             return Ok((suspended_status(suspended), h.quick_suspend.revision()));
         }
@@ -462,22 +502,7 @@ fn freeze(
     };
     leftovers(h, thaw).map_err(|refused| (refused, None))?;
     // Listed once before `current_app` is locked, as every owner of that lock does.
-    let current_session = butterpollo_win_io::process::current_session().map_err(os)?;
-    let all = butterpollo_win_io::process::processes().map_err(os)?;
-    let session = filter_session_processes(&all, |pid| {
-        butterpollo_win_io::process::process_session(pid).ok() == Some(current_session)
-    });
-    let (roots, title, generation) = {
-        let app = h.current_app.lock().unwrap_or_else(PoisonError::into_inner);
-        let app = app
-            .as_ref()
-            .ok_or_else(|| (refusal(Reason::NoSession), None))?;
-        let roots = app
-            .suspend_roots(&session)
-            .map_err(|_| (refusal(Reason::NoOwnedProcess), None))?;
-        (roots, app.name.clone(), app.generation.clone())
-    };
-    let plan = plan_for_roots(&roots, &all, std::process::id()).map_err(|r| (r, None))?;
+    let (plan, title, generation) = process_plan(h).map_err(|r| (r, None))?;
     let mut journal = Journal::new(suspend_watch::me(), &title, now_ms());
     journal.processes = plan
         .targets
@@ -518,6 +543,7 @@ fn freeze(
                         .collect();
                     let count = remaining.processes.len();
                     Some(Box::new(Suspended {
+                        complete: false,
                         journal: remaining,
                         count,
                         by,
@@ -551,6 +577,7 @@ fn freeze(
         "Quick Suspend: the game is suspended"
     );
     Ok(Suspended {
+        complete: true,
         journal,
         count,
         by,
@@ -558,9 +585,28 @@ fn freeze(
     })
 }
 
-/// Run [`policy::plan`] for `roots`, ensuring a live protected root (`started == 0`)
-/// that had not yet appeared in `all` still reports [`Reason::ProtectedProcess`]
-/// rather than [`Reason::NoOwnedProcess`].
+/// The same ownership, process identity and anti-cheat checks gate the offer and the pause.
+fn process_plan(h: &Host) -> Result<(policy::Plan, String, String), Refused> {
+    let current_session =
+        butterpollo_win_io::process::current_session().map_err(|_| refusal(Reason::IoOrOsError))?;
+    let all = butterpollo_win_io::process::processes().map_err(|_| refusal(Reason::IoOrOsError))?;
+    let session = filter_session_processes(&all, |pid| {
+        butterpollo_win_io::process::process_session(pid).ok() == Some(current_session)
+    });
+    let (roots, title, generation) = {
+        let app = h.current_app.lock().unwrap_or_else(PoisonError::into_inner);
+        let app = app.as_ref().ok_or_else(|| refusal(Reason::NoSession))?;
+        let roots = app
+            .suspend_roots(&session)
+            .map_err(|_| refusal(Reason::NoOwnedProcess))?;
+        (roots, app.name.clone(), app.generation.clone())
+    };
+    let plan = plan_for_roots(&roots, &all, std::process::id())?;
+    Ok((plan, title, generation))
+}
+
+/// A live protected root that has not appeared in the snapshot yet still
+/// reports [`Reason::ProtectedProcess`].
 fn plan_for_roots(
     roots: &std::collections::BTreeMap<u32, u64>,
     all: &[butterpollo_session::steam::Process],
@@ -730,6 +776,15 @@ fn thaw_with(
 ) -> Result<(), ThawError> {
     let mut slot = h.quick_suspend.lock();
     if slot.is_none() {
+        // This is a live journal, not a leftover from a previous host. Automatic
+        // resume belongs to the foreground game; it must not wake the other one.
+        if switch::occupied(h) {
+            return if caller.is_none() {
+                Ok(())
+            } else {
+                Err(ThawError::Denied(Reason::SessionBusy))
+            };
+        }
         if !h
             .directory
             .join(butterpollo_session::quick_suspend::FILE)
@@ -771,6 +826,7 @@ fn thaw_with(
             .iter()
             .map(|(record, _)| record.clone())
             .collect();
+        suspended.complete = false;
         suspended.count = suspended.journal.processes.len();
         *slot = Some(suspended);
         Err(ThawError::Failed(failed))

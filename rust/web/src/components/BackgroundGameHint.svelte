@@ -55,16 +55,16 @@
   </p>
 {:else if start}
   <p class="note">
-    Workstation runs these games, each in a Windows session of its own. The device alone gets the game’s picture, its
+    Work runs these games, each in a Windows session of its own. The device alone gets the game’s picture, its
     stereo sound and one controller; keyboard, mouse and touch don’t reach the game. One device can play at a time, with
-    Nightjar, and not while Workstation Mode is in use. A controller that is connected to this PC or used in another
+    Nightjar, and not while Work is in use. A controller that is connected to this PC or used in another
     stream keeps the game from starting, and connecting one later ends it. The library entry has to start the game’s own
     .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
   </p>
 {:else}
   <p class="note">
-    {@render mode()} decides how these games run. Workstation gives a game a Windows session of its own, with its own
-    sound and one controller, once Games in the background is on in the Workstation setup. For that, this PC needs
+    {@render mode()} decides how these games run. Work gives a game a Windows session of its own, with its own
+    sound and one controller, once Games in the background is on in Work setup. For that, this PC needs
     Windows Pro, Education or Enterprise. Co-op helper runs the games it supports, also on Windows Home. Neither runs
     games with anti-cheat.
   </p>

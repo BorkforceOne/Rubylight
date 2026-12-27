@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">自适应码率</string>
     <string name="lower_bitrate_pc">电脑默认</string>
-    <string name="lower_bitrate_lost">激进</string>
-    <string name="lower_bitrate_keep">关闭（固定码率）</string>
-    <string name="summary_lower_bitrate">关闭（固定码率）在弱网下可能卡死。电脑默认在丢包时降低码率；激进会更早降码率以防止卡顿。</string>
+    <string name="lower_bitrate_keep">固定码率</string>
     <string name="title_back_button">返回键</string>
     <string name="back_button_back">返回</string>
     <string name="back_button_menu">控制中心</string>

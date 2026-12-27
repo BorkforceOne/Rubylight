@@ -1,10 +1,10 @@
-//! A PC's and a game's controller remaps: the way there and back, the lists over the main mapping,
-//! and the row of a pressed paddle.
+//! Picture remapping over the main mapping, returning to settings and finding a pressed paddle.
 
 use super::*;
 use crate::gamepad_types::{BUTTON_MAP, Mapping};
 use crate::pads_view::{PadBrand, PadEntry};
 use crate::ui::ControllerScope;
+use crate::ui::controller_studio::Point;
 use nightjar_policy::controller::map_layers::Target;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -50,6 +50,15 @@ fn remap(f: &Frames, button: usize) -> Option<Target> {
     f.l.edit_maps
         .get(KEY)
         .and_then(|layer| layer.button(button))
+}
+
+fn press_control(f: &mut Frames, point: Point) {
+    let response = f
+        .ctx
+        .read_response(point.id())
+        .unwrap_or_else(|| panic!("{point:?} was missing"));
+    f.click_at(response.rect.center(), egui::PointerButton::Primary);
+    f.settle();
 }
 
 /// The line under a row's name.
@@ -164,9 +173,12 @@ fn a_paddle_is_remapped_for_a_pc_and_back_to_its_own_button_for_a_game() {
     assert!(!shows(&f, "Connect as") && !shows(&f, "Motion"));
 
     // The main mapping's B shows until the PC has its own.
+    press_control(&mut f, Point::Button(PADDLE1));
     assert_eq!(row_words(&f, "Paddle 1"), ["B / East"]);
     click_value(&mut f, "Paddle 1", "B / East");
-    assert!(shows(&f, "From main settings (B / East)") && shows(&f, "Default button"));
+    assert!(
+        shows(&f, "Use default · From main settings (B / East)") && shows(&f, "Default button")
+    );
     click_last(&mut f, "X / West");
     f.settle();
     let x = Target::To(i64::from(BUTTON_MAP[2]));
@@ -184,25 +196,131 @@ fn a_paddle_is_remapped_for_a_pc_and_back_to_its_own_button_for_a_game() {
     f.settle();
     open_remapping(&mut f);
     assert_eq!(f.l.controller_scope, ControllerScope::Game(pc));
+    press_control(&mut f, Point::Button(PADDLE1));
     assert_eq!(row_words(&f, "Paddle 1"), ["X / West"]);
     assert!(line_under(&f, "Paddle 1").contains(&"Set for this PC"));
     click_value(&mut f, "Paddle 1", "X / West");
-    assert!(shows(&f, "Set for this PC (X / West)"));
+    assert!(shows(&f, "Use default · Set for this PC (X / West)"));
     click_last(&mut f, "Default button");
     f.settle();
     assert_eq!(remap(&f, PADDLE1), Some(Target::Own));
     assert_eq!(row_words(&f, "Paddle 1"), ["Default button"]);
-    assert!(line_under(&f, "Paddle 1").contains(&"For this game"));
+    assert!(line_under(&f, "Paddle 1").contains(&"Custom for this game"));
     let played = f.l.edit_layers().resolve(KEY, f.pads.mappings.get(KEY));
     assert_eq!(played.buttons[PADDLE1], None, "its own button");
 
     // Following the PC again leaves nothing behind.
     click_value(&mut f, "Paddle 1", "Default button");
-    click_last(&mut f, "Set for this PC (X / West)");
+    click_last(&mut f, "Use default · Set for this PC (X / West)");
     f.settle();
     assert!(f.l.edit_maps.is_empty());
     let played = f.l.edit_layers().resolve(KEY, f.pads.mappings.get(KEY));
     assert_eq!(played.buttons[PADDLE1], Some(BUTTON_MAP[2]));
+}
+
+#[test]
+fn two_presses_on_the_picture_are_a_single_edit_at_every_scope() {
+    for level in 0..3 {
+        let (mut f, _) = with_paddles();
+        let pc = f.hosts.list[0].id;
+        match level {
+            0 => f.l.open_controllers(ControllerScope::Main, &f.pads),
+            1 => {
+                f.l.open_host_settings(pc, &f.hosts.list[0]);
+                open_remapping(&mut f);
+            }
+            _ => {
+                f.l.open_app_settings(pc, &f.hosts.list[0], game_one());
+                open_remapping(&mut f);
+            }
+        }
+        f.settle();
+        assert!(!shows(&f, "Left stick X") && !shows(&f, "Right stick Y"));
+        let original = f.l.controller_mapping.clone();
+        press_control(&mut f, Point::Button(0));
+        assert_eq!(f.l.controller_mapping, original);
+        assert!(f.l.edit_maps.is_empty());
+        assert!(shows(&f, "Choose what A / South sends."));
+        press_control(&mut f, Point::Button(3));
+        let flag = BUTTON_MAP[3];
+        if level == 0 {
+            let mut expected = original;
+            expected.buttons[0] = Some(flag);
+            assert_eq!(f.l.controller_mapping, expected);
+            assert!(f.l.edit_maps.is_empty());
+        } else {
+            assert_eq!(f.l.controller_mapping, original);
+            assert_eq!(remap(&f, 0), Some(Target::To(flag.into())));
+            assert_eq!(remap(&f, 3), None);
+        }
+        assert!(shows(&f, "Y / North"));
+        press_control(&mut f, Point::Trigger(0));
+        press_control(&mut f, Point::Trigger(1));
+        let merged =
+            f.l.edit_layers()
+                .resolve(KEY, Some(&f.l.controller_mapping));
+        assert_eq!(merged.axes, [1, 2, 3, 4, 6, 6]);
+        assert_eq!(merged.buttons[0], Some(flag));
+        assert!(shows(&f, "Right trigger → Left trigger"));
+    }
+}
+
+#[test]
+fn a_short_screen_names_the_assignment_in_the_pads_own_labels() {
+    for (brand, from, to) in [
+        (PadBrand::Xbox, "A / South", "Y / North"),
+        (PadBrand::Nintendo, "B", "X"),
+        (PadBrand::PlayStation, "×", "△"),
+    ] {
+        let (mut f, _) = with_paddles();
+        f.size = vec2(1280.0, 720.0);
+        f.pads.pads[0].brand = brand;
+        f.l.open_controllers(ControllerScope::Main, &f.pads);
+        f.settle();
+        press_control(&mut f, Point::Button(0));
+        assert!(shows(&f, &format!("Choose what {from} sends.")));
+        press_control(&mut f, Point::Button(3));
+        assert!(shows(&f, &format!("{from} → {to}")));
+        assert_eq!(f.l.controller_mapping.buttons[0], Some(BUTTON_MAP[3]));
+    }
+}
+
+#[test]
+fn a_stick_shows_just_its_own_axes_and_back_cancels_the_first_press() {
+    let (mut f, _) = with_paddles();
+    f.l.open_controllers(ControllerScope::Main, &f.pads);
+    f.settle();
+    let original = f.l.controller_mapping.clone();
+    press_control(&mut f, Point::Button(7));
+    assert!(shows(&f, "Left stick X") && shows(&f, "Left stick Y"));
+    assert!(!shows(&f, "Right stick Y"));
+    f.press(egui::Key::Escape);
+    assert_eq!(f.l.screen, Screen::Controllers);
+    assert_eq!(f.l.controller_mapping, original);
+    assert!(!shows(&f, "Left stick X"));
+    press_control(&mut f, Point::Button(7));
+    click_value(&mut f, "Left stick Y", "Left stick Y");
+    click_last(&mut f, "Right stick X (inverted)");
+    f.settle();
+    assert_eq!(f.l.controller_mapping.axes, [1, -3, 3, 4, 5, 6]);
+    assert_eq!(f.l.controller_mapping.buttons, original.buttons);
+}
+
+#[test]
+fn keyboard_can_choose_a_named_control_and_changing_models_discards_an_unfinished_edit() {
+    let (mut f, _) = with_paddles();
+    f.l.open_controllers(ControllerScope::Main, &f.pads);
+    f.settle();
+    f.ctx.memory_mut(|m| m.request_focus(Point::Button(2).id()));
+    f.frame(Vec::new());
+    assert!(f.ctx.memory(|m| m.has_focus(Point::Button(2).id())));
+    f.press(egui::Key::Enter);
+    assert!(shows(&f, "Choose what X / West sends."));
+    f.l.edit_controller("other".into(), "Other".into(), None);
+    f.settle();
+    press_control(&mut f, Point::Button(0));
+    assert!(f.l.controller_mapping.buttons.iter().all(Option::is_none));
+    assert!(shows(&f, "Choose what A / South sends."));
 }
 
 #[test]
@@ -212,6 +330,7 @@ fn an_axis_is_remapped_for_a_game() {
     f.l.open_app_settings(pc, &f.hosts.list[0], game_one());
     f.settle();
     open_remapping(&mut f);
+    press_control(&mut f, Point::Trigger(0));
     click_value(&mut f, "Left trigger", "Left trigger");
     click_last(&mut f, "Right trigger");
     f.settle();
@@ -306,11 +425,11 @@ fn a_game_under_a_pc_with_remaps_does_not_say_it_uses_the_main_settings() {
     f.hosts.list[0].record.save_pc_maps(maps);
     f.l.open_app_settings(pc, &f.hosts.list[0], game_one());
     f.settle();
-    assert!(shows(&f, "Using inherited settings"), "{:?}", f.drawn);
+    assert!(shows(&f, "Using defaults"), "{:?}", f.drawn);
     // A profile sits under the PC: the remaps of the game opened before are none of its.
     f.l.go(Screen::ProfileSettings(1));
     f.settle();
-    assert!(!shows(&f, "Using inherited settings"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Using defaults"), "{:?}", f.drawn);
 }
 
 #[test]
@@ -383,7 +502,7 @@ fn reset_mapping_clears_only_this_scope() {
 
 /// Whether the focus is in the row of `label`.
 fn focus_in_row(f: &Frames, label: &str) -> bool {
-    let at = f.placed.iter().find(|(t, ..)| t == label).unwrap().1;
+    let at = f.placed.iter().rfind(|(t, ..)| t == label).unwrap().1;
     f.ctx
         .memory(|m| m.focused())
         .and_then(|id| f.ctx.read_response(id))
@@ -414,10 +533,7 @@ fn a_pressed_paddle_finds_its_row() {
             f.l.controller_held.clear();
             f.settle();
         }
-        assert!(shows(
-            &f,
-            "Press a back paddle, Share or the touchpad on the controller to jump to its row."
-        ));
+        assert!(shows(&f, "Press a control on the picture to change it."));
         let focused = focus_in_row;
         assert!(!focused(&f, "Paddle 1"), "scope {scope}");
         held.store(0, Ordering::Relaxed);
@@ -429,6 +545,77 @@ fn a_pressed_paddle_finds_its_row() {
         held.store(1, Ordering::Relaxed);
         f.settle();
         assert!(focused(&f, "Paddle 2"), "scope {scope}");
+    }
+}
+
+#[test]
+#[ignore = "writes PNGs; set NIGHTJAR_SHOTS"]
+fn controller_picture_screenshots() {
+    use crate::config::{Language, Theme};
+    use crate::theme;
+    let Some(dir) = std::env::var_os("NIGHTJAR_SHOTS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, width, height, brand, theme, lang) in [
+        (
+            "night-xbox",
+            1280,
+            800,
+            PadBrand::Xbox,
+            Theme::Dark,
+            Language::English,
+        ),
+        (
+            "day-playstation-de",
+            1280,
+            720,
+            PadBrand::PlayStation,
+            Theme::Light,
+            Language::German,
+        ),
+        (
+            "oled-nintendo-ja",
+            3840,
+            2160,
+            PadBrand::Nintendo,
+            Theme::Oled,
+            Language::Japanese,
+        ),
+        (
+            "narrow-steam",
+            420,
+            860,
+            PadBrand::Xbox,
+            Theme::Dark,
+            Language::English,
+        ),
+    ] {
+        let (mut f, _) = with_paddles();
+        f.size = vec2(width as f32, height as f32);
+        f.l.settings.theme = theme;
+        f.l.settings.high_contrast = width == 420;
+        f.l.settings.language = lang;
+        if lang == Language::Japanese
+            && let Some(path) = std::env::var_os("NIGHTJAR_SHOTS_JA_FONT")
+        {
+            let font = egui::FontData::from_owned(std::fs::read(path).unwrap());
+            f.ctx
+                .data_mut(|d| d.insert_temp(theme::fonts_key(), crate::strings::Lang::Ja));
+            f.ctx.set_fonts(theme::definitions(theme::SystemFonts {
+                regular: Some(font.clone()),
+                semibold: Some(font),
+                ..Default::default()
+            }));
+        }
+        f.pads.pads[0].brand = brand;
+        if width == 420 {
+            f.pads.pads[0].name = "Steam Deck".into();
+        }
+        f.l.open_controllers(ControllerScope::Main, &f.pads);
+        f.settle();
+        press_control(&mut f, Point::Button(0));
+        f.shoot(&dir, name);
     }
 }
 

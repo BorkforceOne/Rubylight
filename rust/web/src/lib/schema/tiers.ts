@@ -2,7 +2,7 @@
 // Tier lists are generated from rust/core/config/settings.toml into tiers.gen.ts.
 import { ALWAYS_ON, DIAGNOSTICS, GAMES_PAGE_KEY_SET, MAIN_KEYS } from './tiers.gen';
 
-export { GAMES_PAGE_KEYS, GAMES_PAGE_KEY_SET } from './tiers.gen';
+export { AUTOMATIC_KEYS, GAMES_PAGE_KEYS, GAMES_PAGE_KEY_SET } from './tiers.gen';
 
 const HOME_KEY_SET: ReadonlySet<string> = new Set(MAIN_KEYS);
 

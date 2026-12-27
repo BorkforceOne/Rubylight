@@ -26,16 +26,12 @@ pub(super) use surface::SurfaceLine;
 pub(super) use unseen::Unseen;
 
 /// The end of a stream whose packed 4:4:4 pictures cannot be shown.
-const PACKED_UNSHOWN: &str = en(
-    "This device cannot display 4:4:4 full color for this stream. Turn off 4:4:4 full color in Settings, then restart the stream.",
-);
+const PACKED_UNSHOWN: &str = en("This device can’t display this stream in full color.");
 /// Toast when AI enhancement fails mid-stream.
 #[cfg_attr(not(windows), allow(dead_code))]
 const AI_ENHANCE_UNAVAILABLE: &str = en("AI enhancement is unavailable; using bilinear scaling.");
 /// Stream end notice when PyroWave pictures cannot be shown.
-const PYROWAVE_UNSHOWN: &str = en(
-    "PyroWave pictures cannot be shown on this device. Choose another Video codec in Settings, then start the stream again.",
-);
+const PYROWAVE_UNSHOWN: &str = en("This device can’t display PyroWave video.");
 
 /// What the toast says when the PC did not confirm a requested size or frame rate in time:
 /// automatic quality stops only where it was on for the stream.

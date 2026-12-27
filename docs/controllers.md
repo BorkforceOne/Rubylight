@@ -35,15 +35,23 @@ With the installer's optional **Steam Deck and DualSense USB audio and haptics**
 
 **Emulator motion server (DSU)** (off by default) lets Cemu, Dolphin, Citra and other emulators read each streamed controller's gyroscope and accelerometer. Turn it on only when you use such an emulator ([Motion server for emulators](configuration.md#motion-server-for-emulators-dsu)).
 
-## The couch menu
+## Remap a button
 
-Hold L3+R3, press Ctrl+Alt+Backspace or hold the top-left corner of the screen to open a menu drawn into the stream, in any Moonlight client: **Back to game**, **Disconnect**, **End session** and **Close game**. It matches the console's look: a highlighted card for the focused row, switches for on/off settings and sliders for values, sharp at 720p, 1080p and 4K ([Couch menu](configuration.md#couch-menu)).
+On Nightjar desktop, open **Settings → Controller → Button remapping** and choose your controller. On the picture, select the button you press, then the button the game should receive. Select a stick for its click or either axis. For triggers, choose the trigger in the game first and then the physical trigger. Open **Controller test** to check the result.
+
+For one game, open its page and choose **Stream settings → Controller**. **Use default** removes your change for that control.
+
+## The Couch menu
+
+In Moonlight, hold **L3+R3**, press **Ctrl+Alt+Backspace** or hold the top-left corner of the screen to open the [Couch menu](configuration.md#couch-menu). Choose **Back to game** to return, or choose a [session action](configuration.md#session-actions) to leave or quit.
+
+In Nightjar, the Control Center keeps common actions on the first page. **More** opens the other controls, including **PC → Couch menu**. The wheel provides shortcuts into the Control Center.
 
 ## Keyboard, mouse, touch and pen
 
-- **Keyboard.** Keys map with the layout the device reports. On a phone or tablet, the device's keyboard opens when a text field on the PC gets the focus.
+- **Keyboard.** To swap individual keys, open [Key remapping](configuration.md#keyboard-touch-pen-and-cursor) in the console. Keys map with the layout the device reports. On a phone or tablet, the device's keyboard opens when a text field on the PC gets the focus.
 - **Mouse.** With the USB driver installed, the mouse is a virtual USB mouse that games and anti-cheat read like a real one; without it, Rubylight uses Windows' input injection, which some games ignore ([Virtual mouse and touchpad](virtual-mouse.md)).
-- **Touchpad.** A tablet's or laptop's touchpad in Nightjar becomes a Windows precision touchpad, so two-finger scroll and three- and four-finger gestures work.
+- **Touchpad.** A tablet's or laptop's touchpad in Nightjar becomes a Windows precision touchpad, so two-finger scroll and three- and four-finger gestures work. On a Mac, **Native touchpad gestures → Exclusive** asks macOS to send supported swipes only to the PC while the stream has focus and captures the mouse. Opening the stream menu, releasing the mouse or switching windows gives swipes back to macOS. Some gestures stay reserved by macOS. Nightjar leaves your system preferences unchanged.
 - **Touch and pen** reach Windows as touch and pen. **Touch input mode** can turn touches into a mouse or a trackpad instead.
 - **Cursor.** A device that draws the cursor itself moves the pointer at its display's native refresh rate without waiting for a video round trip. This works on Rubylight's virtual display driver (`idd-push`, including `capture = auto` on virtual displays) with hardware cursor separation as well as Desktop Duplication, sending cursor shapes (`0x5540`/`0x5541`) and live normalized positions (`0x5542`) across Nightjar Desktop (including Captured mouse mode), Nightjar Android and WebRTC browsers. When RTX HDR or RTX Video runs on a virtual display, the cursor separates before enhancement so it stays crisp and bright. With other capture methods or an older virtual display driver, the OS cursor stays in the video.
 

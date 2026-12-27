@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">高级</string>
-    <string name="settings_advanced_summary">解码、兼容性与封面</string>
+    <string name="settings_section_advanced">专家</string>
+    <string name="settings_advanced_summary">视频编解码器、解码和兼容性</string>
     <string name="settings_section_debug">调试</string>
     <string name="settings_debug_summary">故障排查与诊断</string>
     <string name="settings_custom">自定义</string>

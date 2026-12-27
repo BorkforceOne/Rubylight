@@ -139,6 +139,7 @@ public class ConsoleHomeActivity extends LibraryActivity {
     }, this::followFormSoon);
     /** Grid or rows, by store or not, the card size: the stored choice, else this device's look. */
     private HomeView view;
+    private GameClips clips;
     private HomeModel model = HomeModel.empty();
     /** What {@link #model} was made from: the hero's Play reads it as the game's page reads its own. */
     private ConsoleSnapshot shownSnapshot = ConsoleSnapshot.empty();
@@ -270,6 +271,7 @@ public class ConsoleHomeActivity extends LibraryActivity {
         // scroll, and the list takes the finger's down to stop it, so the tap never reached Play. Keys still focus the list.
         list.setFocusableInTouchMode(false);
         feed = new HostFeed(this, this);
+        clips = new GameClips(this, feed, null);
         pairingBanner = findViewById(R.id.home_pairing_banner);
         pairingBanner.setOnClickListener(v -> hostActions.approvePairing(waitingToPair));
         setupCard = findViewById(R.id.home_setup_card);
@@ -489,6 +491,9 @@ public class ConsoleHomeActivity extends LibraryActivity {
             }
             @Override public void onHeroPlay(HomeModel.GameCard card) { playHero(card); }
             @Override public void onHeroWake(HomeModel.GameCard card) { GameOpener.wakeAndPlay(opener, card); }
+            @Override public String playingOn(HomeModel.GameCard card) {
+                return HomeHero.playingOn(card, feed.host(card.hostUuid), shownSnapshot);
+            }
             @Override public boolean resumes(HomeModel.GameCard card) {
                 ComputerDetails pc = feed.host(card.hostUuid);
                 return pc != null && HomeHero.modelOf(card, pc, shownSnapshot).resumes();
@@ -705,6 +710,7 @@ public class ConsoleHomeActivity extends LibraryActivity {
         shown = false;
         CoverGlide.end(this);
         tipCard.pause();
+        gameActions.pauseAndPlay.cancel();
         if (transfersButton != null) { transfersButton.run(); transfersButton = null; }
         destinations.pause();
         pairingWatch.pause();
@@ -881,6 +887,7 @@ public class ConsoleHomeActivity extends LibraryActivity {
                 return;
             }
             shownSnapshot = snapshot;
+            clips.offerRecent();
             this.model = model;
             if (capsule != null) {
                 capsule.show(model);

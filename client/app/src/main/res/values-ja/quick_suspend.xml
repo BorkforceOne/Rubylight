@@ -10,8 +10,8 @@
     <string name="quick_suspend_refused_busy">ゲームの起動中または終了中です。しばらくしてからもう一度お試しください。</string>
     <string name="quick_suspend_refused_nothing">いま PC が一時停止できるゲームはありません。</string>
     <string name="quick_suspend_refused_failed">PC はゲームを一時停止または再開できませんでした。一時停止したものはできるだけ早く再開します。</string>
-    <string name="title_auto_quick_suspend">スリープ時にゲームを自動一時停止</string>
-    <string name="summary_auto_quick_suspend">電源ボタンでこのデバイスをスリープにすると PC 上のゲームを自動で一時停止し、ロック解除時に再接続して再開します。PC 側で「クイック一時停止」をオンにする必要があります（長時間のスリープでは、「一時停止中のディスプレイの維持時間」を「アプリが終了するまで」に設定してください）。ゲームを動かし続けたい場合はオフにしてください。</string>
+    <string name="title_auto_quick_suspend">スリープ時に一時停止</string>
+    <string name="summary_auto_quick_suspend">電源ボタンでこのデバイスをスリープさせると PC のゲームを一時停止し、ロック解除時に再接続して再開します。</string>
     <string name="quick_suspend_not_paused_for_sleep">この端末がスリープしたとき、PC はゲームを一時停止しませんでした。</string>
     <string name="quick_suspend_not_paused_for_sleep_named">ゲームは一時停止されていません：PC でチート対策ソフト（%1$s）が動作中</string>
 </resources>

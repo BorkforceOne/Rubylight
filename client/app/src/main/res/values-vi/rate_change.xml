@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">Bộ mã hóa của PC không chạy được ở mức này, nên stream vẫn giữ như cũ.</string>
     <string name="stream_rate_change_reason_superseded">Một thay đổi mới hơn đã thay thế nó.</string>
     <string name="stream_rate_change_reason_other">PC không áp dụng được.</string>
-    <string name="stream_rate_change_auto_stopped">Đã dừng điều chỉnh tốc độ bit theo mất gói cho stream này: PC đã từ chối một thay đổi. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">Đã dừng điều chỉnh tốc độ bit theo mất gói cho stream này: không gửi được một thay đổi đến PC.</string>
+    <string name="stream_rate_change_auto_stopped">Nightjar đã ngừng tự động điều chỉnh tốc độ bit cho phiên phát này. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">PC không nhận được yêu cầu đổi tốc độ bit nên chế độ “Tự động” đã tắt cho phiên phát này.</string>
     <string name="stream_rate_change_no_answer">PC không phản hồi thay đổi.</string>
-    <string name="stream_rate_change_auto_no_answer">Đã dừng điều chỉnh tốc độ bit theo mất gói cho stream này: PC không phản hồi một thay đổi.</string>
-    <string name="summary_rate_change_bitrate">Giảm tốc độ bit ngay khi rớt khung hình và tăng lại khi mạng thông thoáng, thay cho Tốc độ bit thích ứng. Cần PC hỗ trợ.</string>
+    <string name="stream_rate_change_auto_no_answer">PC không phản hồi yêu cầu đổi tốc độ bit nên chế độ “Tự động” đã tắt cho phiên phát này.</string>
+    <string name="summary_rate_change_bitrate">Chế độ “Tự động” giảm tốc độ bit khi rớt khung hình và tăng lại khi kết nối tốt hơn.</string>
 </resources>

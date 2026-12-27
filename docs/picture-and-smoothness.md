@@ -27,12 +27,12 @@ A setting you change by hand always wins over the preset ([Stream presets](confi
 By default each device gets a **virtual display** of its own, at the device's resolution and refresh rate (including explicit **480 Hz** and **1000 Hz** VRR modes with low idle GPU load), on Windows 11 23H2 and later. Games open on it, and the PC's monitors turn off while you stream so games can't open on them; when the stream ends, your monitors, modes and Windows DPI scales come back as you left them.
 
 - **Virtual display as the main screen.** With **Extend (make stream primary)**, the virtual display stays the main screen: when Windows changes the displays by itself, the stream puts it back within about a second. A main screen you pick yourself in Windows stays yours.
-- **Keep your monitors on.** Choose an **Extend** layout under **Settings → Picture → Streamed display → Monitor layout while streaming**, or **Stay on** under **Monitors while streaming** on **Essentials**. Games may then open on a monitor instead of the stream.
-- **Stream a monitor instead.** Set **Virtual display** on **Settings → Essentials** to **Off (use physical monitor)**. The monitor switches to the device's resolution and the stream's frame rate where it has that mode, and back afterwards; to leave it exactly as it is, set **Physical monitor action** (**Settings → Picture → Streamed display**) to **Do nothing**.
-- **Switch monitors live.** Press `Ctrl+Alt+Shift+F1`–`F12` during a primary desktop or game stream (with keyboard permission, outside the couch menu, background sessions and single-window capture) to switch capture across active monitors without disconnecting or dropping held modifier keys; joined guests follow automatically ([Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor)).
+- **Keep your monitors on.** Choose an **Extend** layout under **Settings → Picture → Streamed display → Monitor layout while streaming**, or **Stay on** under **Monitors while streaming** on **Quick settings**. Games may then open on a monitor instead of the stream.
+- **Stream a monitor instead.** Set **Virtual display** on **Settings → Quick settings → Picture** to **Off (use physical monitor)**. The monitor switches to the device's resolution and the stream's frame rate where it has that mode, and back afterwards; to leave it exactly as it is, set **Physical monitor action** (**Settings → Picture → Streamed display**) to **Do nothing**.
+- **Switch monitors live.** Press `Ctrl+Alt+Shift+F1`–`F12` during a primary desktop or game stream (with keyboard permission, outside the Couch menu, background sessions and single-window capture) to switch capture across active monitors without disconnecting or dropping held modifier keys; joined guests follow automatically ([Keyboard, touch, pen and cursor](configuration.md#keyboard-touch-pen-and-cursor)).
 - **Zero-latency client-side cursor.** On Rubylight's virtual display driver (`idd-push` / `auto`) and Desktop Duplication, the host separates the hardware cursor and streams live cursor shapes and positions (`0x5540`–`0x5542`) so Nightjar Desktop (including Captured mouse mode), Nightjar Android and WebRTC browsers draw your pointer locally at your display's native refresh rate. When RTX HDR or RTX Video runs on a virtual display, the cursor separates before enhancement so it stays crisp and bright.
 - **One device, its own choice.** Nightjar can ask, for each PC, for the virtual display alone, beside your monitors, or none.
-- **Stream a game's window.** **Capture target** (**Settings → Picture → Capture**) can be **App window only**, or **App window (display when unfocused)** (`window_focus`): the game's window while it is in front, and the whole display while you Alt+Tab or click outside it, without restarting the stream. A game or a device can have its own choice ([The app's window in place of a display](configuration.md#the-apps-window-in-place-of-a-display)).
+- **Stream a game's window.** **Capture target** (**Settings → Expert → Capture**) can be **App window only**, or **App window (display when unfocused)** (`window_focus`): the game's window while it is in front, and the whole display while you Alt+Tab or click outside it, without restarting the stream. A game or a device can have its own choice ([The app's window in place of a display](configuration.md#the-apps-window-in-place-of-a-display)).
 
 If the monitors stay off after a stream, **Advanced → Troubleshoot → Displays → Restore** brings the saved layout back ([Displays and RTSS](configuration.md#displays-and-rtss), [Monitors stay on, or the display layout does not return](troubleshooting.md#monitors-stay-on-or-the-display-layout-does-not-return)).
 
@@ -49,14 +49,16 @@ If the monitors stay off after a stream, **Advanced → Troubleshoot → Display
 
 ## An unsteady network
 
-Rubylight protects the stream by itself:
+With **Bitrate** set to **Auto**, Nightjar can use recent connection measurements to choose a starting rate. It can also adjust a stuttering stream and show what changed with **Undo**. A lower bitrate can smooth playback at the cost of fine detail. A fixed bitrate keeps your choice.
+
+Rubylight also adjusts the stream as it runs.
 
 - When frames are lost beyond what error correction repairs, it lowers the bitrate to what the link carried, and returns to your rate once the link is clean again. A link that carries the stream is never touched ([Lower bitrate when the link cannot carry it](configuration.md#lower-bitrate-when-the-link-cannot-carry-it)). With **Adaptive bitrate** on **On (packet loss and latency)**, packet-arrival congestion control also spots standing queues from stream startup before loss begins.
 - Devices that say they are on Wi-Fi or mobile data get bounded adaptive packet pacing from the first frame, and wired H.264/HEVC/AV1 streams on `auto` pacing that hit sustained loss hand over to adaptive pacing from 2× bitrate and probe back up cleanly without cutting bitrate.
 - Video and audio are marked so Wi-Fi sends them first. Turn **Prioritize stream traffic (DSCP)** off only for a router that mishandles marked packets ([DSCP](configuration.md#prioritize-stream-traffic-dscp)).
 - A device that chooses its own error correction, such as Nightjar, adds recovery data where the link loses packets ([Error correction chosen by the device](configuration.md#error-correction-chosen-by-the-device)).
 
-If the stream still stutters, lower the bitrate on the device, use a cable or 5 GHz Wi-Fi, and read [The stream breaks up, drops or times out on the network](troubleshooting.md#the-stream-breaks-up-drops-or-times-out-on-the-network). The stream card on **Home** shows what the host changed and why.
+If the stream still stutters, try a cable or 5 GHz Wi-Fi and read [The stream breaks up, drops or times out on the network](troubleshooting.md#the-stream-breaks-up-drops-or-times-out-on-the-network). The stream card on **Home** shows what the host changed and why.
 
 ## NVIDIA extras
 

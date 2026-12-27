@@ -10,8 +10,8 @@
     <string name="quick_suspend_refused_busy">Das Spiel startet oder wird beendet. Versuche es gleich noch einmal.</string>
     <string name="quick_suspend_refused_nothing">Gerade läuft kein Spiel, das der PC pausieren kann.</string>
     <string name="quick_suspend_refused_failed">Der PC konnte das Spiel nicht pausieren oder fortsetzen. Was er pausiert hat, setzt er fort, sobald er kann.</string>
-    <string name="title_auto_quick_suspend">Spiel im Ruhezustand automatisch pausieren</string>
-    <string name="summary_auto_quick_suspend">Pausiert das Spiel auf dem PC automatisch, wenn du dieses Gerät mit der Ein-/Aus-Taste in den Ruhezustand versetzt. Beim Entsperren verbindet es sich neu und setzt das Spiel fort. Erfordert „Schnelles Pausieren“ auf dem PC (stelle dort für die Nacht „Zeitlimit für pausiertes Display“ auf „Bis die App geschlossen wird“); aus lassen, wenn Spiele weiterlaufen sollen.</string>
+    <string name="title_auto_quick_suspend">Im Ruhezustand pausieren</string>
+    <string name="summary_auto_quick_suspend">Wenn du das Gerät mit der Ein/Aus-Taste in den Ruhezustand versetzt, pausiert das Spiel auf dem PC. Beim Entsperren verbindet sich Nightjar erneut und setzt das Spiel fort.</string>
     <string name="quick_suspend_not_paused_for_sleep">Der PC hat das Spiel nicht pausiert, als dieses Gerät in den Ruhezustand ging.</string>
     <string name="quick_suspend_not_paused_for_sleep_named">Spiel nicht pausiert: Auf dem PC läuft ein Anti-Cheat (%1$s).</string>
 </resources>

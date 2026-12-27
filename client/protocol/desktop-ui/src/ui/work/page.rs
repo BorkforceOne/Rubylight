@@ -165,7 +165,7 @@ impl Launcher {
         ui.scope(|ui| {
             ui.set_max_width(width);
             let guidance = trf(
-                "On {}, open Workstations → Device access and check access for this device.",
+                "On {}, open Work → Device access and check this device’s permissions.",
                 &[&pc.display_name()],
             );
             let mut lines = vec![Line::facts(guidance)];
@@ -224,9 +224,7 @@ fn without_session(pc: &Host) -> (&'static str, &'static str) {
     } else if pc.work_available() && offers_control {
         (
             tr("No active Work session"),
-            tr(
-                "Work is available on this PC, but no controller is attached yet. Check again to refresh.",
-            ),
+            tr("Work is available on this PC and no device is connected yet."),
         )
     } else {
         (

@@ -115,19 +115,19 @@ public class PreferencesLowFixesTest {
     }
 
     @Test
-    public void aau63_consoleModePreferenceAndSimpleProfilePersistAsynchronouslyWithoutCommitErrors() {
+    public void aau63_startScreenAndSimpleProfilePersistAsynchronouslyWithoutCommitErrors() {
         Context context = RuntimeEnvironment.getApplication();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         prefs.edit().clear().commit();
 
-        ConsoleModePreference consolePref = new ConsoleModePreference(context, null);
-        consolePref.setKey(HomeSettings.PREF_KEY);
-        assertTrue(ReflectionHelpers.callInstanceMethod(consolePref, "persistBoolean",
-                ReflectionHelpers.ClassParameter.from(boolean.class, false)));
+        SharedPreferences.Editor start = prefs.edit();
+        StartScreenChoice.save(prefs, start, StartScreenChoice.PCS);
+        start.apply();
         assertFalse(prefs.getBoolean(HomeSettings.PREF_KEY, true));
 
-        assertTrue(ReflectionHelpers.callInstanceMethod(consolePref, "persistBoolean",
-                ReflectionHelpers.ClassParameter.from(boolean.class, true)));
+        start = prefs.edit();
+        StartScreenChoice.save(prefs, start, StartScreenChoice.HOME);
+        start.apply();
         assertTrue(prefs.getBoolean(HomeSettings.PREF_KEY, false));
 
         assertTrue(SimpleProfile.apply(context, SimpleProfile.PICTURE, "best"));

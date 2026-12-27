@@ -36,6 +36,8 @@ mod ndl;
 #[cfg(target_os = "linux")]
 mod net_test;
 #[cfg(target_os = "linux")]
+mod network;
+#[cfg(target_os = "linux")]
 mod opus;
 #[cfg(target_os = "linux")]
 mod pads;

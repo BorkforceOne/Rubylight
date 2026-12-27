@@ -4,7 +4,8 @@
 //! over HTTPS and keeps the [`cache::Record`] on disk. Desktop calls it directly, Android through
 //! [`json::call`].
 //!
-//! Without keys nothing is asked: [`job::Keys::any`] is false and the apps start no job.
+//! Without keys the apps start no background job. A player can ask [`steam_store`] directly
+//! for the public facts of one game the PC identified by its Steam app id.
 //!
 //! The services' documentation it follows: SteamGridDB API v2 (`https://www.steamgriddb.com/api/v2`)
 //! and the IGDB API (`https://api-docs.igdb.com`), which authenticates with a Twitch client ID and
@@ -20,6 +21,7 @@ pub mod names;
 pub mod pace;
 pub mod redact;
 pub mod services;
+pub mod steam_store;
 
 #[cfg(test)]
 mod tests;

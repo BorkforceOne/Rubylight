@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">Nâng cao</string>
-    <string name="settings_advanced_summary">Giải mã, tương thích và ảnh bìa</string>
+    <string name="settings_section_advanced">Chuyên gia</string>
+    <string name="settings_advanced_summary">Bộ mã hóa video, giải mã và khả năng tương thích</string>
     <string name="settings_section_debug">Gỡ lỗi</string>
     <string name="settings_debug_summary">Khắc phục sự cố và chẩn đoán</string>
     <string name="settings_custom">Tùy chỉnh</string>

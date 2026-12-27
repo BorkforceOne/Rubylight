@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Адаптивный битрейт</string>
     <string name="lower_bitrate_pc">По умолчанию ПК</string>
-    <string name="lower_bitrate_lost">Агрессивный</string>
-    <string name="lower_bitrate_keep">Выкл. (фиксированный битрейт)</string>
-    <string name="summary_lower_bitrate">Выкл. (фиксированный битрейт) может зависать в слабой сети. По умолчанию ПК снижает битрейт при потере пакетов; Агрессивный снижает заранее, чтобы избежать рывков.</string>
+    <string name="lower_bitrate_keep">Фиксированный битрейт</string>
     <string name="title_back_button">Кнопка «Назад»</string>
     <string name="back_button_back">Назад</string>
     <string name="back_button_menu">Центр управления</string>

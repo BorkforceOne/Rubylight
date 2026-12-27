@@ -84,7 +84,7 @@ test('a Steam account reads as its name, and one device can leave Steam as it is
     const group = lib.CASCADE_GROUPS.filter(({ id }) => id === 'steam');
     const html = render(Cards, { props: { id: 'x', groups: group, onset: () => {},
       layers: layers({ device: { steam_account: 'none' }, host: { steam_account: accounts[0].id } }).slice(2) } }).body;
-    assert.match(html, /Inherit: Mia/);
+    assert.match(html, /Use default · Mia/);
     assert.match(html, /<option value="none" selected[^>]*>Leave Steam as it is/);
   } finally {
     steamAccounts.list = null;
@@ -126,7 +126,7 @@ test('what a crash or an unfinished change left behind is named once, with a way
       assert.match(draw({}), /<button[^>]*>[\s\S]*Clear/);
     }
     // It is about the PC, not about one device or game.
-    assert.doesNotMatch(draw({ inherit: 'Inherit: Mia' }), /Clear/);
+    assert.doesNotMatch(draw({ inherit: 'Use default · Mia' }), /Clear/);
   } finally {
     steamAccounts.left = null;
   }
@@ -171,17 +171,32 @@ test('values read in words, and a control stores what the host reads', () => {
   assert.equal(lib.shown(hdr, 'force_off'), 'Always off');
   assert.equal(lib.shown(lock, true), 'On');
   assert.equal(lib.shown(lock, 'false'), 'Off');
-  assert.equal(lib.shown(bitrate, 40000), '40000 Kbps');
+  assert.equal(lib.shown(bitrate, 40000), '40 Mbps');
   assert.equal(lib.shown(fec, 10), '10%');
   assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 1), 'Off');
   assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 2), 'Enabled');
   assert.equal(lib.shown(lib.cascadeSetting('dd_manual_resolution'), ''), 'Not set');
   assert.equal(lib.controlText(lock, false), 'off');
   assert.equal(lib.controlText(lock, undefined), '');
-  assert.equal(lib.controlText(bitrate, 40000), '40000');
+  assert.equal(lib.controlText(bitrate, 40000), '40');
   assert.equal(lib.storedValue(lock, 'on'), true);
   assert.equal(lib.storedValue(lock, 'off'), false);
-  assert.equal(lib.storedValue(bitrate, ' 40000 '), 40000);
+  assert.equal(lib.storedValue(bitrate, ' 40 '), 40000);
+  assert.equal(lib.rangeError(bitrate, '0.0005'), 'Enter at most three decimal places.');
+  const pacing = lib.cascadeSetting('packet_pacing');
+  for (const raw of [1, 1001, 27070, 37123, 120000]) {
+    const field = String(raw / 1000);
+    assert.equal(lib.controlText(bitrate, raw), field);
+    assert.equal(lib.storedValue(bitrate, field), raw);
+    assert.equal(lib.controlText(pacing, String(raw)), field);
+    assert.equal(lib.storedValue(pacing, field), String(raw));
+    assert.equal(lib.shown(pacing, String(raw)), field + ' Mbps');
+  }
+  for (const named of ['auto', 'always', 'off']) {
+    assert.equal(lib.rangeError(pacing, named), '');
+    assert.equal(lib.storedValue(pacing, named), named);
+  }
+  assert.notEqual(lib.rangeError(pacing, '7.0007'), '');
   assert.equal(lib.storedValue(hdr, 'force_on'), 'force_on');
   assert.equal(lib.storedValue(hdr, ''), undefined, 'empty clears the layer');
   assert.equal(lib.rangeError(fec, '250'), 'Enter a number from 0 to 80.');
@@ -193,9 +208,12 @@ test('values read in words, and a control stores what the host reads', () => {
   assert.equal(lib.rangeError(rate, '59.9401'), 'Enter at most three decimal places.');
   assert.equal(lib.rangeError(rate, '59.94'), '');
   const resolution = lib.cascadeSetting('dd_manual_resolution');
-  assert.equal(lib.rangeError(resolution, '1920*1080'), 'Enter WIDTHxHEIGHT, for example 2560x1440.');
+  assert.equal(lib.rangeError(resolution, '1920*1080'), 'Enter a resolution such as 2560 × 1440.');
   assert.equal(lib.rangeError(resolution, '100x100'), 'Enter a width from 320 to 7680 and a height from 200 to 4320.');
   assert.equal(lib.rangeError(resolution, '2560x1440'), '');
+  assert.equal(lib.rangeError(resolution, '2560 × 1440'), '');
+  assert.equal(lib.storedValue(resolution, '2560 × 1440'), '2560x1440');
+  assert.equal(lib.controlText(resolution, '2560x1440'), '2560 × 1440');
   assert.equal(lib.setCount(['max_bitrate', 'hevc_mode', 'av1_mode'], { max_bitrate: 1, hevc_mode: '', av1_mode: '0' }), 2);
 });
 
@@ -207,14 +225,14 @@ test('a row says what applies instead and which layer that comes from, and offer
     onset: () => {},
   } }).body;
   assert.equal((out.match(/<article class="row[^"]*"/g) ?? []).length, 4);
-  // Its own value: what "Reset to inherited" would lead back to stands beside it.
-  assert.equal((out.match(/Reset to inherited/g) ?? []).length, 1);
-  assert.match(out, /id="c-max_bitrate-label"[^>]*>Maximum bitrate<\/h4>[\s\S]*?Inherit: 40000 Kbps \(Living room TV\)/);
-  assert.match(out, /value="80000"/);
+  // Its own value: what "Use default" would lead back to stands beside it.
+  assert.equal((out.match(/<button[^>]*class="reset[^"]*"/g) ?? []).length, 1);
+  assert.match(out, /id="c-max_bitrate-label"[^>]*>Maximum bitrate<\/h4>[\s\S]*?Use default · 40 Mbps \(Living room TV\)/);
+  assert.match(out, /value="80"/);
   // The others follow the next layer that sets a value, named unless it is the host.
-  assert.match(out, /placeholder="Inherit: 10% \(This game\)"/);
-  assert.match(out, /<option value=""[^>]*>Inherit: Always off \(Living room TV\)<\/option>/);
-  assert.match(out, /<option value=""[^>]*>Inherit: On<\/option>/);
+  assert.match(out, /placeholder="Use default · 10% \(This game\)"/);
+  assert.match(out, /<option value=""[^>]*>Use default · Always off \(Living room TV\)<\/option>/);
+  assert.match(out, /<option value=""[^>]*>Use default · On<\/option>/);
   assert.match(out, /<label class="visually-hidden[^"]*" for="c-max_bitrate">Maximum bitrate for This game, this device<\/label>/);
   assert.match(out, /Stream and codec[\s\S]*?4 settings, 1 set here/);
 });
@@ -223,12 +241,14 @@ test('the rows skip what a page already offers, and say so when the host cannot 
   const props = { id: 'c', layers: layers({ host: null }), onset: () => {} };
   const all = render(Cards, { props }).body;
   assert.equal((all.match(/<article class="row/g) ?? []).length, lib.CASCADE_KEYS.length);
-  assert.doesNotMatch(all, /Inherit:/, 'no value is claimed before the host answered');
+  assert.doesNotMatch(all, /Use default ·/, 'no value is claimed before the host answered');
   const skipped = render(Cards, { props: { ...props, skip: ['frame_limiter_fps_limit'] } }).body;
   assert.equal((skipped.match(/<article class="row/g) ?? []).length, lib.CASCADE_KEYS.length - 1);
   const failed = render(Cards, { props: { ...props, hostError: 'timeout' } }).body;
-  assert.match(failed, /The host’s settings could not be read/);
-  assert.match(failed, /Overrides can still be set\./);
+  assert.match(failed, /The PC’s default settings are unavailable\./);
+  assert.match(failed, /<details[^>]*><summary[^>]*>Details<\/summary>.*timeout/);
+  assert.equal((failed.match(/<article class="row/g) ?? []).length, lib.CASCADE_KEYS.length);
+  assert.match(failed, /<input[^>]*id="c-max_bitrate"[^>]*>/);
 });
 
 test('each page writes only its own layer, through its own save', () => {
@@ -279,12 +299,12 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
     'device-overrides': { tv: {} },
   });
   const overridesHtml = render(DeviceOverrides, { props: { draft } }).body;
-  assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?Inherit: On \(This game\)/);
-  assert.match(overridesHtml, /RTX HDR[\s\S]*?Inherit: On \(This game\)/);
-  assert.match(overridesHtml, /Display phase lock[\s\S]*?Inherit: On \(This game\)/);
+  assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?Use default · On \(This game\)/);
+  assert.match(overridesHtml, /RTX HDR[\s\S]*?Use default · On \(This game\)/);
+  assert.match(overridesHtml, /Display phase lock[\s\S]*?Use default · On \(This game\)/);
 });
 
-test('the game page opens with a cover-lit header: launcher, name, state, stream profile and quick actions', () => {
+test('the game page opens with a cover-lit header: launcher, name, state, game activity and quick actions', () => {
   const facts = studio.studioFacts({ name: 'Portal 2', 'device-overrides': { tv: {}, deck: {} }, 'capture-window': 'window', 'not-installed': true });
   assert.deepEqual(facts.map(fact => fact.text), ['Not installed', 'Streams its window', '2 device profiles']);
   assert.equal(facts[0].tone, 'warn');
@@ -294,7 +314,7 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   assert.match(out, /<h1[^>]*>Portal 2<\/h1>/);
   assert.match(out, /Steam/);
   assert.match(out, /Running/);
-  assert.match(out, /<ul class="facts[^"]*" aria-label="Stream profile">/);
+  assert.match(out, /<ul class="facts[^"]*" aria-label="Game activity">/);
   // The cover and the light it throws. The router morphs the first one, so the real cover leads; neither
   // is read out, the heading names the game, and the page does not link to itself.
   assert.equal((out.match(/data-cover="steam-620"/g) ?? []).length, 2);
@@ -306,8 +326,9 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   assert.match(render(Header, { props: { name: 'Notepad' } }).body, /Your own app/);
   const page = source('library/AppEditor.svelte');
   assert.match(page, /\{#if isNew\}\s*<PageHeader title="New app"/);
-  assert.match(page, /<GameStudioHeader[\s\S]*?facts=\{studioFacts\(draft\.saved\)\}/);
-  assert.match(page, /<Button icon="image" onclick=\{editCover\}>Edit cover<\/Button>/);
+  assert.match(page, /<GameStudioHeader[\s\S]*?facts=\{gameActivity\(draft\.saved, history\)\}/);
+  assert.match(page, /<Button icon="edit" expanded=\{editOpen\}/);
+  assert.match(page, /<Button icon="settings" expanded=\{streamOpen\}/);
   assert.match(page, /<Panel id="cover" title="Cover">/);
   assert.doesNotMatch(source('library/GameStudioHeader.svelte'), /backdrop-filter/);
 });

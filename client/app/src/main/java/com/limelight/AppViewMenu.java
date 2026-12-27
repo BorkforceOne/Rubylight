@@ -324,6 +324,10 @@ final class AppViewMenu {
                 // Display a confirmation dialog first
                 UiHelper.displayQuitConfirmationDialog(view, () -> {
                     if (!choice.ready(true)) return;
+                    if (!choice.shown.sameQuit(view.computer, choice.selected)) {
+                        GameAction.say(view, R.string.library_replace_changed);
+                        return;
+                    }
                     view.suspendGridUpdates = true;
                     ServerHelper.doQuit(view, view.computer, choice.selected, view.managerBinder, () -> {
                         // Trigger a poll immediately
@@ -334,10 +338,10 @@ final class AppViewMenu {
                 return true;
 
             case VIEW_DETAILS_ID:
-                Dialog.displayDialog(view, view.getString(R.string.title_details),
+                Dialog.displayInformation(view, view.getString(R.string.title_details),
                         view.getString(R.string.app_details, app.app.getAppName(),
                                 view.getString(app.app.isHdrSupported() ? R.string.yes : R.string.app_hdr_unknown),
-                                app.app.getAppId()), false);
+                                app.app.getAppId()));
                 return true;
 
             case HIDE_APP_ID:

@@ -144,6 +144,7 @@ pub struct CoverChoice {
     /// The game whose covers show.
     pub game: Option<Found>,
     pub listing: Listing,
+    pub show_provider_setup: bool,
     pub covers: Vec<ListedCover>,
     /// Why no more covers come at the moment, with some of them here.
     pub late: Option<Why>,
@@ -182,6 +183,7 @@ impl CoverChoice {
             games: Vec::new(),
             game: None,
             listing: Listing::Searching,
+            show_provider_setup: false,
             covers: Vec::new(),
             late: None,
             search: None,

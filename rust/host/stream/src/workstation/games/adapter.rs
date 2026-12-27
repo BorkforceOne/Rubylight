@@ -2,7 +2,7 @@
 //! after it, and the loop that carries its stream. What touches Windows sits
 //! behind [`Screen`], [`Sound`] and [`Pads`].
 
-use super::{PrivateGames, Refusal};
+use super::{IsolatedStart, PrivateGames, Refusal};
 use crate::{
     controller_sessions,
     nvhttp::{release_parked_pads, wait_for_teardown},
@@ -75,8 +75,8 @@ pub struct Adapter<D, S, P> {
     port: Port,
     vet: Vet,
     kept: AtomicBool,
-    /// The start under way. Never held across a wait.
-    starting: Mutex<Option<Starting>>,
+    /// The latest attempt and whether it is still opening. Never held across a wait.
+    start: Mutex<Option<Start>>,
     /// The last start of a game. Nobody else can have one here.
     player: Mutex<Player>,
 }
@@ -90,9 +90,8 @@ struct Player {
     exe: String,
 }
 
-struct Starting {
-    /// The client, not only its device: a second screen counts for itself.
-    client: String,
+struct Start {
+    launch: IsolatedStart,
     /// Its device quit meanwhile, so nothing of the game may stay.
     quit: bool,
 }
@@ -106,11 +105,14 @@ impl<D: Screen + 'static, S: Sound + Send + 'static, P: Pads + Send + 'static> D
     for Named<'_, D, S, P>
 {
     fn drop(&mut self) {
-        let start = self.0.starting().take();
-        if let Some(start) = start
-            && start.quit
-        {
-            self.0.plays().quit(device_uuid(&start.client));
+        let quit = {
+            let mut last = self.0.start();
+            let start = last.as_mut().expect("the named launch");
+            start.launch.opening = false;
+            start.quit.then(|| start.launch.clone())
+        };
+        if let Some(launch) = quit {
+            self.0.quit_at(&launch.client, &launch.id);
         }
     }
 }
@@ -224,13 +226,13 @@ where
             port,
             vet,
             kept: AtomicBool::new(false),
-            starting: Mutex::default(),
+            start: Mutex::default(),
             player: Mutex::default(),
         })
     }
 
-    fn starting(&self) -> MutexGuard<'_, Option<Starting>> {
-        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
+    fn start(&self) -> MutexGuard<'_, Option<Start>> {
+        self.start.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn player(&self) -> MutexGuard<'_, Player> {
@@ -473,7 +475,7 @@ where
     }
 
     fn busy(&self) -> bool {
-        if self.starting().is_some() {
+        if self.start().as_ref().is_some_and(|s| s.launch.opening) {
             return true;
         }
         match self.plays.try_lock() {
@@ -487,8 +489,8 @@ where
     fn check(&self, h: &Shared, client: &Client, game: &Game) -> Result<(), Refusal> {
         entry(&Self::app(h, game.id())?)?;
         let device = device_uuid(&client.uuid);
-        if let Some(start) = &*self.starting() {
-            return Err(if device_uuid(&start.client) == device {
+        if let Some(start) = self.start().as_ref().filter(|s| s.launch.opening) {
+            return Err(if device_uuid(&start.launch.client) == device {
                 Refusal::Closing
             } else {
                 Refusal::OtherPlayer
@@ -526,12 +528,17 @@ where
         };
         launch.isolated = true;
         {
-            let mut starting = self.starting();
-            if starting.is_some() {
+            let mut last = self.start();
+            if last.as_ref().is_some_and(|s| s.launch.opening) {
                 bail!(Refusal::Closing);
             }
-            *starting = Some(Starting {
-                client: launch.client.uuid.clone(),
+            *last = Some(Start {
+                launch: IsolatedStart {
+                    app_id: launch.app_id,
+                    client: launch.client.uuid.clone(),
+                    id: launch.id.clone(),
+                    opening: true,
+                },
                 quit: false,
             });
         }
@@ -675,10 +682,16 @@ where
         self.port.clone()
     }
 
-    fn quit(&self, client: &str) -> bool {
+    fn latest_start(&self) -> Option<IsolatedStart> {
+        let start = self.start().as_ref()?.launch.clone();
+        (start.opening || self.busy()).then_some(start)
+    }
+
+    fn quit_at(&self, client: &str, expected: &str) -> bool {
         // A start can take long, so its own thread cleans up behind it.
-        if let Some(start) = &mut *self.starting() {
-            let mine = device_uuid(&start.client) == device_uuid(client);
+        if let Some(start) = self.start().as_mut().filter(|s| s.launch.opening) {
+            let mine = expected == start.launch.id
+                && device_uuid(&start.launch.client) == device_uuid(client);
             if mine {
                 start.quit = true;
                 self.gate.stop();
@@ -686,12 +699,23 @@ where
             return mine;
         }
         // Without waiting for somebody else's game to close.
-        let mine = self.player().device == device_uuid(client);
-        mine && self.plays().quit(device_uuid(client))
+        if self.player().device != device_uuid(client) {
+            return false;
+        }
+        let mut plays = self.plays();
+        let current = self
+            .start()
+            .as_ref()
+            .is_some_and(|s| s.launch.id == expected);
+        current && plays.quit(device_uuid(client))
     }
 
     fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool {
-        let stopped = self.starting().as_ref().is_some_and(|s| may(&s.client));
+        // The check and the stop belong to the same start.
+        let last = self.start();
+        let stopped = last
+            .as_ref()
+            .is_some_and(|s| s.launch.opening && may(&s.launch.client));
         if stopped {
             self.gate.stop();
         }

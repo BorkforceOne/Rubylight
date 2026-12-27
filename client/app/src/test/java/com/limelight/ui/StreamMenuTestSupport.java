@@ -27,7 +27,8 @@ final class StreamMenuTestSupport {
     static ComputerDetails nativeApiHost() {
         ComputerDetails host = TestHosts.details("rubylight-serverinfo.xml");
         host.caps = TestHosts.caps("<root status_code=\"200\"><RustHostVersion>3.0.0</RustHostVersion>"
-                + "<PairStatus>1</PairStatus><NativeApiVersion>1</NativeApiVersion></root>");
+                + "<PairStatus>1</PairStatus><NativeApiVersion>1</NativeApiVersion>"
+                + "<GameQuitTarget>73.73234ea1-70ad-4b79-b664-bdc2bd42bdf1.0</GameQuitTarget></root>");
         return host;
     }
 
@@ -37,6 +38,8 @@ final class StreamMenuTestSupport {
 
     static StreamMenu.Options options(ComputerDetails host, NvApp.Role role) {
         StreamMenu.Options options = new StreamMenu.Options(role, host);
+        options.gameQuitTarget = host.caps.gameQuitTarget();
+        options.nativeRestorePc = options.gameQuitTarget.canRestorePc();
         // As NvConnection decides: the host's input permission, never for Remote Monitor.
         options.canSendInput = role != NvApp.Role.REMOTE_MONITOR && host.hasPermission(ComputerDetails.PERMISSION_INPUT);
         options.webUiAddress = true;

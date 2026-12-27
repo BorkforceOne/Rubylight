@@ -102,14 +102,14 @@
       {/if}
     </div>
     <Button size="sm" {busy} disabled={stopping} onclick={() => ondisconnect(stream)}>
-      Disconnect<span class="visually-hidden"> {stream.device_name}</span>
+      Leave<span class="visually-hidden"> on {stream.device_name}</span>
     </Button>
   </header>
 
   <ul class="spec">
     <li class="num">
-      {stream.width}×{stream.height} at {stream.fps} fps{#if stream.display_width && stream.display_height && (stream.display_width !== stream.width || stream.display_height !== stream.height)}
-        (display {stream.display_width}×{stream.display_height}){/if}
+      {stream.width} × {stream.height} at {stream.fps} fps{#if stream.display_width && stream.display_height && (stream.display_width !== stream.width || stream.display_height !== stream.height)}
+        (display {stream.display_width} × {stream.display_height}){/if}
     </li>
     <li>{codec}</li>
     {#if color}<li>{color}</li>{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from './FailureText.svelte';
   import { flip } from 'svelte/animate';
   import { lasting, leave } from '../lib/design/reveal';
   import { dismiss, overflow, pauseToast, resumeToast, toasts } from '../lib/feedback.svelte';
@@ -21,7 +22,7 @@
       onfocusin={() => pauseToast(toast.id)}
       onfocusout={() => resumeToast(toast.id)}
     >
-      <span>{toast.message}</span>
+      {#if toast.detail}<FailureText title={toast.message} detail={toast.detail} />{:else}<span>{toast.message}</span>{/if}
       {#if toast.count > 1}<span class="count" aria-label={`Repeated ${toast.count} times`}>×{toast.count}</span>{/if}
       <button aria-label="Dismiss" onclick={() => dismiss(toast.id)}><Icon name="x" size={14} /></button>
     </div>
@@ -40,6 +41,8 @@
     gap: var(--space-2);
     z-index: var(--z-toast);
     width: min(380px, calc(100vw - 32px));
+    max-height: calc(100dvh - var(--dock-space, 0px) - 2 * var(--space-4));
+    overflow-y: auto;
   }
   .toast {
     display: flex;

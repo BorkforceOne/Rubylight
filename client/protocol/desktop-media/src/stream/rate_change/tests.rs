@@ -288,7 +288,7 @@ fn the_menu_asks_only_for_what_changed_and_shows_every_answer() {
     );
     assert_eq!(
         answer.toast.as_deref(),
-        Some("Bitrate limited to 30000 kbps: the PC’s limit.")
+        Some("Bitrate limited to 30 Mbps: the PC’s limit.")
     );
     assert_eq!(
         (answer.bitrate_kbps, answer.fps_millihz),
@@ -319,7 +319,7 @@ fn the_menu_asks_only_for_what_changed_and_shows_every_answer() {
     );
     assert_eq!(
         answer.toast.as_deref(),
-        Some("Bitrate set to 50000 kbps. Frame rate set to 119.880 fps.")
+        Some("Bitrate set to 50 Mbps. Frame rate set to 119.880 fps.")
     );
     assert_eq!(answer.fps_millihz, Some(119_880));
 
@@ -377,7 +377,7 @@ fn the_menu_asks_only_for_what_changed_and_shows_every_answer() {
     );
     assert_eq!(
         answer.toast.as_deref(),
-        Some("Bitrate auf 10000 kbit/s gesetzt.")
+        Some("Bitrate auf 10 Mbps gesetzt.")
     );
 }
 
@@ -554,7 +554,7 @@ fn a_result_that_comes_after_a_later_requests_keeps_that_ones_bitrate() {
     );
     assert_eq!(
         older.toast.as_deref(),
-        Some("Bitrate set to 30000 kbps. Frame rate set to 120 fps."),
+        Some("Bitrate set to 30 Mbps. Frame rate set to 120 fps."),
         "still said"
     );
     assert_eq!(
@@ -727,6 +727,44 @@ fn never_keep_my_bitrate_sends_the_streams_bitrate_once_and_only_when_chosen() {
 }
 
 #[test]
+fn live_bitrate_discards_only_unsent_steps_before_a_frame_rate_change() {
+    let mut rates = RateChange::new(20_000, 60_000, false, 0, 0);
+    rates.menu_kbps = 23_000;
+    rates.discard_slider_step();
+    assert_eq!(rates.menu_kbps, 20_000);
+    rates.menu_kbps = 24_000;
+    let pending = rates.menu_change(100).unwrap();
+    rates.menu_kbps = 28_000;
+    rates.discard_slider_step();
+    assert_eq!(rates.menu_kbps, pending.bitrate_kbps);
+    rates.menu_fps = 90.0;
+    let fps = rates.menu_change(200).unwrap();
+    assert_eq!((fps.bitrate_kbps, fps.fps_millihz), (0, 90_000));
+}
+
+#[test]
+fn live_bitrate_can_return_to_auto_after_keep_without_unblocking_the_query() {
+    let mut rates = RateChange::new(25_000, 60_000, true, 20_000, 0);
+    let query = rates.query_request(0);
+    rates.set_hint_floor_kbps(10_000);
+    assert!(rates.keep_now(1).is_none());
+    assert!(!rates.hint_active() && rates.kept());
+    rates.release();
+    rates.set_hint_enabled(true, 2);
+    assert!(rates.hint_active() && !rates.kept());
+    assert!(rates.bitrate_locked() && rates.tick(&stats(1, 10.0)).is_none());
+    rates.result(&answered(&query, 24_000), 2000);
+    assert!(rates.takeover_request(2001).is_none());
+    let request = (3..15).find_map(|s| rates.tick(&stats(s, 10.0))).unwrap();
+    assert!((10_000..=20_000).contains(&request.bitrate_kbps));
+    rates.set_hint_enabled(false, 16_000);
+    assert!(!rates.hint_active());
+    let mut manual_only = RateChange::new(25_000, 60_000, false, 0, 0);
+    manual_only.set_hint_enabled(true, 1);
+    assert!(!manual_only.hint_active());
+}
+
+#[test]
 fn keep_my_bitrate_in_the_menu_sends_once_the_bitrate_the_player_chose_or_the_streams() {
     // Absent on a PC that did not take this stream's rate changes.
     assert_eq!(keep_switch(None, false), None);
@@ -854,13 +892,18 @@ fn the_takeover_goes_out_with_the_first_tick_that_saw_video_and_the_start_rules_
     assert!(!own_lowering_at_start(false, false, false, true, true));
     assert!(own_lowering_at_start(false, false, true, true, true));
     // A reconnect sends the takeover again for Never and for a bitrate the player chose.
-    assert!(takeover_at_start(true, false, false));
-    assert!(takeover_at_start(false, true, false));
-    assert!(
-        !takeover_at_start(false, true, true),
-        "Lower it sooner steers it"
-    );
-    assert!(!takeover_at_start(false, false, false));
+    for lower in [
+        LowerBitrate::Off,
+        LowerBitrate::Keep,
+        LowerBitrate::WhenFramesLost,
+    ] {
+        for manual in [false, true] {
+            let rates = RateChange::for_session(25_000, 60_000, lower, 0, manual, None);
+            assert_eq!(rates.kept(), manual || lower.keeps());
+            assert_eq!(rates.hint_active(), !manual && lower.client_hints());
+            assert_eq!(rates.hint_available(), lower.client_hints());
+        }
+    }
 }
 
 /// The PC's answer to the query: the stream's bitrate as it counts it, nothing changed. Rubylight
@@ -1167,15 +1210,42 @@ fn a_frame_rate_picked_before_the_answer_goes_out_at_once_and_leaves_the_bitrate
 #[test]
 fn a_reconnect_after_the_player_chose_a_bitrate_sends_that_bitrate_whatever_the_pc_answers() {
     // The player's 30000 came from this PC's own answers, so it is in the PC's unit already.
-    let mut rates = RateChange::new(30_000, 60_000, false, 0, 0);
-    rates.chosen_before(30_000);
-    rates.keep_bitrate();
+    let mut rates = RateChange::for_session(30_000, 60_000, LowerBitrate::Off, 0, true, None);
     let query = rates.query_request(0);
     rates.result(&answered(&query, 22_488), 100);
     assert_eq!(
         rates.takeover_on_tick(true, 1000).map(|r| r.bitrate_kbps),
         Some(30_000)
     );
+}
+
+#[test]
+fn a_confirmed_manual_rate_outlives_adjust_sooner_on_reconnect_until_auto_is_chosen() {
+    let lower = LowerBitrate::WhenFramesLost;
+    let mut first = RateChange::for_session(20_000, 60_000, lower, 0, false, None);
+    assert!(first.hint_active());
+    first.set_hint_enabled(false, 1);
+    first.menu_kbps = 35_000;
+    let slider = first.menu_change(2).unwrap();
+    let confirmed = first.result(&applied(&slider, 32_000), 3).by_hand.unwrap();
+    assert_eq!(confirmed, 32_000);
+
+    // Neither an old automatic cut nor the PC's query answer may replace the confirmed choice.
+    let mut rates = RateChange::for_session(confirmed, 60_000, lower, 0, true, Some(8_000));
+    assert!(!rates.hint_active() && rates.hint_available() && rates.kept());
+    let query = rates.query_request(0);
+    assert!(rates.takeover_on_tick(true, 50).is_none());
+    rates.result(&answered(&query, 24_000), 100);
+    let keep = rates.takeover_on_tick(true, 1_000).unwrap();
+    assert_eq!(keep.bitrate_kbps, confirmed);
+    rates.result(&applied(&keep, confirmed), 1_100);
+    assert!((2..30).all(|s| rates.tick(&stats(s, 10.0)).is_none()));
+    assert_eq!(rates.menu_kbps, confirmed);
+    assert!(rates.takeover_on_tick(true, 30_000).is_none());
+
+    rates.release();
+    rates.set_hint_enabled(true, 30_000);
+    assert!((31..50).find_map(|s| rates.tick(&stats(s, 10.0))).is_some());
 }
 
 #[test]

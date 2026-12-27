@@ -44,7 +44,7 @@ test('graphics card inventory remains available when display enumeration fails',
 
 test('GPU enumeration failures are shown independently of connected displays', () => {
   const html = graphicsControl({ gpus: null, gpu_error: 'GPU query failed' });
-  assert.match(html, /Could not list graphics cards: GPU query failed/);
+  assert.match(html, /Could not list graphics cards\.[\s\S]*<details(?![^>]*open)[\s\S]*GPU query failed/);
   assert.doesNotMatch(html, /value="Intel\(R\) HD Graphics 530"/);
 });
 

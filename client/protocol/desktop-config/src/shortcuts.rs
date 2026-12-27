@@ -160,7 +160,7 @@ impl Action {
             Self::Screenshot => en("Save a screenshot"),
             Self::StreamControls => en("Control Center"),
             Self::StreamShortcuts => en("Shortcuts & help"),
-            Self::Disconnect => en("Disconnect"),
+            Self::Disconnect => en("Leave"),
             Self::Capture => en("Free or capture the mouse"),
             Self::MouseMode => en("Switch mouse mode"),
             Self::MouseModeLock => en("Lock or unlock the mouse mode"),
@@ -426,7 +426,11 @@ impl Chord {
         let mut caps = Vec::with_capacity(4);
         if self.ctrl {
             if macos {
-                caps.push(Cow::Borrowed(if self.command { "Cmd" } else { "Control" }));
+                caps.push(Cow::Borrowed(if self.command {
+                    "Cmd"
+                } else {
+                    en("Control")
+                }));
             } else {
                 caps.push(Cow::Borrowed(en("Ctrl")));
             }
@@ -450,11 +454,20 @@ impl Chord {
         )))
     }
 
+    /// The Apple Control key has its own printed name. The translation
+    /// for the Work access level with the same spelling is a verb.
+    pub fn keycap(cap: &str) -> &str {
+        match cap {
+            "Control" => cap,
+            _ => tr(cap),
+        }
+    }
+
     /// The chord as text in the language in use: "Ctrl+Alt+Shift+Q" ("Strg+Alt+Umschalt+Q").
     pub fn text(self) -> String {
         self.caps()
             .iter()
-            .map(|cap| tr(cap))
+            .map(|cap| Self::keycap(cap))
             .collect::<Vec<_>>()
             .join("+")
     }
@@ -684,7 +697,7 @@ pub fn hotkey_error_text_for(error: &HotkeyError, macos: bool) -> String {
         HotkeyError::Reserved if macos => tr("macOS keeps this combination.").into(),
         HotkeyError::Reserved => tr("Windows or Linux keeps this combination.").into(),
         HotkeyError::Typing => tr("This combination is for typing.").into(),
-        HotkeyError::LastWayOut => tr("Keep a hotkey for Control Center or Disconnect.").into(),
+        HotkeyError::LastWayOut => tr("Keep a hotkey for Control Center or Leave.").into(),
         HotkeyError::UnsupportedKey(key) => trf("Unsupported key: {}", &[key]),
         HotkeyError::RepeatedKey(key) => trf("Repeated key: {}", &[key]),
         // The page lists only the desktop's own actions; these name a bug, in English.

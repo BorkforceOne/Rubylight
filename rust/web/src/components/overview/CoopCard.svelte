@@ -62,7 +62,7 @@
 
 {#snippet endAction()}
   <Button variant="danger" size="sm" icon="stop" busy={running === 'end'} disabled={running !== null && running !== 'end'} onclick={end}>
-    {background ? 'End stream' : 'End co-op'}
+    Quit game
   </Button>
 {/snippet}
 

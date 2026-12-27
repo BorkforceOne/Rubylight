@@ -3,6 +3,7 @@ package com.limelight.nvstream;
 import com.limelight.binding.audio.SpatialSound;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.FecChoice;
+import com.limelight.nvstream.http.GameQuitTarget;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.preferences.HostDisplayChoice;
 import com.limelight.utils.WiredLink;
@@ -36,6 +37,8 @@ public class ConnectionContext {
     // This is the sessionUrl0 tag from /resume and /launch
     public String streamAddress;
     public String rtspSessionUrl;
+    // From this launch or resume only. A later PC poll may already describe a different game.
+    public volatile GameQuitTarget gameQuitTarget = GameQuitTarget.LEGACY;
     // The host's launch warning (<clientWarning>, <clientWarningMessage>), already cleaned; null for none.
     public String launchWarningCode;
     public String launchWarningMessage;

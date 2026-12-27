@@ -34,7 +34,7 @@ struct Question {
     view: QuestionView,
     /// The app Nightjar quits first; None where the PC closes it for the launch once confirmed
     /// (`App::pending_replace`).
-    quits: Option<i32>,
+    quits: Option<(i32, hosts::QuitTarget)>,
 }
 
 /// Split screen while it runs.
@@ -682,27 +682,17 @@ impl App {
         else {
             return;
         };
-        let (title, body, replace) = if quits.is_some() {
-            (
-                trf("Quit {} and start {}?", &[&running, &app]),
-                tr("Unsaved progress in the running game is lost.").to_owned(),
-                strings::en("Quit and start"),
-            )
-        } else {
-            (
-                trf("Close {} and start {}?", &[&running, &app]),
-                match played_on {
-                    Some(device) => trf(
-                        "{} is playing on {}. That stream ends, and unsaved progress is lost.",
-                        &[&running, &device],
-                    ),
-                    None => tr("The PC asks before it closes the running app. Unsaved progress in it is lost.").to_owned(),
-                },
-                strings::en("Close and start"),
-            )
-        };
+        let can_pause = quits.is_none()
+            && self
+                .pending_replace
+                .as_ref()
+                .is_some_and(|p| p.pause_and_play.is_some());
+        let (title, body) = ui::replacement_text(app, running, played_on, can_pause);
         let (mut answers, mut chosen) =
-            ui::split_screen::answers(&host.ui_view(), running, replace);
+            ui::split_screen::answers(&host.ui_view(), running, strings::en("Quit game"));
+        if can_pause {
+            answers.insert(0, (Answer::PauseAndPlay, tr("Pause and play").to_owned()));
+        }
         if played_on.is_some() {
             // Resuming it here would take it from the other device, which this does not ask.
             answers.retain(|(answer, _)| !matches!(answer, Answer::Resume(_)));
@@ -724,7 +714,7 @@ impl App {
                     answers,
                     chosen,
                 },
-                quits,
+                quits: quits.map(|app| (app, host.quit_target())),
             });
         }
         self.split_hold_inputs(true);
@@ -743,7 +733,7 @@ impl App {
             return;
         };
         match (answer, question.quits) {
-            (Answer::Cancel, _) => {
+            (Answer::Cancel, _) | (Answer::PauseAndPlay, Some(_)) => {
                 eprintln!("nightjar: split screen: the side's start was cancelled");
                 self.pending_replace = None;
                 self.split_side_gone(None);
@@ -753,12 +743,13 @@ impl App {
                 split.setup.sides[side.index()].app = app;
                 self.start_split_side(side);
             }
+            (Answer::PauseAndPlay, None) => self.command(Command::PauseAndPlay),
             (Answer::Replace, None) => self.command(Command::ConfirmReplace),
-            (Answer::Replace, Some(named)) => {
+            (Answer::Replace, Some((named, target))) => {
                 let (host, app) = (split.side(side).host, split.side(side).app);
                 if self.hosts.get(host).and_then(|h| h.running_app()) == Some(named) {
                     self.pending_launch = Some((host, app));
-                    self.hosts.quit_app(host);
+                    self.hosts.quit_app(host, target);
                 } else {
                     // It runs another one by now, or none: start over with what it runs.
                     self.start_split_side(side);
@@ -2247,7 +2238,7 @@ impl App {
         );
         if left_for == Some(LeftFor::Quit) {
             self.quitting_on_leave = Some((host, ended.app().name.clone()));
-            self.hosts.quit_app(host);
+            self.hosts.quit_app(host, ended.quit_target());
         }
         let split = self.split.as_mut().expect("split screen");
         let (stop, teardown) = ended.finish(window, &mut split.other_pads);

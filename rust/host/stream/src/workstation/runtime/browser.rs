@@ -753,7 +753,7 @@ impl<D: ChildDesktop> Engine<D> {
                     vec![json!({"id":"apps", "label":"Shared applications", "kind":"apps"})];
                 if caps.desktop_presentation {
                     presentations.push(
-                        json!({"id":"desktop","label":"Full workstation desktop","kind":"desktop"}),
+                        json!({"id":"desktop","label":"Full private desktop","kind":"desktop"}),
                     );
                 }
                 let mut shares = Vec::new();

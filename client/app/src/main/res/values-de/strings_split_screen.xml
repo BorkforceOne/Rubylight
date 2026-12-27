@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Nebeneinander</string>
     <string name="split_screen_top_bottom">Übereinander</string>
     <string name="split_screen_layout_help">Nebeneinander teilt den Bildschirm in der Mitte senkrecht, übereinander teilt ihn waagerecht.</string>
-    <string name="split_screen_resolution_own">Eigene des Bildschirms (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Eigene des Bildschirms (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">Die des ganzen Bildschirms: Jede Seite streamt die Hälfte davon.</string>
     <string name="split_screen_share">Bitrate-Aufteilung</string>
     <string name="split_screen_pick_pc">PC wählen</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Tastatur und Maus</string>
     <string name="split_screen_to_side_by_side">Nebeneinander anordnen</string>
     <string name="split_screen_to_top_bottom">Übereinander anordnen</string>
-    <string name="split_screen_end_side">Diese Seite beenden</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.limelight.preferences;
 
 import android.content.Context;
+import android.preference.PreferenceManager;
 import android.view.Display;
 
 import com.limelight.R;
@@ -14,6 +15,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The settings a stream tip ({@link com.limelight.tips.TipCalls}) compares and changes. It writes one value of one PC's
@@ -38,6 +40,22 @@ public final class TipSettings {
             HOST_AV1_10BIT = 0x20000;
 
     private TipSettings() { }
+
+    // Keep the exact value supplied by setup or an Auto row. Older installs have no such
+    // record, so even a stored value identical to today's default stays the player's.
+    static final String AUTO_FPS = "stream_auto_default_fps";
+    static final String AUTO_PACING = "stream_auto_default_pacing";
+    static final String AUTO_HDR = "stream_auto_default_hdr";
+
+    private static boolean automatic(Map<String, ?> prefs, String key, String seeded) {
+        Object value = prefs.get(key);
+        return value == null || value.equals(prefs.get(seeded));
+    }
+
+    /** A selection in the picker counts even if Android skips writing the same value again. */
+    static void picked(Context context, String seeded) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit().remove(seeded).apply();
+    }
 
     /** What a change replaced: this PC's one value before it, which may be none, and the value written. */
     public static final class Undo {
@@ -66,6 +84,12 @@ public final class TipSettings {
 
         public JSONObject json() throws JSONException {
             return new JSONObject().put("pc", pc).put("field", field.name()).put("before", before).put("written", written);
+        }
+
+        /** A card that was left open must never consume the next change's Undo. */
+        public boolean matches(Undo saved) {
+            return saved != null && field == saved.field && pc.equals(saved.pc)
+                    && before.equals(saved.before) && written.equals(saved.written);
         }
     }
 
@@ -132,6 +156,19 @@ public final class TipSettings {
         PreferenceConfiguration config = forPc(context, pcUuid, null, null);
         TipCalls.Here here = new TipCalls.Here();
         here.settings = mark(config);
+        here.autoBitrate = config.automaticBitrate && !config.keepBitrate;
+        here.autoCodec = config.videoFormat == PreferenceConfiguration.FormatOption.AUTO;
+        // An explicit choice at any layer wins, even when it happens to equal the default.
+        Map<String, ?> prefs = PreferenceManager.getDefaultSharedPreferences(context).getAll();
+        if (config.layers != null) {
+            here.autoFrameRate = here.autoBitrate && followsFrameRate(prefs, config);
+            here.autoPacing = here.autoBitrate && !config.vrr && !config.ultraLowLatency
+                    && automatic(prefs, PreferenceConfiguration.FRAME_PACING_PREF_STRING, AUTO_PACING)
+                    && config.layers.source(HostStreamProfile.Field.PACING) == StreamLayers.Source.MAIN;
+            here.autoHdr = config.enableHdr && config.hdrFormat == HdrFormatChoice.AUTO
+                    && automatic(prefs, PreferenceConfiguration.ENABLE_HDR_PREF_STRING, AUTO_HDR)
+                    && config.layers.source(HostStreamProfile.Field.HDR) == StreamLayers.Source.MAIN;
+        }
         int panel = Math.round(PreferenceConfiguration.panelMaxRefreshRate(context));
         for (String preset : context.getResources().getStringArray(R.array.fps_values)) {
             int rate = Integer.parseInt(preset);
@@ -144,6 +181,17 @@ public final class TipSettings {
         if (!config.vrr) here.pacings.addAll(Arrays.asList(PACING_NAMES));
         here.usualKbps = config.automaticBitrateKbps();
         return here;
+    }
+
+    /** No refresh rate selected in the main, network, PC or per-game settings. */
+    public static boolean followsFrameRate(Context context, PreferenceConfiguration config) {
+        return config.layers != null
+                && followsFrameRate(PreferenceManager.getDefaultSharedPreferences(context).getAll(), config);
+    }
+
+    private static boolean followsFrameRate(Map<String, ?> prefs, PreferenceConfiguration config) {
+        return config.layers.source(HostStreamProfile.Field.REFRESH) == StreamLayers.Source.MAIN
+                && automatic(prefs, PreferenceConfiguration.FPS_PREF_STRING, AUTO_FPS);
     }
 
     private static List<Integer> screenHz(Display display) {
@@ -170,13 +218,25 @@ public final class TipSettings {
 
     /** Writes the change into the PC's own settings. Null when it cannot be written; then nothing changed. */
     public static Undo apply(Context context, String pcUuid, TipCalls.Change change) {
+        Undo undo = prepare(context, pcUuid, change);
+        return undo != null && apply(context, undo) ? undo : null;
+    }
+
+    /** Build the exact way back before touching the PC's settings. */
+    public static Undo prepare(Context context, String pcUuid, TipCalls.Change change) {
         HostStreamProfile value = new HostStreamProfile();
         HostStreamProfile.Field field = fill(value, change);
         if (field == null) return null;
         HostStreamProfile own = own(context, pcUuid);
-        Undo undo = new Undo(pcUuid, field, only(field, own), only(field, value));
-        own.take(field, value);
-        return own.saveNow(context, pcUuid) ? undo : null;
+        return new Undo(pcUuid, field, only(field, own), only(field, value));
+    }
+
+    /** An intervening edit always takes precedence over the prepared change. */
+    public static boolean apply(Context context, Undo undo) {
+        HostStreamProfile own = own(context, undo.pc);
+        if (!only(undo.field, own).equals(undo.before)) return false;
+        own.take(undo.field, HostStreamProfile.deserializeLenient(undo.written));
+        return own.saveNow(context, undo.pc);
     }
 
     /**
@@ -186,10 +246,18 @@ public final class TipSettings {
         return only(undo.field, own(context, undo.pc)).equals(undo.written);
     }
 
+    /** A mobile cap, game setting or temporary rate can hide the PC's trial, even at the same bitrate. */
+    public static boolean used(Undo undo, StreamLayers.Result layers, int trialBitrate) {
+        if (layers == null || gameSetsOne(layers) || layers.source(undo.field) != StreamLayers.Source.PC
+                || !only(undo.field, layers.values).equals(undo.written)) return false;
+        return undo.field != HostStreamProfile.Field.BITRATE
+                || (layers.values.bitrate != null && layers.values.bitrate == trialBitrate);
+    }
+
     /** Puts back what the change replaced, if its value still stands. False when that could not be written. */
     public static boolean restore(Context context, Undo undo) {
-        if (!stands(context, undo)) return true;
         HostStreamProfile own = own(context, undo.pc);
+        if (!only(undo.field, own).equals(undo.written)) return true;
         own.take(undo.field, HostStreamProfile.deserializeLenient(undo.before));
         return own.saveNow(context, undo.pc);
     }

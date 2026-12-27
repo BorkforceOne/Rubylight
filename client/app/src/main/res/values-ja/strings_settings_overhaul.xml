@@ -6,14 +6,19 @@
     <string name="settings_from_main">基本設定から継承</string>
     <string name="settings_show_details">詳細を表示</string>
     <string name="settings_hide_details">詳細を隠す</string>
-    <string name="settings_essentials">基本設定</string>
+    <string name="settings_essentials">クイック設定</string>
     <string name="settings_customized">カスタマイズした設定</string>
     <string name="settings_customized_empty">すべての設定がデフォルトです</string>
     <string name="settings_customized_empty_help">デフォルトから変更した設定がここに表示されます。</string>
-    <string name="settings_only_changes">ここで変更した項目だけがデフォルト設定よりも優先されます。</string>
-    <string name="settings_overrides">個別設定とプロファイル</string>
-    <string name="settings_reset_overrides">個別設定をリセット</string>
+    <string name="settings_only_changes">ここで変更した設定だけがカスタマイズされます。</string>
+    <string name="settings_overrides">カスタム設定とプロファイル</string>
+    <string name="settings_reset_overrides">デフォルトを使用</string>
     <string name="game_uses_defaults">デフォルト設定を使用</string>
-    <string name="game_uses_overrides">このゲーム専用の設定</string>
+    <string name="game_uses_overrides">このゲーム用にカスタマイズ</string>
     <string name="game_uses_pc">この PC の設定を使用</string>
+    <string name="settings_quick_sound">サウンド</string>
+    <string name="settings_quick_controls">操作</string>
+    <string name="bitrate_mode_auto">自動</string>
+    <string name="bitrate_mode_sooner">早めに調整</string>
+    <string name="bitrate_mode_manual">手動</string>
 </resources>

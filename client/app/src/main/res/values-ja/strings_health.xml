@@ -49,12 +49,12 @@
     <string name="doctor_stage_packetize">パケット化</string>
     <string name="doctor_stage_send">送信</string>
     <string name="doctor_remedy_bitrate">ビットレートを %1$s Mbps に下げる (このストリームのみ)</string>
-    <string name="doctor_remedy_resolution">解像度を %1$d×%2$d に下げる (このストリームのみ)</string>
+    <string name="doctor_remedy_resolution">解像度を %1$d × %2$d に下げる (このストリームのみ)</string>
     <string name="doctor_undo_bitrate">元に戻す: %1$s Mbps に戻す</string>
-    <string name="doctor_undo_resolution">元に戻す: %1$d×%2$d に戻す</string>
+    <string name="doctor_undo_resolution">元に戻す: %1$d × %2$d に戻す</string>
     <string name="doctor_host_only">ホストデバイスのみ: このストリームを開始したデバイスだけがこれらの修正を適用できます。</string>
-    <string name="doctor_resize_not_sent">ストリームを %1$d×%2$d に変更できませんでした。何も変更されていません。</string>
-    <string name="doctor_resize_kept">PC は %1$d×%2$d にせず、ストリームのサイズを維持しました。何も変更されていません。</string>
+    <string name="doctor_resize_not_sent">ストリームを %1$d × %2$d に変更できませんでした。何も変更されていません。</string>
+    <string name="doctor_resize_kept">PC は %1$d × %2$d にせず、ストリームのサイズを維持しました。何も変更されていません。</string>
     <string name="doctor_host_unread">PC 自身の測定値を読み取れませんでした: %1$s</string>
     <string name="doctor_advice_wifi">ケーブル接続にするか、混雑の少ない 5 GHz または 6 GHz の Wi-Fi チャンネルを使ってください。</string>
     <string name="doctor_advice_scans">カクつきが約 %1$s ごとに起きました。このデバイスまたは PC のバックグラウンド Wi-Fi スキャンがこのような周期を生みます。</string>

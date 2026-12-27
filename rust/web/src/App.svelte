@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from './components/FailureText.svelte';
   import { onMount, tick, type Component } from 'svelte';
   import Icon from './components/Icon.svelte';
   import Button from './components/Button.svelte';
@@ -95,6 +96,9 @@
     if (route.path === '/webhooks') return 'Webhooks';
     return 'NotFound';
   });
+  // The keyboard shortcut still opens the switcher while a page has its own search.
+  const pageSearch = $derived(route.path === '/library' || pageName === 'LibraryImport' ||
+    pageName === 'Settings' || pageName === 'Sessions' || pageName === 'Logs');
   let LoadedPage = $state<Component<any> | null>(null);
   // Switching between the console and an account form remounts the page snippet
   // before the chunk loader effect runs. Never mount the previous page there:
@@ -263,7 +267,7 @@
     <Page />
   {:else if loadedFor === pageName && loadError}
     <div class="load-failure">
-      <p class="notice danger" role="alert">This page could not be loaded: {loadError}. Rubylight may have updated — reload to get the new version.</p>
+      <div class="notice danger" role="alert"><FailureText title="This page could not be loaded." detail={loadError} /></div>
       <Button variant="primary" onclick={() => location.reload()}>Reload</Button>
     </div>
   {:else}
@@ -275,9 +279,10 @@
   <AuthLayout>
     <header>
       <h1>Cannot connect to Rubylight</h1>
-      <p role={session.unanswered ? 'alert' : undefined}>Check that it is running on the PC. This page keeps trying.</p>
     </header>
-    {#if !session.unanswered}<p class="notice danger" role="alert">{session.error}</p>{/if}
+    <div class="notice danger" role="alert">
+      <FailureText title="This page will keep trying to reach the PC." detail={session.unanswered ? undefined : session.error} />
+    </div>
     <Button variant="primary" onclick={checkSession}>Retry now</Button>
   </AuthLayout>
 {/snippet}
@@ -334,7 +339,7 @@
     {#if compact}
       <header class="topbar">
         {@render brand()}
-        {@render search()}
+        {#if !pageSearch}{@render search()}{/if}
       </header>
     {/if}
     <!-- The rail. On a phone it is the sheet the tab bar's Menu opens, and takes focus as it does. -->
@@ -343,7 +348,7 @@
       <div class="side">
         {#if !compact}
           <div class="brand-row">{@render brand()}</div>
-          {@render search()}
+          {#if !pageSearch}{@render search()}{/if}
         {/if}
         <nav id="main-navigation" aria-label="Main">
           {#snippet links(items: NavItem[])}

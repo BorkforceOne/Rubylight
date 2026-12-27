@@ -663,7 +663,7 @@ impl WorkToolbar {
             (
                 tr("Hand off control"),
                 tr(
-                    "Release control of this workstation? Another permitted device can then resume control. Your apps keep running on the PC.",
+                    "Give up control of Work? Another approved device can take over while your apps keep running on the PC.",
                 ),
                 tr("Hand off control"),
             )
@@ -671,7 +671,7 @@ impl WorkToolbar {
             (
                 tr("Continue here"),
                 tr(
-                    "Take control of this workstation on this device? Input from the previous controller will stop.",
+                    "Take control of Work on this device? The other device will stop sending input.",
                 ),
                 tr("Continue here"),
             )
@@ -893,23 +893,19 @@ impl WorkToolbar {
                 )
             }),
             Part::Button(Button {
-                hint: Some(tr(
-                    "Disconnects this device. Your workstation keeps running on the PC.",
-                )),
+                hint: Some(tr("Leaves Work running on the PC.")),
                 words_to: step::LEAVE,
                 ..Button::new(
                     Do::Disconnect,
                     TOOLBAR_DISCONNECT_ID,
                     Mark::Icon(Icon::Exit),
-                    tr("Disconnect"),
+                    tr("Leave"),
                 )
             }),
         ];
         if state.can_control {
             leave.push(Part::Button(Button {
-                hint: Some(tr(
-                    "Signs out the workstation session. Unsaved documents will be lost.",
-                )),
+                hint: Some(tr("Ends Work and discards unsaved changes.")),
                 tone: Tone::Danger,
                 words_to: step::LEAVE,
                 stays_to: step::END,
@@ -917,7 +913,7 @@ impl WorkToolbar {
                     Do::End,
                     TOOLBAR_END_ID,
                     Mark::Icon(Icon::Power),
-                    tr("End workstation"),
+                    tr("End Work"),
                 )
             }));
         }
@@ -1058,7 +1054,7 @@ impl WorkToolbar {
                 Do::Restart,
                 TOOLBAR_RESTART_ID,
                 Icon::Refresh,
-                tr("Restart workstation"),
+                tr("Restart Work"),
             );
         }
         if self.pinned {
@@ -1067,7 +1063,7 @@ impl WorkToolbar {
             plain(Do::Pin, TOOLBAR_PIN_ID, Icon::Lock, tr("Pin"));
         }
         if missing(Do::End) {
-            plain(Do::End, TOOLBAR_END_ID, Icon::Power, tr("End workstation"));
+            plain(Do::End, TOOLBAR_END_ID, Icon::Power, tr("End Work"));
         }
         entries
     }
@@ -1342,7 +1338,11 @@ fn view_choices(state: &WorkToolbarState) -> Vec<Choice<'static>> {
 fn states_now(state: &WorkToolbarState) -> Vec<State<'static>> {
     let viewer = state.role == WorkRole::Viewer;
     [
-        (viewer, *WARN, tr("Viewer mode · read-only presentation")),
+        (
+            viewer,
+            *WARN,
+            tr("View · You can watch but can’t send input"),
+        ),
         (state.sharing_active, *OK, tr("Sharing")),
         (state.recording_active, *ERROR, tr("Recording")),
         (state.playback_active, *OK, tr("Audio")),

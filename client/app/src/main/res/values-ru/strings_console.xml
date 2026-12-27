@@ -13,7 +13,7 @@
     <string name="console_favourite_remove">Убрать из избранного</string>
     <string name="console_favourite_description">В избранном</string>
     <string name="console_badge_running">Запущена</string>
-    <string name="console_badge_suspended">Приостановлена</string>
+    <string name="console_badge_suspended">На паузе</string>
     <string name="console_card_on_host">На %1$s</string>
     <string name="console_card_on_hosts">На %1$d ПК</string>
     <string name="console_host_games">Игр: %1$d</string>
@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Перейти к ПК</string>
     <string name="console_detail_profile">Настройки трансляции</string>
     <string name="console_detail_replaces">Сейчас идёт %1$s. При запуске этой игры текущая закроется.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Мбит/с</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Недавно запускались</string>
     <string name="console_row_other">Другие приложения</string>
@@ -68,7 +68,7 @@
     <string name="console_pc_off_title">ПК недоступен</string>
     <string name="console_host_cached_games">Сохранённых игр: %1$d</string>
     <string name="console_running_on">Запущена на %1$s</string>
-    <string name="console_suspended_on">Приостановлена на %1$s</string>
+    <string name="console_suspended_on">На паузе на устройстве %1$s</string>
     <string name="console_played_time">%1$s в игре</string>
     <string name="game_update_waiting">Ожидает обновления</string>
     <string name="game_update_waiting_size">Ожидает обновления, %1$s</string>
@@ -79,4 +79,12 @@
     <string name="game_update_now">Обновить сейчас</string>
     <string name="game_update_asked">Запрос отправлен в %1$s: обновить %2$s</string>
     <string name="game_update_failed">Не удалось обновить: %1$s</string>
+    <string name="game_pause_play">Приостановить и играть</string>
+    <string name="home_playing_on">Игра идёт на %1$s</string>
+    <string name="game_pause_play_message">Приостановить %1$s и запустить %2$s? К %1$s можно вернуться позже.</string>
+    <string name="game_new_clips">Новые клипы</string>
+    <string name="game_share">Поделиться</string>
+    <string name="game_info_steam_get">Получить сведения об игре из Steam</string>
+    <string name="game_info_steam_disclosure">Идентификатор игры будет отправлен в Steam.</string>
+    <string name="game_info_steam_unavailable">Steam не предоставил сведения об этой игре.</string>
 </resources>

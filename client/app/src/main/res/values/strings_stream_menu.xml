@@ -2,7 +2,7 @@
 <resources>
     <!-- Compact performance overlay: "● 119.9 FPS · 8 ms RTT · 0.1% loss" -->
     <string name="overlay_compact">Compact</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s Hz screen</string>
     <string name="overlay_compact_rtt">%1$s ms RTT</string>
     <string name="overlay_compact_loss">%1$s%% loss</string>
@@ -13,7 +13,7 @@
     <string name="overlay_opacity_section">Opacity</string>
     <string name="overlay_compact_waiting">Waiting for video</string>
     <string name="link_notice_lowered">PC lowered the bitrate to %1$s Mbps: network</string>
-    <string name="link_notice_keep">The PC lowered the bitrate to %1$s Mbps. To keep your bitrate, open the Control Center and turn on Keep my bitrate.</string>
+    <string name="link_notice_keep">The PC lowered the bitrate to %1$s Mbps. To keep your setting, choose Control Center › Quality › Keep my bitrate.</string>
     <string name="link_notice_lowered_only">The PC lowered the bitrate to %1$s Mbps for the network.</string>
     <string name="stream_keep_bitrate">Keep my bitrate</string>
     <string name="stream_keep_bitrate_off">The PC decides from the next stream; this stream keeps its bitrate.</string>
@@ -37,8 +37,8 @@
     <string name="stream_picture_in_picture">Picture-in-picture</string>
     <string name="stream_quit_game">Quit game</string>
     <string name="stream_quit_game_confirm">Quit the game on the PC?\nUnsaved progress is lost.</string>
-    <string name="stream_end_session">End session</string>
-    <string name="stream_end_session_confirm">End the session on the PC?\nThe PC gets its screen and sound back. The game keeps running there.</string>
+    <string name="stream_end_session">Leave and restore PC</string>
+    <string name="stream_end_session_confirm">Leave and restore the PC?\nThe PC gets its screen and sound back. The game keeps running there.</string>
     <string name="stream_close_game">Quit game</string>
     <string name="stream_close_game_confirm">Quit the game on the PC?\nUnsaved progress is lost.</string>
     <string name="stream_choice_selected">Selected</string>
@@ -98,20 +98,20 @@
     <string name="stream_tile_pc_commands">PC commands</string>
     <string name="stream_tile_diagnostics">Diagnostics</string>
     <string name="stream_tile_session_graphics">Session and graphics</string>
-    <string name="stream_tile_suspend_game">Suspend game</string>
+    <string name="stream_tile_suspend_game">Pause</string>
     <string name="stream_tile_resume_game">Resume game</string>
     <string name="stream_tile_more">More</string>
     <string name="stream_tile_return">Return to stream</string>
     <string name="stream_tile_add_shortcut">Add shortcut</string>
-    <string name="stream_tile_disconnect">Disconnect</string>
-    <string name="stream_tile_end_session">End session</string>
+    <string name="stream_tile_disconnect">Leave</string>
+    <string name="stream_tile_end_session">Leave and restore PC</string>
     <string name="stream_tile_close_game">Quit game</string>
     <string name="stream_tile_quit_game">Quit game</string>
     <string name="stream_shortcut_key_unsupported">%1$s can’t be part of a shortcut: tap it to take it out.</string>
     <string name="stream_shortcut_no_keyboard">Shortcut not sent: this device may not send keyboard input to the PC.</string>
     <string name="stream_shortcut_not_sent">Shortcut not sent: the stream isn’t taking input right now.</string>
-    <string name="stream_leave_and_quit">Leave and quit</string>
-    <string name="stream_leave_and_quit_confirm">This game is set to quit on disconnect. Unsaved progress will be lost.</string>
+    <string name="stream_leave_and_quit">Quit game</string>
+    <string name="stream_leave_and_quit_confirm">This game is set to quit when you leave. Unsaved progress will be lost.</string>
 
     <!-- Live privacy curtain control in Control Center. -->
     <string name="stream_privacy_curtain">Privacy curtain</string>
@@ -173,7 +173,7 @@
     <string name="dvr_clips_download_cancelled">Download cancelled</string>
     <string name="stream_menu_hint_connecting">In the game: %1$s</string>
     <string name="stream_no_controller">No controller is connected. Most games need one: plug it in, or pair it in the TV’s Bluetooth settings.</string>
-    <string name="stream_controller_lost">The controller disconnected. Check its battery and switch it on again, or connect another one.</string>
+    <string name="stream_controller_lost">Your controller lost its connection.</string>
     <string name="frame_generation_title">Frame generation on the PC</string>
     <string name="frame_generation_base">Game frame rate</string>
     <string name="frame_generation_half">Half of the stream (%1$s fps)</string>

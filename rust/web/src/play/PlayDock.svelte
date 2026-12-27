@@ -308,7 +308,7 @@
     <div class="controls leave">
       <button class="control" data-nav onclick={() => { confirmQuit = false; ondisconnect(); }}>
         <Icon name="signout" />
-        <span class="label">Disconnect</span>
+        <span class="label">Leave</span>
         <span class="detail">The game keeps running</span>
       </button>
       <button class="control danger" class:confirming={confirmQuit} data-nav onclick={pressQuit} onblur={() => (confirmQuit = false)}>

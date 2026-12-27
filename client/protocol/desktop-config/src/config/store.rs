@@ -1211,19 +1211,111 @@ impl Store {
 
     /// The stream tips' summaries and answers. A damaged file is an empty one.
     pub fn tips(&self) -> crate::tips::Tips {
-        std::fs::read_to_string(self.dir.join(TIPS_FILE))
-            .map(|text| crate::tips::Tips::read(&text))
-            .unwrap_or_default()
+        Self::tips_in(&self.dir)
     }
 
-    pub fn save_tips(&self, tips: &crate::tips::Tips) -> std::io::Result<()> {
-        self.write(&self.dir.join(TIPS_FILE), tips)
+    /// The launch worker only reads the last measurements. Don't create a store or restore files.
+    pub fn tips_in(dir: &Path) -> crate::tips::Tips {
+        Self::read_tips(dir).unwrap_or_default()
     }
 
-    /// "Stream tips" was turned off: nothing of them stays.
-    pub fn delete_tips(&self) -> std::io::Result<()> {
+    fn read_tips(dir: &Path) -> std::io::Result<crate::tips::Tips> {
+        match read_text(&dir.join(TIPS_FILE)) {
+            Ok(text) => Ok(crate::tips::Tips::read(&text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Connection tests, streams and Home must never overwrite a trial with an unreadable or
+    /// stale snapshot. Read and save under the same lock as Undo.
+    pub fn edit_tips<T>(
+        &self,
+        edit: impl FnOnce(&mut crate::tips::Tips) -> T,
+    ) -> std::io::Result<(crate::tips::Tips, T)> {
         if self.read_only {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let _turn = turn(&self.dir, LAST_WAIT)?;
+        let mut tips = Self::read_tips(&self.dir)?;
+        let result = edit(&mut tips);
+        self.write(&self.dir.join(TIPS_FILE), &tips)?;
+        Ok((tips, result))
+    }
+
+    /// Under the folder lock, put back one field only if the PC still has the trial value.
+    fn restore_tip_record(
+        &self,
+        change: &crate::tips::Changed,
+        automatic: bool,
+    ) -> std::io::Result<bool> {
+        use crate::tips::Restore;
+        let path = self.dir.join(HOSTS.name);
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        let mut saved = serde_json::from_str(&read_text(&path)?)?;
+        match change.put_back_saved(&mut saved, automatic)? {
+            Restore::Changed => self.write(&path, &saved)?,
+            Restore::AlreadyBack => {}
+            Restore::Different => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Undo from Home or from video recovery. A normal host save can merely queue a write. Drain
+    /// outstanding saves, recheck both files and restore the PC before retiring its only Undo.
+    pub fn restore_tip(
+        &self,
+        host: &mut HostRecord,
+        restore: impl FnOnce(&mut crate::tips::Tips, &mut HostRecord) -> bool,
+    ) -> std::io::Result<bool> {
+        if self.read_only {
+            return Ok(false);
+        }
+        self.finish_saves()?;
+        let _turn = turn(&self.dir, LAST_WAIT)?;
+        let mut tips = Self::read_tips(&self.dir)?;
+        let Some((change, automatic)) = tips.pending() else {
+            return Ok(false);
+        };
+        let change = change.clone();
+        let mut restored = host.clone();
+        if tips.undoable(host).is_none()
+            || !restore(&mut tips, &mut restored)
+            || !self.restore_tip_record(&change, automatic)?
+        {
+            return Ok(false);
+        }
+        self.files.takes_over(&HOSTS, |seen| {
+            let _ = change.put_back_saved(seen, automatic);
+        });
+        host.settings = restored.settings;
+        if let Err(error) = self.write(&self.dir.join(TIPS_FILE), &tips) {
+            // The PC is already restored. The old Undo no longer matches its setting.
+            eprintln!("nightjar: could not retire a restored stream tip: {error}");
+        }
+        Ok(true)
+    }
+
+    /// Called when tips are turned off and on startup before loading PCs. Restore the automatic
+    /// trial before deleting its Undo. A failure leaves the file for the next start.
+    pub fn disable_tips<'a>(
+        &self,
+        mut live: impl Iterator<Item = &'a mut HostRecord>,
+    ) -> std::io::Result<()> {
+        if self.read_only || !self.dir.join(TIPS_FILE).try_exists()? {
             return Ok(());
+        }
+        self.finish_saves()?;
+        let _turn = turn(&self.dir, LAST_WAIT)?;
+        let tips = Self::read_tips(&self.dir)?;
+        if let Some((change, true)) = tips.pending() {
+            self.restore_tip_record(change, true)?;
+            self.files.takes_over(&HOSTS, |seen| {
+                let _ = change.put_back_saved(seen, true);
+            });
+            live.any(|host| change.put_back_automatic(host));
         }
         match std::fs::remove_file(self.dir.join(TIPS_FILE)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),

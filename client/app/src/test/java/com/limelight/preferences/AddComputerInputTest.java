@@ -585,14 +585,21 @@ public class AddComputerInputTest {
             assertTrue(connecting.isShowing());
             answer.countDown();
             String words = activity.getString(R.string.pc_another_answers);
+            String summary = "Another PC or program answers at this PC’s address.";
+            awaitMessage(summary);
+            android.app.Dialog explanation = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            explanation.findViewById(R.id.conn_error_details).performClick();
             awaitMessage(words);
             assertFalse("the reply closes the replacement spinner", connecting.isShowing());
             assertFalse(activity.isFinishing());
             // Turned before it was read: the screen in its place says it again.
             android.app.Dialog first = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             controller.recreate();
+            awaitMessage(summary);
+            android.app.Dialog recreated = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertNotSame(first, recreated);
+            recreated.findViewById(R.id.conn_error_details).performClick();
             awaitMessage(words);
-            assertNotSame(first, org.robolectric.shadows.ShadowDialog.getLatestDialog());
         }
     }
 

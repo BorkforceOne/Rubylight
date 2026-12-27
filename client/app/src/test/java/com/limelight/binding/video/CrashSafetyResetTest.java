@@ -16,6 +16,7 @@ import com.limelight.preferences.GlPreferences;
 import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.HdrFormatChoice;
 import com.limelight.preferences.HostStreamProfile;
+import com.limelight.preferences.HostStreamProfile;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import org.junit.After;
@@ -34,9 +35,9 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 /**
- * Regression tests for AND-09: 3-strike decoder crash safety reset reachability from Console Home
+ * Regression tests for AND-09: repeated decoder crash notifications from Console Home
  * and Game Detail, unclean stream-exit tombstone promotion across process restarts, and full
- * reset coverage across modern video and low-latency settings.
+ * explicit reset coverage across modern video and low-latency settings.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, application = Application.class,
@@ -175,8 +176,15 @@ public class CrashSafetyResetTest {
     }
 
     @Test
-    public void consoleHomeResumeTriggersThreeStrikeResetAndDialog() {
+    public void consoleHomeAfterProcessDeathKeepsSavedSettingsAndShowsACrashNotice() {
         prefs.edit().putBoolean("checkbox_vulkan_render", true).putBoolean("checkbox_frame_warp", true).commit();
+        SharedPreferences profiles = app.getSharedPreferences("HostStreamProfiles", Context.MODE_PRIVATE);
+        HostStreamProfile explicit = new HostStreamProfile();
+        explicit.bitrate = 40_000;
+        explicit.codec = PreferenceConfiguration.FormatOption.FORCE_HEVC;
+        explicit.save(app, "pc-home");
+        String saved = profiles.getString("pc-home", null);
+        assertNotNull(saved);
         // Two earlier crashes + one unclean native crash from a dead process = 3 strikes.
         tombstone.edit().putInt("CrashCount", 2).putInt("LastNotifiedCrashCount", 2).commit();
         CrashAccounting.markStreamActive(tombstone, "pc-home", android.os.Process.myPid() + 77);
@@ -184,19 +192,21 @@ public class CrashSafetyResetTest {
         ActivityController<TestHome> controller = Robolectric.buildActivity(TestHome.class).create().start().resume();
         try {
             ShadowLooper.idleMainLooper();
-            assertNotNull("ConsoleHomeActivity must show decoder reset dialog on 3rd crash",
+            assertNotNull("ConsoleHomeActivity must show decoder crash notice on 3rd crash",
                     ShadowDialog.getLatestDialog());
-            assertFalse("Vulkan must be reset on ConsoleHome resume", prefs.contains("checkbox_vulkan_render"));
-            assertFalse("Frame Warp must be reset on ConsoleHome resume", prefs.contains("checkbox_frame_warp"));
+            assertTrue(prefs.getBoolean("checkbox_vulkan_render", false));
+            assertTrue(prefs.getBoolean("checkbox_frame_warp", false));
+            assertEquals(saved, profiles.getString("pc-home", null));
             assertEquals(3, tombstone.getInt("CrashCount", 0));
         } finally {
+            profiles.edit().remove("pc-home").commit();
             controller.pause().stop().destroy();
             shadowOf(Looper.getMainLooper()).idle();
         }
     }
 
     @Test
-    public void gameDetailResumeTriggersThreeStrikeResetAndDialog() {
+    public void gameDetailAfterThreeGiveUpsKeepsSavedSettingsAndShowsACrashNotice() {
         prefs.edit().putBoolean("checkbox_vulkan_render", true).putString("upscaling_mode", "sgsr1").commit();
         CrashAccounting.recordGiveUp(tombstone, "pc-detail");
         CrashAccounting.recordGiveUp(tombstone, "pc-detail");
@@ -210,10 +220,10 @@ public class CrashSafetyResetTest {
         ActivityController<TestDetail> controller = Robolectric.buildActivity(TestDetail.class, intent).create().start().resume();
         try {
             ShadowLooper.idleMainLooper();
-            assertNotNull("GameDetailActivity must show decoder reset dialog on 3rd strike",
+            assertNotNull("GameDetailActivity must show decoder crash notice on 3rd strike",
                     ShadowDialog.getLatestDialog());
-            assertFalse("Vulkan must be reset on GameDetail resume", prefs.contains("checkbox_vulkan_render"));
-            assertFalse("Upscaling must be reset on GameDetail resume", prefs.contains("upscaling_mode"));
+            assertTrue(prefs.getBoolean("checkbox_vulkan_render", false));
+            assertEquals("sgsr1", prefs.getString("upscaling_mode", null));
         } finally {
             controller.pause().stop().destroy();
             shadowOf(Looper.getMainLooper()).idle();

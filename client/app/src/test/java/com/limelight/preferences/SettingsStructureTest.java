@@ -133,31 +133,28 @@ public class SettingsStructureTest {
             assertEquals(View.VISIBLE, screen.findViewById(R.id.settings_scope).getVisibility());
             StreamSettings.SettingsFragment landing = (StreamSettings.SettingsFragment) shown(screen);
             PreferenceScreen page = landing.getPreferenceScreen();
-            assertNotNull(page.findPreference("list_resolution"));
-            assertNotNull(page.findPreference("list_fps"));
-            assertNotNull(page.findPreference("automatic_bitrate"));
+            assertEquals(4, page.getPreferenceCount());
+            assertNotNull(page.findPreference("simple_smoothness"));
+            assertNotNull(page.findPreference("simple_picture"));
+            assertNotNull(page.findPreference("simple_screen"));
+            assertNotNull(page.findPreference("simple_back_to_recommended"));
             assertNotNull(page.findPreference("controllers"));
             assertNotNull(page.findPreference("list_audio_config"));
-            assertNotNull(page.findPreference("video_format"));
-            assertNotNull(page.findPreference("lower_bitrate"));
-            assertNotNull(page.findPreference("frame_pacing"));
-            assertNull(page.findPreference("list_mobile_bitrate_kbps"));
-            assertNull(page.findPreference("checkbox_vrr"));
-            assertNull(page.findPreference("stream_profiles"));
-            Preference automatic = page.findPreference("automatic_bitrate");
-            assertNull(page.findPreference("seekbar_bitrate_kbps"));
-            assertTrue(automatic.getOnPreferenceChangeListener().onPreferenceChange(automatic, false));
-            settle(screen);
-            assertNotNull(landing.getPreferenceScreen().findPreference("seekbar_bitrate_kbps"));
-            assertTrue(automatic.getOnPreferenceChangeListener().onPreferenceChange(automatic, true));
-            settle(screen);
-            assertNull(landing.getPreferenceScreen().findPreference("seekbar_bitrate_kbps"));
+            assertTrue(page.findPreference("seekbar_bitrate_kbps") instanceof BitrateSeekBarPreference);
+            for (String advanced : new String[] {"list_resolution", "list_fps", "automatic_bitrate",
+                    "video_format", "lower_bitrate", "frame_pacing", "list_mobile_bitrate_kbps",
+                    "checkbox_vrr", "stream_profiles"}) {
+                assertNull(advanced, page.findPreference(advanced));
+            }
             ListPreference audio = (ListPreference) page.findPreference("list_audio_config");
             String value = audio.getEntryValues()[1].toString();
             audio.setValue(value);
             settle(screen);
             assertEquals(value, prefs().getString("list_audio_config", null));
             assertEquals(value, ((ListPreference) open(screen, "audio").findPreference("list_audio_config")).getValue());
+            assertNotNull(open(screen, "simple").getPreferenceScreen().findPreference("simple_picture"));
+            assertEquals(SettingsEssentials.SECTION, screen.section);
+            assertNotNull(open(screen, "advanced").getPreferenceScreen().findPreference("video_format"));
         }
     }
 
@@ -187,7 +184,7 @@ public class SettingsStructureTest {
             screen.showSection("video");
             settle(screen);
             StreamSettings.SettingsFragment video = (StreamSettings.SettingsFragment) shown(screen);
-            assertEquals("a slider of its own", R.layout.settings_preference_slider, video.findPreference("seekbar_bitrate_kbps").getLayoutResource());
+            assertEquals("one bitrate value opens a dialog", R.layout.settings_preference_value, video.findPreference("seekbar_bitrate_kbps").getLayoutResource());
             screen.showSection("input");
             settle(screen);
             StreamSettings.SettingsFragment input = (StreamSettings.SettingsFragment) shown(screen);
@@ -203,11 +200,11 @@ public class SettingsStructureTest {
             settle(screen);
             PreferenceScreen root = ((StreamSettings.RootFragment) shown(screen)).getPreferenceScreen();
             // Debug only on request (Show debug settings) or while one of its settings is changed.
-            assertEquals(Arrays.asList("essentials", "customized", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+            assertEquals(Arrays.asList("essentials", "customized", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced"), keys(root));
             prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
             settle(screen);
-            assertEquals(Arrays.asList("essentials", "customized", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+            assertEquals(Arrays.asList("essentials", "customized", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced", "debug"), keys(root));
             assertEquals(screen.getString(R.string.settings_section_display), root.findPreference("display").getTitle());
             assertNotNull(root.findPreference("display").getSummary());
@@ -308,13 +305,14 @@ public class SettingsStructureTest {
             // The waveform-to-rumble fallback sits with audio-to-haptics, whose output it outranks (#339).
             PreferenceGroup audio = (PreferenceGroup) open(screen, "audio").findPreference("category_audio_settings");
             assertEquals("checkbox_waveform_rumble_fallback", keys(audio).get(keys(audio).size() - 1));
-            // Sharper colored text is Video's one row for 4:4:4, native or packed.
-            PreferenceGroup video = (PreferenceGroup) open(screen, "video").findPreference("category_basic_settings");
-            assertTrue(keys(video).contains(StreamSettings.SHARP_COLOR_KEY));
+            // Expert holds all codec and pixel-format choices together.
+            PreferenceGroup expert = (PreferenceGroup) open(screen, "advanced").findPreference("category_advanced_settings");
+            assertTrue(keys(expert).contains(StreamSettings.SHARP_COLOR_KEY));
+            assertTrue(keys(expert).contains("video_format"));
             assertNull(open(screen, "display").findPreference("checkbox_yuv444"));
-            // Advanced has no main row on this Android version (AdvancedOptionsTest has a later one).
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
-            assertEquals(Arrays.asList("more_advanced"), keys((PreferenceGroup) advanced.getPreference(0)));
+            assertEquals("video_format", keys((PreferenceGroup) advanced.getPreference(0)).get(0));
+            assertNotNull(advanced.findPreference("more_advanced"));
         }
     }
 
@@ -609,7 +607,7 @@ public class SettingsStructureTest {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment display = open(screen, "display");
             FrameLayout parent = new FrameLayout(screen);
-            SwitchPreference color = (SwitchPreference) open(screen, "video").findPreference("checkbox_enable_sdr_10bit");
+            SwitchPreference color = (SwitchPreference) open(screen, "advanced").findPreference("checkbox_enable_sdr_10bit");
             View row = color.getView(null, parent);
             // Its line says what it does, never On or Off, which its switch shows; the whole explanation is a long press away.
             TextView line = row.findViewById(android.R.id.summary);

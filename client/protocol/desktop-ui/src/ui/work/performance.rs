@@ -74,8 +74,7 @@ fn show_quality(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkIntent>
     }
     flush_group_run(ui.ctx());
     ui.add_space(space::L);
-    let about =
-        tr("Reduces idle and background work without silently overriding your quality selection.");
+    let about = tr("Reduces background activity and keeps your chosen quality.");
     let used = rows::switch_row(
         ui,
         Id::unique(BATTERY_SAVER_ID),
@@ -139,7 +138,7 @@ fn show_caps(
     let fps = &mut caps.max_fps;
     rows::slider_row(
         ui,
-        tr("Max frame rate (FPS)"),
+        tr("Max frame rate (fps)"),
         fps,
         15..=120,
         1.0,
@@ -184,16 +183,13 @@ fn memory(used: Option<u32>, total: Option<u32>) -> Option<String> {
 fn show_telemetry(ui: &mut Ui, telemetry: Option<&WorkTelemetry>) {
     rows::heading(ui, tr("Statistics"), &[]);
     let Some(tel) = telemetry else {
-        rows::note_row(
-            ui,
-            tr("Telemetry appears while a workstation session is running."),
-        );
+        rows::note_row(ui, tr("Performance details appear while Work is running."));
         return;
     };
     let percent = |value: Option<f32>| value.map(|v| format!("{v:.1}%"));
     let video = match tel.encode_ms {
-        Some(ms) => format!("{:.1} FPS · {ms:.1} ms", tel.video_fps),
-        None => format!("{:.1} FPS", tel.video_fps),
+        Some(ms) => format!("{:.1} fps · {ms:.1} ms", tel.video_fps),
+        None => format!("{:.1} fps", tel.video_fps),
     };
     let rate = format!("{:.1} Mbps", tel.bandwidth_kbps as f32 / 1000.0);
     let age = trf("{} ms", &[&tel.sample_age_ms.to_string()]);
@@ -217,7 +213,7 @@ fn show_telemetry(ui: &mut Ui, telemetry: Option<&WorkTelemetry>) {
         }
     }
     let scope = if tel.scope_label.is_empty() {
-        tr("Workstation session scope")
+        tr("Work session")
     } else {
         tr(&tel.scope_label)
     };
@@ -245,9 +241,9 @@ fn show_connection(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInte
     let summary = if !diagnostics.summary.is_empty() {
         tr(&diagnostics.summary)
     } else if healthy {
-        tr("Host workstation control reachable")
+        tr("Work is reachable on the PC")
     } else {
-        tr("Workstation is blocked or not ready on the PC")
+        tr("Work isn’t ready on the PC")
     };
     let lines = [Line::state(healthy, state), Line::facts(summary)];
     rows::row(ui, path, &lines, &[]);
@@ -256,7 +252,7 @@ fn show_connection(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkInte
     if steps.is_empty() && !healthy {
         steps = vec![
             tr("Confirm the PC has a verified Work provider and active grant for this device."),
-            tr("Refresh workstation status after resolving any isolation warning on the PC."),
+            tr("Check Work on the PC, then refresh."),
         ];
     }
     if !steps.is_empty() {

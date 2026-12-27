@@ -371,16 +371,15 @@ impl Launcher {
                 let name = pc.map_or(tr("the PC"), |pc| pc.display_name());
                 modal(ctx, "pair-error", |ui| {
                     let can_retry = pc.is_some_and(|pc| !pcs::card_checking(pc));
-                    let (retry, dismiss) =
-                        pairing_panel::failed(ui, name, tr(body.as_str()), focus_first, can_retry);
-                    if focus_first {
-                        if can_retry {
-                            retry.request_focus()
-                        } else {
-                            dismiss.request_focus()
-                        }
-                        focused = true;
-                    }
+                    let (retry, dismissed) = error_details::dialog(
+                        ui,
+                        &trf("Pairing with {} failed", &[&name]),
+                        error_details::split(tr(body.as_str())),
+                        can_retry.then(|| tr("Try again")),
+                        focus_first,
+                        *ERROR,
+                    );
+                    focused |= focus_first;
                     if let Some(pc) = pc
                         && clicked_for(
                             &retry,
@@ -407,7 +406,7 @@ impl Launcher {
                         }
                         close = true;
                     }
-                    if dismiss.clicked() {
+                    if dismissed || (!can_retry && retry.clicked()) {
                         close = true;
                     }
                 });

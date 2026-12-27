@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { api } from '../../lib/api';
   import { errorMessage } from '../../lib/errors';
   import Button from '../Button.svelte';
@@ -67,7 +68,7 @@
     <Button size="sm" variant="ghost" icon="refresh" busy={loading} onclick={() => void load()}>Refresh list</Button>
   </div>
   {#if error}
-    <p class="problem" role="alert">{error}</p>
+    <div class="problem" role="alert"><FailureText title="Could not load the apps." detail={error} /></div>
   {:else if apps === null}
     <p class="note">Loading the apps on this PC…</p>
   {:else if apps.length === 0}

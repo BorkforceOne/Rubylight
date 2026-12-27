@@ -20,7 +20,7 @@ test('an enhancement this PC offers shows its controls, a missing one says why',
   assert.match(html, /RTX HDR is unavailable on this PC/);
   assert.match(html, /the NVIDIA driver is too old/);
   assert.doesNotMatch(html, /Converts SDR games to HDR/);
-  assert.match(html, /Use the host setting/);
+  assert.match(html, /Use default/);
   assert.match(html, /Strength/);
   assert.doesNotMatch(html, /experimental|beta|preview/i);
 });
@@ -49,7 +49,7 @@ test('an installed component keeps its controls while a download or check runs',
     });
     assert.doesNotMatch(html, /Needs the NVIDIA components/, state);
     assert.match(html, /Converts SDR games to HDR/, state);
-    assert.match(html, /Use the host setting/, state);
+    assert.match(html, /Use default/, state);
   }
 });
 

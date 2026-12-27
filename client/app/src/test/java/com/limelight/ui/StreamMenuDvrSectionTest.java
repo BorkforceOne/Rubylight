@@ -57,6 +57,30 @@ public class StreamMenuDvrSectionTest {
         assertFalse(StreamMenuDvrSection.offered(true, true, NvApp.Role.INPUT_ONLY));
     }
 
+    @Test public void onlyARecordingSaveOrPendingRequestNeedsAnotherClipOnReturn() {
+        StreamMenuDvrSection dvr = section();
+        dvr.start();
+        assertEquals(0, dvr.expectedAtStop());
+        dvr.onState(1, StreamMenuDvrSection.ARMED, 0, 20, 0);
+        assertEquals(0, dvr.expectedAtStop());
+        dvr.request(StreamMenuDvrSection.OP_SAVE);
+        assertEquals(1, dvr.expectedAtStop());
+        dvr.onClip(2, StreamMenuDvrSection.SAVED, 0, 30, 4096);
+        assertEquals(0, dvr.expectedAtStop());
+        dvr.request(StreamMenuDvrSection.OP_START);
+        assertEquals(2, dvr.expectedAtStop());
+        dvr.onState(3, StreamMenuDvrSection.RECORDING, 0, 20, 2);
+        assertEquals(2, dvr.expectedAtStop());
+        dvr.request(StreamMenuDvrSection.OP_SAVE);
+        assertEquals("one earlier replay, one pending replay and the recording", 3, dvr.expectedAtStop());
+        dvr.onState(0, StreamMenuDvrSection.SAVING, 0, 20, 2);
+        assertEquals(2, dvr.expectedAtStop());
+        dvr.onState(0, StreamMenuDvrSection.ARMED, 0, 20, 0);
+        dvr.request(StreamMenuDvrSection.OP_SAVE);
+        now += StreamMenuDvrSection.ANSWER_MS;
+        assertEquals(0, dvr.expectedAtStop());
+    }
+
     @Test
     public void theRowsFollowTheHostState() {
         StreamMenuDvrSection dvr = section();

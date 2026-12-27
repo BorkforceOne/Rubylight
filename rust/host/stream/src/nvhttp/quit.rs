@@ -1,6 +1,7 @@
 //! `/cancel` and what else ends streams: who may close the running app, and what a quit means for a co-op player.
 
 use super::*;
+use crate::workstation::games::IsolatedStart;
 use std::sync::PoisonError;
 
 /// Also said while a device that pressed Continue here is about to take the game.
@@ -53,71 +54,85 @@ pub(crate) fn release_parked_pads(
     #[cfg(target_os = "linux")]
     release().map(|_| ())
 }
-/// A Nucleus Co-op player's quit (Moonlight's cancel, WebRTC's stop-host-session): its own
-/// streams end, never the other players' or the host's app, and its slot is kept for the grace
-/// period; its private background session ends with it unless only `disconnect`ing. A client
-/// whose background stream already ended (Moonlight and Nightjar end the stream before they quit)
-/// still ends that session with a `vacated` quit when it streams nothing else and owns no host
-/// app, which its quit would then mean (#56); WebRTC's stop and switch, which may return to that
-/// game, never do. `None` when `client` streams nothing of Nucleus's and ends no such session,
-/// else the ids of the streams it stopped. The caller holds `launch_transition`.
+/// Stop just this player's stream. The co-op slot stays available for a
+/// reconnect. A private game ends only for an explicit Quit.
+fn stop_player(h: &Shared, player: &crate::nucleus::PlayerLaunch, keep_game: bool) {
+    let canceled = h
+        .sessions
+        .lock()
+        .unwrap()
+        .stop_separate(&player.client, &player.id);
+    drop(canceled);
+    if player.background && !keep_game {
+        h.nucleus.end(player.session);
+    }
+}
+
+/// A queued Quit keeps the original launch even if RTSP has already stopped.
+/// Moonlight can also quit a vacated game when the device has no other stream
+/// or foreground game. WebRTC can be switching back to it, so it never does.
+/// The caller holds `launch_transition`.
 fn quit_nucleus_player(
     h: &Shared,
     client: &str,
-    disconnect: bool,
+    keep_game: bool,
     vacated: bool,
+    target: Option<&QuitTarget>,
 ) -> Option<Vec<String>> {
-    let (canceled, ids, seats) = {
-        let mut sessions = h.sessions.lock().unwrap();
-        let mine = |l: &Launch| l.role == Role::Stream && l.client.uuid == client;
-        let streams: Vec<_> = sessions
-            .pending
-            .values()
-            .chain(sessions.active.values().map(|s| &s.launch))
-            .filter(|l| mine(l))
-            .collect();
-        let seats: Vec<_> = streams.iter().filter_map(|l| l.nucleus).collect();
-        if seats.is_empty() {
-            let streams_other = !streams.is_empty();
-            drop(sessions);
-            return (vacated && !disconnect && !streams_other)
-                .then(|| quit_vacated_background(h, client))
-                .flatten();
+    let now = h.nucleus.player_launches();
+    let players = if let Some(target) = target {
+        if target.player_changed(&now, client) {
+            return Some(Vec::new());
         }
-        let ids: Vec<_> = sessions
-            .active
-            .values()
-            .filter(|s| mine(&s.launch))
-            .map(|s| s.launch.id.clone())
-            .collect();
-        (sessions.stop_role(Role::Stream, Some(client)), ids, seats)
+        &target.players
+    } else {
+        &now
     };
-    drop(canceled);
-    let listed = h.nucleus.sessions();
-    for seat in seats {
-        let background = listed.iter().any(|listed| {
-            listed.session.id == seat.session
-                && listed.session.kind == butterpollo_session::nucleus::coop::Kind::Background
-        });
-        if background && !disconnect {
-            tracing::info!(
-                client,
-                session = seat.session,
-                "a quit ends the device's background stream"
-            );
-            h.nucleus.end(seat.session);
+    let stream = target.and_then(QuitTarget::stream_id);
+    if let Some(player) = players
+        .iter()
+        .find(|p| p.client == client && p.held && stream.is_none_or(|id| p.id == id))
+    {
+        stop_player(h, player, keep_game);
+        return Some(vec![player.id.clone()]);
+    }
+    // A seat removed before its last stream goes away cannot authorize a
+    // foreground Quit. Nor does an unrelated stream mean a retained slot.
+    let sessions = h.sessions.lock().unwrap();
+    let mut other = false;
+    for launch in sessions
+        .pending
+        .values()
+        .chain(sessions.active.values().map(|s| &s.launch))
+    {
+        if launch.role == Role::Stream && launch.client.uuid == client {
+            if launch.nucleus.is_some() && stream.is_none_or(|id| launch.id == id) {
+                return Some(Vec::new());
+            }
+            other = true;
         }
     }
-    Some(ids)
+    drop(sessions);
+    if other || !vacated {
+        return None;
+    }
+    quit_vacated_background(h, client, keep_game)
 }
 /// The quit of a client that streams nothing: it ends the background stream it stepped away
 /// from, unless it owns the host's app, which Moonlight shows it as running and so quits. No
 /// stream is left to stop.
-pub(super) fn quit_vacated_background(h: &Shared, client: &str) -> Option<Vec<String>> {
+pub(super) fn quit_vacated_background(
+    h: &Shared,
+    client: &str,
+    keep_game: bool,
+) -> Option<Vec<String>> {
     if remote_game(h).is_some_and(|game| same_device(&game.owner, client)) {
         return None;
     }
     let session = h.nucleus.background_of(client)?;
+    if keep_game {
+        return Some(Vec::new());
+    }
     tracing::info!(
         client,
         session,
@@ -128,7 +143,7 @@ pub(super) fn quit_vacated_background(h: &Shared, client: &str) -> Option<Vec<St
 }
 /// The native End session, Close game (or Disconnect, `disconnect`) of a Nucleus Co-op player,
 /// who owns no host session: [`quit_nucleus_player`], waiting up to five seconds for its streams.
-/// Or of a background game in its own Windows session ([`quit_isolated_game`]).
+/// Or of a background game in its own Windows session.
 /// False when it did nothing; `Busy` while a launch holds the launch lock, as the session's own
 /// actions answer.
 pub fn quit_nucleus_stream(
@@ -136,11 +151,24 @@ pub fn quit_nucleus_stream(
     client: &str,
     disconnect: bool,
 ) -> Result<bool, butterpollo_session::session_state::Refusal> {
-    if quit_isolated_game(h, client, disconnect) {
+    let target = QuitTarget::capture(h).ok_or(butterpollo_session::session_state::Refusal::Busy)?;
+    if target.quit_isolated(h, client, disconnect) {
         return Ok(true);
     }
+    quit_nucleus_stream_at(h, client, disconnect, Some(&target))
+}
+
+pub(crate) fn quit_nucleus_stream_at(
+    h: &Shared,
+    client: &str,
+    disconnect: bool,
+    target: Option<&QuitTarget>,
+) -> Result<bool, butterpollo_session::session_state::Refusal> {
     let _transition = h.transition()?;
-    let Some(ids) = quit_nucleus_player(h, client, disconnect, true) else {
+    if target.is_some_and(|target| !target.matches(h)) {
+        return Ok(true);
+    }
+    let Some(ids) = quit_nucleus_player(h, client, disconnect, true, target) else {
         return Ok(false);
     };
     if !wait_for_teardown(&h.sessions, &ids, Duration::from_secs(5)) {
@@ -157,38 +185,29 @@ pub enum StopStreams {
     /// A stream worker outlived the wait.
     TimedOut,
 }
-/// The quit of a device whose game runs in a Windows session of its own, also after its stream
-/// ended: that game closes, or only its stream with `disconnect`, and nothing on the PC's desktop
-/// does. False when the device has no such game or means another stream or app of its own. The
-/// caller doesn't hold `launch_transition`: closing the session takes long, and others go on.
-fn quit_isolated_game(h: &Shared, client: &str, disconnect: bool) -> bool {
-    let Some(games) = h.background_games.get() else {
-        return false;
-    };
-    let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-    let (mut isolated, mut other) = (false, false);
-    let running = sessions.active.values().filter(|s| !s.stopping());
-    for launch in sessions.pending.values().chain(running.map(|s| &s.launch)) {
-        if launch.role == Role::Stream && launch.client.uuid == client {
-            *(if launch.isolated {
-                &mut isolated
-            } else {
-                &mut other
-            }) = true;
+/// The device can have both a desktop game and a game in a separate
+/// Windows session. Decide which it means before a worker can be delayed.
+/// Once its stream is gone, an owner sees its desktop game as running.
+fn isolated_target(h: &crate::state::Host, owner: Option<&str>) -> Option<IsolatedStart> {
+    let start = h.background_games.get()?.latest_start()?;
+    if start.opening {
+        return Some(start);
+    }
+    let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut other = false;
+    for launch in sessions
+        .pending
+        .values()
+        .chain(sessions.active.values().map(|s| &s.launch))
+    {
+        if launch.role == Role::Stream && launch.client.uuid == start.client {
+            if launch.isolated && launch.id == start.id {
+                return Some(start);
+            }
+            other = true;
         }
     }
-    let canceled = sessions.stop_isolated(client);
-    drop(sessions);
-    drop(canceled);
-    if disconnect || isolated {
-        if isolated && !disconnect {
-            games.quit(client);
-        }
-        return isolated;
-    }
-    !other
-        && !remote_game(h).is_some_and(|game| same_device(&game.owner, client))
-        && games.quit(client)
+    (!other && !owner.is_some_and(|owner| same_device(owner, &start.client))).then_some(start)
 }
 
 /// Stop every non-Nucleus host stream, and the running app with them when `terminate_app` names
@@ -235,18 +254,181 @@ fn switch_refused(h: &Shared, client: &str, stop_app: bool) -> bool {
     )
 }
 
+/// Binds a destructive request to the game at receipt, before it waits for an
+/// actor, worker or launch transition. A failed switch can restore even the
+/// *same* generation, so the count of returns is part of the identity.
+#[derive(Debug)]
+pub struct QuitTarget {
+    generation: Option<String>,
+    returns: u64,
+    /// A menu or WebRTC session can act only for its own live stream.
+    stream: Option<String>,
+    /// The one separate game, if its device's Quit means that game.
+    isolated: Option<IsolatedStart>,
+    /// Includes slots retained after their stream disappears.
+    players: Vec<crate::nucleus::PlayerLaunch>,
+    /// Only this preparation, if any, can be cancelled by the queued request.
+    preparing: Option<std::sync::Weak<butterpollo_win_io::process::CommandCancellation>>,
+}
+
+impl QuitTarget {
+    pub fn capture(h: &crate::state::Host) -> Option<Self> {
+        Self::capture_for(h, None)
+    }
+
+    /// Bind the queued command to the game shown when the player confirmed it.
+    pub fn capture_for(h: &crate::state::Host, expected: Option<&str>) -> Option<Self> {
+        // Never block a signalling worker on app preparation. An unknown
+        // target is not permission to stop whichever app comes back.
+        let current = h.try_current_app()?;
+        if let Some(expected) = expected
+            && h.foreground_target(current.as_ref()?).to_string() != expected
+        {
+            return None;
+        }
+        let generation = current.as_ref().map(|app| app.generation.clone());
+        let owner = current.as_ref().map(|app| app.owner.clone());
+        let returns = h.quick_suspend.returns();
+        drop(current);
+        Some(Self {
+            generation,
+            returns,
+            stream: None,
+            isolated: isolated_target(h, owner.as_deref()),
+            players: h.nucleus.player_launches(),
+            preparing: h
+                .launch_cancellation()
+                .as_ref()
+                .map(std::sync::Arc::downgrade),
+        })
+    }
+
+    pub fn on_stream(mut self, session: &crate::state::Session) -> Self {
+        self.stream = Some(session.launch.id.clone());
+        self
+    }
+
+    /// A superseded or ended isolated launch consumes its own Quit. Never
+    /// let the same command fall through to the game on the PC.
+    pub(crate) fn quit_isolated(&self, h: &Shared, client: &str, disconnect: bool) -> bool {
+        let Some(start) = self
+            .isolated
+            .as_ref()
+            .filter(|start| start.client == client)
+        else {
+            return false;
+        };
+        let mut sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(id) = &self.stream {
+            if id != &start.id {
+                return false;
+            }
+            if sessions
+                .active
+                .get(id)
+                .is_none_or(|session| session.stopping())
+            {
+                return true;
+            }
+        }
+        let canceled = sessions.stop_separate(client, &start.id);
+        drop(sessions);
+        drop(canceled);
+        if !disconnect && let Some(games) = h.background_games.get() {
+            games.quit_at(client, &start.id);
+        }
+        true
+    }
+
+    /// Leaving retains the launch id. Rejoining or replacing a slot changes it.
+    fn player_changed(&self, now: &[crate::nucleus::PlayerLaunch], client: &str) -> bool {
+        let mine = |p: &&crate::nucleus::PlayerLaunch| p.client == client;
+        self.players
+            .iter()
+            .filter(mine)
+            .map(|p| &p.id)
+            .ne(now.iter().filter(mine).map(|p| &p.id))
+    }
+
+    pub(crate) fn stream_id(&self) -> Option<&str> {
+        self.stream.as_deref()
+    }
+
+    /// Only a still-current game can be the target of an earlier confirmation.
+    pub fn for_game(h: &Shared, generation: &str) -> Option<Self> {
+        Self::capture(h).filter(|target| target.generation.as_deref() == Some(generation))
+    }
+
+    pub(crate) fn preparing(
+        &self,
+        cancel: &std::sync::Arc<butterpollo_win_io::process::CommandCancellation>,
+    ) -> bool {
+        self.preparing
+            .as_ref()
+            .is_some_and(|pending| pending.ptr_eq(&std::sync::Arc::downgrade(cancel)))
+    }
+
+    /// Check again under the launch transition immediately before stopping.
+    pub fn matches(&self, h: &crate::state::Host) -> bool {
+        {
+            let current = h.current_app.lock().unwrap();
+            if self.returns != h.quick_suspend.returns()
+                || self.generation.as_deref() != current.as_ref().map(|app| app.generation.as_str())
+            {
+                return false;
+            }
+        }
+        self.stream.as_ref().is_none_or(|id| {
+            h.sessions
+                .lock()
+                .unwrap()
+                .active
+                .get(id)
+                .is_some_and(|session| !session.stopping())
+        })
+    }
+
+    pub fn stop_streams(self, h: &Shared, client: &str, stop_app: bool) -> StopStreams {
+        stop_for_target(h, client, stop_app, Some(self))
+    }
+}
+
 /// Stop streams on behalf of `client` (WebRTC `switch-session` with `stop_app = false` or `true`,
 /// and `stop-host-session` with `stop_app = true`). Always enforces Nucleus player scoping,
 /// `terminate_refused` (game owner / Remote Monitor / Continue Here claim), and WebRTC stream
 /// exclusivity on non-terminating switches, while leaving concurrent Nucleus Co-op/background,
 /// Remote Monitor, and InputOnly sessions untouched.
 pub fn stop_streams_for(h: &Shared, client: &str, stop_app: bool) -> StopStreams {
+    stop_for_target(h, client, stop_app, None)
+}
+
+fn stop_for_target(
+    h: &Shared,
+    client: &str,
+    stop_app: bool,
+    target: Option<QuitTarget>,
+) -> StopStreams {
+    let changed = || {
+        target.as_ref().is_some_and(|target| {
+            !target.matches(h) || target.player_changed(&h.nucleus.player_launches(), client)
+        })
+    };
+    if changed() {
+        return StopStreams::Refused;
+    }
     if !has_active_nucleus_stream(h, client) && switch_refused(h, client, stop_app) {
         return StopStreams::Refused;
     }
-    h.stop_launch(|device| same_device(device, client));
+    let returns = h.quick_suspend.returns();
+    h.stop_launch_at(target.as_ref(), |device| same_device(device, client));
     let _transition = h.launch_transition.lock().unwrap();
-    if let Some(ids) = quit_nucleus_player(h, client, false, false) {
+    if changed() {
+        return StopStreams::Refused;
+    }
+    if returns != h.quick_suspend.returns() {
+        return StopStreams::Stopped;
+    }
+    if let Some(ids) = quit_nucleus_player(h, client, false, false, target.as_ref()) {
         return if wait_for_teardown(&h.sessions, &ids, Duration::from_secs(10)) {
             StopStreams::Stopped
         } else {
@@ -287,31 +469,182 @@ fn stop_host_streams_locked(h: &Shared, stop_app_for: Option<&str>) -> StopStrea
     }
 }
 
+/// Only the game the device saw, including the particular time it came
+/// to the foreground. An unscoped /cancel is for legacy clients only.
+pub(super) fn game_target(
+    h: &Shared,
+    game: &butterpollo_session::remote::Game,
+) -> rubylight_native_api::session::GameTarget {
+    rubylight_native_api::session::GameTarget {
+        app_id: game.app.id,
+        generation: game.generation.clone(),
+        returns: h.quick_suspend.returns(),
+        separate: false,
+    }
+}
+
+/// A separate launch never falls back to the device's foreground game.
+/// Match the device as well as the stream UUID, including when a client
+/// has already torn down RTSP and the host retains only its slot.
+pub(crate) fn quit_separate(
+    h: &Shared,
+    client: &str,
+    target: &rubylight_native_api::session::GameTarget,
+) -> Result<(), butterpollo_session::session_state::Refusal> {
+    use butterpollo_session::session_state::Refusal;
+    if !target.separate || !target.is_valid() {
+        return Err(Refusal::NoSession);
+    }
+    let id = &target.generation;
+    if let Some(games) = h.background_games.get()
+        && let Some(start) = games.latest_start()
+        && start.id == *id
+        && start.app_id == target.app_id
+        && start.client == client
+    {
+        let canceled = h.sessions.lock().unwrap().stop_separate(client, id);
+        drop(canceled);
+        return games
+            .quit_at(client, id)
+            .then_some(())
+            .ok_or(Refusal::NoSession);
+    }
+    let _turn = h.transition()?;
+    let player = h
+        .nucleus
+        .player_launches()
+        .into_iter()
+        .find(|p| p.client == client && p.id == *id && p.app_id == target.app_id)
+        .ok_or(Refusal::NoSession)?;
+    stop_player(h, &player, false);
+    Ok(())
+}
+
+/// A distinct route keeps an older host from ignoring the target and
+/// interpreting a stale request as an unconditional Moonlight cancel.
+pub(super) async fn cancel_game(
+    State(h): State<Shared>,
+    Extension(connection): Extension<Connection>,
+    Query(args): Query<Args>,
+) -> Response {
+    let Some(target) = args
+        .get("target")
+        .and_then(|value| rubylight_native_api::session::GameTarget::parse(value))
+    else {
+        return xml(400, &[], Some("A game to quit is required.".into()));
+    };
+    blocking(move || {
+        let client = match authenticated(&h, &connection, butterpollo_session::state::LAUNCH_APPS) {
+            Ok(client) => client,
+            Err(e) => return xml(401, &[], Some(e.to_string())),
+        };
+        cancel_target(&h, &client, &target)
+    })
+    .await
+}
+
+pub(super) fn cancel_target(
+    h: &Shared,
+    client: &Client,
+    target: &rubylight_native_api::session::GameTarget,
+) -> Response {
+    if target.separate {
+        return match quit_separate(h, &client.uuid, target) {
+            Ok(()) => accepted(target),
+            Err(_) => xml(
+                409,
+                &[("cancel", "0".into())],
+                Some("The running game changed.".into()),
+            ),
+        };
+    }
+    // Don't cancel a launch that holds the transition. It can already be
+    // starting a different game. Compare before any side effects.
+    let _turn = h.launch_transition.lock().unwrap();
+    let Some(identity) = h.quit_identity(target) else {
+        return xml(
+            409,
+            &[("cancel", "0".into())],
+            Some("The running game changed.".into()),
+        );
+    };
+    if (!identity.1.is_empty() && !same_device(&identity.1, &client.uuid))
+        || has_active_nucleus_stream(h, &client.uuid)
+        || terminate_refused(h, &client.uuid)
+    {
+        return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
+    }
+    h.settle_move();
+    let canceled = h.sessions.lock().unwrap().stop_host_streams();
+    drop(canceled);
+    if !h.stop_app_if(AppStop::Cancel(&client.uuid), Some(identity)) {
+        return xml(
+            409,
+            &[("cancel", "0".into())],
+            Some("The running game changed.".into()),
+        );
+    }
+    accepted(target)
+}
+
+fn accepted(target: &rubylight_native_api::session::GameTarget) -> Response {
+    xml(
+        200,
+        &[
+            ("cancel", "1".into()),
+            ("GameQuitTarget", target.to_string()),
+        ],
+        None,
+    )
+}
+
 pub(super) async fn cancel(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
 ) -> Response {
     // Stopping waits for the app to exit and runs its undo commands.
-    blocking(move || cancel_app(h, connection)).await
+    // A worker can sit in the queue longer than the launch it was meant to
+    // cancel. Bind the request before either the wait or authentication.
+    let target = QuitTarget::capture(&h);
+    blocking(move || cancel_app(h, connection, target)).await
 }
-fn cancel_app(h: Shared, connection: Connection) -> Response {
+pub(super) fn cancel_app(
+    h: Shared,
+    connection: Connection,
+    target: Option<QuitTarget>,
+) -> Response {
     let client = match authenticated(&h, &connection, 1 << 26) {
         Ok(client) => client,
         Err(e) => return xml(401, &[], Some(e.to_string())),
     };
+    if target
+        .as_ref()
+        .is_some_and(|target| target.quit_isolated(&h, &client.uuid, false))
+    {
+        return xml(200, &[("cancel", "1".into())], None);
+    }
     if !has_active_nucleus_stream(&h, &client.uuid)
         && remote_game(&h).is_some()
         && terminate_refused(&h, &client.uuid)
     {
         return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
     }
-    // A Quit during the device's own launch stops that launch instead of waiting for it.
-    h.stop_launch(|device| same_device(device, &client.uuid));
-    if quit_isolated_game(&h, &client.uuid, false) {
+    let Some(target) = target else {
+        return xml(
+            503,
+            &[("cancel", "0".into())],
+            Some("The PC is busy. Try again.".into()),
+        );
+    };
+    if !target.matches(&h) {
         return xml(200, &[("cancel", "1".into())], None);
     }
+    // A Quit during the device's own launch stops only that launch.
+    h.stop_launch_at(Some(&target), |device| same_device(device, &client.uuid));
     let _transition = h.launch_transition.lock().unwrap();
-    if quit_nucleus_player(&h, &client.uuid, false, true).is_some() {
+    if !target.matches(&h)
+        || quit_nucleus_player(&h, &client.uuid, false, true, Some(&target)).is_some()
+    {
         return xml(200, &[("cancel", "1".into())], None);
     }
     if remote_game(&h).is_none() {

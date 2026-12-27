@@ -12,6 +12,7 @@ import com.limelight.LimeLog;
 import com.limelight.computers.ComputerDatabaseManager;
 import com.limelight.computers.HostNames;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.preferences.StreamLayers;
 import com.limelight.preferences.TipSettings;
 
 import java.util.concurrent.ExecutorService;
@@ -20,8 +21,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Stream tips between the stream that measures, the book that decides ({@link TipBook}) and the card that shows
- * ({@link TipCard}). Everything with a file runs on one thread of its own, one after the other. Nothing here changes a
- * setting unless the player chose it on the card.
+ * ({@link TipCard}). An automatic setting may change when the card can offer Undo. Explicit choices wait for a press.
  */
 public final class StreamTips {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(task -> {
@@ -105,7 +105,7 @@ public final class StreamTips {
         return System.currentTimeMillis() / 1000;
     }
 
-    /** Off deletes the measurements at once, however the setting was turned off. Called once, at the app's start. */
+    /** Off restores a pending automatic change and forgets the measurements, also on the next start. */
     public static void followSetting(Context context) {
         Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
         // For the first page of this run, if it is quick enough.
@@ -179,6 +179,16 @@ public final class StreamTips {
         run(() -> TipBook.show(context, here(context, shown.last), now()));
     }
 
+    /** Called only when Home has room for Undo. Check again on the worker in case the player made
+     * a choice while this card was waiting for Home. */
+    static boolean automatic(Context context, Shown shown, long nowSeconds) {
+        if (lastFailed || shown.tip == null || !shown.tip.automatic || !shown.holds(context)) return true;
+        TipCalls.Tip tip = TipBook.show(context, here(context, shown.last), nowSeconds);
+        if (tip == null || !tip.automatic || !shown.tip.id.equals(tip.id)
+                || !shown.tip.peer.equals(tip.peer) || savedPc(context, tip.peer) == null) return true;
+        return TipBook.take(context, tip, true, nowSeconds) != Taken.FAILED;
+    }
+
     /** What can be suggested for the PC of the last stream. */
     private static TipCalls.Here here(Context context, TipBook.LastPc last) {
         TipCalls.Here here = TipSettings.here(context, last.uuid);
@@ -238,37 +248,38 @@ public final class StreamTips {
         }
     }
 
-    /** The player takes the tip. The setting is written only once the book has the answer. */
+    /** The player takes the tip or goes back after a change that did not help. */
     @VisibleForTesting
     static Taken take(Context context, TipCalls.Tip tip, long nowSeconds) {
-        if (!TipBook.answer(context, tip.id, TipCalls.ACCEPT, nowSeconds)) return Taken.GONE;
-        TipSettings.Undo before = tip.missed ? TipSettings.Undo.of(TipBook.replaced(context)) : null;
-        if (TipSettings.covers(before, tip.peer, tip.change) && TipSettings.stands(context, before)) {
-            // Back to what stood there: a value that followed the main settings does so again.
-            if (!TipSettings.restore(context, before)) return Taken.FAILED;
-            TipBook.keepReplaced(context, null);
-            return Taken.DONE;
+        return TipBook.take(context, tip, false, nowSeconds);
+    }
+
+    /** The first failed video can undo our own trial on this PC. A later manual choice,
+     * an expired check or a different PC must remain untouched. Called off the UI thread. */
+    public static boolean undoFailedTrial(Context context, String pc, StreamLayers.Result layers, int trialBitrate) {
+        if (pc == null || pc.isEmpty()) return false;
+        synchronized (TipBook.class) {
+            org.json.JSONObject replaced = TipBook.replaced(context);
+            if (replaced == null || !replaced.optBoolean("automatic")) return false;
+            long now = now();
+            TipSettings.Undo undo = TipSettings.Undo.of(replaced);
+            TipCalls.Change change = TipBook.checking(context, now);
+            if (change == null || !TipSettings.covers(undo, pc, change)
+                    || !TipSettings.used(undo, layers, trialBitrate) || !TipSettings.stands(context, undo)) return false;
+            return undo(context, undo, now);
         }
-        TipSettings.Undo undo = TipSettings.apply(context, tip.peer, tip.change);
-        if (undo == null) {
-            TipBook.undo(context, nowSeconds);
-            return Taken.FAILED;
-        }
-        try {
-            // There is no way back from the way back.
-            TipBook.keepReplaced(context, tip.missed ? null : undo.json());
-        } catch (org.json.JSONException e) {
-            LimeLog.warning("Stream tips: " + e);
-        }
-        return Taken.DONE;
     }
 
     /** The player takes a change back. False when the setting could not be written. */
     @VisibleForTesting
     static boolean undo(Context context, TipSettings.Undo undo, long nowSeconds) {
-        if (!TipSettings.restore(context, undo)) return false;
-        TipBook.undo(context, nowSeconds);
-        TipBook.keepReplaced(context, null);
-        return true;
+        synchronized (TipBook.class) {
+            if (!undo.matches(TipSettings.Undo.of(TipBook.replaced(context)))) return false;
+            if (!TipSettings.restore(context, undo)) return false;
+            // The PC is already restored, even if the second write fails. The old card no
+            // longer matches that setting and cannot apply to the retry.
+            if (!TipBook.undo(context, nowSeconds)) LimeLog.warning("Stream tips: could not clear the restored change");
+            return true;
+        }
     }
 }

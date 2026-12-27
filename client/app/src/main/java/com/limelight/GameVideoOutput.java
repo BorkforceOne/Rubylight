@@ -254,6 +254,12 @@ final class GameVideoOutput {
         // presentation. Do not retain the missing monitor's VRR/FPS launch values.
         updateDisplayRefreshConfig(getVideoDisplay());
         game.streamView.initializeSurface(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !(game instanceof GameSplitSide)
+                && !DualScreen.isSecond(game.getIntent())) {
+            // Keep the actual decoder target while the attached window is briefly invisible.
+            game.streamView.getSurfaceView().setSurfaceLifecycle(
+                    android.view.SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+        }
     }
 
     void updateDisplayRefreshConfig(Display display) {
@@ -610,6 +616,8 @@ final class GameVideoOutput {
     }
 
     void setPreferredOrientationForCurrentDisplay() {
+        // The TV owns the orientation of both panes. Android 8 also rejects a lock on a translucent activity.
+        if (game instanceof GameSplitSide && ((GameSplitSide) game).tvWindows) return;
         boolean freeWindow = game.getIntent().getIntExtra(EXTRA_OUTPUT_DISPLAY, Display.DEFAULT_DISPLAY) != Display.DEFAULT_DISPLAY ||
                 game.isInMultiWindowMode();
         boolean largeScreen = game.getResources().getConfiguration().smallestScreenWidthDp >= 600 ||

@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Yan yana</string>
     <string name="split_screen_top_bottom">Üst ve alt</string>
     <string name="split_screen_layout_help">Yan yana, ekranı ortadan dikey böler; üst ve alt ise yatay böler.</string>
-    <string name="split_screen_resolution_own">Ekranın kendisi (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Ekranın kendisi (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">Tüm ekranınki: her taraf bunun yarısını yayınlar.</string>
     <string name="split_screen_share">Bit hızı payı</string>
     <string name="split_screen_pick_pc">Bir PC seçin</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Klavye ve fare</string>
     <string name="split_screen_to_side_by_side">Yan yana düzene geç</string>
     <string name="split_screen_to_top_bottom">Üst ve alt düzene geç</string>
-    <string name="split_screen_end_side">Bu tarafı sonlandır</string>
 </resources>

@@ -5,6 +5,49 @@ use crate::test_support::value;
 use butterpollo_stream::state::test_support::Fixture;
 use std::time::{Duration, Instant};
 
+#[tokio::test]
+async fn local_password_help_never_authorizes_a_reset() {
+    let f = Fixture::new();
+    signed_up(&f);
+    for (headers, local) in [
+        (&[("Host", "localhost:47984")][..], true),
+        (&[("Forwarded", "for=192.0.2.1")], false),
+        (&[("X-Forwarded-Host", "localhost:47984")], false),
+        (&[("Origin", "https://example.org")], false),
+    ] {
+        let response = console_request(&f, "GET", "/api/auth/status", headers, None).await;
+        let status = value(response, StatusCode::OK).await;
+        assert_eq!(status["authenticated"], false);
+        assert_eq!(status["creds_program"].is_string(), local);
+    }
+
+    // Even a direct local browser with the matching anonymous CSRF pair
+    // cannot use the first-run form once a password has been set.
+    let response = console_request(
+        &f,
+        "POST",
+        "/api/password",
+        &[
+            ("Host", "localhost:47984"),
+            ("Cookie", "__Host-apollo_anon_csrf=anon-token"),
+            ("X-CSRF-Token", "anon-token"),
+        ],
+        Some(json!({"newUsername": "admin", "newPassword": "different", "confirmNewPassword": "different"})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        f.host
+            .credentials
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .username,
+        "user"
+    );
+}
+
 pub(super) async fn log_in(f: &Fixture) -> Value {
     let response = console_request(
         f,

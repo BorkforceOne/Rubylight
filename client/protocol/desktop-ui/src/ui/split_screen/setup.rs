@@ -897,8 +897,8 @@ struct Page {
 
 fn resolution_label(size: Option<(u32, u32)>, screen: Display) -> String {
     match size {
-        None => trf("Screen's own ({}×{})", &[&screen.width, &screen.height]),
-        Some((w, h)) => format!("{w}×{h}"),
+        None => trf("Screen's own ({} × {})", &[&screen.width, &screen.height]),
+        Some((w, h)) => format!("{w} × {h}"),
     }
 }
 

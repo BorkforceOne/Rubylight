@@ -1,7 +1,7 @@
 /**
  * Where the Control Center stands in its window ({@link ControlCenterDock}), as nightjar-policy's
- * {@code control_center::placement} says: a dock at the end edge, as tall as the screen less its margins, on everything
- * wide; a sheet at the bottom on an upright phone. Either floats, with the game around all four sides. It keeps the panel clear of
+ * {@code control_center::placement} says: a dock at the end edge on everything wide and a sheet at the bottom on an upright
+ * phone. The first page fits its actions. Either floats, with the game around all four sides. It keeps the panel clear of
  * the system bars and a cutout, draws the scrim around it, closes on a tap beside it, and on the sheet follows a finger: a drag down
  * from the header, the modules or the footer, or one the page hands over once it is scrolled to its top, moves the sheet and past a
  * threshold closes it; a swipe across the page steps to the next module.
@@ -64,7 +64,7 @@ final class ControlCenterFrame extends ViewGroup implements NestedScrollingParen
     private final Path hole = new Path();
     private final RectF holeRect = new RectF();
     private final int[] at = new int[2], mine = new int[2];
-    private boolean sheet, compact;
+    private boolean sheet, compact, primary;
     private float[] radii = new float[8];
     private View page;
     // The sheet's way down from where it rests, in pixels.
@@ -135,6 +135,17 @@ final class ControlCenterFrame extends ViewGroup implements NestedScrollingParen
         return sheet;
     }
 
+    /** The short first page leaves the game in view. More keeps a steady height while stepping between modules. */
+    void setPrimary(boolean primary) {
+        if (this.primary == primary) return;
+        this.primary = primary;
+        requestLayout();
+    }
+
+    private int panelHeight(int maximum) {
+        return MeasureSpec.makeMeasureSpec(Math.max(0, maximum), primary ? MeasureSpec.AT_MOST : MeasureSpec.EXACTLY);
+    }
+
     /** How far the sheet is dragged down now, in pixels. */
     float offset() {
         return offset;
@@ -158,9 +169,9 @@ final class ControlCenterFrame extends ViewGroup implements NestedScrollingParen
         if (sheet) {
             int room = height - insets.top - topGap - sheetFoot();
             int tall = Math.max(least, Math.round(height * SHEET_SHARE));
-            panel.measure(exactly(width - insets.left - insets.right - margin * 2), exactly(Math.min(room, tall)));
+            panel.measure(exactly(width - insets.left - insets.right - margin * 2), panelHeight(Math.min(room, tall)));
         } else {
-            panel.measure(exactly(dockWidth(width)), exactly(height - insets.top - insets.bottom - dockEnds * 2));
+            panel.measure(exactly(dockWidth(width)), panelHeight(height - insets.top - insets.bottom - dockEnds * 2));
         }
     }
 

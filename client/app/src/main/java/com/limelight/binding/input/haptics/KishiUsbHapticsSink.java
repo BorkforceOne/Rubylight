@@ -72,7 +72,7 @@ public final class KishiUsbHapticsSink implements UsbWaveformSink {
 
     private boolean haveSequence;
     private int lastSequence;
-    private long queueEpoch;
+    private volatile long queueEpoch;
     private volatile boolean operational = true;
     private volatile boolean stopped;
     private volatile boolean playbackActive;
@@ -237,6 +237,18 @@ public final class KishiUsbHapticsSink implements UsbWaveformSink {
         }
     }
 
+    @Override
+    public void discardPlayback() {
+        cancelTestAsync();
+        synchronized (queueLock) {
+            clearQueuesLocked();
+            haveSequence = false;
+            queueEpoch++;
+            queueLock.notifyAll();
+        }
+        LockSupport.unpark(worker);
+    }
+
     private void clearQueuesLocked() {
         while (!queue.isEmpty()) {
             freePackets.addLast(queue.pollFirst());
@@ -373,6 +385,7 @@ public final class KishiUsbHapticsSink implements UsbWaveformSink {
             }
             long nowNs = System.nanoTime();
             synchronized (queueLock) {
+                if (testCancelRequested) break;
                 int produced = testEncoder.encodeInto(buf, 0, buf.length, pkt -> enqueuePacketLocked(pkt, nowNs));
                 if (produced > 0) {
                     queueLock.notifyAll();
@@ -531,6 +544,7 @@ public final class KishiUsbHapticsSink implements UsbWaveformSink {
                     break;
                 }
 
+                if (writerEpoch != queueEpoch) continue;
                 if (!sendPacket(usbRequest, txBuf, outScratch)) {
                     operational = false;
                     failed = true;

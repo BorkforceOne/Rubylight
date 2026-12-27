@@ -1,6 +1,6 @@
 <script lang="ts">
   // The game page's stage: the cover the router morphs from the library, lit by its own art,
-  // with the name, where the game comes from, its stream profile and what to do with it.
+  // with the name, where the game comes from, playtime and activity and what to do with it.
   import type { Snippet } from 'svelte';
   import type { App } from '../../lib/api';
   import ArtStage from '../ArtStage.svelte';
@@ -25,7 +25,7 @@
     launcher?: string;
     status?: 'running' | 'paused' | null;
     facts?: readonly StudioFact[];
-    /** Launch, Edit cover. */
+    /** Play and reveal the game or stream settings. */
     actions?: Snippet;
   } = $props();
 </script>
@@ -38,7 +38,7 @@
     </p>
     <h1>{name}</h1>
     {#if facts.length}
-      <ul class="facts" aria-label="Stream profile">
+      <ul class="facts" aria-label="Game activity">
         {#each facts as fact (fact.text)}<li class={fact.tone}>{fact.text}</li>{/each}
       </ul>
     {/if}

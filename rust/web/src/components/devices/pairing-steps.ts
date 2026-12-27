@@ -1,4 +1,4 @@
-// The pairing flow's three steps and the one sentence that says what to do now. The step follows
+// One instruction for the active pairing method. The step follows
 // what the host reports: a PIN request that waits, a device that just paired. Nothing is timed.
 
 export type PairingStage = 'code' | 'confirm' | 'ready';
@@ -22,27 +22,6 @@ export function pairingStage({ welcome, pending = [], sent = false, off = false 
   return !off && (pending.length > 0 || sent) ? 'confirm' : 'code';
 }
 
-export interface PairingStep {
-  id: PairingStage;
-  title: string;
-  state: 'done' | 'now' | 'next';
-}
-
-const TITLES: [PairingStage, string][] = [['code', 'Start pairing'], ['confirm', 'Confirm device'], ['ready', 'Paired']];
-
-/**
- * The rail: every step before the current one is done. Once a device is ready, all are. While
- * pairing is off no code shows, so no step is the current one.
- */
-export function pairingSteps(stage: PairingStage, off = false): PairingStep[] {
-  const at = off && stage === 'code' ? -1 : TITLES.findIndex(([id]) => id === stage);
-  return TITLES.map(([id, title], index) => ({
-    id,
-    title,
-    state: index < at || stage === 'ready' ? 'done' : index === at ? 'now' : 'next',
-  }));
-}
-
 /** One plain sentence for the current step. */
 export function pairingLead(facts: PairingFacts): string {
   const stage = pairingStage(facts);
@@ -57,6 +36,6 @@ export function pairingLead(facts: PairingFacts): string {
   }
   if (facts.off) return 'Pairing is off, so no new device can join. Devices already paired keep working.';
   return facts.qr
-    ? 'In Nightjar, scan the QR code or choose this PC to get a PIN. Moonlight and Artemis also use a PIN.'
+    ? 'Scan the QR code with Nightjar.'
     : 'Choose this PC in Nightjar, Moonlight or Artemis to get a PIN.';
 }

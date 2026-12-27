@@ -100,7 +100,7 @@ public class CustomResolutionTest {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             ResolutionPreference pref = resolution(controller.get());
             assertEquals("1872x1080", pref.getValue());
-            assertEquals(app.getString(R.string.resolution_custom_size, "1872×1080"), pref.getEntry());
+            assertEquals(app.getString(R.string.resolution_custom_size, "1872 × 1080"), pref.getEntry());
             AlertDialog dialog = editor(pref);
             assertEquals("1872", ((EditText) dialog.findViewById(R.id.resolution_width)).getText().toString());
             assertEquals("1080", ((EditText) dialog.findViewById(R.id.resolution_height)).getText().toString());

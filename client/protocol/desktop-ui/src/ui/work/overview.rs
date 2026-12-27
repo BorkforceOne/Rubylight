@@ -207,11 +207,6 @@ fn show_presentation(
     }
 }
 
-/// A label that is followed by its value elsewhere, without its colon.
-fn bare(label: &str) -> &str {
-    label.trim_end_matches([':', '\u{ff1a}']).trim_end()
-}
-
 fn show_session(
     state: &mut WorkUiState,
     ui: &mut Ui,
@@ -219,14 +214,14 @@ fn show_session(
     work: &WorkHostState,
     intents: &mut Vec<WorkIntent>,
 ) {
-    rows::heading(ui, tr("Controller and audience"), &[]);
+    rows::heading(ui, tr("Devices in this session"), &[]);
     show_presentation(state, ui, work, intents);
     let controller = match &work.controller {
-        Some(member) if member.is_self => tr("This device").to_owned(),
+        Some(member) if member.is_self => tr("Your device").to_owned(),
         Some(member) => member.device.clone(),
         None => tr("None attached").to_owned(),
     };
-    rows::value_row(ui, bare(tr("Controller:")), &Line::facts(controller));
+    rows::value_row(ui, tr("In control"), &Line::facts(controller));
 
     let owns = work.phase == WorkSessionPhase::Active
         && work.grants.can_control()
@@ -366,7 +361,7 @@ impl ViewerPicker {
     fn show_manual(&mut self, ui: &mut Ui, intents: &mut Vec<WorkIntent>) {
         const MOST: usize = 256;
         group_row(ui, |ui| {
-            let label = tr("Paired device key to invite as viewer");
+            let label = tr("Device key for the viewer you want to invite");
             rows::line(ui, &Line::facts(label));
             ui.add_space(crate::theme::space::S);
             let id = Id::unique(INVITE_INPUT_ID);
@@ -386,6 +381,7 @@ impl ViewerPicker {
 
 fn show_details(ui: &mut Ui, work: &WorkHostState) {
     rows::heading(ui, tr("Details"), &[]);
+    rows::value_row(ui, tr("Your device"), &Line::facts(tr(work.access_label())));
     for (ready, name, detail) in build_localized_readiness_checks(work) {
         let detail = detail.unwrap_or_else(|| {
             if ready {
@@ -399,12 +395,12 @@ fn show_details(ui: &mut Ui, work: &WorkHostState) {
     let provider = if !work.readiness.session_provider.is_empty() {
         tr(&work.readiness.session_provider)
     } else if work.readiness.isolation_verified {
-        tr("Verified workstation")
+        tr("Work verified")
     } else {
         ""
     };
     let wan = if work.grants.wan {
-        tr("WAN granted")
+        tr("Internet access allowed")
     } else {
         ""
     };
@@ -464,7 +460,7 @@ fn build_localized_readiness_checks(work: &WorkHostState) -> Vec<(bool, String, 
         };
         checks.push((
             work.readiness.ready,
-            tr("Workstation displays").to_owned(),
+            tr("Work displays").to_owned(),
             Some(displays_detail),
         ));
     }
@@ -487,11 +483,14 @@ fn build_localized_readiness_checks(work: &WorkHostState) -> Vec<(bool, String, 
                 },
             )
         } else if is_viewer || !work.grants.can_control() {
-            (false, tr("View-only · controller required"))
+            (false, tr("Take control to use security keys"))
         } else if !has_grant {
-            (false, tr("Not granted for this device"))
+            (false, tr("This device doesn’t have permission"))
         } else if !is_controller || !work.readiness.webauthn_channel_bound {
-            (false, tr("Pending controller channel negotiation"))
+            (
+                false,
+                tr("Waiting for a secure connection to the device in control"),
+            )
         } else {
             (true, tr("Isolated child channel ready"))
         };

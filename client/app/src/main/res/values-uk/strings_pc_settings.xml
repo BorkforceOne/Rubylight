@@ -21,7 +21,7 @@
     <string name="pc_settings_shortcut_summary">Відкриває бібліотеку цього ПК</string>
     <string name="connection_test_ms">%1$s мс</string>
     <string name="connection_test_percent">%1$s%%</string>
-    <string name="connection_test_speed">Швидкість %1$.1f Мбіт/с</string>
+    <string name="connection_test_speed">Швидкість %1$.1f Mbps</string>
     <string name="connection_test_speed_needs_pairing">Швидкість не виміряно: спершу сполучіть цей ПК</string>
     <string name="connection_test_speed_no_answer">Швидкість не виміряно: ПК не відповів</string>
     <string name="connection_test_speed_unsupported">Швидкість не виміряно: цей ПК не має тесту швидкості</string>

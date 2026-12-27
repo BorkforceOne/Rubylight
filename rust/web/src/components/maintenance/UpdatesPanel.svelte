@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onDestroy, onMount, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
@@ -108,7 +109,7 @@
         </dd>
       </dl>
       {#if updates.check_failed}<p class="notice warn" role="alert">The last check failed. Check that this PC can reach GitHub.{updates.check_error ? ` (${updates.check_error})` : ''}{updates.next_check_at != null ? ' Rubylight tries again automatically.' : ''}</p>{/if}
-      {#if loadError}<p class="notice warn" role="alert">Could not refresh update status: {loadError}</p>{/if}
+      {#if loadError}<div class="notice warn" role="alert"><FailureText title="Could not refresh update status." detail={loadError} /></div>{/if}
       {#if (updates.phase === 'waiting' || updates.phase === 'ready') && updates.now && updates.waiting_for}
         <p class="notice" role="status">{updates.queued_version} installs when that stream ends: {updates.waiting_for} Install now doesn’t wait and ends it.</p>
       {:else if (updates.phase === 'waiting' || updates.phase === 'ready') && updates.now}
@@ -121,15 +122,15 @@
       {:else if updates.phase === 'installing'}
         <p class="notice" role="status">{reconnecting ? 'Rubylight is restarting. Reconnecting…' : 'Installing the update. Rubylight will restart shortly…'}</p>
       {:else if updates.phase === 'failed'}
-        <p class="notice warn" role="alert">{updates.error}</p>
+        <div class="notice warn" role="alert"><FailureText title="The update failed." detail={updates.error ?? undefined} /></div>
       {/if}
       {#if lastInstall}
-        <p class:warn={lastInstall.phase !== 'installed' || driversFailed} class="notice" role="status">
+        <div class:warn={lastInstall.phase !== 'installed' || driversFailed} class="notice" role="status">
           {#if lastInstall.phase === 'installed' && driversFailed}Rubylight {lastInstall.version} is installed, but a driver is not set up for it. Run the installer of this version from the release page on this PC.
           {:else if lastInstall.phase === 'installed'}Installed {lastInstall.version} successfully.
-          {:else if lastInstall.error}{lastInstall.error}
+          {:else if lastInstall.error}<FailureText title="The update failed." detail={lastInstall.error} />
           {:else}The last update did not report that it finished. If Installed above still shows the old version, install it again.{/if}
-        </p>
+        </div>
       {/if}
       {#if updates.restart}<p class="notice warn" role="status">{updates.restart}</p>{/if}
       {#if updates.phase === 'failed' || lastInstall?.error}

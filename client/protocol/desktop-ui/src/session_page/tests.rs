@@ -35,6 +35,30 @@ fn exits(entries: &[Entry]) -> Vec<HostExit> {
     entries.iter().map(|e| e.exit).collect()
 }
 
+fn foreground() -> QuitTarget {
+    Ok(GameTarget::parse(
+        "7.321cc676-7410-4bdf-bd40-ad077d399d19.1",
+    ))
+}
+
+#[test]
+fn restoring_the_pc_requires_a_foreground_game_even_on_legacy_hosts() {
+    let separate = Ok(Some(GameTarget::for_stream(
+        7,
+        "321cc676-7410-4bdf-bd40-ad077d399d19",
+    )));
+    assert!(HostExit::End.applies_to(&foreground()));
+    for game in [separate, Ok(None)] {
+        assert!(!HostExit::End.applies_to(&game));
+        assert!(HostExit::CloseGame.applies_to(&game));
+        assert!(HostExit::QuitApp.applies_to(&game));
+    }
+    for exit in [HostExit::End, HostExit::CloseGame, HostExit::QuitApp] {
+        assert!(!exit.applies_to(&Err(Error::NotPaired)));
+        assert!(!exit.applies_to(&Ok(Some(GameTarget::for_stream(7, "bad")))));
+    }
+}
+
 #[test]
 fn close_game_needs_host_control_and_quit_game_is_the_fallback() {
     let with = actions(true, true, None);
@@ -56,27 +80,124 @@ fn close_game_needs_host_control_and_quit_game_is_the_fallback() {
 
 #[test]
 fn nothing_is_offered_until_the_permissions_are_read() {
-    let unknown = Hints {
-        launch: false,
-        host_control: false,
-    };
+    let mut unknown = Hints::default();
     let mut state = State::new();
     assert!(
-        state.actions(unknown).is_empty(),
+        state.actions(unknown, &foreground()).is_empty(),
         "no Launch permission known: no exits"
     );
     state.launch = Some(true);
     assert_eq!(
-        exits(&state.actions(unknown)),
+        exits(&state.actions(unknown, &foreground())),
+        [HostExit::QuitApp]
+    );
+    unknown.targeted_end = true;
+    state.targeted_end = Some(false);
+    assert_eq!(
+        exits(&state.actions(unknown, &foreground())),
+        [HostExit::QuitApp]
+    );
+    state.targeted_end = Some(true);
+    assert_eq!(
+        exits(&state.actions(unknown, &foreground())),
         [HostExit::End, HostExit::QuitApp]
     );
     state.host_control = Some(true);
     assert_eq!(
-        exits(&state.actions(unknown)),
+        exits(&state.actions(unknown, &foreground())),
         [HostExit::End, HostExit::CloseGame]
     );
     state.launch = Some(false);
-    assert!(state.actions(unknown).is_empty());
+    assert!(state.actions(unknown, &foreground()).is_empty());
+}
+
+#[test]
+fn a_separate_game_can_quit_even_when_the_cached_pc_session_is_idle_or_someone_elses() {
+    let separate = Ok(Some(GameTarget::for_stream(
+        7,
+        "321cc676-7410-4bdf-bd40-ad077d399d19",
+    )));
+    let hints = Hints {
+        launch: true,
+        host_control: true,
+        targeted_end: true,
+    };
+    for (state, reason) in [
+        (SessionState::Idle, ErrorCode::NoSession),
+        (SessionState::Streaming, ErrorCode::NotSessionOwner),
+    ] {
+        let cached = session(state, &[(ActionId::CloseGame, false, Some(reason))]);
+        let menu = |hints| stream_actions(hints, Some(&cached), &separate);
+        assert_eq!(
+            menu(hints),
+            [Entry {
+                exit: HostExit::CloseGame,
+                blocked: None
+            }]
+        );
+        assert_eq!(
+            exits(&menu(Hints {
+                host_control: false,
+                ..hints
+            })),
+            [HostExit::QuitApp]
+        );
+        assert!(
+            menu(Hints {
+                launch: false,
+                ..hints
+            })
+            .is_empty()
+        );
+        assert!(stream_actions(hints, Some(&cached), &Err(Error::NotPaired)).is_empty());
+        let ordinary = stream_actions(hints, Some(&cached), &foreground());
+        assert_eq!(ordinary[1].blocked.is_none(), state == SessionState::Idle);
+    }
+}
+
+#[test]
+fn a_new_permission_denial_outweighs_cached_grants_even_after_a_successful_launch() {
+    let separate = Ok(Some(GameTarget::for_stream(
+        7,
+        "321cc676-7410-4bdf-bd40-ad077d399d19",
+    )));
+    let hints = Hints {
+        launch: true,
+        host_control: true,
+        targeted_end: true,
+    };
+    for reason in [
+        ErrorCode::HostControlRequired,
+        ErrorCode::PermissionRequired,
+    ] {
+        let cached = session(
+            SessionState::Idle,
+            &[
+                (ActionId::End, false, Some(ErrorCode::NoSession)),
+                (ActionId::CloseGame, false, Some(reason)),
+            ],
+        );
+        for target in [&foreground(), &separate] {
+            let entries = stream_actions(hints, Some(&cached), target);
+            let close = entries
+                .iter()
+                .find(|e| e.exit == HostExit::CloseGame)
+                .unwrap();
+            assert!(close.blocked.is_some(), "{reason:?}");
+            let classic = stream_actions(
+                Hints {
+                    host_control: false,
+                    ..hints
+                },
+                Some(&cached),
+                target,
+            );
+            assert_eq!(
+                classic.last().unwrap().blocked.is_some(),
+                reason == ErrorCode::PermissionRequired
+            );
+        }
+    }
 }
 
 #[test]
@@ -133,7 +254,7 @@ fn what_each_exit_keeps_is_said_before_it_runs() {
             .contains("Unsaved progress will be lost")
     );
     assert!(HostExit::QuitApp.confirm().contains("Quit the game"));
-    assert_eq!(HostExit::End.label(), "End session");
+    assert_eq!(HostExit::End.label(), "Leave and restore PC");
 }
 
 #[test]
@@ -233,6 +354,9 @@ fn polling_is_gated_by_the_intervals_and_stops_for_a_host_without_radeon() {
 struct Fake {
     reported_id: Option<&'static str>,
     https_id: Option<&'static str>,
+    launch: bool,
+    caps_denied: Option<u16>,
+    session_reply: Option<std::sync::mpsc::Receiver<Result<Session, Error>>>,
     reads: Arc<AtomicUsize>,
     read_times: Arc<Mutex<Vec<Instant>>>,
     sessions: Arc<AtomicUsize>,
@@ -279,6 +403,9 @@ fn fake(writable: bool) -> (Fake, Counters) {
     let fake = Fake {
         reported_id: Some("x"),
         https_id: Some("x"),
+        launch: true,
+        caps_denied: None,
+        session_reply: None,
         reads: counters.reads.clone(),
         read_times: counters.read_times.clone(),
         sessions: counters.sessions.clone(),
@@ -289,7 +416,7 @@ fn fake(writable: bool) -> (Fake, Counters) {
         write_error: None,
         write_missing: false,
         quit: Ok(true),
-        features: Vec::new(),
+        features: vec![feature::TARGETED_END.into()],
     };
     (fake, counters)
 }
@@ -312,6 +439,9 @@ impl Api for Fake {
         self.https_id.map(String::from).ok_or(Error::NotPaired)
     }
     fn capabilities(&self) -> Result<Capabilities, Error> {
+        if let Some(status) = self.caps_denied {
+            return Err(api_error(status, ErrorCode::PermissionRequired, None));
+        }
         let mut caps: Capabilities = serde_json::from_str(
             r#"{ "api_version": 1, "host": { "name": "PC", "version": "3", "unique_id": "x" }, "features": [],
                      "permissions": { "list": true, "view": true, "launch": true, "host_control": true } }"#,
@@ -321,11 +451,15 @@ impl Api for Fake {
             .reported_id
             .ok_or_else(|| Error::NotFound("caps".into()))?
             .into();
+        caps.permissions.launch = self.launch;
         caps.features = self.features.clone();
         Ok(caps)
     }
     fn session(&self) -> Result<Session, Error> {
         self.sessions.fetch_add(1, Ordering::SeqCst);
+        if let Some(reply) = &self.session_reply {
+            return reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
         Ok(session(
             SessionState::Streaming,
             &[
@@ -572,6 +706,81 @@ fn a_host_without_radeon_hides_the_panel_and_stops_asking() {
 }
 
 #[test]
+fn a_quit_queued_before_capabilities_cannot_bypass_a_denial_on_the_classic_route() {
+    for denied in [None, Some(401), Some(403)] {
+        let (mut fake, counters) = fake(true);
+        fake.launch = false;
+        fake.caps_denied = denied;
+        let (send, wait) = channel();
+        let page = Page::open(
+            move || wait.recv().map_err(|e| e.to_string()),
+            Arc::new(|| {}),
+        );
+        assert!(page.exit(HostExit::QuitApp));
+        send.send(fake).unwrap();
+        until("fresh denial", || !page.busy());
+        assert!(matches!(
+            page.state().exit,
+            ExitState::Failed(HostExit::QuitApp, _)
+        ));
+        assert_eq!(counters.quits.load(Ordering::SeqCst), 0);
+        assert!(counters.actions.lock().unwrap().is_empty());
+    }
+}
+
+fn exit_during_poll(exit: HostExit, reply: Result<Session, Error>, allowed: bool) {
+    let (mut fake, counters) = fake(true);
+    let (send, wait) = channel();
+    fake.session_reply = Some(wait);
+    let page = open(fake, 60_000, 60_000);
+    until("session read starts", || {
+        counters.sessions.load(Ordering::SeqCst) != 0
+    });
+    assert!(page.exit(exit));
+    send.send(reply).unwrap();
+    until("queued exit handled", || !page.busy());
+    match page.state().exit {
+        ExitState::Done(which) if allowed => assert_eq!(which, exit),
+        ExitState::Failed(which, _) if !allowed => assert_eq!(which, exit),
+        state => panic!("unexpected result for {exit:?}: {state:?}"),
+    }
+    assert_eq!(counters.quits.load(Ordering::SeqCst), usize::from(allowed));
+    assert!(counters.actions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_session_refusal_received_while_an_exit_waits_prevents_dispatch() {
+    for exit in [HostExit::QuitApp, HostExit::CloseGame, HostExit::End] {
+        let action = if exit == HostExit::End {
+            ActionId::End
+        } else {
+            ActionId::CloseGame
+        };
+        let reply = session(
+            SessionState::Streaming,
+            &[(action, false, Some(ErrorCode::PermissionRequired))],
+        );
+        exit_during_poll(exit, Ok(reply), false);
+    }
+}
+
+#[test]
+fn a_denied_poll_stops_queued_quit_but_a_transient_poll_error_does_not() {
+    let status = |code| Error::Status {
+        code,
+        message: String::new(),
+    };
+    for error in [
+        status(401),
+        status(403),
+        api_error(403, ErrorCode::NotPaired, None),
+    ] {
+        exit_during_poll(HostExit::QuitApp, Err(error), false);
+    }
+    exit_during_poll(HostExit::QuitApp, Err(status(503)), true);
+}
+
+#[test]
 fn end_and_close_use_the_native_actions_and_quit_uses_cancel() {
     let (fake, counters) = fake(true);
     let page = open(fake, 1000, 1000);
@@ -788,6 +997,31 @@ fn a_host_that_cannot_be_reached_is_said_not_hidden() {
     );
 }
 
+#[test]
+fn an_open_quit_confirmation_closes_when_the_latest_read_denies_it() {
+    let (fake, counters) = fake(true);
+    let mut page = open(fake, 60_000, 60_000);
+    until("the page", || page.state().session.is_some());
+    page.confirming = Some(HostExit::CloseGame);
+    Arc::make_mut(&mut lock(&page.shared)).session = Some(session(
+        SessionState::Streaming,
+        &[(
+            ActionId::CloseGame,
+            false,
+            Some(ErrorCode::PermissionRequired),
+        )],
+    ));
+    let ctx = egui::Context::default();
+    let mut frame = ctx.run_ui(Default::default(), |ui| {
+        crate::session_ui::show(ui, &mut page, &[], Hints::default(), &foreground(), false);
+    });
+    frame.textures_delta.clear();
+    assert!(counters.actions.lock().unwrap().is_empty());
+    assert_eq!(page.confirming, None);
+    assert_eq!(page.state().exit, ExitState::Idle);
+    assert_eq!(counters.quits.load(Ordering::SeqCst), 0);
+}
+
 /// Escape on the page goes back to the stream controls (`menu_step` in app/session.rs), so its key sits on that row,
 /// not on Resume.
 #[test]
@@ -806,6 +1040,7 @@ fn the_escape_key_is_shown_on_the_way_back_to_the_controls() {
     let hints = Hints {
         launch: true,
         host_control: true,
+        targeted_end: true,
     };
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
@@ -821,7 +1056,7 @@ fn the_escape_key_is_shown_on_the_way_back_to_the_controls() {
         };
         let mut output = ctx.run_ui(input, |ui| {
             egui::Window::new("Session and graphics").show(ui.ctx(), |ui| {
-                crate::session_ui::show(ui, &mut page, &lines, hints);
+                crate::session_ui::show(ui, &mut page, &lines, hints, &foreground(), false);
             });
         });
         output.textures_delta.clear();
@@ -875,6 +1110,7 @@ fn bench_menu_frame() {
     let hints = Hints {
         launch: true,
         host_control: true,
+        targeted_end: true,
     };
     for lang in [crate::strings::Lang::En, crate::strings::Lang::De] {
         crate::strings::set(lang);
@@ -902,7 +1138,7 @@ fn bench_menu_frame() {
                     .vscroll(true)
                     .default_width(440.0)
                     .show(ui.ctx(), |ui| {
-                        crate::session_ui::show(ui, &mut page, &lines, hints);
+                        crate::session_ui::show(ui, &mut page, &lines, hints, &foreground(), false);
                     });
             });
             let meshes = ctx.tessellate(std::mem::take(&mut output.shapes), 1.0);
@@ -943,7 +1179,7 @@ fn slow_reads_do_not_starve_buttons_between_or_across_cycles() {
         }
         fn capabilities(&self) -> Result<Capabilities, Error> {
             Ok(serde_json::from_str(
-                r#"{ "api_version": 1, "host": { "name": "PC", "version": "3", "unique_id": "x" }, "features": [],
+                r#"{ "api_version": 1, "host": { "name": "PC", "version": "3", "unique_id": "x" }, "features": ["session.targeted_end"],
                      "permissions": { "list": true, "view": true, "launch": true, "host_control": true } }"#,
             ).unwrap())
         }
@@ -1068,7 +1304,14 @@ fn session_overlay_screenshots() {
                     &Dock::default(),
                     &frame,
                     |ui, _| {
-                        crate::session_ui::show(ui, &mut page, &facts, Hints::default());
+                        crate::session_ui::show(
+                            ui,
+                            &mut page,
+                            &facts,
+                            Hints::default(),
+                            &Ok(None),
+                            false,
+                        );
                     },
                     |_| {},
                 );

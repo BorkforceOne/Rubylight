@@ -1,5 +1,7 @@
 package com.limelight.nvstream.http;
 
+import com.limelight.nvstream.jni.Json;
+
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -30,6 +32,11 @@ public final class TestHosts {
 
     public static HostCapabilities fixture(String fixture) {
         return caps(serverInfo(fixture));
+    }
+
+    /** A launch with its own stream ID and no foreground game, as projected by http_launch.rs. */
+    public static GameQuitTarget separateGame(String target) {
+        return GameQuitTarget.read(Json.obj().put("targeted_quit", true).put("game_quit_target", target));
     }
 
     /** Paired Rubylight 2.2.21 with every permission and feature. */

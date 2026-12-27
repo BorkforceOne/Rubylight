@@ -614,6 +614,11 @@ pub enum Event {
     },
     /// A game's artwork and facts record, looked up or read from disk ([`crate::game_info`]).
     GameInfo(Box<nightjar_policy::game_info::cache::Record>),
+    StoreFacts {
+        id: u32,
+        fetch: bool,
+        facts: Option<Box<nightjar_policy::game_info::cache::Facts>>,
+    },
     /// Host Hub Sync pass completed (`hub/snapshot`, outbox replay, and ETag covers).
     HubSync {
         id: u64,

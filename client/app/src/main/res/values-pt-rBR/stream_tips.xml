@@ -31,7 +31,7 @@
     <string name="stream_tip_undo">Desfazer</string>
     <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">Dicas de transmissão</string>
-    <string name="summary_stream_tips">Após algumas transmissões, o Nightjar sugere uma configuração que funciona melhor neste dispositivo, com os números. Ele mede apenas neste dispositivo e não altera nada sozinho. Desativar apaga as medições.</string>
+    <string name="summary_stream_tips">O Nightjar pode aplicar dicas às configurações no modo Automático e oferecer a opção Desfazer em Início. Você decide se aplica as demais dicas. As medições ficam neste dispositivo e são apagadas ao desativar esta opção.</string>
     <string name="stream_tip_router">Seu roteador Wi-Fi sai do canal a cada %1$s segundos para verificar outros, e a imagem trava a cada vez.</string>
     <string name="stream_tip_router_hint">Um canal Wi-Fi fixo nas configurações do roteador pode resolver isso.</string>
     <string name="stream_tip_seen">Visto em transmissões: %1$s de %2$s</string>

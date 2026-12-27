@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Bilgisayarlar’a git</string>
     <string name="console_detail_profile">Yayın ayarları</string>
     <string name="console_detail_replaces">%1$s çalışıyor. Bu oyunu başlatmak onu sonlandırır.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Son oynananlar</string>
     <string name="console_row_other">Diğer uygulamalar</string>
@@ -75,4 +75,12 @@
     <string name="game_update_now">Şimdi güncelle</string>
     <string name="game_update_asked">%1$s uygulamasından %2$s oyununu güncellemesi istendi</string>
     <string name="game_update_failed">%1$s güncellenemedi</string>
+    <string name="game_pause_play">Duraklat ve oyna</string>
+    <string name="home_playing_on">%1$s üzerinde oynanıyor</string>
+    <string name="game_pause_play_message">%1$s duraklatılıp %2$s başlatılsın mı? Daha sonra %1$s oyununa dönebilirsin.</string>
+    <string name="game_new_clips">Yeni klipler</string>
+    <string name="game_share">Paylaş</string>
+    <string name="game_info_steam_get">Oyun bilgilerini Steam’den al</string>
+    <string name="game_info_steam_disclosure">Oyunun kimliği Steam’e gönderilir.</string>
+    <string name="game_info_steam_unavailable">Steam bu oyunun ayrıntılarını sağlayamadı.</string>
 </resources>

@@ -519,17 +519,17 @@ test('Home shows a card per running co-op game and background stream, never for 
   assert.deepEqual(home.liveCoop(null), []);
 });
 
-test('a background stream’s card offers End only: no Remove, no invites', async () => {
+test('a background stream’s card offers Quit game only: no Remove, no invites', async () => {
   const background = coopSession([seat(0, 'fold', 'Fold7')], { id: 8, kind: 'background' });
   const out = card(background);
   assert.match(out, /Background stream · Fold7/);
-  assert.match(out, /End stream/);
+  assert.match(out, /Quit game/);
   assert.doesNotMatch(out, />Remove</);
   assert.doesNotMatch(out, /Invite a player|End co-op/);
   assert.deepEqual(home.endConfirmation(background), {
-    title: 'End the background stream of Portal 2?',
+    title: 'Quit Portal 2 on this PC?',
     message: 'Ends Fold7’s stream and closes Portal 2 on this PC.',
-    confirm: 'End stream',
+    confirm: 'Quit game',
     danger: true,
   });
 });
@@ -565,7 +565,7 @@ test('the card shows the game, each player with their slot, who is away and the 
   assert.match(out, /badge warn[^>]*>(<!--[^>]*-->|\s)*Away(<!--[^>]*-->)*<\/span>(<!--[^>]*-->)*<span class="keeps[^"]*">keeps the slot for 1:45<\/span>/);
   assert.equal(out.match(/Free slot/g)?.length, 2);
   assert.equal(out.match(/>Remove</g)?.length, 2, 'only seated players, away ones too');
-  assert.match(out, /End co-op/);
+  assert.match(out, /Quit game/);
 });
 
 test('the away time counts down between polls and never goes below zero', () => {
@@ -630,9 +630,9 @@ test('Remove and End co-op confirm first, with the brief’s words', () => {
     danger: true,
   });
   assert.deepEqual(home.endConfirmation(running), {
-    title: 'End co-op in Portal 2?',
+    title: 'Quit Portal 2 for everyone?',
     message: 'Ends every player’s stream and closes Portal 2 on this PC.',
-    confirm: 'End co-op',
+    confirm: 'Quit game',
     danger: true,
   });
 });

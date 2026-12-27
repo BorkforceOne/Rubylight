@@ -109,6 +109,8 @@ public final class TipCalls {
         final String id;
         /** The change was made and did not keep its promise: {@link #change} is the way back. */
         final boolean missed;
+        /** The current picker delegates this setting, and the change can be undone. */
+        final boolean automatic;
         /** The PC's UUID. */
         final String peer;
         final String template;
@@ -122,6 +124,7 @@ public final class TipCalls {
         Tip(JSONObject json) throws JSONException {
             id = json.getString("id");
             missed = json.getBoolean("missed");
+            automatic = json.optBoolean("automatic");
             peer = json.getString("peer");
             template = json.getString("template");
             from = Arg.optional(json, "from");
@@ -161,6 +164,8 @@ public final class TipCalls {
         /** The app's own bitrate for the stream's size and rate. */
         public int usualKbps;
         public boolean automaticBitrate;
+        /** Which individual choices are still on Auto. The rate controller above is independent. */
+        public boolean autoBitrate, autoCodec, autoFrameRate, autoPacing, autoHdr;
 
         JSONObject json() throws JSONException {
             return new JSONObject().put("settings", settings).put("codecs", new JSONArray(codecs))
@@ -175,7 +180,12 @@ public final class TipCalls {
     }
 
     static JSONObject show(Here here) throws JSONException {
-        return new JSONObject().put("do", "show").put("here", here.json());
+        JSONObject request = new JSONObject().put("do", "show").put("here", here.json());
+        if (here.autoBitrate || here.autoCodec || here.autoFrameRate || here.autoPacing || here.autoHdr) {
+            request.put("auto", new JSONObject().put("bitrate", here.autoBitrate).put("codec", here.autoCodec)
+                    .put("frame_rate", here.autoFrameRate).put("pacing", here.autoPacing).put("hdr", here.autoHdr));
+        }
+        return request;
     }
 
     static JSONObject answer(String id, String answer) throws JSONException {

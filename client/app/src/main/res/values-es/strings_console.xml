@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Ir a los PC</string>
     <string name="console_detail_profile">Ajustes de transmisión</string>
     <string name="console_detail_replaces">%1$s está en ejecución. Iniciar este juego saldrá de él.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Jugados recientemente</string>
     <string name="console_row_other">Otras apps</string>
@@ -77,4 +77,12 @@
     <string name="game_update_now">Actualizar ahora</string>
     <string name="game_update_asked">Se pidió a %1$s que actualice %2$s</string>
     <string name="game_update_failed">No se pudo actualizar %1$s</string>
+    <string name="game_pause_play">Pausar y jugar</string>
+    <string name="home_playing_on">Jugando en %1$s</string>
+    <string name="game_pause_play_message">¿Pausar %1$s e iniciar %2$s? Puedes volver a %1$s más tarde.</string>
+    <string name="game_new_clips">Clips nuevos</string>
+    <string name="game_share">Compartir</string>
+    <string name="game_info_steam_get">Obtener información del juego en Steam</string>
+    <string name="game_info_steam_disclosure">Se enviará el identificador del juego a Steam.</string>
+    <string name="game_info_steam_unavailable">Steam no pudo proporcionar detalles de este juego.</string>
 </resources>

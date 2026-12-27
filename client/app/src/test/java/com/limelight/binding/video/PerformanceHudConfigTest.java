@@ -55,7 +55,7 @@ public class PerformanceHudConfigTest {
 
     private PerformanceHudConfig.Snapshot sampleSnapshot() {
         return new PerformanceHudConfig.Snapshot(
-                "2560×1440 · HEVC · HDR10",
+                "2560 × 1440 · HEVC · HDR10",
                 119.8f, PerformanceOverlay.Health.GOOD, 120.0f, 120.0f,
                 42.5f, 45.1f, 0.2f,
                 9.0f, 1.0f, 3.2f, 4.1f, 2.4f, 1.1f, false,
@@ -87,7 +87,7 @@ public class PerformanceHudConfigTest {
         String mini = all.withStyle(PerformanceHudConfig.Style.MINI)
                 .format(context(), snap, hw, null, null).toString();
         assertFalse("Mini stays single line", mini.contains("\n"));
-        assertTrue(mini.contains("120 FPS"));
+        assertTrue(mini.contains("120 fps"));
         assertTrue(mini.contains("2.4ms dec"));
         assertTrue(mini.contains("43M") || mini.contains("42M"));
         assertTrue(mini.contains("CPU 37%"));
@@ -100,7 +100,7 @@ public class PerformanceHudConfigTest {
 
         String classic = all.withStyle(PerformanceHudConfig.Style.CLASSIC)
                 .format(context(), snap, hw, null, null).toString();
-        assertTrue(classic.contains("FPS:"));
+        assertTrue(classic.contains(" fps (in "));
         assertTrue(classic.contains("BITRATE:"));
         assertTrue(classic.contains("DEC:"));
         assertTrue(classic.contains("PC: CPU 37%"));
@@ -134,7 +134,7 @@ public class PerformanceHudConfigTest {
                 .withMetric(PerformanceHudConfig.METRIC_HOST_HW, false);
 
         String text = onlyFpsAndDecode.format(context(), snap, hw, null, null).toString();
-        assertTrue(text.contains("FPS"));
+        assertTrue(text.contains("fps"));
         assertTrue(text.contains("dec"));
         assertFalse(text.contains("CPU"));
         assertFalse(text.contains("ms RTT"));

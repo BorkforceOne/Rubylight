@@ -854,10 +854,47 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
 /// the device's permissions right before.
 fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<(), Failure> {
     let session_action = |action| {
-        session_actions::session_action(h, &client(h, s, &strings.fail_not_paired)?, action)
+        let device = client(h, s, &strings.fail_not_paired)?;
+        let target = crate::nvhttp::QuitTarget::capture(h)
+            .ok_or_else(|| Failure::new(ErrorCode::HostInUse, &strings.fail_command_changed))?
+            .on_stream(s);
+        session_actions::session_action_at(h, &device, action, Some(target))
     };
     match action {
         Action::Close => Ok(()),
+        Action::Pause | Action::Resume => {
+            use crate::quick_suspend::{self, Who};
+            use rubylight_protocol::quick_suspend::State;
+            let device = client(h, s, &strings.fail_not_paired)?;
+            let resume = matches!(action, Action::Resume);
+            if menu_paused(h, s, &device) != Some(resume) {
+                return Err(Failure::new(
+                    ErrorCode::HostInUse,
+                    &strings.fail_command_changed,
+                ));
+            }
+            let who = Who::Device(&device);
+            let result = if resume {
+                quick_suspend::resume(h, who)
+            } else {
+                quick_suspend::suspend(h, who)
+            };
+            // The owner can turn the feature off with the game paused.
+            // A successful resume then reports Unavailable.
+            if matches!(
+                (resume, result.state),
+                (false, State::Suspended) | (true, State::Ready | State::Unavailable)
+            ) {
+                return Ok(());
+            }
+            Err(Failure::new(
+                ErrorCode::HostInUse,
+                result
+                    .device_message
+                    .as_deref()
+                    .unwrap_or(&strings.fail_command_changed),
+            ))
+        }
         Action::Disconnect => session_action(session_actions::Action::Disconnect),
         Action::EndSession => session_action(session_actions::Action::End),
         Action::CloseGame => session_action(session_actions::Action::CloseGame),
@@ -1117,6 +1154,13 @@ fn text_scale(config: &Config) -> Option<u32> {
     }
 }
 
+fn menu_paused(h: &Shared, s: &Session, device: &Client) -> Option<bool> {
+    if s.stopping() || !s.launch.plain_stream() || s.launch.guest().is_some() {
+        return None;
+    }
+    crate::quick_suspend::menu_paused(h, device)
+}
+
 /// The main page's status line and the registered rows that apply.
 ///
 /// The Radeon page is the cached panel view (`current_view`), labels and
@@ -1191,7 +1235,7 @@ fn snapshot(
     Snapshot {
         // Facts the panel can drop from the end when they do not all fit.
         status: ascii_name(&format!(
-            "{} × {} · {} Hz · {} · {} Mb/s",
+            "{} × {} · {} Hz · {} · {} Mbps",
             mode.width,
             mode.height,
             Rate(mode.fps_millihz),
@@ -1199,6 +1243,7 @@ fn snapshot(
             s.bitrate.load(Ordering::Relaxed) / 1000
         )),
         host_control,
+        paused: device.as_ref().and_then(|client| menu_paused(h, s, client)),
         radeon,
         preset: effective.and_then(preset_setting),
         items,

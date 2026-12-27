@@ -144,6 +144,7 @@ public final class DemoLauncherActivity extends Activity {
         // "--es state allgames --es filter store:steam": All games under a filter (with --es host native).
         else if ("allgames".equals(screen)) target = DemoAllGames.class;
         else if ("detail".equals(screen)) target = DemoGameDetail.class;
+        else if ("split".equals(screen) || "split-top".equals(screen)) target = com.limelight.DemoTvSplit.class;
         else if ("connecting".equals(screen) || "starting".equals(screen) || "conn-error".equals(screen)) target = DemoConnecting.class;
         else if ("library".equals(screen)) target = DemoAppView.class;
         else if ("settings".equals(screen)) target = DemoStreamSettings.class;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Panel from '../Panel.svelte';
@@ -10,6 +11,7 @@
     error = '',
     busy = null,
     ondetach,
+    onretry,
   }: {
     devices: UsbAttachment[];
     /** Why the list could not be loaded. */
@@ -17,6 +19,7 @@
     /** The attachment being detached. */
     busy?: number | null;
     ondetach: (device: UsbAttachment) => void;
+    onretry: () => void;
   } = $props();
 
   const groups = $derived(byClient(devices));
@@ -28,10 +31,13 @@
   flush
 >
   {#if error}
-    <p class="notice danger usb-error" role="alert">Could not load USB devices: {error}</p>
+    <div class="notice danger usb-error" role="alert">
+      <FailureText title="Could not load USB devices." detail={error} />
+      <Button size="sm" onclick={onretry}>Retry</Button>
+    </div>
   {/if}
   {#if groups.length === 0}
-    <p class="placeholder muted">No USB devices are attached.</p>
+    {#if !error}<p class="placeholder muted">No USB devices are attached.</p>{/if}
   {:else}
     {#each groups as group (group.client)}
       <section class="client">
@@ -43,7 +49,7 @@
               <div class="identity">
                 <span class="name">{device.name}</span>
                 <span class="muted mono">{usbId(device)} · {device.busid}</span>
-                {#if device.error}<span class="detach-error">{device.error}</span>{/if}
+                {#if device.error}<div class="detach-error"><FailureText detail={device.error} /></div>{/if}
               </div>
               <Badge tone={state.tone}>{state.label}</Badge>
               <Button size="sm" disabled={busy !== null || device.state === 'detaching'} busy={busy === device.id} onclick={() => ondetach(device)}>

@@ -17,9 +17,9 @@ use nightjar_core::http::App;
 use nightjar_core::http::native_api::feature;
 #[cfg(test)]
 use nightjar_core::http::native_api::library::Library;
-use nightjar_core::http::native_api::session::ActionId;
 #[cfg(test)]
 use nightjar_core::http::native_api::session::Session;
+use nightjar_core::http::native_api::session::ActionId;
 use nightjar_core::http::{
     AppControl, Availability, ClientIdentity, DEFAULT_HTTP_PORT, Feature, HostClient, HostUpdate,
     InfoPath, LateRefusal, NativeCapabilities, NativeLibrary, PcPower, ServerInfo,
@@ -28,6 +28,7 @@ use nightjar_core::http::{
 #[cfg(test)]
 use nightjar_core::http::{PairResult, PcPowerOffer, PowerError, PowerReply};
 use nightjar_core::internet::InternetPath;
+use nightjar_desktop_ui::hosts_model::StoreLookup;
 use nightjar_policy::console::pictures::{Chosen, OWN_TILE, is_chosen};
 
 use rubylight_protocol::invite_uri::InviteUri;
@@ -212,6 +213,7 @@ pub struct Hosts {
     facts_asked: Arc<std::collections::HashSet<String>>,
     /// The worker that looks facts up, one game at a time.
     facts_worker: Option<Sender<nightjar_policy::game_info::job::Game>>,
+    store_lookup: StoreLookup,
     /// The worker that fetches SteamGridDB covers for the gaps the cover workers found, so a
     /// lookup waiting on the services never holds a cover worker.
     cover_worker: Option<Sender<game_info::CoverJob>>,
@@ -234,6 +236,9 @@ pub struct Hosts {
     #[cfg(feature = "demo-library")]
     pub(crate) demo_shelf: Vec<Host>,
 }
+
+/// Only Ok(None) permits an unscoped quit. An unavailable target stays an error through the worker.
+pub(crate) use nightjar_desktop_ui::session_page::QuitTarget;
 
 struct QuitGuard(Arc<(Mutex<bool>, Condvar)>);
 
@@ -410,6 +415,7 @@ impl Hosts {
             facts: Arc::new(HashMap::new()),
             facts_asked: Arc::new(std::collections::HashSet::new()),
             facts_worker: None,
+            store_lookup: StoreLookup::Unavailable,
             cover_worker: None,
             merged_into: HashMap::new(),
             pending_quits: Vec::new(),
@@ -1104,6 +1110,7 @@ impl Hosts {
         out.has_identity = self.identity.is_some();
         out.facts = Arc::clone(&self.facts);
         out.facts_asked = Arc::clone(&self.facts_asked);
+        out.store_lookup = self.store_lookup;
         out.automatic_art = self
             .automatic
             .as_ref()
@@ -1154,7 +1161,7 @@ impl Hosts {
         });
     }
 
-    pub fn quit_app(&mut self, id: u64) {
+    pub fn quit_app(&mut self, id: u64, target: QuitTarget) {
         let Some(identity) = self.identity.clone() else {
             return;
         };
@@ -1167,15 +1174,17 @@ impl Hosts {
         let guard = QuitGuard(pending);
         self.spawn("cancel", move || {
             let _guard = guard;
-            let result =
-                client_for(&identity, &record, &record.address).and_then(|c| match c.cancel() {
+            let result = target.map_err(|e| describe(&e)).and_then(|game| {
+                let client = client_for(&identity, &record, &record.address)?;
+                match client.cancel_game(game.as_ref()) {
                     Ok(true) => Ok(()),
                     Ok(false) => Err(en("The PC declined to quit the app.").into()),
                     Err(nightjar_core::http::Error::Status { code: 599, .. }) => {
                         Err(QUIT_OTHER_DEVICE.into())
                     }
                     Err(e) => Err(describe(&e)),
-                });
+                }
+            });
             Some(Event::Quit { id, result })
         });
     }

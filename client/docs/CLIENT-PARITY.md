@@ -8,6 +8,10 @@ Downloads: an APK for Android; an installer and a zip for Windows (x86_64 and AR
 
 The tables below have no macOS or iOS column. The Mac client shares the desktop library, protocol and controls (including Bluetooth DualSense speaker and waveform haptics), decodes directly with VideoToolbox and draws with Metal (with ProMotion, `CADisplayLink` phase-lock vblank timing on macOS 14+, MetalFX spatial upscaling, optional **Own Space** window mode, and native Metal PyroWave decoding on Apple silicon); its differences and hardware checks are in the [macOS section](../protocol/desktop/README.md#macos) of the desktop guide. The [iOS and iPadOS client](ios.md) builds the same Rust + VideoToolbox + Metal + MetalFX + ProMotion stack for iPhone and iPad (iOS 16+) and adds Nightjar's mobile 6-mode touch engine, sculpted on-screen controller with layout editor, on-screen PC keyboard, CoreHaptics / Audio-to-Haptics, CoreMotion gyro fallback, camera QR pairing and safe-area / orientation controls.
 
+On Mac, **Native touchpad gestures → Exclusive** can send trackpad swipes to a compatible PC while the focused stream captures the mouse. Opening the menu, releasing capture or switching windows gives the gestures back to macOS. [Some system gestures stay reserved](controls.md#nightjar-for-windows-and-linux).
+
+[On iPhone and iPad](ios.md#using-the-launcher-on-iphone-and-ipad), the launcher follows the system text size on Auto, supports an edge swipe to go back and opens game actions on a long press. Share a game link or clip with the iOS share sheet. A widget opens the launcher without starting a game. On supported devices from iOS 16.2, a Live Activity can show stream status and elapsed time while Nightjar’s PIN lock is off.
+
 | Status | Meaning |
 | --- | --- |
 | **Yes** | Provided by this client. |
@@ -31,19 +35,22 @@ The tables below have no macOS or iOS column. The Mac client shares the desktop 
 | Open a pairing link from a browser, a QR reader or the host console | Yes | Yes | Yes | Asks with the PC and its address first. On the desktop a link goes to the open window; the Windows installer and the Linux packages register the `rubylight:` scheme. |
 | Copy link to a game's page | Yes | Yes | Yes | Also on iPhone, iPad and Mac. Not on a TV, which has no clipboard. The link format is `rubylight-protocol`'s `play_uri`, and what an opened link does `nightjar-policy`'s `play_link`: it shows the game and starts nothing. |
 | Home, library, artwork and game pages | Yes | Yes | Yes | Both show Home once a paired PC has supplied its app list or its native library (Rubylight 3.0), and keep the last app list so Home works while the PC sleeps; app lists alone leave the list of PCs as the start page. Store shelves and the richer game pages need the native library on both. |
+| Game details and stream settings | Yes | Yes | Yes | The PC supplies local facts and clips. **Stream settings** opens the stream controls for this game. On a known Steam game, **Get game info from Steam** uses the numeric ID with your consent. [Artwork and game info](console.md#artwork-and-game-info) |
+| Work | Yes | Yes | Yes | A private desktop for approved applications. The PC must [grant Work access](console.md#games-and-work) separately from pairing. Also on Mac. |
 | Host Hub Sync (the PC's covers, settings the PC has set) | Yes | Yes | Yes | Kept on the device for when the PC is off. Hosts that advertise Hub Sync (Rubylight 7.0+). |
-| Choose picture: another cover for a game or Desktop on this device | Yes | Yes | Yes | From SteamGridDB with the player's own key, a picture of the device, or Nightjar's tile. Also on iPhone, iPad and Mac. Android TV offers no pictures of the device; Apple TV and LG TVs show a cover chosen on the PC. Shared in `nightjar-policy`'s `game_info/choices.rs` and `console/pictures.rs`, kept by `nightjar-core`'s `console/pictures.rs`. |
+| Choose picture: another cover for a game or Desktop on this device | Yes | Yes | Yes | Choose a picture from this device, Nightjar’s tile or a cover from an optional SteamGridDB account. Also on iPhone, iPad and Mac. Android TV offers no pictures of the device; Apple TV and LG TVs show a cover chosen on the PC. Shared in `nightjar-policy`'s `game_info/choices.rs` and `console/pictures.rs`, kept by `nightjar-core`'s `console/pictures.rs`. |
 | Group Home by collection | Yes | Yes | Yes | Needs a host that sends `collections` (Rubylight 3.7). Shared grouping in `nightjar-policy`. |
 | Hide a game on this device | Yes | Yes | Yes | Per device; a **Hidden** chip in All games shows them again. |
 | Store shelves, All games and the TV layout | Yes | Partial | Partial | The desktop Home has a row per store whose heading opens All games, and All games filters by All, Installed, each store and Other apps, as on Android. It has no **Not added** chip and no per-PC last-played row, because the desktop API does not provide that data, and no separate TV layout. |
-| Launch, resume, quit, and quit and start another | Yes | Yes | Yes | |
+| Launch, resume, leave and quit | Yes | Yes | Yes | **Leave** stops the stream. **Quit game** closes the game after confirmation. |
 | Confirmation before a running game closes | Yes | Yes | Yes | |
 | Launch curtain: the game's cover over the stream while it starts | Yes | Yes | Yes | With a PC that offers it. Android keeps its connecting screen up; the desktop draws the cover over the stream. |
-| Quick Suspend: Suspend game and Resume game | Yes | Yes | Yes | In the Control Center's **Power** section, with a PC that has Quick Suspend on. |
-| Generated frames: Lossless Scaling on the PC, on or off, and the game's own frame rate | Yes | Yes | Yes | On the Control Center's **Picture** page, with a Rubylight PC that has Lossless Scaling. Changing it needs **Host control**. |
-| Instant Replay: save a clip, record | Yes | Yes | Yes | In the Control Center's **Clips** section, with a Rubylight PC that has **Instant replay & clips** on. |
+| Pause and Resume game | Yes | Yes | Yes | In the menu or under **More → Power** when the PC offers [pausing](console.md#quick-suspend). Android also has **Pause on sleep**. |
+| Pause and play | Yes | Yes | Yes | Keeps the idle first game in memory while starting another. The PC checks the device’s permission and available memory. [Switch games](console.md#a-games-page) |
+| Generated frames: Lossless Scaling on the PC, on or off, and the game's own frame rate | Yes | Yes | Yes | On the Control Center’s **More → Picture** page, with a Rubylight PC that has Lossless Scaling. Changing it needs **Host control**. |
+| Save, record and share clips | Yes | Yes | Yes | **More → Clips** saves to a PC with **Instant replay & clips** on. **Share** on a new clip uses the Android share sheet or copies the desktop file for pasting. Also available in the iOS share sheet. [Instant Replay](console.md#instant-replay) |
 | Wake a sleeping PC from away through a wake relay | Yes | Yes | Yes | Both Android and desktop (Windows, Linux, macOS) can wake an offline PC from away through an enrolled relay with live status, Cancel and Retry. Desktop can also act as the LAN wake relay through **Settings → Streaming → Remote wake relay** (pausing automatically while streaming) or `nightjar wake-relay`. |
-| Continue here: move the running game's stream between devices | Yes | Yes | Yes | Hosts with `session.continue_here`, for a device with View and Launch |
+| Continue here | Yes | Yes | Yes | Home shows the device playing the game and offers to move the stream. Requires `session.continue_here`, View and Launch. |
 | Join co-op | Yes | Yes | Yes | |
 | Microphone only | Yes | Yes | Yes | A session that sends only this device's microphone, on hosts that offer it, for a device with Launch. |
 | Restart, shut down or sleep the PC; one-tap host updates | Yes | Yes | Yes | In the PC's options, launcher and Control Center, where the host offers it and allows it for this device. See [the PC's power and host updates](console.md#the-pcs-power-and-host-updates). |
@@ -52,8 +59,8 @@ The tables below have no macOS or iOS column. The Mac client shares the desktop 
 | Input-only on any PC | Yes | Yes | Yes | Off by default. A 640×360, 30 fps, 500 kbps stream that is neither shown nor played. |
 | Settings per PC and per game, profiles by network, mobile data cap | Yes | Yes | Yes | |
 | Profile for this screen | Yes | Yes | Yes | A stream started on that screen uses the profile, ahead of the network choice. |
-| Settings that open on the main rows, with "More settings" folding | Yes | Yes | Yes | Top-level **Recommended** (each row changes only its own option), separated **Controller** and **Touch & keyboard** (desktop: **Mouse & keyboard**) sections, **Audio**, **App**, then **Video**, **Display & image**, **Streaming**, **Advanced**, and **Debug** last. Rarely changed rows fold behind each section's **More settings** row across Android and desktop while search still finds every setting. |
-| Window modes (`Fullscreen`, `Borderless`, `Windowed`, macOS `Own Space`) | N/A | Yes | Yes | macOS adds **Own Space** so three-finger swipes, Mission Control, `Cmd+Tab` and screen-sharing apps such as Discord work normally (while input is captured, **Send system keys** sends `Cmd+Tab` and Mission Control's keys to the PC; global shortcuts stay with the Mac where a macOS version or environment does not permit overriding them; `Borderless` stays default for notch MacBooks). |
+| Quick settings | Yes | Yes | Yes | Smoothness, picture, sound and controls share one page. Each choice changes its own setting. Search reaches the other sections, including **Expert**. |
+| Window modes (`Fullscreen`, `Borderless`, `Windowed`, macOS `Own Space`) | N/A | Yes | Yes | With the default trackpad mode, **Own Space** keeps three-finger swipes and Mission Control available for switching apps. It also works with screen sharing. During input capture, **Send system keys** sends `Cmd+Tab` and Mission Control’s keys to the PC where macOS allows it. `Borderless` stays the default on MacBooks with a notch. |
 | Settings search | Yes | Yes | Yes | Desktop: the search field or Ctrl+F. |
 | Only the settings changed from their defaults | Yes | Yes | Yes | Android: the **Customized settings** page, whose rows lead to the setting. Desktop: **Customized only** under the search field. |
 | Settings presets (Native, Smooth TV, Wi-Fi / Away, Battery saver) | Yes | Yes | Yes | |
@@ -75,7 +82,7 @@ The tables below have no macOS or iOS column. The Mac client shares the desktop 
 | Feature | Android | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
 | H.264, HEVC and AV1 hardware decoding | Yes | Yes | Yes | Before a stream, the desktop decodes a test picture of each format and offers the PC only what the hardware decodes. Windows: D3D11VA, without CPU copies. Linux: VA-API, then Vulkan video, then V4L2 M2M (ARM handhelds and boards), then NVDEC; NVIDIA with nvidia-vaapi-driver decodes with Vulkan video, then NVDEC. VA-API and Vulkan video pictures stay on the GPU on both renderers, and NVDEC's are copied into the GPU renderer by CUDA; where a mapping cannot be made, the log says why and the pictures go through memory. A decoder that gives up mid-stream hands over to the next one, with a notice. |
-| HDR10 | Yes | Yes | Yes | Linux presents HDR10 PQ (BT.2020) where the compositor offers it, with the host's mastering metadata, else scRGB; under gamescope it asks the swapchain. |
+| HDR10 | Yes | Yes | Yes | New Android installs use **Auto**. Updates keep the existing choice. Linux presents HDR10 PQ (BT.2020) where the compositor offers it, with the host's mastering metadata, else scRGB; under gamescope it asks the swapchain. |
 | Client-side 3D LUT color calibration (`.cube`) | Yes | Yes | Yes | Separate per-display SDR and HDR10 `.cube` slots (up to 65³, `RGBA16F` trilinear lookup) under **Settings → Video → More**, plus an instant session A/B toggle in the Control Center's **Picture** section. Applied once to the video image after upscaling, tone mapping and Frame Warp; overlays stay untouched; Dolby Vision and HLG bypass explicitly. Also supported on macOS (Metal via `SDL_GPU`). |
 | HDR brightness follows the desktop (setting) | N/A | N/A | Yes | Off by default: the stream keeps the PC's absolute HDR brightness. Android hands HDR to the system and Windows maps it itself, so only a Wayland desktop has the choice. |
 | HDR10+ | Yes | No | No | |
@@ -87,11 +94,11 @@ The tables below have no macOS or iOS column. The Mac client shares the desktop 
 | Whole frames under VRR (setting) | N/A | Yes | N/A | Automatic by default, in Display & image: Nightjar's wait for the scan line, with Windows V-Sync on a screen Nightjar found not to refresh on present (kept across starts), or Windows V-Sync from the start by choice. Nightjar's wait presents with sync interval 1 when waiting for a scan would cost the next picture its turn, shown whole at the next refresh. Only Windows waits on the scan line; Android, macOS and Linux show whole frames through the system or synchronised flips ([Real VRR](real-vrr.md#tear-free-vrr-on-windows)). |
 | Upscaling (FSR 1, SGSR 1, MetalFX, Windows AI) | Yes | Yes | Yes | Windows also offers the GPU's video upscaler (**AI enhancement**); macOS 13+ offers **MetalFX** spatial upscaling. |
 | Render through Vulkan | Yes | N/A | N/A | Android offers a shared Vulkan front buffer for MediaCodec and PyroWave in Low latency and Ultra low latency with VRR off. Desktop has its own immediate presentation modes. |
-| Renderer choice (**Settings → Advanced**) | N/A | N/A | Yes | Automatic starts on OpenGL and switches to the GPU (Vulkan) renderer when a stream needs it; OpenGL and GPU force one. |
+| Renderer choice (**Settings → Expert**) | N/A | N/A | Yes | Automatic starts on OpenGL and switches to the GPU (Vulkan) renderer when a stream needs it. You can also select either renderer directly. |
 | Custom Vulkan GPU drivers (Adreno and ARM Mali / MediaTek) | Yes | N/A | N/A | Import Adreno or Mali/MediaTek (PanVK/Mesa) Vulkan driver ZIPs on arm64 Android for PyroWave and the Vulkan video renderer (H.264, HEVC, AV1) with automatic system-driver fallback. |
 | Resolution, fractional refresh, virtual display, display arrangement | Yes | Yes | Yes | |
 | Live monitor switching (`Ctrl+Alt+Shift+F1`–`F12`) | Yes | Yes | Yes | Switches capture across active PC displays mid-stream without disconnecting on hosts that support it (Rubylight 6.5.3+, keyboard permission); joined guests follow automatically. |
-| Split screen | Yes | Yes | Yes | Two games from two different PCs on one screen, side by side or top and bottom, each side with half the resolution, a share of the bitrate, its own PC's profile, sound output, microphone and controllers, and one Control Center for both. Any host. On Android on phones and tablets that can show two windows side by side (most with Android 12L or later), not on Android TV. [Split screen](split-screen.md) |
+| Split screen | Yes | Yes | Yes | Two games from two different PCs on one screen, side by side or top and bottom, each side with half the resolution, a share of the bitrate, its own PC's profile, sound output, microphone and controllers, and one Control Center for both. Any host. Android TV uses two game windows. Phones and tablets need activity embedding, available on most devices since Android 12L. [Split screen](split-screen.md) |
 | Dual screen mode | Yes | Yes | Yes | Off by default. A second stream of the same game on a second screen (the desktop: full screen on another monitor), with sound, controllers and the microphone on the first. Needs a host with `SecondScreenVersion` (Rubylight 3.11). |
 | Ready the decoder for folding | Yes | N/A | N/A | Foldables: a fold or turn needs no decoder restart. Off by default. |
 | Variable refresh rate | Yes | Yes | Yes | See [Variable refresh rate](#variable-refresh-rate). |
@@ -102,6 +109,7 @@ The tables below have no macOS or iOS column. The Mac client shares the desktop 
 | Phase-lock frame timing | Yes | Yes | Partial | Windows uses DXGI frame statistics, or the desktop compositor's (DWM) clock where there are none; Linux uses X11 (EGL/GLX sync control), Wayland (`wp_presentation` + DMA-BUF explicit syncobj), KMS, and DRM vblank (including the GPU/Vulkan renderer); macOS 14+ uses `CADisplayLink` vblank latch timing. |
 | Early decode (PyroWave) | N/A | Yes | Yes | Off by default; see [early decode](early-decode.md). |
 | Rotation, picture-in-picture, external displays | Yes | N/A | N/A | The iPhone and iPad app shows a stream [on a connected monitor](ios.md#stream-on-a-monitor-or-tv) too. |
+| Switch apps while streaming | Yes | N/A | N/A | On Android a regular single-screen stream can stay connected for up to two minutes without picture-in-picture. Video still uses data. [Limits](recovery-and-quality.md) |
 | Safe fit, Picture position, Landscape (either side), Flip screen 180° | Yes | N/A | N/A | For a phone's camera cutout, curved edges and a controller plugged in on either side. |
 
 ### Sharper colored text (YUV 4:4:4)
@@ -124,16 +132,16 @@ Android needs no scan-line check: SurfaceFlinger never flips mid-scan.
 
 | Feature | Android | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
-| Automatic bitrate (follows resolution, frame rate and codec) | Yes | Yes | Yes | On until the bitrate is set by hand. |
-| Adaptive bitrate: PC default, Aggressive, Off (fixed bitrate) | Yes | Yes | Yes | PC default is the default. The same controllers, PyroWave's included: Rust `nightjar-policy` on the desktop, the Java originals it is kept equal to on Android. |
+| Bitrate | Yes | Yes | Yes | **Auto** uses recent measurements from the same PC and network when available. **Adjust sooner** reacts earlier to lost frames. **Manual** requests a fixed rate. An existing mixed choice stays **Custom** until edited. |
+| Stutter relief | Yes | Yes | Yes | Nightjar lets an active bitrate controller handle loss. Otherwise, a compatible PC can try a lower rate for the current stream. The stream reports the change. [Undo the trial](stream-health.md#what-auto-changes) |
 | Automatic resolution and frame rate | Yes | Yes | Yes | |
 | Change bitrate / frame rate during a stream | Yes | Yes | Yes | |
 | Error correction choice and the loss report | Yes | Yes | Yes | Under **Settings → Debug** on both; the PC's setting by default. |
-| Auto-reconnect | Yes | Yes | Yes | On by default. |
+| Auto-reconnect | Yes | Yes | Yes | On by default. A confirmed local decoder failure can use one simpler, resume-only attempt within the same retry budget. |
 | Network dropout timeout | Yes | Yes | Yes | |
 | Wi-Fi and link speed reported to the PC | Yes | Yes | Yes | |
 | Stream Doctor: the cause, one-tap fixes with undo, upscaler advice, OEM 60 Hz hints | Yes | Yes | Yes | The PC's stage report needs a PC that offers it (Rubylight); Android 15/16 OEM 60 Hz unlock steps show on Android when a phone clamps high-refresh streams. |
-| Stream tips on Home from this device's own streams, with numbers, undo and a check afterwards | Yes | Yes | Yes | LG TVs measure lost pictures only, so their tips are about the bitrate. A tip about heat needs a system that says when it slows down. |
+| Stream tips on Home | Yes | Yes | Yes | An eligible tip for an Auto setting includes **Undo**. A setting the player chose stays under their control. LG TVs measure loss and picture transfers. A tip about heat needs a device that reports throttling. |
 | Speed test and PyroWave pace calibration | Yes | Yes | Yes | **Settings → Streaming → Connection test** and **Settings → Debug → PyroWave pace calibration**, and both in each PC's settings; with several paired PCs you choose the PC. |
 | Connection test | Yes | Partial | Partial | The desktop's **Connection test** reports ping, jitter and loss and measures the download speed, on PCs that offer the test; it has no network path or delay test. Its **Remote access** check verifies the paired PC over HTTPS. |
 | Test the network after a failed start | Yes | Yes | Yes | Moonlight's port-test server checks whether a firewall blocks the streaming ports. Android also runs the check by itself after some failed connections; the desktop runs it only when you choose it. |
@@ -161,8 +169,8 @@ Android needs no scan-line check: SurfaceFlinger never flips mid-scan.
 
 | Feature | Android | Windows | Linux | Notes |
 | --- | --- | --- | --- | --- |
-| The Control Center | Yes | Yes | Yes | The same eight sections everywhere (**Quick**, **Picture**, **Audio**, **Clips**, **PC**, **Controller**, **Guests**, **Power**, and **Split screen** where a second PC is paired) under the game's name and one line about the stream; floats at the right edge, or rises as a sheet on a phone held upright (Android) or in a narrow upright window (desktop). Change the section with the triggers, or `Ctrl+Tab` on desktop. |
-| Controller editor (**Settings → Controller**) | Yes | Yes | Yes | Separate top-level section beside **Touch & keyboard** (Android) / **Mouse & keyboard** (desktop). The desktop's has no on-screen controls. |
+| Stream menu | Yes | Yes | Yes | A single page of actions with **More** for the rest. The wheel is a shortcut into the same menu. Available actions depend on the stream, device and PC. |
+| Controller editor (**Settings → Controller**) | Yes | Yes | Yes | On desktop, select a control on the controller picture, then press the button to send. Android also offers on-screen controls. [Controller editor](controls.md#the-controller-editor) |
 | Controllers and per-model mapping | Yes | Yes | Yes | The desktop drives rumble, motion, touchpads, LEDs, battery and DualSense features through SDL's gamepad API. |
 | Controller remaps for one PC or game | Yes | Yes | Yes | Buttons, back paddles, sticks and triggers, layered over the main mapping ([remaps for one PC or game](controls.md#remaps-for-one-pc-or-game)). The rule is shared (`policy/src/controller/map_layers.rs`); also on iPhone, iPad, Apple TV and webOS. |
 | Controller test, stick and trigger dead zones, Back button | Yes | Yes | Yes | Controller Studio previews simulated or physical input and plots the response curve. Android's **Tune dead zones** previews changes before applying them to all controllers. Desktop also offers per-controller dead zones. |
@@ -211,7 +219,7 @@ Each sharing feature appears only when the host reports it and allows it for thi
 
 ## Verification on our hardware
 
-Our test devices are a Retroid Pocket 6 (Snapdragon, Android 13), a Galaxy Z Fold7, a TCL C6K TV (MediaTek, Android 14), a Windows laptop with a Radeon 780M, a Windows PC with a Radeon RX 7900 XT, and an Intel NUC that runs Nightjar for Linux. CI builds and tests the desktop client on Windows, Linux and macOS. Everything above is covered by automated tests; these runs add measurements on real hardware. The release notes record later device runs.
+Our test devices include a Retroid Pocket 6 (Snapdragon, Android 13), a Galaxy Z Fold7, a TCL C6K TV (MediaTek, Android 14), a Windows laptop with a Radeon 780M, a Windows PC with a Radeon RX 7900 XT, and an Intel NUC that runs Nightjar for Linux. CI builds and tests the desktop client on Windows, Linux and macOS. For an automated hardware run, use a fresh, authorized device session with an isolated `RunManifest`. The table records measurements from specific runs. The release notes record later device runs.
 
 | Feature | Device and date | Result |
 | --- | --- | --- |

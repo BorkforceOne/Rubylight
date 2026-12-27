@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">コンパクト</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s Hz 画面</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">損失 %1$s%%</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">不透明度</string>
     <string name="overlay_compact_waiting">映像を待機中</string>
     <string name="link_notice_lowered">PC がビットレートを %1$s Mbps に下げました: ネットワーク</string>
-    <string name="link_notice_keep">PC がビットレートを %1$s Mbps に下げました。ビットレートを維持するには、コントロールセンターを開いて「ビットレートを維持」をオンにしてください。</string>
+    <string name="link_notice_keep">PC がビットレートを %1$s Mbps に下げました。設定した値を維持するには、コントロールセンター › 画質 › ビットレートを維持 を選んでください。</string>
     <string name="link_notice_lowered_only">PC がネットワークのためにビットレートを %1$s Mbps に下げました。</string>
     <string name="stream_keep_bitrate">ビットレートを維持</string>
     <string name="stream_keep_bitrate_off">次のストリームから PC に任せます。このストリームはビットレートを維持します。</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">ピクチャー イン ピクチャー</string>
     <string name="stream_quit_game">ゲームを終了</string>
     <string name="stream_quit_game_confirm">PC 上のゲームを終了しますか？\n保存していない進行状況は失われます。</string>
-    <string name="stream_end_session">セッションを終了</string>
-    <string name="stream_end_session_confirm">PCのセッションを終了しますか？\nPCの画面と音声は元に戻ります。ゲームはPCで実行されたままです。</string>
+    <string name="stream_end_session">離れて PC を元に戻す</string>
+    <string name="stream_end_session_confirm">離れて PC を元に戻しますか？\nPCの画面と音声は元に戻ります。ゲームはPCで実行されたままです。</string>
     <string name="stream_close_game">ゲームを終了</string>
     <string name="stream_close_game_confirm">PC 上のゲームを終了しますか？\n保存していない進行状況は失われます。</string>
     <string name="stream_choice_selected">選択済み</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">PCコマンド</string>
     <string name="stream_tile_diagnostics">診断</string>
     <string name="stream_tile_session_graphics">セッションとグラフィックス</string>
-    <string name="stream_tile_suspend_game">ゲームを一時停止</string>
+    <string name="stream_tile_suspend_game">一時停止</string>
     <string name="stream_tile_resume_game">ゲームを再開</string>
     <string name="stream_tile_more">その他</string>
     <string name="stream_tile_return">ストリームに戻る</string>
     <string name="stream_tile_add_shortcut">ショートカットを追加</string>
-    <string name="stream_tile_disconnect">切断</string>
-    <string name="stream_tile_end_session">セッションを終了</string>
+    <string name="stream_tile_disconnect">離れる</string>
+    <string name="stream_tile_end_session">離れて PC を元に戻す</string>
     <string name="stream_tile_close_game">ゲームを終了</string>
     <string name="stream_tile_quit_game">ゲームを終了</string>
     <string name="stream_shortcut_key_unsupported">%1$s はショートカットに使えません。タップして外してください。</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">ストリームとデバイスの診断</string>
     <string name="diagnostics_copy">診断情報をコピー</string>
     <string name="diagnostics_copied">診断情報をコピーしました</string>
-    <string name="stream_leave_and_quit">切断して終了</string>
-    <string name="stream_leave_and_quit_confirm">このゲームは切断時に終了する設定です。保存していない進行状況は失われます。</string>
+    <string name="stream_leave_and_quit">ゲームを終了</string>
+    <string name="stream_leave_and_quit_confirm">離れるとこのゲームは終了します。保存していない進行状況は失われます。</string>
     <string name="stream_privacy_curtain">プライバシー カーテン</string>
     <string name="stream_privacy_curtain_off">オフ</string>
     <string name="stream_privacy_curtain_blank">黒画面</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">ダウンロードをキャンセルしました</string>
     <string name="stream_menu_hint_connecting">ゲーム中：%1$s</string>
     <string name="stream_no_controller">コントローラーが接続されていません。ほとんどのゲームで必要です。ケーブルでつなぐか、テレビの Bluetooth 設定でペアリングしてください。</string>
-    <string name="stream_controller_lost">コントローラーの接続が切れました。バッテリーを確認して電源を入れ直すか、別のコントローラーを接続してください。</string>
+    <string name="stream_controller_lost">コントローラーの接続が切れました。</string>
     <string name="frame_generation_title">PC でのフレーム生成</string>
     <string name="frame_generation_base">ゲームのフレームレート</string>
     <string name="frame_generation_half">ストリームの半分 (%1$s fps)</string>

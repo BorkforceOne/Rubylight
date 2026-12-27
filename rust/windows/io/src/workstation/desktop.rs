@@ -697,7 +697,7 @@ impl ControlWindow {
             let hwnd = CreateWindowExW(
                 extended,
                 w!("RubylightWorkstationOwner"),
-                w!("Rubylight workstation sign-in"),
+                w!("Rubylight Work sign-in"),
                 style,
                 position,
                 position,

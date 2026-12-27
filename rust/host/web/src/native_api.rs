@@ -177,6 +177,14 @@ pub fn router() -> Router<Shared> {
             post(core_routes::close_game).fallback(unknown),
         )
         .route(
+            &path("/session/restore-pc"),
+            post(core_routes::restore_pc).fallback(unknown),
+        )
+        .route(
+            &path("/session/quit-game"),
+            post(core_routes::quit_game).fallback(unknown),
+        )
+        .route(
             &path("/session/couch-menu"),
             post(core_routes::couch_menu).fallback(unknown),
         )
@@ -674,6 +682,13 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                 .then_some([feature::FILES_UPLOAD, feature::FILES_DOWNLOAD])
                 .into_iter()
                 .flatten(),
+        )
+        .chain(client.allows(LAUNCH).then_some(feature::TARGETED_END))
+        // The native Quit action needs both grants. The GameStream equivalent
+        // retains the permissions of /cancel.
+        .chain(
+            (client.allows(LAUNCH) && native::host_control(client))
+                .then_some(feature::TARGETED_QUIT),
         )
         // The couch menu, for a device that may see its sessions.
         .chain(

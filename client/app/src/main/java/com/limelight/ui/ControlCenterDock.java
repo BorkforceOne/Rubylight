@@ -275,7 +275,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
 
     private void showTriggers() {
         int at = modules.indexOf(shownModule);
-        header.showTriggers(capsShown && modules.size() > 1, at > 0, at < modules.size() - 1);
+        header.showTriggers(capsShown && rail.view().getVisibility() == View.VISIBLE && modules.size() > 1,
+                at > 0, at < modules.size() - 1);
     }
 
     /** {@link ControlCenterModel#SHEET} or {@link ControlCenterModel#DOCK}. */
@@ -351,12 +352,13 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         super.dismiss();
     }
 
-    /** While set, Back, Escape and B run {@code handler} instead of closing: a page a level down has no modules over it. */
-    public void setBackHandler(Runnable handler) {
+    /** Back, Escape and B follow the same path. Only More shows the rail, and both main pages can switch sides. */
+    void setLevel(Runnable handler, boolean main, boolean more) {
         backHandler = handler;
+        frame.setPrimary(main && !more);
         header.setOnPage(handler != null);
-        rail.view().setVisibility(handler != null ? View.GONE : View.VISIBLE);
-        sides.setHidden(handler != null);
+        rail.view().setVisibility(main && more ? View.VISIBLE : View.GONE);
+        sides.setHidden(!main);
         placeSides();
         showTriggers();
     }
@@ -395,7 +397,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         exits.removeAllViews();
         exitMarks.clear();
         primaryLabel = label;
-        primary = ControlCenterCards.primary(context, footer, label, capsShown ? "B" : null);
+        primary = ControlCenterCards.primary(context, footer, label, capsShown && backHandler == null ? "B" : null);
         primary.setOnClickListener(view -> dismiss());
         footer.addView(primary);
         footer.addView(exits);

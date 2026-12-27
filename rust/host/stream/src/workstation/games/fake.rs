@@ -243,6 +243,7 @@ type Look = Box<dyn Fn() + Send>;
 pub struct Pad {
     world: World,
     plays: Arc<Mutex<FakePlays>>,
+    last: Arc<Mutex<Option<IsolatedStart>>>,
     port: Port,
     streamed: Arc<Mutex<Vec<String>>>,
     playing: Arc<Mutex<Option<Look>>>,
@@ -255,6 +256,7 @@ impl Pad {
         Self {
             world,
             plays: Arc::new(Mutex::new(plays)),
+            last: Arc::default(),
             port,
             streamed: Arc::default(),
             playing: Arc::default(),
@@ -267,11 +269,21 @@ impl Pad {
     }
 
     pub fn bind(&self, launch: &str) {
+        self.bind_app(launch, 1);
+    }
+
+    pub fn bind_app(&self, launch: &str, app: u32) {
         let want = Want {
             device: "device".into(),
-            app: 1,
+            app,
         };
         let mut plays = self.plays.lock().unwrap();
+        *self.last.lock().unwrap() = Some(IsolatedStart {
+            app_id: want.app,
+            client: want.device.clone(),
+            id: launch.into(),
+            opening: false,
+        });
         plays.launch(want, launch, &|| true).unwrap();
         let (_, pass) = plays.attach(launch).unwrap();
         self.port.bind(launch, pass);
@@ -317,8 +329,17 @@ impl BackgroundGames for Pad {
     fn port(&self) -> Option<Port> {
         Some(self.port.clone())
     }
-    fn quit(&self, client: &str) -> bool {
-        self.plays.lock().unwrap().quit(device_uuid(client))
+    fn latest_start(&self) -> Option<IsolatedStart> {
+        self.last.lock().unwrap().clone()
+    }
+    fn quit_at(&self, client: &str, start: &str) -> bool {
+        let mut plays = self.plays.lock().unwrap();
+        let mine = self.latest_start().is_some_and(|s| s.id == start);
+        if mine && plays.quit(device_uuid(client)) {
+            self.last.lock().unwrap().take();
+            return true;
+        }
+        false
     }
     fn status(&self) -> Option<Status> {
         self.plays.lock().unwrap().status()

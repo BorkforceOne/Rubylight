@@ -2,11 +2,11 @@
 <resources>
     <string name="startup_connection_failed">Nie można połączyć się z komputerem. Sprawdź, czy jego aplikacja do strumieniowania działa, czy oba urządzenia się widzą i czy zapora komputera zezwala na strumieniowanie. Potem spróbuj ponownie.</string>
     <string name="startup_permission_denied">Komputer odrzucił to żądanie. W interfejsie WWW komputera włącz to urządzenie i zezwól na podgląd lub uruchamianie aplikacji.</string>
-    <string name="startup_host_error">Komputer nie mógł uruchomić tego strumienia (błąd %1$d). Sprawdź stan w interfejsie WWW komputera, odśwież listę aplikacji i spróbuj ponownie.</string>
+    <string name="startup_host_error">Komputer nie mógł uruchomić tego strumienia.\n\nBłąd %1$d</string>
     <string name="startup_invalid_host">Komputer zwrócił nieprawidłową wersję serwera. Zaktualizuj lub uruchom ponownie jego aplikację do strumieniowania i spróbuj jeszcze raz.</string>
     <string name="startup_virtual_display_unavailable">Ten komputer nie ma ekranu wirtualnego, więc strumieniuje własny ekran.</string>
     <string name="startup_not_paired">To urządzenie nie jest już sparowane. Wróć do listy komputerów i sparuj je ponownie.</string>
-    <string name="startup_app_missing">Tej aplikacji nie ma już w bibliotece komputera. Odśwież listę aplikacji i wybierz inną.</string>
+    <string name="startup_app_missing">Tej aplikacji nie ma już w bibliotece komputera.</string>
     <string name="startup_resume_missing">Ta sesja nie jest już dostępna. Odśwież listę aplikacji i wybierz sesję.</string>
     <string name="startup_host_resolution_unsupported">Komputer nie obsługuje rozdzielczości powyżej 4K. Wybierz 4K lub mniej w ustawieniach strumienia.</string>
     <string name="startup_device_resolution_unsupported">Rozdzielczości powyżej 4K wymagają obsługi HEVC lub AV1 na tym urządzeniu. Wybierz niższą rozdzielczość lub inny kodek.</string>

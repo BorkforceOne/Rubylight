@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { before, after, test } = require('node:test');
 const { startViteServer, warmUp } = require('./browser-warmup.cjs');
+const { expectFailure } = require('./browser-failure.cjs');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const path = require('node:path');
 
@@ -59,6 +60,9 @@ async function fixture(t, intercept = async () => false) {
       '/api/auth/status': { status: true, credentials_configured: true, authenticated: true },
       '/api/csrf-token': { csrf_token: 'fixture-token' },
       '/api/config': { sunshine_name: 'Fixture host' },
+      '/api/internet-play': { enabled: false, portMapping: false, externalIp: null, rendezvous: null, notes: [],
+        mapping: { enabled: false, mapped: [], failed: [], method: null, externalIpv4: null, error: null,
+          ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null } },
       '/api/metadata': { version: '2.2.2', host_name: 'Fixture host', pc_address: '127.0.0.1',
         pc_addresses: [], paired_devices: 2, enable_pairing: false, warnings: [], features: {},
         capture_status: { displays: [], virtual_display_configured: false, error: null }, gpus: [], audio_sinks: [],
@@ -151,7 +155,7 @@ test('host actions are disabled while the restart request is pending and recover
   assert.equal(await quit.isDisabled(), true);
   assert.equal(await restart.getAttribute('aria-busy'), 'true');
   held.resolve();
-  await page.getByText('Restart failed: Restart unavailable', { exact: true }).waitFor();
+  await expectFailure(page, 'Restart failed.', 'Restart unavailable');
   assert.equal(await restart.isDisabled(), false);
   assert.equal(await quit.isDisabled(), false);
   assert.equal(writes.filter(write => write.path === '/api/restart').length, 1);
@@ -169,7 +173,7 @@ test('failed layout refresh keeps the last state visible and offers retry', asyn
   await page.goto(base + '/troubleshoot');
   await page.getByRole('button', { name: 'Save current layout', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Replace', exact: true }).click();
-  await page.getByText(/Could not refresh the display layout.*Showing the last known state/).waitFor();
+  await expectFailure(page, 'Could not refresh the display layout, so the previous information is still shown.', 'Layout temporarily unavailable');
   assert.equal(await page.getByRole('button', { name: 'Restore saved layout', exact: true }).isVisible(), true);
   const retry = page.getByRole('button', { name: 'Retry the display layout', exact: true });
   await retry.click();
@@ -231,13 +235,13 @@ test('a device action locks other device actions until completion', async t => {
   });
   await page.goto(base + '/devices');
   await deviceActions(page);
-  await page.getByRole('button', { name: 'Disconnect First device', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('button', { name: 'Leave on First device', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Leave', exact: true }).click();
   await started.promise;
   for (const name of ['Unpair all', 'Unpair First device', 'Settings First device', 'Unpair Second device', 'Settings Second device']) {
     assert.equal(await page.getByRole('button', { name, exact: true, includeHidden: true }).isDisabled(), true);
   }
-  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/clients/list'));
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/clients/list?compact=1'));
   held.resolve();
   await refreshed;
   await page.getByRole('button', { name: 'Settings Second device', exact: true }).click();
@@ -262,13 +266,13 @@ test('a host that stops answering cannot keep the device actions locked', async 
   await page.clock.install();
   await page.goto(base + '/devices');
   await deviceActions(page);
-  await page.getByRole('button', { name: 'Disconnect First device', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('button', { name: 'Leave on First device', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Leave', exact: true }).click();
   await refreshing.promise;
   const unpair = page.getByRole('button', { name: 'Unpair Second device', exact: true, includeHidden: true });
   assert.equal(await unpair.isDisabled(), true);
   await page.clock.runFor(21_000);
-  await page.getByText(/Could not refresh the list: The host did not answer within 20 seconds/).waitFor();
+  await expectFailure(page, 'Could not refresh the list.', /The host did not answer within 20 seconds/);
   assert.equal(await unpair.isDisabled(), false);
   assert.equal(await page.getByRole('button', { name: 'Settings Second device', exact: true }).isDisabled(), false);
 });
@@ -287,7 +291,7 @@ test('the global close-on-disconnect default saves and survives a reload', async
   const messages = [];
   page.on('console', message => { if (['error', 'warning'].includes(message.type())) messages.push(message.text()); });
   t.after(() => assert.deepEqual(messages, []));
-  const label = 'Close app on disconnect';
+  const label = 'Quit game when everyone leaves';
   await page.goto(base + '/settings/games');
   const toggle = page.getByRole('switch', { name: label, exact: true });
   await toggle.waitFor();
@@ -326,8 +330,9 @@ test('app disconnect overrides preserve explicit Off and can return to inheritan
   page.on('console', message => { if (['error', 'warning'].includes(message.type())) messages.push(message.text()); });
   t.after(() => assert.deepEqual(messages, []));
   await page.goto(base + '/library/one');
+  await page.getByRole('button', { name: 'Stream settings', exact: true }).click();
   await page.locator('summary', { hasText: /^Behavior/ }).click();
-  const select = page.getByLabel('Close app on disconnect', { exact: true });
+  const select = page.getByLabel('Quit game when everyone leaves', { exact: true });
   await select.waitFor();
   assert.equal(await select.inputValue(), '');
   await select.scrollIntoViewIfNeeded();
@@ -343,6 +348,7 @@ test('app disconnect overrides preserve explicit Off and can return to inheritan
     assert.deepEqual(app['migration-field'], { preserve: true });
     if (expected === undefined) assert.equal(Object.hasOwn(writes.at(-1).body, 'terminate-on-pause'), false);
     await page.reload();
+    await page.getByRole('button', { name: 'Stream settings', exact: true }).click();
     await page.locator('summary', { hasText: /^Behavior/ }).click();
     await select.waitFor();
     assert.equal(await select.inputValue(), value);
@@ -350,6 +356,7 @@ test('app disconnect overrides preserve explicit Off and can return to inheritan
   for (const [stored, selected] of [['yes', 'on'], ['1', 'on'], ['false', 'off'], ['0', 'off']]) {
     app['terminate-on-pause'] = stored;
     await page.reload();
+    await page.getByRole('button', { name: 'Stream settings', exact: true }).click();
     await page.locator('summary', { hasText: /^Behavior/ }).click();
     await select.waitFor();
     assert.equal(await select.inputValue(), selected);
@@ -409,7 +416,7 @@ test('saving a device keeps its editor open and blocks conflicting actions', asy
     assert.equal(await page.getByRole('button', { name, exact: true, includeHidden: true }).isDisabled(), true);
   }
   held.resolve();
-  await page.getByText('Saving the device failed: Device save unavailable', { exact: true }).waitFor();
+  await expectFailure(page, 'Saving the device failed.', 'Device save unavailable');
   assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'New name');
   assert.equal(await page.getByRole('button', { name: 'Save', exact: true }).isDisabled(), false);
 });
@@ -438,13 +445,14 @@ test('library reordering cannot overlap writes and restores the server order aft
   assert.equal(await page.locator('[data-uuid][draggable="true"]').count(), 0);
   assert.deepEqual(writes.find(write => write.path === '/api/apps/reorder').body.order, ['two', 'one', 'three']);
   await page.getByRole('link', { name: 'One', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit game', exact: true }).click();
   await page.getByText('Saving the library order…', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Move earlier', exact: true }).isDisabled(), true);
   assert.equal(await page.getByRole('button', { name: 'Move later', exact: true }).isDisabled(), true);
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Games', exact: true }).click();
   await page.getByText('Saving the library order…', { exact: true }).waitFor();
   held.resolve();
-  await page.getByText('Saving the order failed: Order not saved', { exact: true }).waitFor();
+  await expectFailure(page, 'Saving the order failed.', 'Order not saved');
   await page.locator('[data-uuid="one"][draggable="true"]').waitFor();
   assert.deepEqual(await page.locator('[data-uuid]').evaluateAll(nodes => nodes.map(node => node.dataset.uuid)), ['one', 'two', 'three']);
   assert.equal(writes.filter(write => write.path === '/api/apps/reorder').length, 1);
@@ -509,17 +517,18 @@ test('a rejected PIN removes the expired request at once instead of on the next 
   // No more polling from here on: only the failure itself may refresh the list.
   await page.clock.pauseAt(new Date(Date.now() + 60_000));
   await page.getByRole('button', { name: 'Pair device', exact: true }).click();
-  await page.getByText('Pairing failed: pairing request no longer exists', { exact: true }).waitFor();
+  await expectFailure(page, 'Pairing failed.', 'pairing request no longer exists');
   await pin.waitFor({ state: 'detached' });
 });
 
-test('Essentials shows the main settings as outcomes, saves only changed keys and finds every setting', async t => {
+test('Quick settings shows the main settings as outcomes, saves only changed keys and finds every setting', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings');
-  await page.locator('[data-setting="sunshine_name"]').waitFor();
+  await page.locator('[data-setting="stream_preset"]').waitFor();
   assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Settings');
   assert(await page.locator('main [data-setting]:visible').count() <= 12, 'only the few settings most people change');
-  assert.equal(await page.locator('main [data-setting="enable_pairing"]').isVisible(), true);
+  assert.equal(await page.locator('main [data-setting="enable_pairing"]').count(), 0);
+  assert.equal(await page.locator('main [data-setting="bitrate_adaptation"]').isVisible(), true);
   await page.locator('[data-wake]').waitFor();
   assert.equal(await page.getByRole('link', { name: 'Wake details' }).getAttribute('href'), '/settings/pc#sleep-and-wake');
   assert.equal(await page.getByRole('heading', { name: 'Sign-in and security' }).count(), 0);
@@ -538,9 +547,13 @@ test('Essentials shows the main settings as outcomes, saves only changed keys an
   const fold = page.locator('details.disclosure', { has: page.locator(':scope > summary', { hasText: 'Frame pacing' }) });
   await page.locator('[data-setting="phase_lock"]').waitFor();
   assert.equal(await fold.evaluate(node => node.open), true);
+  await page.goto(base + '/settings/network');
+  await page.locator('[data-setting="enable_pairing"]').getByRole('switch').waitFor();
+  await page.goto(base + '/settings/pc');
+  await page.locator('[data-setting="sunshine_name"]').waitFor();
   await onPhone(page);
   await page.goto(base + '/settings');
-  await page.locator('[data-setting="sunshine_name"]').waitFor();
+  await page.locator('[data-setting="stream_preset"]').waitFor();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
 
@@ -605,7 +618,7 @@ test('Wake-on-LAN changes apply in one click, exactly as listed, and a stale lis
   const apply = panel.getByRole('button', { name: 'Apply changes', exact: true });
   await apply.click();
   assert.equal(await page.getByRole('dialog').count(), 0, 'no second question');
-  await page.getByText(/Wake-on-LAN changes not applied: not applied: the adapters' settings changed since you checked/).waitFor();
+  await expectFailure(page, 'Wake-on-LAN changes not applied.', /not applied: the adapters' settings changed since you checked/);
   await panel.getByText(now[1], { exact: true }).waitFor();
   await panel.getByText('Also turn off Fast Startup', { exact: true }).click();
   await apply.click();
@@ -684,14 +697,15 @@ test('an update that setup refused shows setup\'s reason once', async t => {
   await page.goto(base + '/settings/pc');
   const panel = page.locator('section', { has: page.getByRole('heading', { name: 'Updates', exact: true }) });
   const shown = panel.getByText(reason, { exact: true });
-  await shown.waitFor();
+  await expectFailure(page, 'The update failed.', reason);
   assert.equal(await shown.count(), 1);
-  assert.equal(await shown.getAttribute('role'), 'alert');
+  assert.equal(await panel.getByRole('alert').filter({ hasText: reason }).count(), 1);
   assert.equal(await panel.getByText(/did not report that it finished/).count(), 0);
   // After the host restarts, the record alone says it.
   state = { ...state, phase: 'idle', error: null };
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await panel.getByRole('status').filter({ hasText: reason }).waitFor();
+  await expectFailure(page, 'The update failed.', reason);
   assert.equal(await shown.count(), 1);
   assert.equal(await panel.getByRole('alert').count(), 0);
 });
@@ -719,12 +733,12 @@ test('API tokens say when a refresh fails, and both lists can be retried', async
     return false;
   });
   await page.goto(base + '/tokens');
-  await page.getByText('Could not load the API paths: Routes unavailable', { exact: true }).waitFor();
+  await expectFailure(page, 'Could not load the API paths.', 'Routes unavailable');
   await page.getByRole('button', { name: 'Retry the API paths', exact: true }).click();
   await page.getByRole('checkbox', { name: 'GET /api/apps', exact: true }).waitFor();
   await page.getByRole('button', { name: /^Revoke / }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Revoke', exact: true }).click();
-  await page.getByText('Could not refresh the tokens: Tokens unavailable. Showing the last known state.', { exact: true }).waitFor();
+  await expectFailure(page, 'Could not refresh the tokens, so the previous information is still shown.', 'Tokens unavailable');
   await page.getByRole('button', { name: 'Retry the tokens', exact: true }).click();
   // Nothing left to list: the page goes back to making the first one.
   await page.getByRole('button', { name: 'Retry the tokens', exact: true }).waitFor({ state: 'detached' });
@@ -809,6 +823,7 @@ test('deletion during a conflict refresh keeps the draft for the next save', asy
     return true;
   });
   await page.goto(base + '/library/one');
+  await page.getByRole('button', { name: 'Edit game', exact: true }).click();
   const name = page.getByLabel('Name', { exact: true });
   await name.fill('Keep this draft');
   const save = page.getByRole('button', { name: 'Save', exact: true });
@@ -824,6 +839,7 @@ test('deletion during a conflict refresh keeps the draft for the next save', asy
 test('deleting an app with unsaved edits returns to the library without a second question', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/library/one');
+  await page.getByRole('button', { name: 'Edit game', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Edited, then deleted');
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
@@ -837,6 +853,7 @@ test('deleting an app with unsaved edits returns to the library without a second
 test('a question asked again while the last one fades is answerable, and Cancel gives the focus back', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/library/one');
+  await page.getByRole('button', { name: 'Edit game', exact: true }).click();
   const remove = page.getByRole('button', { name: 'Delete', exact: true }).first();
   await remove.click();
   // The answer, and the same question one frame later, while the first still fades.
@@ -912,11 +929,11 @@ test('installed imports filter by launcher, preserve selection and send only sta
   assert.equal(await page.getByRole('checkbox', { name: 'Add EA app game from EA app', exact: true }).isDisabled(), true);
   await page.getByRole('button', { name: 'Add selected games', exact: true }).click();
   await page.getByText('1 game added.', { exact: true }).waitFor();
-  await page.getByText(/Same title: Game was uninstalled/).waitFor();
+  await expectFailure(page, 'Could not add Same title.', /Game was uninstalled/);
   assert.deepEqual(writes.find(write => write.path === '/api/library/import').body, { games: [{ source: 'steam', id: '0' }, { source: 'epic', id: '1' }] });
   assert.equal(await steam.count(), 0, 'what was added cannot be added again');
   assert.equal(await epic.isChecked(), true, 'failed imports remain selected for retry');
-  assert.equal(await page.getByRole('link', { name: 'Add manually', exact: true }).getAttribute('href'), '/library/new');
+  assert.equal(await page.getByRole('link', { name: 'Choose a program', exact: true }).getAttribute('href'), '/library/new');
   await onPhone(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
@@ -939,10 +956,15 @@ test('import scans distinguish missing launchers, empty libraries, partial error
   await page.getByText('Not installed on this PC', { exact: true }).waitFor();
   await page.getByText('No installed games', { exact: true }).waitFor();
   await page.getByText('Scan incomplete', { exact: true }).waitFor();
+  const report = page.getByText('The product database could not be read.', { exact: true });
+  assert.equal(await report.count(), 1);
+  assert.equal(await report.isVisible(), false);
+  await page.locator('li').filter({ has: report }).locator('summary').click();
+  await report.waitFor();
   assert.equal(scans, 1);
   fail = true;
   await page.getByRole('button', { name: 'Scan again', exact: true }).click();
-  await page.getByRole('alert').filter({ hasText: 'Discovery unavailable' }).waitFor();
+  await expectFailure(page, 'Could not update the game list.', 'Discovery unavailable');
   // Nothing is picked, so there is nothing to add.
   assert.equal(await page.getByRole('button', { name: 'Add selected games', exact: true }).count(), 0);
   fail = false;

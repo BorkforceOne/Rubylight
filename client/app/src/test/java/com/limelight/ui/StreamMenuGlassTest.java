@@ -157,7 +157,7 @@ public class StreamMenuGlassTest {
             });
             assertEquals("Skybound", menu.sheet().heading().toString());
             assertEquals(View.VISIBLE, menu.sheet().subtitle().getVisibility());
-            assertTrue(menu.sheet().subtitle().getText().toString().contains("120 FPS"));
+            assertTrue(menu.sheet().subtitle().getText().toString().contains("120 fps"));
             menu.row(CLOSE).performClick();
             assertFalse(menu.sheet().isShowing());
         }
@@ -188,8 +188,8 @@ public class StreamMenuGlassTest {
                         rows++;
                         assertTrue("a finger's reach", row.getMinimumHeight() >= 48 * activity.getResources().getDisplayMetrics().density);
                         if ("rate_change".equals(cards.get(at).id)) {
-                            assertEquals("120 FPS", row.value());
-                            assertTrue(row.getContentDescription().toString().endsWith(", 120 FPS"));
+                            assertEquals("120 fps", row.value());
+                            assertTrue(row.getContentDescription().toString().endsWith(", 120 fps"));
                         }
                         if ("bitrate".equals(cards.get(at).id)) {
                             String bitrate = BitrateSlider.text(activity, 80000);

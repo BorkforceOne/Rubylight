@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">CPU 제출 시간: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">디코딩 완료까지</string>
     <string name="stats_waiting">스트림 통계를 기다리는 중…</string>
-    <string name="stats_frame_rates">FPS: 표시 %1$s · 수신 %2$s</string>
+    <string name="stats_frame_rates">프레임 속도 · 표시 %1$s fps · 수신 %2$s fps</string>
     <string name="stats_network">네트워크: %1$s ms ±%2$s · 손실 %3$s%%</string>
     <string name="stats_host">호스트: %1$s ms</string>
     <string name="stats_client">디코딩: %1$s ms · 표시 대기: %2$s ms</string>

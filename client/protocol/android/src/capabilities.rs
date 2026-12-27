@@ -89,6 +89,9 @@ fn feature_key(feature: Feature) -> &'static str {
         Feature::ContinueHere => "continue_here",
         Feature::InternetPlay => "internet_play",
         Feature::QuickSuspend => "quick_suspend",
+        Feature::PauseAndPlay => "pause_and_play",
+        Feature::TargetedQuit => "targeted_quit",
+        Feature::TargetedEnd => "targeted_end",
         Feature::StreamDvr => "stream_dvr",
         Feature::StreamDoctorV2 => "stream_doctor_v2",
         Feature::LaunchCurtain => "launch_curtain",
@@ -140,6 +143,7 @@ fn reason_name(reason: Reason) -> &'static str {
 }
 
 pub(crate) fn snapshot(caps: &HostCapabilities) -> Value {
+    let target = caps.quit_target();
     let mut features = Map::new();
     for &feature in &Feature::ALL {
         let entry = match caps.availability(feature) {
@@ -162,6 +166,9 @@ pub(crate) fn snapshot(caps: &HostCapabilities) -> Value {
         "max_video_packet": caps.max_video_packet(),
         "nvidia_enhancements": caps.nvidia_enhancements(),
         "native_features": caps.native_features(),
+        "targeted_quit": caps.targeted_quit(),
+        "game_quit_target": target.as_ref().map(ToString::to_string),
+        "game_quit_app_id": target.map(|target| target.app_id),
         "offers_rtx_hdr": caps.offers_enhancement(RTX_HDR),
         "offers_rtx_video": caps.offers_enhancement(RTX_VIDEO),
         "one_byte_server_commands": caps.one_byte_server_commands(),

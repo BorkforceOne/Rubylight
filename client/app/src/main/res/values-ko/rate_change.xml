@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">PC의 인코더가 이 값으로 동작하지 못해 스트림이 그대로 유지되었습니다.</string>
     <string name="stream_rate_change_reason_superseded">새 변경 사항으로 교체되었습니다.</string>
     <string name="stream_rate_change_reason_other">PC가 적용하지 못했습니다.</string>
-    <string name="stream_rate_change_auto_stopped">이 스트림의 손실 기반 비트레이트 조정을 중지했습니다: PC가 변경을 거부했습니다. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">이 스트림의 손실 기반 비트레이트 조정을 중지했습니다: 변경 사항을 PC로 보내지 못했습니다.</string>
+    <string name="stream_rate_change_auto_stopped">이 스트림의 비트레이트 자동 조정을 중지했습니다. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">비트레이트 변경 요청이 PC에 전달되지 않아 이 스트림에서 ‘자동’ 모드를 껐습니다.</string>
     <string name="stream_rate_change_no_answer">PC가 변경에 응답하지 않았습니다.</string>
-    <string name="stream_rate_change_auto_no_answer">이 스트림의 손실 기반 비트레이트 조정을 중지했습니다: PC가 변경에 응답하지 않았습니다.</string>
-    <string name="summary_rate_change_bitrate">프레임이 누락되면 즉시 비트레이트를 낮추고 네트워크가 안정되면 다시 올립니다. 적응형 비트레이트를 대체하며 PC 지원이 필요합니다.</string>
+    <string name="stream_rate_change_auto_no_answer">PC가 비트레이트 변경 요청에 응답하지 않아 이 스트림에서 ‘자동’ 모드를 껐습니다.</string>
+    <string name="summary_rate_change_bitrate">‘자동’ 모드는 프레임이 누락되면 비트레이트를 낮추고 연결 상태가 나아지면 다시 높입니다.</string>
 </resources>

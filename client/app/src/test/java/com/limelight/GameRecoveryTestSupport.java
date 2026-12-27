@@ -38,6 +38,23 @@ final class GameRecoveryTestSupport {
 
     private GameRecoveryTestSupport() {}
 
+    /** Only the first sentence competes with the action. The rest must remain readable. */
+    static void assertRecoveryMessage(android.app.Dialog dialog, String expected) {
+        int split = expected.indexOf(". ");
+        String first = split < 0 ? expected : expected.substring(0, split + 1);
+        assertEquals(first, dialog.<android.widget.TextView>findViewById(R.id.conn_error_message).getText().toString());
+        if (split < 0) return;
+        android.widget.TextView detail = dialog.findViewById(R.id.conn_error_detail_text);
+        assertEquals(android.view.View.GONE, detail.getVisibility());
+        android.view.View expand = dialog.findViewById(R.id.conn_error_details);
+        assertEquals(android.view.View.VISIBLE, expand.getVisibility());
+        expand.performClick();
+        assertEquals(android.view.View.VISIBLE, detail.getVisibility());
+        assertEquals(expected.substring(split + 2), detail.getText().toString());
+        expand.performClick();
+        assertEquals(android.view.View.GONE, detail.getVisibility());
+    }
+
     @Implements(value = MoonBridge.class, isInAndroidSdk = false)
     public static class RecoveryBridge {
         static int connectivityTests;

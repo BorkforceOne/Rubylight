@@ -2,12 +2,14 @@
 /** The keys that open the Control Center on the visitor's own device, to press. Every kind of device is in the page; the
  *  styles show the one lib/visitor.ts has found. */
 import type { Lang } from '@/i18n/routes.ts'
+import { say } from './app.ts'
 import { type Opening, words } from '../text.ts'
 
 interface Props {
   lang: Lang
 }
 const t = words[Astro.props.lang].center
+const title = say.title[Astro.props.lang === 'de' ? 2 : 1]
 const own = (t.openings as Opening[]).filter(({ who }) => who)
 ---
 
@@ -15,7 +17,7 @@ const own = (t.openings as Opening[]).filter(({ who }) => who)
   own.map(({ who, ways }) => (
     <div class="mine" data-who={who}>
       <p class="small">{t.mine}</p>
-      <p class="ways">{ways.map((keys, i) => <>{i > 0 && <span class="or">{t.or}</span>}<button type="button" class="combo" data-combo aria-controls="control-center" aria-expanded="false">{keys.map((key) => <kbd>{key}</kbd>)}</button></>)}</p>
+      <p class="ways">{ways.map((keys, i) => <>{i > 0 && <span class="or">{t.or}</span>}<button type="button" class="combo" aria-label={`${title} · ${keys.join(' + ')}`} data-combo aria-controls="control-center" aria-expanded="false">{keys.map((key) => <kbd>{key}</kbd>)}</button></>)}</p>
     </div>
   ))
 }

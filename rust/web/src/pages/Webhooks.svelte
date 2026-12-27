@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import CopyButton from '../components/CopyButton.svelte';
@@ -195,7 +196,7 @@
 
     <Panel flush>
       {#if list?.error}
-        <p class="notice pad">The saved webhooks could not be read: {list.error}</p>
+        <div class="notice pad"><FailureText title="The saved webhooks could not be read." detail={list.error} /><Button size="sm" onclick={load}>Retry</Button></div>
       {/if}
       {#if list === null || (error && list)}
         <div class="pad"><LoadState {error} what="the webhooks" stale={list !== null} onretry={load} /></div>

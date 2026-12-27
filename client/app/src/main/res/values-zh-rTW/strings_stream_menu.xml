@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">精簡</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s Hz 螢幕</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">遺失 %1$s%%</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">不透明度</string>
     <string name="overlay_compact_waiting">正在等待影像</string>
     <string name="link_notice_lowered">電腦已將位元速率降至 %1$s Mbps：網路</string>
-    <string name="link_notice_keep">電腦已將位元速率降至 %1$s Mbps。若要保持你的位元速率，請開啟控制中心並開啟「保持我的位元速率」。</string>
+    <string name="link_notice_keep">電腦已將位元速率降至 %1$s Mbps。若要保留你的設定，請選擇控制中心 › 品質 › 保持我的位元速率。</string>
     <string name="link_notice_lowered_only">電腦因網路原因已將位元速率降至 %1$s Mbps。</string>
     <string name="stream_keep_bitrate">保持我的位元速率</string>
     <string name="stream_keep_bitrate_off">從下一次串流起由電腦決定；本次串流保持其位元速率。</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">子母畫面</string>
     <string name="stream_quit_game">結束遊戲</string>
     <string name="stream_quit_game_confirm">要結束電腦上的遊戲嗎？\n未儲存的進度將會遺失。</string>
-    <string name="stream_end_session">結束工作階段</string>
-    <string name="stream_end_session_confirm">要結束電腦上的工作階段嗎？\n電腦會恢復原本的螢幕和聲音，遊戲仍在電腦上執行。</string>
+    <string name="stream_end_session">離開並還原電腦</string>
+    <string name="stream_end_session_confirm">離開並還原電腦？\n電腦會恢復原本的螢幕和聲音，遊戲仍在電腦上執行。</string>
     <string name="stream_close_game">結束遊戲</string>
     <string name="stream_close_game_confirm">要結束電腦上的遊戲嗎？\n未儲存的進度將會遺失。</string>
     <string name="stream_choice_selected">已選取</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">電腦指令</string>
     <string name="stream_tile_diagnostics">診斷</string>
     <string name="stream_tile_session_graphics">工作階段與圖形</string>
-    <string name="stream_tile_suspend_game">暫停遊戲</string>
+    <string name="stream_tile_suspend_game">暫停</string>
     <string name="stream_tile_resume_game">繼續遊戲</string>
     <string name="stream_tile_more">更多</string>
     <string name="stream_tile_return">返回串流</string>
     <string name="stream_tile_add_shortcut">新增快速鍵</string>
-    <string name="stream_tile_disconnect">中斷連線</string>
-    <string name="stream_tile_end_session">結束工作階段</string>
+    <string name="stream_tile_disconnect">離開</string>
+    <string name="stream_tile_end_session">離開並還原電腦</string>
     <string name="stream_tile_close_game">結束遊戲</string>
     <string name="stream_tile_quit_game">結束遊戲</string>
     <string name="stream_shortcut_key_unsupported">%1$s 無法用於快速鍵：輕觸即可移除。</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">串流與裝置診斷</string>
     <string name="diagnostics_copy">複製診斷資訊</string>
     <string name="diagnostics_copied">已複製診斷資訊</string>
-    <string name="stream_leave_and_quit">中斷並結束</string>
-    <string name="stream_leave_and_quit_confirm">這款遊戲已設為中斷連線時結束。未儲存的進度將會遺失。</string>
+    <string name="stream_leave_and_quit">結束遊戲</string>
+    <string name="stream_leave_and_quit_confirm">離開時會結束遊戲，未儲存的進度將會遺失。</string>
     <string name="stream_privacy_curtain">隱私遮罩</string>
     <string name="stream_privacy_curtain_off">關閉</string>
     <string name="stream_privacy_curtain_blank">黑畫面</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">已取消下載</string>
     <string name="stream_menu_hint_connecting">遊戲中：%1$s</string>
     <string name="stream_no_controller">未連接控制器。大多數遊戲都需要控制器：請用連接線連接，或在電視的藍牙設定中配對。</string>
-    <string name="stream_controller_lost">控制器已中斷連線。請檢查電量並重新開啟，或連接其他控制器。</string>
+    <string name="stream_controller_lost">控制器已失去連線。</string>
     <string name="frame_generation_title">在電腦上生成影格</string>
     <string name="frame_generation_base">遊戲影格率</string>
     <string name="frame_generation_half">串流的一半（%1$s fps）</string>

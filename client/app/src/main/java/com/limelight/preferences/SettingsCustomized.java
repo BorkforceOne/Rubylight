@@ -46,8 +46,8 @@ final class SettingsCustomized {
         SharedPreferences prefs = fragment.getPreferenceManager().getSharedPreferences();
         Map<String, ?> stored = prefs.getAll();
         for (Map.Entry<PreferenceCategory, List<Preference>> entry : fragment.searchCategories.entrySet()) {
-            // Recommended's choices write the settings of other sections, which are listed there.
-            if ("simple".equals(StreamSettings.sectionOf(entry.getKey().getKey()))) continue;
+            // Quick settings writes the settings of other sections, which are listed there.
+            if (SettingsEssentials.SECTION.equals(StreamSettings.sectionOf(entry.getKey().getKey()))) continue;
             PreferenceCategory group = null;
             for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
@@ -90,11 +90,8 @@ final class SettingsCustomized {
             case PreferenceConfiguration.FPS_PREF_STRING:
                 return prefs.contains(key) && PreferenceResolution.parseFps(PreferenceResolution.safeString(prefs, key, null))
                         != DisplayFrameRatePolicy.streamFrameRate(PreferenceResolution.panelMaxRefreshRate(context));
-            case StreamSettings.AUTOMATIC_BITRATE_KEY:
-                // Off shows the bitrate's own row, which says both.
-                return false;
             case PreferenceConfiguration.BITRATE_PREF_STRING:
-                return PreferenceResolution.isBitrateUserSet(prefs);
+                return PreferenceResolution.isBitrateUserSet(prefs) || !AutoBitrateChoice.PC.equals(AutoBitrateChoice.read(prefs));
             case VideoScaling.PREF:
                 return StreamSettingsSearchAndSummaries.storedVideoScaling(prefs) != VideoScaling.FIT;
             case PicturePosition.PREF:

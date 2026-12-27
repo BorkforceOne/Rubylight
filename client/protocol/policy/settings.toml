@@ -2243,7 +2243,7 @@ tier = "main"
 kind = "list"
 scope = "global"
 desktop_key = "simple_picture"
-advice = "Auto uses the bitrate for the resolution, frame rate and Automatic codec; Best spends 1.5 times that for a sharper picture; Save data uses 0.6 times and lets the bitrate and quality fall when the link struggles. Changing it writes the bitrate, the codec (Automatic), Adaptive bitrate and Automatic quality together (SimpleProfile). Stored as `simple_picture` (auto, best or save-data)."
+advice = "Auto uses the bitrate for the resolution, frame rate and Automatic codec; Best spends 1.5 times that for a sharper picture; Save data uses 0.6 times and lets the bitrate and quality fall when the link struggles. Changing it sets the bitrate, codec (Automatic), adjustment policy and Automatic quality together (SimpleProfile). Stored as `simple_picture` (auto, best or save-data)."
 
 [[android_setting]]
 key = "simple_screen"
@@ -2260,17 +2260,7 @@ tier = "main"
 kind = "list"
 scope = "global"
 desktop_key = "simple_hdr"
-advice = "The row shows what the stream does: Auto while HDR is asked for, Off while the stream is SDR, and a fresh install reads Off because its HDR switch is off until Auto is chosen. Auto is the recommended choice and turns HDR on only where the screen, the decoder and the PC support it; Off always streams SDR. It writes the HDR switch under Video and reads it there, and a pick in the other Recommended rows keeps that switch as it is. Stored as `simple_hdr` (auto or off)."
-
-[[android_setting]]
-key = "checkbox_console_home"
-category = "category_simple_main"
-tier = "main"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "console_home"
-advice = "Opens straight into Home, the full-screen library of your games a controller or remote can navigate, instead of the list of PCs. On by default; needs a paired PC that shares its game library for Home to have something to show. Stored as `checkbox_console_home`, and turning it on sets `list_open_on_start` to pcs so a game countdown does not win (StartScreenChoice)."
+advice = "New installs start on Auto. It uses HDR when the screen, decoder and PC support it. Choose Off to keep the picture in SDR. Upgrading keeps your previous choice, and changing smoothness or picture quality leaves HDR alone."
 
 [[android_setting]]
 key = "simple_back_to_recommended"
@@ -2303,33 +2293,14 @@ desktop_key = "fps"
 advice = "Raise for smoother motion on a fast screen. Open the list and choose Show all frame rates to include rates the screen may not support (possible stutter; compare rendered FPS in the overlay), or Show supported frame rates only to go back, or Custom… to enter any rate from 10 to 500 fps. Stored as `checkbox_unlock_fps`. The screen's own refresh rate is added as Screen refresh rate. Changing resolution or FPS preserves an explicitly chosen bitrate."
 
 [[android_setting]]
-key = "automatic_bitrate"
-category = "category_video_main"
-tier = "main"
-kind = "bool"
-scope = "layer"
-advice = "On until you move the bitrate slider: the bitrate is the default for the resolution, frame rate and codec, and follows them when they change. On mobile data and metered Wi-Fi a stream uses a quarter of that default, but at least 5 Mbps and never more than the default; PyroWave keeps its own. Turn it on again to go back to the default; turn it off to keep the bitrate shown when those change. Stored as `bitrate_user_set` (inverted) with `seekbar_bitrate_kbps`."
-
-[[android_setting]]
 key = "seekbar_bitrate_kbps"
-search = ["blocky picture", "blurry", "compression", "bandwidth", "mbps"]
+search = ["blocky picture", "blurry", "bandwidth", "mbps", "automatic bitrate", "adaptive bitrate"]
 category = "category_video_main"
 tier = "main"
 kind = "int"
 scope = "layer"
 desktop_key = "bitrate_kbps"
-advice = "Raise for image quality on a stable link; lower for network loss. The slider is logarithmic; the buttons make fine adjustments."
-
-[[android_setting]]
-key = "lower_bitrate"
-search = ["dynamic bitrate", "unstable wifi", "lag spikes"]
-category = "category_basic_settings"
-tier = "more"
-kind = "list"
-xml_default = "pc"
-scope = "layer"
-desktop_key = "lower_bitrate"
-advice = "PC default is the default and is recommended: the PC lowers the bitrate when frames are lost that it cannot repair and raises it again afterwards, with nothing to set up on this device. Aggressive lets this device lower or raise the bitrate from its own frame loss, network delay and (with Thermal protection) device heat readings with a host that offers bitrate changes (Rubylight); the PC's own lowering stands back while it runs. On a PC that takes no bitrate changes from the device, Aggressive runs this device's busy-network controller instead: it lowers the bitrate when the connection, decoder or device heat can't keep up and raises it again when things recover, never above Bitrate and never below a built-in floor (2 Mbps, or more for large streams); it needs a host that reports its stream bitrate, and a Sunshine-based PC with its own automatic bitrate runs that instead, following the network reports Nightjar sends every three seconds. Off (fixed bitrate) sends the bitrate the stream started with (after a reconnect, the one the player chose in the stream) to a PC that accepts bitrate changes once the stream runs, so the PC stops lowering it for that stream and again after a reconnect, and no bitrate controller of this device runs, Automatic quality's included (it then changes only the resolution and frame rate); on a link that cannot carry that bitrate the picture freezes or breaks up. On a PC that does not accept bitrate changes from the device nothing is sent and the stream runs as PC default. A Recommended choice changes Adaptive bitrate only for Save data, which sets Aggressive, and for the next choice after it, which sets PC default again. While the performance overlay is hidden, Nightjar says once per stream when the PC lowered the bitrate for the network, and on a PC that accepts bitrate changes that the Control Center's Keep my bitrate stops it (not with Never, nor while the PC keeps the bitrate). Keep my bitrate is a switch in the Control Center's Change bitrate / frame rate dialog, only on a PC that accepts bitrate changes: on sends the bitrate last chosen in the stream (else the stream's own) once, stops this device's own lowering and stores Never; off stores PC default, which applies from the next stream since the PC cannot take the bitrate back. The choice is the default for every PC; the Control Center's Turn on or Turn off Adaptive bitrate when the network is busy saves Aggressive or PC default for one PC, and choosing anew in Settings makes every PC follow it again. Stored as `lower_bitrate` (`pc`, `sooner` or `keep`). Earlier versions stored three switches, which move here once: `keep_bitrate` on is Never; otherwise `adaptive_bitrate` (`checkbox_auto_bitrate` before) or `checkbox_rate_change_bitrate` on is Aggressive (When the network is busy, an earlier choice, is now Aggressive); otherwise PC default. A PC's own choice of the busy controller becomes its own Aggressive or PC default."
+advice = "Auto starts from a recent measurement for this PC and network when available, within the picture and mobile limits. Adjust sooner responds earlier to missing frames. Manual keeps the selected rate where the PC allows it. Existing combinations appear as Custom until changed. The single editor keeps the stored target, bitrate_user_set and lower_bitrate together."
 
 [[android_setting]]
 key = "list_mobile_bitrate_kbps"
@@ -2345,8 +2316,8 @@ advice = "Choose a cap for streams that start on mobile data or on Wi-Fi that An
 [[android_setting]]
 key = "video_format"
 search = ["h265", "h264", "hevc", "av1", "pyrowave"]
-category = "category_basic_settings"
-tier = "more"
+category = "category_advanced_settings"
+tier = "main"
 kind = "list"
 xml_default = "auto"
 scope = "layer"
@@ -2365,8 +2336,8 @@ advice = "Enable with an HDR screen, a compatible decoder and HDR configured on 
 
 [[android_setting]]
 key = "list_hdr_format"
-category = "category_basic_settings"
-tier = "more"
+category = "category_advanced_settings"
+tier = "main"
 kind = "list"
 xml_default = "auto"
 scope = "layer"
@@ -2413,8 +2384,8 @@ advice = "Shows or hides the Video rows that are not main, such as automatic qua
 [[android_setting]]
 key = "sharp_color"
 search = ["blurry text", "chroma", "yuv444", "remote desktop", "text clarity"]
-category = "category_basic_settings"
-tier = "more"
+category = "category_advanced_settings"
+tier = "main"
 kind = "action"
 scope = "layer"
 desktop_key = "prefer_yuv444"
@@ -2424,8 +2395,8 @@ advice = "Off by default. On streams full color detail (4:4:4) so colored text a
 [[android_setting]]
 key = "checkbox_enable_sdr_10bit"
 search = ["banding", "gradient", "stripes in the sky", "10 bit"]
-category = "category_basic_settings"
-tier = "more"
+category = "category_advanced_settings"
+tier = "main"
 kind = "bool"
 xml_default = "false"
 scope = "layer"
@@ -4179,7 +4150,7 @@ advice = "Choose the interface language. Android 13+ uses the system per-app lan
 
 [[android_setting]]
 key = "list_open_on_start"
-search = ["autostart", "skip home", "open game directly"]
+search = ["autostart", "skip home", "open game directly", "console mode"]
 category = "category_app_main"
 tier = "main"
 kind = "action"
@@ -4305,7 +4276,7 @@ kind = "bool"
 xml_default = "true"
 scope = "global"
 desktop_key = "stream_tips"
-advice = "On by default. After a few evenings with the same PC, network and screen, Home may show one card: a codec, bitrate, frame rate, frame pacing or HDR choice that did better on this device, or a way around lost pictures, a slow decoder or heat, with the numbers behind it. It uses the measurement the Stream Doctor makes once a second anyway, keeps one small summary per stream in a private file outside every backup, and sends nothing. A tip changes this PC's own settings only when chosen, can be undone, and is checked after four more evenings. Turn it off to stop measuring and delete the measurements at once."
+advice = "On by default. After several streams on the same PC, network and screen, Home can apply one measured improvement to a setting on Auto. It explains the change and offers Undo. You decide whether to apply other tips. A change applies to this PC only. Nightjar checks whether it helped and avoids repeating a change you undid under the same conditions. The measurements stay on this device, outside backups. Turning tips off clears the history."
 
 [[android_setting]]
 key = "checkbox_show_debug_settings"
@@ -4469,7 +4440,7 @@ category = "category_more_advanced"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Advanced rows that are not main: compatibility and More options. Settings search and links find them while it is closed."
+advice = "Shows or hides compatibility and other options in Expert. Search and direct links still find them while the group is closed."
 
 [[android_setting]]
 key = "game_info_steamgriddb"
@@ -4610,7 +4581,6 @@ rust_type = "nightjar_policy::choices::LowerBitrate"
 default_expr = "nightjar_policy::choices::LowerBitrate::Off"
 scope = "layer"
 override_allowed = true
-android_key = "lower_bitrate"
 
 [[desktop_setting]]
 key = "adaptive_quality"
@@ -4897,6 +4867,14 @@ default_expr = "false"
 scope = "layer"
 override_allowed = true
 android_key = "checkbox_native_touchpad"
+
+[[desktop_setting]]
+key = "exclusive_trackpad"
+search = ["trackpad", "mission control", "swipe"]
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
 
 [[desktop_setting]]
 key = "right_alt_as_meta"
@@ -5546,7 +5524,6 @@ rust_type = "bool"
 default_expr = "true"
 scope = "global"
 override_allowed = false
-android_key = "checkbox_console_home"
 
 [[desktop_setting]]
 key = "simple_smoothness"

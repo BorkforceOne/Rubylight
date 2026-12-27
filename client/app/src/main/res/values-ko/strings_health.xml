@@ -49,12 +49,12 @@
     <string name="doctor_stage_packetize">패킷화</string>
     <string name="doctor_stage_send">전송</string>
     <string name="doctor_remedy_bitrate">비트레이트를 %1$s Mbps로 낮추기 (이 스트림만)</string>
-    <string name="doctor_remedy_resolution">해상도를 %1$d×%2$d(으)로 낮추기 (이 스트림만)</string>
+    <string name="doctor_remedy_resolution">해상도를 %1$d × %2$d(으)로 낮추기 (이 스트림만)</string>
     <string name="doctor_undo_bitrate">실행 취소: %1$s Mbps로 되돌리기</string>
-    <string name="doctor_undo_resolution">실행 취소: %1$d×%2$d(으)로 되돌리기</string>
+    <string name="doctor_undo_resolution">실행 취소: %1$d × %2$d(으)로 되돌리기</string>
     <string name="doctor_host_only">호스트 기기만 가능: 이 스트림을 시작한 기기에서만 이 해결 방법을 적용할 수 있습니다.</string>
-    <string name="doctor_resize_not_sent">스트림을 %1$d×%2$d(으)로 변경하지 못했습니다. 아무것도 변경되지 않았습니다.</string>
-    <string name="doctor_resize_kept">PC가 %1$d×%2$d 대신 스트림 크기를 유지했습니다. 아무것도 변경되지 않았습니다.</string>
+    <string name="doctor_resize_not_sent">스트림을 %1$d × %2$d(으)로 변경하지 못했습니다. 아무것도 변경되지 않았습니다.</string>
+    <string name="doctor_resize_kept">PC가 %1$d × %2$d 대신 스트림 크기를 유지했습니다. 아무것도 변경되지 않았습니다.</string>
     <string name="doctor_host_unread">PC 자체 측정값을 읽을 수 없습니다: %1$s</string>
     <string name="doctor_advice_wifi">케이블을 사용하거나 덜 붐비는 5 또는 6GHz Wi-Fi 채널을 사용하세요.</string>
     <string name="doctor_advice_scans">끊김이 약 %1$s마다 발생했습니다. 이 기기나 PC의 백그라운드 Wi-Fi 검색이 이런 주기를 만듭니다.</string>

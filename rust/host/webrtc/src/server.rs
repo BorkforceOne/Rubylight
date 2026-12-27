@@ -619,17 +619,39 @@ pub(super) fn frame_rate_offer(config: &butterpollo_config::config::Config) -> F
 type Offered = (EncoderProbe, FrameRateOffer, Option<Access>);
 
 /// The `capabilities` message for a device that may do `access`, and what it was built from.
-fn capabilities(h: &Host, access: Option<Access>) -> (ServerMessage, Offered) {
+fn capabilities(h: &Host, access: Option<Access>, console: bool) -> (ServerMessage, Offered) {
     let probe = host_probe(h);
     let offer = frame_rate_offer(&h.config.read().unwrap());
     let mut body = HostCapabilities::new(probe, offer.clone()).capabilities();
+    body.extensions.continue_here = (console && access.is_some_and(|a| a.launch)).then_some(true);
+    body.extensions.pause_and_play = access.is_some_and(|a| a.launch).then_some(true);
+    body.extensions.targeted_quit = access.is_some_and(|a| a.launch).then_some(true);
     body.extensions.access = access;
     (ServerMessage::Capabilities(body), (probe, offer, access))
 }
 
 /// The configured apps, `id` being the GameStream application ID.
-fn app_list(h: &Host) -> Vec<AppEntry> {
-    let running = running_app(h);
+fn app_list(h: &Host, client: Option<&butterpollo_session::state::Client>) -> Vec<AppEntry> {
+    use butterpollo_stream::quick_suspend::{Who, switch};
+    let foreground = h
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|app| h.foreground_target(app));
+    let running = foreground.as_ref().map(|game| game.app_id);
+    let launcher = client.filter(|c| c.allows(butterpollo_session::state::LAUNCH_APPS));
+    let quit_target = launcher.and_then(|_| foreground.as_ref().map(ToString::to_string));
+    let offer = running.and_then(|_| {
+        let client = launcher?;
+        let generation = switch::read(h, Who::Device(client)).pause_and_play?;
+        let active = h.current_app.lock().unwrap();
+        let same = active
+            .as_ref()
+            .is_some_and(|app| app.generation == generation);
+        drop(active);
+        (same && running == running_app(h)).then_some(generation)
+    });
     let assets = h.assets.parent().unwrap_or(&h.assets).to_owned();
     let apps: Vec<_> = h
         .apps
@@ -638,17 +660,19 @@ fn app_list(h: &Host) -> Vec<AppEntry> {
         .iter()
         .map(|app| {
             let cover = catalog::own_artwork(app, &assets);
-            (app.id(), app.name.clone(), cover)
+            (app.id(), app.name.clone(), cover, switch::can_start(app))
         })
         .collect();
     apps.into_iter()
-        .map(|(id, title, cover)| AppEntry {
+        .map(|(id, title, cover, can_start)| AppEntry {
             id: id.to_string(),
             title,
             artwork_available: cover
                 .and_then(|path| std::fs::metadata(path).ok())
                 .is_some_and(|m| m.len() <= MAX_ARTWORK),
             running: running == Some(id),
+            quit_target: (running == Some(id)).then(|| quit_target.clone()).flatten(),
+            pause_and_play: offer.clone().filter(|_| running != Some(id) && can_start),
         })
         .collect()
 }

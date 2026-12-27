@@ -367,9 +367,8 @@ public class SettingsPanesTest {
             android.preference.PreferenceScreen results0 = ((StreamSettings.SettingsFragment) results).getPreferenceScreen();
             Preference result = firstLeaf(results0);
             assertNotNull(result);
-            // The slider has no row while the bitrate is automatic (SettingRules.bitrateShown): the switch leads to it.
-            assertEquals("the switch that is on", "search_result_" + StreamSettings.AUTOMATIC_BITRATE_KEY, result.getKey());
-            assertNull(results0.findPreference("search_result_seekbar_bitrate_kbps"));
+            assertEquals("search_result_seekbar_bitrate_kbps", result.getKey());
+            assertNull(results0.findPreference("search_result_automatic_bitrate"));
             result.getOnPreferenceClickListener().onPreferenceClick(result);
             settle(screen);
             assertEquals("video", shownSection(screen));

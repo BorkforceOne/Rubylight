@@ -96,7 +96,7 @@ public class DecoderGiveUpRfiTest {
     }
 
     @Test
-    public void firstTwoGiveUpsStayQuietAndThirdTriggersSafetyReset() {
+    public void firstTwoGiveUpsStayQuietAndThirdKeepsAllSavedSettings() {
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(activity.get());
         settings.edit()
                 .putInt("seekbar_bitrate_kbps", 80_000)
@@ -107,6 +107,7 @@ public class DecoderGiveUpRfiTest {
                 .putBoolean("checkbox_vrr", true)
                 .commit();
 
+        Map<String, ?> before = settings.getAll();
         // Strikes 1 and 2 already showed their -107 dialog: no second dialog and no settings reset.
         for (int i = 1; i <= 2; i++) {
             assertEquals(i, CrashAccounting.recordGiveUp(tombstone, "rfi-pc"));
@@ -118,19 +119,14 @@ public class DecoderGiveUpRfiTest {
             assertEquals(80_000, settings.getInt("seekbar_bitrate_kbps", 0));
         }
 
-        // Strike 3 leaves LastNotifiedCrashCount < CrashCount so the safety reset and reset dialog run.
+        // Strike 3 leaves LastNotifiedCrashCount < CrashCount so the launcher shows a notice.
         assertEquals(3, CrashAccounting.recordGiveUp(tombstone, "rfi-pc"));
         assertEquals(2, tombstone.getInt("LastNotifiedCrashCount", 0));
         ShadowDialog.reset();
         UiHelper.showDecoderCrashDialog(activity.get());
         ShadowLooper.idleMainLooper();
-        assertNotNull("strike 3 must show the reset dialog", ShadowDialog.getLatestDialog());
-        assertFalse("bitrate must be reset on strike 3", settings.contains("seekbar_bitrate_kbps"));
-        assertFalse("vulkan must be reset on strike 3", settings.contains("checkbox_vulkan_render"));
-        assertFalse("upscaling must be reset on strike 3", settings.contains("upscaling_mode"));
-        assertFalse("frame warp must be reset on strike 3", settings.contains("checkbox_frame_warp"));
-        assertFalse("smooth over lost frames must be reset on strike 3", settings.contains("checkbox_motion_cover"));
-        assertFalse("vrr must be reset on strike 3", settings.contains("checkbox_vrr"));
+        assertNotNull("strike 3 must show the crash notice", ShadowDialog.getLatestDialog());
+        assertEquals(before, settings.getAll());
     }
 
     private static MediaCodecInfo lowLatencyHevc() {

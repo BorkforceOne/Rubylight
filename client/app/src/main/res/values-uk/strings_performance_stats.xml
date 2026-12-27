@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">Час надсилання CPU: %1$s мс</string>
     <string name="latency_pyrowave_completed_decode">Повне декодування</string>
     <string name="stats_waiting">Очікування статистики трансляції…</string>
-    <string name="stats_frame_rates">FPS: %1$s показано · %2$s отримано</string>
+    <string name="stats_frame_rates">Частота кадрів · показано %1$s fps · отримано %2$s fps</string>
     <string name="stats_network">Мережа: %1$s мс ±%2$s · втрати %3$s%%</string>
     <string name="stats_host">Хост: %1$s мс</string>
     <string name="stats_client">Декодування: %1$s мс · Очікування показу: %2$s мс</string>
@@ -22,8 +22,8 @@
     <string name="hardware_gpu_memory">VRAM: %1$s МБ (%2$s%%)</string>
     <string name="hardware_gpu_encoder_summary">Кодувальник %1$s%%</string>
     <string name="hardware_gpu_encoder">Відеокодувальник: %1$s%%</string>
-    <string name="stats_video">Відео: %1$s Мбіт/с</string>
-    <string name="stats_video_wire">Відео: %1$s Мбіт/с · %2$s у мережі</string>
+    <string name="stats_video">Відео: %1$s Mbps</string>
+    <string name="stats_video_wire">Відео: %1$s Mbps · %2$s у мережі</string>
     <string name="stats_host_send">Хост: %1$s мс · %2$s з надсиланням</string>
     <string name="stats_capture_to_display">Від захоплення до показу: %1$s ms (±%2$s ms)</string>
 </resources>

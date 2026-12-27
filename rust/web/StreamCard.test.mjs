@@ -34,7 +34,7 @@ test('stream card renders the backend and actionable warnings as escaped text', 
 
 test('a stream whose picture the host caps shows the display size beside it', () => {
   const capped = html({ width: 2560, height: 1440, display_width: 3840, display_height: 2160 });
-  assert.match(capped, /2560×1440 at 116 fps[\s\S]{0,40}\(display 3840×2160\)/);
+  assert.match(capped, /2560 × 1440 at 116 fps[\s\S]{0,40}\(display 3840 × 2160\)/);
   assert.doesNotMatch(html(), /\(display /);
 });
 
@@ -50,7 +50,7 @@ test('PyroWave quality warning uses the current encoder bitrate', () => {
 });
 
 test('the disconnect button names the device whose stream it ends', () => {
-  assert.match(html(), /Disconnect(<!---->)?<span class="visually-hidden[^"]*">\s*Test client<\/span>/);
+  assert.match(html(), /Leave(<!---->)?<span class="visually-hidden[^"]*">\s*on Test client<\/span>/);
 });
 
 const spread = (mean_ms, p99_ms) => ({ mean_ms, p95_ms: p99_ms, p99_ms });

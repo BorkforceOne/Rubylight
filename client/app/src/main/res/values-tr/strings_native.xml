@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">Doku filtreleme kalitesi</string>
     <string name="native_group_nvidia_anisotropic_filtering">Anizotropik filtreleme</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">En düşük FPS</string>
-    <string name="native_field_max_fps">En yüksek FPS</string>
+    <string name="native_field_min_fps">En düşük kare hızı</string>
+    <string name="native_field_max_fps">En yüksek kare hızı</string>
     <string name="native_field_fps">Kare hızı</string>
     <string name="native_field_min_resolution">En düşük çözünürlük</string>
     <string name="native_field_sharpness">Keskinlik</string>

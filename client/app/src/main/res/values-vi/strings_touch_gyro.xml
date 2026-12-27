@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Độ nhạy con quay hồi chuyển</string>
     <string name="touch_gyro_accel">Gia tốc con quay hồi chuyển</string>
     <string name="touch_gyro_forwarded">Đã tạm dừng ngắm bằng con quay hồi chuyển. Con quay hồi chuyển của thiết bị đang được dùng cho chuyển động của tay cầm.</string>
-    <string name="touch_gyro_unavailable">Không thể ngắm vì không tìm thấy con quay hồi chuyển hoạt động.</string>
+    <string name="touch_gyro_unavailable">Thiết bị này không có con quay hồi chuyển hoạt động để ngắm.</string>
 </resources>

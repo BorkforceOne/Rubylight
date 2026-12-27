@@ -2,11 +2,11 @@
 <resources>
     <string name="startup_connection_failed">Bilgisayara bağlanılamadı. Yayın uygulamasının çalıştığını, iki cihazın birbirine erişebildiğini ve bilgisayarın güvenlik duvarının yayına izin verdiğini kontrol edin. Ardından tekrar deneyin.</string>
     <string name="startup_permission_denied">Bilgisayar bu isteği reddetti. Bilgisayarın web arayüzünde bu cihazı etkinleştirin ve uygulama görüntüleme veya başlatmaya izin verin.</string>
-    <string name="startup_host_error">Bilgisayar bu yayını başlatamadı (hata %1$d). Bilgisayarın web arayüzünden durumu kontrol edin, uygulama listesini yenileyin ve tekrar deneyin.</string>
+    <string name="startup_host_error">Bilgisayar bu yayını başlatamadı.\n\nHata %1$d</string>
     <string name="startup_invalid_host">Bilgisayar geçersiz bir sunucu sürümü döndürdü. Yayın uygulamasını güncelleyin veya yeniden başlatın ve tekrar deneyin.</string>
     <string name="startup_virtual_display_unavailable">Bu bilgisayarda sanal ekran yok, bu nedenle kendi ekranını yayınlıyor.</string>
     <string name="startup_not_paired">Bu cihaz artık eşleştirilmiş değil. Bilgisayar listesine dönüp yeniden eşleştirin.</string>
-    <string name="startup_app_missing">Bu uygulama artık bilgisayarın kitaplığında değil. Uygulama listesini yenileyip başka bir uygulama seçin.</string>
+    <string name="startup_app_missing">Bu uygulama artık bilgisayarın kitaplığında değil.</string>
     <string name="startup_resume_missing">Bu oturum artık kullanılamıyor. Uygulama listesini yenileyip bir oturum seçin.</string>
     <string name="startup_host_resolution_unsupported">Bilgisayar 4K üzerindeki çözünürlükleri desteklemiyor. Yayın ayarlarında 4K veya daha düşük bir çözünürlük seçin.</string>
     <string name="startup_device_resolution_unsupported">4K üzerindeki çözünürlükler için bu cihazda HEVC veya AV1 desteği gerekir. Daha düşük bir çözünürlük veya başka bir kodek seçin.</string>

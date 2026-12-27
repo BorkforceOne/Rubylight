@@ -16,12 +16,14 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nightjar_policy::http::Error;
+use nightjar_policy::http::{Error, Feature, HostCapabilities};
 use rubylight_native_api::capabilities::Capabilities;
 use rubylight_native_api::error::ErrorCode;
 use rubylight_native_api::feature;
 use rubylight_native_api::radeon::{Change, Radeon, SettingsWrite, Value};
-use rubylight_native_api::session::{ActionId, CouchMenu, Session, State as SessionState};
+use rubylight_native_api::session::{
+    ActionId, CouchMenu, GameTarget, Session, State as SessionState,
+};
 
 use crate::hosts::Waker;
 use crate::radeon::{Failure, FailureKind, Mode, Panel, Row, is_missing};
@@ -39,6 +41,10 @@ pub trait Api: Send + 'static {
     fn server_info_id(&self) -> Result<String, Error>;
     fn capabilities(&self) -> Result<Capabilities, Error>;
     fn session(&self) -> Result<Session, Error>;
+    /// The launch being controlled, so a separate game ignores foreground-only refusals.
+    fn game_target(&self) -> Option<&GameTarget> {
+        None
+    }
     fn session_action(&self, action: ActionId) -> Result<Session, Error>;
     /// The classic `/cancel`: Ok(false) when the host declined.
     fn quit_app(&self) -> Result<bool, Error>;
@@ -58,22 +64,52 @@ pub enum HostExit {
     QuitApp,
 }
 
+/// The launch reply either identifies a game, predates targeted Quit or denies Quit.
+pub type QuitTarget = Result<Option<GameTarget>, Error>;
+
+/// Bind display restoration to the foreground launch, even if Home now shows another game.
+/// A missing grant or launch identity must never become an unscoped End.
+pub fn restore_target<'a>(
+    target: &'a QuitTarget,
+    caps: Option<&HostCapabilities>,
+) -> Result<&'a GameTarget, Error> {
+    if !caps.is_some_and(|caps| caps.has(Feature::TargetedEnd)) {
+        return Err(Error::Cancelled);
+    }
+    target
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .filter(|game| !game.separate && game.is_valid())
+        .ok_or(Error::Cancelled)
+}
+
 impl HostExit {
+    /// Older hosts can close a separate game on End. Only a confirmed
+    /// foreground launch can safely offer to restore the PC's display.
+    pub fn applies_to(self, target: &QuitTarget) -> bool {
+        match target {
+            Ok(Some(game)) => game.is_valid() && (self != Self::End || !game.separate),
+            Ok(None) => self != Self::End,
+            Err(_) => false,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            HostExit::End => en("End session"),
-            HostExit::CloseGame => en("Quit game"),
-            HostExit::QuitApp => en("Quit game"),
+            HostExit::End => en("Leave and restore PC"),
+            HostExit::CloseGame | HostExit::QuitApp => en("Quit game"),
         }
     }
 
     pub fn confirm(self) -> &'static str {
         match self {
             HostExit::End => en(
-                "End the session on the PC?\nThe PC gets its screen and sound back. The game keeps running there.",
+                "Leave and restore the PC?\nThe PC gets its screen and sound back. The game keeps running there.",
             ),
-            HostExit::CloseGame => en("Close the game on the PC?\nUnsaved progress will be lost."),
-            HostExit::QuitApp => en("Quit the game on the PC?\nUnsaved progress will be lost."),
+            HostExit::CloseGame | HostExit::QuitApp => {
+                en("Quit the game on the PC?\nUnsaved progress will be lost.")
+            }
         }
     }
 }
@@ -90,10 +126,22 @@ pub struct Entry {
 /// with Host control and the classic Quit game without it. A row the host says is not allowed now
 /// stays, with the reason; a session not read yet blocks nothing (the host decides).
 pub fn actions(launch: bool, host_control: bool, session: Option<&Session>) -> Vec<Entry> {
-    if !launch {
+    entries(
+        Hints {
+            launch,
+            host_control,
+            ..Hints::default()
+        },
+        session,
+        None,
+    )
+}
+
+fn entries(hints: Hints, session: Option<&Session>, target: Option<&GameTarget>) -> Vec<Entry> {
+    if !hints.launch {
         return Vec::new();
     }
-    let game = if host_control {
+    let game = if hints.host_control {
         HostExit::CloseGame
     } else {
         HostExit::QuitApp
@@ -102,21 +150,66 @@ pub fn actions(launch: bool, host_control: bool, session: Option<&Session>) -> V
         .into_iter()
         .map(|exit| Entry {
             exit,
-            blocked: session.and_then(|s| blocked(exit, s)),
+            blocked: session.and_then(|s| blocked(exit, s, target)),
         })
         .collect()
 }
 
-fn blocked(exit: HostExit, session: &Session) -> Option<&'static str> {
+/// Session actions describe the foreground game only. A successful launch
+/// supersedes Home's idle snapshot, and a separate game has its own target.
+/// The host still checks permissions and the exact launch when the user confirms.
+pub fn stream_actions(hints: Hints, session: Option<&Session>, target: &QuitTarget) -> Vec<Entry> {
+    let mut entries = entries(
+        hints,
+        session,
+        target.as_ref().ok().and_then(Option::as_ref),
+    );
+    entries.retain(|entry| {
+        entry.exit.applies_to(target) && (entry.exit != HostExit::End || hints.targeted_end)
+    });
+    entries
+}
+
+/// Menus without space for the refusal show only actions the PC permits.
+pub fn stream_exits(hints: Hints, session: Option<&Session>, target: &QuitTarget) -> Vec<HostExit> {
+    stream_actions(hints, session, target)
+        .into_iter()
+        .filter(|entry| entry.blocked.is_none())
+        .map(|entry| entry.exit)
+        .collect()
+}
+
+fn blocked(exit: HostExit, session: &Session, target: Option<&GameTarget>) -> Option<&'static str> {
     let id = match exit {
         HostExit::End => ActionId::End,
-        HostExit::CloseGame => ActionId::CloseGame,
-        // The classic quit is not a native action: the host's /cancel answers for itself.
-        HostExit::QuitApp => return None,
+        HostExit::CloseGame | HostExit::QuitApp => ActionId::CloseGame,
     };
     let action = session.actions.iter().find(|a| a.id == id)?;
     if action.allowed {
         return None;
+    }
+    // A cached Launch grant cannot overrule a newer refusal. Classic Quit needs Launch
+    // but does not require the extra Host control grant of the native action.
+    if exit == HostExit::QuitApp
+        && !matches!(
+            action.reason,
+            Some(ErrorCode::PermissionRequired | ErrorCode::NotPaired)
+        )
+    {
+        return None;
+    }
+    // Only ignore state specific to the foreground game. Keep refusals from the same
+    // snapshot that apply to this device, including unknown reasons.
+    if let Some(game) = target {
+        match action.reason {
+            Some(ErrorCode::NoSession) if game.separate || session.state == SessionState::Idle => {
+                return None;
+            }
+            Some(ErrorCode::NotSessionOwner | ErrorCode::SessionBusy) if game.separate => {
+                return None;
+            }
+            _ => {}
+        }
     }
     Some(match action.reason {
         Some(ErrorCode::SessionBusy) | Some(ErrorCode::TemporarilyUnavailable) => {
@@ -137,14 +230,29 @@ pub fn exit_failure_text(failure: &Failure) -> String {
     failure.with_host_parts(exit_failure_words(failure))
 }
 
-/// Why the page could not make sure which PC answers. The error's own words are the system's or
-/// English, so they never reach the player.
-fn setup_failure_text(error: &Error) -> String {
-    match error {
-        Error::CertificateMismatch => tr(crate::hosts::ANOTHER_PC_ANSWERS).into(),
-        Error::NotPaired | Error::Status { code: 401, .. } => tr("This PC is not paired.").into(),
-        other => exit_failure_text(&Failure::of(other, None)),
+/// An explicit refusal must never look like an older PC without the native API.
+fn access_denial(error: &Error) -> Option<&'static str> {
+    match (
+        error,
+        error.http_status(),
+        error.api_error().map(|e| e.code),
+    ) {
+        (Error::CertificateMismatch, ..) => Some(tr(crate::hosts::ANOTHER_PC_ANSWERS)),
+        (Error::NotPaired, ..) | (_, Some(401), _) | (_, _, Some(ErrorCode::NotPaired)) => {
+            Some(tr("This PC is not paired."))
+        }
+        (Error::InvalidIdentity(_), ..)
+        | (_, Some(403), _)
+        | (_, _, Some(ErrorCode::PermissionRequired)) => Some(tr("Not available right now.")),
+        _ => None,
     }
+}
+
+/// Why the page could not make sure which PC answers.
+fn setup_failure_text(error: &Error) -> String {
+    access_denial(error)
+        .map(str::to_owned)
+        .unwrap_or_else(|| exit_failure_text(&Failure::of(error, None)))
 }
 
 fn exit_failure_words(failure: &Failure) -> String {
@@ -311,6 +419,7 @@ pub struct State {
     /// What this device may do, from `/capabilities`; None until read.
     pub launch: Option<bool>,
     pub host_control: Option<bool>,
+    targeted_end: Option<bool>,
     /// The host draws its own menu into the stream (`session.couch_menu`); None until read.
     pub couch_menu: Option<bool>,
     pub session: Option<Session>,
@@ -326,6 +435,7 @@ impl State {
         Self {
             launch: None,
             host_control: None,
+            targeted_end: None,
             couch_menu: None,
             session: None,
             session_error: None,
@@ -351,12 +461,28 @@ impl State {
     }
 
     /// The session actions to offer now.
-    pub fn actions(&self, hints: Hints) -> Vec<Entry> {
-        actions(
-            self.launch.unwrap_or(hints.launch),
-            self.host_control(hints.host_control),
+    pub fn actions(&self, hints: Hints, target: &QuitTarget) -> Vec<Entry> {
+        stream_actions(
+            Hints {
+                launch: self.launch.unwrap_or(hints.launch),
+                host_control: self.host_control(hints.host_control),
+                targeted_end: hints.targeted_end && self.targeted_end != Some(false),
+            },
             self.session.as_ref(),
+            target,
         )
+    }
+
+    /// An exit can be queued before the first permissions read or during a session poll.
+    fn exit_denied(&self, exit: HostExit, target: Option<&GameTarget>) -> Option<&'static str> {
+        if self.launch == Some(false)
+            || (exit == HostExit::End && self.targeted_end == Some(false))
+            || (exit == HostExit::CloseGame
+                && (self.host_control == Some(false) || !self.host_control(true)))
+        {
+            return Some(en("Not available right now."));
+        }
+        self.session.as_ref().and_then(|s| blocked(exit, s, target))
     }
 
     /// Whether a write of `row` may be sent now: the panel allows writes, the row is editable
@@ -374,6 +500,7 @@ impl State {
 pub struct Hints {
     pub launch: bool,
     pub host_control: bool,
+    pub targeted_end: bool,
 }
 
 enum Request {
@@ -534,17 +661,16 @@ impl Worker {
                 self.update(|s| {
                     s.launch = Some(caps.permissions.launch);
                     s.host_control = Some(caps.permissions.host_control);
+                    s.targeted_end = Some(caps.features.iter().any(|f| f == feature::TARGETED_END));
                     s.couch_menu = Some(caps.features.iter().any(|f| f == feature::COUCH_MENU));
                 });
             }
-            Err(
-                e @ (Error::CertificateMismatch | Error::NotPaired | Error::InvalidIdentity(_)),
-            ) => {
-                return self.fail_setup(setup_failure_text(&e));
-            }
-            // A classic host has no native capabilities. Verify the responding PC
-            // before a queued quit or other action can reach the selected route.
-            Err(_) => {
+            Err(error) => {
+                if let Some(reason) = access_denial(&error) {
+                    return self.fail_setup(reason.to_owned());
+                }
+                // A classic host has no native capabilities. Verify the responding PC
+                // before a queued quit or other action can reach the selected route.
                 if let Err(e) = api
                     .server_info_id()
                     .and_then(|id| crate::config::verify_server_id(api.server_id(), &id))
@@ -608,8 +734,16 @@ impl Worker {
                 s.session = Some(session);
                 s.session_error = None;
             }
-            // A failed read keeps what is on screen; the next one tries again.
-            Err(error) => s.session_error = Some(error.to_string()),
+            // Only a new capabilities read can restore a revoked grant. Keep the last
+            // session on screen across a transient failure and try the next poll.
+            Err(error) => {
+                if let Some(reason) = access_denial(&error) {
+                    s.launch = Some(false);
+                    s.session_error = Some(reason.to_owned());
+                } else {
+                    s.session_error = Some(error.to_string());
+                }
+            }
         });
     }
 
@@ -681,10 +815,12 @@ impl Worker {
     }
 
     fn exit<A: Api>(&mut self, api: &A, exit: HostExit) {
-        let result = match exit {
-            HostExit::End => api.session_action(ActionId::End).map(|_| ()),
-            HostExit::CloseGame => api.session_action(ActionId::CloseGame).map(|_| ()),
-            HostExit::QuitApp => match api.quit_app() {
+        let denied = lock(&self.shared).exit_denied(exit, api.game_target());
+        let result = match (denied, exit) {
+            (Some(reason), _) => Err(Error::InvalidArgument(tr(reason).into())),
+            (None, HostExit::End) => api.session_action(ActionId::End).map(|_| ()),
+            (None, HostExit::CloseGame) => api.session_action(ActionId::CloseGame).map(|_| ()),
+            (None, HostExit::QuitApp) => match api.quit_app() {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(Error::InvalidArgument(
                     tr("The PC declined to quit the game.").into(),

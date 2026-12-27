@@ -222,6 +222,11 @@ final class ControlCenterPage {
         return ControlCenterCards.sliderCard(context, content, label, value, slider, windowHeightDp());
     }
 
+    /** A slider with a separately focusable value. Only the track passes its focus ring to the whole tile. */
+    LinearLayout addSliderTile() {
+        return ControlCenterCards.sliderTile(context, content, windowHeightDp());
+    }
+
     /** A quiet line with nothing to press: a notice of the stream's, or something the PC reports. */
     TextView addNotice(int icon, CharSequence text) {
         return ControlCenterCards.notice(context, content, icon, text);

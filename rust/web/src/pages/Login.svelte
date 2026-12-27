@@ -1,18 +1,20 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onMount, tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import AuthLayout from '../components/AuthLayout.svelte';
   import Disclosure from '../components/Disclosure.svelte';
   import Field from '../components/Field.svelte';
   import PasswordField from '../components/shell/PasswordField.svelte';
-  import { api } from '../lib/api';
+  import { ApiError, api } from '../lib/api';
   import { navigate, query } from '../lib/router.svelte';
   import { checkSession } from '../lib/session.svelte';
 
   let remember = $state(false);
   let busy = $state(false);
   let error = $state('');
-  /** Set on this PC: the program that sets a new sign-in. */
+  let rejected = $state(false);
+  // Only the host knows whether this is a local browser. Recovery runs outside it.
   let program = $state('');
 
   onMount(async () => {
@@ -37,6 +39,7 @@
       navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/', { replace: true });
       await checkSession();
     } catch (failure) {
+      rejected = failure instanceof ApiError && failure.status === 401;
       error = failure instanceof Error ? failure.message : String(failure);
       void tick().then(() => {
         const password = document.getElementById('password') as HTMLInputElement | null;
@@ -60,17 +63,18 @@
     </Field>
     <PasswordField id="password" name="password" label="Password" {busy} />
     <label class="remember" inert={busy}><input type="checkbox" bind:checked={remember} /> Keep me signed in on this browser</label>
-    {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
+    {#if error}<div class="notice danger" role="alert"><FailureText title={rejected ? 'Check the username and password.' : 'This PC could not sign you in.'} detail={error} /></div>{/if}
     <Button type="submit" variant="primary" {busy}>Sign in</Button>
     <div class="forgot">
-      <Disclosure variant="inline" title="Forgot your sign-in?">
+      <Disclosure variant="inline" title="Forgot password?">
         {#if program}
+          {#if program.toLowerCase().endsWith('.exe')}
+            <p>On this PC, open the Windows Start menu and choose <strong>Reset Rubylight password</strong>. Approve the administrator prompt, then set a new password.</p>
+            <p>Using the portable version? Hold Shift while opening <strong>Start Rubylight.exe</strong>.</p>
+          {:else}
+            <p>On Linux, run <code>rubylight --help</code> as the user who runs Rubylight to see the local sign-in options.</p>
+          {/if}
           <p>A profile imported from another host keeps the sign-in it had there.</p>
-          <p>
-            For a new one, on this PC, open PowerShell as administrator and run this with a new username and a password of at least 8
-            characters. Then sign in here with them.
-          </p>
-          <code>&amp; "{program}" --creds NAME PASSWORD</code>
         {:else}
           <p>Open this page on the PC itself. It shows there how to set a new one.</p>
         {/if}
@@ -84,14 +88,14 @@
     font-size: var(--text-sm);
     color: var(--ink-2);
   }
-  .forgot p + :is(p, code) {
+  /* Keep the summary's keyboard focus ring clear of the instructions. */
+  .forgot :global(.inline > summary) {
+    margin-block-end: 0;
+  }
+  .forgot p + p {
     margin-top: var(--space-2);
   }
   .forgot code {
-    display: block;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-sm);
-    background: var(--sunken);
     color: var(--ink);
     overflow-wrap: anywhere;
     user-select: all;

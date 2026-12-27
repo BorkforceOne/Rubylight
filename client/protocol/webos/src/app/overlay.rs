@@ -103,6 +103,7 @@ pub(super) struct Overlay {
     pub(super) health: nightjar_policy::health::StreamHealth,
     /// The same ticks over the whole stream, for the stream tips on Home.
     pub(super) tips: nightjar_policy::advice::Meter,
+    pub(super) large: nightjar_policy::advice::LargePictures,
     pub(super) started: Instant,
     /// Consecutive 1-second ticks after startup grace where the TV decoder fell behind.
     pub(super) decoder_behind_ticks: u8,
@@ -110,6 +111,9 @@ pub(super) struct Overlay {
     pub(super) decoder_behind_warned: bool,
     /// The bitrate before the Doctor's step down, for its Undo.
     pub(super) doctor_undo_kbps: Option<u32>,
+    pub(super) auto_trial: nightjar_policy::health::BitrateTrial,
+    pub(super) tried: bool,
+    pub(super) reduction_announced: bool,
     /// The shortcut the Editor page writes.
     pub(super) draft: stream_menu::Draft,
     pub(super) health_drops: u64,
@@ -155,10 +159,14 @@ impl Default for Overlay {
             shortcut_held: None,
             health: nightjar_policy::health::StreamHealth::default(),
             tips: nightjar_policy::advice::Meter::default(),
+            large: nightjar_policy::advice::LargePictures::default(),
             started: Instant::now(),
             decoder_behind_ticks: 0,
             decoder_behind_warned: false,
             doctor_undo_kbps: None,
+            auto_trial: nightjar_policy::health::BitrateTrial::default(),
+            tried: false,
+            reduction_announced: false,
             draft: stream_menu::Draft::default(),
             health_drops: 0,
             health_loss: nightjar_policy::stats::LossWindow::default(),
@@ -309,6 +317,7 @@ impl<'a> App<'a> {
         let mut editor_done = None;
         let gates = Gates {
             stream_dvr: available.dvr.is_some(),
+            quick_suspend: available.suspend.is_some(),
             ..Gates::default()
         };
         let dock = stream_menu::dock(
@@ -381,7 +390,9 @@ impl<'a> App<'a> {
         };
         let doctor = &self.overlay.doctor;
         let doctor_busy = self.overlay.bitrate_busy || doctor.applying();
-        let undo_bitrate = doctor.undo().is_some() || self.overlay.doctor_undo_kbps.is_some();
+        let undo_bitrate = doctor.undo().is_some()
+            || self.overlay.doctor_undo_kbps.is_some()
+            || self.overlay.auto_trial.original_kbps() > 0;
         let mut doctor_action = None;
         let frame = center::Frame {
             title: &heading,
@@ -784,6 +795,8 @@ impl<'a> App<'a> {
             Some(nightjar_desktop_ui::ui::doctor_card::Action::UndoBitrate) => {
                 if let Some(trial) = self.overlay.doctor.undo().map(str::to_owned) {
                     self.doctor_step(Some(trial));
+                } else if self.overlay.auto_trial.original_kbps() > 0 {
+                    self.health_trial(true);
                 } else if let Some(kbps) = self.overlay.doctor_undo_kbps.take() {
                     self.overlay.bitrate_by_hand = false;
                     self.set_bitrate(kbps);

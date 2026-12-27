@@ -79,7 +79,7 @@ final class ResolutionSteps {
             String value = steps[i + 1] + "x" + steps[i + 2];
             if (contains(pref, value)) continue;
             String name = context.getString(R.string.resolution_screen_percent, percent.format(steps[i] / 100.0),
-                    steps[i + 1] + "×" + steps[i + 2]);
+                    steps[i + 1] + " × " + steps[i + 2]);
             StreamSettingsDisplayOptions.appendPreferenceEntry(pref, name, value);
         }
     }

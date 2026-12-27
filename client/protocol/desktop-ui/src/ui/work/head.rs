@@ -158,6 +158,16 @@ pub(super) fn show(
     };
     state.details_asked |= head.show(ui, pc);
     show_actions(state, ui, work, intents);
+    if let Some((_, detail)) = work
+        .status_notice
+        .as_deref()
+        .and_then(|notice| notice.split_once("\n\n"))
+    {
+        let id = Id::unique(("work-error-details", pc.id, work.generation, detail));
+        if crate::ui::dialogs::error_details::expanded(ui, id, false) {
+            ui.label(egui::RichText::new(detail).color(ON_SURFACE_VARIANT));
+        }
+    }
 }
 
 fn is_waiting(phase: WorkSessionPhase) -> bool {
@@ -174,13 +184,13 @@ fn is_idle(phase: WorkSessionPhase) -> bool {
 
 fn phase_words(phase: WorkSessionPhase) -> &'static str {
     match phase {
-        WorkSessionPhase::Idle => en("Workstation ready to start"),
-        WorkSessionPhase::Checking => en("Checking workstation readiness"),
-        WorkSessionPhase::Starting => en("Starting workstation session"),
-        WorkSessionPhase::Active => en("Workstation session active"),
-        WorkSessionPhase::Detached => en("Workstation running in background"),
-        WorkSessionPhase::Blocked => en("Workstation paused for safety"),
-        WorkSessionPhase::Ended => en("Workstation ended · ready to start"),
+        WorkSessionPhase::Idle => en("Ready to start Work"),
+        WorkSessionPhase::Checking => en("Checking whether Work is ready"),
+        WorkSessionPhase::Starting => en("Starting Work"),
+        WorkSessionPhase::Active => en("Work is active"),
+        WorkSessionPhase::Detached => en("Work is running in the background"),
+        WorkSessionPhase::Blocked => en("Work paused for safety"),
+        WorkSessionPhase::Ended => en("Work ended · Ready to start again"),
     }
 }
 
@@ -220,7 +230,7 @@ fn facts(work: &WorkHostState) -> Option<Line> {
     let words = match work.phase {
         WorkSessionPhase::Idle | WorkSessionPhase::Ended => summary(work).to_owned(),
         WorkSessionPhase::Checking | WorkSessionPhase::Starting => {
-            tr("Verifying workstation boundaries…").to_owned()
+            tr("Checking that Work is separate from the rest of the PC…").to_owned()
         }
         WorkSessionPhase::Blocked => return None,
         WorkSessionPhase::Active | WorkSessionPhase::Detached => {
@@ -234,7 +244,7 @@ fn facts(work: &WorkHostState) -> Option<Line> {
                 parts.push(counted(displays, en("1 display"), en("{} displays")));
             }
             if let Some(controller) = work.controller.as_ref().filter(|c| !c.is_self) {
-                parts.push(format!("{} {}", tr("Controller:"), controller.device));
+                parts.push(format!("{} · {}", tr("In control"), controller.device));
             }
             parts.join(" · ")
         }
@@ -248,30 +258,26 @@ fn notes(work: &WorkHostState) -> Vec<Line> {
     let mut add = |words: &str, ink| notes.push(Line::new(words, ink).rows(NOTE_ROWS));
     if work.phase == WorkSessionPhase::Blocked {
         add(
-            tr(
-                "Delivery stopped because isolation or authorization changed. Check the PC before resuming.",
-            ),
+            tr("Work paused because the PC’s safety checks or your permissions changed."),
             *ERROR,
         );
     }
     if let Some(notice) = work.status_notice.as_deref().filter(|s| !s.is_empty()) {
-        add(tr(notice), *ACCENT_TEXT);
+        let lead = notice.split_once("\n\n").map_or(notice, |(lead, _)| lead);
+        add(tr(lead), *ACCENT_TEXT);
     }
     let quiet = *ON_SURFACE_VARIANT;
     let control = work.grants.can_control();
     if !control && !work.grants.can_watch() {
-        add(
-            tr("This device may not view workstations on this PC."),
-            quiet,
-        );
+        add(tr("This device can’t view Work on this PC."), quiet);
     } else if !control && is_idle(work.phase) {
         add(
-            tr("Waiting for a controller to start a workstation session."),
+            tr("Waiting for a device with Control access to start Work."),
             quiet,
         );
     } else if !control && work.phase == WorkSessionPhase::Detached {
         add(
-            tr("Waiting for a controller to resume the workstation session."),
+            tr("Waiting for a device with Control access to resume Work."),
             quiet,
         );
     }
@@ -300,9 +306,7 @@ fn notes(work: &WorkHostState) -> Vec<Line> {
         || (work.phase == WorkSessionPhase::Active && !work.readiness.ready);
     let next = work.readiness.next_step.as_deref();
     let next = next.filter(|s| !s.is_empty()).map(tr).or_else(|| {
-        lost.then(|| {
-            tr("Check Rubylight Console -> Workstations on the PC to verify isolation and grants.")
-        })
+        lost.then(|| tr("Open Work on the PC to check this device’s access and the safety checks."))
     });
     if let Some(next) = next {
         add(&trf("Next step: {}", &[&next]), quiet);
@@ -363,10 +367,10 @@ fn show_actions(
             Do::Watch => main(ACTION_WATCH_ID, tr("Watch"))
                 .icon(Icon::Eye)
                 .enabled(ready),
-            Do::Disconnect => other(ACTION_DISCONNECT_ID, tr("Disconnect"))
+            Do::Disconnect => other(ACTION_DISCONNECT_ID, tr("Leave"))
                 .icon(Icon::Exit)
-                .hint(tr("Leaves your workstation running on the PC.")),
-            Do::End => other(ACTION_END_ID, tr("End workstation"))
+                .hint(tr("Keeps Work running on the PC.")),
+            Do::End => other(ACTION_END_ID, tr("End Work"))
                 .icon(Icon::Power)
                 .tone(Tone::Danger),
             Do::Refresh if offers.len() == 1 => {
@@ -401,7 +405,7 @@ fn show_actions(
             Item {
                 key: ACTION_RESTART_ID,
                 icon: Icon::Refresh,
-                words: tr("Restart workstation"),
+                words: tr("Restart Work"),
             },
             Item {
                 key: ACTION_REFRESH_ID,

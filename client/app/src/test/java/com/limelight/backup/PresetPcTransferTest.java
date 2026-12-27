@@ -17,6 +17,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.limelight.R;
 import com.limelight.binding.input.pad.PadLayout;
 import com.limelight.binding.input.pad.PadNamedPresets;
+import com.limelight.computers.HostFailureDialog;
 import com.limelight.files.FileRow;
 import com.limelight.files.FileTransferActivity;
 import com.limelight.files.FileTransferEngine;
@@ -151,7 +152,7 @@ public class PresetPcTransferTest {
     }
 
     private void message(int id) {
-        assertEquals(activity.getString(id), ((TextView) dialog().findViewById(android.R.id.message)).getText().toString());
+        HostFailureDialog.check(dialog(), activity.getString(id));
     }
 
     @Test public void unavailableAndDeniedNeverListOrQueue() throws Exception {

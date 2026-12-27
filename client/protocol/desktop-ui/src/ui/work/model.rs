@@ -749,7 +749,7 @@ impl WorkResourceProfile {
         match self {
             Self::Balanced => en("Balanced"),
             Self::ProtectLocalGaming => en("Protect local gaming"),
-            Self::WorkstationPriority => en("Workstation priority"),
+            Self::WorkstationPriority => en("Prioritize Work"),
             Self::Custom => en("Custom"),
         }
     }
@@ -760,12 +760,12 @@ impl WorkResourceProfile {
                 en("Automatically protects local gaming under GPU or encoder contention.")
             }
             Self::ProtectLocalGaming => {
-                en("Strictly caps workstation capture cost so the console game stays in front.")
+                en("Limits how much processing power Work uses so your game stays smooth.")
             }
             Self::WorkstationPriority => {
-                en("Prioritizes workstation responsiveness and frame delivery.")
+                en("Gives Work priority for faster responses and smoother video.")
             }
-            Self::Custom => en("Apply explicit caps enforced by the workstation provider."),
+            Self::Custom => en("Set your own limits for Work on the PC."),
         }
     }
 }
@@ -937,6 +937,40 @@ impl WorkHostState {
     /// Viewer rows never infer self identity from display names.
     pub fn self_is_viewer(&self) -> bool {
         self.local_role == WorkRole::Viewer
+    }
+
+    /// Describe only the grants this PC reported. A viewer ticket cannot exercise control
+    /// even if the device has permission to request it. Approval is separate from access.
+    pub(crate) fn access_label(&self) -> &'static str {
+        let grants = &self.grants;
+        if !grants.can_watch() {
+            return en("No access");
+        }
+        if self.self_is_viewer() || !grants.can_control() {
+            return en("View");
+        }
+        if grants.wan || grants.mounts || !grants.view {
+            return en("Custom");
+        }
+        let extra = [
+            grants.terminal,
+            grants.clipboard_read,
+            grants.clipboard_write,
+            grants.files_read,
+            grants.files_write,
+            grants.notifications,
+        ];
+        if grants.peripherals.is_empty() && !extra.contains(&true) {
+            en("Control")
+        } else if !extra.contains(&false)
+            && PeripheralClass::ALL
+                .into_iter()
+                .all(|class| grants.has_peripheral(class))
+        {
+            en("Full access")
+        } else {
+            en("Custom")
+        }
     }
 
     /// Names of currently running apps affected by a workstation restart or sign-out.

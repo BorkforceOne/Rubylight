@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Gyro sensitivity</string>
     <string name="touch_gyro_accel">Gyro acceleration</string>
     <string name="touch_gyro_forwarded">Gyro aiming paused. The device gyro is already in use for controller motion.</string>
-    <string name="touch_gyro_unavailable">Gyro aiming unavailable. No working gyroscope found.</string>
+    <string name="touch_gyro_unavailable">This device doesn’t have a working gyroscope for aiming.</string>
 </resources>

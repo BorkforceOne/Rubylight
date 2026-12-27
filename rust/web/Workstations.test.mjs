@@ -44,6 +44,31 @@ const {
   summarizeChecks,
 } = workstations;
 
+test('Work presets are exact local grants, with Custom for internet or unattended access', () => {
+  const capable = () => true;
+  const { presetGrant } = workstations;
+  const view = presetGrant('view', capable);
+  assert.deepEqual(view, { ...EMPTY_GRANT, view: true, require_approval: true });
+  const control = presetGrant('control', capable);
+  assert.deepEqual(control, { ...view, control: true });
+  const full = presetGrant('full', capable);
+  assert.equal(full.wan, false);
+  assert.equal(full.require_approval, true);
+  assert.equal(requiresGrantConfirmation(diffGrants(control, full)), true);
+  assert.equal(grantAllowedForDevice(false, control, full), false);
+  for (const key of CONTROL_DEPENDENT_KEYS) assert.equal(full[key], true);
+  const limited = presetGrant('full', key => !['usb', 'microphone', 'require_approval'].includes(key));
+  assert.equal(presetGrant('view', () => false, true).require_approval, true);
+  assert.equal(limited.usb, false);
+  assert.equal(limited.microphone, false);
+  assert.equal(requiresGrantConfirmation(diffGrants(EMPTY_GRANT, limited)), true);
+  const html = render(DeviceGrantCard, { props: {
+    device: { id: 'one', name: 'Desk', enabled: true, grant: control }, draft: control, open: true,
+  } }).body;
+  assert.equal((html.match(/type="radio"/g) ?? []).length, 4);
+  assert.doesNotMatch(html, /role="switch"|Integrated terminal|Allow over the internet/);
+});
+
 test('grant schema includes all 17 required boolean fields', () => {
   assert.deepEqual([...GRANT_KEYS], [
     'view',
@@ -383,7 +408,7 @@ test('workstations API retries once on stale CSRF 400 and expired session 401', 
 
 test('Workstations makes no availability claims or session offers while loading', () => {
   const { body } = render(WorkstationsPage);
-  assert.match(body, /<h1[^>]*>Workstations<\/h1>/);
+  assert.match(body, /<h1[^>]*>Work<\/h1>/);
   assert.match(body, /prepare device access/);
   assert.doesNotMatch(body, /Work streaming is unavailable/);
   assert.doesNotMatch(body, />\s*Start\s*</i);
@@ -477,14 +502,14 @@ test('Background games show the PC owner who plays in the separate Windows sessi
   };
   const ready = panel({ background_isolated: true });
   assert.match(ready, /in a Windows session of its own/);
-  assert.doesNotMatch(ready, /stay closed in this mode|End game/);
+  assert.doesNotMatch(ready, /stay closed in this mode|End game|Quit game/);
   const playing = panel({
     background_isolated: true,
     background_game: { step: 'playing', device: 'Tablet', app: 'Duck' },
   });
   assert.match(playing, /Tablet/);
   assert.match(playing, /Duck/);
-  assert.match(playing, /End game/);
+  assert.match(playing, /Quit game/);
   const closing = panel({ background_isolated: true, background_game: { step: 'closing', device: 'Tablet', app: null } });
   assert.match(closing, /still closing/);
   assert.doesNotMatch(closing, /null|sign out/);
@@ -510,7 +535,7 @@ test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw chec
 
   const { body } = render(ReadinessPanel, { props: { checks } });
   assert.match(body, /Windows edition/);
-  assert.match(body, /Set up Workstation Mode/);
+  assert.match(body, /Set up Work/);
   assert.doesNotMatch(body, /This build can.t stream a separate Windows desktop/i);
   assert.doesNotMatch(body, /workstation-windows\.json/i);
   const [lead, more] = body.split('<details');
@@ -563,14 +588,14 @@ test('Work shows the first applicable remedy once, ahead of the optional checks'
 test('a passing inventory cannot enable Work and stale details cannot report readiness', () => {
   const checks = [{ id: 'encoder', state: 'pass', title: 'Hardware encoding', detail: 'Probe passed.' }];
   const panel = (props) => render(ReadinessPanel, { props: { checks, ...props } }).body;
-  assert.match(panel({ enabled: false }), /Set up Workstation Mode/);
-  assert.doesNotMatch(panel({ enabled: false }), /Workstation Mode is ready/);
-  assert.match(panel({ enabled: true }), /Workstation Mode is ready/);
+  assert.match(panel({ enabled: false }), /Set up Work/);
+  assert.doesNotMatch(panel({ enabled: false }), /Work is ready/);
+  assert.match(panel({ enabled: true }), /Work is ready/);
   assert.match(panel({ enabled: true, checks: [] }), /Review this PC’s checks/);
   const stale = panel({ enabled: true, stale: true });
   assert.match(stale, /Work status is out of date/);
   assert.match(stale, /Last known PC checks/);
-  assert.doesNotMatch(stale, /Workstation Mode is ready|Set up Workstation Mode/);
+  assert.doesNotMatch(stale, /Work is ready|Set up Work/);
   assert.doesNotMatch(stale, /<button/, 'an old report offers nothing to press');
   const blocked = panel({ checks: [{ ...checks[0], state: 'blocked' }] });
   assert.match(blocked, /href="[^"]*setting=encoder"/);
@@ -587,7 +612,7 @@ test('ProfilePanel renders all three profiles as future preferences', () => {
   });
   assert.match(body, /Balanced/);
   assert.match(body, /Protect local gaming/);
-  assert.match(body, /Workstation priority/);
+  assert.match(body, /Work priority/);
   assert.match(body, /Unsaved change/);
   assert.match(body, /Save preference/);
 });
@@ -650,7 +675,7 @@ test('DeviceGrantCard hides raw device ids, shows changes review and locks disab
   assert.match(disabledHtml, /Unnamed device/);
   assert.doesNotMatch(disabledHtml, /raw-disabled-uuid-5678/);
   assert.match(disabledHtml, /Device is disabled/);
-  assert.match(disabledHtml, /cannot acquire workstation rights/);
+  assert.match(disabledHtml, /cannot acquire Work rights/);
 
   // View-only device can use internet access and local approval while control-dependent groups explain the prerequisite.
   const viewOnlyHtml = render(DeviceGrantCard, {
@@ -671,12 +696,12 @@ test('DeviceGrantCard hides raw device ids, shows changes review and locks disab
   }).body;
   assert.match(viewOnlyHtml, /Conference Display/);
   assert.doesNotMatch(viewOnlyHtml, /view-only-id-777/);
-  assert.match(viewOnlyHtml, /View only/);
+  assert.match(viewOnlyHtml, /View/);
   assert.match(viewOnlyHtml, /Internet/);
   assert.match(viewOnlyHtml, /Approval required/);
   assert.match(viewOnlyHtml, /Internet access allowed\. No data, peripheral or terminal access\./);
   assert.doesNotMatch(viewOnlyHtml, /No local approval/);
-  assert.match(viewOnlyHtml, /Control workstation is required to share files/);
+  assert.match(viewOnlyHtml, /Control is required to share files/);
   assert.doesNotMatch(viewOnlyHtml, /Read clipboard|Integrated terminal|Microphone/);
   assert.match(openHtml, /<details[^>]*>\s*<summary[^>]*>Data and notifications/);
 });
@@ -782,7 +807,7 @@ test('ActivityPanel renders truthful empty state, all event variants, paths and 
   const emptyHtml = render(ActivityPanel, { props: { activity: [] } }).body;
   assert.match(emptyHtml, /Recent activity/);
   assert.match(emptyHtml, /No events/);
-  assert.match(emptyHtml, /No workstation activity since Rubylight started\./);
+  assert.match(emptyHtml, /No Work activity since Rubylight started\./);
   assert.doesNotMatch(emptyHtml, /<ol\b/);
 
   const baseMs = Date.UTC(2026, 11, 16, 14, 30, 0);
@@ -820,7 +845,7 @@ test('ActivityPanel renders truthful empty state, all event variants, paths and 
   for (const label of [
     'Started',
     'Resumed',
-    'Controller handoff',
+    'Control transferred',
     'Viewer joined',
     'Declined',
     'Cancelled',
@@ -837,7 +862,7 @@ test('ActivityPanel renders truthful empty state, all event variants, paths and 
   assert.match(expandedHtml, /declined the request or could not confirm approval/i);
   assert.match(expandedHtml, /cancelled or interrupted/i);
   assert.match(expandedHtml, /timed out before the connection was ready/i);
-  assert.match(expandedHtml, /could not connect to the workstation/i);
+  assert.match(expandedHtml, /could not connect to the private desktop/i);
   assert.match(expandedHtml, /<time[^>]*datetime="2026-12-16T14:30:10\.000Z"/);
   assert.equal(expandedHtml.includes(String(baseMs + 10_000)), false);
   assert.doesNotMatch(expandedHtml, /Former device/);
@@ -874,7 +899,7 @@ test('ActivityPanel hides unknown kinds/fields, uses Former device for null name
 
   const { body } = render(ActivityPanel, { props: { activity: rawEvents } });
   assert.match(body, /Other activity/);
-  assert.match(body, /Recorded workstation event\./);
+  assert.match(body, /Recorded Work event\./);
   assert.match(body, /The co-op helper &lt;script(?:>|&gt;)alert\("x"\) &amp; 1&lt;\/script(?:>|&gt;)/);
   assert.match(body, /Former device/);
   assert.match(body, /All access revoked/);
@@ -919,7 +944,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
         max_fps: { min: 15, max: 120, step: 5, default: 60 },
         gpu_limit_percent: null,
         gpu_limit_supported: false,
-        gpu_limit_reason: 'Provider does not expose a workstation-scoped GPU cap.',
+        gpu_limit_reason: 'Provider does not expose a per-session GPU cap.',
       },
       onsave: () => {},
       onreset: () => {},
@@ -931,7 +956,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
   assert.match(withoutGpu, /Maximum frame rate/);
   assert.match(withoutGpu, /GPU cap unavailable/);
   assert.match(withoutGpu, /Leave a field empty to let Rubylight decide\./);
-  assert.doesNotMatch(withoutGpu, /Workstation GPU budget/);
+  assert.doesNotMatch(withoutGpu, /Work GPU budget/);
 
   const withGpu = render(ProfilePanel, {
     props: {
@@ -951,7 +976,7 @@ test('ProfilePanel supports Custom profile and only renders provider-supported G
       onreset: () => {},
     },
   }).body;
-  assert.match(withGpu, /Workstation GPU budget/);
+  assert.match(withGpu, /Work GPU budget/);
   assert.doesNotMatch(withGpu, /GPU cap unavailable/);
 });
 
@@ -981,11 +1006,11 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
     ],
     affected_apps: ['Code.exe', 'Terminal'],
     telemetry: {
-      cpu: { value: 24, unit: '%', scope: 'workstation session', limit: 60 },
-      gpu: { value: 18, unit: '%', scope: 'workstation encoder' },
-      vram: { value: 1.4, unit: 'GiB', scope: 'workstation surfaces' },
-      ram: { value: 2048, unit: 'MiB', scope: 'workstation processes' },
-      bandwidth: { value: 18.5, unit: 'Mbps', scope: 'workstation stream', limit: 40 },
+      cpu: { value: 24, unit: '%', scope: 'Work session', limit: 60 },
+      gpu: { value: 18, unit: '%', scope: 'Work encoder' },
+      vram: { value: 1.4, unit: 'GiB', scope: 'Work surfaces' },
+      ram: { value: 2048, unit: 'MiB', scope: 'Work processes' },
+      bandwidth: { value: 18.5, unit: 'Mbps', scope: 'Work stream', limit: 40 },
       throttled: true,
       throttle_reason: 'Local game active on physical display',
     },
@@ -1010,12 +1035,12 @@ test('ActiveSessionPanel renders generation, phase, controller, viewers, telemet
   assert.match(body, /Internet/);
   assert.match(body, /Remove/);
   assert.match(body, /Revoke/);
-  assert.match(body, /Disconnect controller/);
+  assert.match(body, /Remove device/);
   assert.match(body, /Emergency disconnect/);
-  assert.match(body, /Restart workstation/);
-  assert.match(body, /End workstation/);
-  assert.match(body, /Scope: workstation session/);
-  assert.match(body, /Scope: workstation stream/);
+  assert.match(body, /Restart Work/);
+  assert.match(body, /End Work/);
+  assert.match(body, /Scope: Work session/);
+  assert.match(body, /Scope: Work stream/);
   assert.match(body, /Local game active on physical display/);
   assert.doesNotMatch(body, /visit-ctrl-secret-1|visit-view-secret-2/);
   assert.doesNotMatch(body, />\s*Start\s*</i);
@@ -1218,7 +1243,7 @@ test('security_key grant defaults off, requires control, stays separate from usb
     },
   });
   assert.match(body, /Security keys \(WebAuthn\)/);
-  assert.match(body, /Controller-only and separate from USB forwarding/);
+  assert.match(body, /Requires control and is separate from USB forwarding/);
   assert.doesNotMatch(body, /WebAuthN_Channel|MS-RDPEWA|webauthn\.dll|Experimental/i);
 });
 
@@ -1312,7 +1337,7 @@ test('guided setup validation enforces port span, local .exe paths, non-root sha
     shared_folders: [{ id: 3, name: 'Root', path: 'C:\\', read_only: true }],
   };
   assert.match(
-    workstations.parseServerSetupErrors('workstation port 47991 conflicts with a host port', draft).port,
+    workstations.parseServerSetupErrors('Work port 47991 conflicts with a host port', draft).port,
     /47991/,
   );
   assert.match(
@@ -1335,7 +1360,7 @@ test('workstations API saveSetup and runRepair match Wave 19A action contract an
     enabled: true,
     background_mode: 'workstation',
     setup_state: 'ready',
-    setup_message: 'Workstation Mode is verified and ready.',
+    setup_message: 'Work is verified and ready.',
     capabilities: {
       security_key: true,
       wheel_input: true,
@@ -1453,14 +1478,14 @@ test('SetupPanel renders all 4 guided steps, safety hints, impact badges and nev
   });
 
   const steps = [...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<h3 id="[^"]*-step-\d"[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
-  assert.deepEqual(steps, ['PC checks', 'Approved applications', 'Shared folders', 'Port, sound and view']);
+  assert.deepEqual(steps, ['PC checks', 'Approved applications', 'Shared folders', 'Picture and sound']);
   assert.match(body, /Match device[^<]*Automatic matching requires Nightjar\./);
   assert.match(body, /Drive roots like C:\\ are blocked for safety/);
   assert.match(body, /Enable child sessions/);
   assert.match(body, /Needs administrator confirmation and signing out of Windows\./);
   assert.match(body, /Import from Games/);
   assert.match(body, /Not verified on this host/);
-  assert.match(body, /Enable &amp; verify Workstation Mode/);
+  assert.match(body, /Enable &amp; verify Work/);
   assert.match(body, /Sign out and back in to activate child sessions/);
   assert.doesNotMatch(body, /workstation-windows\.json/i);
   assert.doesNotMatch(body, /This build can.t stream/i);
@@ -1737,7 +1762,7 @@ test('Wave 19B-Fix M2, L1, L2, L3: optional checks do not block ready host, Togg
       ],
     },
   }).body;
-  assert.match(readyHtml, /Workstation Mode is ready/);
+  assert.match(readyHtml, /Work is ready/);
   assert.doesNotMatch(readyHtml, /Review this PC’s checks/);
   assert.match(readyHtml, /Optional/);
   assert.equal(workstations.isTransitionalSetupState('checking'), true);
@@ -2025,7 +2050,7 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
   const activeRegisteredHtml = render(WorkstationsPage, {
     props: { initialStatus: activeRegisteredStatus },
   }).body;
-  assert.doesNotMatch(activeRegisteredHtml, /Active workstation session/);
+  assert.doesNotMatch(activeRegisteredHtml, /Active Work session/);
   assert.match(activeRegisteredHtml, /AI Agent Active/);
   assert.match(activeRegisteredHtml, /Ctrl\+Alt\+Shift\+K/);
   assert.match(activeRegisteredHtml, /Pause agent/);
@@ -2172,7 +2197,7 @@ test('Workstations page renders standalone MCP agent fallback controls when Work
     },
   });
   const withSessionHtml = render(WorkstationsPage, { props: { initialStatus: withActiveSession } }).body;
-  assert.match(withSessionHtml, /Active workstation session/);
+  assert.match(withSessionHtml, /Active Work session/);
   assert.equal((withSessionHtml.match(/AI Agent Active/g) ?? []).length, 2); // aria-label + h3 for ONE panel
 });
 
@@ -2523,7 +2548,7 @@ test('before Work has started, a check that only the start can answer says so an
   // They come last and do not keep the first step open: the two that can pass by now did.
   assert.deepEqual(titles(setup).slice(0, 2), ['Windows build', 'Hardware encoding']);
   assert.match(setup, /2 of 2 passed/);
-  assert.match(setup, /<button(?:(?!disabled)[^>])*>(?:(?!<\/button>)[\s\S])*?Enable &amp; verify Workstation Mode/);
+  assert.match(setup, /<button(?:(?!disabled)[^>])*>(?:(?!<\/button>)[\s\S])*?Enable &amp; verify Work/);
   // Nor are they what the closed setup puts on top.
   const report = readiness({ setupState: 'unconfigured' });
   assert.doesNotMatch(report, /class="finding/);
@@ -2559,7 +2584,7 @@ test('a refused start never reads as one that nobody has tried', () => {
   const reason = 'Windows could not sign in to the child session.';
   const refused = { setupState: 'blocked', setupMessage: reason, checks: withRow('isolation', { state: 'blocked', detail: reason }) };
   const report = readiness(refused);
-  assert.match(report, /Workstation setup needs attention/);
+  assert.match(report, /Work setup needs attention/);
   assert.ok(report.split('<details')[0].includes(reason));
   const setup = setupOf(refused);
   assert.equal(titles(setup)[0], 'Display and input isolation');
@@ -2583,7 +2608,7 @@ test('while Work starts, its checks are being made', () => {
 });
 
 test('the way into the setup fits both a missing application and a saved one that has to change', () => {
-  const { note } = workstations.manualRepairGuidance({ id: 'configure_applications', label: 'Review the Work setup', automated: false });
+  const { note } = workstations.manualRepairGuidance({ id: 'configure_applications', label: 'Review Work setup', automated: false });
   assert.match(note, /setup/);
   assert.doesNotMatch(note, /Add at least one/);
 });
@@ -2676,7 +2701,7 @@ test('a blocked enabled setup can retry verification, and its repair is offered 
     },
   }).body;
   assert.doesNotMatch(readyHtml, /Save changes|Retry verification/);
-  assert.match(readyHtml, /Turn off Workstation Mode/);
+  assert.match(readyHtml, /Turn off Work/);
 });
 
 test('Check again retains the base of a custom profile that another tab edited', () => {

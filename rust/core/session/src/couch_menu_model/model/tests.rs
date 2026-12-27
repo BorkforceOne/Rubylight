@@ -13,7 +13,7 @@ const LONGEST: usize = 34;
 /// The `couch_menu` catalogue in English and German, copied from the host's
 /// catalogue rule ("..." never "…").
 pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
-    ("title", "Host menu", "Host-Menü"),
+    ("title", "Couch menu", "Sofamenü"),
     ("back_to_game", "Back to game", "Zurück zum Spiel"),
     ("radeon", "Radeon settings", "Radeon-Einstellungen"),
     (
@@ -23,13 +23,15 @@ pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
     ),
     ("back", "Back", "Zurück"),
     ("profile", "Profile: ", "Profil: "),
+    ("disconnect", "Leave", "Verlassen"),
     (
-        "disconnect",
-        "Disconnect (game keeps running)",
-        "Trennen (Spiel läuft weiter)",
+        "end_session",
+        "Leave and restore PC",
+        "Verlassen und PC wiederherstellen",
     ),
-    ("end_session", "End session", "Sitzung beenden"),
     ("close_game", "Quit game", "Spiel beenden"),
+    ("pause", "Pause", "Pausieren"),
+    ("resume", "Resume", "Fortsetzen"),
     ("run", "Run", "Ausführen"),
     (
         "next_stream",
@@ -196,8 +198,9 @@ pub(crate) fn snapshot() -> Snapshot {
         ..choice(id, label, 0, &[])
     };
     Snapshot {
-        status: "2560 × 1440 · 120 Hz · HEVC · 80 Mb/s".into(),
+        status: "2560 × 1440 · 120 Hz · HEVC · 80 Mbps".into(),
         host_control: true,
+        paused: None,
         radeon: Some(RadeonPage {
             gpu: 0,
             name: "AMD Radeon RX 7900 XT".into(),
@@ -335,7 +338,7 @@ fn couch_menu_strings_load_from_the_catalogue_and_fail_softly() {
     for (key, (catalogue, ..)) in Strings::KEYS.iter().zip(CATALOGUE) {
         assert_eq!(key, catalogue);
     }
-    assert_eq!(strings(true).title, "Host-Menü");
+    assert_eq!(strings(true).title, "Sofamenü");
     // One bad string must not refuse the whole menu: it falls back to English.
     let missing =
         Strings::from_lookup(|path| (path != "couch_menu/hint").then(|| "x".into())).unwrap();
@@ -421,8 +424,8 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
 fn couch_menu_model_main_page_rows_in_order() {
     let run = Run::new(snapshot());
     let view = run.view();
-    assert_eq!(view.title, "Host menu");
-    assert_eq!(view.info, "2560 × 1440 · 120 Hz · HEVC · 80 Mb/s");
+    assert_eq!(view.title, "Couch menu");
+    assert_eq!(view.info, "2560 × 1440 · 120 Hz · HEVC · 80 Mbps");
     assert_eq!(
         run.rows(),
         [
@@ -430,8 +433,8 @@ fn couch_menu_model_main_page_rows_in_order() {
             "Radeon settings",
             "Stream preset | Balanced",
             "Night mode | Off",
-            "Disconnect (game keeps running)",
-            "End session",
+            "Leave",
+            "Leave and restore PC",
             "Quit game",
         ]
     );
@@ -455,12 +458,31 @@ fn couch_menu_model_main_page_rows_in_order() {
     });
     assert_eq!(
         run.rows(),
-        [
-            "Back to game",
-            "Disconnect (game keeps running)",
-            "End session",
-            "Quit game",
-        ]
+        ["Back to game", "Leave", "Leave and restore PC", "Quit game",]
+    );
+}
+
+#[test]
+fn pause_and_resume_share_one_place_without_a_leave_or_quit() {
+    let mut run = Run::new(snapshot());
+    assert!(
+        !run.rows()
+            .iter()
+            .any(|label| label == "Pause" || label == "Resume")
+    );
+    run.snap.paused = Some(false);
+    run.focus("Pause");
+    assert_eq!(run.nav(Nav::Accept), Some(Action::Pause));
+    run.menu.finish(Ok(()));
+    run.snap.paused = Some(true);
+    assert_eq!(run.focused(), "Resume");
+    assert_eq!(run.nav(Nav::Accept), Some(Action::Resume));
+    run.menu.finish(Ok(()));
+    run.snap.paused = None;
+    assert!(
+        !run.rows()
+            .iter()
+            .any(|label| label == "Pause" || label == "Resume")
     );
 }
 
@@ -514,7 +536,7 @@ fn couch_menu_model_locked_rows_keep_their_reason() {
 #[test]
 fn couch_menu_model_confirm_window_is_5_s() {
     let mut run = Run::new(snapshot());
-    run.focus("End session");
+    run.focus("Leave and restore PC");
     assert_eq!(run.nav(Nav::Accept), None);
     assert_eq!(run.message(), "Press again within 5 s to confirm");
     assert_eq!(run.menu.next_due(), Some(run.now + CONFIRM));
@@ -534,7 +556,7 @@ fn couch_menu_model_confirm_window_is_5_s() {
     run.menu.finish(Ok(()));
 
     // Moving away cancels it, and a confirm is per row.
-    run.focus("End session");
+    run.focus("Leave and restore PC");
     run.nav(Nav::Accept);
     run.nav(Nav::Down);
     assert_eq!(run.message(), "");
@@ -544,7 +566,11 @@ fn couch_menu_model_confirm_window_is_5_s() {
         "Quit game needs its own two presses"
     );
     run.nav(Nav::Up);
-    assert_eq!(run.nav(Nav::Accept), None, "End session starts over");
+    assert_eq!(
+        run.nav(Nav::Accept),
+        None,
+        "Leave and restore PC starts over"
+    );
     assert_eq!(run.nav(Nav::Accept), Some(Action::EndSession));
 }
 
@@ -564,7 +590,7 @@ fn couch_menu_model_back_and_close() {
     assert_eq!(run.view().title, "Radeon settings");
     assert_eq!(run.view().info, "Profile: Rubylight");
     assert_eq!(run.nav(Nav::Back), None);
-    assert_eq!(run.view().title, "Host menu");
+    assert_eq!(run.view().title, "Couch menu");
     assert!(run.focused().starts_with("Radeon settings"));
     // So does its Back row.
     run.nav(Nav::Accept);
@@ -585,11 +611,11 @@ fn couch_menu_model_back_and_close() {
     // The Radeon page going away mid-page falls back to the main page.
     run.nav(Nav::Accept);
     run.snap.radeon = None;
-    assert_eq!(run.view().title, "Host menu");
+    assert_eq!(run.view().title, "Couch menu");
     assert_eq!(run.nav(Nav::Back), Some(Action::Close));
     // Opened and Closed reset to the main page's first row.
     run.snap = snapshot();
-    run.focus("End session");
+    run.focus("Leave and restore PC");
     run.nav(Nav::Accept);
     run.nav(Nav::Closed);
     run.nav(Nav::Opened);

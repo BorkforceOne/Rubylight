@@ -623,12 +623,15 @@ impl Hosts {
     }
 
     /// Closing from the PC list must also finish before a reconnect starts.
-    pub fn quit_app(&self, uuid: &str) {
+    pub fn quit_app(&self, uuid: &str, shown: &ServerInfo) {
         let events = self.events.clone();
         let uuid = uuid.to_owned();
+        let target = shown.capabilities.confirmed_quit(shown.current_game as u32);
         let client = self.client(&uuid);
         crate::stream::spawn_host_teardown(move || {
-            let result = client.and_then(crate::quit::quit_app);
+            let result = target
+                .map_err(|e| request_text(&e))
+                .and_then(|game| crate::quit::quit_app(client?, game));
             send_event(&events, Event::Quit { uuid, result });
         });
     }

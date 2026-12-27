@@ -36,7 +36,7 @@ const examples = [
         </dl>
         <div class="examples">
           <p>{t.examples}</p>
-          {examples.map(([w, h, rate]) => <p><b>{w} × {h}</b> {rate} Hz, {mbps(startKbps(w, h, rate))} {lang === 'de' ? 'Mbit/s' : 'Mbps'}</p>)}
+          {examples.map(([w, h, rate]) => <p><b>{w} × {h}</b> {rate} Hz, {mbps(startKbps(w, h, rate))} Mbps</p>)}
         </div>
       </div>
       <p class="under"><b data-bitrate></b> {t.kept}</p>

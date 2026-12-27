@@ -38,7 +38,7 @@ import static org.junit.Assert.assertTrue;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class SettingsSectionsPreviewTest {
     private static final int W = 822, H = 8000;
-    private static final String[] SECTIONS = {"simple", "video", "display", "controller", "input", "audio", "streaming", "app", "advanced", "debug"};
+    private static final String[] SECTIONS = {"essentials", "video", "display", "controller", "input", "audio", "streaming", "app", "advanced", "debug"};
 
     @Test @Config(qualifiers = "w393dp-h851dp-port-notnight-mdpi")
     public void essentialsPhone() throws IOException {

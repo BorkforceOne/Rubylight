@@ -59,6 +59,7 @@ fn main() {
             ("macos_activity", "src/stream/macos_activity.m", true),
             ("macos_system_keys", "src/stream/macos_system_keys.m", true),
             ("macos_raw_mouse", "src/stream/macos_raw_mouse.m", true),
+            ("mac_swipes", "src/stream/touchpad/mac_swipes.m", true),
             ("vt444_presenter", "src/metal/vt444_presenter.m", false),
         ];
         let metal = std::env::var("NIGHTJAR_PYROWAVE_METAL").as_deref() == Ok("1");
@@ -113,6 +114,7 @@ fn main() {
         }
         for framework in [
             "AppKit",
+            "CoreGraphics",
             "AVFoundation",
             "CoreMedia",
             "CoreVideo",
@@ -174,7 +176,7 @@ fn main() {
             .trim()
             .to_owned();
 
-        let objc_sources = [
+        let mut objc_sources = vec![
             ("metalfx", "src/stream/metalfx.m", false),
             ("macos_vt", "src/stream/macos_vt.m", true),
             ("macos_metal_present", "src/stream/macos_metal_present.m", true),
@@ -185,6 +187,10 @@ fn main() {
             ("ios_bridge", "src/ios_bridge.m", true),
             ("ios_monitor", "src/ios_bridge/monitor.m", true),
         ];
+        if !tvos {
+            println!("cargo:rerun-if-changed=src/ios_bridge/edge_swipe.h");
+            objc_sources.push(("ios_launcher", "src/ios_bridge/launcher.m", true));
+        }
         let mut objects = Vec::with_capacity(objc_sources.len());
         for (name, rel, strict) in objc_sources {
             let path = manifest_dir.join(rel);
@@ -206,6 +212,33 @@ fn main() {
                 .unwrap_or_else(|e| panic!("compile {rel} for {sdk}: {e}"));
             assert!(status.success(), "compile {rel} for {sdk}");
             objects.push(obj);
+        }
+        if !tvos {
+            // The iOS app and WidgetKit extension compile the same ActivityAttributes type.
+            // Rust links the app via clang, so it needs Swift's SDK and compatibility paths.
+            let swift = manifest_dir.join("src/ios_bridge/Activity.swift");
+            println!("cargo:rerun-if-changed={}", swift.display());
+            let obj = out.join("stream_activity.o");
+            let toolchain = std::path::Path::new(&clang_bin).parent().unwrap();
+            let suffix = if ios_sim { "-simulator" } else { "" };
+            let target = format!("{arch}-apple-ios{ios_deploy}{suffix}");
+            let status = std::process::Command::new(toolchain.join("swiftc"))
+                .args(["-target", &target, "-sdk", &sysroot])
+                .args(["-parse-as-library", "-O", "-swift-version", "5"])
+                .args(["-module-name", "NightjarPlay", "-emit-object"])
+                // The binary supplies the weak link, so iOS 16.0 can load the app.
+                .args(["-Xfrontend", "-disable-autolink-framework"])
+                .args(["-Xfrontend", "ActivityKit"])
+                .arg(swift)
+                .arg("-o")
+                .arg(&obj)
+                .status()
+                .expect("compile Nightjar Live Activity");
+            assert!(status.success(), "compile Nightjar Live Activity for {sdk}");
+            objects.push(obj);
+            let swift_lib = toolchain.join("../lib/swift").join(sdk);
+            println!("cargo:rustc-link-search=native={}", swift_lib.display());
+            println!("cargo:rustc-link-search=native={sysroot}/usr/lib/swift");
         }
         let mut ar = std::process::Command::new(&ar_bin);
         ar.arg("crs").arg(out.join("libnightjar_ios_bridges.a"));

@@ -328,6 +328,7 @@ settings_fields!(
     bool compact_overlay_device_info,
     bool mouse_nav_buttons,
     bool native_touchpad,
+    bool exclusive_trackpad,
     bool right_alt_as_meta,
     bool swap_macos_modifiers,
     bool shift_wheel_vertical,

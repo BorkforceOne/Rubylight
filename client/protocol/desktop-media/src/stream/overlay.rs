@@ -115,14 +115,14 @@ impl Default for Compact {
     }
 }
 
-/// "119.9 FPS · 8 ms RTT · 0.1% loss": frames shown on this screen, the network round trip and the
+/// "119.9 fps · 8 ms RTT · 0.1% loss": frames shown on this screen, the network round trip and the
 /// video frames lost on the way, each once it was measured. The mark judges the shown rate, the
 /// only one this device has, against the received rate but at most the display's refresh rate; a
-/// stream clearly faster than the display gets "60 Hz screen" after the FPS instead of a warning.
+/// stream clearly faster than the display gets "60 Hz screen" after the fps instead of a warning.
 pub fn compact(m: &Measures) -> Compact {
     let mut values = Vec::new();
     if let Some(fps) = m.rendered_fps {
-        values.push(format!("{fps:.1} FPS"));
+        values.push(format!("{fps:.1} fps"));
         if faster_than_screen(m.received_fps, m.refresh_hz) {
             let hz = format!("{:.0}", m.refresh_hz.unwrap_or_default());
             values.push(trf("{} Hz screen", &[&hz]));
@@ -149,7 +149,7 @@ pub fn compact(m: &Measures) -> Compact {
 }
 
 /// "120 · 8ms · 0%": Compact's values without their labels, behind the same mark, as Android's
-/// `PerformanceOverlay.microText`. Whole FPS and milliseconds; loss in whole percent, but with one
+/// `PerformanceOverlay.microText`. Whole fps and milliseconds; loss in whole percent, but with one
 /// decimal below 1 %, so a little loss never reads as none.
 pub fn micro(m: &Measures) -> Compact {
     let mut values = Vec::new();
@@ -241,7 +241,7 @@ pub fn statistics(stream: &str, m: &Measures) -> Vec<(String, String)> {
         // Never drawn as a label: the value heads the panel.
         ("Stream".into(), stream),
         (
-            "FPS".into(),
+            "fps".into(),
             trf(
                 "{0} shown · {1} received",
                 &[&value(m.rendered_fps, 1), &value(m.received_fps, 1)],
@@ -541,19 +541,19 @@ mod tests {
     fn compact_with_device_info_appends_battery_and_clock_unless_empty() {
         let base = Compact {
             health: Health::Good,
-            text: "119.9 FPS \u{00b7} 8 ms".to_owned(),
+            text: "119.9 fps \u{00b7} 8 ms".to_owned(),
         };
         assert_eq!(
             base.with_device_info(Some(84), Some("20:15")).text,
-            "119.9 FPS \u{00b7} 8 ms \u{00b7} 84% \u{00b7} 20:15"
+            "119.9 fps \u{00b7} 8 ms \u{00b7} 84% \u{00b7} 20:15"
         );
         assert_eq!(
             base.with_device_info(None, Some("20:15")).text,
-            "119.9 FPS \u{00b7} 8 ms \u{00b7} 20:15"
+            "119.9 fps \u{00b7} 8 ms \u{00b7} 20:15"
         );
         assert_eq!(
             base.with_device_info(Some(120), None).text,
-            "119.9 FPS \u{00b7} 8 ms \u{00b7} 100%"
+            "119.9 fps \u{00b7} 8 ms \u{00b7} 100%"
         );
 
         let waiting = Compact {
@@ -626,12 +626,12 @@ mod tests {
             decoder_sw: Some(true),
             ..measured()
         };
-        let lines = statistics("2560x1440 120 fps, HEVC", &pro);
+        let lines = statistics("2560 × 1440 120 fps, HEVC", &pro);
         assert_eq!(
             lines[0],
             (
                 "Stream".to_owned(),
-                "2560x1440 120 fps, HEVC · 4:4:4 · 10-bit".to_owned()
+                "2560 × 1440 120 fps, HEVC · 4:4:4 · 10-bit".to_owned()
             )
         );
         assert!(
@@ -647,7 +647,7 @@ mod tests {
             "{lines:?}"
         );
         let hw = statistics(
-            "2560x1440 120 fps, HEVC",
+            "2560 × 1440 120 fps, HEVC",
             &Measures {
                 decoder_sw: Some(false),
                 ..pro
@@ -660,7 +660,7 @@ mod tests {
         );
         // 4:2:0 says nothing new; a stream faster than the screen does.
         let slow_screen = statistics(
-            "2560x1440 120 fps, HEVC",
+            "2560 × 1440 120 fps, HEVC",
             &Measures {
                 chroma: Some("4:2:0"),
                 refresh_hz: Some(60.0),
@@ -669,7 +669,7 @@ mod tests {
         );
         assert_eq!(
             slow_screen[0].1,
-            "2560x1440 120 fps, HEVC · 10-bit · 60 Hz screen"
+            "2560 × 1440 120 fps, HEVC · 10-bit · 60 Hz screen"
         );
     }
 
@@ -792,7 +792,7 @@ mod tests {
             compact(&still),
             Compact {
                 health: Health::Good,
-                text: "1.0 FPS · 8 ms RTT · 66.7% loss".into()
+                text: "1.0 fps · 8 ms RTT · 66.7% loss".into()
             }
         );
         assert_eq!(micro(&still).health, Health::Good);
@@ -818,7 +818,7 @@ mod tests {
             line,
             Compact {
                 health: Health::Good,
-                text: "119.9 FPS · 8 ms RTT · 0.1% loss".into()
+                text: "119.9 fps · 8 ms RTT · 0.1% loss".into()
             }
         );
         assert_eq!(
@@ -856,7 +856,7 @@ mod tests {
             fast,
             Compact {
                 health: Health::Good,
-                text: "60.0 FPS · 60 Hz screen · 8 ms RTT · 0.1% loss".into()
+                text: "60.0 fps · 60 Hz screen · 8 ms RTT · 0.1% loss".into()
             }
         );
         let unknown = compact(&Measures {
@@ -865,7 +865,7 @@ mod tests {
         });
         assert_eq!(
             (unknown.health, unknown.text.as_str()),
-            (Health::Poor, "60.0 FPS · 8 ms RTT · 0.1% loss")
+            (Health::Poor, "60.0 fps · 8 ms RTT · 0.1% loss")
         );
         // A real fault on a screen as fast as the stream: no hint, still red.
         let fault = compact(&Measures {
@@ -876,7 +876,7 @@ mod tests {
         });
         assert_eq!(
             (fault.health, fault.text.as_str()),
-            (Health::Poor, "40.0 FPS · 8 ms RTT · 0.1% loss")
+            (Health::Poor, "40.0 fps · 8 ms RTT · 0.1% loss")
         );
         let matched = compact(&Measures {
             rendered_fps: Some(59.94),
@@ -886,18 +886,18 @@ mod tests {
         });
         assert_eq!(
             (matched.health, matched.text.as_str()),
-            (Health::Good, "59.9 FPS · 8 ms RTT · 0.1% loss")
+            (Health::Good, "59.9 fps · 8 ms RTT · 0.1% loss")
         );
     }
 
     #[test]
     fn statistics_are_six_lines_with_host_to_network_apart() {
-        let lines = statistics("1920x1080 120 fps, HEVC", &measured());
+        let lines = statistics("1920 × 1080 120 fps, HEVC", &measured());
         let values: Vec<&str> = lines.iter().map(|(_, v)| v.as_str()).collect();
         assert_eq!(
             values,
             [
-                "1920x1080 120 fps, HEVC",
+                "1920 × 1080 120 fps, HEVC",
                 "119.9 shown · 120.0 received",
                 "48.2 Mbps",
                 "8 ms ±1 · 0.12% loss",
@@ -1061,13 +1061,13 @@ mod tests {
     fn english_compact_and_statistics_read_as_before() {
         assert_eq!(
             compact(&everything()).text,
-            "60.0 FPS · 60 Hz screen · 8 ms RTT · 0.1% loss"
+            "60.0 fps · 60 Hz screen · 8 ms RTT · 0.1% loss"
         );
         assert_eq!(
             texts(&statistics("s", &everything())),
             [
                 "Stream: s · 4:4:4 (packed) · 10-bit · 60 Hz screen",
-                "FPS: 60.0 shown · 120.0 received",
+                "fps: 60.0 shown · 120.0 received",
                 "Video: 48.2 Mbps · 53.0 on the wire",
                 "Network: 8 ms ±1 · 0.12% loss",
                 "Host: 3.2 ms · 9.5 incl. send · 2.4 capture",
@@ -1082,13 +1082,13 @@ mod tests {
         with_lang(Lang::De, || {
             assert_eq!(
                 compact(&everything()).text,
-                "60.0 FPS · 60-Hz-Bildschirm · 8 ms RTT · 0.1 % Verlust"
+                "60.0 fps · 60-Hz-Bildschirm · 8 ms RTT · 0.1 % Verlust"
             );
             assert_eq!(
                 texts(&statistics("s", &everything())),
                 [
                     "Stream: s · 4:4:4 (gepackt) · 10-Bit · 60-Hz-Bildschirm",
-                    "FPS: 60.0 gezeigt · 120.0 empfangen",
+                    "fps: 60.0 gezeigt · 120.0 empfangen",
                     "Video: 48.2 Mbit/s · 53.0 auf der Leitung",
                     "Netzwerk: 8 ms ±1 · 0.12 % Verlust",
                     "Host: 3.2 ms · 9.5 mit Senden · 2.4 Aufnahme",

@@ -34,7 +34,6 @@
     daily,
     fixed,
     pnp,
-    hasCoverApiKey,
   }: {
     setting: Setting;
     /** The effective value, normalised for the control. */
@@ -87,7 +86,6 @@
       onchange: (value: ConfigValue) => void;
       oninvalid: (text: string | null) => void;
     };
-    hasCoverApiKey?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -99,7 +97,8 @@
     : setting.description);
   /** Controls with several fields get a group named by the label instead of a label element. */
   const grouped = $derived(
-    kind === 'list' ||
+    setting.key === 'keybindings' ||
+      kind === 'list' ||
       kind === 'flags' ||
       kind === 'commands' ||
       kind === 'server-commands' ||
@@ -181,7 +180,6 @@
           {oninvalid}
           {daily}
           {pnp}
-          {hasCoverApiKey}
           describedby={description ? `${uid}-description` : undefined}
         />
       {/if}

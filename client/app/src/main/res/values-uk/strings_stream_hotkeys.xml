@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Непідтримувана клавіша: %1$s</string>
     <string name="stream_hotkey_repeated">Повторювана клавіша: %1$s</string>
-    <string name="stream_hotkey_action_quit">Відключитися</string>
+    <string name="stream_hotkey_action_quit">Вийти</string>
     <string name="stream_hotkey_action_capture">Звільнити або захопити введення</string>
     <string name="stream_hotkey_action_overlay">Оверлей продуктивності</string>
     <string name="stream_hotkey_action_stream_menu">Центр керування</string>

@@ -36,17 +36,20 @@ test('every main key is a live schema setting, listed once', () => {
 test('Essentials stays within its budget of 12 settings', () => {
   assert.equal(MAIN_BUDGET, 12);
   assert.ok(MAIN_KEYS.length <= MAIN_BUDGET, `${MAIN_KEYS.length} main settings`);
-  assert.deepEqual(MAIN_SECTIONS.map(section => section.title), ['General', 'Picture', 'Audio', 'Network & access']);
-  // The catalog groupings still describe the topics in Settings.
-  for (const section of MAIN_SECTIONS) assert.equal(settingsGroup(section.id), section.id, section.id);
+  assert.deepEqual(MAIN_SECTIONS.map(section => section.title), ['Smoothness', 'Picture', 'Sound', 'Controls']);
+  // Each quick group leads to the tab holding its full controls.
+  const topics = { smoothness: 'picture', picture: 'picture', sound: 'sound', controls: 'sound' };
+  for (const { id, keys } of MAIN_SECTIONS) {
+    for (const key of keys) assert.equal(settingsGroup(settings.get(key).category), topics[id], key);
+  }
 });
 
 test('Essentials shows only everyday controls and preserves catalog values', () => {
   const rows = essentials();
   const keys = rows.map(row => row.key);
   assert.deepEqual(keys, [
-    'sunshine_name', 'stream_preset', 'virtual_display_mode', 'virtual_display_layout',
-    'stream_audio', 'enable_pairing',
+    'stream_preset', 'bitrate_adaptation', 'virtual_display_mode', 'virtual_display_layout',
+    'dd_resolution_option', 'dd_hdr_option', 'stream_audio', 'stream_mic', 'controller', 'keyboard', 'mouse',
   ]);
   assert.deepEqual(keys, MAIN_KEYS);
   assert.ok(keys.length <= MAIN_BUDGET);
@@ -110,7 +113,7 @@ test('Essentials offers the resolution choices that need no other field, and nam
 
 test('the stream preset reads as a trade-off in Essentials, with plain outcomes', async () => {
   const preset = onHome(settings.get('stream_preset'), 'balanced');
-  assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality', 'Workstation']);
+  assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality', 'Work']);
   assert.equal(presetOutcome('balanced'), 'Default balance of low latency and crisp picture quality.');
   assert.equal(presetOutcome('lowest_latency'), 'Prioritizes lowest encoding delay at the cost of some picture quality.');
   assert.equal(presetOutcome('reference'),
@@ -128,12 +131,12 @@ test('the stream preset reads as a trade-off in Essentials, with plain outcomes'
 test('Essentials says what Default virtual display does on this PC', async () => {
   const mode = settings.get('virtual_display_mode');
   const able = onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: true }, { capable: true, ready: true });
-  assert.match(able.description, /virtual screen matching each device/);
+  assert.match(able.description, /virtual display matching each device/);
   assert.equal(able.control.options[0].label, 'Automatic (per device)');
   // A device or app can still choose its own mode.
-  assert.match(able.description, /Per-device and per-app choices override this/);
+  assert.match(able.description, /choose a different display for each device or game/);
   // A host that does not say counts as able, as its own virtual display gate does.
-  assert.match(onHome(mode, '', {}).description, /virtual screen matching each device/);
+  assert.match(onHome(mode, '', {}).description, /virtual display matching each device/);
   const pre23h2 = onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: false });
   assert.match(pre23h2.description, /cannot run Rubylight’s virtual display driver/);
   assert.equal(pre23h2.control.options[0].label, 'Automatic (physical monitor)');

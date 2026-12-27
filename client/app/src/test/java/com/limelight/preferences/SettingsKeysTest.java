@@ -73,14 +73,13 @@ public class SettingsKeysTest {
             StreamSettings.HDR_CALIBRATION_KEY,
             StreamSettings.SHARP_COLOR_KEY, StreamSettings.CONTROLLERS_KEY,
             "simple_screen", "simple_back_to_recommended",
-            StreamSettings.AUTOMATIC_BITRATE_KEY,
             "back_button",
             "controller_shortcuts_help", "controller_shortcut_combos",
             "more_video", "more_display", "more_input", "more_audio", "more_streaming", "more_app", "more_advanced",
             "more_debug", "more_controller"));
     // Stored settings that a picker or a dialog writes without a row of their own.
     private static final Set<String> WRITTEN_BY_PICKERS = new HashSet<>(Arrays.asList(
-            "checkbox_unlock_fps",
+            "checkbox_unlock_fps", AutoBitrateChoice.SETTINGS_KEY,
             "performance_overlay_mode",
             "checkbox_touchscreen_trackpad", "checkbox_stretch_video",
             "checkbox_yuv444",
@@ -256,7 +255,7 @@ public class SettingsKeysTest {
     public void everyKeyFromBeforeTheRestructureIsStillASetting() throws Exception {
         Map<String, String> keys = keysInXml();
         for (String key : KEYS_BEFORE) {
-            assertTrue("Missing or renamed: " + key, keys.containsKey(key) || WRITTEN_BY_PICKERS.contains(key));
+            assertTrue("Missing or renamed: " + key, keys.containsKey(StreamSettings.currentKey(key)) || WRITTEN_BY_PICKERS.contains(key));
         }
         assertEquals(KEYS_BEFORE.length, new HashSet<>(Arrays.asList(KEYS_BEFORE)).size());
     }

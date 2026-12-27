@@ -7,9 +7,9 @@
     <string name="stream_rate_change_nothing">Modifiez d’abord le débit ou la fréquence d’images</string>
     <string name="stream_rate_change_not_sent">La modification n’a pas pu être envoyée au PC.</string>
     <string name="stream_rate_change_stream_ended">Le stream s’est terminé avant l’envoi de la modification. Rien n’a été modifié.</string>
-    <string name="stream_rate_change_bitrate_applied">Débit : %1$.1f Mbit/s</string>
-    <string name="stream_rate_change_bitrate_clamped">Débit : %1$.1f Mbit/s, moins que demandé. %2$s</string>
-    <string name="stream_rate_change_bitrate_refused">Débit inchangé, toujours %1$.1f Mbit/s. %2$s</string>
+    <string name="stream_rate_change_bitrate_applied">Débit : %1$.1f Mbps</string>
+    <string name="stream_rate_change_bitrate_clamped">Débit : %1$.1f Mbps, moins que demandé. %2$s</string>
+    <string name="stream_rate_change_bitrate_refused">Débit inchangé, toujours %1$.1f Mbps. %2$s</string>
     <string name="stream_rate_change_fps_applied">Fréquence d’images : %1$s fps</string>
     <string name="stream_rate_change_fps_clamped">Fréquence d’images : %1$s fps, moins que demandé. %2$s</string>
     <string name="stream_rate_change_fps_refused">Fréquence d’images inchangée, toujours %1$s fps. %2$s</string>
@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">L’encodeur du PC n’a pas pu fonctionner ainsi, le stream est donc resté tel quel.</string>
     <string name="stream_rate_change_reason_superseded">Une modification plus récente l’a remplacée.</string>
     <string name="stream_rate_change_reason_other">Le PC n’a pas pu l’appliquer.</string>
-    <string name="stream_rate_change_auto_stopped">Débit selon les pertes arrêté pour ce stream : le PC a refusé une modification. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">Débit selon les pertes arrêté pour ce stream : une modification n’a pas pu être envoyée au PC.</string>
+    <string name="stream_rate_change_auto_stopped">Le débit de ce stream ne s’ajuste plus automatiquement. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">Le changement de débit n’est pas parvenu au PC, donc le mode « Automatique » est désactivé pour ce stream.</string>
     <string name="stream_rate_change_no_answer">Le PC n’a pas répondu à la modification.</string>
-    <string name="stream_rate_change_auto_no_answer">Débit selon les pertes arrêté pour ce stream : le PC n’a pas répondu à une modification.</string>
-    <string name="summary_rate_change_bitrate">Réduit le débit dès que des images sont perdues et le relève quand le réseau redevient fluide, à la place de Débit adaptatif. Nécessite un PC compatible.</string>
+    <string name="stream_rate_change_auto_no_answer">Le PC n’a pas répondu au changement de débit, donc le mode « Automatique » est désactivé pour ce stream.</string>
+    <string name="summary_rate_change_bitrate">Le mode « Automatique » réduit le débit en cas de perte d’images et le relève quand la connexion s’améliore.</string>
 </resources>

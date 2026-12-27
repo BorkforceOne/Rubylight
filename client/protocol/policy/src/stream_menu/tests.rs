@@ -1,6 +1,33 @@
 use super::*;
 use crate::control_center::{self, Gates};
 
+#[test]
+fn live_bitrate_has_one_mode_and_only_the_choices_this_stream_can_take() {
+    use LiveBitrate::*;
+    for (can_auto, active, kept, selected, choices) in [
+        (false, false, None, Manual, vec![Manual]),
+        (true, false, None, Manual, vec![Auto, Manual]),
+        (false, true, None, Auto, vec![Auto, Manual]),
+        (false, false, Some(false), Manual, vec![Manual, Keep]),
+        (false, false, Some(true), Keep, vec![Manual, Keep]),
+        (true, true, Some(true), Auto, vec![Auto, Manual, Keep]),
+        (true, false, Some(true), Keep, vec![Auto, Manual, Keep]),
+    ] {
+        let editor = BitrateEditor::new(can_auto, active, kept);
+        assert_eq!(editor.selected, selected);
+        assert_eq!(editor.choices().collect::<Vec<_>>(), choices);
+        let request = serde_json::json!({
+            "op": "bitrate_editor", "can_auto": can_auto, "automatic": active, "kept": kept,
+        });
+        let reply: serde_json::Value =
+            serde_json::from_str(&json::call(&request.to_string())).unwrap();
+        assert_eq!(
+            reply["ok"],
+            serde_json::json!({"selected": selected, "choices": choices})
+        );
+    }
+}
+
 /// Android's setting lists every choice, in the menu's order, under the tile's own name.
 #[test]
 fn androids_button_setting_offers_every_assignable_tile() {
@@ -276,7 +303,7 @@ fn json_calls_answer_or_name_the_error() {
         r#"{"op":"mode_line","width":2560,"height":1440,"fps":144,"format":512,"hdr":true}"#,
     ))
     .unwrap();
-    assert_eq!(answer["ok"], "1440p · 144 FPS · HEVC HDR");
+    assert_eq!(answer["ok"], "2560 × 1440 · 144 fps · HEVC HDR");
     let answer: serde_json::Value = serde_json::from_str(&json::call(
         r#"{"op":"mode_line","width":0,"height":0,"fps":0,"format":0,"hdr":false}"#,
     ))
@@ -379,39 +406,43 @@ fn the_labels_call_names_each_tile_s_key() {
 fn mode_line_keeps_hdr_before_the_codec_when_the_line_is_long() {
     assert_eq!(
         mode_line(1920, 1080, 60, 0x0001, false).as_deref(),
-        Some("1080p · 60 FPS · H.264")
+        Some("1920 × 1080 · 60 fps · H.264")
     );
     assert_eq!(
         mode_line(2560, 1440, 144, 0x0200, true).as_deref(),
-        Some("1440p · 144 FPS · HEVC HDR")
+        Some("2560 × 1440 · 144 fps · HEVC HDR")
     );
     assert_eq!(
         mode_line(3840, 2160, 120, 0x1000, true).as_deref(),
-        Some("4K · 120 FPS · AV1 HDR")
+        Some("3840 × 2160 · 120 fps · AV1 HDR")
     );
     assert_eq!(
         mode_line(3440, 1440, 120, 0x0001_0000, true).as_deref(),
-        Some("3440×1440 · 120 FPS · HDR")
+        Some("3440 × 1440 · 120 fps · HDR")
     );
     assert_eq!(
         mode_line(3440, 1440, 120, 0x0200, true).as_deref(),
-        Some("3440×1440 · 120 FPS · HDR")
+        Some("3440 × 1440 · 120 fps · HEVC HDR")
+    );
+    assert_eq!(
+        mode_line(12288, 6480, 120, 0x0200, true).as_deref(),
+        Some("12288 × 6480 · 120 fps · HDR")
     );
     assert_eq!(
         mode_line(3440, 1440, 120, 0x0200, false).as_deref(),
-        Some("3440×1440 · 120 FPS · HEVC")
+        Some("3440 × 1440 · 120 fps · HEVC")
     );
     assert_eq!(
         mode_line(1440, 2560, 60, 0, false).as_deref(),
-        Some("1440p · 60 FPS")
+        Some("1440 × 2560 · 60 fps")
     );
     assert_eq!(
         mode_line(1366, 768, 60, 0, false).as_deref(),
-        Some("768p · 60 FPS")
+        Some("1366 × 768 · 60 fps")
     );
     assert_eq!(
         mode_line(7680, 4320, 60, 0x1000, false).as_deref(),
-        Some("8K · 60 FPS · AV1")
+        Some("7680 × 4320 · 60 fps · AV1")
     );
     assert_eq!(mode_line(0, 1080, 60, 0x0200, false), None);
     assert_eq!(mode_line(1920, 1080, 0, 0x0200, false), None);

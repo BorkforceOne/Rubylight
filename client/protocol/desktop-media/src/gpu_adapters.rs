@@ -263,12 +263,15 @@ pub fn others_decoding_hevc444(device: *mut c_void, ten_bit: bool) -> Option<(St
 
 /// What to tell the player when the renderer's GPU (`renderer`) can't decode 4:4:4 and `other`
 /// can: with Automatic, Nightjar starts on `other` from its next start ([`choose_at_start`] sees
-/// the 4:4:4 wish then); with a GPU chosen, the setting to change.
+/// the 4:4:4 wish then); with a GPU chosen, the alternative card that can play it.
 pub fn hint(renderer: &str, other: &str) -> String {
     if choice() == GraphicsCard::Automatic {
-        trf("{} can’t decode it; {} can, and Nightjar uses it from its next start", &[&renderer, &other])
+        trf(
+            "{} can’t play this video, so Nightjar will use {} next time it starts",
+            &[&renderer, &other],
+        )
     } else {
-        trf("{} can’t decode it; {} can: choose it in Settings › Video › Graphics card", &[&renderer, &other])
+        trf("{} can’t play this video, but {} can", &[&renderer, &other])
     }
 }
 

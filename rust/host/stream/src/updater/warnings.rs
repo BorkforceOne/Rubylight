@@ -29,7 +29,7 @@ pub fn remember_check(h: &Shared) {
         next["root"] = json!({});
     }
     next["root"][LAST_CHECK] = json!(checked_at);
-    match butterpollo_session::state::write_json(&h.aliases_path, &next) {
+    match h.save_aliases(&next) {
         Ok(()) => *aliases = next,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "the release check time could not be saved");
@@ -66,7 +66,7 @@ fn remember(h: &Shared, key: &str, version: Option<&str>) {
             }
         }
     }
-    match butterpollo_session::state::write_json(&h.aliases_path, &next) {
+    match h.save_aliases(&next) {
         Ok(()) => *aliases = next,
         Err(error) => {
             tracing::warn!(error = %format!("{error:#}"), "the automatic update attempt could not be saved");

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Ruota radiale tenendo Start</string>
-    <string name="summary_gamepad_radial_wheel">Tieni premuto Start per circa 0,4 secondi per aprire la ruota. Puoi aprire il Centro di controllo, cambiare la modalità mouse, aprire la tastiera PC, cambiare l’overlay prestazioni, fare uno screenshot, salvare una clip, silenziare il microfono o disconnetterti con la possibilità di annullare. Una pressione breve va comunque al gioco, senza ritardi aggiunti quando la ruota è disattivata.</string>
+    <string name="summary_gamepad_radial_wheel">Tieni premuto Start per circa 0,4 secondi per vedere le scorciatoie del Centro di controllo. Rilascia per eseguire l’azione scelta. Una pressione breve va ancora al gioco.</string>
     <string name="radial_wheel_control_center">Centro di\ncontrollo</string>
     <string name="radial_wheel_mouse">Mouse</string>
     <string name="radial_wheel_keyboard">Tastiera</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Silenzia mic</string>
     <string name="radial_wheel_mic_unmute">Riattiva\nmic</string>
     <string name="radial_wheel_save_clip">Salva clip</string>
-    <string name="radial_wheel_disconnect">Disconnetti</string>
+    <string name="radial_wheel_disconnect">Esci</string>
     <string name="radial_wheel_cancel">Annulla</string>
     <string name="radial_wheel_release_to_run">Rilascia Start</string>
     <string name="radial_wheel_flick_hint">Muovi lo stick o la croce</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Dettagliato</string>
     <string name="hud_style_classic">Classico</string>
     <string name="hud_metrics_heading">Metriche visibili</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Tempo di decodifica (ms)</string>
     <string name="hud_metric_bitrate">Bitrate</string>
     <string name="hud_metric_rtt_loss">RTT e perdita fotogrammi</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Non disponibile</string>
     <string name="wheel_places_title">Posizioni sulla ruota</string>
     <string name="wheel_places_summary">Scegli che cosa c’è in ognuna delle otto posizioni: un’azione della ruota, una scorciatoia integrata come Alt+Tab, un riquadro del Centro di controllo, una scorciatoia salvata o niente.</string>
-    <string name="wheel_places_help">Seleziona una posizione, poi scegli che cosa esegue. Disconnetti e Chiudi gioco avviano sempre prima un conto alla rovescia di due secondi, così puoi ancora annullare.</string>
-    <string name="wheel_places_last_way_out">La ruota mantiene sempre una posizione per il Centro di controllo o Disconnetti.</string>
+    <string name="wheel_places_help">Seleziona una posizione, poi scegli che cosa esegue. Esci e Chiudi gioco avviano sempre prima un conto alla rovescia di due secondi, così puoi ancora annullare.</string>
+    <string name="wheel_places_last_way_out">La ruota mantiene sempre una posizione per il Centro di controllo o Esci.</string>
     <string name="wheel_places_windows">Suggerito per Windows</string>
     <string name="wheel_places_actions">Azioni della ruota</string>
     <string name="wheel_places_built_in">Scorciatoie integrate</string>

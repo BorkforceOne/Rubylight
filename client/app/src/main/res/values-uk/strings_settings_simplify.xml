@@ -2,7 +2,7 @@
 <resources>
     <string name="fps_show_supported">Показувати лише підтримувані частоти кадрів</string>
     <string name="title_adaptive_quality_setting">Адаптивна якість</string>
-    <string name="summary_adaptive_quality_setting">Автоматично знижує роздільність або FPS, якщо мережа чи пристрій не справляються, і відновлює після стабілізації. Потрібна підтримка ПК.</string>
+    <string name="summary_adaptive_quality_setting">У разі проблем із мережею або пристроєм роздільна здатність чи частота кадрів зменшується й відновлюється після покращення з’єднання. Потрібна підтримка ПК.</string>
     <string name="settings_category_compatibility">Сумісність</string>
     <string name="theme_high_contrast_note">З «Висока контрастність» застосунок залишається чорним</string>
     <string name="title_performance_overlay">Оверлей продуктивності</string>

@@ -7,9 +7,9 @@ export const LAUNCHER_GROUPS: Record<string, string> = { steam: 'Steam options',
 export const settings: Setting[] = [
   {
     key: 'terminate_on_pause',
-    label: 'Close app on disconnect',
+    label: 'Quit game when everyone leaves',
     description: 'Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later.',
-    details: 'Applies to apps using the global default and can be overridden per app. Takes effect on the next app launch.',
+    details: 'Each game can have its own setting. Takes effect on the next app launch.',
     category: 'library',
     group: 'App behavior',
     control: { kind: 'toggle' },
@@ -41,7 +41,7 @@ export const settings: Setting[] = [
   },
   {
     key: 'quick_suspend',
-    label: 'Quick Suspend',
+    label: 'Pause games',
     description: "Allow devices to pause a running game's process and resume it later, even from another device. Disabled automatically when anti-cheat is detected.",
     details: "Pauses only the game's own processes via the stream menu or web console and resumes on reconnect or session end. Leave off for online multiplayer games.",
     category: 'library',

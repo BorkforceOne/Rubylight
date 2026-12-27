@@ -54,9 +54,13 @@ Yes, when this device can reach the host's streaming ports. Pair on the local ne
 
 In the host's web UI, on hosts with per-device permissions such as Apollo, Vibepollo and Rubylight. Nightjar opens it from an online PC's settings (**Open the PC's web UI** on Android, **The PC’s web UI** on the desktop); sign in with the web UI's own account. Listing apps, viewing, launching, each input type, each clipboard direction and commands are separate permissions. See [pairing](pairing.md#per-device-permissions).
 
-## Does Disconnect close my game?
+<a id="does-disconnect-close-my-game"></a>
 
-No. **Disconnect** ends this device's stream and leaves the game running on the PC; select it again to resume, or turn on **Quick resume** to resume with one tap on the PC. **Quit game**, under every page of the Control Center and in the running game's menu in the library, asks the host to end the game and needs permission and confirmation. To quit a game every time you leave it, turn on **Quit the game when I leave the stream** in that game's menu or on its page. A lost connection never quits the game. See [leaving a game](controls.md#leaving-a-game).
+## Does leaving close my game?
+
+Usually the game stays open. **Leave** ends your stream and **Resume** reconnects to the running game. **Pause** stops the game temporarily on a compatible PC. **Quit game** closes it after confirmation and needs permission.
+
+To quit every time you leave a particular game, enable **Quit game when I leave** on its page. The PC may also have its own rule for the last device leaving. Nightjar never sends a quit request just because the connection dropped. See [leaving a game](controls.md#leaving-a-game).
 
 ## Why did changing a preset do nothing?
 

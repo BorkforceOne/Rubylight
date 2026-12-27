@@ -7,10 +7,12 @@ use super::glass;
 use super::*;
 
 mod art;
+mod movement;
 #[cfg(test)]
 pub(super) use art::words_scrim;
 use art::{Above, Fade};
 pub(super) use art::{Picture, Sharp};
+pub(super) use movement::selected;
 
 /// Between a stage's buttons: the ring around one stays clear of the next.
 pub(super) const ACTION_GAP: f32 = 12.0;
@@ -368,6 +370,16 @@ pub(super) fn backdrop(
     let ctx = ui.ctx();
     let upright = is_upright(ctx);
     let fade = Fade::step(ctx, id, game, picture);
+    let place = cover_place(ctx, rect, cover);
+    let shown = movement::place(
+        ctx,
+        game,
+        cover,
+        movement::Bounds {
+            cover: place,
+            art: rect,
+        },
+    );
     let painted = !matches!((&fade.now, &fade.was), (Picture::Plain, None));
     if painted && ui.is_rect_visible(rect) {
         let safe = safe_area::safe_area(ctx).top;
@@ -376,15 +388,14 @@ pub(super) fn backdrop(
             CoverAt::Page(foot) if Form::of(ctx) == Form::Phone => (Above::Buttons, foot),
             CoverAt::Page(foot) => (Above::Bar, foot),
         };
-        fade.paint(ui, rect, upright);
+        fade.paint(ui, rect, upright, shown.art);
         if upright {
             art::paint_scrim_upright(ui, rect, safe, above, foot + UPRIGHT_AIR);
         } else {
             art::paint_scrim(ui, rect, safe, above);
         }
     }
-    let place = cover_place(ctx, rect, cover);
-    paint_covers(ui, &fade, place);
+    paint_covers(ui, &fade, shown.cover);
     fade.now.sharp().map(|_| place)
 }
 

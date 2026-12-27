@@ -1,7 +1,8 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   /**
    * What SteamGridDB has for a name: the games it finds and one game's covers, more on request.
-   * The PC asks with the saved key; without one a line says where to put it.
+   * Only show this optional source when the PC already has access.
    */
   import { tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
@@ -9,8 +10,6 @@
   import CoverChoices from './CoverChoices.svelte';
   import { api, type CoverGame } from '../../lib/api';
   import { errorMessage as reason } from '../../lib/errors';
-  import { settingLink } from '../../lib/quick-switch';
-  import { link } from '../../lib/router.svelte';
   import { steamGridCovers, type CoverCandidate } from './covers';
 
   let {
@@ -106,11 +105,7 @@
   }
 </script>
 
-{#if key === false}
-  <p class="muted note">
-    With your own SteamGridDB key you choose from many covers per game. <a href={settingLink('steamgriddb_api_key')} use:link>Add the key</a>
-  </p>
-{:else}
+{#if key || error}
   <section class="service" aria-label="SteamGridDB" bind:this={section}>
     <p class="muted note">Covers from SteamGridDB, made by its community.</p>
     {#if games.length > 1}
@@ -132,7 +127,7 @@
       {#if busy === 'search'}
         <p class="muted state">Searching…</p>
       {:else if error}
-        <p class="notice danger">{error}</p>
+        <div class="notice danger"><FailureText title="Could not load covers." detail={error} /><Button size="sm" onclick={() => game ? choose(game) : search(query, steam)}>Retry</Button></div>
       {:else if searchedFor && games.length === 0 && covers.length === 0}
         <p class="muted state">No game found for “{searchedFor}”.</p>
       {:else if searchedFor && covers.length === 0}

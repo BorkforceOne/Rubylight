@@ -6,10 +6,11 @@ import { createTestServer } from './test-server.mjs';
 // Rubylight 7.0's live command stage: what Home and Sessions show while a device streams.
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, telemetry, Stage, Timeline, Sparklines;
+let server, render, telemetry, moveApi, Stage, Timeline, Sparklines;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
+  moveApi = await server.ssrLoadModule('/src/lib/webrtc/home-move.ts');
   telemetry = await server.ssrLoadModule('/src/components/overview/studio-telemetry.ts');
   ({ default: Stage } = await server.ssrLoadModule('/src/components/overview/LiveCommandStage.svelte'));
   ({ default: Timeline } = await server.ssrLoadModule('/src/components/overview/PipelineTimeline.svelte'));
@@ -40,23 +41,23 @@ const stream = (changes = {}) => ({
 });
 
 test('the pills name the picture, the range, the codec, the encoder and the capture backend the host reports', () => {
-  assert.deepEqual(telemetry.specPills(stream()), ['2400×1080', '120 fps', 'HDR', 'HEVC', 'AMD AMF']);
+  assert.deepEqual(telemetry.specPills(stream()), ['2400 × 1080', '120 fps', 'HDR', 'HEVC', 'AMD AMF']);
   assert.deepEqual(telemetry.specPills(stream({ hdr: false, vrr: true, video_format: 2, encoder: 'nvenc', capture_backend: 'idd-push' })),
-    ['2400×1080', '120 fps', 'VRR', 'AV1', 'NVIDIA NVENC', 'Direct driver push']);
-  assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'qsv' })), ['2400×1080', '120 fps', 'HEVC', 'Intel Quick Sync']);
+    ['2400 × 1080', '120 fps', 'VRR', 'AV1', 'NVIDIA NVENC', 'Direct driver push']);
+  assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'qsv' })), ['2400 × 1080', '120 fps', 'HEVC', 'Intel Quick Sync']);
   // An encoder or capture backend the console does not know is left out, never guessed.
-  assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'future', capture_backend: 'future' })), ['2400×1080', '120 fps', 'HEVC']);
+  assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'future', capture_backend: 'future' })), ['2400 × 1080', '120 fps', 'HEVC']);
 });
 
 test('the stage keeps to what a player recognises; the colour format, encoder and capture are in the details', () => {
   const full = stream({ chroma: '420', bit_depth: 8, vrr: true, capture_backend: 'idd-push' });
-  assert.deepEqual(telemetry.stageFacts(full), ['2400×1080', '120 fps', 'HDR', 'VRR', 'HEVC']);
+  assert.deepEqual(telemetry.stageFacts(full), ['2400 × 1080', '120 fps', 'HDR', 'VRR', 'HEVC']);
   assert.deepEqual(telemetry.specPills(full).slice(5), ['4:2:0 8-bit', 'AMD AMF', 'Direct driver push']);
 });
 
 test('the pills name the colour format after the codec when the host reports it', () => {
   assert.deepEqual(telemetry.specPills(stream({ chroma: 'packed_444', bit_depth: 10 })),
-    ['2400×1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
+    ['2400 × 1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
   assert.equal(telemetry.colorFormat(stream({ chroma: '444', bit_depth: 8 })), '4:4:4 8-bit');
   assert.equal(telemetry.colorFormat(stream({ chroma: '420', bit_depth: 10 })), '4:2:0 10-bit');
   assert.equal(telemetry.colorFormat(stream({ chroma: '420', bit_depth: undefined })), '4:2:0');
@@ -65,7 +66,7 @@ test('the pills name the colour format after the codec when the host reports it'
   assert.equal(telemetry.colorFormat(stream({ chroma: 'future', bit_depth: 8 })), null);
   assert.equal(telemetry.colorFormat(stream({ chroma: 'constructor', bit_depth: 8 })), null);
   assert.match(telemetry.diagnosticsText(stream({ chroma: 'packed_444', bit_depth: 10 }), null),
-    /Picture: 2400×1080, 120 fps, HDR, HEVC, Packed 4:4:4 10-bit, AMD AMF/);
+    /Picture: 2400 × 1080, 120 fps, HDR, HEVC, Packed 4:4:4 10-bit, AMD AMF/);
 });
 
 test('older timing reports include encoding once, even across a host upgrade', () => {
@@ -175,7 +176,7 @@ test('the stage leads with the first running stream and names the game on its de
 
 test('copied diagnostics carry the figures and no address or device id', () => {
   const text = telemetry.diagnosticsText(stream(), 'Portal 2');
-  assert.match(text, /^Rubylight stream: Portal 2\nPicture: 2400×1080, 120 fps, HDR, HEVC, AMD AMF\n/);
+  assert.match(text, /^Rubylight stream: Portal 2\nPicture: 2400 × 1080, 120 fps, HDR, HEVC, AMD AMF\n/);
   assert.match(text, /Frame rate: 120 of 120 fps/);
   assert.match(text, /Pipeline: Capture 0\.60 ms, Convert 0\.30 ms, Encode 2\.4 ms, Pace and send 0\.60 ms/);
   assert.match(text, /Health: Healthy\. Every stage on this PC is keeping up\.$/);
@@ -196,13 +197,13 @@ test('the stage draws the health banner, the title, the deck and a row per strea
   assert.match(html, /Playing on[^]*Pixel 9[^]*and 1 more/);
   assert.match(html, /aria-label="Session actions"/);
   for (const action of ['Copy diagnostics', 'Quit game']) assert.match(html, new RegExp(`>${action}<`), action);
-  assert.equal((html.match(/<article class="stream/g) ?? []).length, 2, 'every stream has its row, with its own Disconnect');
+  assert.equal((html.match(/<article class="stream/g) ?? []).length, 2, 'every stream has its row, with its own Leave');
   // Without a running app there is nothing to quit; a missed poll marks the figures as old.
   const quiet = render(Stage, { props: { ...props, status: null, stale: true, label: 'Live now' } }).body;
   assert.doesNotMatch(quiet, />Quit game</);
   assert.match(quiet, /aria-label="Live now"/);
   assert.match(quiet, /These figures are a few seconds old/);
-  // Single stream: Disconnect lives in the deck, no duplicate StreamCard is rendered,
+  // Single stream: Leave lives in the deck, no duplicate StreamCard is rendered,
   // and minor 'attention' health (mode warning / 2% stutter) does NOT auto-pop a top-level .notice alert banner.
   const soloAttention = render(Stage, {
     props: {
@@ -216,7 +217,7 @@ test('the stage draws the health banner, the title, the deck and a row per strea
     },
   }).body;
   assert.equal((soloAttention.match(/<article class="stream/g) ?? []).length, 0);
-  assert.match(soloAttention, /Disconnect[\s\S]*Pixel 9/);
+  assert.match(soloAttention, /Leave[\s\S]*Pixel 9/);
   assert.doesNotMatch(soloAttention, /class="notice/);
   assert.doesNotMatch(soloAttention, /href="\/help"[^>]*>Get help<\/a>/);
 
@@ -260,4 +261,27 @@ test('the cover and its glow are just the library cover, with no live video or d
   assert.doesNotMatch(out, /<video|<canvas|<iframe/);
   const desktop = render(Stage, { props: { streams: [stream()], ondisconnect() {} } }).body;
   assert.doesNotMatch(desktop, /data-cover=|<video|<canvas|<iframe/);
+});
+
+test('Home offers a move only for one current foreground stream on a ready PC', () => {
+  const app = { name: 'Horizon', id: 8, uuid: 'horizon' };
+  const status = { appRunning: true, launch: 'this-start', app };
+  const props = { streams: [stream()], game: { name: app.name, app }, status, browserReady: true, ondisconnect() {} };
+  const show = changes => render(Stage, { props: { ...props, ...changes } }).body;
+  assert.match(show({}), /Playing on[\s\S]*?Pixel 9[\s\S]*?Continue here/);
+  for (const change of [{ browserReady: false }, { stale: true }, { status: { ...status, launch: undefined } },
+    { streams: [stream(), stream({ uuid: 'other' })] }, { streams: [stream({ guest: 3 })] }, { streams: [stream({ console: true })] },
+    { streams: [stream({ state: 'STOPPING' })] }, { status: { ...status, paused: true } }]) {
+    assert.doesNotMatch(show(change), /Continue here/);
+  }
+  const { homeMove, movingGame, requestMove, takeMove } = moveApi;
+  assert.equal(takeMove(), null);
+  const move = homeMove(stream(), status, app);
+  assert.deepEqual(homeMove(stream(), { ...status, launch: 'quit-receipt', generation: status.launch }, app), move);
+  requestMove(move);
+  assert.deepEqual(takeMove().source, { launch: 'this-start', device: 'pixel' });
+  assert.equal(takeMove(), null, 'a page reload never moves a stream');
+  const match = { id: '8', title: 'Horizon', running: true };
+  assert.deepEqual(movingGame(move, [match]), match);
+  for (const changed of [{ id: '9' }, { title: 'Another' }, { running: false }]) assert.equal(movingGame(move, [{ ...match, ...changed }]), undefined);
 });

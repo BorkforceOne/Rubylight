@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The NVIDIA components: Rubylight's NVIDIA adapter and NVIDIA's RTX Video
   // files, which RTX HDR and RTX Video enhancement need. The host downloads
   // them from its own release at the user's request and checks every file.
@@ -126,7 +127,10 @@
   {#if component}
     <div class="stack">
       {#if loadError}
-        <p class="error" role="alert">{loadError}</p>
+        <div class="error" role="alert">
+          <FailureText title="Could not refresh the NVIDIA components." detail={loadError} />
+          <Button size="sm" onclick={() => load()}>Retry</Button>
+        </div>
       {/if}
       {#if working}
         <p class="lead" role="status">{labels[component.state]}</p>
@@ -161,7 +165,7 @@
           {/if}
         </dl>
         {#if component.error}
-          <p class="error" role="alert">{component.error}</p>
+          <div class="error" role="alert"><FailureText title="The NVIDIA component is unavailable." detail={component.error} /></div>
         {/if}
         {#if component.installed && component.outdated && !component.error}
           <p class="muted hint">Rubylight fetches this version’s NVIDIA components on its own and keeps using the installed ones until then.</p>

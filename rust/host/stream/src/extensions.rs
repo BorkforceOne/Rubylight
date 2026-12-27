@@ -505,7 +505,7 @@ pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
         clipboard_image_feature(h, config),
         folders_features(h, config),
         quick_suspend(config)
-            .then_some(vec![feature::QUICK_SUSPEND])
+            .then_some(vec![feature::QUICK_SUSPEND, feature::PAUSE_AND_PLAY])
             .unwrap_or_default(),
         config
             .launch_curtain()

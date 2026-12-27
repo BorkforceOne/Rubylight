@@ -662,6 +662,7 @@ async fn console_revocation_is_not_starved_by_continuous_websocket_pong_frames()
                         };
                         let sign_in = ConsoleSignIn {
                             client_id,
+                            handoff: false,
                             name,
                             peer: addr,
                             local: addr,
@@ -845,7 +846,9 @@ async fn a_proof_signs_in_a_paired_device() {
         this_pc: false,
         opened: Opened::PlainApp,
     };
-    let mut page = clients.open_authenticated(peer.address.ip(), console.webrtc().unwrap().0);
+    let mut page = clients
+        .open_authenticated(peer.address.ip(), console.webrtc().unwrap().0, false)
+        .unwrap();
     let sign_in = async |device: &Client| {
         let (client_id, secret) = device.webrtc().unwrap();
         let Registered {
@@ -1008,10 +1011,119 @@ fn a_page_draws_desktop_itself_and_gets_only_covers_of_an_apps_own() {
             serde_json::from_value(json!({"name": name, "image-path": image})).unwrap()
         })
         .into();
-    let offered = app_list(&h);
+    let offered = app_list(&h, None);
     let of = |title: &str| offered.iter().find(|app| app.title == title).unwrap();
     assert!(!of("Desktop").artwork_available);
     assert!(artwork(&h, &of("Desktop").id).is_none());
     assert!(of("Dota 2").artwork_available);
     assert_eq!(artwork(&h, &of("Dota 2").id).unwrap().0, "image/png");
+}
+
+#[tokio::test]
+async fn continue_from_is_reserved_for_a_signed_in_console_socket() {
+    let f = Fixture::new();
+    let h = f.host.clone();
+    let clients = crate::WebRtcRuntime::for_host(&h).clients;
+    let peer = Peer {
+        address: ([127, 0, 0, 1], 5000).into(),
+        local: ([127, 0, 0, 1], 8000).into(),
+        this_pc: true,
+        opened: Opened::PlainApp,
+    };
+    let Registered {
+        id,
+        closed: _closed,
+    } = clients.open(peer.address.ip()).unwrap();
+    let mut state = Connection::new(h.clone(), clients.clone(), Limits::default(), peer, id);
+    let device = clients.console_device(&h, "owner").unwrap();
+    state.client = Some(Authenticated {
+        client_id: device.webrtc().unwrap().0.to_owned(),
+        name: device.name.clone(),
+    });
+    let mut out = Vec::new();
+    state.startup(&mut out);
+    assert!(out.iter().any(|message| matches!(message,ServerMessage::Capabilities(body) if body.extensions.continue_here.is_none())));
+    out.clear();
+    let request = json!({"type":"start-session","version":2,
+        "appId":"0","video":{"width":1920,"height":1080,"fps":60,"codec":"hevc","bitrateKbps":20000,"hdr":false},
+        "audio":{"channels":2},"continueFrom":{"device":"phone","launch":"first"}});
+    state.handle(&request.to_string(), &mut out).await;
+    assert!(matches!(
+        out.as_slice(),
+        [ServerMessage::Error {
+            code: butterpollo_session::webrtc::protocol::ErrorCode::NotAuthenticated,
+            ..
+        }]
+    ));
+    assert!(state.session.is_none());
+    out.clear();
+    state.signed_in_console = true;
+    state.startup(&mut out);
+    assert!(out.iter().any(|message| matches!(message,ServerMessage::Capabilities(body) if body.extensions.continue_here == Some(true))));
+}
+
+#[test]
+fn a_home_handoff_cannot_displace_another_signed_in_browser() {
+    use butterpollo_session::session::Role;
+    let f = Fixture::new();
+    let clients = crate::WebRtcRuntime::for_host(&f.host).clients;
+    let console = clients.console_device(&f.host, "owner").unwrap();
+    let client = console.webrtc().unwrap().0;
+    let peer = std::net::Ipv4Addr::LOCALHOST.into();
+    let mut tab = clients.open_authenticated(peer, client, false).unwrap();
+    assert!(clients.open_authenticated(peer, client, true).is_none());
+    assert_eq!(clients.slots(), 1);
+    assert!(matches!(
+        tab.closed.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    clients.close(tab.id);
+    let next = clients.open_authenticated(peer, client, true).unwrap();
+    clients.close(next.id);
+    let session = f.session(console, Role::Stream);
+    assert_eq!(session.info()["console"], true);
+    session.stop();
+}
+
+#[test]
+fn only_a_launcher_receives_the_running_games_quit_target() {
+    use butterpollo_stream::process::RunningApp;
+    let f = Fixture::new();
+    let h = &f.host;
+    let mut device = crate::WebRtcRuntime::for_host(h)
+        .clients
+        .console_device(h, "owner")
+        .unwrap();
+    let app = h.apps.read().unwrap()[0].clone();
+    let launch = || RunningApp::with_environment(&app, Default::default()).unwrap();
+    *h.current_app.lock().unwrap() = Some(launch());
+    assert!(
+        app_list(h, None)
+            .iter()
+            .all(|app| app.quit_target.is_none())
+    );
+    let list = app_list(h, Some(&device));
+    let ticket = list
+        .iter()
+        .find(|app| app.running)
+        .unwrap()
+        .quit_target
+        .as_deref()
+        .unwrap();
+    assert!(
+        list.iter()
+            .all(|app| app.running == app.quit_target.is_some())
+    );
+    let capture = || butterpollo_stream::nvhttp::QuitTarget::capture_for(h, Some(ticket));
+    let original = capture().unwrap();
+    assert!(original.matches(h));
+    *h.current_app.lock().unwrap() = Some(launch());
+    assert!(capture().is_none());
+    assert!(!original.matches(h));
+    device.perm &= !butterpollo_session::state::LAUNCH_APPS;
+    assert!(
+        app_list(h, Some(&device))
+            .iter()
+            .all(|app| app.quit_target.is_none())
+    );
 }

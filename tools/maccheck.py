@@ -7,7 +7,7 @@ With arguments, only what they name, such as `-p nightjar-core`. --ios checks th
 for iPhones instead, where warnings are allowed as in its own jobs.
 
 It checks and builds nothing: no test runs, and Objective-C, Metal and C code is left out. As in wincheck.py
-empty stand-ins replace Apple's clang, ar and xcrun and nothing is linked. bindgen reads this system's FFmpeg
+empty stand-ins replace Apple's clang, swiftc, ar and xcrun and nothing is linked. bindgen reads this system's FFmpeg
 headers, whose types are the same on every 64-bit Unix. Needs what Nightjar's desktop needs on Linux.
 """
 import os, pathlib, subprocess, sys
@@ -48,7 +48,8 @@ def environment(root, tools, target=TARGET):
     tools, key = pathlib.Path(tools), target.replace('-', '_')
     program = (pathlib.Path(root) / wincheck.STANDIN).read_bytes()
     for name, content in {
-        **{name: program for name in ('standin', 'bin/clang', 'bin/xcrun')},
+        # The iOS bridge locates swiftc beside the compiler returned by xcrun --find clang.
+        **{name: program for name in ('standin', 'swiftc', 'bin/clang', 'bin/xcrun')},
         # Only for linking: SDL's bindings come with its crate, libde265's are written by hand.
         'lib/libde265.a': b'',
         'lib/darwin/libclang_rt.ios.a': b'',

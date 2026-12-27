@@ -421,6 +421,7 @@ public class GameDetailWakeTest {
                 assertEquals(Integer.valueOf(12000),
                         AppStreamSettings.load(context, "tower", uuid, 11).refreshRateX100);
                 assertTrue(AppQuitOnLeave.isEnabled(context, "tower", uuid, 11));
+                assertTrue(page.screen.findViewById(R.id.detail_stream_controls).performClick());
                 assertTrue(page.screen.findViewById(R.id.detail_profile).performClick());
                 assertEquals(uuid, shadowOf(page.screen).getNextStartedActivity().getStringExtra("app_stable_id"));
             } finally {
@@ -677,6 +678,7 @@ public class GameDetailWakeTest {
             await(() -> page.play.getText().toString().equals(page.screen.getString(R.string.files_refresh)));
             assertTrue(Detail.woken.isEmpty());
             assertTrue(Detail.played.isEmpty());
+            assertTrue(page.screen.findViewById(R.id.detail_stream_controls).performClick());
             View settings = page.screen.findViewById(R.id.detail_profile);
             assertTrue(settings.isShown());
             page.feed.forget("tower");
@@ -705,6 +707,7 @@ public class GameDetailWakeTest {
             assertEquals(HomeStage.join(page.screen.getString(R.string.pc_checking), "Tower"), page.state.getText().toString());
             assertFalse(check.isEnabled());
             assertFalse(page.play.isEnabled());
+            assertTrue(page.screen.findViewById(R.id.detail_stream_controls).performClick());
             View settings = page.screen.findViewById(R.id.detail_profile);
             assertTrue(settings.isShown() && settings.performClick());
             Intent intent = shadowOf(page.screen).getNextStartedActivity();

@@ -48,17 +48,19 @@
         <div class="name">
           <strong>{name}</strong>
           {#if isSuspended(quick)}
-            <Badge tone="warn">Suspended</Badge>
-          {:else if status.paused}
             <Badge tone="warn">Paused</Badge>
+          {:else if status.paused}
+            <Badge tone="warn">Waiting for a device</Badge>
           {:else}
             <Badge tone="live">Running</Badge>
           {/if}
         </div>
         <p class="muted">
-          {status.paused
-            ? 'No device is connected. It keeps running until a device resumes it or you quit it.'
-            : 'Quitting it ends every stream.'}
+          {isSuspended(quick)
+            ? 'Resume the game to keep playing.'
+            : status.paused
+              ? 'The game is still running on this PC.'
+              : 'Quitting it ends every stream.'}
         </p>
       </div>
       <div class="actions">

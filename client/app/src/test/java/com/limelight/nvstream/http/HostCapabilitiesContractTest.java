@@ -93,6 +93,9 @@ public class HostCapabilitiesContractTest {
             case HOST_UPDATE: return "host_update";
             case PAIRING_APPROVE: return "pairing_approve";
             case QUICK_SUSPEND: return "quick_suspend";
+            case PAUSE_AND_PLAY: return "pause_and_play";
+            case TARGETED_QUIT: return "targeted_quit";
+            case TARGETED_END: return "targeted_end";
             case STREAM_DVR: return "stream_dvr";
             case AWAY_WAKE_RELAY: return "away_wake_relay";
             case STREAM_DOCTOR_V2: return "stream_doctor_v2";

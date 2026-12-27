@@ -146,6 +146,7 @@ fn saved_tips_read_back_and_damaged_ones_are_none() {
     let id = tips.book.show(&here(), now).unwrap().id;
     assert!(tips.book.answer(&id, Answer::Accept, now));
     tips.applied = Some(Applied {
+        id: "change".into(),
         device: "tv".into(),
         at: now,
         set_kbps: 55_000,

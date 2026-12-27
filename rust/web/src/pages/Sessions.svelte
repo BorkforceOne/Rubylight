@@ -63,9 +63,9 @@
   async function disconnect(target: StreamSession) {
     const name = target.device_name || 'this device';
     const ok = await confirm({
-      title: `Disconnect ${name}?`,
+      title: `Leave on ${name}?`,
       message: 'Every connection from this device ends. The running app stays open, and the device can connect again.',
-      confirm: 'Disconnect',
+      confirm: 'Leave',
     });
     if (!ok) return;
     disconnecting = target.uuid;
@@ -73,7 +73,7 @@
       await api.clients.disconnect(target.uuid);
       await refreshStreams();
     } catch (failure) {
-      failed(`Disconnecting ${name} failed`, failure);
+      failed(`Could not leave on ${name}.`, failure);
     } finally {
       disconnecting = null;
     }
@@ -198,7 +198,7 @@
             </div>
             <span class="numbers">
               {CODEC_NAMES[stream.video_format] ?? 'Unknown video format'}
-              {#if stream.width && stream.height}<span class="num">{stream.width}×{stream.height}</span>{/if}
+              {#if stream.width && stream.height}<span class="num">{stream.width} × {stream.height}</span>{/if}
               <span class="num">{fpsText(stream.performance?.fps ?? 0)}</span>
               <span class="num">{(stream.encoder_bitrate_kbps / 1000).toFixed(1)} Mbps</span>
               <span>for <span class="num">{duration(stream.uptime_seconds)}</span></span>

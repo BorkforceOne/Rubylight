@@ -94,10 +94,11 @@ public final class GamePage extends ViewGroup {
         int start = stage.side(width) + (rtl ? right : left);
         stage.layout(0, 0, width, foot);
         if (back.getVisibility() != GONE) put(back, start - metrics.px(BACK_REACH), barFoot, width);
-        put(rows, start, foot, width);
-        if (about.getVisibility() == GONE) return;
-        if (beside(content)) put(about, start + rows.getMeasuredWidth() + gap(), foot, width);
-        else put(about, start, foot + rows.getMeasuredHeight() + metrics.px(32), width);
+        boolean stacked = about.getVisibility() != GONE && !beside(content);
+        if (about.getVisibility() != GONE) {
+            put(about, stacked ? start : start + rows.getMeasuredWidth() + gap(), foot, width);
+        }
+        put(rows, start, stacked ? foot + about.getMeasuredHeight() + metrics.px(32) : foot, width);
     }
 
     private void put(View view, int start, int top, int width) {

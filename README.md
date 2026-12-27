@@ -17,7 +17,7 @@
   <a href="#get-started-in-three-steps">Get started</a> ·
   <a href="#new-in-81">What's new</a> ·
   <a href="#play-on-any-screen">Play</a> ·
-  <a href="#workstations">Work</a> ·
+  <a href="#work">Work</a> ·
   <a href="client/README.md">Get Nightjar</a> ·
   <a href="https://rubylight.de/">Website</a> ·
   <a href="docs/README.md">Guides</a> ·
@@ -38,7 +38,7 @@
 On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` in a terminal: it [installs the package for your distribution](docs/linux-install.md) and opens the console. Then go on with step 2.
 
 1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
-2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and create your console account. Under **Devices**, select **Pair a device**. Scan the QR code with [Nightjar](client/README.md#download), or enter the 4-digit PIN another client shows.
+2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and choose a password. Under **Devices**, select **Pair a device** and scan the QR code with [Nightjar](client/README.md#download). When a device requests pairing, check its name and enter the PIN it shows.
 3. **Start Desktop or a game.** Begin with 1080p60 without HDR to check picture, sound and controls, then go up. **Home** shows how the stream is doing.
 
 <p align="center">
@@ -74,7 +74,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 - **Everyone with their own Steam account.** Choose an account for a device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before. [How it works](docs/configuration.md#steam-account-per-device)
 - **The console in your language.** It comes in 15 languages, and so do the browser player and the guest page.
 - **Play in the browser without a controller.** On a phone or tablet, **On-screen controls** puts sticks and buttons over the picture.
-- **Help when a stream stutters.** **Graphics card check** tries your card, **Stream tips** names a better bitrate for a weak connection, and **AI troubleshooting** lets your own assistant read the measurements if you turn it on.
+- **Help when a stream stutters.** With Auto and **Stream tips** on, Home can lower the bitrate after a difficult stream. Choose **Undo** to get the previous rate back. **Graphics card check** tests the card, and you can let your own assistant read the measurements with **AI troubleshooting**.
 - **A new Nightjar.** It opens with your last game, and the menu over a running game is sorted anew. [See what changed there](client/README.md#new-in-81)
 
 [All changes](rust/RELEASE_NOTES.md)
@@ -127,21 +127,21 @@ You can also invite another paired device into a running game, move the game to 
 
 ### From the couch
 
-- **A menu over the game, in every client.** Hold `L3 + R3`, or press `Ctrl+Alt+Backspace`. Night mode, headphone surround, privacy curtain, clips, stream preset, or quit the game. The PC draws it into the picture, so Moonlight shows it too.
+- **Couch menu in Moonlight.** Hold `L3 + R3`, or press `Ctrl+Alt+Backspace`. Night mode, headphone surround, privacy curtain, clips, stream preset, or quit the game. The PC draws it into the picture. In Nightjar, the wheel opens shortcuts to the same controls as the stream menu.
 - **Save the last two minutes.** **Instant replay & clips** keeps the last 30 to 120 seconds ready to save, without encoding them again. Off until you turn it on (**Settings → Picture → Stream DVR and clips**).
-- **Pause a game that has no pause.** **Quick Suspend** holds supported single-player games, and refuses while anti-cheat runs. Off until you set **Settings → Games → Quick Suspend** to **Allow from devices**.
+- **Pause a game that has no pause.** Set **Settings → Games → App behavior → Pause games** to **Allow from devices**. **Pause** works with supported single-player games when anti-cheat is off. Leave the first stream and choose **Pause and play** to start a second game if the PC has enough free memory.
 - **The game's cover instead of the desktop** while it starts, with **Settings → Games → Launch curtain**.
 - **Wake, restart or shut down the PC** from the device. [Wake it from away](docs/play-anywhere.md#wake-the-pc-from-away)
 
 <p align="center">
-  <img src="docs/media/readme/couch-menu.webp" width="49%" alt="The host menu drawn over the demo game Redline, with the stream mode, Radeon settings, Stream preset, Night mode, Headphone surround in focus, Privacy curtain, Disconnect, End session and Quit game.">
+  <img src="docs/media/readme/couch-menu.webp" width="49%" alt="The Couch menu over the demo game Redline, with Headphone surround in focus and exit options below.">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-clips-dark.webp">
     <img src="docs/media/readme/console-clips-light.webp" width="49%" alt="The Clips page, with a replay buffer of 120 seconds ready to save and five saved clips.">
   </picture>
 </p>
 
-[Couch menu](docs/configuration.md#couch-menu) · [Clips](docs/configuration.md#stream-dvr-and-clips) · [Quick Suspend](docs/configuration.md#quick-suspend) · [Launch curtain](docs/configuration.md#launch-curtain)
+[Couch menu](docs/configuration.md#couch-menu) · [Clips](docs/configuration.md#stream-dvr-and-clips) · [Pause games](docs/configuration.md#pause-games) · [Launch curtain](docs/configuration.md#launch-curtain)
 
 ## The console
 
@@ -169,12 +169,12 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
   </picture>
 </p>
 
-**Few settings to start with.** **Essentials** holds what most people change. On Windows 11 23H2 or later, the PC takes your screen's shape, ultrawide too, and changes back after the stream. During a stream, **`Ctrl+Alt+Shift+F1`** to **`F12`** switch between its displays.
+**Quick settings** brings smoothness, picture, sound and controls together. Encoder, capture and codec options are under **Expert**. On Windows 11 23H2 or later, the PC takes your screen's shape, ultrawide too, and changes back after the stream. During a stream, **`Ctrl+Alt+Shift+F1`** to **`F12`** switch between its displays.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
-    <img src="docs/media/readme/console-settings-light.webp" width="49%" alt="The Essentials in Settings, with the stream preset, the virtual display, the monitors while streaming, sound and pairing.">
+    <img src="docs/media/readme/console-settings-light.webp" width="49%" alt="Stream preset, virtual display, monitor, sound and pairing controls in Settings.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-displays-dark.webp">
@@ -197,21 +197,23 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
 
 [Games and apps](docs/everyday-use.md#games-and-apps) · [Display setup](docs/getting-started.md#virtual-displays-and-updates) · [Settings for one game or device](docs/configuration.md#settings-for-one-app-or-device) · [Measured latency](docs/performance.md)
 
-## Workstations
+<a id="workstations"></a>
+
+## Work
 
 **One PC, two people.** Someone plays at the desk. Someone else opens a code editor, a terminal and shared folders from a laptop, a tablet or a browser, in a Windows desktop of their own. The game keeps its focus; the other person's keyboard, mouse, clipboard and sound stay in Work.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
-    <img src="docs/media/readme/console-workstations-light.webp" width="920" alt="The Workstations page, with a PC that is ready, 4 passed checks and the Work access of three devices.">
+    <img src="docs/media/readme/console-workstations-light.webp" width="920" alt="The PC has passed four checks and shows the Work access of three devices.">
   </picture>
 </p>
 
-[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Disconnect to keep apps running. Save files in the private desktop’s Documents folder to keep them after the session ends.
+[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Choose **Leave** to keep apps running. Save files in the private desktop’s Documents folder to keep them after the session ends.
 
-1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. **Workstations** in the console leads you through and checks the PC before it accepts a connection.
-2. **Decide per device.** Pairing a device for games gives it no access to Work. **Edit access** allows viewing, control, the terminal, the clipboard, shared folders or sound, one by one.
+1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. Open **Work** in the console to check the PC and set it up.
+2. **Decide per device.** Pairing a device for games gives it no access to Work. Open **Edit access** and choose **View**, **Control**, **Full access** or **Custom**. The list updates as devices connect.
 3. **Connect from Nightjar or a browser.** Single app windows or the whole desktop. Apps keep running when you leave, and **Emergency disconnect** at the PC ends every session at once.
 
 <p align="center">
@@ -227,7 +229,7 @@ You set Rubylight up in a browser, on the PC or on your phone. **Home** shows th
 
 The ordinary **Desktop** entry shares your current session. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
 
-[Workstation Mode guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
+[Work guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
 
 ## AI assistants
 
@@ -294,7 +296,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 
 | | Requirement |
 | --- | --- |
-| **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Workstation Mode needs Windows Pro, Education, or Enterprise. |
+| **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Work needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
 | **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. |
@@ -308,7 +310,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | Topic | Document |
 | --- | --- |
 | Installing, pairing, and the first stream | [Getting started](docs/getting-started.md) |
-| Streaming isolated Windows apps | [Workstation Mode](docs/workstation-mode.md) |
+| Streaming isolated Windows apps | [Work](docs/workstation-mode.md) |
 | Remote AI control, guardrails, and standalone `rubylight-mcp` server | [MCP Computer Use](docs/mcp-computer-use.md) |
 | Letting an AI assistant find the cause of a stream problem | [AI troubleshooting](docs/ai-troubleshooting.md) |
 | Displays, HDR, codecs, audio, controllers, per-game settings, and every configuration key | [Configuration](docs/configuration.md) |

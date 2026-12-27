@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">Chất lượng lọc kết cấu</string>
     <string name="native_group_nvidia_anisotropic_filtering">Lọc bất đẳng hướng</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">FPS tối thiểu</string>
-    <string name="native_field_max_fps">FPS tối đa</string>
+    <string name="native_field_min_fps">Tốc độ khung hình tối thiểu</string>
+    <string name="native_field_max_fps">Tốc độ khung hình tối đa</string>
     <string name="native_field_fps">Tốc độ khung hình</string>
     <string name="native_field_min_resolution">Độ phân giải tối thiểu</string>
     <string name="native_field_sharpness">Độ nét</string>

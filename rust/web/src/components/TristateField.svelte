@@ -25,7 +25,7 @@
 
 <Field {label} {id} {hint}>
   <select {id} class="select" aria-describedby={children ? `${id}-hint` : undefined} bind:value>
-    <option value="">Use the host setting</option>
+    <option value="">Use default</option>
     <option value="on">On</option>
     <option value="off">Off</option>
   </select>

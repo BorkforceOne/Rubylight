@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Adaptive bitrate</string>
     <string name="lower_bitrate_pc">PC default</string>
-    <string name="lower_bitrate_lost">Aggressive</string>
-    <string name="lower_bitrate_keep">Off (fixed bitrate)</string>
-    <string name="summary_lower_bitrate">Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.</string>
+    <string name="lower_bitrate_keep">Fixed bitrate</string>
     <string name="title_back_button">Back button</string>
     <string name="back_button_back">Back</string>
     <string name="back_button_menu">Control Center</string>

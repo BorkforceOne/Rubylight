@@ -28,6 +28,16 @@ use butterpollo_session::{
 use butterpollo_win_io::input::PrivatePads;
 use std::sync::Arc;
 
+/// Every launch, even a reconnect or a new Work provider, gets a fresh
+/// stream UUID. Keep its owner and UUID together while a Quit is queued.
+#[derive(Clone, Debug)]
+pub struct IsolatedStart {
+    pub app_id: u32,
+    pub client: String,
+    pub id: String,
+    pub opening: bool,
+}
+
 /// Installed by a verified game-capable provider only. Check is read-only,
 /// including for Continue here. Start owns its transport and cleanup and
 /// must recheck the paired device, approved game and private routes before
@@ -53,9 +63,14 @@ pub trait BackgroundGames: Send + Sync {
     fn port(&self) -> Option<Port> {
         None
     }
-    /// End `client`'s game. False if it has none here. May wait for Windows,
+    /// Each start, including a return to the same game, supersedes earlier
+    /// device requests. Reading this must never wait for the worker.
+    fn latest_start(&self) -> Option<IsolatedStart> {
+        None
+    }
+    /// End only `client`'s game from that start. May wait for Windows,
     /// so never ask while holding a lock others need.
-    fn quit(&self, _client: &str) -> bool {
+    fn quit_at(&self, _client: &str, _start: &str) -> bool {
         false
     }
     /// Give up the start under way if `may` allows it for its client. Never
@@ -104,7 +119,13 @@ pub trait PrivateGames: Send + Sync {
     ) -> anyhow::Result<Launch>;
     fn stream(&self, media: &Media, session: &Arc<Session>) -> anyhow::Result<()>;
     fn port(&self) -> Port;
-    fn quit(&self, client: &str) -> bool;
+    fn latest_start(&self) -> Option<IsolatedStart>;
+    fn quit_at(&self, client: &str, start: &str) -> bool;
+    #[cfg(test)]
+    fn quit(&self, client: &str) -> bool {
+        self.latest_start()
+            .is_some_and(|start| self.quit_at(client, &start.id))
+    }
     fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool;
     fn stop(&self, why: End);
     fn play(&self) -> Option<String>;
@@ -328,8 +349,12 @@ impl BackgroundGames for Registered {
     fn port(&self) -> Option<Port> {
         self.with(|_, games| games.port())
     }
-    fn quit(&self, client: &str) -> bool {
-        self.with(|_, games| games.quit(client)).unwrap_or(false)
+    fn latest_start(&self) -> Option<IsolatedStart> {
+        self.with(|_, games| games.latest_start()).flatten()
+    }
+    fn quit_at(&self, client: &str, start: &str) -> bool {
+        self.with(|_, games| games.quit_at(client, start))
+            .unwrap_or(false)
     }
     fn stop_start(&self, may: &dyn Fn(&str) -> bool) -> bool {
         self.with(|_, games| games.stop_start(may)).unwrap_or(false)

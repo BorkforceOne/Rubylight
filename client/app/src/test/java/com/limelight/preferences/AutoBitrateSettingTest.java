@@ -3,13 +3,12 @@ package com.limelight.preferences;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.preference.ListPreference;
-import android.preference.Preference;
-import android.preference.PreferenceGroup;
 import android.preference.PreferenceManager;
-import android.preference.SwitchPreference;
+import android.view.View;
+import android.widget.RadioButton;
 
 import com.limelight.R;
+import com.limelight.preferences.BitrateSeekBarPreference.Mode;
 
 import org.junit.After;
 import org.junit.Test;
@@ -78,60 +77,87 @@ public class AutoBitrateSettingTest {
         }
     }
 
+    private static BitrateSeekBarPreference bitrate(StreamSettings screen) {
+        return (BitrateSeekBarPreference) open(screen, "video").getPreferenceScreen()
+                .findPreference(PreferenceConfiguration.BITRATE_PREF_STRING);
+    }
+
+    private static void pick(BitrateSeekBarPreference row, Mode mode, int kbps) {
+        View dialog = row.onCreateDialogView();
+        RadioButton choice = dialog.findViewWithTag(mode);
+        assertNotNull(choice);
+        choice.performClick();
+        assertTrue(choice.isChecked());
+        row.acceptValue(kbps);
+        ShadowLooper.idleMainLooper();
+    }
+
     @Test
-    public void lowerBitrateSitsAtTopOfMoreVideoSettingsAndIsOffByDefault() {
+    public void theOnlyBitrateRowStartsOnAutoAndCancelWritesNothing() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            // The slider shows while Automatic bitrate is off (SettingRules.bitrateShown); after the first start's
-            // move to this screen's defaults, which turns it on.
-            prefs().edit().putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, true).commit();
             StreamSettings.SettingsFragment video = open(controller.get(), "video");
-            Preference lower = video.findPreference(AutoBitrateChoice.SETTINGS_KEY);
-            assertNotNull(lower);
-            assertEquals(app().getString(R.string.title_lower_bitrate), lower.getTitle().toString());
-            assertEquals(app().getString(R.string.lower_bitrate_pc), String.valueOf(((ListPreference) lower).getEntry()));
-            PreferenceGroup more = (PreferenceGroup) video.findPreference("category_basic_settings");
-            assertNotNull(more);
-            assertSame(lower, more.getPreference(0));
+            assertNull(video.findPreference(AutoBitrateChoice.SETTINGS_KEY));
+            assertNull(video.findPreference(StreamSettings.AUTOMATIC_BITRATE_KEY));
+            BitrateSeekBarPreference row = bitrate(controller.get());
+            assertEquals(app().getString(R.string.bitrate_mode_auto), row.getValueText());
+            View dialog = row.onCreateDialogView();
+            assertTrue(((RadioButton) dialog.findViewWithTag(Mode.AUTO)).isChecked());
+            assertNull(dialog.findViewWithTag(Mode.CUSTOM));
+            dialog.findViewWithTag(Mode.MANUAL).performClick();
+            assertEquals(Mode.AUTO, BitrateSeekBarPreference.mode(prefs()));
             PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app());
+            assertTrue(config.automaticBitrate);
             assertFalse(config.autoBitrate);
             assertFalse(config.rateChangeBitrate);
         }
     }
 
     @Test
-    public void automaticBitrateIsOnUntilTheSliderMovesAndTurnsBackToTheDefault() {
+    public void manualStoresTheSliderAndAutoFollowsTheScreenAgain() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings.SettingsFragment video = open(controller.get(), "video");
-            SwitchPreference toggle = (SwitchPreference) video.findPreference(StreamSettings.AUTOMATIC_BITRATE_KEY);
-            assertNotNull(toggle);
-            assertEquals(app().getString(R.string.title_automatic_bitrate), toggle.getTitle().toString());
-            assertTrue("On while the bitrate is not the user's", toggle.isChecked());
-
-            // Moving the slider makes the bitrate the user's: the switch goes off and the bitrate stays.
-            Preference slider = video.findPreference("seekbar_bitrate_kbps");
+            BitrateSeekBarPreference row = bitrate(controller.get());
             int automatic = PreferenceConfiguration.getShownDefaultBitrate(prefs(), null, null, null);
             int chosenKbps = automatic + 7000;
-            assertTrue(slider.getOnPreferenceChangeListener().onPreferenceChange(slider, chosenKbps));
-            prefs().edit().putInt("seekbar_bitrate_kbps", chosenKbps).commit();
-            ShadowLooper.idleMainLooper();
-            assertFalse(toggle.isChecked());
+            pick(row, Mode.MANUAL, chosenKbps);
             PreferenceConfiguration chosen = PreferenceConfiguration.readPreferences(app());
             assertFalse(chosen.automaticBitrate);
+            assertTrue(chosen.keepBitrate);
             assertEquals(chosenKbps, chosen.bitrate);
+            assertEquals(Mode.MANUAL, BitrateSeekBarPreference.mode(prefs()));
 
-            // On again: back to the default for the mode, which it follows once more.
-            assertTrue(toggle.getOnPreferenceChangeListener().onPreferenceChange(toggle, true));
-            ShadowLooper.idleMainLooper();
-            assertTrue(toggle.isChecked());
+            pick(row, Mode.AUTO, chosenKbps);
             assertEquals(automatic, prefs().getInt("seekbar_bitrate_kbps", 0));
             assertTrue(PreferenceConfiguration.readPreferences(app()).automaticBitrate);
+            assertFalse(PreferenceConfiguration.readPreferences(app()).keepBitrate);
+            assertEquals(Mode.AUTO, BitrateSeekBarPreference.mode(prefs()));
 
-            // Off without moving the slider keeps the bitrate shown, as the user's.
-            assertTrue(toggle.getOnPreferenceChangeListener().onPreferenceChange(toggle, false));
-            ShadowLooper.idleMainLooper();
-            assertFalse(toggle.isChecked());
+            pick(row, Mode.MANUAL, automatic);
             assertFalse(PreferenceConfiguration.readPreferences(app()).automaticBitrate);
             assertEquals(automatic, prefs().getInt("seekbar_bitrate_kbps", 0));
+        }
+    }
+
+    @Test
+    public void openingAndAcceptingAnyOldPairPreservesItIncludingThePcChoice() {
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            BitrateSeekBarPreference row = bitrate(controller.get());
+            String[] lower = {AutoBitrateChoice.PC, AutoBitrateChoice.SOONER, AutoBitrateChoice.KEEP};
+            Mode[] modes = {Mode.AUTO, Mode.SOONER, Mode.CUSTOM, Mode.CUSTOM, Mode.CUSTOM, Mode.MANUAL};
+            for (int i = 0; i < modes.length; i++) {
+                String saved = lower[i % lower.length];
+                prefs().edit().putString(AutoBitrateChoice.SETTINGS_KEY, saved)
+                        .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, i >= 3)
+                        .putInt(PreferenceConfiguration.BITRATE_PREF_STRING, 860000).commit();
+                AutoBitrateChoice.setForPc(app(), "a", lower[(i + 1) % lower.length]);
+                assertEquals(modes[i], BitrateSeekBarPreference.mode(prefs()));
+                pick(row, modes[i], row.shownValue());
+                assertEquals(saved, AutoBitrateChoice.read(prefs()));
+                assertEquals(i >= 3, PreferenceConfiguration.isBitrateUserSet(prefs()));
+                assertEquals(860000, prefs().getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));
+                assertTrue(pcStore().contains("a"));
+            }
+            BitrateSeekBarPreference.save(app(), prefs(), Mode.MANUAL, 0);
+            assertEquals(860000, prefs().getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));
         }
     }
 
@@ -175,19 +201,14 @@ public class AutoBitrateSettingTest {
     @Test
     public void choosingInSettingsMakesEveryPcFollowItAgain() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings.SettingsFragment video = open(controller.get(), "video");
-            ListPreference lower = (ListPreference) video.findPreference(AutoBitrateChoice.SETTINGS_KEY);
-            // Three choices: The PC decides, Lower it sooner, Never: keep my bitrate.
-            assertArrayEquals(new CharSequence[] {AutoBitrateChoice.PC, AutoBitrateChoice.SOONER, AutoBitrateChoice.KEEP},
-                    lower.getEntryValues());
-            assertEquals(3, lower.getEntries().length);
+            BitrateSeekBarPreference row = bitrate(controller.get());
             AutoBitrateChoice.setForPc(app(), "a", AutoBitrateChoice.SOONER);
             AutoBitrateChoice.setForPc(app(), "b", AutoBitrateChoice.KEEP);
             assertTrue(on("a"));
 
-            pick(lower, AutoBitrateChoice.KEEP);
+            pick(row, Mode.MANUAL, 30000);
             assertEquals(AutoBitrateChoice.KEEP, prefs().getString(AutoBitrateChoice.SETTINGS_KEY, null));
-            assertEquals(app().getString(R.string.lower_bitrate_keep), String.valueOf(lower.getEntry()));
+            assertEquals(Mode.MANUAL, BitrateSeekBarPreference.mode(prefs()));
             assertFalse("A follows Settings again", on("a"));
             assertFalse(pcStore().contains("a"));
             assertFalse(pcStore().contains("b"));
@@ -196,17 +217,14 @@ public class AutoBitrateSettingTest {
             assertFalse(config.autoBitrate);
             assertFalse(config.rateChangeBitrate);
 
-            pick(lower, AutoBitrateChoice.SOONER);
-            assertEquals(app().getString(R.string.lower_bitrate_lost), String.valueOf(lower.getEntry()));
+            AutoBitrateChoice.setForPc(app(), "b", AutoBitrateChoice.PC);
+            pick(row, Mode.MANUAL, 40000);
+            assertTrue("a rate-only change keeps per-PC choices", pcStore().contains("b"));
+            pick(row, Mode.SOONER, 30000);
+            assertEquals(app().getString(R.string.bitrate_mode_sooner), row.getValueText());
+            assertFalse(pcStore().contains("b"));
             assertTrue(on("a"));
         }
-    }
-
-    /** Chooses a value in the row, as its list does. */
-    private static void pick(ListPreference row, String value) {
-        assertTrue(row.getOnPreferenceChangeListener().onPreferenceChange(row, value));
-        row.setValue(value);
-        ShadowLooper.idleMainLooper();
     }
 
     @Test

@@ -22,6 +22,50 @@ use nightjar_core::connect::{
     preflight as core_preflight,
 };
 
+use nightjar_policy::quick_suspend::PauseOffer;
+
+/// Only ask when this host explicitly offers a guarded start to this client. An old cached
+/// feature cannot turn a failed read into consent to close a running game.
+pub(super) fn pause_offer(
+    plan: &LaunchPlan,
+    read: impl FnOnce() -> Option<nightjar_core::http::native_api::quick_suspend::QuickSuspendStatus>,
+) -> Option<PauseOffer> {
+    let offered = plan.info.capabilities.has(Feature::PauseAndPlay);
+    if !offered
+        || plan.resume
+        || plan.reconnecting
+        || plan.recovery.is_some()
+        || plan.join
+        || plan.confirm_replace
+        || plan.role() != AppRole::Stream
+        || plan.app.id <= 0
+        || plan.app.control != nightjar_core::http::AppControl::None
+    {
+        return None;
+    }
+    PauseOffer::from_status(offered, read()?)
+}
+
+/// The worker sends a guarded launch only if a fresh read still names the offered game.
+/// On any mismatch there is no request, especially no ordinary launch or resume.
+pub(super) fn check_pause(
+    plan: &LaunchPlan,
+    request: &mut LaunchRequest,
+    read: impl FnOnce() -> Option<PauseOffer>,
+) -> Result<(), String> {
+    if let Some(expected) = &plan.pause_and_play {
+        if plan.start_or_resume
+            || plan.resume
+            || request.confirm_replace
+            || read().as_ref() != Some(expected)
+        {
+            return Err(super::pause_unavailable_text());
+        }
+        request.pause_and_play = Some(expected.generation.clone());
+    }
+    Ok(())
+}
+
 /// What the automatic PyroWave bitrate has to know to count on the path behind this port; None for a
 /// chosen bitrate and without a picture.
 pub(super) fn path_start(
@@ -47,6 +91,21 @@ pub(super) fn path_start(
         reconnects: plan.reconnecting,
         may_test: plan.bitrate_limit_kbps == 0,
     })
+}
+
+/// A split, a rejoin and a recovery already have their own budget, as does PyroWave.
+pub(super) fn may_use_measured_start(plan: &LaunchPlan, role: AppRole, pyrowave: bool) -> bool {
+    !pyrowave
+        && role == AppRole::Stream
+        && plan.settings.stream_tips
+        && plan.settings.bitrate_kbps == 0
+        && !plan.settings.lower_bitrate.keeps()
+        && !plan.resume
+        && !plan.reconnecting
+        && !plan.start_or_resume
+        && !plan.join
+        && plan.bitrate_before_manual.is_none()
+        && plan.resume_bitrate_kbps.is_none()
 }
 
 /// Reads the PC's own list of what it can before a stream that may ask for its headphone
@@ -118,6 +177,7 @@ pub(crate) fn connect(
         return Err("Cancelled.".into());
     }
     read_the_list(plan, role, || client.native_capabilities_with_files())?;
+    crate::hosts_types::merge_native(&mut plan.info, plan.native.as_ref());
     let settings = &plan.settings;
     // Asked again on a reconnect: the output may be another one by then.
     let spatial_sound = spatial_sound::Start::of(settings, role, &plan.info.capabilities);
@@ -199,9 +259,7 @@ pub(crate) fn connect(
                     eprintln!("nightjar: the request to the PC failed: {e}");
                     failure_text::request_text(&e)
                 },
-                asks_replace: false,
-                moved_to: None,
-                packed_refused: false,
+                ..ConnectError::default()
             })?;
         plan.record.check_server_id(&info.unique_id)?;
         let automatic = plan.recovery.is_some();
@@ -314,8 +372,18 @@ pub(crate) fn connect(
             pyrowave_start_line(bitrate, width, height, fps, link_mbps)
         );
     }
-    let bitrate =
-        core_preflight::first_bitrate_kbps(bitrate, false, || client.probe_link(&plan.info));
+    let bitrate = if may_use_measured_start(plan, role, pyrowave)
+        && let Ok(dir) = crate::config::config_dir()
+    {
+        crate::config::Store::tips_in(&dir).start(
+            &plan.record,
+            &network,
+            bitrate,
+            nightjar_desktop_config::tips::now(),
+        )
+    } else {
+        bitrate
+    };
     if interrupt.is_interrupted() {
         client.cancel_pending_requests();
         return Err("Cancelled.".into());
@@ -357,6 +425,9 @@ pub(crate) fn connect(
             wired_mbps,
         )
     });
+    check_pause(plan, &mut request, || {
+        pause_offer(plan, || client.quick_suspend().ok())
+    })?;
     let launched = preflight_then_launch(
         || match preflight {
             JumboPreflight::Probe { candidate } => {
@@ -445,14 +516,23 @@ pub(crate) fn connect(
                 *lock(&shared.replaces) =
                     client.stream_move().ok().and_then(|read| read.playing_on);
             }
+            if !interrupt.is_interrupted() {
+                let offer = pause_offer(plan, || client.quick_suspend().ok());
+                let offer = offer.filter(|offer| {
+                    lock(&shared.replaces)
+                        .as_ref()
+                        .is_none_or(|p| p.app.title == offer.title)
+                });
+                *lock(&shared.pause_offer) = offer;
+            }
             return Err(ConnectError {
                 message: e.to_string(),
-                retryable: false,
                 asks_replace: true,
-                moved_to: None,
-                packed_refused: false,
-                cause: None,
+                ..ConnectError::default()
             });
+        }
+        Err(HttpError::Status { code, message }) if plan.pause_and_play.is_some() => {
+            return Err(ConnectError::host_refused(code, &message, true));
         }
         Err(HttpError::Status { code, message })
             if nightjar_policy::recovery::host_still_closing(code, &message) =>
@@ -462,6 +542,7 @@ pub(crate) fn connect(
             return Err(super::retried_refusal(refusal, code, &message));
         }
         Ok(Some(mut launched)) => {
+            *lock(&shared.game_target) = (launched.targeted_quit, launched.game_target.take());
             // Shown once the stream runs; an automatic reconnect does not show it again.
             if let Some(warning) = launched.warning.take().filter(|_| !auto_reconnect) {
                 shared.notify(crate::stream::pipeline::Notice::LaunchWarning(warning));
@@ -478,7 +559,11 @@ pub(crate) fn connect(
                 return Err(why.into());
             }
             eprintln!("nightjar: the PC refused the start ({code}): {message}");
-            return Err(refused(failure_text::refused_text(code, &message)));
+            let mut error = ConnectError::host_refused(code, &message, false);
+            if plan.small_stream_input_only {
+                error.message = input_only_small_refused_text(&error.message);
+            }
+            return Err(error);
         }
         Err(e) => {
             return Err(ConnectError {
@@ -488,15 +573,15 @@ pub(crate) fn connect(
                     eprintln!("nightjar: the request to the PC failed: {e}");
                     failure_text::request_text(&e)
                 },
-                asks_replace: false,
-                moved_to: None,
-                packed_refused: false,
+                ..ConnectError::default()
             });
         }
     };
     if interrupt.is_interrupted() {
         return Err("Cancelled.".into());
     }
+    // Never carry an accepted offer into the session or a reconnect.
+    plan.pause_and_play = None;
     let early = early_decode(false);
     if punched && location == Location::Remote {
         eprintln!(
@@ -676,9 +761,8 @@ pub(crate) fn connect(
             message: failure_text::stage_failed_text(e.stage, e.code, http_port, || {
                 plan.recovery.is_none().then_some(host_failure).flatten()
             }),
-            asks_replace: false,
-            moved_to: None,
             packed_refused,
+            ..ConnectError::default()
         }
     })?;
     let outcome = session.outcome();

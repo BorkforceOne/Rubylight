@@ -9,10 +9,10 @@ import android.net.RouteInfo;
 import com.limelight.nvstream.jni.HandleReaper;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarJni;
+import com.limelight.utils.NumericAddress;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -57,18 +57,7 @@ final class HostLossWatch {
     }
 
     static InetAddress parse(String address) {
-        if (address == null || address.isEmpty()) return null;
-        boolean ipv6 = address.indexOf(':') >= 0;
-        for (int i = 0; i < address.length(); i++) {
-            char c = address.charAt(i);
-            boolean allowed = Character.isDigit(c) || c == '.' || (ipv6 && (Character.digit(c, 16) >= 0 || c == ':' || c == '%'));
-            if (!allowed) return null;
-        }
-        try {
-            return InetAddress.getByName(address);
-        } catch (UnknownHostException e) {
-            return null;
-        }
+        return NumericAddress.parse(address);
     }
 
     void stop() {

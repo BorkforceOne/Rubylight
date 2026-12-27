@@ -237,6 +237,34 @@ fn lossy(day: u64) -> Record {
 }
 
 #[test]
+fn undoing_an_automatic_change_survives_restart_and_the_cooldown_in_that_place() {
+    let (mut original, now) = book((0..4).map(lossy));
+    let tip = original.show(&here(), now).unwrap();
+    assert!(!original.accept_automatic("stale", now));
+    assert!(original.accept_automatic(&tip.id, now));
+    assert!(original.automatic_trial());
+    let saved = serde_json::to_string(&original).unwrap();
+    let mut again: Book = serde_json::from_str(&saved).unwrap();
+    assert!(again.automatic_trial());
+    assert_eq!(again.undo(now), Some(tip.change.back()));
+    assert!(!again.automatic_trial());
+    let saved = serde_json::to_string(&again).unwrap();
+    for (moved, expected) in [(false, false), (true, true)] {
+        let mut later: Book = serde_json::from_str(&saved).unwrap();
+        let mut end = 0;
+        for day in 400..404 {
+            let mut record = lossy(day);
+            if moved {
+                record.place.network = "elsewhere".into();
+            }
+            end = record.ended;
+            later.add(record, end);
+        }
+        assert_eq!(later.peek(&here(), end).is_some(), expected);
+    }
+}
+
+#[test]
 fn lost_pictures_suggest_a_third_less_bitrate() {
     let (book, now) = book((0..4).map(lossy));
     let finding = book.peek(&here(), now).unwrap();
@@ -493,7 +521,14 @@ fn mobile_data_is_never_told_to_use_more() {
 fn a_router_that_leaves_its_channel_is_named_whatever_the_settings_are() {
     let scanned = |day: u64, seen: bool| Record {
         router_scan_ms: seen.then_some(5_000 + day as u32),
-        ..stream(day, if day.is_multiple_of(2) { setup() } else { hevc() })
+        ..stream(
+            day,
+            if day.is_multiple_of(2) {
+                setup()
+            } else {
+                hevc()
+            },
+        )
     };
     let (mut often, now) = book((0..5).map(|day| scanned(day, day != 1)));
     let finding = often.show(&here(), now).unwrap();

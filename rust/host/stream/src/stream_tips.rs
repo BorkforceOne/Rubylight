@@ -2,9 +2,9 @@
 //! bitrate, one lower limit to try, and the way back. The rules are `butterpollo_session::advice`.
 //!
 //! The streams, the owner's answers and the change being checked are in [`FILE`] in the host's
-//! data directory; no names and no addresses. Turning the setting off deletes it. A limit is only
-//! ever set or taken back when the owner says so, in the device's own settings as its page in the
-//! console saves them. The file is written first and put back when the device cannot be saved, so
+//! data directory; no names and no addresses. Turning the setting off deletes it. The signed-in
+//! Home page can act for Auto when it can also show Undo. A read never changes a device.
+//! The file is written first and put back when the device cannot be saved, so
 //! neither is left without the other.
 use crate::{
     state::{Host, Session, Shared},
@@ -56,6 +56,8 @@ pub struct Tip {
     pub device: String,
     /// An earlier tip did not help; `to_kbps` is the way back.
     pub missed: bool,
+    /// Home can act for Auto. The host checks this again when the request arrives.
+    pub automatic: bool,
     pub from_kbps: u32,
     pub to_kbps: u32,
     /// The streams at `from_kbps`, and those at `to_kbps` when there were any.
@@ -66,8 +68,10 @@ pub struct Tip {
 /// A limit set on a tip that can still be taken back.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Undo {
+    pub id: String,
     pub device: String,
     pub kbps: u32,
+    pub automatic: bool,
 }
 
 /// What the start page shows: at most one of the two.
@@ -117,8 +121,9 @@ fn save_or_warn(path: &Path, tips: &Tips) {
 }
 
 impl StreamTips {
-    /// Reads the tips saved in `directory`; without `enabled` they are deleted.
-    pub fn load(directory: &Path, enabled: bool) -> Self {
+    /// Read before applying the setting so startup can restore a pending
+    /// automatic device limit if tips were disabled while the host was off.
+    pub fn load(directory: &Path) -> Self {
         let path = directory.join(FILE);
         let tips = match std::fs::read(&path) {
             Ok(bytes) => Tips::parse(&bytes),
@@ -129,23 +134,12 @@ impl StreamTips {
                 Tips::default()
             }
         };
-        let loaded = Self {
+        Self {
             path,
             tips: Arc::new(Mutex::new(tips)),
             lost: Mutex::default(),
             saving: Mutex::default(),
-        };
-        if !enabled {
-            loaded.forget();
         }
-        loaded
-    }
-
-    /// Deletes everything: the owner turned the tips off.
-    fn forget(&self) {
-        let mut tips = lock(&self.tips);
-        *tips = Tips::default();
-        save_or_warn(&self.path, &tips);
     }
 
     /// Notes how many pictures a running stream's device reported lost so far. Called once a
@@ -189,11 +183,39 @@ fn enabled(h: &Host) -> bool {
         .stream_tips()
 }
 
-/// The settings were saved: turned off, the tips go at once.
+/// On disable, restore an unchanged automatic limit before deleting the
+/// record. A failed device save leaves the record available to retry at
+/// startup. A failure to remove it is harmless because the limit is rechecked.
 pub fn settings_saved(h: &Host) {
-    if !enabled(h) {
-        h.stream_tips.forget();
+    if enabled(h) {
+        return;
     }
+    let store = &h.stream_tips;
+    let mut tips = lock(&store.tips);
+    if enabled(h) {
+        return;
+    }
+    if tips.book.automatic_trial()
+        && let Some(applied) = &tips.applied
+        && let Some(from) = clients(h)
+            .iter()
+            .find(|client| client.uuid == applied.device)
+            .and_then(own_limit)
+            .filter(|value| tips::kbps(value) == Some(applied.set_kbps))
+    {
+        let limit = Limit {
+            device: applied.device.clone(),
+            from: Some(from),
+            to: applied.previous.clone(),
+            automatic_for: None,
+        };
+        if let Err(error) = save_limit(h, limit) {
+            tracing::warn!(%error, "could not restore the device limit after turning stream tips off");
+            return;
+        }
+    }
+    *tips = Tips::default();
+    save_or_warn(&store.path, &tips);
 }
 
 fn app_gives_tips(h: &Host, device: &str) -> bool {
@@ -235,13 +257,14 @@ pub fn ended(h: &Shared, session: &Session, entry: &Entry) {
     let launch = &session.launch;
     let lost = lock(&store.lost).remove(&launch.id);
     if !enabled(h) {
-        store.forget();
         return;
     }
     let device = &launch.client.uuid;
     if app_gives_tips(h, device) {
         let mut tips = lock(&store.tips);
-        if tips.applied.as_ref().is_some_and(|a| a.device == *device) {
+        if !tips.book.automatic_trial()
+            && tips.applied.as_ref().is_some_and(|a| a.device == *device)
+        {
             tips.let_go(now());
             drop(tips);
             store.save_later();
@@ -280,8 +303,12 @@ pub fn ended(h: &Shared, session: &Session, entry: &Entry) {
         internet: crate::network::reach(launch.peer) == crate::network::Reach::Wan,
     };
     if let Some(record) = tips::record(entry, &measured) {
-        lock(&store.tips).add(record, now());
-        store.save_later();
+        let mut tips = lock(&store.tips);
+        if enabled(h) {
+            tips.add(record, now());
+            drop(tips);
+            store.save_later();
+        }
     }
 }
 
@@ -296,7 +323,7 @@ fn let_go_of_outdated(h: &Host, clients: &[Client], tips: &mut Tips) {
         .find(|client| client.uuid == applied.device)
         .and_then(own_limit);
     if limit.as_ref().and_then(tips::kbps) != Some(applied.set_kbps)
-        || app_gives_tips(h, &applied.device)
+        || (!tips.book.automatic_trial() && app_gives_tips(h, &applied.device))
     {
         tips.let_go(now());
     }
@@ -340,10 +367,20 @@ fn finding<'a>(
     (!app_gives_tips(h, &client.uuid)).then_some((finding, client, target))
 }
 
+/// Only the device's automatic rate can move. A fixed bitrate, an explicit
+/// ceiling (including a device choosing no limit), and an earlier change stay put.
+fn can_adjust(h: &Shared, client: &Client, finding: &Finding) -> bool {
+    !finding.missed
+        && own_limit(client).is_none()
+        && device_config(h, client).is_ok_and(|config| {
+            config.bitrate_adaptation() != config::BitrateAdaptation::Off
+                && config.integer(SETTING, 0) == 0
+        })
+}
+
 /// What the start page shows now. A tip counts as shown.
 pub fn view(h: &Shared) -> View {
     if !enabled(h) {
-        h.stream_tips.forget();
         return View::default();
     }
     let streaming = lock(&h.sessions)
@@ -354,6 +391,9 @@ pub fn view(h: &Shared) -> View {
         return View::default();
     }
     let mut tips = lock(&h.stream_tips.tips);
+    if !enabled(h) {
+        return View::default();
+    }
     let before = tips.clone();
     let view = look(h, &mut tips);
     if *tips != before {
@@ -377,6 +417,7 @@ fn look(h: &Shared, tips: &mut Tips) -> View {
         Some(Tip {
             device: client.name.clone(),
             missed: finding.missed,
+            automatic: can_adjust(h, client, &finding),
             from_kbps,
             to_kbps,
             now: finding.now,
@@ -385,14 +426,20 @@ fn look(h: &Shared, tips: &mut Tips) -> View {
         })
     });
     tips.settle();
-    let applied = tips.applied.as_ref().filter(|applied| {
+    let applied = tips.applied.as_mut().filter(|applied| {
         shown.is_none() && !applied.seen && now().saturating_sub(applied.at) < UNDO_SECONDS
     });
     let applied = applied.and_then(|applied| {
         let client = clients.iter().find(|c| c.uuid == applied.device)?;
+        // A pre-ID change gets a receipt on its first view, saved with the book.
+        if applied.id.is_empty() {
+            applied.id = uuid::Uuid::new_v4().to_string();
+        }
         Some(Undo {
+            id: applied.id.clone(),
             device: client.name.clone(),
             kbps: applied.set_kbps,
+            automatic: tips.book.automatic_trial(),
         })
     });
     View {
@@ -406,26 +453,48 @@ struct Limit {
     device: String,
     from: Option<Value>,
     to: Option<Value>,
+    /// Concurrent edits to a device's stream preferences cancel an automatic change.
+    automatic_for: Option<(Client, String)>,
 }
 
 /// The owner's answer to the tip on show. An error changed nothing.
 pub fn answer(h: &Shared, id: &str, answer: Answer) -> Result<View> {
+    apply(h, id, answer, false)
+}
+
+/// The console is visible and can offer Undo. A device starting another
+/// stream in between keeps its rate and the card can be refreshed later.
+pub fn adjust(h: &Shared, id: &str) -> Result<View> {
+    let _turn = h.transition().ok().context(GONE)?;
+    ensure!(lock(&h.sessions).idle(), GONE);
+    apply(h, id, Answer::Accept, true)
+}
+
+fn apply(h: &Shared, id: &str, answer: Answer, automatic: bool) -> Result<View> {
     ensure!(enabled(h), "Stream tips are turned off.");
     let mut tips = lock(&h.stream_tips.tips);
     let mut next = tips.clone();
     let clients = clients(h);
     let_go_of_outdated(h, &clients, &mut next);
+    let host_mark =
+        automatic.then(|| settings_mark(&h.config.read().unwrap_or_else(PoisonError::into_inner)));
     let here = here(h, &clients, &next);
     let (finding, client, (_, to_kbps)) = finding(h, &clients, &next, &here)
         .filter(|(finding, ..)| finding.id == id)
         .context(GONE)?;
-    ensure!(next.book.answer(id, answer, now()), GONE);
+    if automatic {
+        ensure!(can_adjust(h, client, &finding), GONE);
+        ensure!(next.book.accept_automatic(id, now()), GONE);
+    } else {
+        ensure!(next.book.answer(id, answer, now()), GONE);
+    }
     let limit = if answer == Answer::Accept {
         let from = own_limit(client);
         let to = if finding.missed {
             next.applied.take().context(GONE)?.previous
         } else {
             next.applied = Some(Applied {
+                id: uuid::Uuid::new_v4().to_string(),
                 device: client.uuid.clone(),
                 at: now(),
                 set_kbps: to_kbps,
@@ -438,6 +507,7 @@ pub fn answer(h: &Shared, id: &str, answer: Answer) -> Result<View> {
             device: client.uuid.clone(),
             from,
             to,
+            automatic_for: host_mark.map(|mark| (client.clone(), mark)),
         })
     } else {
         None
@@ -449,37 +519,47 @@ pub fn answer(h: &Shared, id: &str, answer: Answer) -> Result<View> {
 
 /// The owner is done with the card that offers Undo. The limit stays, and so does the check whether
 /// it helped.
-pub fn done(h: &Shared) -> Result<View> {
-    let mut tips = lock(&h.stream_tips.tips);
-    let mut next = tips.clone();
-    if let Some(applied) = &mut next.applied {
-        applied.seen = true;
-        commit(h, &mut tips, next, None)?;
-    }
-    Ok(look(h, &mut tips))
+pub fn done(h: &Shared, id: &str) -> Result<View> {
+    finish(h, id, false)
 }
 
 /// Takes back the limit the owner set on a tip: the device gets exactly what it had before. A
 /// limit changed since is the owner's and stays.
-pub fn undo(h: &Shared) -> Result<View> {
+pub fn undo(h: &Shared, id: &str) -> Result<View> {
+    finish(h, id, true)
+}
+
+/// Check the displayed change and commit its answer under the same lock. Two applications
+/// of the same tip can have the same device, bitrate and even second.
+fn finish(h: &Shared, id: &str, undo: bool) -> Result<View> {
     let mut tips = lock(&h.stream_tips.tips);
-    let applied = tips.applied.clone().context("There is nothing to undo.")?;
+    ensure!(enabled(h) && !id.is_empty(), GONE);
+    let applied = tips.applied.as_ref().filter(|a| a.id == id).context(GONE)?;
     let mut next = tips.clone();
-    next.let_go(now());
     let from = clients(h)
         .iter()
         .find(|client| client.uuid == applied.device)
         .and_then(own_limit);
     if from.as_ref().and_then(tips::kbps) != Some(applied.set_kbps) {
+        next.let_go(now());
         commit(h, &mut tips, next, None)?;
         bail!(CHANGED);
     }
-    let limit = Limit {
-        device: applied.device,
-        from,
-        to: applied.previous,
+    // A card already acknowledged, expired or superseded by a verdict is no longer active.
+    ensure!(look(h, &mut next).applied.is_some(), GONE);
+    let limit = if undo {
+        next.let_go(now());
+        Some(Limit {
+            device: applied.device.clone(),
+            from,
+            to: applied.previous.clone(),
+            automatic_for: None,
+        })
+    } else {
+        next.applied.as_mut().context(GONE)?.seen = true;
+        None
     };
-    commit(h, &mut tips, next, Some(limit))?;
+    commit(h, &mut tips, next, limit)?;
     Ok(look(h, &mut tips))
 }
 
@@ -508,6 +588,22 @@ fn save_limit(h: &Host, limit: Limit) -> Result<()> {
             .find(|client| client.uuid == limit.device)
             .context("This device is no longer paired.")?;
         ensure!(own_limit(client) == limit.from, CHANGED);
+        if let Some((expected, host_mark)) = &limit.automatic_for {
+            ensure!(
+                client.enabled
+                    && client.cert == expected.cert
+                    && client.extra.get("config_overrides")
+                        == expected.extra.get("config_overrides"),
+                CHANGED
+            );
+            // Do not wait on a simultaneous host configuration write while
+            // holding the pairing lock. The new choice always wins.
+            let config = h.config.try_read().ok().context(CHANGED)?;
+            ensure!(
+                config.stream_tips() && settings_mark(&config) == *host_mark,
+                CHANGED
+            );
+        }
         device_overrides::set_client_config_override(
             client,
             SETTING,

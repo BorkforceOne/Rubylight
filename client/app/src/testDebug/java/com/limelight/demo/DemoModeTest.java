@@ -218,8 +218,11 @@ public class DemoModeTest {
         DemoMetrics.update(context, (video, network, decode, statistics, compact, micro) -> {
             assertTrue(video.contains("AV1"));
             assertTrue(video.contains("FSR 1"));
-            assertTrue(statistics.toString().contains("FPS: 119.9 shown"));
-            assertTrue(compact.toString().startsWith("● 119.9 FPS · 8 ms RTT · 0.1% loss"));
+            assertTrue(video.contains("1920 × 1080"));
+            assertTrue(video.contains("119.90 fps"));
+            assertTrue(statistics.toString().startsWith("1920 × 1080 · "));
+            assertTrue(statistics.toString().contains("Frame rate · 119.9 fps shown"));
+            assertTrue(compact.toString().startsWith("● 119.9 fps · 8 ms RTT · 0.1% loss"));
             samples[0] = decode;
         }, 0);
         DemoMetrics.update(context, (video, network, decode, statistics, compact, micro) -> samples[1] = decode, 2);
@@ -253,14 +256,14 @@ public class DemoModeTest {
             assertTrue(overlay.getText().toString().contains("p95"));
             // Debug, then the compact line, then the six statistics lines.
             overlay.performLongClick();
-            assertTrue(overlay.getText().toString().startsWith("● 119.9 FPS"));
+            assertTrue(overlay.getText().toString().startsWith("● 119.9 fps"));
             assertFalse(overlay.getText().toString().contains("\n"));
             overlay.performLongClick();
             assertEquals(Integer.MAX_VALUE, overlay.getMaxLines());
             // Six stream lines, then the PC's CPU and GPU, as a Rubylight PC's hardware readings show them.
             String[] lines = overlay.getText().toString().split("\n");
             assertEquals(8, lines.length);
-            assertTrue(overlay.getText().toString().contains("FPS: 119.9 shown"));
+            assertTrue(overlay.getText().toString().contains("Frame rate · 119.9 fps shown"));
             assertTrue(lines[6], lines[6].startsWith("PC CPU: "));
             assertTrue(lines[7], lines[7].startsWith("AMD Radeon RX 7900 XT: "));
             assertFalse(overlay.getText().toString().contains("p95"));

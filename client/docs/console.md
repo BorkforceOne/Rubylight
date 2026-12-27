@@ -6,16 +6,17 @@ Home collects your games across PCs. The PC list shows connection status and the
 
 ## Games and Work
 
-When a paired Rubylight 8.0+ PC offers **Workstation Mode**, **Games** and **Work** appear side by side at the top of Home. Nightjar remembers the last tab separately for each PC and never auto-starts a stream when you switch views. If a host only offers games, the library opens directly.
+On a computer or Android device, **Work** opens a private Windows desktop for approved programs. If the paired PC offers Work, Nightjar shows **Games** and **Work** together. It remembers your last view for that PC. Switching views never starts a stream.
 
-- **Set up and grant access on the PC:** Pairing and gaming permissions never grant Work access. On Windows Pro or Enterprise, enable Workstation Mode in the Rubylight console under **Workstations → Set up**, then grant this device explicit Work permissions under **Workstations → Device access**.
-- **6-tab Work hub:** Manage sessions, launch and close multiple approved apps (or opt into **Full desktop** inside the child session with explicit viewer consent), resize/scale/rotate the child display, review audio/input/clipboard grants, browse and transfer files with resumable SHA-256 verification, and monitor performance.
-- **Instant safety teardown:** On Desktop, **`Ctrl+Alt+Shift+R`** always releases input locally. Detach, handoff, focus loss, or host revocation immediately wipes frames and audio and stops clipboard sync. What you copied from Work stays on your clipboard through a focus change or an input release and goes when you leave Work.
+- **Set up Work on the PC.** Pairing lets the devices connect. Even a device with **Everything** or **Host control** needs a separate grant for Work. On Windows Pro, Education or Enterprise, open **Work → Set up** in the Rubylight console, run the checks, add approved applications and choose **Enable & verify Work**.
+- **Choose access.** Under **Work → Device access**, select **Edit access** for this device. Choose **View**, **Control**, **Full access** or **Custom**, then **Save access**. Internet access always needs a separate choice under **Custom**. In Nightjar, open **Work → Devices** to check what the PC allows.
+- **Use Work.** Open approved apps, adjust the display or transfer files within the permissions the PC granted. Switching to **Full desktop** while others are watching needs approval for those viewers.
+- **Release control.** On desktop, press `Ctrl+Alt+Shift+R` to release input locally. Changing windows stops clipboard sync. Text you copied from Work stays on the clipboard through a focus change and is cleared when you leave Work.
 - **Ordinary Desktop stream:** For the Windows desktop already in use at the PC, choose **Desktop** under **Games**.
 
 ## Home
 
-On **Games**, the line above the title names the PC a game runs on. Choose **Resume** to return to it in one step. A green dot and **Running** under its cover mark a running game. Choose the picture to see details, or open the three dots for more actions. Quitting a running game requires confirmation.
+On **Games**, choose **Resume** to return to a running game. If the PC reports that another device is playing, Home names it, for example **Playing on Phone**, and offers **Continue here**. Choose it to [move the stream](#a-games-page) to this device. Open the cover for details or the three dots for more actions.
 
 If nothing is running, Home offers a recently played game or one from the library. You can still select **Play** when artwork is missing.
 
@@ -42,7 +43,7 @@ Phones, tablets and TVs keep their usual look until you change it.
 
 **A PC's own list** has a **Layout** and a **Card size** too, on Android in its options, the last button beside the PC's name: **Grid** for covers or **List** for a line per game, and small, medium or large covers. One choice counts for every PC, whatever streaming software it runs, and is separate from Home's. Until you choose a layout, a PC with up to six games shows them as a list and one with more as a grid. Small covers are the same setting as **Settings → App → Compact game grid**.
 
-**After the first pairing.** Once the first PC is paired, Home shows one card, **Set up for this device and** the PC's name, with what the automatic settings use for a stream to it: resolution, frame rate, bitrate, and HDR or SDR. The codec is chosen when the stream starts, and the card says so. The card shows while the three choices under **Settings → Recommended** are on Auto. A choice of your own there, or a codec forced in Video, makes the settings Custom, and the card stays away until they are on Auto again. Its close button puts it away for good. On Windows, Linux, macOS, iPhone and Apple TV the card reads **Everything is ready** instead: it says to choose a game and that nothing needs changing, shows on the PC's own page too, which pairing opens, and goes with the first stream. A device that already had a PC paired before this version does not get the card.
+**After the first pairing.** On Android, **Set up for this device** shows the resolution, frame rate, starting bitrate and HDR choice for the paired PC while you use Auto. Nightjar chooses the codec when you start playing. Open **Settings → Quick settings** to adjust the picture or sound. Video codecs are under **Expert**. On desktop, iPhone, iPad and Apple TV, **Everything is ready** invites you to choose a game. It goes away after the first stream.
 
 **Collections.** When a PC names collections (Steam collections, Playnite categories; Rubylight 3.7 or newer), **Group by** offers **Collection**: a row per collection by name, a game in several in each, then **No collection**. All games has a chip for each. Nothing needs setting up on the PC, and with no collections the option does not appear.
 
@@ -50,15 +51,21 @@ Phones, tablets and TVs keep their usual look until you change it.
 
 ## A game's page
 
-Select a game to see the PC it runs on and the settings the stream will use (resolution, frame rate, bitrate, and the profile layer that set each), then choose **Play** or **Resume**. If another game is running on that PC, the page says that playing this game will close it. **Quit game** closes it: through the host when the PC grants this device **Host control**, otherwise the classic way.
+Choose a cover for the game’s artwork, PC, play time and available clips. Choose **Play** or **Resume** to start. Open **Stream settings** to check the resolution, frame rate, bitrate and profile, or make a change for this game.
 
-Starting a game while another is running closes the running game only after you confirm a prompt that names both games. A cancelled prompt or a remembered launch never closes a game. When the host asks for confirmation before closing a game, Nightjar shows that question to you and starts the new game once you confirm. When another device plays the game that would close, the question names that device.
+**Starting a different game.** If the PC is already running a game, Nightjar names both games before it closes anything. If another device is playing, the question can name that device too. **Cancel** leaves the first game alone. **Quit game** closes it and starts the one you chose. Save your progress first. An automatic start never grants permission to close a game.
 
-Selecting a game another device is playing shows "<game> is playing on <device>" on hosts that offer it, with **Continue here** focused, **Stream here too** and **Cancel**, and says what each does to the stream there. **Continue here** asks for the PIN first where the PIN lock covers streams on this PC, then ends the other device's stream, leaves the game running and resumes it here; that device shows "Now playing on <device>" ("another device" when it may not read the PC's device list) with **Continue here** and **OK**, and doesn't reconnect by itself. Under the PIN lock Android's stream screen shows only **OK**: select the game again to take it back. If the move fails Nightjar says so and the game keeps running; if the new stream never comes, within 15 s (up to 60 s while its launch is pending), the game goes back to the first device, whose open prompt changes to "The game came back to this device" with **Resume** and **OK**. **Resume** asks for the PIN where the PIN lock covers streams on this PC. That device has 60 s to come back before a game set to close on disconnect closes. **Stream here too** starts a second stream beside the first. Other hosts, and a PC that doesn't answer within 1.5 s, start the stream without asking. So do autostart, the command line and Android's home-screen shortcuts, which start a stream beside the first as they always did. A device that only streamed beside the game reads that the game did not move, and is offered **Stream here too**.
+**Pause and play** keeps the first game in memory and starts the next one. On the PC, choose **Settings → Games → App behavior → Pause games → Allow from devices**. Leave the first stream so the game is idle, with nobody playing or watching it. The PC must support pausing that game, allow this device to pause it and have enough free memory for both. When you quit the second game, open the first and choose **Resume game**. If the PC can no longer keep both, Nightjar stops the switch without closing the first game.
+
+**Moving a game between devices.** Choose **Continue here** on Home or select a game that’s playing on another device. Confirm the move if asked and enter your Nightjar PIN if required. The stream ends on the other device and the game keeps running on the PC. **Stream here too** lets both devices watch the same game. Choose **Cancel** to leave things as they are.
+
+The first device shows where the stream went and stops trying to reconnect. If Android’s stream PIN lock is on, select the game again before taking it back. The PC can still require approval or limit who can join.
+
+If the transfer fails, the game keeps running. If the new stream never arrives, the game returns to the first device after 15 seconds, or up to a minute while the new stream is starting. Choose **Resume** there. Even if the game normally closes when you leave, Rubylight gives you a minute to return after a failed transfer.
 
 <a id="play-together"></a>
 
-**Play together.** On a PC whose host offers guests (`session.guests`, provided by Rubylight), **Stream here too** reads **Join**. What it does follows the PC's setting for joining a running game: by default this device streams beside the game with its own permissions, as **Stream here too** does elsewhere; with guests turned on it joins as a guest of the device playing, with the same picture and sound and its own controller on the PC. If the PC asks the player first, that device shows "<device> wants to join your game" with **Let in** and **Deny**; Rubylight waits up to 45 seconds for the answer and Nightjar up to 120 seconds for the host, and meanwhile this device says that it waits to be let in, and a refusal says what happened and what to do. The device playing manages its guests from **Guests** in the Control Center: what each may do (**View only**, **Controller**, or **Controller, keyboard and mouse**), **Give keyboard** and **Take back keyboard**, **Kick** and **Block**. The PC's side is in Rubylight's [Guests from other devices](https://github.com/RamazanKara/Rubylight/blob/main/docs/multiclient.md).
+**Play together.** On a PC whose host offers guests (`session.guests`, provided by Rubylight), **Stream here too** reads **Join**. What it does follows the PC's setting for joining a running game: by default this device streams beside the game with its own permissions, as **Stream here too** does elsewhere; with guests turned on it joins as a guest of the device playing, with the same picture and sound and its own controller on the PC. If the PC asks the player first, that device shows "<device> wants to join your game" with **Let in** and **Deny**; Rubylight waits up to 45 seconds for the answer and Nightjar up to 120 seconds for the host, and meanwhile this device says that it waits to be let in, and a refusal says what happened and what to do. The device playing manages its guests from **More → Guests** in the Control Center: what each may do (**View only**, **Controller**, or **Controller, keyboard and mouse**), **Give keyboard** and **Take back keyboard**, **Kick** and **Block**. The PC's side is in Rubylight's [Guests from other devices](https://github.com/RamazanKara/Rubylight/blob/main/docs/multiclient.md).
 
 When the host lists a game as not installed, **Play** is unavailable and the page says so, for example "Not installed on Living-room PC". A game the host cannot start says "Living-room PC can't start this game".
 
@@ -70,14 +77,22 @@ On a TV the page keeps the backdrop that Home showed for the game. The line abov
 
 ### Artwork and game info
 
-With your own keys in Settings → Advanced → Artwork and game info, Nightjar
-fills in what a PC leaves out, for any host:
+Nightjar shows the cover, play time, collections and last played date your PC
+provides. If the PC supplies a Steam app ID, choose **Get game info from Steam**
+on the game page to load more details without a developer key. This sends that
+ID directly to Steam, which also sees your public IP address. Nightjar keeps the
+answer on this device. Opening the page never starts a Steam search.
+
+For optional background lookups, search Settings for **SteamGridDB** or
+**IGDB**. You can also find a service you already use under **Expert →
+Artwork and game info**. Clear its fields to stop using it. Steam lookups
+still work if you remove a service or it stops answering.
 
 - **Covers from SteamGridDB** for games the PC has no cover for, or only a
   picture the host brings itself. A cover the PC or its launcher set always
-  wins. Games are found by their Steam app id when the PC gives one, else by
-  their name without trademark signs, editions and platform tags. Get a key in
-  your SteamGridDB profile's preferences. A missing cover is looked up where
+  wins. Games are found by their Steam app ID when the PC gives one, else by
+  their name without trademark signs, editions and platform tags. A SteamGridDB
+  key enables this service. A missing cover is looked up where
   the game shows, on Home and in All games too. While a PC is away, the
   computer shows the covers it already has and looks up none.
 - **Genres, themes and time to beat from IGDB** on a game's page, and **Genre**
@@ -89,10 +104,10 @@ Entries that are no games, such as Desktop and Steam Big Picture, are never
 looked up. They show a picture in Nightjar's own look, also in place of the
 grey one a host brings.
 
-Lookups run in the background, one at a time and at most four requests a
+These background lookups run one at a time and at most four requests a
 second, and are kept for 30 days (7 when nothing was found, an hour after a
-failure). On the computer the pictures take at most 512 MB; the longest unused
-go first. Without keys nothing is asked and nothing changes. Artwork is
+failure). On the computer the pictures take at most 512 MB. Nightjar removes
+the least recently used ones first. Artwork is
 provided by SteamGridDB and game facts by IGDB.com; IGDB's API is free for
 non-commercial use under the Twitch Developer Services Agreement.
 
@@ -110,7 +125,8 @@ Apple TV do not have it; they show a cover chosen on the PC.
 - **From this device** takes one of your pictures. Nightjar keeps a copy the
   size of a cover, without the place a photo was taken at. Android TV does not
   offer it.
-- **SteamGridDB** lists every cover it has for the game, with your own key.
+- **SteamGridDB** opens setup if you haven't enabled the service. With it
+  enabled, opening **Choose picture** requests covers for this game.
   **Search for another game** helps when the name found the wrong one or none.
 
 The picture shows wherever the cover does: on Home, in All games, on the game's
@@ -156,13 +172,15 @@ The device needs the **Can join co-op games** permission in the host's web UI. A
 
 ## Session and graphics
 
-Open the Control Center during a stream and choose **Session and graphics** on its PC page:
+Open the [Control Center](controls.md#the-control-center) during a stream. The first page shows the actions available now. **Quality** opens bitrate controls on compatible PCs. **More → PC → Session and graphics** shows what this PC offers.
 
-- **Session.** **Resume**, **Disconnect**, **End session** and **Quit game** (through the host with Host control).
+- **Session.** **Leave** stops this stream. **Leave and restore PC** also gives the PC its screen and sound back. Both keep the game open unless a rule closes it. **Quit game** asks to close the game and requires permission and confirmation.
 - **Connection.** The host, codec, resolution, frame rate and bitrate, and your link: Wi-Fi generation, band and speed, Ethernet or mobile data, with the round-trip time.
-- **Radeon graphics.** The AMD driver features the host exposes, such as Anti-Lag and Radeon Chill.
+- **Graphics settings.** On a supported Radeon PC, you can see driver features such as Anti-Lag and Radeon Chill.
 
 The menu queries the host only while it is open, and the Radeon state at most once a second, never on the video, audio or input paths.
+
+_The earlier menu below used different names for leaving a stream._
 
 <p align="center">
   <img src="assets/shots/session-and-graphics.webp" width="720" alt="Session and graphics over a stream: Resume, Disconnect, End session and Quit game, the connection, and Radeon Anti-Lag and Radeon Chill from the PC (demo)">
@@ -180,19 +198,29 @@ Each setting shows the state the host reports:
 | Not supported | A note that the GPU or driver does not support it |
 | Temporarily unavailable | The reason; Nightjar asks again |
 
-You can change a setting when the host marks it configurable, the device has **Host control**, and you own the running session. Grant Host control to the device in the host's web UI. After a change, the panel shows the value the host reads back. Changes made during a stream are reverted when the session ends (End session, Quit game, an expired grace period, unpairing or host shutdown), and the panel notes this next to the setting; **Disconnect** keeps the change until you resume or end the session. Settings this version of Nightjar does not recognize are still listed, drawn from their type. If the driver refuses a change, the reason appears next to the setting.
+To change a setting, the PC must mark it configurable, this device needs **Host control**, and you must own the running session. After a change, the panel shows the value the PC reports. **Leave** keeps your changes during the time the PC gives you to reconnect. **Leave and restore PC**, **Quit game**, an expired grace period, unpairing or shutting down the host restores the original values. If the driver refuses a change, the panel shows why.
 
 ## The launch curtain
 
 With a PC that offers it (Rubylight with **Launch curtain** on), the game's cover stays over the stream while the game starts, with the step it is at (Preparing PC, Starting game, Opening window, Focusing game), instead of showing the PC's desktop and store windows, and lifts once the game is in front. When a launcher wants you to sign in or is updating, or Windows needs administrator approval on the PC, a card says so with **Show PC screen**, which lifts the curtain so you can answer from this device, and **Cancel**. The curtain always lifts on its own: ten seconds after the picture starts without word from the PC, and in any case a minute after the launch. With other PCs the stream shows at once, as before.
 
-## Quick Suspend
+<a id="quick-suspend"></a>
 
-With a PC that has Quick Suspend turned on, **Suspend game** on the Control Center's Power page pauses the running game on the PC, and **Resume game**, in its place, picks it up again. While the game is paused, Nightjar says so. Only the device that started the game, or one with **Host control**, can pause it. When the PC won't pause a game, Nightjar says why: an anti-cheat runs on the PC (Nightjar names it), a protected program runs with the game, others are playing or watching along, the game is starting or stopping, or the PC has no game it can pause. On Android, **Auto Quick Suspend on sleep** pauses the game when the device goes to sleep; if the PC wouldn't, Nightjar says so once you're back and the device is unlocked, and names the anti-cheat if that was the reason.
+## Pause a game
+
+On the PC, turn on **Settings → Games → App behavior → Pause games → Allow from devices**. This is off by default. In Nightjar’s Control Center, choose **Pause** or **More → Power → Pause**. The game stops running temporarily and the stream stays open. Choose **Resume game** to continue. To keep the game paused while you go elsewhere, choose **Leave** after pausing.
+
+Only the device that started the game or one with **Host control** can pause it. Other players or viewers, a protected process, anti-cheat or a game still starting or stopping can prevent pausing. Nightjar shows the PC’s reason. Save progress before leaving a game paused.
+
+On Android, **Settings → Streaming → Pause on sleep** asks the PC to pause when you put the device to sleep and resume after you unlock it. Switching apps is separate. During a regular single-screen game you can [switch apps for up to two minutes](recovery-and-quality.md) without picture-in-picture. Video still uses data. Audio, microphone, input and clipboard sync pause until you return.
 
 ## Instant Replay
 
-With a Rubylight PC that has **Instant replay & clips** on (**Settings → Picture → Stream DVR and clips** in its console), the Control Center's Clips page has **Save clip**, which saves the last moments of the stream as a clip, and **Start recording**, which records until you choose **Stop recording**. Clips and recordings are saved on the PC. The page shows how many seconds are ready to save, or how long a recording has run, and a short notice confirms each saved clip with its length. When a clip can't be saved the notice says why, for example Stream DVR turned off on the PC, a PyroWave stream, audio passthrough in place of Opus, too little disk space on the PC, or a stream another device started. Without Stream DVR, Clips does not show.
+Turn on **Instant replay & clips** in the Rubylight console under **Settings → Picture → Stream DVR and clips**. In Nightjar, open **More → Clips**. **Save clip** saves the last moments on the PC. **Start recording** records until you choose **Stop recording**. The page shows how many seconds are available or how long the recording has run.
+
+After you play, look for new clips on your device or open the game page. **Share** opens the system share sheet on Android, iPhone and iPad. Android uses a temporary copy. On desktop, paste the copied file into another app. The original stays on the PC.
+
+The Clips section appears only where the PC offers it. A stream another device started, PyroWave, audio passthrough or insufficient disk space can prevent recording.
 
 ## Navigation
 
@@ -253,7 +281,7 @@ The PC must allow this device to view streams and launch apps. Turn on audio str
 
 ### PC and game menus on Windows and Linux
 
-The bar on top of every page lists **Games**, **PCs** and **Settings**, with **Work** beside Games when a PC offers it. At its end are the search (**Ctrl+K**), the PC button, **Help** and the button that closes Nightjar. Back from PCs or Settings returns to Home, or to PCs when Home is off. **Start** on a controller, or **Settings** in the bar, opens Settings over a library, game or PC page, and Back returns to that page. **Games** and **PCs** leave the page; while a file transfer runs there they ask first, as leaving cancels it. Settings opens on **Essentials**, the few choices most players need. The other sections are in the list on the left, some of them under **More settings**; a narrow window shows the list first and each section as a page of its own; see the [settings reference](settings.md#nightjar-for-windows-and-linux).
+The bar on top of every page lists **Games**, **PCs** and **Settings**, with **Work** beside Games when a PC offers it. At its end are the search (**Ctrl+K**), the PC button, **Help** and the button that closes Nightjar. Back from PCs or Settings returns to Home, or to PCs when Home is off. **Start** on a controller, or **Settings** in the bar, opens Settings over a library, game or PC page, and Back returns to that page. **Games** and **PCs** leave the page; while a file transfer runs there they ask first, as leaving cancels it. Settings opens on **Quick settings** for smoothness, picture, sound and controls. **Expert** holds the video codec and decoder choices. The other sections are in the list on the left, some of them under **More settings**; a narrow window shows the list first and each section as a page of its own; see the [settings reference](settings.md#nightjar-for-windows-and-linux).
 
 With two or more paired PCs, the PC button at the top opens a list of them; with one it opens that PC's options. **B** on Home offers to close Nightjar, with **Cancel** selected, and to shut down, restart or put to sleep the computer Nightjar runs on, whichever it supports (no Sleep on a Modern Standby PC), each after a confirmation.
 

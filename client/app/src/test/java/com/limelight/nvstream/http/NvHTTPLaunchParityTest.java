@@ -4,6 +4,7 @@ package com.limelight.nvstream.http;
 import com.limelight.nvstream.ConnectionContext;
 import com.limelight.nvstream.ConnectionStartup;
 import com.limelight.nvstream.StreamConfiguration;
+import com.limelight.nvstream.jni.Json;
 import com.limelight.preferences.HostDisplayChoice;
 import com.limelight.utils.ClipboardSync;
 
@@ -79,6 +80,17 @@ public class NvHTTPLaunchParityTest {
 
     private Query query(ConnectionContext context, boolean hdr) {
         return new Query(NvHTTP.getLaunchQuery(context, 42, hdr));
+    }
+
+    @Test
+    public void pauseAndPlayTravelsOnlyWithTheGuardedRequest() throws Exception {
+        ConnectionContext context = context("rubylight-serverinfo.xml");
+        assertFalse(Json.parseObject(NvHttpLaunch.buildLaunchRequestJson(context, 42, false)).has("pause_and_play"));
+        String guard = "d48bdc02-585f-4613-af1e-f29017932a82";
+        context.streamConfig = new StreamConfiguration.Builder().setPauseAndPlay(guard).build();
+        Json.Obj request = Json.parseObject(NvHttpLaunch.buildLaunchRequestJson(context, 42, false));
+        assertEquals(guard, request.getString("pause_and_play"));
+        assertFalse(request.optBoolean("confirm_replace", true));
     }
 
     @Test

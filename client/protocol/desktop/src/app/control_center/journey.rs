@@ -234,7 +234,7 @@ impl Menu {
             false,
             false,
             false,
-            self.overlay.menu.page != Page::Grid,
+            self.overlay.menu.page != Page::Grid || self.overlay.menu.more,
         );
         if step == MenuStep::Pass {
             return false;
@@ -280,6 +280,42 @@ impl Menu {
         )]);
         self.settle();
     }
+}
+
+#[test]
+fn more_is_one_level_down_and_returns_to_its_opener() {
+    let mut menu = Menu::new(false);
+    let visible = |menu: &Menu, label: &str| {
+        menu.tree
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some(label))
+    };
+    for label in [
+        "Quality",
+        "Shortcuts",
+        "More",
+        "Return to stream",
+        "Leave",
+        "Quit game",
+    ] {
+        menu.node(label);
+    }
+    menu.focus("Overlay");
+    for label in ["Quick", "Picture", "PC", "Power"] {
+        assert!(!visible(&menu, label), "hidden on the first page: {label}");
+    }
+    menu.click("More");
+    menu.click("PC");
+    menu.click("Back");
+    menu.focus("More");
+    menu.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(menu.overlay.menu.center.tab, Module::Pc);
+    menu.escape();
+    menu.focus("More");
+    assert!(menu.actions.is_empty() && menu.exits.is_empty());
 }
 
 #[test]
@@ -344,10 +380,11 @@ fn controller_commands_cancel_back_and_restore_the_chosen_row() {
 #[test]
 fn cancelling_a_nested_exit_keeps_the_command_question_and_its_original_index() {
     let mut menu = Menu::new(true);
+    menu.click("More");
     menu.click("PC");
     menu.click("PC commands");
     menu.click(LONG);
-    menu.click("Leave and quit");
+    menu.click("Quit game");
     menu.focus("Cancel");
     menu.click("Cancel");
     assert!(menu.actions.is_empty() && menu.exits.is_empty());
@@ -383,7 +420,7 @@ fn clicking_shortcuts_then_escape_or_back_restores_the_card() {
 #[test]
 fn ordinary_disconnect_is_direct_but_quit_requires_an_explicit_confirmation() {
     let mut menu = Menu::new(false);
-    menu.click("Disconnect");
+    menu.click("Leave");
     assert_eq!(menu.exits, [Leave::Disconnect]);
     let mut menu = Menu::new(false);
     menu.click("Quit game");
@@ -397,6 +434,23 @@ fn ordinary_disconnect_is_direct_but_quit_requires_an_explicit_confirmation() {
     menu.focus("Quit game");
     menu.key(Key::Enter, Modifiers::NONE);
     assert_eq!(menu.exits, [Leave::Exit(HostExit::QuitApp)]);
+}
+
+#[test]
+fn quitting_cannot_be_confirmed_after_the_session_withdraws_that_action() {
+    let mut menu = Menu::new(false);
+    menu.click("Quit game");
+    menu.key(Key::ArrowRight, Modifiers::NONE);
+    menu.focus("Quit game");
+    menu.dock.footer.retain(|id| *id != "quit_game");
+    menu.key(Key::Enter, Modifiers::NONE);
+    assert!(menu.exits.is_empty());
+    assert_eq!(menu.overlay.menu.page, Page::Grid);
+    // The button binding still names the old action. It cannot reopen the question.
+    menu.overlay.menu.hotkey = Some(Hotkey::X);
+    menu.frame(Vec::new());
+    assert_eq!(menu.overlay.menu.page, Page::Grid);
+    assert!(menu.exits.is_empty());
 }
 
 #[test]
@@ -414,10 +468,10 @@ fn controller_disconnect_and_quit_on_leave_never_bypass_cancel() {
             let exits: Vec<_> = labels
                 .filter_map(|label| {
                     let name = label.split(", ").next()?;
-                    matches!(name, "Disconnect" | "Quit game" | "Leave and quit").then_some(name)
+                    matches!(name, "Leave" | "Quit game").then_some(name)
                 })
                 .collect();
-            assert_eq!(exits, ["Leave and quit"]);
+            assert_eq!(exits, ["Quit game"]);
             // A separately assigned Quit button is still bound, and still asks first.
             menu.button(SDL_GAMEPAD_BUTTON_WEST);
             menu.focus("Cancel");
@@ -427,17 +481,13 @@ fn controller_disconnect_and_quit_on_leave_never_bypass_cancel() {
         menu.button(SDL_GAMEPAD_BUTTON_NORTH);
         assert_eq!(
             menu.overlay.menu.title(auto_quit),
-            if auto_quit {
-                "Leave and quit"
-            } else {
-                "Disconnect"
-            }
+            if auto_quit { "Quit game" } else { "Leave" }
         );
         menu.focus("Cancel");
         menu.button(SDL_GAMEPAD_BUTTON_EAST);
         menu.focus("Overlay");
         if auto_quit {
-            menu.click("Leave and quit");
+            menu.click("Quit game");
         } else {
             menu.button(SDL_GAMEPAD_BUTTON_NORTH);
         }
@@ -450,11 +500,7 @@ fn controller_disconnect_and_quit_on_leave_never_bypass_cancel() {
         menu.button(SDL_GAMEPAD_BUTTON_NORTH);
         menu.focus("Cancel");
         menu.access(
-            if auto_quit {
-                "Leave and quit"
-            } else {
-                "Disconnect"
-            },
+            if auto_quit { "Quit game" } else { "Leave" },
             accesskit::Action::Click,
         );
         assert_eq!(menu.exits, [Leave::Disconnect]);
@@ -473,11 +519,7 @@ fn abandoning_an_exit_keeps_the_unfinished_shortcut() {
         menu.settle();
         let draft = menu.overlay.menu.page.clone();
         assert!(matches!(&draft, Page::Editor(draft) if draft.name == "Quick chat"));
-        menu.click(if auto_quit {
-            "Leave and quit"
-        } else {
-            "Quit game"
-        });
+        menu.click("Quit game");
         menu.focus("Cancel");
         if auto_quit {
             menu.escape();

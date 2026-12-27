@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_network_grace">Network dropout timeout</string>
-    <string name="summary_network_grace">How long to wait during a network outage before ending the stream. Raise if brief drops disconnect you; the PC timeout must match.</string>
+    <string name="summary_network_grace">How long to keep trying when the network drops. The PC must allow the same wait.</string>
     <string name="network_grace_off">Off (10 seconds)</string>
     <string name="network_grace_15">15 seconds</string>
     <string name="network_grace_20">20 seconds</string>

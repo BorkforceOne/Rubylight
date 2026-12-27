@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Jiroskop hassasiyeti</string>
     <string name="touch_gyro_accel">Jiroskop ivmesi</string>
     <string name="touch_gyro_forwarded">Jiroskopla nişan alma duraklatıldı. Cihazın jiroskopu zaten kumanda hareketleri için kullanılıyor.</string>
-    <string name="touch_gyro_unavailable">Jiroskopla nişan alma kullanılamıyor. Çalışan bir jiroskop bulunamadı.</string>
+    <string name="touch_gyro_unavailable">Bu cihazda nişan almak için çalışan bir jiroskop yok.</string>
 </resources>

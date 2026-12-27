@@ -409,7 +409,7 @@ public class WorkViewersViewTest {
                 assertEquals("Viewer visit must not contact the host", calls,
                         transport.calls.size());
                 assertNotNull(state.lastError());
-                assertTrue(state.lastError().contains("active controller"));
+                assertEquals("Only the device in control can manage viewers.", state.lastError());
             } finally {
                 views.dispose();
             }

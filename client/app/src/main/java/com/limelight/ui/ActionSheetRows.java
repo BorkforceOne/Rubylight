@@ -288,10 +288,17 @@ final class ActionSheetRows {
         shownParams.setMarginStart(spacing);
         line.addView(shown, shownParams);
         row.addView(line);
+        addSliderTrack(context, row, label, slider);
+        group.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return shown;
+    }
+
+    static void addSliderTrack(Context context, LinearLayout row, CharSequence label, StepSlider slider) {
+        boolean tv = ControlCenterCards.television(context);
         slider.setRingOnRow();
         slider.setContentDescription(label);
         // The track starts under the name: the slider keeps a margin for its thumb that the row need not pay twice.
-        int sliderHeight = tv ? Math.round(res.getDisplayMetrics().density * 32) : LinearLayout.LayoutParams.WRAP_CONTENT;
+        int sliderHeight = tv ? Math.round(context.getResources().getDisplayMetrics().density * 32) : LinearLayout.LayoutParams.WRAP_CONTENT;
         if (tv) {
             slider.setPadding(slider.getPaddingLeft(), 0, slider.getPaddingRight(), 0);
         }
@@ -300,8 +307,6 @@ final class ActionSheetRows {
         sliderParams.setMarginStart(-slider.getTrackSidePadding());
         sliderParams.setMarginEnd(-slider.getTrackSidePadding());
         row.addView(slider, sliderParams);
-        group.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        return shown;
     }
 
     static MaterialButton wrapPageAction(android.view.ViewGroup content, Context context, MaterialButton button, int spacing) {

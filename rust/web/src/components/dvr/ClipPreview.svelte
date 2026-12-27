@@ -3,6 +3,7 @@
    * A saved clip played in the browser, in a dialog: the host serves it as `video/mp4` with range
    * requests, so the player can seek. The video loads only while the dialog is open.
    */
+  import ShareClip from './ShareClip.svelte';
   import Button from '../Button.svelte';
   import Dialog from '../Dialog.svelte';
   import { clipDownloadUrl, clipVideoUrl, type ClipSummary } from '../../lib/api';
@@ -32,7 +33,7 @@
     {/if}
   {/if}
   {#snippet actions()}
-    {#if clip}<Button icon="download" href={clipDownloadUrl(clip.id)}>Download</Button>{/if}
+    {#if clip}{#key clip.id}<ShareClip {clip} />{/key}<Button icon="download" href={clipDownloadUrl(clip.id)}>Download</Button>{/if}
     <Button variant="primary" onclick={() => { open = false; clip = null; }}>Close</Button>
   {/snippet}
 </Dialog>

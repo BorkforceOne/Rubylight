@@ -5,7 +5,7 @@
     <string name="host_profile_width">宽度</string>
     <string name="host_profile_height">高度</string>
     <string name="host_profile_native">屏幕尺寸（跟随此屏幕）</string>
-    <string name="host_profile_refresh">帧率（FPS）</string>
+    <string name="host_profile_refresh">帧率（fps）</string>
     <string name="host_profile_bitrate">码率（Mbps）</string>
     <string name="host_profile_scale">电脑渲染分辨率 (%)</string>
     <string name="host_profile_hdr">HDR</string>
@@ -13,7 +13,7 @@
     <string name="host_profile_saved">已保存电脑串流设置</string>
     <string name="host_profile_reset_done">此电脑现在使用适用于所有电脑的设置</string>
     <string name="host_profile_invalid_number">请输入 %1$d 到 %2$d 之间的整数</string>
-    <string name="host_profile_invalid_refresh">请输入 1–1000 FPS，最多两位小数</string>
+    <string name="host_profile_invalid_refresh">请输入 1–1000 fps，最多两位小数</string>
     <string name="host_profile_invalid_bitrate">请输入 0.5–%1$d Mbps</string>
     <string-array name="host_profile_codecs">
         <item>自动</item>

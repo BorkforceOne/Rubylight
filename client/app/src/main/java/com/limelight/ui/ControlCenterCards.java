@@ -286,6 +286,15 @@ final class ControlCenterCards {
      */
     static TextView sliderCard(Context context, LinearLayout content, CharSequence label, CharSequence value,
                                StepSlider slider, int windowHeightDp) {
+        LinearLayout card = sliderTile(context, content, windowHeightDp);
+        int gap = context.getResources().getDimensionPixelSize(R.dimen.control_center_gap);
+        TextView shown = ActionSheetRows.addSliderRow(context, card, label, value, slider, gap);
+        // The tile takes the ring, without a second ring along the edge of the inner row.
+        card.getChildAt(card.getChildCount() - 1).setBackground(null);
+        return shown;
+    }
+
+    static LinearLayout sliderTile(Context context, LinearLayout content, int windowHeightDp) {
         Resources res = context.getResources();
         int gap = res.getDimensionPixelSize(R.dimen.control_center_gap);
         LinearLayout card = new LinearLayout(context);
@@ -294,11 +303,7 @@ final class ControlCenterCards {
         card.setMinimumHeight(cardHeight(context, windowHeightDp));
         card.setClipChildren(false);
         card.setBackground(new Tint(context, Tint.Kind.CARD, res.getDimension(R.dimen.nj_radius_tile)));
-        TextView shown = ActionSheetRows.addSliderRow(context, card, label, value, slider, gap);
-        // The tile is the one surface here: it takes the slider's focus and its ring, not the row inside it, whose ring lay on the
-        // tile's own edge.
         card.setAddStatesFromChildren(true);
-        card.getChildAt(card.getChildCount() - 1).setBackground(null);
         // The tile's own inset, less what the slider's row brings.
         int side = res.getDimensionPixelSize(R.dimen.control_center_card_pad) - gap;
         card.setPadding(side, 0, side, 0);
@@ -306,7 +311,7 @@ final class ControlCenterCards {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         if (content.getChildCount() > 0) params.topMargin = gap;
         content.addView(card, params);
-        return shown;
+        return card;
     }
 
     /** What a pad calls its shoulder triggers: left first (L2/R2 Sony, ZL/ZR Nintendo, LT/RT default). */

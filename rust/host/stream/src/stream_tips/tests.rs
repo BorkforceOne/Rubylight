@@ -117,7 +117,10 @@ fn a_tip_is_applied_to_the_one_device_and_undone_to_nothing() {
 
     let after = answer(h, &tip.id, Answer::Accept).unwrap();
     assert_eq!(after.tip, None);
-    assert_eq!(after.applied.unwrap().kbps, 55_000);
+    let change = after.applied.unwrap();
+    assert_eq!(change.kbps, 55_000);
+    assert!(!change.id.is_empty());
+    assert_ne!(change.id, tip.id);
     assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
     let saved = std::fs::read_to_string(&h.paired_path).unwrap();
     assert!(saved.contains("55000"), "saved, not only in memory");
@@ -125,25 +128,22 @@ fn a_tip_is_applied_to_the_one_device_and_undone_to_nothing() {
     let tips = Tips::parse(&std::fs::read(tv.file()).unwrap());
     assert_eq!(tips.applied.unwrap().previous, None);
 
-    assert_eq!(undo(h).unwrap(), View::default());
+    assert_eq!(undo(h, &change.id).unwrap(), View::default());
     assert_eq!(tv.overrides(), None, "as if it had never been there");
-    assert!(undo(h).is_err());
+    assert!(undo(h, &change.id).is_err());
 }
 
 #[test]
 fn ok_puts_the_card_away_and_leaves_the_change_and_its_check() {
     let tv = Tv::new();
     let h = &tv.f.host;
-    assert_eq!(done(h).unwrap(), View::default(), "nothing to put away");
+    assert!(done(h, "gone").is_err());
     let tip = tv.tip_since(6);
-    assert!(
-        answer(h, &tip.id, Answer::Accept)
-            .unwrap()
-            .applied
-            .is_some()
-    );
+    let change = answer(h, &tip.id, Answer::Accept).unwrap().applied.unwrap();
     let limit = tv.overrides();
-    assert_eq!(done(h).unwrap(), View::default());
+    assert_eq!(done(h, &change.id).unwrap(), View::default());
+    assert!(done(h, &change.id).is_err());
+    assert!(undo(h, &change.id).is_err());
     assert_eq!(view(h), View::default());
     let saved = Tips::parse(&std::fs::read(tv.file()).unwrap());
     assert!(saved.applied.is_some_and(|applied| applied.seen));
@@ -162,9 +162,12 @@ fn undo_brings_back_exactly_the_limit_before() {
         let tv = Tv::new();
         tv.set(before.clone());
         let tip = tv.tip();
-        answer(&tv.f.host, &tip.id, Answer::Accept).unwrap();
+        let change = answer(&tv.f.host, &tip.id, Answer::Accept)
+            .unwrap()
+            .applied
+            .unwrap();
         assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
-        undo(&tv.f.host).unwrap();
+        undo(&tv.f.host, &change.id).unwrap();
         assert_eq!(tv.overrides(), Some(json!({"max_bitrate": before})));
     }
 }
@@ -174,9 +177,9 @@ fn undo_refuses_after_a_newer_change_and_leaves_it() {
     let tv = Tv::new();
     let h = &tv.f.host;
     let tip = tv.tip();
-    answer(h, &tip.id, Answer::Accept).unwrap();
+    let change = answer(h, &tip.id, Answer::Accept).unwrap().applied.unwrap();
     tv.set(json!(70_000));
-    let refused = undo(h).unwrap_err();
+    let refused = undo(h, &change.id).unwrap_err();
     assert_eq!(refused.to_string(), CHANGED);
     assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 70_000})));
     assert_eq!(view(h), View::default());
@@ -187,13 +190,15 @@ fn a_change_that_did_not_help_offers_the_way_back() {
     let tv = Tv::new();
     let h = &tv.f.host;
     let tip = tv.tip_since(6);
-    answer(h, &tip.id, Answer::Accept).unwrap();
+    let change = answer(h, &tip.id, Answer::Accept).unwrap().applied.unwrap();
     tv.answered_five_days_ago();
     for days_ago in (0..4).rev() {
         tv.stream(days_ago, Some(120));
     }
     let back = view(h).tip.unwrap();
     assert!(back.missed);
+    assert!(undo(h, &change.id).is_err());
+    assert!(done(h, &change.id).is_err());
     assert_eq!((back.from_kbps, back.to_kbps), (55_000, 80_000));
     assert_eq!(
         answer(h, &back.id, Answer::Accept).unwrap(),
@@ -321,10 +326,202 @@ fn turning_the_tips_off_deletes_them() {
 
 #[test]
 fn the_housekeeping_tick_counts_seconds_with_lost_pictures() {
-    let tips = StreamTips::load(&std::env::temp_dir().join("no-such-profile"), true);
+    let tips = StreamTips::load(&std::env::temp_dir().join("no-such-profile"));
     for total in [0, 0, 3, 3, 4, 4] {
         tips.sample("a", total);
     }
     // Three pictures lost in one second are one such second.
     assert_eq!(lock(&tips.lost)["a"], (4, 2));
+}
+
+#[test]
+fn auto_needs_a_visible_offer_and_can_be_undone_after_a_restart() {
+    let tv = Tv::new();
+    let h = &tv.f.host;
+    let tip = tv.tip();
+    assert!(tip.automatic);
+    assert_eq!(tv.overrides(), None, "a read never changes the device");
+    let changed = adjust(h, &tip.id).unwrap().applied.unwrap();
+    assert!(changed.automatic);
+    assert_eq!(changed.kbps, 55_000);
+    assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
+    assert!(adjust(h, &tip.id).is_err());
+    let saved = Tips::parse(&std::fs::read(tv.file()).unwrap());
+    assert!(saved.book.automatic_trial());
+    *lock(&h.stream_tips.tips) = saved;
+    assert_eq!(view(h).applied.as_ref(), Some(&changed));
+    assert_eq!(undo(h, &changed.id).unwrap(), View::default());
+    assert_eq!(tv.overrides(), None);
+    assert!(!lock(&h.stream_tips.tips).book.automatic_trial());
+}
+
+#[test]
+fn stale_actions_cannot_touch_a_replacement_even_at_the_same_rate_and_time() {
+    for other_device in [false, true] {
+        let mut tv = Tv::new();
+        let h = &tv.f.host;
+        let first = adjust(h, &tv.tip().id).unwrap().applied.unwrap();
+        let at = lock(&h.stream_tips.tips).applied.as_ref().unwrap().at;
+        // Turning tips off clears the book and its automatic limit. A new trial can
+        // now repeat even the very same offer while another tab still has the old card.
+        disable(&tv);
+        h.config
+            .write()
+            .unwrap()
+            .values
+            .insert("stream_tips".into(), "true".into());
+        if other_device {
+            tv.client.uuid = "tablet".into();
+            tv.client.name = "Tablet".into();
+            h.paired.write().unwrap().clients[0] = tv.client.clone();
+        }
+        let offer = tv.tip();
+        let current = adjust(h, &offer.id).unwrap().applied.unwrap();
+        lock(&h.stream_tips.tips).applied.as_mut().unwrap().at = at;
+        assert_eq!(current.kbps, first.kbps);
+        assert_ne!(current.id, first.id);
+        let saved = std::fs::read(tv.file()).unwrap();
+        for id in ["", &offer.id, &first.id] {
+            assert!(undo(h, id).is_err());
+            assert!(done(h, id).is_err());
+        }
+        assert_eq!(std::fs::read(tv.file()).unwrap(), saved);
+        assert_eq!(view(h).applied.as_ref(), Some(&current));
+        assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
+        assert_eq!(undo(h, &current.id).unwrap(), View::default());
+        assert_eq!(tv.overrides(), None);
+    }
+}
+
+#[test]
+fn a_saved_change_without_an_id_gets_one_on_first_view_and_keeps_its_previous_limit() {
+    let tv = Tv::new();
+    let h = &tv.f.host;
+    tv.set(json!("90000"));
+    let old = answer(h, &tv.tip().id, Answer::Accept)
+        .unwrap()
+        .applied
+        .unwrap();
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(tv.file()).unwrap()).unwrap();
+    saved["applied"].as_object_mut().unwrap().remove("id");
+    write_json(&tv.file(), &saved).unwrap();
+    *lock(&h.stream_tips.tips) = Tips::parse(&std::fs::read(tv.file()).unwrap());
+    assert!(undo(h, "").is_err());
+    assert!(done(h, "").is_err());
+    let change = view(h).applied.unwrap();
+    assert!(!change.id.is_empty());
+    assert_ne!(change.id, old.id);
+    *lock(&h.stream_tips.tips) = Tips::parse(&std::fs::read(tv.file()).unwrap());
+    assert_eq!(view(h).applied.as_ref(), Some(&change));
+    undo(h, &change.id).unwrap();
+    assert_eq!(tv.overrides(), Some(json!({"max_bitrate": "90000"})));
+}
+
+#[test]
+fn auto_leaves_fixed_rates_and_personal_limits_for_the_player() {
+    for (key, value) in [("bitrate_adaptation", "off"), ("max_bitrate", "100000")] {
+        let tv = Tv::new();
+        let h = &tv.f.host;
+        h.config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+        let tip = tv.tip();
+        assert!(!tip.automatic);
+        assert!(adjust(h, &tip.id).is_err());
+        assert_eq!(tv.overrides(), None);
+        let change = answer(h, &tip.id, Answer::Accept).unwrap().applied.unwrap();
+        assert!(!change.automatic);
+    }
+    let tv = Tv::new();
+    tv.set(json!(90_000));
+    let tip = tv.tip();
+    assert!(!tip.automatic);
+    assert!(adjust(&tv.f.host, &tip.id).is_err());
+    assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 90_000})));
+}
+
+#[test]
+fn auto_rechecks_new_streams_and_preferences_after_the_card_loaded() {
+    let tv = Tv::new();
+    let h = &tv.f.host;
+    let tip = tv.tip();
+    let live = tv.f.session(tv.client.clone(), Role::Stream);
+    assert!(adjust(h, &tip.id).is_err());
+    lock(&h.sessions).active.remove(&live.launch.id);
+    let transition = h.transition().unwrap();
+    assert!(adjust(h, &tip.id).is_err());
+    drop(transition);
+    assert_eq!(tv.overrides(), None);
+    tv.set(json!(70_000));
+    assert!(adjust(h, &tip.id).is_err());
+    assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 70_000})));
+}
+
+fn disable(tv: &Tv) {
+    let h = &tv.f.host;
+    h.config
+        .write()
+        .unwrap()
+        .values
+        .insert("stream_tips".into(), "false".into());
+    settings_saved(h);
+}
+
+#[test]
+fn disabling_tips_restores_only_the_unchanged_automatic_limit() {
+    for case in ["auto", "manual", "edited"] {
+        let tv = Tv::new();
+        let h = &tv.f.host;
+        let tip = tv.tip();
+        if case == "manual" {
+            answer(h, &tip.id, Answer::Accept).unwrap();
+        } else {
+            adjust(h, &tip.id).unwrap();
+        }
+        if case == "edited" {
+            tv.set(json!(39_000));
+        }
+        disable(&tv);
+        let expected = match case {
+            "auto" => None,
+            "edited" => Some(json!({"max_bitrate": 39_000})),
+            _ => Some(json!({"max_bitrate": 55_000})),
+        };
+        assert_eq!(tv.overrides(), expected, "{case}");
+        assert!(!tv.file().exists());
+        assert_eq!(view(h), View::default());
+    }
+}
+
+#[test]
+fn startup_finishes_disabling_tips_after_a_failed_device_save() {
+    let tv = Tv::new();
+    let h = &tv.f.host;
+    let tip = tv.tip();
+    adjust(h, &tip.id).unwrap();
+    let paired = &h.paired_path;
+    let saved = std::fs::read(paired).unwrap();
+    std::fs::remove_file(paired).unwrap();
+    std::fs::create_dir_all(paired.join("child")).unwrap();
+    disable(&tv);
+    assert_eq!(view(h), View::default());
+    assert!(tv.file().exists(), "even a read keeps the Undo record");
+    assert_eq!(tv.overrides(), Some(json!({"max_bitrate": 55_000})));
+    std::fs::remove_dir_all(paired).unwrap();
+    std::fs::write(paired, saved).unwrap();
+    std::fs::write(&h.config_path, "stream_tips = false\n").unwrap();
+    let restarted = Host::load(h.directory.clone(), h.assets.clone(), None).unwrap();
+    assert_eq!(clients(&restarted).len(), 1);
+    assert_eq!(own_limit(&clients(&restarted)[0]), None);
+    assert!(!tv.file().exists());
+    // A later manual limit must survive a second restart.
+    let mut state = restarted.paired.write().unwrap();
+    device_overrides::set_client_config_override(&mut state.clients[0], SETTING, json!(42_000))
+        .unwrap();
+    state.save(&restarted.paired_path).unwrap();
+    drop(state);
+    let next = Host::load(h.directory.clone(), h.assets.clone(), None).unwrap();
+    assert_eq!(own_limit(&clients(&next)[0]), Some(json!(42_000)));
 }

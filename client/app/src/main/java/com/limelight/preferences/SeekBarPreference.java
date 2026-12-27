@@ -320,18 +320,19 @@ public class SeekBarPreference extends DialogPreference
 
     @Override
     protected View onCreateDialogView() {
-        LinearLayout layout = new LinearLayout(context);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(16), dp(8), dp(16), dp(8));
+        LinearLayout body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(8), dp(16), dp(8));
 
         if (dialogMessage != null) {
             TextView message = new TextView(context);
             message.setTextAppearance(context, R.style.TextAppearance_Nightjar_Body);
             message.setPadding(dp(8), 0, dp(8), dp(8));
             message.setText(dialogMessage);
-            layout.addView(message);
+            body.addView(message);
         }
 
+        LinearLayout layout = sliderPanel(body);
         valueText = new TextView(context);
         valueText.setGravity(Gravity.CENTER_HORIZONTAL);
         valueText.setTextAppearance(context, R.style.TextAppearance_Nightjar_Display);
@@ -389,16 +390,22 @@ public class SeekBarPreference extends DialogPreference
             }
         }
 
-        if (shouldPersist()) {
-            currentValue = getPersistedInt(defaultValue);
-        }
-
+        currentValue = startingValue();
         setUpScale(seekBar);
         showDialogValue(clamp(currentValue, minValue, maxValue));
 
         ScrollView scroll = new ScrollView(context);
-        scroll.addView(layout);
+        scroll.addView(body);
         return scroll;
+    }
+
+    /** A combined setting can group the slider and its presets below a mode picker. */
+    protected LinearLayout sliderPanel(LinearLayout body) {
+        return body;
+    }
+
+    protected int startingValue() {
+        return shouldPersist() ? getPersistedInt(defaultValue) : currentValue;
     }
 
     @Override
@@ -441,8 +448,16 @@ public class SeekBarPreference extends DialogPreference
     }
 
     /** The stored value, or the highest one offered now: a bitrate chosen for PyroWave stays stored while another codec takes less. */
-    private int shownValue() {
-        return Math.min(shouldPersist() ? getPersistedInt(defaultValue) : currentValue, maxValue);
+    protected int shownValue() {
+        return Math.min(startingValue(), maxValue);
+    }
+
+    protected void acceptValue(int value) {
+        if (value != shownValue() && callChangeListener(value)) {
+            currentValue = value;
+            persistInt(value);
+            notifyChanged();
+        }
     }
 
     @Override
@@ -450,12 +465,6 @@ public class SeekBarPreference extends DialogPreference
         UiHelper.showDialog(context, new NavigationDialogBuilder(context)
                 .setTitle(getTitle()).setView(onCreateDialogView())
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    if (dialogValue != shownValue() && callChangeListener(dialogValue)) {
-                        currentValue = dialogValue;
-                        persistInt(dialogValue);
-                        notifyChanged();
-                    }
-                }).create());
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> acceptValue(dialogValue)).create());
     }
 }

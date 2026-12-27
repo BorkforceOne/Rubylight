@@ -29,7 +29,7 @@ export const settings: Setting[] = [
   {
     key: 'adapter_pnp_id',
     label: 'Graphics card device ID',
-    description: 'Windows device ID to pick between two identical GPUs. Leave empty for normal setups; overrides Graphics card when set.',
+    description: 'A Windows device ID distinguishes identical GPUs and takes priority over Graphics card.',
     category: 'encoders',
     group: 'Encoder',
     control: { kind: 'text', placeholder: 'PCI\\VEN_1002&DEV_744C&...', mono: true },
@@ -206,7 +206,7 @@ export const settings: Setting[] = [
     key: 'amd_ltr_frames',
     label: 'Long-term reference frames',
     description: 'Keep older frames to recover from packet loss with less data. Set this to 0 if a device freezes during recovery.',
-    details: 'Applies to H.264, HEVC, and AV1 (default 4). Can be overridden per device under Devices.',
+    details: 'Applies to H.264, HEVC, and AV1 (default 4). Choose a custom value for each device under Devices.',
     category: 'encoders',
     group: 'AMD AMF',
     control: { kind: 'number', min: 0, max: 4, step: 1, unit: 'frames' },

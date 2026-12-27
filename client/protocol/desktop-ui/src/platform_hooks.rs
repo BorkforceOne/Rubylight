@@ -53,6 +53,10 @@ pub enum MenuNavButton {
     Other,
 }
 
+/// A touch menu can use a native action sheet. None falls back to the shared popover.
+#[cfg(any(target_os = "ios", test))]
+pub type GameSheet = fn(u64, &str, &[(&str, bool)], &str) -> Option<crate::ui::MenuOutcome>;
+
 /// Factory hook that opens the persistent cryptographic PIN store under a data directory.
 pub type PinStoreHook = fn(&Path) -> Arc<dyn PinStoreBackend>;
 
@@ -80,6 +84,8 @@ pub struct PlatformHooks {
     pub local_day: fn(u64) -> i64,
     /// Puts text on the system clipboard; false when this session has none (a tty, KMSDRM, webOS).
     pub copy_text: fn(&str) -> bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub game_sheet: GameSheet,
     /// Available OS audio playback device names for the Audio output device picker.
     pub audio_playback_devices: fn() -> Vec<String>,
     /// Available OS audio recording device names for the Microphone device picker.
@@ -121,6 +127,8 @@ const DEFAULT_HOOKS: PlatformHooks = PlatformHooks {
     copy_text: |_| true,
     #[cfg(not(test))]
     copy_text: |_| false,
+    #[cfg(any(target_os = "ios", test))]
+    game_sheet: |_, _, _, _| None,
     audio_playback_devices: Vec::new,
     audio_recording_devices: Vec::new,
     reduces_motion: || false,

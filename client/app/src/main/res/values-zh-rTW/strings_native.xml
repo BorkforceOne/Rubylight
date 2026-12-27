@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">紋理過濾品質</string>
     <string name="native_group_nvidia_anisotropic_filtering">非等向性過濾</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">最低 FPS</string>
-    <string name="native_field_max_fps">最高 FPS</string>
+    <string name="native_field_min_fps">最低影格率</string>
+    <string name="native_field_max_fps">最高影格率</string>
     <string name="native_field_fps">影格率</string>
     <string name="native_field_min_resolution">最低解析度</string>
     <string name="native_field_sharpness">銳利度</string>

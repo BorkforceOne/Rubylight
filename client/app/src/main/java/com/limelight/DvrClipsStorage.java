@@ -60,6 +60,7 @@ public final class DvrClipsStorage {
      */
     static void deleteLeftovers(Context context) {
         deleteLeftovers(stagingDir(context), "");
+        deleteLeftovers(new File(context.getCacheDir(), "clip-shares"), "clip-");
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             File movies = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
             if (movies != null) {
@@ -241,6 +242,18 @@ public final class DvrClipsStorage {
             context.getContentResolver().delete(uri, null, null);
         } catch (RuntimeException ignored) {
         }
+    }
+
+    /** Share is private and temporary. Only Save or Save and share puts a copy in Movies. */
+    static Uri prepareShare(Context context, File staged) throws IOException {
+        File dir = new File(context.getCacheDir(), "clip-shares");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("No clip share directory");
+        // A Windows test host cannot rename over a pre-created file. Both paths are private to the app.
+        File target = new File(dir, "clip-" + java.util.UUID.randomUUID() + ".mp4");
+        if (!staged.renameTo(target)) throw new IOException("Cannot prepare clip");
+        // Like the reports, share only a generated basename under the provider's fixed cache root.
+        return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".reports")
+                .appendPath("clip_shares").appendPath(target.getName()).build();
     }
 
     /** Builds an Android {@link Intent#ACTION_SEND} intent for sharing a saved {@code video/mp4} clip. */

@@ -103,15 +103,17 @@ public final class NativeDvrClips {
             return String.format(Locale.ROOT, "%d:%02d", mins, secs);
         }
 
-        /** Compact stream spec summary such as {@code 1440p · 120 FPS · HEVC HDR}. */
+        /** Compact stream spec summary such as {@code 2560 × 1440 · 120 fps · HEVC HDR}. */
         public String formattedSpec() {
             StringBuilder sb = new StringBuilder();
-            if (height > 0) {
+            if (width > 0 && height > 0) {
+                sb.append(width).append(" × ").append(height);
+            } else if (height > 0) {
                 sb.append(height).append('p');
             }
             if (fps > 0.0) {
                 if (sb.length() > 0) sb.append(" · ");
-                sb.append(Math.round(fps)).append(" FPS");
+                sb.append(Math.round(fps)).append(" fps");
             }
             String upperCodec = formatCodec(codec);
             if (!upperCodec.isEmpty()) {

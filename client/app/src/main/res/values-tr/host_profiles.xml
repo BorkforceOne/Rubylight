@@ -5,7 +5,7 @@
     <string name="host_profile_width">Genişlik</string>
     <string name="host_profile_height">Yükseklik</string>
     <string name="host_profile_native">Ekran boyutu (bu ekranı izler)</string>
-    <string name="host_profile_refresh">Kare hızı (FPS)</string>
+    <string name="host_profile_refresh">Kare hızı (fps)</string>
     <string name="host_profile_bitrate">Bit hızı (Mbps)</string>
     <string name="host_profile_scale">Bilgisayarın işleme çözünürlüğü (%)</string>
     <string name="host_profile_hdr">HDR</string>
@@ -13,7 +13,7 @@
     <string name="host_profile_saved">Bilgisayar yayın ayarları kaydedildi</string>
     <string name="host_profile_reset_done">Bu bilgisayar artık tüm bilgisayarlar için olan ayarları kullanıyor</string>
     <string name="host_profile_invalid_number">%1$d ile %2$d arasında bir tam sayı girin</string>
-    <string name="host_profile_invalid_refresh">En fazla iki ondalık basamakla 1–1000 FPS girin</string>
+    <string name="host_profile_invalid_refresh">En fazla iki ondalık basamakla 1–1000 fps girin</string>
     <string name="host_profile_invalid_bitrate">0.5–%1$d Mbps girin</string>
     <string-array name="host_profile_codecs">
         <item>Otomatik</item>

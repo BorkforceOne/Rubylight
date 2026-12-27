@@ -184,7 +184,7 @@ fn every_refusal_reads_as_plain_english() {
             reason: Reason::NoOwnedProcess,
             program: None
         }),
-        "Quick Suspend works only for games Rubylight launched, not Desktop sessions."
+        "Only games started by Rubylight can be paused."
     );
 }
 

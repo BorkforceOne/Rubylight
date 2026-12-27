@@ -31,7 +31,7 @@
     <string name="stream_tip_undo">復原</string>
     <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">串流提示</string>
-    <string name="summary_stream_tips">串流幾次後，Nightjar 會建議在此裝置上效果更好的設定，並附上數據。只在此裝置上測量，不會自行變更任何內容。關閉後會刪除測量資料。</string>
+    <string name="summary_stream_tips">Nightjar 可以將提示套用到設為「自動」的選項，並在首頁提供「復原」選項。其他提示由你決定是否採納。測量結果只會保留在這台裝置上，關閉此功能時會將其刪除。</string>
     <string name="stream_tip_router">你的 Wi-Fi 路由器每 %1$s 秒就會離開自己的頻道去查看其他頻道，畫面每次都會停頓。</string>
     <string name="stream_tip_router_hint">在路由器設定中固定 Wi-Fi 頻道可能會解決此問題。</string>
     <string name="stream_tip_seen">出現在串流中：%2$s 次中的 %1$s 次</string>

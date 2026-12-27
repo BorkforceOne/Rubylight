@@ -3,15 +3,21 @@
    * The play page's question before another game takes the place of the running one: that game
    * quits on the PC. The way back comes first, so a second press of OK costs nobody their game.
    */
-  let { next, running, onkeep, onreplace }: { next: string; running: string; onkeep: () => void; onreplace: (gesture: boolean) => void } = $props();
+  let { next, running, onkeep, onreplace, onpause }: { next: string; running: string; onkeep: () => void; onpause?: (gesture: boolean) => void; onreplace: (gesture: boolean) => void } = $props();
 </script>
 
 <div class="question" role="group" aria-labelledby="replace-title" aria-describedby="replace-text">
+  {#if onpause}
+    <h1 id="replace-title">Play {next} while {running} is open?</h1>
+    <p id="replace-text">Pause {running} to come back later. Quitting it loses unsaved progress.</p>
+  {:else}
   <h1 id="replace-title">Quit {running} and start {next}?</h1>
   <p id="replace-text">The game quits on the PC and every stream ends. Unsaved progress may be lost.</p>
+  {/if}
   <div class="actions">
     <button class="action" data-nav onclick={onkeep}>Back to games</button>
-    <button class="action danger" data-nav onclick={(event) => onreplace(event.isTrusted)}>Quit and start</button>
+    {#if onpause}<button class="action" data-nav onclick={(event) => onpause?.(event.isTrusted)}>Pause and play</button>{/if}
+    <button class="action danger" data-nav onclick={(event) => onreplace(event.isTrusted)}>Quit game</button>
   </div>
 </div>
 

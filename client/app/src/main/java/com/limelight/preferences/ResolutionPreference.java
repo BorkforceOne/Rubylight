@@ -40,7 +40,7 @@ public class ResolutionPreference extends MaterialListPreference {
         CharSequence[] names = Arrays.copyOf(getEntries(), getEntries().length + 1);
         CharSequence[] values = Arrays.copyOf(getEntryValues(), getEntryValues().length + 1);
         names[names.length - 1] = getContext().getString(R.string.resolution_custom_size,
-                value.replace('x', '×'));
+                value.replace("x", " × "));
         values[values.length - 1] = value;
         setEntries(names);
         setEntryValues(values);

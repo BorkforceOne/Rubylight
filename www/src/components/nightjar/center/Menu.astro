@@ -1,15 +1,16 @@
 ---
 /** The Control Center, drawn in the app's own measures: one --dp is what the app calls a dp. At the right edge of a wide
  *  picture it is what a handheld shows; in an upright one it is the sheet that rises on a phone. Its names, tiles and
- *  icons come from the app (app.ts); menu.ts opens it and turns its pages. */
+ *  icons come from the app (app.ts); center.ts opens it and turns its pages. */
 import type { Lang } from '@/i18n/routes.ts'
-import { type Word, areas, icons, say } from './app.ts'
+import { type Area, type Word, areas, icons, primary, say } from './app.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
 const said = ([, en, de]: Word) => (lang === 'de' ? de : en)
+const pages: Area[] = [{ id: 'main', name: say.title, tiles: primary }, ...areas]
 const state = (on: boolean) => said(on ? say.on : say.off)
 /** A long word is a little smaller before it breaks, as in the app. */
 const fit = (name: string) => {
@@ -20,42 +21,58 @@ const fit = (name: string) => {
 
 <div class="menu in-the-dark" id="control-center" data-menu role="group" aria-label={said(say.title)}>
   <header>
-    <p><b>Racing Game</b>1080p · 120 FPS · 4 ms · HEVC</p>
-    <span class="caps" aria-hidden="true"><kbd>LT</kbd><kbd>RT</kbd></span>
+    <button class="back" type="button" aria-label={said(say.up)} data-back hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.arrow_back} /></svg>
+    </button>
+    <p><b>Racing Game</b>1920 × 1080 · 120 fps · 4 ms · HEVC</p>
+    <span class="caps" data-caps aria-hidden="true" hidden><kbd>LT</kbd><kbd>RT</kbd></span>
   </header>
 
-  <div class="areas" role="tablist">
+  <div class="areas" id="cc-areas" role="tablist" aria-label={said(say.more)} data-tabs hidden>
     {areas.map(({ id, name }, i) => <button type="button" role="tab" id={`cc-${id}`} aria-controls={`cc-${id}-page`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-tab={id}>{said(name)}</button>)}
   </div>
 
-  <div class="pages">
+  <div class="pages" data-pages>
     {
-      areas.map(({ id, tiles, slider, note, rows = [] }, i) => (
-        <div class="page" role="tabpanel" id={`cc-${id}-page`} aria-labelledby={`cc-${id}`} data-page={id} hidden={i > 0}>
+      pages.map(({ id, tiles, slider, note, rows = [] }, i) => (
+        <div class="page" role={i ? 'tabpanel' : 'group'} id={`cc-${id}-page`} aria-labelledby={i ? `cc-${id}` : undefined} aria-label={i ? undefined : said(say.title)} data-page={id} hidden={i > 0}>
+          {slider && (
+            <label class="tile slide">
+              <span class="name">{said(slider.name)}</span>
+              <span class="value" aria-hidden="true">{slider.value}{slider.unit[lang]}</span>
+              <input type="range" min={slider.id === 'rate_change' ? 1 : 0} max={slider.id === 'rate_change' ? 50 : 100} value={slider.value}
+                aria-valuetext={slider.value + slider.unit[lang]} data-unit={slider.unit[lang]} data-slider={slider.id} />
+            </label>
+          )}
           {tiles.length > 0 && (
             <div class="tiles">
-              {tiles.map(({ icon, name, on, key }) => {
-                const Tag = on === undefined ? 'div' : 'button'
+              {tiles.map(({ id: action, icon, name, on, key }) => {
+                const controls = action === 'more' ? 'cc-areas' : action === 'rate_change' ? 'cc-picture-page' : undefined
+                const keyed = action === 'keyboard'
+                const pause = action === 'suspend_game'
+                const interactive = !!controls || keyed || pause || on !== undefined
+                const Tag = interactive ? 'button' : 'div'
                 return (
-                  <Tag class="tile" {...(on === undefined ? {} : { type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-switch': true })}>
-                    <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'stop' }} aria-hidden="true"><path d={icons[icon]} /></svg>
+                  <Tag class="tile" data-action={action} type={interactive ? 'button' : undefined} aria-controls={controls}
+                    aria-pressed={keyed ? 'false' : on === undefined ? undefined : on ? 'true' : 'false'} data-switch={on === undefined ? undefined : true}>
+                    <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'glass_more' }} aria-hidden="true"><path d={icons[icon]} /></svg>
+                    {pause && <svg viewBox="0 0 24 24" class="solid resume" aria-hidden="true"><path d={icons.resume} /></svg>}
                     <span class:list={['name', fit(said(name))]}>{said(name)}{on !== undefined && <span class="state" data-state data-on={state(true)} data-off={state(false)}>{state(on)}</span>}</span>
+                    {pause && <span class="name resume">{said(say.resume)}</span>}
                     {key && <kbd aria-hidden="true">{key}</kbd>}
                   </Tag>
                 )
               })}
             </div>
           )}
-          {slider && (
-            <div class="tile slide">
-              <span class="name">{said(slider.name)}</span>
-              <span class="value">{slider.value[lang]}</span>
-              <svg viewBox="0 0 320 20" aria-hidden="true"><path class="rail" d="M6 10H314" /><path class="fill" d={`M6 10H${10 + 300 * slider.at}`} /><circle cx={10 + 300 * slider.at} cy="10" r="8.5" /></svg>
-            </div>
+          {tiles.some((tile) => tile.id === 'keyboard') && (
+            <div class="keys" data-keys aria-hidden="true" hidden>{(lang === 'de' ? ['QWERTZUIOP', 'ASDFGHJKL', 'YXCVBNM'] : ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'])
+                .map(row => <div>{[...row].map(key => <kbd>{key}</kbd>)}</div>)}</div>
           )}
           {note && <div class="note"><b>{said(note.title)}</b><p>{said(note.text)}</p></div>}
-          {rows.map(({ name, key }) => (
+          {rows.map(({ name, icon, key }) => (
             <div class="row">
+              {icon && <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'stop' }} aria-hidden="true"><path d={icons[icon]} /></svg>}
               <span class="name">{said(name)}</span>
               {key && <kbd aria-hidden="true">{key}</kbd>}
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
@@ -83,7 +100,7 @@ const fit = (name: string) => {
     inset-block: calc(12 * var(--dp));
     inset-inline-end: calc(12 * var(--dp));
     display: grid;
-    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     gap: var(--gap);
     inline-size: calc(352 * var(--dp));
     padding: calc(12 * var(--dp));
@@ -99,15 +116,29 @@ const fit = (name: string) => {
     -webkit-user-select: none;
   }
 
+  .menu:has(.areas:not([hidden])) {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .back {
+    display: grid;
+    place-items: center;
+    inline-size: calc(44 * var(--dp));
+    block-size: calc(44 * var(--dp));
+    border-radius: var(--radius-tile);
+    background: var(--control);
+  }
+
   header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--gap);
     min-block-size: calc(46 * var(--dp));
     padding-inline: calc(5 * var(--dp)) calc(4 * var(--dp));
   }
 
   header p {
+    flex: 1;
     color: var(--ink-2);
     font-size: calc(14 * var(--dp));
   }
@@ -174,12 +205,12 @@ const fit = (name: string) => {
   .pages {
     position: relative;
     display: grid;
-    overflow: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
     margin: calc(-7 * var(--dp));
     margin-block-end: 0;
     padding: calc(7 * var(--dp));
-    padding-block-end: 0;
-    mask: linear-gradient(var(--mask-solid) calc(100% - 16 * var(--dp)), transparent);
+    scroll-padding-block: var(--gap);
   }
 
   .page {
@@ -187,6 +218,17 @@ const fit = (name: string) => {
     display: grid;
     align-content: start;
     gap: var(--gap);
+  }
+
+  .keys div {
+    display: flex;
+    justify-content: center;
+    gap: calc(4 * var(--dp));
+    margin-block-end: calc(4 * var(--dp));
+  }
+
+  .keys kbd {
+    display: grid;
   }
 
   .page:not([hidden]) {
@@ -260,6 +302,11 @@ const fit = (name: string) => {
     font-weight: var(--weight-regular);
   }
 
+  .tile:not(.paused) .resume,
+  .tile.paused > :not(.resume) {
+    display: none;
+  }
+
   .tile[aria-pressed='true'] {
     background: color-mix(in srgb, var(--accent) 21%, var(--panel));
   }
@@ -281,26 +328,12 @@ const fit = (name: string) => {
     font-weight: var(--weight-regular);
   }
 
-  .slide svg {
+  .slide input {
     grid-column: 1 / -1;
     inline-size: 100%;
-    stroke-width: 7;
-    stroke: var(--line-strong);
-    overflow: visible;
-  }
-
-  .slide .rail {
-    opacity: 0.4;
-  }
-
-  .slide .fill,
-  .slide circle {
-    stroke: var(--accent);
-  }
-
-  .slide circle {
-    fill: var(--ink);
-    stroke-width: 3;
+    margin: 0;
+    block-size: calc(25 * var(--dp));
+    accent-color: var(--accent);
   }
 
   .note {
@@ -362,7 +395,7 @@ const fit = (name: string) => {
   }
 
   /* The app's own frame around what a controller stands on is the answer to the pointer here. */
-  .menu :is(.tile, .row, .way, .return, .areas button) {
+  .menu :is(.tile, .back, .return, .areas button) {
     outline: calc(3 * var(--dp)) solid transparent;
     outline-offset: calc(3 * var(--dp));
     transition:
@@ -380,7 +413,7 @@ const fit = (name: string) => {
   }
 
   @media (hover: hover) {
-    .menu :is(.tile, .row, .way, .return):hover {
+    .menu :is(button.tile, .back, .return):hover {
       outline-color: var(--ink);
     }
 
@@ -394,12 +427,17 @@ const fit = (name: string) => {
   @media (max-width: 599px) {
     .menu {
       inset: auto calc(12 * var(--dp)) calc(20 * var(--dp));
-      grid-template-rows: auto auto calc(212 * var(--dp)) auto;
+      grid-template-rows: auto calc(212 * var(--dp)) auto;
       gap: calc(12 * var(--dp));
       inline-size: auto;
       padding: calc(18 * var(--dp)) calc(16 * var(--dp)) calc(16 * var(--dp));
     }
 
+    .menu:has(.areas:not([hidden])) {
+      grid-template-rows: auto auto calc(212 * var(--dp)) auto;
+    }
+
+    .caps,
     kbd {
       display: none;
     }

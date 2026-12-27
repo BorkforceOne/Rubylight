@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">電腦的編碼器無法以此值執行，因此串流維持原狀。</string>
     <string name="stream_rate_change_reason_superseded">一項較新的變更已將其取代。</string>
     <string name="stream_rate_change_reason_other">電腦無法套用此變更。</string>
-    <string name="stream_rate_change_auto_stopped">此串流已停止依封包遺失調整位元速率：電腦拒絕了一項變更。%1$s</string>
-    <string name="stream_rate_change_auto_not_sent">此串流已停止依封包遺失調整位元速率：無法將變更傳送至電腦。</string>
+    <string name="stream_rate_change_auto_stopped">Nightjar 已停止自動調整本次串流的位元速率。%1$s</string>
+    <string name="stream_rate_change_auto_not_sent">電腦未收到位元速率調整要求，本次串流已關閉「自動」模式。</string>
     <string name="stream_rate_change_no_answer">電腦沒有回應此變更。</string>
-    <string name="stream_rate_change_auto_no_answer">此串流已停止依封包遺失調整位元速率：電腦沒有回應一項變更。</string>
-    <string name="summary_rate_change_bitrate">出現掉格時立即降低位元速率，網路順暢後再提高，用來取代自適應位元速率。需要電腦支援。</string>
+    <string name="stream_rate_change_auto_no_answer">電腦未回應位元速率調整要求，本次串流已關閉「自動」模式。</string>
+    <string name="summary_rate_change_bitrate">「自動」模式會在掉格時降低位元速率，連線改善後再提高位元速率。</string>
 </resources>

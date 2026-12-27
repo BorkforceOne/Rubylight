@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The pairing QR code: a one-time PIN and passphrase that work once for three minutes, with
   // this PC's certificate fingerprint. It is asked for only while it can be seen. A code keeps
   // the access it was made with. The host shows it again for the same access while it has a
@@ -128,7 +129,7 @@
     {#if lock}
       <p class="muted">{lockNote}</p>
     {:else if error}
-      <p class="error" role="alert">The QR code could not be made: {error}</p>
+      <div class="error" role="alert"><FailureText title="The QR code could not be made." detail={error} /></div>
       <div><Button size="sm" {busy} onclick={create}>Try again</Button></div>
     {:else if !code}
       <p class="muted">Making a code…</p>

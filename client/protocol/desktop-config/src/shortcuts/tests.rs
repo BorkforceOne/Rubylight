@@ -117,6 +117,10 @@ fn chords_read_in_the_language_in_use_and_typing_keys_stay_in_text_fields() {
         Chord::of_keys(&["CTRL".into(), "PAGE_UP".into()]).text(),
         if mac { "Control+PgUp" } else { "Ctrl+PgUp" }
     );
+    crate::strings::with_lang(crate::strings::Lang::De, || {
+        assert_eq!(Chord::keycap("Control"), "Control");
+        assert_eq!(Chord::keycap("Ctrl"), "Strg");
+    });
     assert_eq!(Chord::command(Key::N).caps_for(true), ["Cmd", "N"]);
     assert_eq!(Chord::command(Key::N).caps_for(false), ["Ctrl", "N"]);
     assert_eq!(

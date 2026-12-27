@@ -68,6 +68,31 @@ public class DualSenseOutputTest {
     }
 
     @Test
+    public void appSwitchReleasesBothTriggersAndClearsAnUnsentEffect() throws Exception {
+        DualSenseController pad = startedPad();
+        byte[] effect = new byte[10];
+        java.util.Arrays.fill(effect, (byte) 0x7f);
+        pad.setAdaptiveTriggers((byte) DualSenseReport.LEFT_TRIGGER, (byte) 2, (byte) 0, effect, null);
+        pad.discardGameOutput();
+        pad.startOutput();
+        try {
+            UsbPads.await(() -> !UsbPads.Connection.outputs.isEmpty());
+            byte[] report = UsbPads.Connection.outputs.get(0);
+            int both = DualSenseReport.LEFT_TRIGGER | DualSenseReport.RIGHT_TRIGGER;
+            assertEquals(both, report[1] & both);
+            assertEquals(0x05, report[11]);
+            assertEquals(0x05, report[22]);
+            for (int i = 0; i < effect.length; i++) {
+                assertEquals(0, report[12 + i]);
+                assertEquals(0, report[23 + i]);
+            }
+        } finally {
+            pad.stop();
+            UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        }
+    }
+
+    @Test
     public void effectsForBothTriggersQueuedTogetherGoOutInOneReport() throws Exception {
         DualSenseController pad = startedPad();
         pad.setAdaptiveTriggers((byte) DualSenseReport.LEFT_TRIGGER, (byte) 2, (byte) 0, new byte[10], null);

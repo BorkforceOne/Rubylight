@@ -8,7 +8,7 @@ use crate::{guests::OwnerGuard, media::CandidateSender, server};
 use anyhow::anyhow;
 use butterpollo_session::webrtc::{
     capabilities::{HostCapabilities, StreamSettings},
-    protocol::{ErrorCode, HostSessionState, ServerMessage, SessionState},
+    protocol::{ContinueFrom, ErrorCode, HostSessionState, ServerMessage, SessionState},
 };
 use butterpollo_stream::{
     nvhttp::{self, StopStreams, WebRtcLaunch, WebRtcLaunchError},
@@ -44,6 +44,8 @@ pub(super) struct Checked {
     pub(super) client: butterpollo_session::state::Client,
     pub(super) settings: StreamSettings,
     pub(super) app_id: u32,
+    pub(super) continue_from: Option<ContinueFrom>,
+    pub(super) pause_and_play: Option<String>,
 }
 
 impl Checked {
@@ -54,6 +56,8 @@ impl Checked {
             peer,
             this_pc,
             app_id: self.app_id,
+            continue_from: self.continue_from,
+            pause_and_play: self.pause_and_play,
             width: self.settings.width,
             height: self.settings.height,
             fps: self.settings.fps,
@@ -69,7 +73,7 @@ impl Checked {
 enum Flow {
     Done,
     /// The request ended because another one arrived; run that next.
-    Again(Command),
+    Again(Box<Command>),
     /// The connection is gone.
     Closed,
 }
@@ -80,7 +84,7 @@ enum Waited {
         sdp: String,
         candidates: Vec<String>,
     },
-    Interrupted(Command),
+    Interrupted(Box<Command>),
     TimedOut,
     /// A newer launch replaced this one, which has no stream to wait for any more.
     Superseded,
@@ -97,6 +101,9 @@ pub(super) struct Actor {
     pub(super) inbox: Receiver<Command>,
     pub(super) out: Sender<ServerMessage>,
     pub(super) live: Option<Live>,
+    /// A failed start may leave the very same game running. Discard any
+    /// stop-host queued before this connection learned its result.
+    pub(super) last_start: Option<Instant>,
 }
 
 /// Resolves with the live session's next event; never when there is none.
@@ -182,10 +189,47 @@ impl Actor {
     async fn handle(&mut self, command: Command) -> Flow {
         let mut next = command;
         loop {
+            let starting = matches!(
+                next,
+                Command::Start(_) | Command::ChangeHost { next: Some(_), .. }
+            );
             let flow = match next {
                 Command::Start(request) => self.start(request, "start-session").await,
-                Command::Switch(request) => self.switch(request).await,
-                Command::StopHost => self.stop_host().await,
+                Command::ChangeHost {
+                    queued,
+                    session_id,
+                    target,
+                    next,
+                } => {
+                    let target = match (session_id, target) {
+                        (Some(id), Some(target)) => self
+                            .live
+                            .as_ref()
+                            .filter(|live| live.id == id && !live.session.stopping())
+                            .map(|live| target.on_stream(&live.session)),
+                        (_, target) => target,
+                    };
+                    if let Some(target) =
+                        target.filter(|_| self.last_start.is_none_or(|done| queued > done))
+                    {
+                        match next {
+                            Some(request) => self.switch(request, target).await,
+                            None => self.stop_host(target).await,
+                        }
+                    } else {
+                        self.refuse(
+                            if next.is_some() {
+                                "switch-session"
+                            } else {
+                                "stop-host-session"
+                            },
+                            ErrorCode::HostOperationActive,
+                            "The game changed before it could be closed.",
+                            false,
+                        );
+                        Flow::Done
+                    }
+                }
                 Command::Stop => {
                     self.stop();
                     Flow::Done
@@ -222,8 +266,11 @@ impl Actor {
                     Flow::Done
                 }
             };
+            if starting {
+                self.last_start = Some(Instant::now());
+            }
             match flow {
-                Flow::Again(command) => next = command,
+                Flow::Again(command) => next = *command,
                 other => return other,
             }
         }
@@ -332,7 +379,8 @@ impl Actor {
             .clients
             .verify(&self.h, &self.client_id)
             .map_err(|code| error(kind, code, "This device is not allowed to stream"))?;
-        if !client.allows(LAUNCH) {
+        if !client.allows(LAUNCH) || (request.continue_from.is_some() && client.console().is_none())
+        {
             return Err(error(
                 kind,
                 ErrorCode::NotAuthenticated,
@@ -357,6 +405,8 @@ impl Actor {
         })?;
         Ok(Checked {
             client,
+            continue_from: request.continue_from.clone(),
+            pause_and_play: request.pause_and_play.clone(),
             settings,
             app_id,
         })
@@ -386,7 +436,7 @@ impl Actor {
     }
 
     /// `switch-session`: end the current stream, and the app unless it is the target, then start.
-    async fn switch(&mut self, request: Request) -> Flow {
+    async fn switch(&mut self, request: Request, target: nvhttp::QuitTarget) -> Flow {
         const KIND: &str = "switch-session";
         let checked = match self.check(KIND, &request) {
             Ok(checked) => checked,
@@ -427,7 +477,11 @@ impl Actor {
             Some(checked.app_id),
             None,
         ));
-        let stopped = self.stop_streams(checked.client.uuid.clone(), !same).await;
+        let h = self.h.clone();
+        let client = checked.client.uuid.clone();
+        let stopped = tokio::task::spawn_blocking(move || target.stop_streams(&h, &client, !same))
+            .await
+            .unwrap_or(StopStreams::TimedOut);
         if stopped == StopStreams::Refused {
             self.refuse(
                 KIND,
@@ -459,7 +513,7 @@ impl Actor {
     }
 
     /// `stop-host-session`: every stream and the app end.
-    async fn stop_host(&mut self) -> Flow {
+    async fn stop_host(&mut self, target: nvhttp::QuitTarget) -> Flow {
         const KIND: &str = "stop-host-session";
         let client = match crate::WebRtcRuntime::for_host(&self.h)
             .clients
@@ -487,7 +541,11 @@ impl Actor {
             return Flow::Done;
         }
         self.say(host_status(HostSessionState::Stopping, running, None, None));
-        let stopped = self.stop_streams(client.uuid, true).await;
+        let h = self.h.clone();
+        let stopped =
+            tokio::task::spawn_blocking(move || target.stop_streams(&h, &client.uuid, true))
+                .await
+                .unwrap_or(StopStreams::TimedOut);
         if stopped == StopStreams::Refused {
             self.refuse(
                 KIND,
@@ -520,14 +578,6 @@ impl Actor {
             ErrorCode::SessionActive,
             "Another device's game is running",
         )
-    }
-
-    /// Stop host streams on the blocking pool, and the app when `stop_app` is true.
-    async fn stop_streams(&self, client: String, stop_app: bool) -> StopStreams {
-        let h = self.h.clone();
-        tokio::task::spawn_blocking(move || nvhttp::stop_streams_for(&h, &client, stop_app))
-            .await
-            .unwrap_or(StopStreams::TimedOut)
     }
 
     /// Cancel a launch no stream took, leaving its app running as an abandoned Moonlight launch
@@ -582,7 +632,7 @@ impl Actor {
                     ErrorCode::SessionActive,
                     "A session is already starting",
                 )),
-                Ok(Some(other)) => return Waited::Interrupted(other),
+                Ok(Some(other)) => return Waited::Interrupted(Box::new(other)),
             }
         }
     }

@@ -996,6 +996,14 @@ impl Gui {
                 | SDL_EVENT_FINGER_UP
                 | SDL_EVENT_FINGER_CANCELED => {
                     let f = event.tfinger;
+                    // The Mac trackpad is already a mouse here. Its raw contacts belong to streams.
+                    #[cfg(target_os = "macos")]
+                    if matches!(
+                        SDL_GetTouchDeviceType(f.touchID),
+                        SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE | SDL_TOUCH_DEVICE_INDIRECT_RELATIVE
+                    ) {
+                        return false;
+                    }
                     let at = point(f.x * scale.size.x, f.y * scale.size.y);
                     if self.tapping == Some(f.fingerID.0) {
                         match kind {

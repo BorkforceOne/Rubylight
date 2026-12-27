@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">対応していないキー：%1$s</string>
     <string name="stream_hotkey_repeated">重複したキー：%1$s</string>
-    <string name="stream_hotkey_action_quit">切断</string>
+    <string name="stream_hotkey_action_quit">離れる</string>
     <string name="stream_hotkey_action_capture">入力の解放またはキャプチャ</string>
     <string name="stream_hotkey_action_overlay">パフォーマンス オーバーレイ</string>
     <string name="stream_hotkey_action_stream_menu">コントロールセンター</string>

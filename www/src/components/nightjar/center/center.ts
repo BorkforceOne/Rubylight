@@ -20,25 +20,57 @@ function center(root: HTMLElement) {
   const names = all('area')
   const combos = all<HTMLButtonElement>('combo')
 
-  // ---- the menu
+  const rail = one('tabs')
+  const up = one<HTMLButtonElement>('back')
+  const more = one<HTMLButtonElement>('action="more"')
+  const quality = one<HTMLButtonElement>('action="rate_change"')
+  const keyboard = all<HTMLButtonElement>('action="keyboard"')
+  let last = 'quick'
+  let origin = more
+
+  function keys(on: boolean) {
+    for (const button of keyboard) button.setAttribute('aria-pressed', String(on))
+    for (const board of all('keys')) board.hidden = !on
+  }
+
+  // Remember the last area under More. Every new opening starts on the short page.
+  function show(id?: string) {
+    keys(false)
+    if (id) last = id
+    rail.hidden = up.hidden = one('caps').hidden = !id
+    for (const tab of tabs) {
+      const here = tab.dataset['tab'] === last
+      tab.setAttribute('aria-selected', String(here))
+      tab.tabIndex = here ? 0 : -1
+    }
+    for (const page of pages) page.hidden = page.dataset['page'] !== (id ?? 'main')
+    for (const name of names) {
+      const selected = !!id && name.dataset['area'] === id
+      name.classList.toggle('now', selected)
+      name.querySelector('button')?.setAttribute('aria-expanded', String(selected))
+    }
+    one('pages').scrollTop = 0
+  }
 
   function open(on: boolean) {
     menu.classList.toggle('open', on)
     menu.inert = !on
+    if (!on) show()
     for (const combo of combos) {
       combo.classList.toggle('down', on && combo.classList.contains('down'))
       combo.setAttribute('aria-expanded', String(on))
     }
   }
 
-  function show(id: string) {
-    for (const tab of tabs) {
-      const here = tab.dataset['tab'] === id
-      tab.setAttribute('aria-selected', String(here))
-      tab.tabIndex = here ? 0 : -1
-    }
-    for (const page of pages) page.hidden = page.dataset['page'] !== id
-    for (const name of names) name.classList.toggle('now', name.dataset['area'] === id)
+  function close() {
+    open(false)
+    combos.find((combo) => combo.offsetWidth)?.focus({ preventScroll: true })
+  }
+
+  function back() {
+    if (rail.hidden) return close()
+    show()
+    origin.focus()
   }
 
   /** Whatever somebody does here themselves is more than the greeting. */
@@ -49,7 +81,6 @@ function center(root: HTMLElement) {
   }
 
   open(false)
-  show('quick')
   new IntersectionObserver(
     (entries, eye) => {
       // who comes from below meets the menu's place first, and shall find the menu there
@@ -62,39 +93,67 @@ function center(root: HTMLElement) {
   ).observe(screen)
 
   for (const combo of combos) {
-    combo.addEventListener('click', () => {
+    combo.addEventListener('click', (event) => {
       const on = !menu.classList.contains('open')
       mine()
       for (const other of combos) other.classList.toggle('down', on && other === combo)
       open(on)
+      if (on && !event.detail) keyboard[0]?.focus()
     })
   }
-  one('return').addEventListener('click', ({ detail }) => {
-    open(false)
-    // the button is gone with the menu, so the keyboard goes back to the keys that bring it again
-    if (!detail) combos.find((combo) => combo.offsetWidth)?.focus()
+  one('return').addEventListener('click', close)
+  up.addEventListener('click', back)
+  menu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    if (keyboard[0]?.getAttribute('aria-pressed') === 'true') keys(false)
+    else back()
   })
+  for (const button of keyboard) button.addEventListener('click', () => keys(button.getAttribute('aria-pressed') !== 'true'))
+  more.addEventListener('click', () => {
+    origin = more
+    show(last)
+    tabs.find((tab) => tab.tabIndex === 0)?.focus()
+  })
+  quality.addEventListener('click', () => {
+    origin = quality
+    show('picture')
+    one('slider="rate_change"').focus()
+  })
+  for (const slider of all<HTMLInputElement>('slider')) {
+    slider.addEventListener('input', () => {
+      const value = slider.value + (slider.dataset['unit'] ?? '')
+      slider.setAttribute('aria-valuetext', value)
+      const label = slider.previousElementSibling
+      if (label) label.textContent = value
+    })
+  }
 
-  for (const tab of tabs) tab.addEventListener('click', () => show(tab.dataset['tab'] ?? 'quick'))
-  tabs[0]?.parentElement?.addEventListener('keydown', (event) => {
+  for (const tab of tabs) tab.addEventListener('click', () => show(tab.dataset['tab']))
+  rail.addEventListener('keydown', (event) => {
     const at = tabs.findIndex((tab) => tab === document.activeElement)
-    const next = { ArrowRight: at + 1, ArrowDown: at + 4, ArrowLeft: at - 1, ArrowUp: at - 4, Home: 0, End: tabs.length - 1 }[event.key]
+    const next = { ArrowRight: at + 1, ArrowDown: Math.min(at + 4, tabs.length - 1), ArrowLeft: at - 1, ArrowUp: Math.max(at - 4, 0), Home: 0, End: tabs.length - 1 }[event.key]
     if (at < 0 || next === undefined) return
     event.preventDefault()
     const tab = tabs[(next + tabs.length) % tabs.length]
     tab?.focus()
-    show(tab?.dataset['tab'] ?? 'quick')
+    show(tab?.dataset['tab'])
   })
 
   for (const name of names) {
     const there = () => {
       mine()
-      show(name.dataset['area'] ?? 'quick')
+      origin = more
       open(true)
+      show(name.dataset['area'])
     }
-    name.addEventListener('pointerenter', ({ pointerType }) => pointerType === 'mouse' && there())
-    name.addEventListener('click', there)
-    name.addEventListener('focusin', there)
+    name.addEventListener('pointerenter', ({ pointerType }) => {
+      if (pointerType === 'mouse' && !menu.contains(document.activeElement)) there()
+    })
+    name.addEventListener('click', () => {
+      there()
+      tabs.find((tab) => tab.tabIndex === 0)?.focus()
+    })
   }
 
   for (const button of all<HTMLButtonElement>('switch')) {
@@ -111,12 +170,14 @@ function center(root: HTMLElement) {
   const hold = one<HTMLButtonElement>('hold')
   const canvas = one<HTMLCanvasElement>('canvas')
   let table: Table | null = null
+  const pause = all<HTMLButtonElement>('action="suspend_game"')
   const rest = (on: boolean) => {
-    if (table) table.rest = on
+    if (table) table.rest = on || calm.matches
+    for (const button of pause) button.classList.toggle('paused', on)
     hold.classList.toggle('on', on)
     hold.setAttribute('aria-label', (on ? hold.dataset['go'] : hold.dataset['pause']) ?? '')
   }
-  hold.addEventListener('click', () => rest(!hold.classList.contains('on')))
+  for (const button of [...pause, hold]) button.addEventListener('click', () => rest(!hold.classList.contains('on')))
   calm.addEventListener('change', () => rest(calm.matches))
 
   /** The still picture stays where the game can't run, and where somebody saves data or doesn't want things to move. */
@@ -130,6 +191,7 @@ function center(root: HTMLElement) {
       console.warn(why)
     }
     if (!table) return
+    rest(hold.classList.contains('on'))
     screen.classList.add('live')
     hold.hidden = false
   }

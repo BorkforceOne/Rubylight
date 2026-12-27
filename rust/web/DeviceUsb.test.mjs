@@ -81,6 +81,8 @@ test('the panel lists each device under its client, with a failed detach and its
   assert.match(html, /<h3[^>]*>Phone<\/h3>[\s\S]*Flash drive[\s\S]*0781:5581 · 1-2[\s\S]*Attached on port 2/);
   assert.match(html, /<h3[^>]*>Tablet<\/h3>[\s\S]*Gamepad[\s\S]*usbip detach failed[\s\S]*Detach failed[\s\S]*Detach again/);
   const empty = render(UsbDevices, { props: { devices: [], error: 'timed out', ondetach: () => {} } }).body;
-  assert.match(empty, /No USB devices are attached/);
-  assert.match(empty, /role="alert"[^>]*>Could not load USB devices: timed out/);
+  assert.doesNotMatch(empty, /No USB devices are attached/);
+  assert.match(empty, /role="alert"[\s\S]*Could not load USB devices\.[\s\S]*<details(?![^>]*open)[\s\S]*timed out[\s\S]*Retry/);
+  const loaded = render(UsbDevices, { props: { devices: [], ondetach() {} } }).body;
+  assert.match(loaded, /No USB devices are attached/);
 });

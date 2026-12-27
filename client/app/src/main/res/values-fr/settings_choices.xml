@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Débit adaptatif</string>
     <string name="lower_bitrate_pc">Par défaut (PC)</string>
-    <string name="lower_bitrate_lost">Agressif</string>
-    <string name="lower_bitrate_keep">Désactivé (débit fixe)</string>
-    <string name="summary_lower_bitrate">« Désactivé (débit fixe) » peut figer l’image sur un réseau faible. « Par défaut (PC) » baisse le débit en cas de perte de paquets ; « Agressif » le baisse plus tôt pour éviter les saccades.</string>
+    <string name="lower_bitrate_keep">Débit fixe</string>
     <string name="title_back_button">Bouton Retour</string>
     <string name="back_button_back">Retour</string>
     <string name="back_button_menu">Centre de contrôle</string>

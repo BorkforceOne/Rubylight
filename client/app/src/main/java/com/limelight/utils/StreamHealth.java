@@ -193,6 +193,23 @@ public final class StreamHealth {
                 (valid(s.jitterMs) && s.jitterMs >= Math.max(8, s.budgetMs));
     }
 
+    /** The same six seconds of moving video and network-only diagnosis as the desktop. */
+    public synchronized boolean sustainedLoss(long nowMs) {
+        Sample last = samples.peekLast();
+        if (last == null || !last.fresh || !(last.lossPercent > 0)) return false;
+        Report report = report(nowMs);
+        if (!report.canSuggestBitrate()) return false;
+        for (Finding finding : report.findings) {
+            if (finding != Finding.NETWORK && finding != Finding.BURSTS) return false;
+        }
+        int hits = 0;
+        for (Sample sample : samples) {
+            if (nowMs - sample.atMs < 6_000 && sample.fresh && networkEvidence(sample)) hits++;
+        }
+        return com.limelight.nvstream.jni.NightjarPolicyJni.canSmoothLoss(
+                report.samples, hits, last.lossPercent, last.receivedFps);
+    }
+
     public synchronized Report report(long nowMs) {
         expire(nowMs);
         int[] votes = new int[Finding.values().length];

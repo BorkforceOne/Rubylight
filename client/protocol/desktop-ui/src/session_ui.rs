@@ -10,7 +10,7 @@ use rubylight_native_api::session::State as SessionState;
 use crate::glyphs::Icon;
 use crate::menu_style;
 use crate::radeon::{Mode, Row};
-use crate::session_page::{ExitState, Hints, HostExit, Page, State, exit_failure_text};
+use crate::session_page::{ExitState, Hints, HostExit, Page, QuitTarget, State, exit_failure_text};
 use crate::theme;
 use crate::ui::{Face, Icon as Line, Size, Tone, button_in};
 
@@ -66,6 +66,8 @@ pub fn show(
     page: &mut Page,
     lines: &[(&'static str, String)],
     hints: Hints,
+    target: &QuitTarget,
+    disconnect_quits: bool,
 ) -> Outcome {
     let ctx = ui.ctx().clone();
     let state = page.state_shared();
@@ -81,7 +83,15 @@ pub fn show(
     }
     ui.add_space(theme::space::S);
 
+    let actions = state.actions(hints, target);
     if let Some(exit) = page.confirming {
+        if !actions
+            .iter()
+            .any(|entry| entry.exit == exit && entry.blocked.is_none())
+        {
+            page.confirming = None;
+            return Outcome::Stay;
+        }
         menu_style::question(ui, tr(exit.confirm()));
         let width = ((ui.available_width() - menu_style::TILE_GAP) / 2.0).floor();
         ui.add_enabled_ui(!working, |ui| {
@@ -118,18 +128,18 @@ pub fn show(
                 && menu_style::explained(
                     ui,
                     Icon::Screen,
-                    tr("Open the PC’s menu"),
-                    tr("Return to the stream and show the PC’s own menu in it."),
+                    tr("Couch menu"),
+                    tr("Return to the stream and show the PC’s Couch menu."),
                     false,
                 )
                 .clicked()
             {
                 outcome = Outcome::HostMenu;
             }
-            if menu_style::explained(
+            if !disconnect_quits && menu_style::explained(
                 ui,
                 Icon::Leave,
-                tr("Disconnect"),
+                tr("Leave"),
                 tr("Leave the stream. The game keeps running and the session stays suspended on the PC."),
                 false,
             )
@@ -138,7 +148,7 @@ pub fn show(
                 outcome = Outcome::Disconnect;
             }
         });
-        for entry in state.actions(hints) {
+        for entry in actions {
             let enabled = !working && entry.blocked.is_none();
             let detail = tr(entry.blocked.unwrap_or_else(|| describe(entry.exit)));
             let label = tr(entry.exit.label());

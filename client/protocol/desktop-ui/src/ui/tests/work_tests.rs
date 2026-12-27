@@ -55,6 +55,39 @@ fn offer_work(pc: &mut Host, view: bool) {
     pc.native.capabilities = Some(native);
 }
 
+#[test]
+fn access_labels_follow_the_reported_grants_and_never_promote_a_viewer() {
+    let mut work = WorkHostState::default();
+    assert_eq!(work.access_label(), "No access");
+    work.grants.view = true;
+    assert_eq!(work.access_label(), "View");
+    work.grants.control = true;
+    work.grants.approval_required = true;
+    work.grants.local_auth_required = true;
+    assert_eq!(work.access_label(), "Control");
+    work.grants.files_read = true;
+    assert_eq!(work.access_label(), "Custom");
+    work.grants.terminal = true;
+    work.grants.clipboard_read = true;
+    work.grants.clipboard_write = true;
+    work.grants.files_write = true;
+    work.grants.notifications = true;
+    assert_eq!(work.access_label(), "Custom");
+    work.grants.peripherals.extend(PeripheralClass::ALL);
+    assert_eq!(work.access_label(), "Full access");
+    work.grants.wan = true;
+    assert_eq!(work.access_label(), "Custom");
+    work.grants.wan = false;
+    work.local_role = WorkRole::Viewer;
+    assert_eq!(work.access_label(), "View");
+    work.local_role = WorkRole::Control;
+    for class in PeripheralClass::ALL {
+        work.grants.peripherals.remove(&class);
+        assert_eq!(work.access_label(), "Custom");
+        work.grants.peripherals.insert(class);
+    }
+}
+
 fn sample_work_state() -> WorkHostState {
     let mut peripherals_granted = BTreeSet::new();
     peripherals_granted.insert(PeripheralClass::Playback);
@@ -429,6 +462,28 @@ fn work_destination_preserves_truthful_placeholder_when_host_work_control_is_non
 }
 
 #[test]
+fn work_summarizes_the_live_ticket_and_hides_connection_details_until_requested() {
+    let mut work = sample_work_state();
+    work.local_role = WorkRole::Viewer;
+    let detail = "Work TLS 1.3 connection failed";
+    work.status_notice = Some(format!(
+        "Nightjar couldn’t connect securely to Work.\n\n{detail}"
+    ));
+    let generation = work.generation;
+    let mut f = work_frames(Some(work));
+    assert!(says(&f, "Nightjar couldn’t connect securely to Work."));
+    assert!(!says(&f, detail));
+    assert!(shows(&f, "Your device") && shows(&f, "View") && !shows(&f, "Full access"));
+    let id = Id::unique(("work-error-details", f.hosts.list[0].id, generation, detail));
+    assert!(click_id(&mut f, id).is_empty());
+    f.settle();
+    assert!(says(&f, detail));
+    assert!(click_id(&mut f, id).is_empty());
+    f.settle();
+    assert!(!says(&f, detail));
+}
+
+#[test]
 fn viewer_picker_requires_a_live_controller_and_uses_handles_instead_of_names() {
     use crate::ui::work::ViewerChoices;
     use rubylight_native_api::workstation::ViewerInvitee;
@@ -476,16 +531,16 @@ fn viewer_picker_requires_a_live_controller_and_uses_handles_instead_of_names() 
     f.hosts.list[0].native.work.as_mut().unwrap().viewer_choices = ViewerChoices::Devices(vec![]);
     f.settle();
     assert!(shows(&f, "No paired devices are available to invite."));
-    assert!(!shows(&f, "Paired device key to invite as viewer"));
+    assert!(!shows(&f, "Device key for the viewer you want to invite"));
     f.hosts.list[0].native.work.as_mut().unwrap().viewer_choices = ViewerChoices::Manual;
     f.settle();
-    assert!(shows(&f, "Paired device key to invite as viewer"));
+    assert!(shows(&f, "Device key for the viewer you want to invite"));
     f.l.work_ui.set_active_attachment(Some(WorkAttachmentTag {
         attachment_epoch: 7,
         ..tag
     }));
     f.settle();
-    assert!(!shows(&f, "Paired device key to invite as viewer"));
+    assert!(!shows(&f, "Device key for the viewer you want to invite"));
     f.hosts.list[0]
         .native
         .work
@@ -588,7 +643,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
 
     // Restoring the Work tab must NEVER auto-start a stream.
     assert!(f.l.take_work_intents().is_empty());
-    assert!(shows(&f, "Workstation ready to start"));
+    assert!(shows(&f, "Ready to start Work"));
     assert!(shows(&f, "Windows 11 Pro · Native child session · AMD AMF"));
     // Nothing runs, so there is nothing its sections could show.
     assert!(!shows(&f, "Applications") && !shows(&f, "Performance"));
@@ -612,7 +667,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
         }]
     );
 
-    // Idle verified host hides the "Workstation displays" check row even if a stale
+    // Idle verified host hides the "Work displays" check row even if a stale
     // display entry was present, while keeping Start enabled.
     let w = f.hosts.list[0].native.work.as_mut().unwrap();
     w.readiness.checks.clear();
@@ -621,7 +676,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     assert!(shows(&f, "Verified by host"));
     assert!(shows(&f, "Session isolation"));
     assert!(!shows(&f, "0 virtual displays"));
-    assert!(!shows(&f, "Workstation displays"));
+    assert!(!shows(&f, "Work displays"));
 
     // Legacy 8.0.0 idle/ended/detached hosts that report ready=false must still keep Start
     // and Resume enabled (matching Android parity) without showing a contradictory Console
@@ -631,11 +686,11 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     w.readiness.isolation_verified = false;
     w.phase = WorkSessionPhase::Idle;
     f.settle();
-    assert!(shows(&f, "Workstation ready to start"));
+    assert!(shows(&f, "Ready to start Work"));
     assert!(shows(&f, "Verification required on PC") && !shows(&f, "Verified by host"));
     assert!(!shows(
         &f,
-        "Next step: Check Rubylight Console -> Workstations on the PC to verify isolation and grants."
+        "Next step: Open Work on the PC to check this device’s access and the safety checks."
     ));
     assert_eq!(
         click_id(&mut f, Id::unique(ACTION_START_ID)),
@@ -647,8 +702,8 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     );
     f.hosts.list[0].native.work.as_mut().unwrap().phase = WorkSessionPhase::Ended;
     f.settle();
-    assert!(shows(&f, "Workstation ended · ready to start"));
-    assert!(!shows(&f, "Workstation displays"));
+    assert!(shows(&f, "Work ended · Ready to start again"));
+    assert!(!shows(&f, "Work displays"));
     assert_eq!(
         click_id(&mut f, Id::unique(ACTION_START_ID)),
         vec![HostWorkIntent {
@@ -675,7 +730,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     f.settle();
     assert!(shows(
         &f,
-        "Next step: Check Rubylight Console -> Workstations on the PC to verify isolation and grants."
+        "Next step: Open Work on the PC to check this device’s access and the safety checks."
     ));
     assert!(f.ctx.read_response(Id::unique(ACTION_START_ID)).is_none());
     assert!(f.ctx.read_response(Id::unique(ACTION_RESUME_ID)).is_none());
@@ -704,7 +759,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     f.settle();
     assert!(shows(
         &f,
-        "Waiting for a controller to resume the workstation session."
+        "Waiting for a device with Control access to resume Work."
     ));
     assert!(f.ctx.read_response(Id::unique(ACTION_RESUME_ID)).is_none());
     assert!(f.ctx.read_response(Id::unique(ACTION_WATCH_ID)).is_none());
@@ -726,7 +781,7 @@ fn work_overview_renders_readiness_never_autostarts_and_emits_lifecycle_intents(
     f.settle();
     assert!(shows(
         &f,
-        "Next step: Check Rubylight Console -> Workstations on the PC to verify isolation and grants."
+        "Next step: Open Work on the PC to check this device’s access and the safety checks."
     ));
     assert!(
         !f.ctx
@@ -809,7 +864,7 @@ fn restart_and_end_dialogs_focus_cancel_by_default_and_require_explicit_confirma
     ));
     assert!(shows(
         &f,
-        "Restarts workstation applications only and never reboots the PC."
+        "Restarts the apps in Work and keeps the PC running."
     ));
     assert!(shows(&f, "• Code Studio"));
     assert_eq!(focused_id(&f), Some(Id::unique(WORK_DIALOG_CANCEL_ID)));
@@ -841,10 +896,7 @@ fn restart_and_end_dialogs_focus_cancel_by_default_and_require_explicit_confirma
         f.l.work_ui.dialog.active(),
         Some(WorkDialog::EndWorkstation { .. })
     ));
-    assert!(shows(
-        &f,
-        "Sign out of the workstation session? Unsaved documents will be lost."
-    ));
+    assert!(shows(&f, "End Work and lose any unsaved changes?"));
     assert_eq!(focused_id(&f), Some(Id::unique(WORK_DIALOG_CANCEL_ID)));
 
     // Escape closes only the modal and stays on Work page without emitting EndConfirmed.
@@ -1350,7 +1402,7 @@ fn displays_files_and_performance_sub_views_emit_typed_intents_and_enforce_const
     // 3. Performance sub-view
     f.l.work_ui.select_tab(WorkTab::Performance);
     f.settle();
-    assert!(shows(&f, "Workstation session scope"));
+    assert!(shows(&f, "Work session"));
     assert!(shows(
         &f,
         "Incompatible · Current decoder does not support exact 4:4:4 lossless output."
@@ -1706,10 +1758,10 @@ fn compact_toolbar_auto_hides_keeps_input_release_reachable_and_confirms_lifecyc
     );
     assert_eq!(intents, vec![WorkIntent::Disconnect]);
 
-    // Disconnect says on hover that the work goes on.
+    // Leave says on hover that Work keeps running.
     let disconnect = ctx
         .read_response(Id::unique(TOOLBAR_DISCONNECT_ID))
-        .expect("Disconnect is on the line")
+        .expect("Leave is on the line")
         .rect
         .center();
     let hover = vec![egui::Event::PointerMoved(disconnect)];
@@ -1719,7 +1771,7 @@ fn compact_toolbar_auto_hides_keeps_input_release_reachable_and_confirms_lifecyc
     }
     assert!(
         said.iter()
-            .any(|t| t.contains("Your workstation keeps running on the PC.")),
+            .any(|t| t.contains("Leaves Work running on the PC.")),
         "{said:?}"
     );
 
@@ -2089,10 +2141,7 @@ fn displays_arrangement_editor_devices_mic_mute_and_files_browser_emit_typed_int
     // 1. Displays (M1): single-panel Decision 1A notice shown, resolution & orientation swap cleanly!
     f.l.work_ui.select_tab(WorkTab::Displays);
     f.settle();
-    assert!(shows(
-        &f,
-        "This workstation host supports one primary virtual display at origin (0, 0). Multi-monitor layouts are not available on this host yet."
-    ));
+    assert!(shows(&f, "This PC supports one virtual display in Work."));
     choose(&mut f, "2560 × 1440", "3840 × 2160");
     choose(&mut f, "Landscape", "Portrait");
     let apply = click_id(&mut f, Id::unique(APPLY_DISPLAYS_ID));
@@ -2441,13 +2490,7 @@ fn the_toolbar_is_one_line_in_every_language_and_window() {
     }
     state.mic_muted = false;
     let (_, _, drawn) = open_toolbar(&state, Lang::En, vec2(1280.0, 720.0));
-    for words in [
-        "Desktop",
-        "App windows",
-        "Disconnect",
-        "End workstation",
-        "Recording",
-    ] {
+    for words in ["Desktop", "App windows", "Leave", "End Work", "Recording"] {
         assert!(drawn.iter().any(|t| t == words), "{words}: {drawn:?}");
     }
 }
@@ -2969,7 +3012,10 @@ fn m2_overview_readiness_badge_requires_controller_grant_and_bound_channel() {
     f.l.work_ui.select_tab(WorkTab::Overview);
     f.settle();
     assert!(
-        shows(&f, "Pending controller channel negotiation"),
+        shows(
+            &f,
+            "Waiting for a secure connection to the device in control"
+        ),
         "unbound controller must report pending channel negotiation, not ready"
     );
     assert!(
@@ -2999,7 +3045,7 @@ fn m2_overview_readiness_badge_requires_controller_grant_and_bound_channel() {
     let mut f_viewer = work_frames(Some(viewer_work));
     f_viewer.l.work_ui.select_tab(WorkTab::Overview);
     f_viewer.settle();
-    assert!(shows(&f_viewer, "View-only · controller required"));
+    assert!(shows(&f_viewer, "Take control to use security keys"));
     assert!(!shows(&f_viewer, "Isolated child channel ready"));
 
     // 3. Missing security_key peripheral grant reports Not granted for this device.
@@ -3011,7 +3057,7 @@ fn m2_overview_readiness_badge_requires_controller_grant_and_bound_channel() {
     let mut f_ungranted = work_frames(Some(ungranted));
     f_ungranted.l.work_ui.select_tab(WorkTab::Overview);
     f_ungranted.settle();
-    assert!(shows(&f_ungranted, "Not granted for this device"));
+    assert!(shows(&f_ungranted, "This device doesn’t have permission"));
     assert!(!shows(&f_ungranted, "Isolated child channel ready"));
 
     // 4. Controller + grant + capability + verified bound channel reports ready!

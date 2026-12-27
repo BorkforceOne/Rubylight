@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Roue rapide (maintenir Start)</string>
-    <string name="summary_gamepad_radial_wheel">Maintenez Start environ 0,4 seconde pour ouvrir la roue : Centre de contrôle, mode de la souris, clavier PC, superposition des performances, capture d’écran, enregistrement d’un clip, micro ou déconnexion annulable. Un appui court est toujours envoyé au jeu, sans délai ajouté quand la roue est désactivée.</string>
+    <string name="summary_gamepad_radial_wheel">Maintenez Start environ 0,4 seconde pour afficher les raccourcis du Centre de contrôle. Relâchez pour lancer l’action choisie. Un appui bref reste destiné au jeu.</string>
     <string name="radial_wheel_control_center">Centre de\ncontrôle</string>
     <string name="radial_wheel_mouse">Souris</string>
     <string name="radial_wheel_keyboard">Clavier</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Couper le micro</string>
     <string name="radial_wheel_mic_unmute">Rétablir\nle micro</string>
     <string name="radial_wheel_save_clip">Enregistrer le clip</string>
-    <string name="radial_wheel_disconnect">Se déconnecter</string>
+    <string name="radial_wheel_disconnect">Quitter</string>
     <string name="radial_wheel_cancel">Annuler</string>
     <string name="radial_wheel_release_to_run">Relâcher Start</string>
     <string name="radial_wheel_flick_hint">Stick ou croix</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Détaillé</string>
     <string name="hud_style_classic">Classique</string>
     <string name="hud_metrics_heading">Mesures affichées</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Temps de décodage (ms)</string>
     <string name="hud_metric_bitrate">Débit</string>
     <string name="hud_metric_rtt_loss">RTT et perte d\'images</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Indisponible</string>
     <string name="wheel_places_title">Emplacements de la roue</string>
     <string name="wheel_places_summary">Choisissez ce que contient chacun des huit emplacements : une action de la roue, un raccourci intégré comme Alt+Tab, une tuile du Centre de contrôle, un raccourci enregistré ou rien.</string>
-    <string name="wheel_places_help">Sélectionnez un emplacement, puis ce qu’il lance. Déconnecter et Quitter le jeu lancent toujours d’abord un compte à rebours de deux secondes, pour que vous puissiez encore annuler.</string>
-    <string name="wheel_places_last_way_out">La roue garde toujours un emplacement pour le Centre de contrôle ou Déconnecter.</string>
+    <string name="wheel_places_help">Sélectionnez un emplacement, puis ce qu’il lance. Quitter et Quitter le jeu lancent toujours d’abord un compte à rebours de deux secondes, pour que vous puissiez encore annuler.</string>
+    <string name="wheel_places_last_way_out">La roue garde toujours un emplacement pour le Centre de contrôle ou Quitter.</string>
     <string name="wheel_places_windows">Suggestion pour Windows</string>
     <string name="wheel_places_actions">Actions de la roue</string>
     <string name="wheel_places_built_in">Raccourcis intégrés</string>

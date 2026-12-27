@@ -49,6 +49,14 @@ public class NvConnectionLaunchErrorTest {
         assertEquals(List.of(context.getString(R.string.startup_host_message, ENCODER_FAILURE, 503)), result.messages);
     }
 
+    @Test public void aRemovedGameReturnsToTheLibraryAndKeepsTheOriginalDiagnostic() throws Exception {
+        NvConnectionRecoveryTest.FakeHost.resumeFailure = new HostHttpResponseException(404, "application not found");
+        Result result = launch(Confirmation.UNEXPECTED);
+        assertEquals(R.string.startup_app_missing, result.messageId);
+        assertEquals(List.of(context.getString(R.string.startup_app_missing) + "\n\napplication not found (404)"),
+                result.messages);
+    }
+
     @Test public void aHostThatGivesNoReasonGetsTheGenericText() throws Exception {
         for (String reason : new String[] {"", "  ", null}) {
             NvConnectionRecoveryTest.FakeHost.resumeFailure = new HostHttpResponseException(500, reason);

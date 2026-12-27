@@ -281,9 +281,18 @@ impl Registry {
 
     /// A connection from `peer` that is authenticated as `client_id` from the start: the console's
     /// own stream page, which signed in to the console. It takes no unauthenticated slot; the
-    /// device's older connections go.
-    pub fn open_authenticated(&self, peer: IpAddr, client_id: &str) -> Registered {
+    /// device's older connections go on an explicit Connect. Continue here can
+    /// take over a phone but never a signed-in tab, even if Home is stale.
+    pub fn open_authenticated(
+        &self,
+        peer: IpAddr,
+        client_id: &str,
+        handoff: bool,
+    ) -> Option<Registered> {
         let mut inner = self.inner.lock().unwrap();
+        if handoff && inner.table.connected(client_id) {
+            return None;
+        }
         let id = inner.next;
         inner.next += 1;
         let (tx, closed) = mpsc::unbounded_channel();
@@ -291,7 +300,7 @@ impl Registry {
         inner.peers.push((id, peer_group(peer)));
         let dropped = inner.table.open_authenticated(id, client_id);
         inner.tell(dropped, Close::Replaced);
-        Registered { id, closed }
+        Some(Registered { id, closed })
     }
 
     /// The WebRTC device of the console user `username`, named "Console (<username>)" and created

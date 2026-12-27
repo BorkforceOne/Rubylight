@@ -39,7 +39,7 @@
   const figures = $derived(
     stats
       ? [
-          ['Picture', stats.width && stats.height ? `${stats.width}×${stats.height}` : '–', stats.codec],
+          ['Picture', stats.width && stats.height ? `${stats.width} × ${stats.height}` : '–', stats.codec],
           ['Frame rate', `${statText(stats.fps, 0)} fps`, stats.framesDropped ? `${stats.framesDropped} dropped` : ''],
           ['Bitrate', `${statText(stats.mbps, 1)} Mbps`, ''],
           ['Round trip', `${statText(stats.rttMs, 0)} ms`, stats.jitterMs === null ? '' : `${statText(stats.jitterMs, 1)} ms jitter`],

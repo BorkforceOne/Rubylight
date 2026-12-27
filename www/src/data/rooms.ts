@@ -84,8 +84,8 @@ export const rooms: Room[] = [
     // client/docs/stream-health.md:5, 9 and “Fixes for this stream”
     id: 'stream-doctor',
     text: t(
-      'Did the picture stutter just now? Nightjar tells you in plain words whether it was the Wi-Fi, the PC or the device in your hand, and shows the number behind it. One press sets it right for this stream, and another one takes it back.',
-      'Hat das Bild gerade geruckelt? Nightjar sagt dir in klaren Worten, ob es am WLAN lag, am PC oder am Gerät in deiner Hand, und zeigt die Zahl dahinter. Ein Knopfdruck behebt es für diesen Stream, ein zweiter nimmt es wieder zurück.',
+      'Nightjar can tell whether a stutter came from the Wi-Fi, the PC or the device in your hand. When Auto tries a lower bitrate, you’ll see what changed and can undo the trial.',
+      'Nightjar erkennt, ob das Bild wegen des WLANs, des PCs oder des Geräts in deiner Hand ruckelt. Wenn „Auto“ eine niedrigere Bitrate ausprobiert, siehst du die Änderung und kannst sie zurücknehmen.',
     ),
   },
   {
@@ -125,8 +125,8 @@ export const rooms: Room[] = [
     // client/docs/controls.md:13, 15, 19
     id: 'control-center',
     text: t(
-      'Hold your controller’s Guide button for a second, and everything is there: picture, sound, clips, guests and power, right over the running game. It has the same eight sections on every device and opens where you left it.',
-      'Halte die Guide-Taste am Controller eine Sekunde lang gedrückt, und alles ist da: Bild, Ton, Clips, Gäste und Ein/Aus, direkt über dem laufenden Spiel. Es hat auf jedem Gerät dieselben acht Bereiche und öffnet sich dort, wo du zuletzt warst.',
+      'Hold the Guide button on your controller to open the Control Center on Android or a computer. Choose “Quality” to adjust the bitrate, or “More” for sound, clips and guests.',
+      'Halte die Guide-Taste am Controller gedrückt, um auf Android oder am Computer das Kontrollzentrum zu öffnen. Unter „Qualität“ stellst du die Bitrate ein, unter „Mehr“ findest du Ton, Clips und Gäste.',
     ),
   },
   {

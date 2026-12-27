@@ -56,6 +56,8 @@ public class SplitScreenService extends Service implements InputManager.InputDev
     static final int MSG_LAYOUT = 11;
     /** Side to here: side {@code arg1} asks something before its game can start ({@code arg2} 1), or no longer (0). */
     static final int MSG_ASKS = 12;
+    /** A TV side shows its own failure dialog (1) or dismissed it (0). Only the remote follows it. */
+    static final int MSG_TERMINAL = 13;
 
     static final String KEY_PLACED = "placed";
     static final String KEY_PEER = "peer";
@@ -70,10 +72,13 @@ public class SplitScreenService extends Service implements InputManager.InputDev
     static final String KEY_MODULE = "module";
     static final String KEY_LAYOUT = "layout";
     static final String KEY_ASKS = "asks";
+    static final String KEY_TERMINAL = "terminal";
+    static final String KEY_PEER_TERMINAL = "peerTerminal";
 
     private final Messenger[] sides = new Messenger[2];
     private final boolean[] ended = new boolean[2];
     private final boolean[] asks = new boolean[2];
+    private final boolean[] terminal = new boolean[2];
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper(), this::handle));
     private JSONArray placed;
     private int share = 50;
@@ -112,6 +117,7 @@ public class SplitScreenService extends Service implements InputManager.InputDev
                 sides[side] = msg.replyTo;
                 ended[side] = false;
                 asks[side] = false;
+                terminal[side] = msg.getData().getBoolean(KEY_TERMINAL);
                 watchDeath(side, msg.replyTo);
                 games[side] = msg.getData().getString(KEY_GAMES, "");
                 if (panel == side) setPanel(NO_SIDE);
@@ -164,6 +170,13 @@ public class SplitScreenService extends Service implements InputManager.InputDev
                 asks[side] = msg.arg2 == 1;
                 sendState();
                 return true;
+            case MSG_TERMINAL:
+                // A late dismissal from before a reconnect must not clear the new side's dialog.
+                if (msg.replyTo != null && msg.replyTo.equals(sides[side])) {
+                    terminal[side] = msg.arg2 == 1;
+                    sendState();
+                }
+                return true;
             case MSG_ENDED:
                 sideEnded(side);
                 return true;
@@ -184,7 +197,7 @@ public class SplitScreenService extends Service implements InputManager.InputDev
         setPanel(NO_SIDE);
         for (int side = 0; side < 2; side++) {
             sides[side] = null;
-            ended[side] = asks[side] = false;
+            ended[side] = asks[side] = terminal[side] = false;
             games[side] = "";
         }
     }
@@ -210,7 +223,7 @@ public class SplitScreenService extends Service implements InputManager.InputDev
     private void sideEnded(int side) {
         sides[side] = null;
         ended[side] = true;
-        asks[side] = false;
+        asks[side] = terminal[side] = false;
         setPanel(NO_SIDE);
         if (sides[1 - side] != null) {
             // The other takes the whole screen, and every input with it.
@@ -273,6 +286,7 @@ public class SplitScreenService extends Service implements InputManager.InputDev
             Bundle data = new Bundle();
             data.putString(KEY_PLACED, placed == null ? "[]" : placed.toString());
             data.putParcelable(KEY_PEER, sides[1 - side]);
+            data.putBoolean(KEY_PEER_TERMINAL, terminal[1 - side]);
             data.putInt(KEY_SHARE, share);
             data.putString(KEY_LAYOUT, layout);
             data.putBoolean(KEY_SELECTOR, selector);

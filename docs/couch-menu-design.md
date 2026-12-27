@@ -4,7 +4,7 @@
 
 Status: design, 2026-10-26. Nothing is implemented. Some clients stay untested: we cannot test iOS, tvOS, Steam Deck, Android TV or webOS clients on our own devices.
 
-The couch menu is a host menu that Rubylight draws into the video stream. Any Moonlight client can open it with a controller, a keyboard or touch, with no client UI and no protocol change: stock Moonlight on every platform, Artemis and Nightjar. The menu reuses the host's existing logic for Radeon settings with restore, the stream preset, session actions and live GPU readings. It also has a slot for each sibling feature's toggle.
+Rubylight draws the Couch menu into the video stream. Any Moonlight client can open it with a controller, a keyboard or touch, with no client UI and no protocol change: stock Moonlight on every platform, Artemis and Nightjar. The menu reuses the host's existing logic for Radeon settings with restore, the stream preset, session actions and live GPU readings. It also has a slot for each sibling feature's toggle.
 
 Naming: code, config and the native API say `couch_menu`. Text on screen says "Host menu" ("Host-Menü" in German).
 
@@ -23,9 +23,9 @@ Naming: code, config and the native API say `couch_menu`. Text on screen says "H
 | Static desktops | A new menu revision forces one repeat encode of the last image, as a recovery does. While open, the `static_period` repeats continue unchanged. |
 | Text | Figtree (OFL-1.1) in three weights, anti-aliased and kerned, at least Latin-1. The CPU draws the panel once per change, at the size the viewer sees (section 6.4). |
 | Strings | [The host build](../rust/host/stream/build.rs) extracts `couch_menu` from the eight locale files the font supports. [The menu](../rust/host/stream/src/couch_menu/i18n.rs) falls back to English for missing strings and unsupported glyphs. |
-| Permissions | Exactly the native API rules: Disconnect needs View or Launch; End needs Launch; Close game needs Launch plus `host_control`; every Radeon write, restore and preset change needs `host_control`. A locked row is shown with its reason, never hidden. |
+| Permissions | As in the native API, **Leave** needs View or Launch. Leave and restore PC needs Launch. Quit game needs Launch plus `host_control`. Every Radeon write, restore and preset change needs `host_control`. A locked row is shown with its reason, never hidden. |
 | Preset change | Saved as the device's `config_overrides.stream_preset` through the console's own validation. It applies **from the next stream**, and the row says so. A live encoder rebuild is deferred until it has been measured. |
-| Nightjar | An "Open host menu" item, gated by the native feature, never by host brand. No new native toggles: Nightjar already has native Radeon and session panels. Each sibling feature brings its own native setting in its own design. |
+| Nightjar | A "Couch menu" item, gated by the native feature, never by host brand. No new native toggles: Nightjar already has native Radeon and session panels. Each sibling feature brings its own native setting in its own design. |
 | Closed cost | No new GPU work, upload or descriptor. The menu's PSO is made once, on a short-lived thread a second into the stream (D3D12). Each frame does one atomic load. Each input event does one bitmask compare. |
 | Open cost | Shown per frame in a new `overlay` column of the timing record, and per 5 s in `menu_frames`/`menu_uploads` on the `stream timings` line. |
 
@@ -152,11 +152,13 @@ Main page:
    - Left and Right change it, which needs `host_control`.
    - The note "Applies from the next stream" is always shown.
 5. **Extension rows** from the registry (section 4.3). None exist until a sibling feature registers one.
-6. **PC commands** the device may run, each after a second press, then **Disconnect (game keeps running)**.
-7. **End session**, which asks to be pressed again to confirm within 5 s.
-8. **Quit game**, which asks the same and needs `host_control`.
+6. **PC commands** the device may run, each after a second press.
+7. **Pause** or **Resume** when the PC permits pausing the game.
+8. **Leave** keeps the game running.
+9. **Leave and restore PC** requires a second press within 5 s.
+10. **Quit game** requires the same confirmation and `host_control`.
 
-Rows stand in groups with space between them: back, settings, PC commands, Disconnect, and last End session and Quit game in the danger colour.
+Rows are grouped by purpose. The final two actions use the danger colour.
 
 Confirmations and errors appear in a tinted area under the rows.
 - The text of an error is "Failed: <message>", using the `Failure` message, in up to three lines.
@@ -312,7 +314,7 @@ Every length is given in pixels of a 1080p picture and multiplied by one unit, w
 
 ### 7.2 Nightjar
 
-**"Open host menu".**
+**Couch menu**
 - The item appears in the Android `StreamMenu` and in the desktop stream menu.
 - It is shown only when the native capabilities list `session.couch_menu`. It is gated by capability, never by brand.
 - Choosing it closes Nightjar's own sheet first, so input flows to the stream again. The POST then runs on the native menu thread.
@@ -378,7 +380,7 @@ Report the numbers measured at 1080p and 2160p, SDR and HDR, AMF and PyroWave. T
 3. **Desktop side effects.** The press in the top-left corner reaches the desktop before the menu opens, for example starting a drag of the Recycle Bin. `release_all` ends the drag in place. Acceptable, but it should be checked.
 4. **Shader refactor and the closed path.** If fxc emits different code for the existing entries, the closed path changes. The bit-identity hashes and the A/B are the gate. If either fails, generate the menu entries from macros instead of a shared body.
 5. **The D3D11 fallback costs a full-plane pass while open.** This is acceptable only because it is a fallback; measure it.
-6. **Stock Moonlight after Disconnect or End from the menu.** Check that the graceful code (`disconnect_now(0)`) shows no error dialog on moonlight-qt and Android.
+6. **Stock Moonlight after Leave or Leave and restore PC.** Check that the graceful code (`disconnect_now(0)`) shows no error dialog on moonlight-qt and Android.
 7. **Upload size.** The panel is drawn at the target's own pixels, so a 4K panel is several megabytes. It is copied on the frame that first shows a change (section 6.5).
 8. **Overlapping files with sibling designs.** `encoder_focus` may touch `amf.rs`, `encoder.rs` or `compute.rs`, so sequence it with Brief 2 rather than running both at once.
 9. **Bitrate.** Sharp text on a low-bitrate stream may look soft for a frame or two after each change. That is the encoder's rate control at work, not a menu bug.
@@ -585,7 +587,7 @@ Check:
 - the menu is readable;
 - a static desktop updates on every move;
 - Win+L, then the lock screen menu works;
-- Disconnect and End show no client error;
+- Neither **Leave** nor **Leave and restore PC** shows a client error.
 - held buttons do not stick after close.
 
 Record the measurements from section 9. A path that fails on stock clients is dropped from the default and documented.

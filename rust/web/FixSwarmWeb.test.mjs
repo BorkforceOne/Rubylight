@@ -58,14 +58,14 @@ test('the path browser drops stale entries on error, offers Retry, and is a labe
 
 test('silent refresh failures surface where they happen', () => {
   assert.match(read('lib/format.ts'), /onError\?\.\(error\)/);
-  assert.match(read('components/QuickSwitcher.svelte'), /Couldn't refresh/);
+  assert.match(read('components/QuickSwitcher.svelte'), /Couldn’t refresh all search results.*detail=\{loadError\}/);
   assert.match(read('pages/Overview.svelte'), /wake-on-LAN status is unknown/);
   assert.match(read('pages/Sessions.svelte'), /Couldn't refresh the games list/);
-  assert.match(read('components/devices/PairPanel.svelte'), /Couldn't refresh the paired-device list/);
-  assert.match(read('pages/Settings.svelte'), /Couldn't refresh this PC's details/);
+  assert.match(read('components/devices/PairPanel.svelte'), /Couldn’t refresh the paired-device list.*detail=\{clientsError\}/);
+  assert.match(read('pages/Settings.svelte'), /Some settings may be unavailable because the PC did not respond.*detail=\{metadataError\}/);
   // Overview's refresh errors are one summarized banner, not three alerts.
   const overview = read('pages/Overview.svelte');
-  assert.match(overview, /Some of this page is out of date: \{staleParts\.join\('; '\)\}/);
+  assert.match(overview, /<FailureText title="Some of this page is out of date\." detail=\{staleParts\.join\('\\n'\)\}/);
   assert.doesNotMatch(overview, /Could not refresh the running app:/);
 });
 

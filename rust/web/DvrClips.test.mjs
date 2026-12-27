@@ -116,8 +116,8 @@ test('clips and the quota read in the units people know', () => {
   assert.equal(view.codecLabel('h264'), 'H.264');
   assert.equal(view.codecLabel('hevc'), 'HEVC');
   assert.equal(view.codecLabel('av1'), 'AV1');
-  assert.equal(view.pictureText(clip()), '2560×1440 · 120 fps');
-  assert.equal(view.pictureText(clip({ fps: 59.94 })), '2560×1440 · 59.9 fps');
+  assert.equal(view.pictureText(clip()), '2560 × 1440 · 120 fps');
+  assert.equal(view.pictureText(clip({ fps: 59.94 })), '2560 × 1440 · 59.9 fps');
   assert.equal(view.pictureText(clip({ width: 0, height: 0, fps: 0 })), '–');
   assert.equal(view.kindLabel('replay'), 'Replay');
   assert.equal(view.kindLabel('manual'), 'Recording');
@@ -225,7 +225,7 @@ test('a PyroWave stream: unsupported, with the codec to switch to', () => {
 
 test('before the first answer the panel says it is loading, and a failure offers Retry', () => {
   assert.match(live(null), /Loading Instant Replay…/);
-  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Instant Replay: HTTP 500/);
+  assert.match(live(null, { error: 'HTTP 500' }), /Could not load Instant Replay\.[\s\S]*<details(?![^>]*open)[\s\S]*HTTP 500[\s\S]*Retry/);
 });
 
 test('no clips yet: the empty state says how to save one', () => {
@@ -248,7 +248,7 @@ test('saved clips: newest first with game, kind, codec, HDR, size and the row ac
   assert.match(out, /3\+ clips/);
   assert.match(out, /4\.2 GB of 20 GB used/);
   assert.ok(out.indexOf('Portal 2') < out.indexOf('Forza Horizon 5') && out.indexOf('Forza Horizon 5') < out.indexOf('Hades II'));
-  for (const text of ['HEVC', 'AV1', 'H.264', 'HDR', 'Replay', 'Recording', 'Recovered', '84 MB', '2.4 GB', '12 min 34 s', '3840×2160 · 60 fps']) {
+  for (const text of ['HEVC', 'AV1', 'H.264', 'HDR', 'Replay', 'Recording', 'Recovered', '84 MB', '2.4 GB', '12 min 34 s', '3840 × 2160 · 60 fps']) {
     assert.ok(out.includes(text), `shows ${text}`);
   }
   assert.match(out, /href="\/api\/dvr\/clips\/clip_0002abcd\/download"[^>]*download/);

@@ -4,19 +4,28 @@
 
 use super::*;
 
-pub(super) const ESSENTIALS: &str = en("Essentials");
+pub(super) const QUICK_SETTINGS: &str = en("Quick settings");
 
+const SMOOTHNESS: &str = en("Smoothness");
 const PICTURE: &str = en("Picture");
-const CONNECTION: &str = en("Connection");
-const SOUND_AND_INPUT: &str = en("Sound and input");
+const SOUND: &str = en("Sound");
+const CONTROLS: &str = en("Controls");
 
-/// The rows of the page in their order, by the group they stand in. Rows that a section draws in the
-/// other order take a pass each.
+/// Each pass takes rows from the full sections in draw order. Sound precedes Controls even
+/// though the full Controller section comes first. The same groups and choices appear on Android.
 pub(super) const PASSES: [(&str, &[&str]); 4] = [
-    (PICTURE, &["width", "fps", "hdr", "codec", "frame_pacing"]),
-    (CONNECTION, &["bitrate_kbps", "lower_bitrate"]),
-    (SOUND_AND_INPUT, &["audio"]),
-    (SOUND_AND_INPUT, &["controllers"]),
+    (SMOOTHNESS, &["simple_smoothness", "bitrate_kbps"]),
+    (
+        PICTURE,
+        &[
+            "simple_picture",
+            "simple_screen",
+            "simple_hdr",
+            "simple_back",
+        ],
+    ),
+    (SOUND, &["audio", "microphone"]),
+    (CONTROLS, &["controllers", "touch_mode"]),
 ];
 
 /// The heading of the group a row stands in on this page; None for a row that is not on it.

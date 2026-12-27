@@ -572,7 +572,7 @@ mod tests {
     fn menu_ids_name_the_lines_shown() {
         let items = status::menu_with_bitrate(
             Status::Streaming,
-            Some("Portal_2"),
+            Some(("Portal_2", butterpollo_session::tray::TEST_GAME)),
             false,
             Some(status::LiveBitrate {
                 current_kbps: 20_000,

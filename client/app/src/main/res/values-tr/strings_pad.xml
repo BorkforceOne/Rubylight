@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Kumanda düğmeleri</string>
     <string name="pad_edit_auto_hide_desktop">Masaüstü yayınlarında otomatik gizle</string>
     <string name="pad_haptic_title">Dokunsal geri bildirim</string>
-    <string name="pad_haptic_inherit">Varsayılan</string>
+    <string name="pad_haptic_inherit">Varsayılanı kullan</string>
     <string name="pad_haptic_off">Kapalı</string>
     <string name="pad_haptic_light">Hafif</string>
     <string name="pad_haptic_medium">Orta</string>

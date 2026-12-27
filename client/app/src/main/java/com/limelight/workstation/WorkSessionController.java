@@ -2087,7 +2087,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
             state.applyFileEvent(new WorkSessionBridge.FileEvent(event.id, event.name,
                     event.direction, event.state, event.bytesDone, event.totalBytes,
                     str("ws_err_upload_publication_failed",
-                            "The host could not save this file. Check the destination and send it again.")),
+                            "The PC couldn’t save this file.")),
                     clipboard);
             return;
         }
@@ -2110,7 +2110,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
 
     private String controlUnavailableMessage() {
         return str("ws_err_control_unavailable",
-                "Workstation control is not advertised or is unavailable on this host.");
+                "This PC can’t offer Work control right now.");
     }
 
     private String transferDeniedMessage(boolean upload, boolean clipboard) {
@@ -2310,7 +2310,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
             host.onWorkError("download", new NativeApiException(
                     NativeApiException.Kind.UNAVAILABLE,
                     str("ws_err_download_needs_session",
-                            "Downloads require an attached workstation.")));
+                            "Connect to Work to download files.")));
             return;
         }
         if (!state.canReadFiles()) {
@@ -2373,7 +2373,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
             host.onWorkError("upload", new NativeApiException(
                     NativeApiException.Kind.UNAVAILABLE,
                     str("ws_err_upload_needs_session",
-                            "Uploads require an attached workstation.")));
+                            "Connect to Work to upload files.")));
             return;
         }
         if (!state.canWriteFiles()) {
@@ -2399,7 +2399,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                 if (released || !state.matchesAttachment(identity) || !bridge.isConnected()) {
                     runOnMain(() -> failPendingUpload(id, identity, name, size, staging,
                             str("ws_err_upload_needs_session",
-                                    "Uploads require an attached workstation.")));
+                                    "Connect to Work to upload files.")));
                     return;
                 }
                 if (!state.canWriteFiles()) {
@@ -2472,7 +2472,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
             host.onWorkError("file offer", new NativeApiException(
                     NativeApiException.Kind.UNAVAILABLE,
                     str("ws_err_clipboard_download_needs_session",
-                            "Clipboard file downloads require an attached workstation.")));
+                            "Connect to Work to download files from the clipboard.")));
             return false;
         }
         if (!state.canAcceptClipboardFiles()) {
@@ -2563,7 +2563,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
             host.onWorkError("clipboard upload", new NativeApiException(
                     NativeApiException.Kind.UNAVAILABLE,
                     str("ws_err_clipboard_upload_needs_session",
-                            "Clipboard file uploads require an attached workstation.")));
+                            "Connect to Work to upload files from the clipboard.")));
             return false;
         }
         if (!state.canSendClipboardFiles()) {
@@ -2623,7 +2623,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                     final String failure = (released || !state.matchesAttachment(identity)
                             || !bridge.isConnected())
                             ? str("ws_err_clipboard_upload_needs_session",
-                                    "Clipboard file uploads require an attached workstation.")
+                                    "Connect to Work to upload files from the clipboard.")
                             : transferDeniedMessage(true, true);
                     runOnMain(() -> failPendingClipboardUpload(id, identity, name, size, staging,
                             failure));
@@ -2652,7 +2652,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                     final String failure = (released || !state.matchesAttachment(identity)
                             || !bridge.isConnected())
                             ? str("ws_err_clipboard_upload_needs_session",
-                                    "Clipboard file uploads require an attached workstation.")
+                                    "Connect to Work to upload files from the clipboard.")
                             : transferDeniedMessage(true, true);
                     runOnMain(() -> failPreparedClipboardUpload(id, identity, name, size, staging,
                             failure));
@@ -2674,7 +2674,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                     final String failure = (released || !state.matchesAttachment(identity)
                             || !bridge.isConnected())
                             ? str("ws_err_clipboard_upload_needs_session",
-                                    "Clipboard file uploads require an attached workstation.")
+                                    "Connect to Work to upload files from the clipboard.")
                             : transferDeniedMessage(true, true);
                     runOnMain(() -> failPreparedClipboardUpload(id, identity, name, size, staging,
                             failure));
@@ -2830,7 +2830,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
         final WorkHostState.AttachmentIdentity current = state.currentAttachmentIdentity();
         if (!bridge.isConnected() || !state.hasAttachment() || current == null) {
             String msg = str("ws_err_resume_needs_session",
-                    "Resume requires an attached workstation.");
+                    "Connect to Work to resume your download.");
             state.clearResumeNegotiation(transferId, true, msg);
             host.onWorkError("file transfer", new NativeApiException(
                     NativeApiException.Kind.UNAVAILABLE, msg));
@@ -2887,7 +2887,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                 pendingDownloads.remove(transferId);
                 WorkFileStore.deleteQuietly(pendingDownload.staging);
                 String msg = str("ws_err_resume_different_session",
-                        "Download cannot resume across a different workstation session.");
+                        "Resume this transfer in the Work session where you started it.");
                 state.clearResumeNegotiation(transferId, false, msg);
                 host.onWorkError("file transfer", new NativeApiException(
                         NativeApiException.Kind.UNAVAILABLE, msg));
@@ -2904,7 +2904,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                 pendingUploads.remove(transferId);
                 WorkFileStore.deleteQuietly(pendingUpload.staging);
                 String msg = str("ws_err_resume_different_session",
-                        "Upload cannot resume across a different workstation session.");
+                        "Resume this transfer in the Work session where you started it.");
                 state.clearResumeNegotiation(transferId, false, msg);
                 host.onWorkError("file transfer", new NativeApiException(
                         NativeApiException.Kind.UNAVAILABLE, msg));
@@ -2917,7 +2917,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
                     runOnMain(() -> {
                         if (!released && state.matchesAttachment(current)) {
                             String msg = str("ws_err_resume_needs_session",
-                                    "Resume requires an attached workstation.");
+                                    "Connect to Work to resume your download.");
                             state.clearResumeNegotiation(transferId, true, msg);
                             host.onWorkError("file transfer", new NativeApiException(
                                     NativeApiException.Kind.UNAVAILABLE, msg));
@@ -4426,7 +4426,7 @@ public final class WorkSessionController implements WorkHostState.Listener {
         host.onWorkError(action, new NativeApiException(
                 NativeApiException.Kind.INVALID_ARGUMENT,
                 str("ws_err_control_unavailable",
-                        "Workstation control is not advertised or is unavailable on this host.")));
+                        "This PC can’t offer Work control right now.")));
         return false;
     }
 

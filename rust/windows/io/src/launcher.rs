@@ -1,4 +1,6 @@
-//! First-run and repeated-launch experience for the portable Windows package.
+//! Opening the installed or portable Windows console and recovering its sign-in.
+
+mod password;
 
 use crate::text::to_wide;
 use anyhow::{Context, Result, bail};
@@ -326,7 +328,10 @@ fn installed_config(
         std::thread::sleep(Duration::from_millis(250));
     }
 }
-pub fn run() -> Result<()> {
+pub fn run(save_password: password::Save) -> Result<()> {
+    if let Some(request) = password::request()? {
+        return password::run(request, save_password);
+    }
     match launch() {
         Err(error) if error.is::<SetupRuns>() => {
             show(&error.to_string(), MB_ICONINFORMATION);

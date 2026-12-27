@@ -49,12 +49,12 @@
     <string name="doctor_stage_packetize">封包化</string>
     <string name="doctor_stage_send">傳送</string>
     <string name="doctor_remedy_bitrate">將位元速率降至 %1$s Mbps（本次串流）</string>
-    <string name="doctor_remedy_resolution">將解析度降至 %1$d×%2$d（本次串流）</string>
+    <string name="doctor_remedy_resolution">將解析度降至 %1$d × %2$d（本次串流）</string>
     <string name="doctor_undo_bitrate">復原：回到 %1$s Mbps</string>
-    <string name="doctor_undo_resolution">復原：回到 %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">復原：回到 %1$d × %2$d</string>
     <string name="doctor_host_only">僅限主控裝置：只有開始此串流的裝置才能套用這些修正。</string>
-    <string name="doctor_resize_not_sent">串流無法切換為 %1$d×%2$d。未做任何變更。</string>
-    <string name="doctor_resize_kept">電腦保留了串流的尺寸，而沒有改為 %1$d×%2$d。未做任何變更。</string>
+    <string name="doctor_resize_not_sent">串流無法切換為 %1$d × %2$d。未做任何變更。</string>
+    <string name="doctor_resize_kept">電腦保留了串流的尺寸，而沒有改為 %1$d × %2$d。未做任何變更。</string>
     <string name="doctor_host_unread">無法讀取電腦本身的測量數據：%1$s</string>
     <string name="doctor_advice_wifi">請使用網路線，或改用較不擁擠的 5 或 6 GHz Wi-Fi 頻道。</string>
     <string name="doctor_advice_scans">卡頓大約每 %1$s 出現一次：此裝置或電腦上的背景 Wi-Fi 掃描會造成這種節奏。</string>

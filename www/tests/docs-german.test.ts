@@ -15,6 +15,12 @@ test('a German question becomes the words of the guides', () => {
     'schwarzer Bildschirm': 'black screen',
     koppeln: 'pair',
     unterwegs: 'away from home',
+    Schnelleinstellungen: 'quick settings',
+    Kontrollzentrum: 'control center',
+    Sofamenü: 'couch menu',
+    Qualität: 'quality',
+    Verlassen: 'leave',
+    'Spiel pausieren': 'game pause',
     'PC wird nicht gefunden': 'cannot find PC',
     // with and without the right letters
     Verzögerung: 'latency',

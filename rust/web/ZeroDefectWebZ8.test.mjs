@@ -483,7 +483,7 @@ test('Play.svelte, Guest.svelte, and Stream.svelte guard async races, hidden-tab
 
   const streamPage = readSrc('pages/Stream.svelte');
   assert.match(streamPage, /let checkSeq = 0;[\s\S]*?if \(gone \|\| seq !== checkSeq\) return;/);
-  assert.match(streamPage, /if \(!\(await confirmClose\(title \|\| 'the running game'\)\)\) return;\s*if \(gone \|\| stream !== current \|\| current\.closed\) return;/);
+  assert.match(streamPage, /if \(!\(await confirmClose\(title \|\| 'the running game'\)\)\) return;\s*if \(gone \|\| stream !== current \|\| current\.closed \|\| phase !== 'streaming' \|\| target !== launchNumber\) return;/);
 });
 
 test('Console pages and components guard stale polls, HTTP clipboard fallback, hidden-tab polling, and O(1) import lookup', () => {

@@ -1,6 +1,6 @@
-//! The in-stream Control Center on both clients. The available actions are grouped into
-//! modules, with Return to stream and the ways out under every page. Each offered tile has
-//! one home. A single Shortcuts card opens the full list and editor.
+//! The in-stream Control Center on both clients. The first page links to a few actions from
+//! the full menu under More. Both use the same offered tiles, states and controller buttons.
+//! Return to stream and the ways out stand under every page.
 //!
 //! The controller's four menu buttons (Y, X, LB, RB) stay the user's own choices; the triggers
 //! step through the modules. What a later PC feature adds ([`Extra`]) shows only when the PC says
@@ -262,12 +262,62 @@ impl Page {
 /// The Control Center for what a client offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Dock {
-    /// The modules that have something, in rail order. Quick is always there.
+    /// Shortcuts to the most useful actions on this stream, followed in the UI by More.
+    pub primary: Vec<Cell>,
+    /// The full menu under More. Quick is always there.
     pub pages: Vec<Page>,
     /// Return to stream, then the ways out: under every page.
     pub footer: Vec<&'static str>,
     /// What each controller button runs now: only what is offered.
     pub buttons: BTreeMap<Hotkey, &'static str>,
+}
+
+/// Three cards plus Return to stream, Leave and (where allowed) Quit game make at most
+/// six actions. A restricted stream fills only from what it can do. Never offer an extra
+/// keyboard or a second bitrate editor to fill a space.
+fn primary(pages: &[Page]) -> Vec<Cell> {
+    let card = |id: &str| {
+        pages
+            .iter()
+            .flat_map(|page| &page.cards)
+            .find(|cell| matches!(cell, Cell::Tile { id: tile, .. } if *tile == id))
+    };
+    let pause = card("resume_game").or_else(|| card("suspend_game"));
+    let keyboard = card("keyboard").or_else(|| card("pc_keyboard"));
+    let mut actions: Vec<_> = [
+        keyboard.or_else(|| card("overlay")),
+        card("rate_change").or_else(|| card("bitrate")),
+        pause,
+        keyboard.and_then(|_| card("overlay")),
+        card("shortcuts"),
+        card("controller_mouse"),
+        card("microphone"),
+        card("overlay_page"),
+        card("onscreen_controls"),
+        card("magnifier"),
+        card("native_page"),
+        card("server_commands"),
+    ]
+    .into_iter()
+    .flatten()
+    .take(3)
+    .cloned()
+    .collect();
+    // An input-only connection can have no input permission. Use only rows that
+    // already exist for this stream, and put the harmless status page first.
+    for id in ["host_status", "reconnect", "controller_settings"] {
+        if actions.len() >= 2 {
+            break;
+        }
+        if pages.iter().any(|page| page.rows.contains(&id)) {
+            actions.push(Cell::Tile {
+                id,
+                on: None,
+                hotkey: None,
+            });
+        }
+    }
+    actions
 }
 
 impl Dock {
@@ -312,10 +362,22 @@ pub fn dock(
     buttons: &Buttons,
     gates: &Gates,
 ) -> Result<Dock, UnknownTile> {
-    let (extras, tiles): (Vec<Offer>, Vec<Offer>) = offers
+    let (extras, mut tiles): (Vec<Offer>, Vec<Offer>) = offers
         .iter()
         .cloned()
         .partition(|offer| extra(&offer.id).is_some());
+    // A gate alone never offers Pause. It also takes the PC's current ready/paused
+    // state, and a live rate-change channel supersedes the older HTTP bitrate path.
+    let offered = |id: &str| offers.iter().any(|offer| offer.id == id);
+    tiles.retain(|tile| match tile.id.as_str() {
+        "suspend_game" => gates.quick_suspend && !offered("resume_game"),
+        "resume_game" => gates.quick_suspend,
+        "bitrate" => !offered("rate_change"),
+        // Older callers also offer a separate switch. A bitrate editor owns its mode.
+        "automatic_bitrate" => !offered("bitrate") && !offered("rate_change"),
+        "quit_game" => !offered("close_game"),
+        _ => true,
+    });
     let resolved_buttons = stream_menu::resolve_buttons(&tiles, buttons)?;
     let mut pages: Vec<Page> = Module::ALL
         .into_iter()
@@ -402,6 +464,7 @@ pub fn dock(
     }
     pages.retain(|page| page.module == Module::Quick || !page.is_empty());
     Ok(Dock {
+        primary: primary(&pages),
         pages,
         footer,
         buttons: resolved_buttons,
@@ -517,8 +580,19 @@ mod tests {
             let module = module_of(tile.id);
             assert_eq!(module.is_none(), FOOTER.contains(&tile.id), "{}", tile.id);
         }
-        let dock = dock(&everything(), Some(2), &Buttons::new(), &Gates::default()).unwrap();
         for tile in TILES {
+            // Even the mutually exclusive variants (rate change/HTTP, pause/resume,
+            // native/classic quit) must each have one home when offered.
+            let dock = dock(
+                &[Offer::action(tile.id)],
+                None,
+                &Buttons::new(),
+                &Gates {
+                    quick_suspend: true,
+                    ..Gates::default()
+                },
+            )
+            .unwrap();
             let cards = dock
                 .pages
                 .iter()
@@ -538,11 +612,99 @@ mod tests {
                 Place::Footer => assert_eq!(rows, 0, "{}", tile.id),
             }
         }
-        assert_eq!(dock.footer.first(), Some(&CLOSE));
-        assert_eq!(
-            dock.footer,
-            [CLOSE, "disconnect", "close_game", "quit_game"]
+        let all = dock(&everything(), Some(2), &Buttons::new(), &Gates::default()).unwrap();
+        assert_eq!(all.footer, [CLOSE, "disconnect", "close_game"]);
+        let picture = ids(all.page(Module::Picture).unwrap());
+        assert!(picture.contains(&"rate_change") && !picture.contains(&"bitrate"));
+        assert!(
+            !all.page(Module::Picture)
+                .unwrap()
+                .rows
+                .contains(&"automatic_bitrate")
         );
+    }
+
+    #[test]
+    fn primary_links_to_four_to_six_existing_actions_including_the_footer() {
+        for offers in [
+            everything(),
+            // A monitor on a TV has no input and can have no bitrate control.
+            vec![
+                Offer::switch("overlay", false),
+                Offer::action("overlay_page"),
+                Offer::action("disconnect"),
+            ],
+            // A controller-only connection has no picture controls.
+            vec![
+                Offer::action("pc_keyboard"),
+                Offer::action("shortcuts"),
+                Offer::action("disconnect"),
+            ],
+            vec![
+                Offer::action("host_status"),
+                Offer::action("reconnect"),
+                Offer::action("disconnect"),
+            ],
+        ] {
+            let dock = dock(&offers, None, &Buttons::new(), &Gates::default()).unwrap();
+            assert!((4..=6).contains(&(dock.primary.len() + dock.footer.len())));
+            for cell in &dock.primary {
+                assert!(dock.pages.iter().any(|page| page.cards.contains(cell)
+                    || matches!(cell, Cell::Tile { id, .. } if page.rows.contains(id))));
+                assert_eq!(
+                    dock.primary.iter().filter(|other| *other == cell).count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pause_needs_both_a_capability_and_live_state_and_never_appears_with_resume() {
+        for (supported, state, expected) in [
+            (false, Some("suspend_game"), None),
+            (false, Some("resume_game"), None),
+            (true, None, None),
+            (true, Some("suspend_game"), Some("suspend_game")),
+            (true, Some("resume_game"), Some("resume_game")),
+        ] {
+            let mut offers = vec![
+                Offer::action("keyboard"),
+                Offer::action("bitrate"),
+                Offer::switch("overlay", true),
+            ];
+            offers.extend(state.map(Offer::action));
+            let dock = dock(
+                &offers,
+                None,
+                &Buttons::new(),
+                &Gates {
+                    quick_suspend: supported,
+                    ..Gates::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                dock.page(Module::Power).map(ids).unwrap_or_default(),
+                expected.into_iter().collect::<Vec<_>>()
+            );
+            assert_eq!(dock.primary.len(), 3);
+            assert!(
+                matches!(dock.primary[2], Cell::Tile { id, .. } if id == expected.unwrap_or("overlay"))
+            );
+        }
+        let all = dock(
+            &everything(),
+            None,
+            &Buttons::new(),
+            &Gates {
+                quick_suspend: true,
+                ..Gates::default()
+            },
+        )
+        .unwrap();
+        assert!(ids(all.page(Module::Power).unwrap()).contains(&"resume_game"));
+        assert!(!ids(all.page(Module::Power).unwrap()).contains(&"suspend_game"));
     }
 
     #[test]

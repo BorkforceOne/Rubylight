@@ -11,16 +11,41 @@ use std::sync::Arc;
 pub(super) async fn launch(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     Query(args): Query<Args>,
 ) -> Response {
-    blocking(move || start(h, connection, args, false)).await
+    // Older hosts have no such endpoint. A lost parameter, stale offer or
+    // unrecognized route must never become an ordinary replacement launch.
+    if (uri.path() == "/launch-paused") != args.contains_key("rlPauseAndPlay") {
+        return xml(400, &[], Some(crate::quick_suspend::switch::REFUSED.into()));
+    }
+    dispatch(h, connection, args, false).await
 }
 pub(super) async fn resume(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
     Query(args): Query<Args>,
 ) -> Response {
-    blocking(move || start(h, connection, args, true)).await
+    dispatch(h, connection, args, true).await
+}
+
+fn terminate_target(h: &Shared, args: &Args) -> Option<QuitTarget> {
+    let requested = args
+        .get("appid")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(0);
+    if remote::identify(requested, args.get("appuuid").map_or("", String::as_str))
+        == Some(Control::Terminate)
+    {
+        QuitTarget::capture(h)
+    } else {
+        None
+    }
+}
+
+async fn dispatch(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
+    let target = terminate_target(&h, &args);
+    blocking(move || start_received(h, connection, args, resume, target)).await
 }
 pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -> Response {
     let asked = Instant::now();
@@ -91,7 +116,19 @@ impl Drop for TimedLaunch {
         TIMELINE.set(None);
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Response {
+    let target = terminate_target(&h, &args);
+    start_received(h, connection, args, resume, target)
+}
+
+fn start_received(
+    h: Shared,
+    connection: Connection,
+    args: Args,
+    resume: bool,
+    target: Option<QuitTarget>,
+) -> Response {
     let began = Instant::now();
     let timing = TimedLaunch::since(began);
     // A game an earlier host run left running with its settings files swapped in is the running
@@ -166,6 +203,20 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             return xml(401, &[], Some(error.to_string()));
         }
     };
+    if let Some(generation) = args.get("rlPauseAndPlay")
+        && (resume
+            || control.is_some()
+            || invited_view
+            || guest_view_only
+            || joins_running
+            || requested == 0
+            || args
+                .get("rlConfirmReplace")
+                .is_some_and(|answer| answer != "0")
+            || !rubylight_native_api::quick_suspend::valid_generation(generation))
+    {
+        return xml(409, &[], Some(crate::quick_suspend::switch::REFUSED.into()));
+    }
     // Terminate and disconnect tiles act before app resolution. A sound
     // session must never dispatch a stale action from the PC's app list.
     if control.is_some() {
@@ -259,6 +310,15 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             401,
             &[],
             Some("There is no game to watch right now. To start one, this device needs Launch apps, in the Rubylight console under Devices.".into()),
+        );
+    }
+    // A queued Terminate tile must never close a restored game, including
+    // for the original owner who normally needs no second confirmation.
+    if control == Some(Control::Terminate) && !target.is_some_and(|target| target.matches(&h)) {
+        return xml(
+            409,
+            &[("gamesession", "0".into())],
+            Some("The game changed before it could be closed.".into()),
         );
     }
     let mut turn = Some(Turn {
@@ -418,7 +478,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
             return Err(LaunchFailure(lost.status(), lost.message()).into());
         }
         let url = rtsp_url(scheme, connection.local.ip(), rtsp_port);
-        Ok(started(&launch, control, reply, url))
+        Ok(started(&h, &launch, control, reply, url))
     })();
     if result.is_ok() {
         attempt.succeeded();
@@ -498,6 +558,20 @@ fn launch_back_half(
     }
     #[cfg(target_os = "linux")]
     let gamescope = crate::gamescope::requested(h, &launch, app.as_ref(), coop.is_some(), resume)?;
+    // A failed switch must restore the game before LaunchSession reads the
+    // resulting facts on drop. Declare the session guard first for that order.
+    let mut session;
+    #[cfg(target_os = "linux")]
+    let private = gamescope.is_some();
+    #[cfg(not(target_os = "linux"))]
+    let private = false;
+    let switch = pause_before_launch(
+        h,
+        args,
+        &launch,
+        app.as_ref(),
+        !resume && owner == remote::Owner::None && !private && coop.is_none(),
+    )?;
     // Before anything of this launch reaches Windows as input.
     h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
@@ -601,7 +675,7 @@ fn launch_back_half(
     }
     // The state machine follows non-guest stream launches; a failure before the
     // reply returns it to what it was.
-    let mut session = (role == Role::Stream
+    session = (role == Role::Stream
         && !in_nucleus
         && launch.guest().is_none()
         && !launch.is_guest_room())
@@ -850,8 +924,18 @@ fn launch_back_half(
         Some(pending) => pending.created = Instant::now(),
         None => bail!("the launch was replaced by a newer one from this device"),
     }
+    if switch.is_some() && prepared_app.is_none() {
+        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
+        drop(canceled);
+        return Err(LaunchFailure(409, crate::quick_suspend::switch::REFUSED).into());
+    }
     if launch.nucleus.is_none() && !launch.is_guest_room() {
         retain_launch_app(h, &launch, prepared_app);
+    }
+    if let Some(switch) = switch {
+        switch.wait_for_stream(&launch);
+    } else {
+        crate::quick_suspend::switch::superseded(h, &launch);
     }
     if !launch.is_guest_room() {
         crate::launch_curtain::begin_for(h, &launch, resume);
@@ -873,7 +957,7 @@ fn launch_back_half(
     // Everything the client asked for, without the stream's AES key.
     let parameters = args
         .iter()
-        .filter(|(name, _)| !matches!(name.as_str(), "rikey" | "rikeyid"))
+        .filter(|(name, _)| !matches!(name.as_str(), "rikey" | "rikeyid" | "rlPauseAndPlay"))
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("&");
@@ -929,6 +1013,9 @@ fn launch_size(args: &Args, config: &Config) -> Result<(u32, u32)> {
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {
     pub client: Client,
+    /// An explicit press in the signed-in console only.
+    pub continue_from: Option<butterpollo_session::webrtc::protocol::ContinueFrom>,
+    pub pause_and_play: Option<String>,
     pub peer: std::net::IpAddr,
     /// The browser runs on this PC ([`crate::network::browser_on_this_pc`]).
     pub this_pc: bool,
@@ -969,6 +1056,9 @@ impl WebRtcLaunch {
                 (mask << 16 | self.audio_channels).to_string(),
             ),
         ]);
+        if let Some(generation) = &self.pause_and_play {
+            args.insert("rlPauseAndPlay".into(), generation.clone());
+        }
         if self.guest_room {
             args.insert("localAudioPlayMode".to_owned(), "1".to_owned());
         }
@@ -1012,6 +1102,11 @@ pub fn launch_webrtc(
             )
             .into());
         }
+        if request.pause_and_play.is_some()
+            && (request.continue_from.is_some() || request.guest_room)
+        {
+            return Err(LaunchFailure(409, crate::quick_suspend::switch::REFUSED).into());
+        }
         let args = request.args();
         let owner = remote_owner(h, &request.client.uuid);
         let (role, app, app_id, coop) = if request.guest_room {
@@ -1035,7 +1130,8 @@ pub fn launch_webrtc(
             )
             .map_err(launch_app_error)?;
             // A co-op game runs beside the host's app, as on a Moonlight launch.
-            if resolved.3.is_none()
+            if request.pause_and_play.is_none()
+                && resolved.3.is_none()
                 && h.current_app
                     .lock()
                     .unwrap()
@@ -1048,11 +1144,13 @@ pub fn launch_webrtc(
                 )
                 .into());
             }
-            if h.sessions.lock().unwrap().held_by_other(
-                Role::Stream,
-                Transport::WebRtc,
-                &request.client.uuid,
-            ) {
+            if request.continue_from.is_none()
+                && h.sessions.lock().unwrap().held_by_other(
+                    Role::Stream,
+                    Transport::WebRtc,
+                    &request.client.uuid,
+                )
+            {
                 return Err(LaunchFailure(409, "Another device is streaming over WebRTC").into());
             }
             resolved
@@ -1099,7 +1197,23 @@ pub fn launch_webrtc(
         } else {
             launch.background = Some(coop.is_none() && validate_background_launch(h, &launch)?);
         }
-        launch_back_half(h, &args, launch, app, coop, false, owner, None, &mut turn)
+        let continuing = request.continue_from.is_some();
+        if let Some(from) = request.continue_from {
+            if request.guest_room
+                || coop.is_some()
+                || !launch.plain_stream()
+                || launch.client.console().is_none()
+            {
+                return Err(LaunchFailure(409, "This stream cannot move here.").into());
+            }
+            h.continue_from_home(&launch.client, app_id, &from)
+                .map_err(|why| {
+                    anyhow::anyhow!("{}", crate::session_actions::Failure::from(why).message())
+                })?;
+        }
+        launch_back_half(
+            h, &args, launch, app, coop, continuing, owner, None, &mut turn,
+        )
     })();
     if outcome.is_ok() {
         attempt.succeeded();
@@ -1267,6 +1381,8 @@ mod tests {
             for guest_room in [false, true] {
                 let args = WebRtcLaunch {
                     client: f.client(u32::MAX),
+                    continue_from: None,
+                    pause_and_play: None,
                     peer: std::net::Ipv4Addr::LOCALHOST.into(),
                     this_pc: false,
                     app_id: 7,

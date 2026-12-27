@@ -11,7 +11,7 @@ use nightjar_policy::permissions::{
     StreamPermissionContext, can_quit_or_control_session,
 };
 
-use crate::http::{self, HostClient};
+use crate::http::{self, HostClient, Launched};
 
 /// When to ask for the hardware metrics, driven by [`HardwarePoll`]. The caller makes the request.
 ///
@@ -118,14 +118,18 @@ pub fn serverinfo_confirms_ended_session(
         && info.current_game_uuid.as_deref().is_none_or(str::is_empty)
 }
 
-/// Validates permissions and runs `/cancel` via `HostClient`.
-pub fn quit_app(client: &HostClient, ctx: &StreamPermissionContext) -> Result<(), http::Error> {
-    if !can_quit_or_control_session(ctx) {
+/// Validate permission and quit only the game attached to this stream.
+pub fn quit_app(
+    client: &HostClient,
+    ctx: &StreamPermissionContext,
+    launch: &Launched,
+) -> Result<(), http::Error> {
+    if !can_quit_or_control_session(ctx) || (launch.targeted_quit && launch.game_target.is_none()) {
         return Err(http::Error::InvalidArgument(
             "The host denied permission to quit this app.".into(),
         ));
     }
-    if !client.cancel()? {
+    if !client.cancel_game(launch.game_target.as_ref())? {
         return Err(http::Error::Malformed(
             "The host did not quit the app.".into(),
         ));

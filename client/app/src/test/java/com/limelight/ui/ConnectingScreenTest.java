@@ -167,7 +167,14 @@ public class ConnectingScreenTest {
         android.app.Dialog dialog = screen.dialog();
         ShadowLooper.idleMainLooper();
         assertEquals("Connection Error", text(dialog, R.id.conn_error_title));
-        assertEquals("the app's real message, unshortened", message, text(dialog, R.id.conn_error_message));
+        assertEquals("Stream failed to start.", text(dialog, R.id.conn_error_message));
+        assertEquals(View.GONE, dialog.findViewById(R.id.conn_error_detail_text).getVisibility());
+        assertEquals(View.GONE, dialog.findViewById(R.id.conn_rows).getVisibility());
+        dialog.findViewById(R.id.conn_error_details).performClick();
+        assertEquals(View.VISIBLE, dialog.findViewById(R.id.conn_rows).getVisibility());
+        assertEquals(View.VISIBLE, dialog.findViewById(R.id.conn_error_detail_text).getVisibility());
+        assertEquals("diagnostics are not lost", message,
+                text(dialog, R.id.conn_error_message) + "\n" + text(dialog, R.id.conn_error_detail_text));
         assertEquals("Racing Game, Living-room PC", text(dialog, R.id.conn_error_what));
         assertEquals(View.GONE, dialog.findViewById(R.id.conn_cancel).getVisibility());
         assertFalse("nothing is under way", screen.isRingTurning());
@@ -198,6 +205,30 @@ public class ConnectingScreenTest {
     }
 
     @Test
+    public void thePcCannotPutItsOwnDiagnosticAboveShowDetails() {
+        try (ActivityController<Stream> controller = Robolectric.buildActivity(Stream.class).setup()) {
+            Activity activity = controller.get();
+            String message = activity.getString(R.string.startup_host_message, "encoder unavailable", 503);
+            ConnectingScreen screen = ConnectingScreen.failure(activity, "Game", "Desk", null,
+                    "Couldn’t connect", message, new ConnectingScreen.Failure() {
+                        @Override public boolean offerNetworkTest() { return false; }
+                        @Override public CharSequence testNetwork() { throw new AssertionError(); }
+                        @Override public void onTryAgain() { }
+                        @Override public void onBack() { }
+                    });
+            screen.showFailure();
+            android.app.Dialog dialog = screen.dialog();
+            assertEquals("The PC could not start this stream.", text(dialog, R.id.conn_error_message));
+            View detail = dialog.findViewById(R.id.conn_error_detail_text);
+            assertEquals(View.GONE, detail.getVisibility());
+            assertTrue(dialog.findViewById(R.id.conn_error_details).performClick());
+            assertEquals(View.VISIBLE, detail.getVisibility());
+            assertEquals("encoder unavailable (error 503)", text(dialog, R.id.conn_error_detail_text));
+            screen.dismiss();
+        }
+    }
+
+    @Test
     public void aFailedNetworkTestCanBeRunAgainAndNeverShowsAnExceptionAsAdvice() throws Exception {
         var preferences = android.preference.PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
         preferences.edit().putString(Motion.REDUCE_MOTION, Motion.REDUCE).commit();
@@ -214,6 +245,7 @@ public class ConnectingScreenTest {
                     });
             screen.showFailure();
             android.app.Dialog dialog = screen.dialog();
+            dialog.findViewById(R.id.conn_error_details).performClick();
             for (int attempt = 1; attempt <= 2; attempt++) {
                 View test = dialog.findViewById(R.id.conn_test);
                 test.performClick();
@@ -415,7 +447,7 @@ public class ConnectingScreenTest {
         ActivityController<Stream> controller = Robolectric.buildActivity(Stream.class).setup();
         AtomicInteger opened = new AtomicInteger();
         String line = ConnectingScreen.settingsLine(controller.get(), 1920, 1080, 60, 20000);
-        assertEquals("1920 × 1080, 60 FPS, 20 Mbps", line);
+        assertEquals("1920 × 1080, 60 fps, 20 Mbps", line);
         ConnectingScreen screen = ConnectingScreen.failure(controller.get(), "Racing Game", "PC", null, "Connection Error", "No.",
                 new ConnectingScreen.Failure() {
                     @Override public void onTryAgain() { }
@@ -438,6 +470,9 @@ public class ConnectingScreenTest {
         android.app.Dialog dialog = screen.dialog();
         ShadowLooper.idleMainLooper();
         View row = dialog.findViewById(R.id.conn_settings);
+        assertEquals(View.GONE, dialog.findViewById(R.id.conn_rows).getVisibility());
+        dialog.findViewById(R.id.conn_error_details).performClick();
+        assertEquals(View.VISIBLE, dialog.findViewById(R.id.conn_rows).getVisibility());
         assertEquals(View.VISIBLE, row.getVisibility());
         assertEquals("Stream settings\n" + line, text(dialog, R.id.conn_settings));
         assertEquals("Stream settings, " + line, row.getContentDescription().toString());
@@ -648,7 +683,18 @@ public class ConnectingScreenTest {
                 visibleButton(failed.dialog().findViewById(R.id.conn_back));
                 ScrollView scroll = failed.dialog().findViewById(R.id.conn_error_scroll);
                 assertEquals(settings ? "Stream settings" : "Back", 0, scroll.getScrollY());
-                assertEquals(reason, text(failed.dialog(), R.id.conn_error_message));
+                String first = text(failed.dialog(), R.id.conn_error_message);
+                assertEquals(reason.substring(0, reason.indexOf(". ") + 1), first);
+                View detail = failed.dialog().findViewById(R.id.conn_error_detail_text);
+                assertEquals(View.GONE, detail.getVisibility());
+                View more = failed.dialog().findViewById(R.id.conn_error_details);
+                assertTrue(more.performClick());
+                ShadowLooper.idleMainLooper();
+                visibleButton(action);
+                assertEquals(View.VISIBLE, detail.getVisibility());
+                assertEquals(reason, first + " " + text(failed.dialog(), R.id.conn_error_detail_text));
+                assertTrue(more.performClick());
+                assertEquals(View.GONE, detail.getVisibility());
                 failed.dismiss();
             }
         } finally {
@@ -749,6 +795,10 @@ public class ConnectingScreenTest {
             press(screen, page, KeyEvent.KEYCODE_DPAD_UP, back);
             assertEquals("the page is back at its top", 0, page.getScrollY());
             press(screen, page, KeyEvent.KEYCODE_DPAD_DOWN, retry);
+            View more = screen.dialog().findViewById(R.id.conn_error_details);
+            press(screen, page, KeyEvent.KEYCODE_DPAD_DOWN, more);
+            more.performClick();
+            ShadowLooper.idleMainLooper();
             press(screen, page, KeyEvent.KEYCODE_DPAD_DOWN, test);
             screen.dismiss();
         } finally {

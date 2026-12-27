@@ -323,6 +323,14 @@ pub struct Extensions {
     /// The device's own, which only its connection knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
+    /// Only the signed-in console can request an explicit move from Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continue_here: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_and_play: Option<bool>,
+    /// Confirmed replacements name the visible game and quits name a live stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targeted_quit: Option<bool>,
 }
 
 impl Extensions {
@@ -337,6 +345,9 @@ impl Extensions {
             },
             codec_frame_rates,
             access: None,
+            continue_here: None,
+            pause_and_play: None,
+            targeted_quit: None,
         }
     }
 }

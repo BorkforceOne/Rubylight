@@ -1,7 +1,7 @@
 //! Native API core routes: library listing, live session state/actions, couch menu, and USB/IP tunnel upgrade.
 use super::{
     Action, Failure, Reply, caller, expect_empty_body, json, json_unless_known, read_body, require,
-    require_view_or_launch, session_action,
+    require_view_or_launch,
 };
 use axum::{
     Extension,
@@ -157,11 +157,57 @@ pub(super) async fn close_game(
     act(h, c, request, Action::CloseGame).await
 }
 
+// The original routes ignore extra fields. Dedicated paths prevent an
+// older host from acting without checking the game the player confirmed.
+enum GameAction {
+    Restore,
+    Quit,
+}
+
+pub(super) async fn restore_pc(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    request: Request,
+) -> Reply {
+    act_on_game(h, c, request, GameAction::Restore).await
+}
+
+pub(super) async fn quit_game(
+    State(h): State<Shared>,
+    Extension(c): Extension<Connection>,
+    request: Request,
+) -> Reply {
+    act_on_game(h, c, request, GameAction::Quit).await
+}
+
+async fn act_on_game(h: Shared, c: Connection, request: Request, action: GameAction) -> Reply {
+    use butterpollo_stream::session_actions::{close_named_game, restore_pc_for};
+
+    caller(&h, &c)?;
+    let body = read_body(request).await?;
+    let target: native_api::session::GameTarget = serde_json::from_slice(&body)
+        .map_err(|_| Failure::new(ErrorCode::InvalidRequest, "A game target is required."))?;
+    if !target.is_valid() || target.separate && matches!(action, GameAction::Restore) {
+        return Err(Failure::new(ErrorCode::InvalidRequest, "Invalid game target.").into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let client = caller(&h, &c)?;
+        match action {
+            GameAction::Restore => restore_pc_for(&h, &client, &target)?,
+            GameAction::Quit => close_named_game(&h, &client, &target)?,
+        }
+        Ok(after_action(&h, &c, client))
+    })
+    .await
+    .map_err(|error| Failure::internal("run the game action", error))?
+}
+
 async fn act(h: Shared, c: Connection, request: Request, action: Action) -> Reply {
+    let target = butterpollo_stream::nvhttp::QuitTarget::capture(&h);
     caller(&h, &c)?;
     expect_empty_body(request).await?;
     // End session and Close game wait up to five seconds for the streams.
-    tokio::task::spawn_blocking(move || run(&h, &c, action))
+    tokio::task::spawn_blocking(move || run(&h, &c, action, target))
         .await
         .map_err(|error| Failure::internal("run the action", error))?
 }
@@ -169,14 +215,23 @@ async fn act(h: Shared, c: Connection, request: Request, action: Action) -> Repl
 /// Check the device, then run the action and answer with the new session.
 /// The permission checks use the device as the console has it now, right
 /// before the action runs.
-fn run(h: &Shared, connection: &Connection, action: Action) -> Reply {
+fn run(
+    h: &Shared,
+    connection: &Connection,
+    action: Action,
+    target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+) -> Reply {
     let client = caller(h, connection)?;
-    session_action(h, &client, action)?;
+    butterpollo_stream::session_actions::session_action_at(h, &client, action, target)?;
+    Ok(after_action(h, connection, client))
+}
+
+fn after_action(h: &Shared, connection: &Connection, client: Client) -> axum::response::Response {
     let client = caller(h, connection).unwrap_or(client);
-    Ok(json(
+    json(
         StatusCode::OK,
         &native::session_view(&h.session_snapshot(), &client),
-    ))
+    )
 }
 
 /// Opens or closes the couch menu in the caller's stream

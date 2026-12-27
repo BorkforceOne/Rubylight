@@ -2,7 +2,7 @@
 
 [Nightjar docs](index.md) › [Get started](index.md#get-started)
 
-Pair Nightjar once on each device. If you're at the PC, start with the [four-digit PIN](#pin-flow). If you're setting up a TV across the room, [approve it from a paired device](#approve-from-a-paired-device). Pairing exchanges certificates so both devices recognize each other the next time they connect.
+Pair Nightjar once on each device. In Rubylight, start with the [QR code or pairing link](#pair-with-a-qr-code) on your PC. You can also use a [four-digit PIN](#pin-flow) with any compatible host. If you're setting up a TV across the room, [approve it from a paired device](#approve-from-a-paired-device). Pairing exchanges certificates so both devices recognize each other the next time they connect.
 
 | Method | Host support | Who enters what |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ Discovery does not cross guest networks, VLANs or VPNs. Add the PC by its addres
 ## PIN flow
 
 1. In Nightjar, select your PC and choose **Pair**. Leave the four digits on screen.
-2. On the PC, open the streaming app. In Rubylight, sign in to the console and choose **Review in Devices** on the pairing request. You can also open **Devices → Pair a device → Use PIN**. Other hosts may put pairing in their settings. Nightjar shows the Devices instructions when the PC advertises that it supports them.
+2. Open the host on the PC. In Rubylight, a request such as **Bedroom TV wants to connect** replaces the QR code. If you see a banner, choose **Review in Devices**. You can also open **Devices → Pair a device → Use PIN**. Other hosts may put pairing in their settings.
 3. Check that the request is from your device. Enter the PIN you see in Nightjar and choose **Approve** (**Pair device** on older hosts). If several devices are waiting, select the right request first.
 4. Wait for Nightjar to confirm the pairing, then open the PC's library. If a game is already running, use **Resume** to return to it.
 
 **Still waiting for confirmation?** Leave Nightjar open and use **Check again** on the PC. If Nightjar reports a rejected or expired PIN, cancel the pending attempt and start again on that device. Use only the new digits. If the PC refuses pairing during a stream, wait until that stream ends.
 
-Rubylight lists approved devices in **Devices**. Review the permissions there if a game or an action is missing. **Workstations → Device access** controls Work access separately. Saving that permission alone does not start a workstation or make an unsupported PC ready.
+Rubylight lists approved devices in **Devices**. Review the permissions there if a game or action is missing. **Work** needs a separate grant even for the first paired device. [Set up Work](console.md#games-and-work) and choose **Work → Device access → Edit access** on the PC. Pairing and enabling access never start a Work session on their own.
 
 ## From Moonlight
 
@@ -56,7 +56,7 @@ A TV or console can pair without a walk to the PC. Select the PC on the new devi
 
 The new device gets what a PIN entered on the PC gives by default, Play, and never more than the approving device holds. Host control, Approve new devices and shared folders are not passed on. Three wrong PINs end the requests from that device for five minutes; the PC's own Devices page can still pair it. The PC shows a toast for every approval, and logs and sends a webhook naming both devices.
 
-This needs **Approve new devices** on the approving device, or Host control. The first device paired on a host has it; any other gets it in the host's web UI (**Devices** → device → **Other**), and devices paired before a host had it stay as they were. It allows approving and nothing else. Without it, Home shows no requests, and **Pair another device** in the PC's options is dimmed and names the permission and the Devices page.
+This needs **Approve new devices** on the approving device, or Host control. If Nightjar is the first device paired on a host, it gets this permission. If a browser or another device paired first, grant it separately in the host's web UI under **Devices** → device → **Custom permissions**. Existing devices keep their permissions. It allows approving and nothing else. Without it, Home shows no requests, and **Pair another device** in the PC's options is dimmed and names the permission and the Devices page.
 
 ## Host-generated one-time PIN
 
@@ -68,7 +68,7 @@ The PIN expires in three minutes. Create a fresh PIN if you change the passphras
 
 ## Pair with a QR code
 
-A host with QR pairing (Rubylight 3.0) shows a QR code under **Devices → Pair a device** for each of the PC's network addresses. The code carries a one-time PIN that works once and expires after three minutes.
+In Rubylight, choose **Pair a device** on Home or in **Devices**. The QR code and pairing link work once and expire after three minutes. A pending request replaces the code. Review the device name before approving it, or decline an unexpected request. Choose **Show a new code** if the old one expired.
 
 - **Android:** choose **Add PC**, then **Scan QR code**, and point the camera at the code; the viewfinder's corners light up when they read a pairing code. Nightjar asks for camera access only at this point; without it, enter the address instead. Devices without a camera do not show the button.
 - **iPhone and iPad:** choose **Add PC**, then **Scan QR code**, and point the camera at the code. The first time, iOS asks for camera access.

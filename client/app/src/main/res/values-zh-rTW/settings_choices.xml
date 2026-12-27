@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">自適應位元速率</string>
     <string name="lower_bitrate_pc">電腦預設</string>
-    <string name="lower_bitrate_lost">積極</string>
-    <string name="lower_bitrate_keep">關閉（固定位元速率）</string>
-    <string name="summary_lower_bitrate">關閉（固定位元速率）在弱網環境下可能凍結。電腦預設會在掉封包時降低位元速率；積極會更早調降以防止卡頓。</string>
+    <string name="lower_bitrate_keep">固定位元速率</string>
     <string name="title_back_button">返回鍵</string>
     <string name="back_button_back">返回</string>
     <string name="back_button_menu">控制中心</string>

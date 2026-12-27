@@ -64,7 +64,7 @@
     <string name="controller_test_rumble_try_failed">Nightjar не нашёл способа включить вибрацию этого контроллера. Его вибрация остаётся выключенной.</string>
     <string name="controller_test_rumble_try_not_felt">Вибрация этого контроллера остаётся выключенной. Если сила вибрации в самом контроллере равна 0, увеличьте её и попробуйте ещё раз.</string>
     <string name="controller_test_rumble_forget">Снова выключить вибрацию</string>
-    <string name="controller_test_rumble_try_left">Контроллер отключился, пока Nightjar проверял его вибрацию. Если он не вернётся сам, подключите его снова. Затем ещё раз выберите «Попробовать вибрацию».</string>
+    <string name="controller_test_rumble_try_left">Во время проверки вибрации связь с геймпадом прервалась.</string>
     <string name="controller_test_rumble_try_not_asked">Android не показал запрос на доступ к USB, а без него Nightjar не может проверить вибрацию. Подключите контроллер снова и ещё раз выберите «Попробовать вибрацию».</string>
     <string name="wired_xbox_rumble_title">Вибрация этого контроллера</string>
     <string name="wired_xbox_rumble_question">Android не может включить вибрацию этого контроллера. Возможно, это получится у Nightjar. Попробовать во время игры?\n\nВо время трансляции Nightjar будет сам управлять контроллером, а потом вернёт его Android. Контроллер ненадолго отключится. Android может запросить доступ к USB. Это можно изменить позже в разделе «%1$s».</string>

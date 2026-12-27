@@ -62,6 +62,38 @@ import java.util.concurrent.Executors;
 public final class DvrClipsActivity extends NightjarActivity {
     public static final String EXTRA_PC_UUID = "dvr_clips_pc_uuid";
     public static final String EXTRA_PC_NAME = "dvr_clips_pc_name";
+    private static final String SHARE_ID = "dvr_share_id";
+    private static final String SHARE_GAME = "dvr_share_game";
+    private static final String SHARE_TIME = "dvr_share_time";
+    private static final String SHARE_CERT = "dvr_share_cert";
+
+    /** Share one clip explicitly chosen after playing. Re-read it from the paired PC before downloading. */
+    public static void share(android.app.Activity activity, ComputerDetails pc, NativeDvrClips.Clip clip) {
+        if (pc.serverCert == null) return;
+        try {
+            activity.startActivity(new Intent(activity, DvrClipsActivity.class)
+                    .putExtra(EXTRA_PC_UUID, pc.uuid).putExtra(EXTRA_PC_NAME, pc.displayName())
+                    .putExtra(SHARE_ID, clip.id).putExtra(SHARE_GAME, clip.appTitle)
+                    .putExtra(SHARE_TIME, clip.createdUnixMs).putExtra(SHARE_CERT, pc.serverCert.getEncoded()));
+        } catch (java.security.cert.CertificateEncodingException missing) {
+            Toast.makeText(activity, R.string.folders_pair_first, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    static NativeDvrClips.Clip selected(ComputerDetails pc, Intent intent, List<NativeDvrClips.Clip> clips) {
+        if (pc.serverCert == null || pc.uuid == null || !pc.uuid.equals(intent.getStringExtra(EXTRA_PC_UUID))) return null;
+        try {
+            if (!java.util.Arrays.equals(pc.serverCert.getEncoded(), intent.getByteArrayExtra(SHARE_CERT))) return null;
+        } catch (java.security.cert.CertificateEncodingException missing) {
+            return null;
+        }
+        for (NativeDvrClips.Clip clip : clips) {
+            if (clip.id.equals(intent.getStringExtra(SHARE_ID)) && clip.appTitle.equals(intent.getStringExtra(SHARE_GAME))
+                    && clip.createdUnixMs == intent.getLongExtra(SHARE_TIME, -1)) return clip;
+        }
+        return null;
+    }
+
     static final int PAGE_LIMIT = 50;
 
     private LinearLayout content;
@@ -95,12 +127,16 @@ public final class DvrClipsActivity extends NightjarActivity {
         content.setOrientation(LinearLayout.VERTICAL);
         TopAppBar.addScrollingBody(page, content);
         work = new ViewModelProvider(this).get(ClipsWork.class);
+        if (savedInstanceState == null && getIntent().hasExtra(SHARE_ID)) {
+            work.pendingShare = new Intent(getIntent());
+        }
         work.changed.observe(this, ignored -> refresh());
         work.downloadProgressChanged.observe(this, ignored -> updateDownloadProgressInPlace());
         work.shareEvent.observe(this, share -> {
             if (share != null) {
                 work.shareEvent.setValue(null);
                 launchShare(share.uri, share.title);
+                if (getIntent().hasExtra(SHARE_ID)) finish();
             }
         });
         work.toastEvent.observe(this, msg -> {
@@ -159,6 +195,7 @@ public final class DvrClipsActivity extends NightjarActivity {
         if (work.error != null) {
             TextView error = page.text(work.error);
             error.setTextColor(MaterialColors.getColor(error, androidx.appcompat.R.attr.colorError));
+            com.limelight.ui.FailureMessage.inline(error, content);
             if (!work.loading) {
                 page.button(page.buttons(), R.string.folders_retry, false, work::reload).setTag("retry");
             }
@@ -351,6 +388,7 @@ public final class DvrClipsActivity extends NightjarActivity {
 
         private final ExecutorService executor = Executors.newSingleThreadExecutor();
         private final Handler main = new Handler(Looper.getMainLooper());
+        private Intent pendingShare;
         private boolean cleared;
         private int generation;
         private long downloadSeq;
@@ -522,6 +560,15 @@ public final class DvrClipsActivity extends NightjarActivity {
                         quotaUsedBytes = page.quotaUsedBytes;
                         quotaLimitBytes = page.quotaLimitBytes;
                         error = null;
+                        if (pendingShare != null) {
+                            NativeDvrClips.Clip requested = selected(target, pendingShare, clips);
+                            pendingShare = null;
+                            if (requested != null) {
+                                downloadClip(requested, Delivery.SHARE);
+                                return;
+                            }
+                            error = getApplication().getString(R.string.folders_not_found);
+                        }
                         notifyChanged();
                     });
                 } catch (IOException | NativeApiException | RuntimeException e) {
@@ -580,7 +627,13 @@ public final class DvrClipsActivity extends NightjarActivity {
             notifyChanged();
         }
 
+        private enum Delivery { SAVE, SAVE_AND_SHARE, SHARE }
+
         void downloadClip(NativeDvrClips.Clip clip, boolean shareAfterSave) {
+            downloadClip(clip, shareAfterSave ? Delivery.SAVE_AND_SHARE : Delivery.SAVE);
+        }
+
+        private void downloadClip(NativeDvrClips.Clip clip, Delivery delivery) {
             if (computer == null || clip == null || activeDownloadTitle != null || cleared || executor.isShutdown()) {
                 return;
             }
@@ -625,8 +678,9 @@ public final class DvrClipsActivity extends NightjarActivity {
                         throw new NativeApiException(NativeApiException.Kind.CANCELLED, "Download cancelled");
                     }
                     String filename = clip.suggestedFilename();
-                    Uri savedUri = DvrClipsStorage.saveMp4ToMovies(getApplication(), temp, filename,
-                            cancelBox::isCancelled);
+                    Uri savedUri = delivery == Delivery.SHARE
+                            ? DvrClipsStorage.prepareShare(getApplication(), temp)
+                            : DvrClipsStorage.saveMp4ToMovies(getApplication(), temp, filename, cancelBox::isCancelled);
                     cancelBox.published(savedUri);
                     if (!main.post(() -> {
                         if (cleared || seq != downloadSeq) {
@@ -638,8 +692,10 @@ public final class DvrClipsActivity extends NightjarActivity {
                         if (!accepted) {
                             toastEvent.setValue(getApplication().getString(R.string.dvr_clips_download_cancelled));
                         } else {
-                            toastEvent.setValue(getApplication().getString(R.string.dvr_clips_saved, filename));
-                            if (shareAfterSave) {
+                            if (delivery != Delivery.SHARE) {
+                                toastEvent.setValue(getApplication().getString(R.string.dvr_clips_saved, filename));
+                            }
+                            if (delivery != Delivery.SAVE) {
                                 shareEvent.setValue(new ShareRequest(savedUri, clip.displayTitle()));
                             }
                         }

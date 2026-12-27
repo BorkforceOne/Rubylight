@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Чутливість гіроскопа</string>
     <string name="touch_gyro_accel">Прискорення гіроскопа</string>
     <string name="touch_gyro_forwarded">Прицілювання призупинено. Гіроскоп пристрою вже використовується для відстеження рухів контролера.</string>
-    <string name="touch_gyro_unavailable">Прицілювання недоступне. Справного гіроскопа не знайдено.</string>
+    <string name="touch_gyro_unavailable">Пристрій не має справного гіроскопа для прицілювання.</string>
 </resources>

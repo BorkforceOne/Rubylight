@@ -193,7 +193,7 @@ fn announce(h: &Shared, version: &str) -> bool {
         next["root"] = json!({});
     }
     next["root"]["last_notified_version"] = json!(version);
-    if butterpollo_session::state::write_json(&h.aliases_path, &next).is_ok() {
+    if h.save_aliases(&next).is_ok() {
         *aliases = next;
     }
     drop(aliases);

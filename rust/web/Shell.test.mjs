@@ -43,8 +43,8 @@ test('Search, the live badge and this PC sit in the rail, and a phone gets a top
   // One Search at a time, and one place each for the theme and Sign out: no hidden duplicate for
   // a screen reader or a test to find.
   assert.equal((app.match(/\{@render search\(\)\}/g) ?? []).length, 2);
-  assert.match(app, /\{#if compact\}\s*<header class="topbar">\s*\{@render brand\(\)\}\s*\{@render search\(\)\}/);
-  assert.match(app, /\{#if !compact\}\s*<div class="brand-row">\{@render brand\(\)\}<\/div>\s*\{@render search\(\)\}/);
+  assert.match(app, /\{#if compact\}\s*<header class="topbar">\s*\{@render brand\(\)\}\s*\{#if !pageSearch\}\{@render search\(\)\}\{\/if\}/);
+  assert.match(app, /\{#if !compact\}\s*<div class="brand-row">\{@render brand\(\)\}<\/div>\s*\{#if !pageSearch\}\{@render search\(\)\}\{\/if\}/);
   assert.equal((app.match(/<ThemeSwitch /g) ?? []).length, 1);
   assert.match(app, /\{#if compact\}\s*<div class="pc-sheet">[^]*?\{@render pcActions\(\)\}[^]*?\{:else\}[^]*?\{#if pcOpen\}<div class="pc-menu" id="pc-menu">\{@render pcActions\(\)\}/);
   // Home shows the stream itself, so the badge is for every other page.

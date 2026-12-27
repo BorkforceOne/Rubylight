@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Radialmenü bei gehaltener Start-Taste</string>
-    <string name="summary_gamepad_radial_wheel">Halte Start etwa 0,4 Sekunden gedrückt, um das Radialmenü zu öffnen. Damit öffnest du das Kontrollzentrum oder die PC-Tastatur, wechselst den Mausmodus, stellst das Leistungs-Overlay um, machst ein Bildschirmfoto, speicherst einen Clip, schaltest das Mikrofon stumm oder trennst die Verbindung (mit Zeit zum Abbrechen). Kurzes Drücken geht weiter ans Spiel; ist das Menü aus, ohne zusätzliche Verzögerung.</string>
+    <string name="summary_gamepad_radial_wheel">Halte Start etwa 0,4 Sekunden gedrückt, um die Kurzbefehle des Kontrollzentrums zu öffnen. Lass Start los, um die gewählte Aktion auszuführen. Kurzes Drücken geht weiter ans Spiel.</string>
     <string name="radial_wheel_control_center">Kontroll-\nzentrum</string>
     <string name="radial_wheel_mouse">Maus</string>
     <string name="radial_wheel_keyboard">Tastatur</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Mikro aus</string>
     <string name="radial_wheel_mic_unmute">Mikro\nan</string>
     <string name="radial_wheel_save_clip">Clip sichern</string>
-    <string name="radial_wheel_disconnect">Trennen</string>
+    <string name="radial_wheel_disconnect">Verlassen</string>
     <string name="radial_wheel_cancel">Abbrechen</string>
     <string name="radial_wheel_release_to_run">Start loslassen</string>
     <string name="radial_wheel_flick_hint">Stick oder Steuerkreuz</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Detailliert</string>
     <string name="hud_style_classic">Klassisch</string>
     <string name="hud_metrics_heading">Sichtbare Messwerte</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Dekodierzeit (ms)</string>
     <string name="hud_metric_bitrate">Bitrate</string>
     <string name="hud_metric_rtt_loss">RTT &amp; Bildverlust</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Nicht verfügbar</string>
     <string name="wheel_places_title">Plätze im Radialmenü</string>
     <string name="wheel_places_summary">Wähle, was auf jedem der acht Plätze liegt: eine Aktion des Radialmenüs, eine eingebaute Tastenkombination wie Alt+Tab, eine Kachel des Kontrollzentrums, eine gespeicherte Tastenkombination oder nichts.</string>
-    <string name="wheel_places_help">Wähle einen Platz und dann, was er ausführt. „Trennen“ und „Spiel beenden“ zählen immer erst zwei Sekunden herunter, damit du noch abbrechen kannst.</string>
-    <string name="wheel_places_last_way_out">Ein Platz im Radialmenü bleibt immer für das Kontrollzentrum oder „Trennen“.</string>
+    <string name="wheel_places_help">Wähle einen Platz und dann, was er ausführt. „Verlassen“ und „Spiel beenden“ zählen immer erst zwei Sekunden herunter, damit du noch abbrechen kannst.</string>
+    <string name="wheel_places_last_way_out">Ein Platz im Radialmenü bleibt immer für das Kontrollzentrum oder „Verlassen“.</string>
     <string name="wheel_places_windows">Vorschlag für Windows</string>
     <string name="wheel_places_actions">Aktionen des Radialmenüs</string>
     <string name="wheel_places_built_in">Eingebaute Tastenkombinationen</string>

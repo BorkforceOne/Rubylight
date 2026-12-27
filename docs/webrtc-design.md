@@ -142,6 +142,27 @@ audio() ── Opus packet ──▶ webrtc sink (instead of the GameStream audi
   - GameStream's `Launch` fields (`key`, `ping`, `rtsp_*`) stay as they are. A WebRTC launch gets a
     random key that is never used.
   - A new `transport` field (default `GameStream`) tells the stream which senders to start.
+- **Continue here.** Only a signed-in console with launch access receives
+  `capabilities.extensions.continueHere`. Its `start-session` may include
+  `continueFrom` with the `device` UUID and the process `generation` from Home in `launch`.
+  The host checks both under the launch lock and moves just the displayed foreground
+  stream using Nightjar's existing handoff. Home hides this action on console
+  streams. A handoff opens the signal socket with `?handoff`, so a late press
+  cannot replace another signed-in browser. A failed launch returns ownership. The page
+  never saves or retries a handoff, and `switch-session` rejects it.
+- **Quit game.** With `capabilities.extensions.targetedQuit`, the browser
+  sends the running game's `quitTarget` from the app list on `switch-session`.
+  The host checks it again before stopping the game. It changes whenever a
+  game is restarted or returns to the foreground. An in-stream
+  `stop-host-session` names the active `sessionId` on that connection.
+  A stale confirmation fails without retrying an unscoped quit.
+- **Pause and play.** A device with launch access can receive
+  `capabilities.extensions.pauseAndPlay`. The app list includes the running
+  game's generation as `pauseAndPlay` only for eligible second games. One
+  explicit press sends that value on `start-session`. The host checks the
+  device, process, available memory and game again under the launch lock.
+  A stale request fails without quitting either game. A switch, a guest
+  session or a handoff cannot carry this request.
 - **Session.** RTSP builds `Negotiated` in ANNOUNCE. A new constructor,
   `Negotiated::webrtc(width, height, fps, codec, hdr, bitrate, channels)`, builds it from
   `start-session` instead, with 2, 6 or 8 audio channels, 5 ms Opus packets, 1 slice, no FEC and no

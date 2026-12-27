@@ -380,9 +380,9 @@ public final class ConnectingScreen {
         return ring.isTurning();
     }
 
-    /** The stream's settings in a line, {@code 1920 × 1080, 60 FPS, 20 Mbps}. */
+    /** The stream's settings in a line, {@code 1920 × 1080, 60 fps, 20 Mbps}. */
     public static String settingsLine(android.content.Context context, int width, int height, int fps, int bitrateKbps) {
-        return width + " × " + height + ", " + fps + " FPS, " + BitrateSlider.text(context, bitrateKbps);
+        return width + " × " + height + ", " + fps + " fps, " + BitrateSlider.text(context, bitrateKbps);
     }
 
     /** The word changes when the protocol's stage does. The small line says only what the first word needs. */
@@ -538,7 +538,11 @@ public final class ConnectingScreen {
         what.setText(title.isEmpty() ? pc.getText() : pc.getText().length() == 0 ? title :
                 activity.getString(R.string.library_item_description, title, pc.getText()));
         dialog.findViewById(R.id.conn_error_status).setVisibility(what.getText().length() == 0 ? View.GONE : View.VISIBLE);
-        ((TextView) dialog.findViewById(R.id.conn_error_message)).setText(message);
+        // A PC can send diagnostic paragraphs after its first localized sentence.
+        int split = FailureMessage.summaryEnd(activity, message);
+        CharSequence summary = split > 0 ? message.subSequence(0, split) : message;
+        CharSequence detail = split > 0 ? message.subSequence(split, message.length()).toString().trim() : "";
+        ((TextView) dialog.findViewById(R.id.conn_error_message)).setText(summary);
         MenuRow settings = dialog.findViewById(R.id.conn_settings);
         CharSequence facts = actions.streamSettings();
         settings.setVisibility(facts == null ? View.GONE : View.VISIBLE);
@@ -575,9 +579,38 @@ public final class ConnectingScreen {
             ((MenuRow) row).setInsets(inset, inset - Math.round(4 * rows.getResources().getDisplayMetrics().density));
         }
         rows.setVisibility(facts != null || test ? View.VISIBLE : View.GONE);
-        // Rows under Try again are its details; a row that is the one thing to do needs no heading.
-        dialog.findViewById(R.id.conn_error_details).setVisibility(rows.getVisibility() == View.VISIBLE && retryLabel != 0 ? View.VISIBLE : View.GONE);
         backIsAll = retryLabel == 0 && rows.getVisibility() != View.VISIBLE;
+        // A setting that is the primary action stays in sight. Additional ways to investigate
+        // a failure belong with its details, including the result of a network test.
+        boolean foldRows = retryLabel != 0 && rows.getVisibility() == View.VISIBLE;
+        if (foldRows || !TextUtils.isEmpty(detail)) {
+            GlassButton more = dialog.findViewById(R.id.conn_error_details);
+            TextView diagnostic = dialog.findViewById(R.id.conn_error_detail_text);
+            View status = dialog.findViewById(R.id.conn_test_status);
+            diagnostic.setText(detail);
+            more.setVisibility(View.VISIBLE);
+            if (foldRows) {
+                rows.setVisibility(View.GONE);
+            } else if (!backIsAll) {
+                // With no Retry, the row is the primary action. Keep the disclosure below
+                // it so a large text size cannot push a focused row off a short screen.
+                LinearLayout body = dialog.findViewById(R.id.conn_error_body);
+                body.removeView(rows);
+                body.addView(rows, body.indexOfChild(more));
+            }
+            more.setOnClickListener(v -> {
+                boolean open = !more.isSelected();
+                more.setSelected(open);
+                more.setText(open ? R.string.settings_hide_details : R.string.settings_show_details);
+                more.setIconResource(open ? R.drawable.ic_expand_less : R.drawable.ic_expand_more);
+                diagnostic.setVisibility(open && !TextUtils.isEmpty(detail) ? View.VISIBLE : View.GONE);
+                if (foldRows) {
+                    rows.setVisibility(open ? View.VISIBLE : View.GONE);
+                    status.setVisibility(open ? View.VISIBLE : View.GONE);
+                }
+                fit();
+            });
+        }
         if (backIsAll) {
             // Going back is all there is to do: it stands where the action would.
             LinearLayout body = dialog.findViewById(R.id.conn_error_body);

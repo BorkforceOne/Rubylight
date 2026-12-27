@@ -30,6 +30,7 @@ use std::{sync::Arc, time::Instant};
 /// out on a cross-site upgrade. The browser streams as the WebRTC device "Console (<username>)".
 pub(super) async fn webrtc_signal(
     State(h): State<Shared>,
+    uri: axum::http::Uri,
     Extension(connection): Extension<Connection>,
     Extension(webrtc): Extension<Option<Arc<dyn WebRtcWebService>>>,
     headers: HeaderMap,
@@ -132,6 +133,7 @@ pub(super) async fn webrtc_signal(
         upgrade,
         ConsoleSignIn {
             client_id: client_id.to_owned(),
+            handoff: uri.query() == Some("handoff"),
             name: device.name.clone(),
             peer: connection.peer,
             local: connection.local,

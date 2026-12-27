@@ -62,13 +62,13 @@
     },
     {
       "id": "workstation",
-      "label": "Workstation",
+      "label": "Work",
       "description": "For desktop work: steady, crisp text instead of limits tuned for games.",
       "settings": {
         "amd_max_frame_size": "2"
       },
       "evidence": {
-        "amd_max_frame_size": "Keeps the fixed two-frame Workstation budget without gaming pace adjustments. See rust/PERFORMANCE.md on AMF rate control and recovery keyframes."
+        "amd_max_frame_size": "Keeps the fixed two-frame Work budget without gaming pace adjustments. See rust/PERFORMANCE.md on AMF rate control and recovery keyframes."
       }
     }
   ]

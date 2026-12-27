@@ -481,7 +481,7 @@ async function setupWorkMock(page, options = {}) {
           presentations: [
             { id: 'apps', kind: 'apps', label: 'Shared applications' },
             { id: 'app-1', kind: 'single_app', label: 'Visual Studio Code' },
-            { id: 'desktop', kind: 'desktop', label: 'Full workstation desktop' },
+            { id: 'desktop', kind: 'desktop', label: 'Full desktop' },
           ],
           active_display_id: 'd1',
           active_presentation_id: options.initialPresentationId || 'apps',
@@ -521,7 +521,7 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
   });
 
   await page.goto(`${base}/work/`);
-  await page.getByRole('heading', { name: 'Open your workstation' }).waitFor();
+  await page.getByRole('heading', { name: 'Open Work' }).waitFor();
 
   // M8: Short authorization code shows inline validation and keeps submit disabled.
   await page.getByLabel('Code', { exact: true }).fill('WORK-9988-7766');
@@ -531,7 +531,7 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
 
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.waitFor();
 
   // B1: Pre-mount synchronous tracks MUST be bound to BOTH <video>.srcObject AND <audio>.srcObject!
@@ -582,7 +582,7 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
   // H7: Single-panel Display settings drawer supports 1% scale increments, auto-swaps orientation dims, and awaits display-changed.
   assert.equal(await toolbar.getByRole('button', { name: /Microphone/ }).count(), 0);
   const displayTool = toolbar.getByRole('button', { name: 'Display' });
-  assert.equal(await displayTool.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent), '2560×1440 · 125%');
+  assert.equal(await displayTool.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent), '2560 × 1440 · 125%');
   await displayTool.click();
   const displayDrawer = page.getByRole('complementary', { name: 'Display' });
   await displayDrawer.waitFor();
@@ -607,7 +607,7 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
   await clipDrawer.getByRole('button', { name: 'Get text' }).click();
   await clipDrawer.getByText('Workstation copied text').waitFor();
   await clipDrawer.getByRole('button', { name: 'Get picture' }).click();
-  await clipDrawer.getByAltText('On the workstation’s clipboard').waitFor();
+  await clipDrawer.getByAltText('On the private desktop’s clipboard').waitFor();
 
   // M4 + H1: Files drawer browse, pagination via Load more, subdir download, verified upload, and read-only lock.
   await toolbar.getByRole('button', { name: /Files/ }).click();
@@ -629,7 +629,7 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
     buffer: Buffer.from('# Workstation notes'),
   });
   await filesDrawer.getByText('notes.md').waitFor();
-  await filesDrawer.getByText(/^Saved on the workstation · /).waitFor();
+  await filesDrawer.getByText(/^Saved on the private desktop · /).waitFor();
   assert.equal(await page.locator('.live-notice').count(), 0, 'the open panel says it, not a notice too');
 
   const folders = filesDrawer.getByRole('group', { name: 'Choose a folder' });
@@ -640,8 +640,8 @@ test('Browser /work/ binds pre-mount video & audio tracks, enforces auth/clipboa
 
   // H6: Open End workstation confirmation dialog, then revoke -> dialog & notice MUST clear immediately!
   await toolbar.getByRole('button', { name: 'More' }).click();
-  await toolbar.getByRole('button', { name: 'End workstation' }).click();
-  await dialog.getByText('End the workstation?').waitFor();
+  await toolbar.getByRole('button', { name: 'End Work' }).click();
+  await dialog.getByText('End Work?').waitFor();
   await dialog.getByText('Open now: Code, WindowsTerminal').waitFor();
 
   await page.evaluate(() => window.__workMock.deliverSignal({ type: 'revoked', message: 'Access revoked by owner.' }));
@@ -771,7 +771,7 @@ test('B1: Real native Chromium WebRTC loopback binds BOTH <video>.srcObject and 
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('toolbar', { name: 'Workstation controls' }).waitFor();
+  await page.getByRole('toolbar', { name: 'Work controls' }).waitFor();
 
   await page.waitForFunction(() => {
     const v = document.querySelector('video');
@@ -807,7 +807,7 @@ test('B2: Generation 7 -> disconnect -> Generation 8 blocks in-flight clipboard 
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await page.locator('[role="toolbar"][data-generation="7"]').waitFor();
 
   // Defer clipboard readText AND upload completion on Gen 7.
@@ -831,8 +831,8 @@ test('B2: Generation 7 -> disconnect -> Generation 8 blocks in-flight clipboard 
   ]);
   await page.waitForFunction(() => window.__workMock.pendingUploads.length >= 1);
 
-  // Disconnect Gen 7 and attach Gen 8 BEFORE Gen 7 promises resolve!
-  await toolbar.getByRole('button', { name: 'Disconnect' }).click();
+  // Leave Gen 7 and attach Gen 8 BEFORE Gen 7 promises resolve!
+  await toolbar.getByRole('button', { name: 'Leave' }).click();
   await page.getByRole('button', { name: 'Enter a code' }).click();
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -877,13 +877,13 @@ test('H3: Production CSP allows Copy image without fetch(data:) violation and tr
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
 
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
   const clipDrawer = page.getByRole('complementary', { name: 'Clipboard' });
 
   // Fetch PNG image from host and click Copy image under real production CSP!
   await clipDrawer.getByRole('button', { name: 'Get picture' }).click();
-  await clipDrawer.getByAltText('On the workstation’s clipboard').waitFor();
+  await clipDrawer.getByAltText('On the private desktop’s clipboard').waitFor();
   await clipDrawer.getByRole('button', { name: 'Copy picture' }).click();
   await clipDrawer.getByText('Copied to this device.').waitFor();
 
@@ -940,7 +940,7 @@ test('H4: Window blur immediately releases all held keys and says the keyboard s
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.getByText('Keyboard on the PC').waitFor();
 
   // Hold KeyA and ShiftLeft on the focused video surface.
@@ -960,7 +960,7 @@ test('H4: Window blur immediately releases all held keys and says the keyboard s
   assert.equal(releaseState.releaseControl, true, 'blur must send release-input on work-control');
 });
 
-test('M7: 768x1024 and 390x844 keep Release input & Disconnect on-screen without clipping and keep toasts clear of open drawer buttons', async (t) => {
+test('M7: 768x1024 and 390x844 keep Release input & Leave on-screen without clipping and keep toasts clear of open drawer buttons', async (t) => {
   for (const vp of [
     { name: 'tablet-768', width: 768, height: 1024 },
     { name: 'phone-390', width: 390, height: 844 },
@@ -975,13 +975,13 @@ test('M7: 768x1024 and 390x844 keep Release input & Disconnect on-screen without
       await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();
 
-      const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+      const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
       await toolbar.waitFor();
       // H8: Initial attachment directly onto "desktop" must show Sharing desktop immediately!
       await toolbar.getByText('Sharing desktop').waitFor();
 
       const releaseBtn = toolbar.getByRole('button', { name: 'Release keyboard' });
-      const disconnectBtn = toolbar.getByRole('button', { name: 'Disconnect' });
+      const disconnectBtn = toolbar.getByRole('button', { name: 'Leave' });
       const moreBtn = toolbar.getByRole('button', { name: 'More' });
       await releaseBtn.waitFor();
       await disconnectBtn.waitFor();
@@ -990,7 +990,7 @@ test('M7: 768x1024 and 390x844 keep Release input & Disconnect on-screen without
       const geom = await page.evaluate(() => {
         const tb = document.querySelector('[role="toolbar"]');
         const rel = [...tb.querySelectorAll('button')].find((b) => /Release keyboard/i.test(b.textContent || ''));
-        const disc = [...tb.querySelectorAll('button')].find((b) => /Disconnect/i.test(b.textContent || ''));
+        const disc = [...tb.querySelectorAll('button')].find((b) => /Leave/i.test(b.textContent || ''));
         return {
           pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
           tbOverflow: tb.scrollWidth > tb.clientWidth + 1,
@@ -1003,7 +1003,7 @@ test('M7: 768x1024 and 390x844 keep Release input & Disconnect on-screen without
       assert.equal(geom.pageOverflow, false, `${vp.name}: zero page horizontal overflow`);
       assert.equal(geom.tbOverflow, false, `${vp.name}: zero toolbar horizontal scroll clipping`);
       assert.ok(geom.relRect.left >= 0 && geom.relRect.right <= geom.vw, `${vp.name}: Release keyboard 100% on-screen`);
-      assert.ok(geom.discRect.left >= 0 && geom.discRect.right <= geom.vw, `${vp.name}: Disconnect 100% on-screen`);
+      assert.ok(geom.discRect.left >= 0 && geom.discRect.right <= geom.vw, `${vp.name}: Leave 100% on-screen`);
 
       // Secondary controls are cleanly reachable via More overflow menu.
       await moreBtn.click();
@@ -1058,7 +1058,7 @@ test('Wave 19B-Fix2 H4, M4, M6: ICE disconnect/recovery focus consistency, real 
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
 
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.getByText('Keyboard on the PC').waitFor();
 
   // H4: Simulate ICE disconnect -> recovery -> press KeyX!
@@ -1128,16 +1128,16 @@ test('Wave 19B-Fix2 H4, M4, M6: ICE disconnect/recovery focus consistency, real 
   // M6: End workstation with withheld ack + unrelated audience-updated MUST display unconfirmed copy
   // and NEVER render that the workstation ended or its apps closed!
   await toolbar.getByRole('button', { name: 'More' }).click();
-  await toolbar.getByRole('button', { name: 'End workstation' }).click();
+  await toolbar.getByRole('button', { name: 'End Work' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('End the workstation?').waitFor();
-  await dialog.getByRole('button', { name: 'End workstation' }).click();
+  await dialog.getByText('End Work?').waitFor();
+  await dialog.getByRole('button', { name: 'End Work' }).click();
 
   await page.getByRole('heading', { name: 'Not confirmed yet' }).waitFor();
   await page.waitForTimeout(120);
   const bodyText = await page.locator('main').innerText();
-  assert.match(bodyText, /You asked to end the workstation\. .*the PC has not answered/);
-  assert.equal(/The workstation ended/i.test(bodyText), false, 'M6: must never claim the workstation ended without explicit host ack');
+  assert.match(bodyText, /You asked to end Work\. .*the PC has not answered/);
+  assert.equal(/The private desktop ended/i.test(bodyText), false, 'M6: must never claim the private desktop ended without explicit host ack');
   assert.equal(/its apps are closed/i.test(bodyText), false, 'M6: must never say its apps are closed without explicit host ack');
 });
 
@@ -1166,12 +1166,12 @@ async function openDesktop(t, viewport, { prepare, ...mock } = {}) {
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.waitFor();
   return { page, toolbar };
 }
 
-test('More and Disconnect stay in the window with the host\u2019s longest names and the last minutes counting', async (t) => {
+test('More and Leave stay in the window with the host\u2019s longest names and the last minutes counting', async (t) => {
   for (const width of [1440, 1200, 1199, 1116, 1080, 1025, 1024, 768]) {
     const { page, toolbar } = await openDesktop(t, { width, height: 900 }, {
       initialPresentationId: 'desktop', expiresInMs: 170_000, audience: [{ id: 'v1', name: 'Tablet', role: 'viewer', path: 'lan' }],
@@ -1225,7 +1225,7 @@ test('The bar says its names, walks with the arrow keys and stays in one row; a 
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  const toolbar = page.getByRole('toolbar', { name: 'Workstation controls' });
+  const toolbar = page.getByRole('toolbar', { name: 'Work controls' });
   await toolbar.getByText('Keyboard on the PC').waitFor();
   await page.getByText('Ctrl+Alt+Shift+R gives the keyboard back to this page').waitFor();
 
@@ -1274,16 +1274,16 @@ test('A notice leaves by itself and never says what the open panel shows', async
   await page.goto(`${base}/work/`);
   await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('toolbar', { name: 'Workstation controls' }).waitFor();
+  await page.getByRole('toolbar', { name: 'Work controls' }).waitFor();
   await page.evaluate(() => window.__workMock.deliverControl({ type: 'clipboard-text', text: 'Hello' }));
   const notice = page.locator('.live-notice');
-  await notice.getByText('Text from the workstation is in Clipboard.').waitFor();
+  await notice.getByText('Text from the private desktop is in Clipboard.').waitFor();
   await page.getByRole('button', { name: 'Clipboard, something new' }).waitFor();
   await notice.waitFor({ state: 'detached' });
 
   // A failure waits for someone: news in between replaces it, time does not.
-  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work-error', message: 'The workstation could not do that.' }));
-  await page.getByRole('alert').getByText('The workstation could not do that.').waitFor();
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work-error', message: 'The private desktop could not do that.' }));
+  await page.getByRole('alert').getByText('The private desktop could not do that.').waitFor();
   await page.waitForTimeout(8600);
   await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
   await notice.waitFor({ state: 'detached' });

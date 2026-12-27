@@ -4,6 +4,7 @@
 // JSON when it can, so a toggle may arrive as true, "true", "enabled" or 1
 // and a number as 20 or "20". Values are normalised for their control before
 // they are shown or compared.
+import { bitrateError, showField } from '../../lib/stream-units';
 import type { Config, ConfigValue, Gpu, Metadata, PrepCommand } from '../../lib/api';
 import {
   NATIVE_ENCODERS,
@@ -90,7 +91,8 @@ export function numberError(setting: Setting, text: string, badInput = false): s
   if (text.trim() === '') return '';
   const value = toNumber(text);
   if (value === null) return 'Enter a valid number.';
-    if (setting.key === 'sleep_after_idle_minutes' && value > 0 && value < 5) return 'Enter 0 (off) or 5 to 1440 minutes.';
+  if (setting.key === 'max_bitrate') return bitrateError(text);
+  if (setting.key === 'sleep_after_idle_minutes' && value > 0 && value < 5) return 'Enter 0 (off) or 5 to 1440 minutes.';
   const { min, max, step } = setting.control;
   if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
     if (min !== undefined && max !== undefined) return `Enter a number from ${min} to ${max}.`;
@@ -124,13 +126,14 @@ export function textError(setting: Setting, text: string): string {
       ? ''
       : `“${clip(text.trim(), 20)}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.`;
   }
+  if (setting.key === 'packet_pacing' && !/^(?:always|auto|off)$/i.test(text.trim())) return bitrateError(text);
   if (setting.key === 'gamescope_steam_profile') {
     return /^[a-zA-Z0-9_-]{1,64}$/.test(text) && !['__proto__', 'prototype', 'constructor'].includes(text)
       ? '' : 'Use a Steam profile name with up to 64 letters, numbers, underscores or hyphens.';
   }
   if (setting.key !== 'dd_manual_resolution') return '';
-  const match = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(text);
-  if (!match) return 'Enter WIDTHxHEIGHT, for example 2560x1440.';
+  const match = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(text);
+  if (!match) return 'Enter a resolution such as 2560 × 1440.';
   const [width, height] = [Number(match[1]), Number(match[2])];
   if (width < 320 || width > 7680 || height < 200 || height > 4320) {
     return 'Enter a width from 320 to 7680 and a height from 200 to 4320.';
@@ -384,11 +387,11 @@ export function describeDefault(setting: Setting): DefaultText {
       const number = toNumber(value);
       if (number === null) return word('Not set');
       const preset = control.presets?.find((candidate) => candidate.value === number);
-      return preset ? word(preset.label) : literal(withUnit(number, control.unit), 'Not set');
+      return preset ? word(preset.label) : literal(withUnit(Number(showField(setting.key, String(number))), control.unit), 'Not set');
     }
     case 'text': {
       const preset = control.presets?.find((candidate) => candidate.value === toText(value));
-      return preset ? word(preset.label) : literal(toText(value), 'Not set');
+      return preset ? word(preset.label) : literal(showField(setting.key, toText(value)), 'Not set');
     }
     case 'steam-account':
       return literal(toText(value), 'Leave Steam as it is');

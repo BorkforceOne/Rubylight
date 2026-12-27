@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Неподдерживаемая клавиша: %1$s</string>
     <string name="stream_hotkey_repeated">Повторяющаяся клавиша: %1$s</string>
-    <string name="stream_hotkey_action_quit">Отключиться</string>
+    <string name="stream_hotkey_action_quit">Уйти</string>
     <string name="stream_hotkey_action_capture">Освободить или захватить ввод</string>
     <string name="stream_hotkey_action_overlay">Оверлей производительности</string>
     <string name="stream_hotkey_action_stream_menu">Центр управления</string>

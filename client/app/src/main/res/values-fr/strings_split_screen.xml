@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Côte à côte</string>
     <string name="split_screen_top_bottom">Haut et bas</string>
     <string name="split_screen_layout_help">Côte à côte coupe l’écran verticalement au milieu ; haut et bas le coupe horizontalement.</string>
-    <string name="split_screen_resolution_own">Celle de l’écran (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Celle de l’écran (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">Celle de tout l’écran : chaque côté en diffuse la moitié.</string>
     <string name="split_screen_share">Répartition du débit</string>
     <string name="split_screen_pick_pc">Choisir un PC</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Clavier et souris</string>
     <string name="split_screen_to_side_by_side">Passer en côte à côte</string>
     <string name="split_screen_to_top_bottom">Passer en haut et bas</string>
-    <string name="split_screen_end_side">Arrêter ce côté</string>
 </resources>

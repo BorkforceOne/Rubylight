@@ -12,10 +12,10 @@ Start with both devices on the same local network. Connect the PC by Ethernet if
 1. **Prepare the PC.** Start the host, open its web UI and check that the game is in its app list.
 2. **Install Nightjar.** Choose the [package for your device](../README.md#install). On macOS, drag Nightjar to Applications and [allow it to open](../protocol/desktop/README.md#install). See the [Steam Deck guide](steam-deck.md) for Game Mode and Flatpak.
 3. **Find the PC.** Select the PC in Nightjar. If it is missing, choose **Add PC** and enter its local IP address or host name. Use the address of the PC running the host. The address `127.0.0.1` always refers to the device you are using.
-4. **Pair.** Enter Nightjar’s PIN in the host’s pairing page on the PC. With Rubylight, you can also use **Add PC → Scan QR code** on Android, iPhone and iPad or **Paste link** on desktop. The code and link are under **Devices → Pair a device** in Rubylight’s console. Check [pairing and permissions](pairing.md) for other methods.
+4. **Pair.** In Rubylight, choose **Pair a device** on Home or in Devices. On Android, iPhone or iPad, choose **Add PC → Scan QR code** in Nightjar. On desktop, choose **Copy pairing link** on the PC, then **Paste link** in Nightjar. If you started pairing in Nightjar, a request showing your device’s name replaces the QR code. Check the name, enter Nightjar’s PIN and choose **Approve**. See [pairing and permissions](pairing.md) for other hosts.
 5. **Play.** Select a game on Home or in the PC library. If the host offers **Desktop**, try it first to check the picture, sound and input. For a refused launch, check that the host allows your device to list, view and launch apps and use the controls you need.
 
-Start with the recommended settings. If the picture stutters, try 1080p at 60 fps with HDR off and check the [performance overlay](video-and-latency.md#performance-overlay). Raise one setting at a time. If a change seems to have no effect, check [which value the stream uses](settings.md#which-value-a-stream-uses).
+Start with **Settings → Quick settings**. With **Bitrate** on **Auto**, Nightjar uses recent connection measurements when available. If playback stutters, Nightjar can adjust the stream and tell you what changed. See [stream health](stream-health.md) for details and [which value the stream uses](settings.md#which-value-a-stream-uses) for changes specific to a game or PC.
 
 The pairing guide shown on first launch can be skipped and reopened from **Pairing help** on the empty PC list. The **?** button opens the built-in help, which works offline.
 
@@ -29,7 +29,7 @@ Nightjar picks a profile when you start a stream. Ethernet uses the active profi
 
 Select a PC to open its library, pair it or wake it. Use the options button or long-press for **PC settings…**. [Home](console.md#home) gathers games from paired PCs. A running game appears first in its PC's library. See [app navigation](controls.md#app-navigation) for shortcuts.
 
-[Games and Work](console.md#games-and-work) appear together when a Rubylight 8.0+ PC offers Workstation Mode. Nightjar remembers your selection for each PC and waits for you to start a session. On Windows, **Desktop** under **Games** still streams the existing local session.
+On Android or desktop, open [Work](console.md#games-and-work) on a compatible PC to use approved apps on a private desktop. Pairing alone gives no access. On the PC, set up **Work** and grant this device access under **Device access**. To stream the Windows desktop already in use, choose **Games → Desktop**.
 
 ## During a stream
 
@@ -43,9 +43,10 @@ Open the **Control Center** without leaving your game.
 | [Apple TV](tvos.md) | Press **Play/Pause** on the remote. | See [Apple TV controls](tvos.md#controls). |
 | [LG webOS](webos.md) | Hold **BACK** on the remote. | **Start+Back** |
 
-Its sections, from **Quick** to **Power**, show the actions available to this device. Choose **Picture** to adjust bitrate where supported. See [the Control Center](controls.md#the-control-center) for every action.
+The first page shows the most useful actions for this stream. On a compatible PC, **Quality** opens bitrate controls. Choose **More** for the [full Control Center](controls.md#the-control-center).
 
-- **Disconnect** ends this connection. The game stays open unless the host is set to close it when the last device leaves. Select the same game to resume.
+- **Leave** stops this stream. The game stays open unless you or the host chose to quit on leaving. Select the same game to resume.
+- **Pause** pauses the game and keeps the stream connected. See [Pause a game](console.md#quick-suspend) for setup or [Pause and play](console.md#a-games-page) to switch games.
 - **Reconnect stream** (desktop **Reconnect**) restarts the connection to the running game.
 - **Quit game** asks the host to close the game. Save progress first. The host must allow it and Nightjar asks you to confirm.
 

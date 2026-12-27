@@ -153,7 +153,7 @@ fn names_come_from_known_ids_and_from_the_words_of_unknown_ones() {
     );
     assert_eq!(
         panel.find("chill.max_fps").unwrap().title(),
-        "Radeon Chill: Maximum FPS"
+        "Radeon Chill: Maximum fps"
     );
     assert_eq!(panel.find("vsync.mode").unwrap().title(), "Vertical sync");
     assert_eq!(
@@ -249,7 +249,7 @@ fn names_follow_the_language() {
     crate::strings::set(crate::strings::Lang::De);
     assert_eq!(
         panel.find("chill.max_fps").unwrap().title(),
-        "Radeon Chill: Maximale FPS"
+        "Radeon Chill: Maximale fps"
     );
     assert_eq!(
         panel.find("vsync.mode").unwrap().title(),

@@ -19,7 +19,7 @@
     <string name="key_cap_del">Supr</string>
     <string name="stream_hotkey_unsupported">Tecla no compatible: %1$s</string>
     <string name="stream_hotkey_repeated">Tecla repetida: %1$s</string>
-    <string name="stream_hotkey_action_quit">Desconectar</string>
+    <string name="stream_hotkey_action_quit">Salir</string>
     <string name="stream_hotkey_action_capture">Liberar o capturar la entrada</string>
     <string name="stream_hotkey_action_overlay">Superposición de rendimiento</string>
     <string name="stream_hotkey_action_stream_menu">Centro de control</string>

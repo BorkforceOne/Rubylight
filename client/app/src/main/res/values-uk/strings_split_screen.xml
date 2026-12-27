@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Поруч</string>
     <string name="split_screen_top_bottom">Згори й знизу</string>
     <string name="split_screen_layout_help">«Поруч» ділить екран навпіл по вертикалі, «згори й знизу» — по горизонталі.</string>
-    <string name="split_screen_resolution_own">Власна роздільність екрана (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Власна роздільність екрана (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">Роздільність усього екрана: кожна сторона передає її половину.</string>
     <string name="split_screen_share">Розподіл бітрейту</string>
     <string name="split_screen_pick_pc">Виберіть ПК</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Клавіатура й миша</string>
     <string name="split_screen_to_side_by_side">Розташувати поруч</string>
     <string name="split_screen_to_top_bottom">Розташувати згори й знизу</string>
-    <string name="split_screen_end_side">Завершити цю сторону</string>
 </resources>

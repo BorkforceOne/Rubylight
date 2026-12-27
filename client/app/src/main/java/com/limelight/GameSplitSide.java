@@ -30,7 +30,7 @@ import java.util.List;
 /**
  * One side's stream in split screen (see {@link SplitScreen}): the same activity as {@link Game}, in a
  * process of its own because the streaming engines keep one stream's state per process. Both sides
- * are one task, which activity embedding cuts in two: the first side starts the second beside it.
+ * share one task. The first side starts the second beside it, with activity embedding or two TV windows.
  * Whichever side has the focus receives the keys and pads; it hands the other side's on to it
  * ({@link SplitSide}).
  */
@@ -46,6 +46,7 @@ public abstract class GameSplitSide extends Game {
     /** Streams alive in this process; only the main thread touches it. */
     private static int alive;
 
+    boolean tvWindows;
     SplitSide split;
     SplitSelector splitSelector;
     SplitStage splitStage;
@@ -57,7 +58,8 @@ public abstract class GameSplitSide extends Game {
             savedInstanceState = null;
         }
         alive++;
-        setPairRule(this, SplitScreen.layout(getIntent()));
+        tvWindows = GameSplitTvSecond.television(this);
+        if (!tvWindows) setPairRule(this, SplitScreen.layout(getIntent()));
         // Split screen started from the main process, past the PIN lock for both PCs; the unlock lives there.
         com.limelight.pin.PinGate.followFirstScreen();
         com.limelight.preferences.PreferenceConfiguration.pinProfileForProcess(
@@ -69,14 +71,35 @@ public abstract class GameSplitSide extends Game {
         splitSelector = new SplitSelector(this);
         splitStage = new SplitStage(this);
         super.onCreate(savedInstanceState);
-        if (split.side() == 0) {
+        if (tvWindows) {
+            GameSplitTvSecond.place(this, getWindow(), false);
+        } else if (split.side() == 0) {
             halvesFollower = new SplitControllerCallbackAdapter(SplitController.getInstance(this));
             halvesFollower.addSplitListener(this, Runnable::run, halvesChanged);
         }
         Intent second = getIntent().getParcelableExtra(EXTRA_SECOND);
         if (second != null) {
             getIntent().removeExtra(EXTRA_SECOND);
-            startActivity(new Intent(second).setClass(this, GameSplitSecond.class));
+            startActivity(new Intent(second).setClass(this, tvWindows ? GameSplitTvSecond.class : GameSplitSecond.class));
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // Under the translucent second window Android can go straight to Started, even after a reconnect.
+        if (tvWindows && split.side() == 0 && !split.alone()) playWhileVisibleBehind();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (tvWindows) {
+            GameSplitTvSecond.place(this, getWindow(), false);
+            if (spinner != null) GameSplitTvSecond.place(this, spinner.dialog().getWindow(), false);
+            if (streamConnection.launchConfirmationDialog != null) {
+                GameSplitTvSecond.place(this, streamConnection.launchConfirmationDialog.getWindow(), true);
+            }
         }
     }
 
@@ -217,15 +240,15 @@ public abstract class GameSplitSide extends Game {
         adaptation.applyBitrateFromMenu(kbps);
     }
 
-    /** Whether the halves can be cut the other way while both play: before window extensions 3 they stay as they began. */
-    static boolean layoutChanges() {
-        return WindowSdkExtensions.getInstance().getExtensionVersion() >= 3;
+    /** TV windows can always move. Embedded activities need version 3 of the window extensions. */
+    boolean layoutChanges() {
+        return tvWindows || WindowSdkExtensions.getInstance().getExtensionVersion() >= 3;
     }
 
     /** The screen is cut the other way: this side takes its new half, and its stream reconnects at that size. */
     void splitLayoutChanged(SplitScreen.Layout layout) {
         getIntent().putExtra(SplitScreen.EXTRA_LAYOUT, layout.key);
-        setPairRule(this, layout);
+        if (!tvWindows) setPairRule(this, layout);
         // The first side's process put the two together, so it moves both.
         // layoutChanges()'s own check, spelled out where Android's lint looks for it.
         if (halves != null && WindowSdkExtensions.getInstance().getExtensionVersion() >= 3) moveHalves(halves, layout);
@@ -310,8 +333,8 @@ public abstract class GameSplitSide extends Game {
 
     /** Whether this device can show two activities of one task side by side. */
     static boolean available(Context context) {
-        return SplitController.getInstance(context).getSplitSupportStatus()
-                == SplitController.SplitSupportStatus.SPLIT_AVAILABLE;
+        return GameSplitTvSecond.television(context)
+                || SplitController.getInstance(context).getSplitSupportStatus() == SplitController.SplitSupportStatus.SPLIT_AVAILABLE;
     }
 
     /** The layout's other way of cutting the screen. */

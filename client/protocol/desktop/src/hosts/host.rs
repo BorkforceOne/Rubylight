@@ -356,6 +356,15 @@ impl Host {
             .map(|i| i.current_game)
     }
 
+    /// Capture the PC's currently displayed game before a PIN, confirmation or worker can wait.
+    pub(crate) fn quit_target(&self) -> super::QuitTarget {
+        let info = self
+            .info
+            .as_ref()
+            .ok_or(nightjar_core::http::Error::NotPaired)?;
+        info.capabilities.confirmed_quit(info.current_game as u32)
+    }
+
     /// Sleep PC for a paired PC that answers: None when the PC does not offer it (stock hosts
     /// never do), `Some(Err(why))` when it does but not for this device.
     #[cfg(test)]

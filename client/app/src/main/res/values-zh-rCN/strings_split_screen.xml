@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">左右</string>
     <string name="split_screen_top_bottom">上下</string>
     <string name="split_screen_layout_help">左右从中间竖着分开屏幕；上下横着分开。</string>
-    <string name="split_screen_resolution_own">屏幕自身（%1$d×%2$d）</string>
+    <string name="split_screen_resolution_own">屏幕自身（%1$d × %2$d）</string>
     <string name="split_screen_resolution_help">整个屏幕的分辨率：每一侧串流其中一半。</string>
     <string name="split_screen_share">码率分配</string>
     <string name="split_screen_pick_pc">选择电脑</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">键盘和鼠标</string>
     <string name="split_screen_to_side_by_side">切换为左右</string>
     <string name="split_screen_to_top_bottom">切换为上下</string>
-    <string name="split_screen_end_side">结束这一侧</string>
 </resources>

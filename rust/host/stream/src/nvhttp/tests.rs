@@ -22,6 +22,94 @@ fn running_app(f: &crate::state::test_support::Fixture, owner: &str) {
     running.owner = owner.into();
     *f.host.current_app.lock().unwrap() = Some(running);
 }
+#[tokio::test]
+async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let h = &f.host;
+    assert!(
+        !super::serverinfo_xml(h, None)
+            .await
+            .contains("GameQuitTarget")
+    );
+    assert!(
+        super::serverinfo_xml(h, Some(&client))
+            .await
+            .contains("<GameQuitTarget>none</GameQuitTarget>")
+    );
+    running_app(&f, &client.uuid);
+    let target = super::game_target(h, &super::remote_game(h).unwrap());
+    let field = format!("<GameQuitTarget>{target}</GameQuitTarget>");
+    assert!(
+        super::serverinfo_xml(h, Some(&client))
+            .await
+            .contains(&field)
+    );
+    let mut other = client.clone();
+    other.uuid = "another".into();
+    assert!(
+        !super::serverinfo_xml(h, Some(&other))
+            .await
+            .contains(&field)
+    );
+    let mut view = client.clone();
+    view.perm = 0;
+    assert!(
+        !super::serverinfo_xml(h, Some(&view))
+            .await
+            .contains("GameQuitTarget")
+    );
+    for role in [Role::Stream, Role::InputOnly, Role::RemoteMonitor] {
+        let launch = f.launch(client.clone(), role);
+        let reply =
+            super::launch_steps::started(h, &launch, None, "gamesession", "rtsp://h:1".into());
+        let response =
+            super::launch_response(Ok(reply), launch.app_id, "gamesession", false, false);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let xml = String::from_utf8(body.to_vec()).unwrap();
+        if role == Role::Stream {
+            assert!(xml.contains(&field), "{xml}");
+        } else {
+            assert!(
+                xml.contains("<GameQuitTarget>separate</GameQuitTarget>"),
+                "{xml}"
+            );
+        }
+    }
+    let mut launch = f.launch(client.clone(), Role::Stream);
+    launch.isolated = true;
+    let reply = super::launch_steps::started(h, &launch, None, "gamesession", "rtsp://h:1".into());
+    let response = super::launch_response(Ok(reply), launch.app_id, "gamesession", false, false);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let xml = String::from_utf8(body.to_vec()).unwrap();
+    let field = format!(
+        "<GameQuitTarget>{}.{}.stream</GameQuitTarget>",
+        launch.app_id, launch.id
+    );
+    assert!(xml.contains(&field), "{xml}");
+    assert!(crate::session_actions::close_named_game(h, &view, &target).is_err());
+    let mut no_control = client.clone();
+    no_control
+        .extra
+        .insert("host_control".into(), serde_json::Value::Bool(false));
+    assert!(crate::session_actions::close_named_game(h, &no_control, &target).is_err());
+    let mut owner = client;
+    owner
+        .extra
+        .insert("host_control".into(), serde_json::Value::Bool(true));
+    other.extra = owner.extra.clone();
+    assert!(crate::session_actions::close_named_game(h, &other, &target).is_err());
+    assert!(h.quit_identity(&target).is_some());
+    crate::session_actions::close_named_game(h, &owner, &target).unwrap();
+    assert!(h.current_app.lock().unwrap().is_none());
+}
+
 #[test]
 fn a_launch_that_replaces_the_game_logs_the_stop_and_who_launched() {
     use crate::state::test_support::Fixture;
@@ -249,25 +337,32 @@ fn stopping_streams_does_not_wait_for_remote_sessions_it_leaves_running() {
         assert!(!monitor.stopping() && !input.stopping());
     }
 }
+/// Mirror a real worker exit, including the notification for wait_for_teardown.
+fn finish_on_stop(
+    host: &crate::state::Shared,
+    stream: &std::sync::Arc<crate::state::Session>,
+) -> std::thread::JoinHandle<()> {
+    use std::time::{Duration, Instant};
+    let (host, stream) = (host.clone(), stream.clone());
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while !stream.stopping() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(stream.stopping());
+        let mut sessions = host.sessions.lock().unwrap();
+        sessions.begin_teardown(&stream);
+        sessions.end_teardown(&stream.launch.id);
+    })
+}
 #[test]
 fn stopping_streams_ends_a_stream_and_waits_for_it_to_leave() {
-    use super::{Duration, StopStreams, stop_streams};
+    use super::{StopStreams, stop_streams};
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
     let f = Fixture::new();
     let stream = f.session(f.client(u32::MAX), Role::Stream);
-    let host = f.host.clone();
-    let id = stream.launch.id.clone();
-    // The worker moves out of `active` once it sees the stop.
-    let worker = std::thread::spawn({
-        let stream = stream.clone();
-        move || {
-            while !stream.stopping() {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            host.sessions.lock().unwrap().active.remove(&id);
-        }
-    });
+    let worker = finish_on_stop(&f.host, &stream);
     assert_eq!(stop_streams(&f.host, None), StopStreams::Stopped);
     assert!(stream.stopping());
     worker.join().unwrap();
@@ -317,17 +412,7 @@ fn non_terminating_switch_enforces_owner_webrtc_exclusivity_and_preserves_nucleu
 
     // Non-terminating resume/takeover (`stop_app = false`) is allowed despite `RemoteMonitor`
     // when no active WebRTC `Role::Stream` holds exclusivity, leaving the app and `RemoteMonitor` running.
-    let host = f.host.clone();
-    let owner_id = owner_stream.launch.id.clone();
-    let owner_worker = std::thread::spawn({
-        let s = owner_stream.clone();
-        move || {
-            while !s.stopping() {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            host.sessions.lock().unwrap().active.remove(&owner_id);
-        }
-    });
+    let owner_worker = finish_on_stop(&f.host, &owner_stream);
     assert_eq!(
         stop_streams_for(&f.host, "other", false),
         StopStreams::Stopped
@@ -374,17 +459,7 @@ fn non_terminating_switch_enforces_owner_webrtc_exclusivity_and_preserves_nucleu
         .unwrap()
         .active
         .insert(coop_stream.launch.id.clone(), coop_stream.clone());
-    let host = f.host.clone();
-    let id = webrtc_stream.launch.id.clone();
-    let worker = std::thread::spawn({
-        let s = webrtc_stream.clone();
-        move || {
-            while !s.stopping() {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            host.sessions.lock().unwrap().active.remove(&id);
-        }
-    });
+    let worker = finish_on_stop(&f.host, &webrtc_stream);
     assert_eq!(
         stop_streams_for(&f.host, "owner", false),
         StopStreams::Stopped
@@ -393,6 +468,95 @@ fn non_terminating_switch_enforces_owner_webrtc_exclusivity_and_preserves_nucleu
     assert!(webrtc_stream.stopping());
     assert!(!coop_stream.stopping());
     assert!(f.host.current_app.lock().unwrap().is_some());
+}
+#[test]
+fn a_delayed_quit_cannot_follow_a_player_into_their_next_background_launch() {
+    use crate::{
+        nucleus::{Admission, Game, fake},
+        session_actions::{Action, close_named_game, session_action_at},
+        state::test_support::Fixture,
+    };
+    use butterpollo_session::session::Role;
+    use rubylight_native_api::session::GameTarget;
+    let f = Fixture::new();
+    let host = &f.host;
+    let pc = std::sync::Arc::new(fake::Pc::installed());
+    host.nucleus.use_pc(pc.clone());
+    let mut client = f.client(u32::MAX);
+    client.extra.insert("host_control".into(), true.into());
+    host.paired.write().unwrap().clients[0] = client.clone();
+    running_app(&f, &client.uuid);
+    let mut app = host.apps.read().unwrap()[0].clone();
+    app.name = "Portal 2".into();
+    app.cmd = format!("\"{}\"", fake::EXE);
+    app.computed_id = None;
+    let mut config = host.config.read().unwrap().clone();
+    config
+        .values
+        .insert("background_mode".into(), "coop_helper".into());
+    let admit = || {
+        let mut launch = f.launch(client.clone(), Role::Stream);
+        launch.app_id = app.id();
+        let seat = host
+            .nucleus
+            .admit(Admission {
+                launch: &launch.id,
+                client: &client,
+                game: Game::Background(&app),
+                size: (1920, 1080),
+                config: &config,
+                warnings: Default::default(),
+                release_parked: &|| Ok(()),
+                instances: None,
+            })
+            .unwrap();
+        launch.nucleus = Some(seat);
+        let target = GameTarget::for_stream(app.id(), &launch.id);
+        host.sessions
+            .lock()
+            .unwrap()
+            .pending
+            .insert(launch.id.clone(), launch);
+        (target, seat)
+    };
+    let leave = |target: &GameTarget, seat| {
+        let pending = host
+            .sessions
+            .lock()
+            .unwrap()
+            .pending
+            .remove(&target.generation);
+        drop(pending);
+        host.nucleus.leave(seat, &target.generation);
+    };
+    let (a, seat) = admit();
+    let native = super::QuitTarget::capture(host);
+    let legacy = super::QuitTarget::capture(host);
+    leave(&a, seat);
+    let (b, next) = admit();
+    assert_eq!(seat, next);
+    assert_ne!(a, b);
+    host.nucleus.leave(seat, &a.generation);
+    assert!(close_named_game(host, &client, &a).is_err());
+    session_action_at(host, &client, Action::CloseGame, native).unwrap();
+    super::quit::cancel_app(host.clone(), f.connection(true), legacy);
+    assert!(
+        host.sessions
+            .lock()
+            .unwrap()
+            .pending
+            .contains_key(&b.generation)
+    );
+    assert!(!pc.last().stopped());
+    assert!(host.current_app.lock().unwrap().is_some());
+    let end = super::QuitTarget::capture(host);
+    session_action_at(host, &client, Action::End, end).unwrap();
+    assert!(!pc.last().stopped());
+    leave(&b, next);
+    close_named_game(host, &client, &b).unwrap();
+    assert!(pc.last().stopped());
+    assert!(host.current_app.lock().unwrap().is_some());
+    assert!(close_named_game(host, &client, &b).is_err());
 }
 #[test]
 fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
@@ -413,7 +577,7 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
         client.uuid = "device".into();
         let mut launch = f.launch(client.clone(), Role::Stream);
         launch.isolated = true;
-        pad.bind(&launch.id);
+        pad.bind_app(&launch.id, launch.app_id);
         let stream = Session::new(launch, Default::default());
         f.host
             .sessions
@@ -441,6 +605,132 @@ fn a_quit_ends_the_devices_own_isolated_game_and_nothing_else() {
     let (f, pad, _, stream) = stage();
     assert!(quit_nucleus_stream(&f.host, "device", false).unwrap());
     assert!(stream.stopping() && pad.status().is_none());
+
+    // End returns the PC to normal and must leave this device's game open.
+    // The following explicit Quit can arrive after RTSP has already stopped.
+    for native in [true, false] {
+        use crate::session_actions::{Action, close_named_game, session_action};
+        use rubylight_native_api::session::GameTarget;
+        let (f, pad, mut client, stream) = stage();
+        let host = &f.host;
+        running_app(&f, "device");
+        session_action(host, &client, Action::End).unwrap();
+        assert!(stream.stopping() && pad.status().is_some());
+        leave(&f, &stream);
+        let target = GameTarget::for_stream(stream.launch.app_id, &stream.launch.id);
+        let other = GameTarget::for_stream(target.app_id.wrapping_add(1), &target.generation);
+        assert!(close_named_game(host, &client, &target).is_err());
+        assert!(super::quit_separate(host, "other", &target).is_err());
+        assert!(super::quit_separate(host, &client.uuid, &other).is_err());
+        assert!(pad.status().is_some());
+        if native {
+            client.extra.insert("host_control".into(), true.into());
+            close_named_game(host, &client, &target).unwrap();
+        } else {
+            super::quit::cancel_target(host, &client, &target);
+        }
+        assert!(pad.status().is_none());
+        assert!(super::quit_separate(host, &client.uuid, &target).is_err());
+        assert!(host.current_app.lock().unwrap().is_some());
+    }
+
+    // A legacy Cancel and Close Game can both be queued before this
+    // device leaves one isolated game and starts another one.
+    let (f, pad, mut client, stream) = stage();
+    client
+        .extra
+        .insert("host_control".into(), serde_json::json!(true));
+    f.host.paired.write().unwrap().clients[0] = client.clone();
+    let host = &f.host;
+    let native = super::QuitTarget::capture(host);
+    let cancel = super::QuitTarget::capture(host);
+    leave(&f, &stream);
+    assert!(pad.quit_at("device", &stream.launch.id));
+    let mut launch = f.launch(client.clone(), Role::Stream);
+    launch.isolated = true;
+    pad.bind_app(&launch.id, launch.app_id);
+    let next = Session::new(launch, Default::default());
+    host.sessions
+        .lock()
+        .unwrap()
+        .active
+        .insert(next.launch.id.clone(), next.clone());
+    super::quit::cancel_app(host.clone(), f.connection(true), cancel);
+    crate::session_actions::session_action_at(
+        host,
+        &client,
+        crate::session_actions::Action::CloseGame,
+        native,
+    )
+    .unwrap();
+    let old_target = rubylight_native_api::session::GameTarget::for_stream(
+        stream.launch.app_id,
+        &stream.launch.id,
+    );
+    assert!(super::quit_separate(host, "device", &old_target).is_err());
+    assert!(!next.stopping() && pad.status().is_some());
+    super::quit::cancel_app(
+        host.clone(),
+        f.connection(true),
+        super::QuitTarget::capture(host),
+    );
+    assert!(next.stopping() && pad.status().is_none());
+
+    // If a detached stream vanishes while a request waits, its Quit
+    // must not be reinterpreted as a Quit of the same device's PC game.
+    for native in [true, false] {
+        let (f, pad, mut client, stream) = stage();
+        client
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        f.host.paired.write().unwrap().clients[0] = client.clone();
+        running_app(&f, "device");
+        let target = super::QuitTarget::capture(&f.host);
+        stream.stop();
+        if native {
+            leave(&f, &stream);
+            crate::session_actions::session_action_at(
+                &f.host,
+                &client,
+                crate::session_actions::Action::CloseGame,
+                target,
+            )
+            .unwrap();
+        } else {
+            super::quit::cancel_app(f.host.clone(), f.connection(true), target);
+        }
+        assert!(pad.status().is_none());
+        assert!(f.host.current_app.lock().unwrap().is_some());
+    }
+
+    // Another device opening its own game cannot swallow a desktop Quit.
+    for native in [true, false] {
+        let f = Fixture::new();
+        let pad = Pad::plugged();
+        let games: Arc<dyn BackgroundGames> = Arc::new(pad.clone());
+        assert!(f.host.background_games.set(games).is_ok());
+        let mut owner = f.client(u32::MAX);
+        owner
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        f.host.paired.write().unwrap().clients[0] = owner.clone();
+        running_app(&f, &owner.uuid);
+        let target = super::QuitTarget::capture(&f.host);
+        pad.bind("other-device-stream");
+        if native {
+            crate::session_actions::session_action_at(
+                &f.host,
+                &owner,
+                crate::session_actions::Action::CloseGame,
+                target,
+            )
+            .unwrap();
+        } else {
+            super::quit::cancel_app(f.host.clone(), f.connection(true), target);
+        }
+        assert!(f.host.current_app.lock().unwrap().is_none());
+        assert!(pad.status().is_some());
+    }
 
     // The device left the game and streams something else: its quit means that.
     let (f, pad, client, stream) = stage();
@@ -679,7 +969,7 @@ fn terminate_confirmation_and_vacated_background_share_device_identity_across_sc
     let owner_second = butterpollo_session::state::second_screen_uuid("owner");
     assert!(super::same_device("owner", &owner_second));
     assert!(!super::terminate_refused(&f.host, &owner_second));
-    assert!(super::quit_vacated_background(&f.host, &owner_second).is_none());
+    assert!(super::quit_vacated_background(&f.host, &owner_second, false).is_none());
 }
 #[tokio::test]
 async fn a_successful_launch_reports_its_setup_fallback_and_a_failed_one_never_does() {
@@ -716,7 +1006,13 @@ async fn a_successful_launch_reports_its_setup_fallback_and_a_failed_one_never_d
         None
     );
     let ok = body(super::launch_response(
-        Ok(("gamesession".into(), "rtsp://h:1".into(), warning.clone())),
+        Ok(super::launch_steps::started(
+            &f.host,
+            &launch,
+            None,
+            "gamesession",
+            "rtsp://h:1".into(),
+        )),
         1,
         "gamesession",
         false,
@@ -919,4 +1215,98 @@ fn speakers_only_respects_the_pcs_audio_source_and_mute() {
     ] {
         assert!(crate::stream::check_speakers(&Config::parse(line).unwrap()).is_err());
     }
+}
+
+#[tokio::test]
+async fn pause_and_play_needs_its_own_path_and_never_accepts_replacement_confirmation() {
+    use crate::state::test_support::Fixture;
+    use axum::{
+        Extension,
+        extract::{OriginalUri, Query, State},
+    };
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    running_app(&f, &client.uuid);
+    let current = || {
+        f.host
+            .current_app
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .generation
+            .clone()
+    };
+    let original = current();
+    for (path, guard, confirm, code) in [
+        ("/launch", Some(original.as_str()), false, 400),
+        ("/launch-paused", None, false, 400),
+        ("/launch-paused", Some(""), false, 409),
+        ("/launch-paused", Some(original.as_str()), true, 409),
+    ] {
+        let mut args = super::Args::from([("appid".into(), "9999".into())]);
+        if let Some(guard) = guard {
+            args.insert("rlPauseAndPlay".into(), guard.into());
+        }
+        if confirm {
+            args.insert("rlConfirmReplace".into(), "1".into());
+        }
+        let response = super::launch(
+            State(f.host.clone()),
+            Extension(f.connection(true)),
+            OriginalUri(path.parse().unwrap()),
+            Query(args),
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&body).contains(&format!(r#"status_code="{code}""#)),
+            "{body:?}"
+        );
+        assert_eq!(current(), original);
+        assert!(f.host.sessions.lock().unwrap().idle());
+    }
+}
+
+#[test]
+fn a_browser_quit_only_stops_the_stream_that_confirmed_it() {
+    use super::{QuitTarget, StopStreams};
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+    let f = Fixture::new();
+    let owner = f.client(u32::MAX);
+    running_app(&f, &owner.uuid);
+    let first = f.session(owner.clone(), Role::Stream);
+    let target = QuitTarget::capture(&f.host).unwrap().on_stream(&first);
+    assert!(target.matches(&f.host));
+    let turn = f.host.launch_transition.lock().unwrap();
+    let queued = {
+        let host = f.host.clone();
+        let device = owner.uuid.clone();
+        std::thread::spawn(move || target.stop_streams(&host, &device, true))
+    };
+    // A replacement tab streams the same foreground launch before Quit gets the lock.
+    first.stop();
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&first.launch.id);
+    let second = f.session(owner.clone(), Role::Stream);
+    drop(turn);
+    assert_eq!(queued.join().unwrap(), StopStreams::Refused);
+    assert!(!second.stopping());
+    assert!(f.host.current_app.lock().unwrap().is_some());
+
+    let target = QuitTarget::capture(&f.host).unwrap().on_stream(&second);
+    let worker = finish_on_stop(&f.host, &second);
+    assert_eq!(
+        target.stop_streams(&f.host, &owner.uuid, true),
+        StopStreams::Stopped
+    );
+    worker.join().unwrap();
+    assert!(f.host.current_app.lock().unwrap().is_none());
 }

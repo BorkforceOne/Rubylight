@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { linuxHost } from '../lib/platform';
   import { onMount, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
@@ -26,6 +27,7 @@
   import RunningApp from '../components/overview/RunningApp.svelte';
   import LiveCommandStage from '../components/overview/LiveCommandStage.svelte';
   import StreamCard from '../components/overview/StreamCard.svelte';
+  import RecentClips from '../components/dvr/RecentClips.svelte';
   import StreamTipCard from '../components/overview/StreamTipCard.svelte';
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
   import { heroGame, pairedCopy, readyCopy } from '../components/overview/now-playing';
@@ -44,6 +46,7 @@
   import { fetchSessionStatus, refreshMetadata, session } from '../lib/session.svelte';
 
   let sessions = $state<StreamSession[] | null>(null);
+  let playedHere = $state(false);
   let status = $state<SessionStatus | null>(null);
   /** Quick Suspend's state; null while unknown or when the host did not answer. */
   let quick = $state<QuickSuspendStatus | null>(null);
@@ -58,7 +61,6 @@
   let apps = $state<App[] | null>(null);
   let appsError = $state('');
   let access = $state<GameAccess | null>(null);
-  let idleConnected = $state<number>();
   let latestGames = 0;
   async function loadGames() {
     const id = ++latestGames;
@@ -141,8 +143,7 @@
   const streams = $derived((sessions ?? []).filter((item) => item.role === 'stream'));
   const others = $derived((sessions ?? []).filter((item) => item.role !== 'stream'));
   const live = $derived(streams.filter((item) => item.state === 'RUNNING').length);
-  // One device can have both video and input connections. Count each UUID once,
-  // and never present a failed poll as a PC with no active sessions.
+  // Never present a failed poll as a PC with no active sessions.
   const active = $derived(sessionsError ? undefined : sessions?.filter((item) => item.state === 'RUNNING'));
   const unavailable = $derived(Boolean(sessionsError || statusError || metadataError));
   const paired = $derived((metadata?.paired_devices ?? 0) > 0);
@@ -174,18 +175,13 @@
   // PairPanel's own list and never add a client poll to a running session.
   const checkAccess = $derived(!firstRun && !status?.appRunning && !active?.length &&
     (lead === 'ready' || lead === 'problem') && metadata?.encoder_status.state !== 'checking');
-  // A paired device can be connected without streaming. Reuse the idle
-  // access check for that count, and deduplicate live session connections.
-  const connected = $derived(checkAccess ? idleConnected : active && new Set(active.map(item => item.uuid)).size);
   $effect(() => {
     access = null;
-    idleConnected = undefined;
     if (!checkAccess || !metadata) return;
     let current = true;
     void marked(() => api.clients.list()).then(({ clients }) => {
       if (!current) return;
       access = gameAccess(clients);
-      idleConnected = clients.filter(client => client.connected).length;
     }).catch(() => {
       if (current) access = 'unknown';
     });
@@ -304,7 +300,7 @@
             ? 'Session running'
             : 'Session blocked';
       const parts: string[] = [];
-      if (workOverview.controller) parts.push(`Controller: ${workOverview.controller}`);
+      if (workOverview.controller) parts.push(`In control: ${workOverview.controller}`);
       else if (workOverview.phase === 'detached') parts.push('Nobody connected, apps keep running');
       if (workOverview.viewer_count > 0) {
         const viewerLabel =
@@ -317,7 +313,7 @@
       return {
         href,
         mode,
-        detail: parts.join(' · ') || 'Manage the active workstation session and viewers.',
+        detail: parts.join(' · ') || 'Manage the active Work session and viewers.',
         tone: (workOverview.phase === 'blocked' ? 'danger' : workOverview.phase === 'active' ? 'ok' : 'warn') as 'ok' | 'warn' | 'danger',
       };
     }
@@ -335,7 +331,7 @@
       return {
         href,
         mode: 'Repair needed',
-        detail: workOverview.next_action?.label || 'Review owned workstation recovery items.',
+        detail: workOverview.next_action?.label || 'Review the changes Work can restore.',
         tone: 'warn' as const,
       };
     }
@@ -396,7 +392,7 @@
     curtain = curtainReply.status === 'fulfilled' ? curtainReply.value : null;
     if (list.status === 'fulfilled') {
       sessions = list.value.sessions ?? [];
-      if (live) welcomed = undefined;
+      if (live) { welcomed = undefined; playedHere = true; }
       sessionsError = null;
     } else {
       sessionsError = reason(list.reason);
@@ -471,9 +467,9 @@
   async function disconnect(target: StreamSession) {
     const name = target.device_name || 'this device';
     const ok = await confirm({
-      title: `Disconnect ${name}?`,
+      title: `Leave on ${name}?`,
       message: 'Every connection from this device ends. The running app stays open, and the device can connect again.',
-      confirm: 'Disconnect',
+      confirm: 'Leave',
     });
     if (!ok) return;
     disconnecting = target.uuid;
@@ -481,7 +477,7 @@
       await api.clients.disconnect(target.uuid);
       await refreshSessions();
     } catch (failure) {
-      failed(`Disconnecting ${name} failed`, failure);
+      failed(`Could not leave on ${name}.`, failure);
     } finally {
       disconnecting = null;
     }
@@ -584,10 +580,6 @@
       <p class="machine"><bdi>{metadata?.host_name || 'This PC'}</bdi></p>
       <div class="state">
         <span class="online"><span class="dot" class:ok={metadata && !unavailable} class:warn={unavailable}></span><span id="pc-state">{pcState}</span></span>
-        {#if !firstRun && (active || detailsOpen)}
-          <a href="/sessions" use:link><span><span class="which">Active sessions</span><span class="what" aria-hidden="true">Sessions</span></span> <strong class="num">{active?.length ?? '–'}</strong></a>
-          <a href="/devices?view=paired" use:link><span><span class="which">Connected devices</span><span class="what" aria-hidden="true">Devices</span></span> <strong class="num">{connected ?? '–'}</strong></a>
-        {/if}
         <button class="details-link" class:open={detailsOpen} onclick={() => (detailsOpen = !detailsOpen)}
           aria-label={detailsOpen ? 'Hide PC details' : 'PC details'} aria-expanded={detailsOpen}
           aria-controls={detailsOpen ? 'pc-details checks' : undefined} aria-describedby="pc-state">
@@ -680,12 +672,18 @@
 {/snippet}
 
 {#if staged}
-  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
+  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} browserReady={Boolean(metadata?.webrtc?.running && !unavailable)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
-{#if sessions && !sessionsError && !streams.length && !firstRun}<StreamTipCard />{/if}
+{#if sessions && !sessionsError && !streams.length && !firstRun}
+  <RecentClips justFinished={playedHere} />
+  <StreamTipCard />
+{/if}
 {#if staleParts.length}
-  <p class="notice danger" role="alert">Some of this page is out of date: {staleParts.join('; ')}.</p>
+  <div class="notice danger" role="alert">
+    <FailureText title="Some of this page is out of date." detail={staleParts.join('\n')} />
+    {#if staged}<Button size="sm" busy={rechecking} onclick={recheck}>Retry</Button>{/if}
+  </div>
 {/if}
 
 {#if showChecks && !detailsOpen && !unavailable}{@render checks()}{/if}
@@ -698,7 +696,12 @@
 {#if others.length}<ConnectionList sessions={others} busy={disconnecting} ondisconnect={disconnect} />{/if}
 {#if status?.appRunning && !staged}<RunningApp {status} {quick} error={statusError} onchange={refreshSessions} />{/if}
 
-{#if coopError && coopGames.length}<p class="notice danger" role="alert">Showing the last known co-op state. {coopError}</p>{/if}
+{#if coopError && coopGames.length}
+  <div class="notice danger" role="alert">
+    <FailureText title="Showing the last known co-op state." detail={coopError} />
+    <Button size="sm" onclick={refreshCoop}>Retry</Button>
+  </div>
+{/if}
 {#if coopEnded?.end && coopEnded.id !== coopDismissed}
   <Banner tone={endedTone(coopEnded.end)} title={endedTitle(coopEnded)} live ondismiss={() => (coopDismissed = coopEnded.id)}>
     {endText(coopEnded.end)}
@@ -713,11 +716,11 @@
 
 <!-- Opening Workstations checks the host. Home reads only additive summary fields from metadata/status. -->
 {#snippet workstations()}
-  <nav class="work" aria-label="Workstations" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
+  <nav class="work" aria-label="Work" bind:this={workElement} onpointerleave={placeWork} onfocusout={() => setTimeout(placeWork)}>
     <a class="work-link" href={workCard.href} use:link>
       <span class="work-icon"><Icon name="monitor" size={22} /></span>
       <span class="work-copy">
-        <strong>Workstations</strong>
+        <strong>Work</strong>
         <span>{workCard.detail}</span>
       </span>
       <span class="mode {workCard.tone}">{workCard.mode}</span>
@@ -748,7 +751,7 @@
     <a href="/library" use:link>Open library <Icon name="chevron" size={15} /></a>
   </div>
   {#if appsError}
-    <div class="notice danger games-error" role="alert"><span>Could not load games: {appsError}</span><Button size="sm" onclick={loadGames}>Retry</Button></div>
+    <div class="notice danger games-error" role="alert"><FailureText title="Could not load games." detail={appsError} /><Button size="sm" onclick={loadGames}>Retry</Button></div>
   {:else if !apps}
     <p class="empty muted">Loading games…</p>
   {:else if !apps.length}
@@ -788,7 +791,7 @@
     gap: inherit;
     min-width: 0;
   }
-  /* PageHeader's shape: the button on the name's line, the state and its counts under them.
+  /* PageHeader's shape: the button on the name's line, the state and PC details under them.
      A name too long for that keeps its line and the button goes below, so no name breaks mid-word. */
   header {
     display: flex;
@@ -827,8 +830,6 @@
     min-height: var(--control-height);
   }
   .online { color: var(--ink); font-weight: var(--weight-medium); }
-  .state a { text-decoration: none; }
-  .state strong { color: var(--ink); font-weight: var(--weight-semibold); }
   .details-link {
     padding: 0;
     border: 0;
@@ -836,7 +837,7 @@
     background: none;
     cursor: pointer;
   }
-  .state a:hover, .details-link:hover { color: var(--ink); }
+  .details-link:hover { color: var(--ink); }
   .details-link :global(svg) { transform: rotate(90deg); transition: transform var(--duration-base) var(--ease-standard); }
   .details-link.open :global(svg) { transform: rotate(-90deg); }
   .dot {
@@ -1010,15 +1011,11 @@
     .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
     .state { column-gap: var(--space-4); }
   }
-  /* The short word is the phone's; the whole one stays for screen readers there. */
-  .what { display: none; }
   @media (max-width: 520px) {
     /* A name on two lines still stands clear of the button under it. */
     .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
     .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
-    .which { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .what { display: inline; }
     .lead p { font-size: var(--text); }
     .work-link { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
     .work-link .mode { grid-column: 2; grid-row: 2; }

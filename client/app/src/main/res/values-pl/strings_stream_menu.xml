@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Kompaktowa</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">ekran %1$s Hz</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">Utrata %1$s%%</string>
@@ -11,8 +11,8 @@
     <string name="overlay_opacity_section">Krycie</string>
     <string name="overlay_compact_waiting">Oczekiwanie na wideo</string>
     <string name="link_notice_lowered">Komputer obniżył szybkość transmisji do %1$s Mbps: sieć</string>
-    <string name="link_notice_keep">Komputer obniżył szybkość transmisji do %1$s Mb/s. Aby ją zachować, otwórz Centrum sterowania i włącz „Zachowaj moją szybkość transmisji”.</string>
-    <string name="link_notice_lowered_only">Komputer obniżył szybkość transmisji do %1$s Mb/s z powodu sieci.</string>
+    <string name="link_notice_keep">Komputer zmniejszył szybkość transmisji do %1$s Mbps. Aby zachować swoje ustawienie, wybierz Centrum sterowania › Jakość › Zachowaj moją szybkość transmisji.</string>
+    <string name="link_notice_lowered_only">Komputer obniżył szybkość transmisji do %1$s Mbps z powodu sieci.</string>
     <string name="stream_keep_bitrate">Zachowaj moją szybkość transmisji</string>
     <string name="stream_keep_bitrate_off">Od następnego strumienia decyduje komputer; ten zachowuje swoją szybkość transmisji.</string>
     <string name="overlay_health_good">Strumień dobry</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">Obraz w obrazie</string>
     <string name="stream_quit_game">Zamknij grę</string>
     <string name="stream_quit_game_confirm">Zamknąć grę na komputerze?\nNiezapisany postęp zostanie utracony.</string>
-    <string name="stream_end_session">Zakończ sesję</string>
-    <string name="stream_end_session_confirm">Zakończyć sesję na komputerze?\nKomputer odzyska swój ekran i dźwięk. Gra nadal będzie na nim działać.</string>
+    <string name="stream_end_session">Opuść i przywróć komputer</string>
+    <string name="stream_end_session_confirm">Opuścić i przywrócić komputer?\nKomputer odzyska swój ekran i dźwięk. Gra nadal będzie na nim działać.</string>
     <string name="stream_close_game">Zamknij grę</string>
     <string name="stream_close_game_confirm">Zamknąć grę na komputerze?\nNiezapisany postęp zostanie utracony.</string>
     <string name="stream_choice_selected">Wybrane</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">Polecenia PC</string>
     <string name="stream_tile_diagnostics">Diagnostyka</string>
     <string name="stream_tile_session_graphics">Sesja i grafika</string>
-    <string name="stream_tile_suspend_game">Wstrzymaj grę</string>
+    <string name="stream_tile_suspend_game">Wstrzymaj</string>
     <string name="stream_tile_resume_game">Wznów grę</string>
     <string name="stream_tile_more">Więcej</string>
     <string name="stream_tile_return">Wróć do strumienia</string>
     <string name="stream_tile_add_shortcut">Dodaj skrót</string>
-    <string name="stream_tile_disconnect">Rozłącz</string>
-    <string name="stream_tile_end_session">Zakończ sesję</string>
+    <string name="stream_tile_disconnect">Opuść</string>
+    <string name="stream_tile_end_session">Opuść i przywróć komputer</string>
     <string name="stream_tile_close_game">Zamknij grę</string>
     <string name="stream_tile_quit_game">Zamknij grę</string>
     <string name="stream_shortcut_key_unsupported">%1$s nie może być częścią skrótu: dotknij, aby usunąć.</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">Diagnostyka strumienia i urządzenia</string>
     <string name="diagnostics_copy">Kopiuj diagnostykę</string>
     <string name="diagnostics_copied">Skopiowano diagnostykę</string>
-    <string name="stream_leave_and_quit">Wyjdź i zakończ grę</string>
-    <string name="stream_leave_and_quit_confirm">Gra zakończy się przy rozłączeniu. Niezapisane postępy zostaną utracone.</string>
+    <string name="stream_leave_and_quit">Zamknij grę</string>
+    <string name="stream_leave_and_quit_confirm">Gra zamknie się po opuszczeniu transmisji. Niezapisane postępy zostaną utracone.</string>
     <string name="stream_privacy_curtain">Kurtyna prywatności</string>
     <string name="stream_privacy_curtain_off">Wyłączona</string>
     <string name="stream_privacy_curtain_blank">Czarny</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">Pobieranie anulowane</string>
     <string name="stream_menu_hint_connecting">W grze: %1$s</string>
     <string name="stream_no_controller">Nie podłączono kontrolera. Większość gier go wymaga: podłącz go kablem lub sparuj w ustawieniach Bluetooth telewizora.</string>
-    <string name="stream_controller_lost">Kontroler się rozłączył. Sprawdź baterię i włącz go ponownie albo podłącz inny.</string>
+    <string name="stream_controller_lost">Kontroler utracił połączenie.</string>
     <string name="frame_generation_title">Generowanie klatek na PC</string>
     <string name="frame_generation_base">Liczba klatek gry</string>
     <string name="frame_generation_half">Połowa strumienia (%1$s fps)</string>

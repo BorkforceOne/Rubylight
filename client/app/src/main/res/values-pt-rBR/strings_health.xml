@@ -51,12 +51,12 @@
     <string name="doctor_stage_packetize">Empacotamento</string>
     <string name="doctor_stage_send">Envio</string>
     <string name="doctor_remedy_bitrate">Reduzir a taxa de bits para %1$s Mbps (esta transmissão)</string>
-    <string name="doctor_remedy_resolution">Reduzir a resolução para %1$d×%2$d (esta transmissão)</string>
+    <string name="doctor_remedy_resolution">Reduzir a resolução para %1$d × %2$d (esta transmissão)</string>
     <string name="doctor_undo_bitrate">Desfazer: voltar para %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Desfazer: voltar para %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Desfazer: voltar para %1$d × %2$d</string>
     <string name="doctor_host_only">Somente o dispositivo anfitrião: o dispositivo que iniciou esta transmissão pode aplicar essas correções.</string>
-    <string name="doctor_resize_not_sent">A transmissão não conseguiu mudar para %1$d×%2$d. Nada foi alterado.</string>
-    <string name="doctor_resize_kept">O PC manteve o tamanho da transmissão em vez de %1$d×%2$d. Nada foi alterado.</string>
+    <string name="doctor_resize_not_sent">A transmissão não conseguiu mudar para %1$d × %2$d. Nada foi alterado.</string>
+    <string name="doctor_resize_kept">O PC manteve o tamanho da transmissão em vez de %1$d × %2$d. Nada foi alterado.</string>
     <string name="doctor_host_unread">Não foi possível ler as medições do próprio PC: %1$s</string>
     <string name="doctor_advice_wifi">Use um cabo ou um canal Wi-Fi de 5 ou 6 GHz menos congestionado.</string>
     <string name="doctor_advice_scans">Os travamentos vieram mais ou menos a cada %1$s: buscas de Wi-Fi em segundo plano neste dispositivo ou no PC causam um ritmo assim.</string>

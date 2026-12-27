@@ -1,5 +1,8 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onDestroy, onMount } from 'svelte';
+  import ArtStage from '../components/ArtStage.svelte';
+  import RecentClips from '../components/dvr/RecentClips.svelte';
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -13,7 +16,8 @@
   import { confirmClose } from '../components/library/app';
   import { api, sessionCsrfToken } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
-  import { link } from '../lib/router.svelte';
+  import { takeMove, movingGame, type HomeMove } from '../lib/webrtc/home-move';
+  import { navigate, link } from '../lib/router.svelte';
   import { on } from '../lib/schema/basics';
   import {
     CODECS,
@@ -33,7 +37,7 @@
   import { CursorController } from '../lib/webrtc/cursor';
   import { CachedRect, cropPadding, exitPointerLock, lockKeyboard } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
-  import { RefusedError } from '../lib/webrtc/signalling';
+  import { RefusedError, signalUrl } from '../lib/webrtc/signalling';
 
   // The socket opens on the click to connect, not with the page: one tab or browser holds it,
   // and a second one takes it over.
@@ -49,6 +53,21 @@
   let signedOut = $state(false);
   let status = $state('');
   let quitting = $state(false);
+  let launchNumber = 0;
+  let move = $state<HomeMove | null>(null);
+  // A move is a one-use press. Retrying its socket must still leave any
+  // other signed-in tab alone, even after the press has been consumed.
+  let handoff = false;
+  let played = $state(false);
+  let rate = $state('');
+  let rateTimer: ReturnType<typeof setTimeout> | undefined;
+  let pictureOpen = $state(false);
+
+  function showRate(kbps: number) {
+    clearTimeout(rateTimer);
+    rate = (kbps / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 });
+    rateTimer = setTimeout(() => { rate = ''; }, 6000);
+  }
   let muted = $state(false);
   /** The settings have been read, so a failure is the socket's. */
   let checked = $state(false);
@@ -85,7 +104,7 @@
     void pointerLockPref;
     videoRect.invalidate();
   });
-  let stream: ConsoleStream | null = null;
+  let stream = $state.raw<ConsoleStream | null>(null);
   let gone = false;
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
@@ -153,7 +172,7 @@
     options
       .filter((o) => o.codec === choice?.codec)
       .sort((a, b) => a.width * a.height - b.width * b.height)
-      .map((o) => ({ value: `${o.width}x${o.height}`, label: `${o.width}×${o.height}` })),
+      .map((o) => ({ value: `${o.width}x${o.height}`, label: `${o.width} × ${o.height}` })),
   );
   const rateOptions = $derived(
     (options.find((o) => o.codec === choice?.codec && o.width === choice?.width && o.height === choice?.height)?.frameRates ?? []).map((f) => ({
@@ -181,6 +200,8 @@
       anyNetwork = String(config.origin_web_ui_allowed ?? '').trim() === 'wan';
       phase = on(config, 'webrtc_server', false) ? 'idle' : 'off';
       checked = true;
+      if (move && phase === 'idle') await connect(move);
+      else move = null;
     } catch (cause) {
       if (gone || seq !== checkSeq) return;
       error = message(cause);
@@ -216,7 +237,7 @@
     }
   }
 
-  async function connect() {
+  async function connect(press?: HomeMove) {
     stream?.close();
     stream = null;
     phase = 'connecting';
@@ -234,12 +255,13 @@
         phase = 'failed';
         return;
       }
-      const opened = await ConsoleStream.connect(await sessionCsrfToken());
+      const opened = await ConsoleStream.connect(await sessionCsrfToken(), handoff ? signalUrl(location) + '?handoff' : undefined);
       if (gone) return opened.close();
       stream = opened;
       opened.onended = (reason, closed) => ended(opened, reason, closed);
       opened.oncursor = (data) => cursor.apply(data);
       opened.onmuted = () => (muted = true);
+      opened.onautobitrate = showRate;
       const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
       const offered = streamOptions(opened.capabilities, receivable);
       if (!offered.length) {
@@ -253,9 +275,19 @@
       phase = 'ready';
       pictures(opened);
       opened.oncapabilities = () => stream === opened && !gone && pictures(opened);
+      if (press) {
+        const game = movingGame(press, apps);
+        if (!game || !opened.capabilities.extensions?.continueHere || !choice) {
+          move = null;
+          error = 'This game is no longer available to continue here.';
+          return;
+        }
+        await start(game, undefined, press);
+      }
     } catch (cause) {
       stream?.close();
       stream = null;
+      move = null;
       if (gone) return;
       refused = cause instanceof RefusedError;
       error = message(cause);
@@ -282,6 +314,8 @@
     pointerLocked = false;
     cursor.reset();
     muted = false;
+    move = null;
+    rate = '';
     error = reason;
     status = '';
     if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
@@ -306,10 +340,23 @@
     }
   }
 
-  async function start(app: AppEntry, quits?: string) {
+  async function pauseAndStart(app: AppEntry, running: AppEntry) {
+    const current = stream;
+    const generation = app.pauseAndPlay;
+    if (!current || !generation || !await confirm({
+      title: `Pause ${running.title} and play ${app.title}?`,
+      message: 'Quit the second game to return to the first one.',
+      confirm: 'Pause and play',
+    })) return;
+    if (!gone && current === stream) void start(app, undefined, undefined, generation);
+  }
+
+  async function start(app: AppEntry, quits?: AppEntry, press?: HomeMove, pauseAndPlay?: string) {
     const current = stream;
     if (!current || !video || !choice || phase !== 'ready') return;
     error = '';
+    rate = '';
+    launchNumber++;
     title = app.title;
     phase = 'starting';
     muted = false;
@@ -325,11 +372,12 @@
       current.requestCursorShapes(false, false);
     }
     // Called before the first await: `video.play()` needs the click's user gesture in Safari.
-    const started = current.start(app.id, choice, video, (text) => (status = text), { quits });
+    const started = current.start(app.id, choice, video, (text) => (status = text), { quits, continueFrom: press?.source, pauseAndPlay });
     try {
       await started;
       if (stream !== current || phase !== 'starting') return;
       phase = 'streaming';
+      played = true;
       surface?.focus();
     } catch (cause) {
       // Stopped by the page, or ended by the host: the page or `ended` has said so already.
@@ -337,16 +385,19 @@
       error = message(cause);
       status = '';
       phase = 'ready';
+      move = null;
       await refreshApps();
+      // A stale move never becomes an offer to quit or start another game.
+      if (press || pauseAndPlay) return;
       const running = inTheWay(cause, apps, app);
       if (!running || gone || stream !== current || phase !== 'ready') return;
       const agreed = await confirm({
         title: `Quit ${running.title} and start ${app.title}?`,
         message: 'The game quits on this PC and every stream ends. Unsaved progress may be lost.',
-        confirm: 'Quit and start',
+        confirm: 'Quit game',
         danger: true,
       });
-      if (agreed && !gone && stream === current) void start(app, running.id);
+      if (agreed && !gone && stream === current) void start(app, running);
     }
   }
 
@@ -364,15 +415,18 @@
   function disconnect() {
     stream?.disconnect();
     leave();
+    if (move) { navigate('/', { cover: move.app?.uuid }); return; }
     void refreshApps();
   }
 
   async function quit() {
     const current = stream;
-    if (quitting || !current || current.closed) return;
+    if (quitting || !current || current.closed || phase !== 'streaming') return;
+    const target = launchNumber;
     if (!(await confirmClose(title || 'the running game'))) return;
-    if (gone || stream !== current || current.closed) return;
+    if (gone || stream !== current || current.closed || phase !== 'streaming' || target !== launchNumber) return;
     leave();
+    move = null;
     quitting = true;
     try {
       await current.quit();
@@ -419,10 +473,13 @@
   onMount(() => {
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
+    move = takeMove();
+    handoff = !!move;
     void check();
   });
   onDestroy(() => {
     gone = true;
+    clearTimeout(rateTimer);
     exitPointerLock();
     cursor.reset();
     stream?.close();
@@ -447,7 +504,9 @@
     <p class="notice warn">Console access is set to any network, but streaming works on the local network and Tailscale only.</p>
   {/if}
 
-  {#if phase === 'checking'}
+  {#if move && (phase === 'checking' || phase === 'connecting')}
+    <ArtStage game={move} linked={false}><h2>{move.name}</h2><p role="status">Connecting to this PC…</p></ArtStage>
+  {:else if phase === 'checking'}
     <p class="muted" role="status">Checking this PC…</p>
   {:else if phase === 'connecting'}
     <p class="muted" role="status">Connecting to this PC…</p>
@@ -471,59 +530,59 @@
       <div class="stack">
         {#if signedOut}
           <strong>This tab is no longer signed in.</strong>
-          <span><a href="/login?next=%2Fstream">Sign in again</a> to stream.</span>
+
         {:else if refused}
           <strong>This PC refused the stream connection.</strong>
-          <span>The browser does not say why. One of these is the cause:</span>
-          <ul>
+          <details>
+            <summary>Details</summary>
+            <ul>
             <li>This tab is not signed in, or the console is open at an address missing from <a href="/settings/advanced?setting=csrf_allowed_origins" use:link>Trusted web origins</a>.</li>
             <li>This device is not on the local network or Tailscale.</li>
             <li><a href="/settings/network?setting=webrtc_server" use:link>WebRTC server</a> is off in Settings, or was turned on without restarting Rubylight.</li>
             <li>Your console device, “Console ({'<'}your user{'>'})”, is disabled on <a href="/devices" use:link>Devices</a>.</li>
-          </ul>
+            </ul>
+          </details>
         {:else if checked}
-          <span>The stream connection failed: {error}</span>
+          <FailureText title="The stream connection failed." detail={error} />
         {:else}
-          <span>This PC's settings did not load: {error}</span>
+          <FailureText title="This PC's settings did not load." detail={error} />
         {/if}
       </div>
-      <Button size="sm" icon="refresh" onclick={checked ? connect : check}>Try again</Button>
+      {#if signedOut}
+        <Button size="sm" href="/login?next=%2Fstream">Sign in again</Button>
+      {:else}
+        <Button size="sm" icon="refresh" onclick={() => { move = null; return checked ? connect() : check(); }}>Try again</Button>
+      {/if}
     </div>
   {:else}
     {#if error}
-      <p class="notice danger" role="alert">{error}</p>
+      <div class="notice danger failure" role="alert">
+        <FailureText title={phase === 'idle' ? 'The stream stopped.' : 'The PC could not finish that request.'} detail={error} />
+        <Button size="sm" onclick={() => (error = '')}>Dismiss</Button>
+      </div>
     {/if}
     {#if quitting}
       <p class="muted" role="status">Quitting the game…</p>
     {/if}
+    {#if !live && played}<RecentClips justFinished />{/if}
     {#if phase === 'idle'}
       <Panel title="Games" description="Connect to list them. One tab or browser streams at a time: connecting here takes over from another.">
-        <div><Button variant="primary" icon="play" onclick={connect}>Connect</Button></div>
+        <div><Button variant="primary" icon="play" onclick={() => connect()}>Connect</Button></div>
       </Panel>
     {:else if phase === 'ready'}
-      {#if choice}
-        <Panel title="Picture">
-          <div class="picture">
-            <Field label="Codec" id="stream-codec">
-              <Select id="stream-codec" value={choice.codec} options={codecOptions} onchange={pickCodec} />
-            </Field>
-            <Field label="Resolution" id="stream-size">
-              <Select id="stream-size" value="{choice.width}x{choice.height}" options={sizeOptions} onchange={pickSize} />
-            </Field>
-            <Field label="Frame rate" id="stream-fps">
-              <Select id="stream-fps" value={String(choice.fps)} options={rateOptions} onchange={pickRate} />
-            </Field>
-          </div>
-        </Panel>
-      {/if}
       <Panel title="Games" description="Pick one to start it on this PC and stream it here." flush>
         {#if apps.length}
+          {@const running = apps.find(item => item.running)}
           <ul class="apps">
             {#each apps as app (app.id)}
               <li>
                 <span class="name">{app.title}</span>
                 {#if app.running}<Badge tone="live">Running</Badge>{/if}
-                <Button size="sm" icon="play" disabled={quitting} onclick={() => start(app)}>Stream<span class="visually-hidden"> {app.title}</span></Button>
+                {#if app.pauseAndPlay && running && running.id !== app.id && stream?.capabilities.extensions?.pauseAndPlay}
+                  <Button size="sm" icon="play" disabled={quitting} onclick={() => pauseAndStart(app, running)}>Pause and play<span class="visually-hidden"> {app.title}</span></Button>
+                {:else}
+                  <Button size="sm" icon="play" disabled={quitting} onclick={() => start(app)}>Stream<span class="visually-hidden"> {app.title}</span></Button>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -533,6 +592,24 @@
           </EmptyState>
         {/if}
       </Panel>
+      {#if choice}
+        <Button size="sm" icon="settings" expanded={pictureOpen} controls="stream-picture" onclick={() => (pictureOpen = !pictureOpen)}>Stream settings</Button>
+        <div id="stream-picture" hidden={!pictureOpen}>
+          <Panel title="Picture">
+            <div class="picture">
+              <Field label="Codec" id="stream-codec">
+                <Select id="stream-codec" value={choice.codec} options={codecOptions} onchange={pickCodec} />
+              </Field>
+              <Field label="Resolution" id="stream-size">
+                <Select id="stream-size" value="{choice.width}x{choice.height}" options={sizeOptions} onchange={pickSize} />
+              </Field>
+              <Field label="Frame rate" id="stream-fps">
+                <Select id="stream-fps" value={String(choice.fps)} options={rateOptions} onchange={pickRate} />
+              </Field>
+            </div>
+          </Panel>
+        </div>
+      {/if}
     {/if}
   {/if}
 
@@ -552,8 +629,8 @@
       {#if canFullscreen}
         <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
       {/if}
-      <Button size="sm" variant="secondary" onclick={disconnect}>Disconnect</Button>
-      <Button size="sm" variant="danger" icon="stop" busy={quitting} disabled={quitting} onclick={quit}>Quit game</Button>
+      <Button size="sm" variant="secondary" onclick={disconnect}>Leave</Button>
+      <Button size="sm" variant="danger" icon="stop" busy={quitting} disabled={quitting || phase !== 'streaming'} onclick={quit}>Quit game</Button>
     </div>
     <!-- The picture takes every key and pointer event while it has the focus, as a game does. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -576,7 +653,8 @@
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}
     >
-      <video id="stream-video" bind:this={video} autoplay playsinline></video>
+      <video id="stream-video" bind:this={video} autoplay playsinline data-cover={move?.app?.uuid}></video>
+      {#if rate && phase === 'streaming'}<p class="auto-rate" role="status">Auto started at {rate} Mbps based on this connection.</p>{/if}
     </div>
     <p class="muted hint">
       {#if pointerLocked}
@@ -591,8 +669,7 @@
 
   {#if live && choice && choice.codec !== 'h264'}
     <p class="muted" role="status">
-      Guests watch this stream in their browser, which may not play {codecName(choice.codec)}. H.264 plays in every
-      browser: if a guest cannot join, press Disconnect, choose H.264 under Codec and start the game again.
+      Some guests’ browsers may not play {codecName(choice.codec)}.
     </p>
   {/if}
 
@@ -669,6 +746,20 @@
     overflow: hidden;
     /* Touch drags are the host's pointer, not the page's scroll or zoom. */
     touch-action: none;
+  }
+  .auto-rate {
+    position: absolute;
+    bottom: var(--space-3);
+    left: var(--space-3);
+    right: var(--space-3);
+    margin-inline: auto;
+    max-width: max-content;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius);
+    background: var(--panel-raised);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    pointer-events: none;
   }
   .surface:focus-visible {
     outline: var(--focus-width) solid var(--focus);

@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">The PC’s encoder could not run at it, so the stream stayed as it was.</string>
     <string name="stream_rate_change_reason_superseded">A newer change replaced it.</string>
     <string name="stream_rate_change_reason_other">The PC could not apply it.</string>
-    <string name="stream_rate_change_auto_stopped">Loss-based bitrate stopped for this stream: the PC refused a change. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">Loss-based bitrate stopped for this stream: a change could not be sent to the PC.</string>
+    <string name="stream_rate_change_auto_stopped">Auto stopped adjusting this stream’s bitrate. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">The bitrate change didn’t reach the PC, so Auto stopped for this stream.</string>
     <string name="stream_rate_change_no_answer">The PC did not answer the change.</string>
-    <string name="stream_rate_change_auto_no_answer">Loss-based bitrate stopped for this stream: the PC did not answer a change.</string>
-    <string name="summary_rate_change_bitrate">Lowers bitrate as soon as frames drop and raises it once the network clears, replacing Adaptive bitrate. Requires PC support.</string>
+    <string name="stream_rate_change_auto_no_answer">The PC didn’t reply to the bitrate change, so Auto stopped for this stream.</string>
+    <string name="summary_rate_change_bitrate">Auto lowers the bitrate when frames drop and raises it as the connection improves.</string>
 </resources>

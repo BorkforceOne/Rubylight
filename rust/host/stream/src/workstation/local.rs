@@ -62,7 +62,7 @@ pub(crate) fn disconnect(host: &Shared) {
         // A lost ticket deliberately leaves the profile closed.
         tray::notify(
             "Work access blocked",
-            "Disconnect could not finish. Check the workstation at this PC.",
+            "Rubylight couldn’t disconnect everyone, so check Work on this PC.",
         );
     }
 }
@@ -109,7 +109,7 @@ impl Owner {
             if !stopping && state.joined_since(&self.audience) {
                 tray::notify(
                     "Work connected",
-                    "A device joined the workstation. Open the tray menu to disconnect everyone.",
+                    "A device joined Work. Use the tray menu to disconnect everyone.",
                 );
             }
             self.audience = state;

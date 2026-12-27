@@ -18,6 +18,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * The stream menu's Quit game confirm showed an error-coloured label on the moon: pale pink on amber, unreadable on a real
@@ -32,6 +33,31 @@ public class GameHostExitConfirmTest {
     public void theme() {
         activity = Robolectric.buildActivity(Activity.class).setup().get();
         activity.setTheme(R.style.AppTheme);
+    }
+
+    @Test
+    @Config(shadows = PcViewLifecycleTest.NoNativeMoonBridge.class, instrumentedPackages = "com.limelight.nvstream.jni")
+    public void aDeferredConfirmationCannotEndTheNextStream() {
+        Game game = GameRecoveryTestSupport.recoveryGame();
+        game.setTheme(R.style.StreamTheme);
+        game.setContentView(R.layout.activity_game);
+        int[] exits = {0};
+        try {
+            for (boolean changed : new boolean[] {true, false}) {
+                ReflectionHelpers.callInstanceMethod(game.menuActions, "confirmHostExit",
+                        ReflectionHelpers.ClassParameter.from(int.class, R.string.stream_quit_game),
+                        ReflectionHelpers.ClassParameter.from(int.class, R.string.stream_quit_game_confirm),
+                        ReflectionHelpers.ClassParameter.from(Runnable.class, () -> exits[0]++));
+                AlertDialog dialog = (AlertDialog) game.streamMenu;
+                if (changed) game.conn = new GameRecoveryTestSupport.MuteConnection();
+                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                game.windowFocusActions.runPending(true, android.os.SystemClock.uptimeMillis());
+                assertEquals(changed ? 0 : 1, exits[0]);
+            }
+        } finally {
+            GameRecoveryTestSupport.cleanupRecovery(game);
+        }
     }
 
     @Test

@@ -16,13 +16,24 @@ The iOS and iPadOS app runs the same interface, Rust streaming engine and Apple 
   - **Sculpted on-screen controller:** full virtual gamepad with an in-stream layout editor (drag/resize/hide controls, separate landscape and portrait layouts saved to disk, auto-hide when a physical controller connects, opaque/opacity/scale/glyph/stick-mode settings).
   - **On-screen PC keyboard & system keyboard:** a built-in PC keyboard (Esc, F1–F12, arrows, sticky modifiers; **Keys** in its header hides the function keys, the number row or the navigation keys for larger keys) alongside iOS's native soft keyboard that follows host text fields and adjusts for keyboard occlusion.
   - **Physical controllers, mouse/trackpad and Apple Pencil:** MFi, PlayStation DualSense / DualShock 4, Xbox and Nintendo controllers via Apple's `GameController` framework (through SDL3), DualSense trigger effects, optional `CoreMotion` device gyro fallback for telescopic controllers without an IMU, iPadOS Magic Keyboard trackpad gestures and external keyboards, and Apple Pencil pressure, tilt and double-tap support.
-- **Control Center and sharing:** the Control Center with the same eight sections as everywhere (at the side on iPad and in landscape, a sheet from the bottom on an upright iPhone) with Keyboard, PC keyboard, Touch mode, On-screen controls, Layout editor, Reset zoom, Flip screen, Audio-to-haptics and, with a monitor connected, Video output, plus an optional draggable Floating Orb button, Quick Suspend, Instant Replay, Guests, Stream Doctor, bidirectional text and PNG image clipboard (`UIPasteboard` guarded by `changeCount` to avoid iOS paste banners), files and shared folders. Files to send are chosen in the system's file picker (`UIDocumentPickerViewController`). Downloads, saved clips and screenshots are in **Nightjar** in the Files app, and **Share** passes a saved clip on. The screen stays on while a file transfer runs in the launcher; after you lock the device or switch apps, iOS gives a transfer only a few more seconds.
+- **Control Center and sharing.** Common actions appear in a side panel on iPad and in landscape, or a bottom sheet on an upright iPhone. Choose **More** for the PC keyboard, touch modes, controller layout, video output, audio, guest access, file transfers and [recording clips](console.md#instant-replay). **Pause** is available when the PC permits it. The optional floating button opens the same menu.
+- **Files and clips.** Select files in the iOS file picker. Downloads, saved clips and screenshots appear under **Nightjar** in Files. Choose **Share** on a new clip after playing to open the iOS share sheet. Nightjar keeps the display awake during a transfer. Locking the device or switching apps gives it only a few more seconds to finish.
 - **Monitor or TV** — a connected display shows the stream full screen while the device is its touchpad and keyboard. See [Stream on a monitor or TV](#stream-on-a-monitor-or-tv).
 - **iPhone Duo** — Open or close the phone during a stream to move the picture and touch controls between screens. Native resolution uses the inner screen size on both screens. Change the sidebar position on the inner screen under Settings › App › Side bar position.
   - New installations start at 2670×1808, 80 Mbps and Multi-touch with automatic keyboard opening off. Existing settings stay in place.
   - With automatic orientation, stand the phone half open in portrait to play above the fold. Turn on On-screen controls in Control Center to use the lower half as a gamepad. In landscape the picture spans the screen and Control Center opens to the right of the fold.
   - Half-open layouts require iOS 27.1 or later and a build made with the iOS 27.1 SDK or later. Builds made with older SDKs still support switching screens on a recognized Duo.
-- **Not on iOS:** Workstation Mode (its programs open in windows of their own, and Nightjar has only one there), USB device forwarding (iOS sandboxes raw USB access), DualSense Bluetooth speaker audio, desktop window modes, and desktop auto-start.
+- **Not on iOS:** Work (private desktops and approved program windows), USB device forwarding (iOS sandboxes raw USB access), DualSense Bluetooth speaker audio, desktop window modes, and desktop auto-start.
+
+## Using the launcher on iPhone and iPad
+
+Leave **Interface size** on **Auto** to follow your device’s text size. Nightjar fits the launcher to the space left in the current orientation. Swipe inward from the leading screen edge with one finger to go back one page. A second touch cancels the gesture. During a stream, the launcher gives up that gesture.
+
+Press and hold a game to see its actions. **Share** opens the iOS share sheet with a link to the game’s page. The recipient needs a paired PC with that game and decides when to press **Play**.
+
+Add Nightjar’s widget to the Home Screen or Lock Screen. **Continue** opens the most recent visible, installed game of a paired PC after Nightjar’s usual PIN check, or returns to the start page if there is none. The medium widget also opens **Games** and **PCs**. The widget opens the selected page without automatically launching a game. If you’re still streaming, a tap returns to the stream.
+
+On iOS 16.2 or later, a Live Activity shows elapsed time and stream status on supported devices. It leaves out game titles and PC names. A Nightjar PIN lock turns it off. You can dismiss it or turn off Live Activities in iOS. The indicator can go stale after three minutes without an update. It does not keep a background stream connected.
 
 ## Stream on a monitor or TV
 
@@ -65,6 +76,8 @@ Nightjar for iOS and iPadOS is distributed as an ad-hoc-signed `.ipa` (`nightjar
 - **Manual install** remains available. Download `nightjar-ios-<version>-arm64.ipa` on your iPhone or iPad, open it in AltStore or SideStore, and refresh its signature as required by your account.
 - **Sideloadly:** connect your iPhone or iPad to your computer, drop `nightjar-ios-<version>-arm64.ipa` into Sideloadly, and install.
 - **Xcode:** connect your device, open **Window → Devices and Simulators**, and install an Xcode-signed `.app` / `.ipa` built from source.
+
+If the signing tool asks about app extensions, keep **NightjarWidget** to use the widget and Live Activity. The extension has its own identifier under the app’s bundle identifier. Both need to be re-signed together. The widget and activity use no shared account or push service.
 
 On first launch, allow **Local Network** access when iOS prompts so Nightjar can discover and stream from your PC.
 

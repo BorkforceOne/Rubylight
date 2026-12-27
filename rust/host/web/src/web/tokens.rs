@@ -1,6 +1,5 @@
 //! Scoped API token catalog and token issuance/revocation handlers.
 use butterpollo_crypto::auth;
-use butterpollo_session::state;
 use butterpollo_stream::state::Shared;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -146,6 +145,7 @@ pub(super) fn list(h: &Shared) -> anyhow::Result<Value> {
 pub(super) fn issue(h: &Shared, data: &Value) -> anyhow::Result<Value> {
     let scopes: Vec<auth::Scope> =
         serde_json::from_value(data.get("scopes").cloned().unwrap_or(Value::Null))?;
+    let mut document = h.aliases.lock().unwrap();
     let username = h
         .credentials
         .read()
@@ -154,7 +154,6 @@ pub(super) fn issue(h: &Shared, data: &Value) -> anyhow::Result<Value> {
         .map(|c| c.username.clone())
         .ok_or_else(|| anyhow::anyhow!("credentials required"))?;
     let (secret, token) = auth::issue(username, scopes, &super::token_catalog())?;
-    let mut document = h.aliases.lock().unwrap();
     let mut next = document.clone();
     let mut tokens = auth::read(&next)?;
     if tokens.len() >= 256 {
@@ -162,7 +161,7 @@ pub(super) fn issue(h: &Shared, data: &Value) -> anyhow::Result<Value> {
     }
     tokens.push(token);
     next["root"]["api_tokens"] = serde_json::to_value(tokens)?;
-    state::write_json(&h.aliases_path, &next)?;
+    h.save_aliases(&next)?;
     *document = next;
     bump_generation();
     Ok(json!({"status":true,"token":secret}))
@@ -174,7 +173,7 @@ pub(super) fn revoke(h: &Shared, hash: &str) -> anyhow::Result<Value> {
     let mut tokens = auth::read(&next)?;
     tokens.retain(|t| !t.hash.eq_ignore_ascii_case(hash));
     next["root"]["api_tokens"] = serde_json::to_value(tokens)?;
-    state::write_json(&h.aliases_path, &next)?;
+    h.save_aliases(&next)?;
     *document = next;
     bump_generation();
     Ok(json!({"status":true}))

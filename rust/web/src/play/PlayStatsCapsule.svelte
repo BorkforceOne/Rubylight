@@ -28,7 +28,7 @@
 
   /** The browser says "H265"; the page says HEVC everywhere else. */
   const named = (raw: string) => CODECS.find((known) => known.mimeType === `video/${raw.toLowerCase()}`)?.name ?? raw;
-  const picture = $derived(stats?.height ? `${stats.codec ? named(stats.codec) : codec} ${stats.height}p` : codec);
+  const picture = $derived(stats?.width && stats.height ? `${stats.codec ? named(stats.codec) : codec} ${stats.width} × ${stats.height}` : codec);
 
   async function handleCopy() {
     if (!oncopy) return;
@@ -51,7 +51,7 @@
 <!-- It changes every second: a screen reader reads it when asked, not as it ticks. -->
 <dl class="capsule" aria-label="Stream statistics" aria-live="off">
   <div>
-    <dt>FPS</dt>
+    <dt>fps</dt>
     <dd>{statText(stats?.fps ?? null)}</dd>
   </div>
   <div>

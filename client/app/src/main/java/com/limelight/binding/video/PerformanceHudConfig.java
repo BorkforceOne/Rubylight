@@ -269,7 +269,7 @@ public final class PerformanceHudConfig {
         List<String> parts = new ArrayList<>();
         if (hasMetric(METRIC_FPS) && available(s.shownFps)) {
             if (mini) {
-                parts.add(PerformanceOverlay.measurement(locale, s.shownFps, "%.0f") + " FPS");
+                parts.add(PerformanceOverlay.measurement(locale, s.shownFps, "%.0f") + " fps");
             } else {
                 parts.add(context.getString(R.string.overlay_compact_fps,
                         PerformanceOverlay.measurement(locale, s.shownFps, "%.1f")));
@@ -363,7 +363,7 @@ public final class PerformanceHudConfig {
             lines.add(s.streamSummary);
         }
         if (hasMetric(METRIC_FPS)) {
-            lines.add(String.format(locale, "FPS: %s (in %s)",
+            lines.add(String.format(locale, "%s fps (in %s fps)",
                     PerformanceOverlay.measurement(locale, s.shownFps, "%.1f"),
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
         }

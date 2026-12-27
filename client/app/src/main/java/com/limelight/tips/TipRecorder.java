@@ -130,7 +130,7 @@ public final class TipRecorder {
             if (measured == null) return;
             // Another network than at the start: the numbers belong to neither.
             if (way == null || settings == null || !way.equals(TipPlace.way(context, host))) return;
-            boolean own = temporary || TipSettings.gameSetsOne(layers);
+            boolean own = temporary || layers.bitrateLimited || TipSettings.gameSetsOne(layers);
             List<String> codecs = TipSettings.codecs(hostCodecModes, hdr);
             try {
                 JSONObject record = complete(new JSONObject(measured), ended,

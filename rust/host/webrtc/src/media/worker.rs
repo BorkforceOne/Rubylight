@@ -493,8 +493,16 @@ pub(super) fn send_due(
         let mut rest = &batch.packets[..];
         while let Some(first) = rest.first() {
             let to = first.destination;
-            let (run, tail) =
-                rest.split_at(rest.iter().take_while(|out| out.destination == to).count());
+            // Segments reports only totals. Keep video separate until its first
+            // successful send so audio or ICE cannot claim it on a partial failure.
+            let count = if queue.video_sent {
+                rest.iter().take_while(|out| out.destination == to).count()
+            } else {
+                rest.iter()
+                    .take_while(|out| out.destination == to && out.paced == first.paced)
+                    .count()
+            };
+            let (run, tail) = rest.split_at(count);
             rest = tail;
             let sent = batch.segments.send(socket, run, to);
             let counters = &shared.counters;
@@ -504,6 +512,10 @@ pub(super) fn send_due(
             counters
                 .bytes_sent
                 .fetch_add(sent.bytes as u64, Ordering::Relaxed);
+            if !queue.video_sent && first.paced && sent.datagrams != 0 {
+                queue.video_sent = true;
+                (shared.hooks.event)(TransportEvent::FirstPicture);
+            }
             if let Some(e) = sent.error {
                 // Loud, but not fatal: the peer may be between networks. Logged for the first
                 // and every hundredth.

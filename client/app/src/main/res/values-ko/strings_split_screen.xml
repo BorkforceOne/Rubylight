@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">좌우</string>
     <string name="split_screen_top_bottom">위아래</string>
     <string name="split_screen_layout_help">좌우는 화면을 가운데에서 세로로, 위아래는 가로로 나눕니다.</string>
-    <string name="split_screen_resolution_own">화면 자체 해상도 (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">화면 자체 해상도 (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">전체 화면의 해상도입니다. 각 쪽은 그 절반을 스트리밍합니다.</string>
     <string name="split_screen_share">비트레이트 배분</string>
     <string name="split_screen_pick_pc">PC 선택</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">키보드와 마우스</string>
     <string name="split_screen_to_side_by_side">좌우로 전환</string>
     <string name="split_screen_to_top_bottom">위아래로 전환</string>
-    <string name="split_screen_end_side">이쪽 끝내기</string>
 </resources>

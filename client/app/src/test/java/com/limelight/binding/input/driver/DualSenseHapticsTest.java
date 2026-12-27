@@ -30,12 +30,45 @@ public class DualSenseHapticsTest {
     @Implements(value = MoonBridge.class, isInAndroidSdk = false)
     public static class FailingWaveformBridge {
         static volatile CountDownLatch writeFails;
+        static volatile CountDownLatch writing;
 
         @Implementation protected static void __staticInitializer__() { }
 
         @Implementation public static boolean writeUsbHaptics(long handle, byte[] samples) {
+            if (writing != null) writing.countDown();
             awaitUninterruptibly(writeFails);
             return false;
+        }
+    }
+
+    @Test
+    public void appSwitchEmptiesAllThreeUsbAudioQueuesWithoutClosingTheRoute() throws Exception {
+        FailingWaveformBridge.writeFails = new CountDownLatch(1);
+        FailingWaveformBridge.writing = new CountDownLatch(1);
+        UsbDeviceConnection connection = ReflectionHelpers.callConstructor(UsbDeviceConnection.class,
+                from(UsbDevice.class, null));
+        DualSenseUsbAudio audio = ReflectionHelpers.callConstructor(DualSenseUsbAudio.class,
+                from(UsbManager.class, null), from(UsbDevice.class, null), from(UsbDeviceConnection.class, connection));
+        DualSenseHaptics haptics = new DualSenseHaptics(audio, active -> {});
+        try {
+            assertTrue(FailingWaveformBridge.writing.await(2, TimeUnit.SECONDS));
+            haptics.offer(0, new byte[] {1, 0, 1, 0});
+            haptics.speaker(0, new byte[] {1, 0, 1, 0});
+            haptics.headphones(new short[] {1, 1}, 2, 1);
+            for (String name : new String[] {"queue", "speaker", "headphones"}) {
+                DualSenseHapticsQueue queue = ReflectionHelpers.getField(haptics, name);
+                assertEquals(name, 1, queue.queuedFrames());
+            }
+            haptics.discardPlayback();
+            assertTrue(haptics.isReady());
+            for (String name : new String[] {"queue", "speaker", "headphones"}) {
+                DualSenseHapticsQueue queue = ReflectionHelpers.getField(haptics, name);
+                assertEquals(name, 0, queue.queuedFrames());
+            }
+        } finally {
+            FailingWaveformBridge.writeFails.countDown();
+            haptics.close();
+            FailingWaveformBridge.writing = null;
         }
     }
 

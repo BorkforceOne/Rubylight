@@ -76,6 +76,8 @@ pub struct LaunchRequest {
     pub rate_change: bool,
     /// The user confirmed closing the running app for this launch ([`CONFIRM_REPLACE`]).
     pub confirm_replace: bool,
+    /// Present only on the explicit Pause and play action, from this PC's latest status.
+    pub pause_and_play: Option<String>,
     /// Asks a Rubylight host to say when it restarts for a Windows session switch
     /// (`rlSessionSwitch=1`, [`rubylight_protocol::session_switch`]). Only a client that then
     /// reconnects by itself and can start the game again asks; the others hear an ordinary end.
@@ -159,6 +161,7 @@ impl Default for LaunchRequest {
             fec: None,
             rate_change: false,
             confirm_replace: false,
+            pause_and_play: None,
             session_switch: false,
             clipboard_sync: false,
             launch_curtain: false,
@@ -311,12 +314,17 @@ impl super::HostClient {
                 "Speakers only needs a new, supported audio session".into(),
             ));
         }
-        let query = request.query(caps, nvidia);
+        let route = request.route(verb, caps)?;
+        let mut query = request.query(caps, nvidia);
+        if let Some(generation) = &request.pause_and_play {
+            query.push_str("&rlPauseAndPlay=");
+            query.push_str(generation);
+        }
         let started = std::time::Instant::now();
         let (body, peer) = self
             .request(
                 Scheme::Https,
-                verb,
+                route,
                 Some(&query),
                 LONG_CONNECT_TIMEOUT,
                 Some(read_timeout),
@@ -325,7 +333,7 @@ impl super::HostClient {
             .map_err(|e| launch_failure(e, started.elapsed(), read_timeout))?;
         let raw = std::str::from_utf8(&body)
             .map_err(|_| Error::Malformed("host reply is not UTF-8".into()))?;
-        let mut launched = parse_launch_reply(raw, verb == "resume")?;
+        let mut launched = parse_launch_for(raw, verb == "resume", caps.targeted_quit())?;
         if let Some(launch) = &mut launched {
             launch.stream_address = peer.map(|peer| match peer {
                 std::net::SocketAddr::V6(v6) if v6.scope_id() != 0 => {
@@ -369,6 +377,26 @@ impl super::HostClient {
 }
 
 impl LaunchRequest {
+    // Older hosts ignore unknown launch parameters. The separate path ensures a
+    // stale capability can never turn a pause into the ordinary replacement flow.
+    fn route<'a>(&self, verb: &'a str, caps: &HostCapabilities) -> Result<&'a str, Error> {
+        let Some(generation) = &self.pause_and_play else {
+            return Ok(verb);
+        };
+        if verb != "launch"
+            || self.confirm_replace
+            || self.role != AppRole::Stream
+            || self.app_id == 0
+            || !caps.has(Feature::PauseAndPlay)
+            || !rubylight_native_api::quick_suspend::valid_generation(generation)
+        {
+            return Err(Error::InvalidArgument(
+                "The PC can no longer pause this game and start another one.".into(),
+            ));
+        }
+        Ok("launch-paused")
+    }
+
     fn host_display_choice(&self, caps: &HostCapabilities) -> HostDisplay {
         if caps.has(Feature::HostDisplayModes) {
             self.host_display.for_role(self.role)
@@ -635,6 +663,10 @@ impl LaunchRequest {
 /// A launch or resume the host accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launched {
+    /// Identifies this run for a future Quit even if a different game has since taken over.
+    pub game_target: Option<rubylight_native_api::session::GameTarget>,
+    /// If true and the host did not issue a target, Quit is unavailable.
+    pub targeted_quit: bool,
     /// The HTTPS peer for this attempt. Resolving the name again can switch routes before RTSP.
     pub stream_address: Option<String>,
     /// `sessionUrl0`: the RTSP URL (rtsp:// or rtspenc://); missing on old GFE.
@@ -657,12 +689,27 @@ fn refused(text: &str, error: Error) -> Error {
 
 /// Reads a launch (`resume` false) or resume reply; None when the host answered 0.
 pub fn parse_launch_reply(text: &str, resume: bool) -> Result<Option<Launched>, Error> {
+    parse_launch_for(text, resume, false)
+}
+
+fn parse_launch_for(
+    text: &str,
+    resume: bool,
+    targeted_quit: bool,
+) -> Result<Option<Launched>, Error> {
     let root = xml::parse_reply(text).map_err(|error| refused(text, error))?;
     let field = if resume { "resume" } else { "gamesession" };
     if root.required_text(field)? == "0" {
         return Ok(None);
     }
+    // A separate game needs its launch ID even after RTSP ends. A bare
+    // "separate" (non-game role) never authorizes an unscoped /cancel.
     Ok(Some(Launched {
+        game_target: root
+            .find_text("GameQuitTarget")
+            .filter(|_| targeted_quit)
+            .and_then(|value| rubylight_native_api::session::GameTarget::parse(&value)),
+        targeted_quit,
         stream_address: None,
         rtsp_session_url: root.find_text("sessionUrl0"),
         warning: super::launch_warning::parse(text, &root),

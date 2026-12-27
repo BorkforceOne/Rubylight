@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Đến mục PC</string>
     <string name="console_detail_profile">Cài đặt stream</string>
     <string name="console_detail_replaces">%1$s đang chạy. Nếu bạn chơi trò chơi này, trò chơi kia sẽ bị đóng.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Đã chơi gần đây</string>
     <string name="console_row_other">Ứng dụng khác</string>
@@ -73,4 +73,12 @@
     <string name="game_update_now">Cập nhật ngay</string>
     <string name="game_update_asked">Đã yêu cầu %1$s cập nhật %2$s</string>
     <string name="game_update_failed">Không thể cập nhật %1$s</string>
+    <string name="game_pause_play">Tạm dừng và chơi</string>
+    <string name="home_playing_on">Đang chơi trên %1$s</string>
+    <string name="game_pause_play_message">Tạm dừng %1$s và mở %2$s? Bạn có thể quay lại %1$s sau.</string>
+    <string name="game_new_clips">Đoạn phim mới</string>
+    <string name="game_share">Chia sẻ</string>
+    <string name="game_info_steam_get">Lấy thông tin trò chơi từ Steam</string>
+    <string name="game_info_steam_disclosure">Mã trò chơi sẽ được gửi đến Steam.</string>
+    <string name="game_info_steam_unavailable">Steam không cung cấp được thông tin chi tiết về trò chơi này.</string>
 </resources>

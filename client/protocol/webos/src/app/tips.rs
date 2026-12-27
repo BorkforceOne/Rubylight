@@ -4,7 +4,6 @@
 
 use nightjar_desktop_config::tips;
 use nightjar_desktop_ui::hosts_model::Host;
-use nightjar_desktop_ui::network_types::Network;
 use nightjar_desktop_ui::ui::{TipAction, TipPc, TipStream};
 use nightjar_policy::advice::{Extra, Meter};
 use nightjar_policy::http::Feature;
@@ -25,9 +24,8 @@ const _: () = assert!(
 pub(super) struct Due {
     pub(super) now: bool,
     answered: usize,
-    /// The stream came back from a lost connection with a bitrate the player set in it before:
-    /// that one is not the settings'.
-    pub(super) temporary_bitrate: bool,
+    /// A reconnect or TV limit hid a saved picture choice.
+    pub(super) temporary_settings: bool,
 }
 
 fn codec(name: &str) -> Codec {
@@ -40,7 +38,7 @@ fn codec(name: &str) -> Codec {
 }
 
 /// The Stream Doctor's tick, once a second.
-pub(super) fn tick(meter: &mut Meter, running: &Running, stats: &Stats) {
+pub(super) fn tick(meter: &mut Meter, running: &Running, stats: &Stats, large_kbps: Option<u32>) {
     let setup = Setup {
         codec: codec(running.codec),
         width: running.width,
@@ -52,7 +50,14 @@ pub(super) fn tick(meter: &mut Meter, running: &Running, stats: &Stats) {
         // The TV shows pictures as they come, whatever is set.
         pacing: Pacing::Other,
     };
-    meter.tick(stats, &Extra::default(), setup);
+    meter.tick(
+        stats,
+        &Extra {
+            large_kbps,
+            ..Extra::default()
+        },
+        setup,
+    );
 }
 
 fn tip_pc(host: &mut Host) -> TipPc<'_> {
@@ -70,6 +75,51 @@ fn about(tips: &tips::Tips, host: &Host) -> bool {
 }
 
 impl App<'_> {
+    /// A failed video start can only judge an automatic change that was actually in
+    /// effect for this game. The manager must observe the restored PC before its next poll.
+    pub(super) fn undo_failed_stream_tip(
+        &mut self,
+        host_id: u64,
+        game: (&str, i32),
+        active: &mut nightjar_desktop_config::config::Settings,
+    ) -> bool {
+        if !self.launcher.settings.stream_tips
+            || self.store.is_read_only()
+            || self.tip_due.temporary_settings
+        {
+            return false;
+        }
+        let tips = self.store.tips();
+        let Some(host) = self.model.get_mut(host_id).filter(|pc| about(&tips, pc)) else {
+            return false;
+        };
+        let base = self.launcher.profiles.settings(
+            &self.launcher.settings,
+            self.launcher
+                .network
+                .kind(&self.launcher.profiles.home_wifi),
+        );
+        let mut restored = false;
+        if let Err(error) = self.hosts.save_and_reload(|| {
+            restored = self.store.undo_failed_stream_tip(
+                &mut host.record,
+                game,
+                &base,
+                active.bitrate_kbps,
+                active,
+                tips::now(),
+            )?;
+            Ok(())
+        }) {
+            crate::logf!("could not undo a failed stream tip: {error}");
+            return false;
+        }
+        if restored {
+            self.launcher.tip = None;
+        }
+        restored
+    }
+
     /// The numbers of a stream that is about to end.
     pub(super) fn keep_tip_stream(&mut self, running: &Running) {
         // Whatever Home said was about the streams before this one.
@@ -77,7 +127,7 @@ impl App<'_> {
         let Some(mut record) = std::mem::take(&mut self.overlay.tips).finish() else {
             return;
         };
-        record.own_settings |= self.tip_due.temporary_bitrate;
+        record.own_settings |= self.tip_due.temporary_settings;
         let (Some(host), Some(address)) = (
             self.id_of(&running.uuid).and_then(|id| self.model.get(id)),
             running.session.remote_address(),
@@ -89,8 +139,7 @@ impl App<'_> {
             record,
             decoder: format!("{:?}", crate::ndl::media_path()),
             address: address.ip().to_string(),
-            // The TV does not say how it is connected.
-            network: Network::default(),
+            network: running.network.clone(),
             game: host.record.app_settings(&running.app_uuid, app),
         };
         self.launcher
@@ -99,7 +148,10 @@ impl App<'_> {
 
     /// Reads Home's tip when it is due and no stream runs or starts.
     pub(super) fn tip_step(&mut self) {
-        if self.running.is_some() || self.connecting.is_some() {
+        if !self.launcher.settings.stream_tips
+            || self.running.is_some()
+            || self.connecting.is_some()
+        {
             return;
         }
         let answered = self.model.list.iter().filter(|h| h.info.is_some()).count();
@@ -113,10 +165,10 @@ impl App<'_> {
         let host = self.model.list.iter_mut().find(|host| about(&tips, host));
         let pc = host.map(tip_pc);
         if now {
-            self.launcher.refresh_tip(&self.store, &tips, pc);
+            self.launcher.refresh_tip(&tips, pc);
         } else {
             // Home is on the screen already: its tip waits until it opens again.
-            self.launcher.refresh_tip_late(&self.store, &tips, pc);
+            self.launcher.refresh_tip_late(&tips, pc);
         }
         self.dirty = true;
     }
@@ -125,10 +177,22 @@ impl App<'_> {
     pub(super) fn tip_action(&mut self, action: TipAction) {
         let tips = self.store.tips();
         let host = self.model.list.iter_mut().find(|host| about(&tips, host));
-        if self
-            .launcher
-            .tip_action(&self.store, action, host.map(tip_pc))
-        {
+        let mut changed = false;
+        let answer = || {
+            changed = self
+                .launcher
+                .tip_action(&self.store, action, host.map(tip_pc))?;
+            Ok(())
+        };
+        // Undo and accepting a change back can restore the PC in the answer itself.
+        let saved = if matches!(action, TipAction::Undo | TipAction::Accept) {
+            self.hosts.save_and_reload(answer)
+        } else {
+            answer()
+        };
+        if let Err(error) = saved {
+            self.save_failed("stream tips", &error);
+        } else if changed {
             self.save_records();
         }
         self.dirty = true;

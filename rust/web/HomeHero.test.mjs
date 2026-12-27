@@ -72,7 +72,11 @@ test('while a device streams, Home puts its health below PC and connection statu
   const overview = source('pages/Overview.svelte');
   assert.match(overview, /poll\(refreshSessions, 2000\)/);
   assert.match(overview, /const staged = \$derived\(lead === 'live' && streams\.length > 0\);/);
-  assert.match(overview, /aria-label="PC status".*href="\/sessions".*sessions.*href="\/devices\?view=paired".*devices.*\{#if staged\}\s*<LiveCommandStage label="Live stream" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
+  assert.match(overview, /aria-label="PC status".*\{#if staged\}\s*<LiveCommandStage label="Live stream" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
+  assert.doesNotMatch(overview, /Active sessions|Connected devices|idleConnected/);
+  const stage = source('components/overview/LiveCommandStage.svelte');
+  assert.match(stage, /<span>\{network.label\}<\/span>.*\{network.now\}/);
+  assert.match(stage, /<span>Host processing<\/span>/);
   // The stage holds every stream's row and Quit game, so Home shows neither a second time.
   assert.match(overview, /\{#if streams\.length && !staged\}/);
   assert.match(overview, /\{#if status\?\.appRunning && !staged\}<RunningApp/);
@@ -100,12 +104,12 @@ test('pairing leads an unpaired Home, the access choice waits for a second devic
   const panel = source('components/devices/PairPanel.svelte');
   assert.match(panel, /choosing = \$derived\(\(session\.metadata\?\.paired_devices \?\? 0\) > 0 && !pairingOff\)/);
   // What the device may do comes before the ways to let it in, and only while pairing is on.
-  assert.match(panel, /\{:else if pairingOff\}[\s\S]*?\{:else\}\s*\{#if choosing\}\s*<details class="access">[\s\S]*?<div class="methods"/);
+  assert.match(panel, /\{:else if pairingOff\}[\s\S]*?\{:else\}\s*\{#if choosing\}\s*<details class="access">[\s\S]*?\{#if selected === 'pin'\}\{@render pinWay\(\)\}/);
   assert.doesNotMatch(panel, /class="step"|Type the PIN it shows here|Open the app on your device/);
   // Pairing off: the button that allows it, and no code or PIN to try. A code is only locked while the
   // settings file turns QR pairing off.
   assert.match(panel, /\{:else if pairingOff\}\s*<div class="allow">[\s\S]*?\{@render unlock\(\)\}\s*<\/div>\s*\{:else\}/);
-  assert.match(panel, /\{#if !welcome && !pairingOff && hasAddress\}\s*<section class="way qr-way"[\s\S]*?<QrPairing access=\{granted\} first=\{firstDevice\} lock=\{qrOff \? unlock : undefined\}/);
+  assert.match(panel, /\{#if !welcome && !pairingOff && selected === 'qr'\}\s*<section class="way qr-way"[\s\S]*?<QrPairing access=\{granted\} first=\{firstDevice\} lock=\{qrOff \? unlock : undefined\}/);
   // A code keeps what it was made with, so the first device's rule needs a code of its own, also once
   // every device was unpaired while an older code showed.
   assert.match(panel, /const gone = \[\.\.\.\(known \?\? \[\]\)\]\.some\([\s\S]*?if \(gone\) refreshMetadata\(\)/);

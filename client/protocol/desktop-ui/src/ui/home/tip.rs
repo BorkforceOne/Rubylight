@@ -21,6 +21,8 @@ pub struct TipView {
     /// The PC's name as the launcher shows it.
     pub pc: String,
     pub says: TipSays,
+    /// Home is about to make the change. Wait for its result before offering any actions.
+    pub(super) automatic: bool,
     /// Home drew it: the app was told once ([`TipAction::Seen`]).
     seen: bool,
     /// It came while Home was open already. It waits until Home opens again, so that Play never
@@ -54,6 +56,7 @@ impl TipView {
         Self {
             pc,
             says,
+            automatic: false,
             seen: false,
             late: false,
         }
@@ -209,6 +212,10 @@ impl Launcher {
         };
         if !std::mem::replace(&mut tip.seen, true) {
             commands.push(Command::Tip(TipAction::Seen));
+            if tip.automatic {
+                ui.ctx().request_repaint();
+                return false;
+            }
         }
         let (text, hint, main, other, why) = match &tip.says {
             TipSays::Finding(finding) => {

@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">L’encoder del PC non è riuscito a funzionare con questo valore, quindi lo stream è rimasto com’era.</string>
     <string name="stream_rate_change_reason_superseded">Una modifica più recente lo ha sostituito.</string>
     <string name="stream_rate_change_reason_other">Il PC non è riuscito ad applicarlo.</string>
-    <string name="stream_rate_change_auto_stopped">Bitrate basato sulle perdite interrotto per questo stream: il PC ha rifiutato una modifica. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">Bitrate basato sulle perdite interrotto per questo stream: non è stato possibile inviare una modifica al PC.</string>
+    <string name="stream_rate_change_auto_stopped">Il bitrate di questo stream non viene più regolato automaticamente. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">La modifica del bitrate non è arrivata al PC, quindi la modalità «Automatico» è disattivata per questo stream.</string>
     <string name="stream_rate_change_no_answer">Il PC non ha risposto alla modifica.</string>
-    <string name="stream_rate_change_auto_no_answer">Bitrate basato sulle perdite interrotto per questo stream: il PC non ha risposto a una modifica.</string>
-    <string name="summary_rate_change_bitrate">Abbassa il bitrate appena si perdono fotogrammi e lo rialza quando la rete si libera, al posto di Bitrate adattivo. Richiede il supporto del PC.</string>
+    <string name="stream_rate_change_auto_no_answer">Il PC non ha risposto alla modifica del bitrate, quindi la modalità «Automatico» è disattivata per questo stream.</string>
+    <string name="summary_rate_change_bitrate">La modalità «Automatico» riduce il bitrate se si perdono fotogrammi e lo rialza quando la connessione migliora.</string>
 </resources>

@@ -417,9 +417,9 @@ test('frame rates the host parses reject a fourth decimal place', () => {
 test('a fixed resolution must be WIDTHxHEIGHT within the host limits', () => {
   assert.equal(typeof values.textError, 'function');
   const setting = settings.get('dd_manual_resolution');
-  for (const ok of ['', '2560x1440', '2560X1440', ' 1920 x 1080 ', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
+  for (const ok of ['', '2560x1440', '2560X1440', ' 1920 x 1080 ', '1920 × 1080', '320x200', '7680x4320']) assert.equal(values.textError(setting, ok), '', ok);
   for (const bad of ['2560*1440', '2560x', 'x1440', '2560x1440x60']) {
-    assert.equal(values.textError(setting, bad), 'Enter WIDTHxHEIGHT, for example 2560x1440.', bad);
+    assert.equal(values.textError(setting, bad), 'Enter a resolution such as 2560 × 1440.', bad);
   }
   for (const bad of ['319x200', '7681x1080', '1920x199', '1920x4321']) {
     assert.match(values.textError(setting, bad), /width from 320 to 7680/, bad);
@@ -485,7 +485,12 @@ test('foldStatus counts customized and unsaved settings and opens for unsaved on
 test('bitrate and pacing controllers say which one wins', () => {
   // The finer points live behind More; descriptions are capped at two short sentences.
   const says = (key, pattern) => assert.match(settings.get(key).details, pattern, key);
-  says('bitrate_adaptation', /Client-managed bitrate overrides this/);
+  says('bitrate_adaptation', /device manages bitrate, its choice takes priority/);
+  const bitrate = settings.get('bitrate_adaptation');
+  assert.equal(bitrate.label, 'Bitrate');
+  assert.deepEqual(bitrate.control.options.map(({value, label}) => [value, label]), [
+    ['off', 'Keep requested bitrate'], ['on', 'Auto'], ['delay', 'Auto · Favor low delay'],
+  ]);
   says('packet_pacing', /fixed pacing cap/);
   // The retired host bitrate controller no longer switches the others off.
   for (const key of ['packet_pacing', 'bitrate_adaptation']) {
@@ -1214,7 +1219,7 @@ test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns on
   assert.equal(setting.default, 'auto');
   assert.equal(setting.advanced, true);
   assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [['auto', 'Automatic'], ['enabled', 'On'], ['disabled', 'Off']]);
-  assert.deepEqual([setting.category, setting.group], ['display', 'Streamed display']);
+  assert.deepEqual([setting.category, setting.group], ['encoders', 'Capture']);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: false }), false);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
   // What a host of 8.1.0 saved: a switch.
@@ -1316,5 +1321,5 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.equal(mode.default, 'workstation');
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
-  assert.match(mode.description, /Workstation runs it in a Windows session of its own once set up/);
+  assert.match(mode.description, /Work runs it in a Windows session of its own once set up/);
 });

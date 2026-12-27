@@ -99,7 +99,7 @@ fn work_check_targets_the_selected_pc_and_never_opens_a_stream() {
     let busy = |f: &Frames| f.ctx.read_response(check).is_some_and(|r| !r.enabled());
     assert!(shows(
         &f,
-        "On Desk, open Workstations → Device access and check access for this device."
+        "On Desk, open Work → Device access and check this device’s permissions."
     ));
     assert_eq!(focused(&f), Some(check));
     let commands = f.frame(tap_key(Key::Enter).to_vec());

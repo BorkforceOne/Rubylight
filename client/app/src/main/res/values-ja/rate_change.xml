@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">PC のエンコーダーがこの値で動作できなかったため、ストリームは元のままです。</string>
     <string name="stream_rate_change_reason_superseded">新しい変更がそれを置き換えました。</string>
     <string name="stream_rate_change_reason_other">PC が適用できませんでした。</string>
-    <string name="stream_rate_change_auto_stopped">このストリームでは損失に基づくビットレート調整を停止しました: PC が変更を拒否しました。%1$s</string>
-    <string name="stream_rate_change_auto_not_sent">このストリームでは損失に基づくビットレート調整を停止しました: 変更を PC に送信できませんでした。</string>
+    <string name="stream_rate_change_auto_stopped">このストリームのビットレートの自動調整を停止しました。%1$s</string>
+    <string name="stream_rate_change_auto_not_sent">ビットレートの変更が PC に届かなかったため、このストリームでは「自動」をオフにしました。</string>
     <string name="stream_rate_change_no_answer">PC が変更に応答しませんでした。</string>
-    <string name="stream_rate_change_auto_no_answer">このストリームでは損失に基づくビットレート調整を停止しました: PC が変更に応答しませんでした。</string>
-    <string name="summary_rate_change_bitrate">フレーム落ちが起きるとすぐにビットレートを下げ、回線が回復すると上げます。「適応ビットレート」の代わりに使われます。PC の対応が必要です。</string>
+    <string name="stream_rate_change_auto_no_answer">ビットレートの変更に PC が応答しなかったため、このストリームでは「自動」をオフにしました。</string>
+    <string name="summary_rate_change_bitrate">「自動」ではフレーム落ちが起きるとビットレートを下げ、接続が安定すると元に戻します。</string>
 </resources>

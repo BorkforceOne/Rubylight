@@ -13,7 +13,7 @@
     <string name="console_favourite_remove">Прибрати з обраного</string>
     <string name="console_favourite_description">В обраному</string>
     <string name="console_badge_running">Запущено</string>
-    <string name="console_badge_suspended">Призупинено</string>
+    <string name="console_badge_suspended">На паузі</string>
     <string name="console_card_on_host">На %1$s</string>
     <string name="console_card_on_hosts">На %1$d ПК</string>
     <string name="console_host_games">Ігор: %1$d</string>
@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Перейти до ПК</string>
     <string name="console_detail_profile">Налаштування трансляції</string>
     <string name="console_detail_replaces">%1$s запущено. Запуск цієї гри завершить її.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Мбіт/с</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Нещодавно запускалися</string>
     <string name="console_row_other">Інші застосунки</string>
@@ -68,7 +68,7 @@
     <string name="console_pc_off_title">ПК недоступний</string>
     <string name="console_host_cached_games">Збережених ігор: %1$d</string>
     <string name="console_running_on">Запущено на %1$s</string>
-    <string name="console_suspended_on">Призупинено на %1$s</string>
+    <string name="console_suspended_on">Призупинено на пристрої %1$s</string>
     <string name="console_played_time">%1$s у грі</string>
     <string name="game_update_waiting">Очікує оновлення</string>
     <string name="game_update_waiting_size">Очікує оновлення, %1$s</string>
@@ -79,4 +79,12 @@
     <string name="game_update_now">Оновити зараз</string>
     <string name="game_update_asked">Запит надіслано в %1$s: оновити %2$s</string>
     <string name="game_update_failed">Не вдалося оновити: %1$s</string>
+    <string name="game_pause_play">Призупинити й грати</string>
+    <string name="home_playing_on">Гра на пристрої %1$s</string>
+    <string name="game_pause_play_message">Призупинити %1$s і запустити %2$s? До %1$s можна повернутися пізніше.</string>
+    <string name="game_new_clips">Нові кліпи</string>
+    <string name="game_share">Поділитися</string>
+    <string name="game_info_steam_get">Отримати відомості про гру зі Steam</string>
+    <string name="game_info_steam_disclosure">Ідентифікатор гри буде надіслано в Steam.</string>
+    <string name="game_info_steam_unavailable">Steam не надав відомостей про цю гру.</string>
 </resources>

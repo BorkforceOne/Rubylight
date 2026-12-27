@@ -1,8 +1,8 @@
-/** What a browser can tell about the screen it is on, and the bitrate Nightjar would start with there.
+/** What a browser can tell about the screen it is on, and the bitrate estimate before a connection measurement.
  *  The bitrates are the app's own: client/protocol/policy/src/bitrate.rs, and for Android
  *  client/app/src/main/java/com/limelight/preferences/PreferenceResolution.java. */
 
-/** The bitrate in kbps Nightjar starts with, on everything but Android. */
+/** The screen-based estimate in kbps outside Android. */
 export function startKbps(width: number, height: number, rate: number): number {
   const pace = rate <= 60 ? rate / 60 : Math.sqrt(rate / 60)
   return Math.min(150_000, Math.max(2_000, Math.round(((20_000 * width * height) / (1920 * 1080)) * pace)))

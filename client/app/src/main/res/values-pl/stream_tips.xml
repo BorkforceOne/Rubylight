@@ -29,9 +29,9 @@
     <string name="stream_tip_promise">Zmiana obowiązuje dla %1$s od następnego strumienia. Potem Nightjar sprawdzi, czy pomogła.</string>
     <string name="stream_tip_done">%1$s jest teraz ustawione dla %2$s.</string>
     <string name="stream_tip_undo">Cofnij</string>
-    <string name="stream_tip_mbps">%1$s Mb/s</string>
+    <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">Wskazówki dotyczące strumienia</string>
-    <string name="summary_stream_tips">Po kilku strumieniach Nightjar proponuje ustawienie, które lepiej działa na tym urządzeniu, i podaje liczby. Mierzy tylko na tym urządzeniu i niczego sam nie zmienia. Wyłączenie usuwa pomiary.</string>
+    <string name="summary_stream_tips">Nightjar może stosować wskazówki do ustawień w trybie automatycznym i wyświetlać opcję Cofnij na stronie Start. O zastosowaniu pozostałych wskazówek decydujesz samodzielnie. Pomiary pozostają na tym urządzeniu i są usuwane po wyłączeniu tej opcji.</string>
     <string name="stream_tip_router">Twój router Wi-Fi co %1$s s opuszcza swój kanał, aby sprawdzić inne, i obraz za każdym razem się zacina.</string>
     <string name="stream_tip_router_hint">Stały kanał Wi-Fi w ustawieniach routera może to usunąć.</string>
     <string name="stream_tip_seen">Widziane w strumieniach: %1$s z %2$s</string>

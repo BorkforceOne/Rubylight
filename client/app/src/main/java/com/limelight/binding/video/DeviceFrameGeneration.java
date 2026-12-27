@@ -143,7 +143,7 @@ final class DeviceFrameGeneration {
     /** What the Debug overlay adds to that line. */
     synchronized String debugDetail() {
         if (state != ON || rests() || fits == 0) return "";
-        return String.format(Locale.US, " (%s at %dx%d, %.1f ms GPU)",
+        return String.format(Locale.US, " (%s at %d × %d, %.1f ms GPU)",
                 search == SEARCH_QUALCOMM ? "Qualcomm" : "shader", searchedWidth, searchedHeight, gpuNs / 1e6);
     }
 }

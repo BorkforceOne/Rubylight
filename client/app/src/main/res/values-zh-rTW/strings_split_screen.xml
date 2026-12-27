@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">左右</string>
     <string name="split_screen_top_bottom">上下</string>
     <string name="split_screen_layout_help">左右從中間直向分開螢幕；上下橫向分開。</string>
-    <string name="split_screen_resolution_own">螢幕本身（%1$d×%2$d）</string>
+    <string name="split_screen_resolution_own">螢幕本身（%1$d × %2$d）</string>
     <string name="split_screen_resolution_help">整個螢幕的解析度：每一側串流其中一半。</string>
     <string name="split_screen_share">位元速率分配</string>
     <string name="split_screen_pick_pc">選擇電腦</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">鍵盤和滑鼠</string>
     <string name="split_screen_to_side_by_side">切換為左右</string>
     <string name="split_screen_to_top_bottom">切換為上下</string>
-    <string name="split_screen_end_side">結束這一側</string>
 </resources>

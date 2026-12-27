@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">电脑的编码器无法以此值运行，因此串流保持不变。</string>
     <string name="stream_rate_change_reason_superseded">一项较新的更改已将其取代。</string>
     <string name="stream_rate_change_reason_other">电脑无法应用此更改。</string>
-    <string name="stream_rate_change_auto_stopped">此串流已停止基于丢包的码率调整：电脑拒绝了一项更改。%1$s</string>
-    <string name="stream_rate_change_auto_not_sent">此串流已停止基于丢包的码率调整：无法将更改发送到电脑。</string>
+    <string name="stream_rate_change_auto_stopped">Nightjar 已停止自动调整本次串流的码率。%1$s</string>
+    <string name="stream_rate_change_auto_not_sent">电脑未收到码率调整请求，本次串流已关闭“自动”模式。</string>
     <string name="stream_rate_change_no_answer">电脑没有响应此更改。</string>
-    <string name="stream_rate_change_auto_no_answer">此串流已停止基于丢包的码率调整：电脑没有响应一项更改。</string>
-    <string name="summary_rate_change_bitrate">出现掉帧时立即降低码率，网络恢复后再提高，替代自适应码率。需要电脑支持。</string>
+    <string name="stream_rate_change_auto_no_answer">电脑未响应码率调整请求，本次串流已关闭“自动”模式。</string>
+    <string name="summary_rate_change_bitrate">“自动”模式会在掉帧时降低码率，连接改善后再提高码率。</string>
 </resources>

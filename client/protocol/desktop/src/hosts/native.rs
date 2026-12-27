@@ -686,11 +686,28 @@ impl Hosts {
             return;
         }
         host.native.acting = true;
+        let target = if action == ActionId::CloseGame {
+            host.quit_target().and_then(|game| {
+                if game.is_some()
+                    && !host
+                        .info
+                        .as_ref()
+                        .is_some_and(|info| info.capabilities.has(Feature::TargetedQuit))
+                {
+                    return Err(nightjar_core::http::Error::InvalidArgument(
+                        tr("Not available right now.").into(),
+                    ));
+                }
+                Ok(game)
+            })
+        } else {
+            Ok(None)
+        };
         let record = host.connect_record();
         self.spawn("session-action", move || {
             let result = client_for(&identity, &record, &record.address).and_then(|client| {
-                client
-                    .session_action(action)
+                target
+                    .and_then(|target| client.session_action_for(action, target.as_ref()))
                     .map(Box::new)
                     .map_err(|e| describe(&e))
             });

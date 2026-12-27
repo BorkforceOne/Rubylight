@@ -114,6 +114,7 @@ fn at_150_percent_in_german_a_1280x720_window_clips_no_button() {
                 app: "Another long game title".into(),
                 running: "A game with a rather long title".into(),
                 played_on: Some("A long name for a television".into()),
+                can_pause: true,
             },
             Dialog::ContinueHere {
                 host: id,
@@ -550,7 +551,7 @@ fn every_settings_page_fits(mut f: Frames) {
         assert_fits(&f, &format!("{screen:?}"), false);
         if matches!(screen, Screen::Settings | Screen::HostSettings(_)) {
             for section in SETTINGS_SECTIONS {
-                if screen != Screen::Settings && (section == "App" || section == "Recommended") {
+                if screen != Screen::Settings && (section == "App" || section == "Quick settings") {
                     continue;
                 }
                 f.l.settings_view.section = section;
@@ -973,16 +974,12 @@ fn waking_shows_the_pc_and_cancel_stops_it() {
         .find(|(t, ..)| t == "Retry")
         .expect("Retry rect")
         .1;
-    let ok_rect = f
-        .placed
-        .iter()
-        .find(|(t, ..)| t == "OK")
-        .expect("OK rect")
-        .1;
-    assert!(
-        retry_rect.left() >= ok_rect.right(),
-        "primary Retry must sit right of OK in right-to-left dialog row: retry={retry_rect:?} ok={ok_rect:?}"
-    );
+    assert!(!shows(&f, "OK") && shows(&f, "Details"));
+    let close = f
+        .ctx
+        .read_response(Id::unique("error-close"))
+        .expect("Close in title");
+    assert!(close.rect.bottom() <= retry_rect.top() && close.rect.height() >= 48.0);
     assert!(matches!(f.press(Key::Enter)[..], [Command::Wake(h)] if h == id));
 }
 

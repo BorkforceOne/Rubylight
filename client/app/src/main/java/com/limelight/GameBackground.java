@@ -1,0 +1,162 @@
+/** A short app switch keeps the established stream, but never its microphone, sound or controls. */
+package com.limelight;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.os.SystemClock;
+import android.view.Surface;
+
+import com.limelight.nvstream.http.NvApp;
+import com.limelight.pin.PinGate;
+import com.limelight.preferences.LinkGate;
+import com.limelight.ui.UiSoundscape;
+
+/** Owned by one Game. All callbacks, including the service and SurfaceHolder's, run on the main thread. */
+final class GameBackground {
+    // Leave room under Android's three-minute short-service deadline for a normal connection stop.
+    static final long GRACE_MS = 120_000;
+    private final Game game;
+    private final Runnable timeout = this::expire;
+    private long deadline;
+    private boolean stopped;
+    private boolean detached;
+    private ActivityManager.AppTask shownTask;
+
+    GameBackground(Game game) {
+        this.game = game;
+    }
+
+    boolean held() { return deadline != 0; }
+
+    private boolean eligible() {
+        return !game.foreground && game.connected && game.conn != null && !game.streamConnection.streamEnding()
+                && game.surfaceCreated && game.videoSurface != null && game.decoderRenderer != null
+                && game.decoderRenderer.hasShownVideo() && !game.isInPictureInPictureMode()
+                && !game.isFinishing() && !game.isDestroyed() && !game.isChangingConfigurations()
+                && !game.displayedFailureDialog && !game.recoveryHandoffInProgress && !game.recoveryCancelledOnPause
+                && !game.autoSuspendedForSleep && game.isScreenInteractive() && !game.isKeyguardLocked()
+                && game.app != null && game.app.getRole() == NvApp.Role.STREAM && !game.app.isControlAction()
+                && !game.app.isSmallStreamInputOnly() && !(game instanceof GameSplitSide)
+                && !DualScreen.isSecond(game.getIntent()) && game.prefConfig != null && !game.prefConfig.dualScreen
+                && game.externalPresentation == null && !game.outputSwitchPending && game.usbForwarding == null
+                && !PinGate.lockOn(game);
+    }
+
+    // Surface destruction can be first, before onStop. Only the first callback starts the clock.
+    private boolean hold() {
+        if (held()) return true;
+        if (!eligible()) return false;
+        deadline = SystemClock.elapsedRealtime() + GRACE_MS;
+        if (!GameBackgroundService.start(game, this)) {
+            deadline = 0;
+            return false;
+        }
+        game.lifecycle.silenceForAppSwitch();
+        game.bitrateHandler.postDelayed(timeout, GRACE_MS);
+        showLiveTask();
+        return true;
+    }
+
+    boolean onStop() {
+        if (!hold()) return false;
+        stopped = true;
+        if (game.adaptiveLayout != null) game.adaptiveLayout.stop();
+        return true;
+    }
+
+    void onStart() { stopped = false; }
+
+    boolean detachSurface() {
+        if (!hold()) return false;
+        // Pre-Android 14 SurfaceViews always lose their surface when hidden. If the codec cannot
+        // change targets, the caller follows the normal stop and resume-only recovery path.
+        detached = game.decoderRenderer.hideOutput();
+        return detached;
+    }
+
+    boolean attachSurface(Surface surface) {
+        if (!detached) return true;
+        if (!game.decoderRenderer.showOutput(surface)) {
+            expire();
+            return false;
+        }
+        detached = false;
+        resume();
+        return true;
+    }
+
+    void resume() {
+        if (!held() || !game.foreground) return;
+        if (SystemClock.elapsedRealtime() >= deadline || !game.connected || game.streamConnection.streamEnding()
+                || !game.isScreenInteractive() || game.isKeyguardLocked()) {
+            expire();
+        } else if (!detached) {
+            clear();
+            game.lifecycle.restoreAfterAppSwitch();
+        }
+    }
+
+    // The usual stop remembers only the running game, and only if recovery was enabled.
+    void expire() {
+        if (!held()) return;
+        game.streamConnection.playerLeft();
+        game.lifecycle.onStopAfterLinkGate();
+        // On a slow return the timeout can catch us waiting for a replacement surface.
+        if (game.foreground) game.bitrateHandler.post(game.streamRecovery::resumeStoppedStreamIfNeeded);
+    }
+
+    // The notification leaves the stream. It never gives permission to quit a game on the PC.
+    void leave() {
+        if (!held()) return;
+        game.streamConnection.playerLeft();
+        game.displayedFailureDialog = true;
+        game.stoppedStreamResumeIntent = null;
+        if (game.connected && game.conn != null) game.conn.announceDisconnect();
+        game.streamConnection.stopConnection();
+        game.finish();
+    }
+
+    void stopping() {
+        if (!held()) return;
+        clear();
+        // onStop deferred these while the stream was alive. A return already took the gate again.
+        if (stopped) {
+            UiSoundscape.resumeAfterStream(game);
+            LinkGate.release(game, game);
+        }
+    }
+
+    private void clear() {
+        deadline = 0;
+        detached = false;
+        game.bitrateHandler.removeCallbacks(timeout);
+        GameBackgroundService.stop(game, this);
+        if (shownTask != null) {
+            try {
+                shownTask.setExcludeFromRecents(true);
+            } catch (RuntimeException ignored) {
+                // The system can remove the task itself.
+            }
+            shownTask = null;
+        }
+    }
+
+    // A standalone stream normally hides its task. Keep a way back even if notifications are off.
+    // A stream started in the library's task already has one and must never change its visibility.
+    private void showLiveTask() {
+        if (!game.isTaskRoot()) return;
+        try {
+            ActivityManager manager = (ActivityManager) game.getSystemService(Context.ACTIVITY_SERVICE);
+            for (ActivityManager.AppTask task : manager.getAppTasks()) {
+                ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+                if (info.id == game.getTaskId() && game.getComponentName().equals(info.baseActivity)) {
+                    task.setExcludeFromRecents(false);
+                    shownTask = task;
+                    break;
+                }
+            }
+        } catch (RuntimeException unavailable) {
+            LimeLog.info("The live stream could not be shown in Recents");
+        }
+    }
+}

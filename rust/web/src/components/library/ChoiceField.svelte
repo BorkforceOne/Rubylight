@@ -16,7 +16,7 @@
     label,
     hint,
     options,
-    empty = 'Use the host setting',
+    empty = 'Use default',
     same,
   }: {
     draft: AppDraft;

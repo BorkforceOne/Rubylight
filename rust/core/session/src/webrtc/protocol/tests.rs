@@ -301,6 +301,8 @@ const SWITCH: &str = r#"{
 fn doc_start_and_switch_session() {
     let ClientMessage::StartSession {
         app_id,
+        continue_from: None,
+        pause_and_play: None,
         video,
         audio,
     } = round_trip_client(START)
@@ -392,7 +394,7 @@ fn doc_stop_messages() {
     );
     assert_eq!(
         round_trip_client(r#"{"version":2,"type":"stop-host-session"}"#),
-        ClientMessage::StopHostSession
+        ClientMessage::StopHostSession { session_id: None }
     );
 }
 
@@ -568,4 +570,83 @@ fn control_messages_are_sorted_by_type() {
         classify_control(r#"{"type":"cursor-shape-request"}"#),
         ControlMessage::Other
     );
+}
+
+#[test]
+fn continue_from_names_the_exact_device_and_start_and_never_switches_games() {
+    let mut body: Value = serde_json::from_str(START).unwrap();
+    body["continueFrom"] = json!({"device":"phone","launch":"one"});
+    let request = round_trip_client(&body.to_string());
+    assert!(
+        matches!(request, ClientMessage::StartSession {continue_from: Some(from), ..}
+        if from.launch == "one" && from.device == "phone")
+    );
+    for from in [
+        Value::Null,
+        json!({}),
+        json!({"device":"", "launch":"one"}),
+        json!({"device":"phone", "launch":""}),
+        json!({"device":"phone","launch":"x".repeat(65)}),
+    ] {
+        body["continueFrom"] = from;
+        assert!(parse_client_message(&body.to_string()).is_err());
+    }
+    let mut switch: Value = serde_json::from_str(SWITCH).unwrap();
+    switch["continueFrom"] = json!({"device":"phone","launch":"one"});
+    assert!(parse_client_message(&switch.to_string()).is_err());
+}
+
+#[test]
+fn pause_and_play_cannot_be_a_quit_or_a_move() {
+    let mut body: Value = serde_json::from_str(START).unwrap();
+    let launch = "cf6d44cf-b68c-441d-8a3c-00de4cc3b218";
+    body["pauseAndPlay"] = json!(launch);
+    assert!(
+        matches!(round_trip_client(&body.to_string()), ClientMessage::StartSession {pause_and_play:Some(id), ..} if id == launch)
+    );
+    body["continueFrom"] = json!({"device":"phone","launch":launch});
+    assert!(parse_client_message(&body.to_string()).is_err());
+    body.as_object_mut().unwrap().remove("continueFrom");
+    body["type"] = json!("switch-session");
+    assert!(parse_client_message(&body.to_string()).is_err());
+    body["type"] = json!("start-session");
+    for invalid_id in [Value::Null, json!(false), json!(""), json!("changed")] {
+        body["pauseAndPlay"] = invalid_id;
+        assert!(parse_client_message(&body.to_string()).is_err());
+    }
+}
+
+#[test]
+fn a_scoped_browser_quit_cannot_degrade_to_an_unconditional_one() {
+    let target = "42.cf6d44cf-b68c-441d-8a3c-00de4cc3b218.3";
+    let mut switch: Value = serde_json::from_str(SWITCH).unwrap();
+    switch["quitTarget"] = json!(target);
+    assert!(matches!(round_trip_client(&switch.to_string()),
+        ClientMessage::SwitchSession { quit_target: Some(t), .. } if t == target));
+    for kind in ["start-session", "stop-host-session", "stop-session"] {
+        switch["type"] = json!(kind);
+        assert!(parse_client_message(&switch.to_string()).is_err());
+    }
+    switch["type"] = json!("switch-session");
+    for bad in [
+        Value::Null,
+        json!(false),
+        json!(""),
+        json!("42"),
+        json!("bad"),
+    ] {
+        switch["quitTarget"] = bad;
+        assert!(parse_client_message(&switch.to_string()).is_err());
+    }
+    let mut stop = json!({"type":"stop-host-session", "sessionId":9, "version":2});
+    assert!(matches!(
+        round_trip_client(&stop.to_string()),
+        ClientMessage::StopHostSession {
+            session_id: Some(9)
+        }
+    ));
+    for bad in [Value::Null, json!(0), json!(-1), json!("9"), json!(false)] {
+        stop["sessionId"] = bad;
+        assert!(parse_client_message(&stop.to_string()).is_err());
+    }
 }

@@ -42,6 +42,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
+import org.xmlpull.v1.XmlPullParser;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -217,7 +218,7 @@ public class DvrClipsTest {
         NativeDvrClips.Clip first = page.clips.get(0);
         assertEquals("Hollow Peaks", first.displayTitle());
         assertEquals("1:01", first.formattedDuration());
-        assertEquals("1440p · 120 FPS · HEVC HDR", first.formattedSpec());
+        assertEquals("2560 × 1440 · 120 fps · HEVC HDR", first.formattedSpec());
         assertEquals("Hollow_Peaks_20261126-153012-replay-3f2a.mp4", first.suggestedFilename());
         assertFalse(first.isManual());
 
@@ -225,7 +226,10 @@ public class DvrClipsTest {
         assertTrue(second.isManual());
         assertTrue(second.recovered);
         assertEquals("12:14", second.formattedDuration());
-        assertEquals("1080p · 60 FPS · H.264", second.formattedSpec());
+        assertEquals("1920 × 1080 · 60 fps · H.264", second.formattedSpec());
+        Json.Obj size = Json.obj().put("id", first.id).put("height", 638);
+        assertEquals("638p", NativeDvrClips.Clip.parse(size).formattedSpec());
+        assertEquals("1134 × 638", NativeDvrClips.Clip.parse(size.put("width", 1134)).formattedSpec());
 
         NativeApiFixtures.FakeTransport transport = new NativeApiFixtures.FakeTransport();
         String uuid = "clip-host";
@@ -255,6 +259,70 @@ public class DvrClipsTest {
         } catch (NativeApiException expected) {
             assertEquals(NativeApiException.Kind.INVALID_ARGUMENT, expected.getKind());
         }
+    }
+
+    @Test
+    public void theGameShareRechecksThePinnedPcAndExactClipBeforeOpeningTheChooser() throws Exception {
+        ComputerDetails pc = dvrHost("tower", "Tower");
+        NativeApiClient client = new NativeApiClient((host, op, arg) -> NativeApiFixtures.ok(CLIPS_JSON), null);
+        java.util.List<NativeDvrClips.Clip> clips = client.dvrClips(50, null).clips;
+        android.app.Activity page = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        DvrClipsActivity.share(page, pc, clips.get(0));
+        Intent sent = org.robolectric.Shadows.shadowOf(page).getNextStartedActivity();
+        assertEquals(DvrClipsActivity.class.getName(), sent.getComponent().getClassName());
+        assertEquals(clips.get(0), DvrClipsActivity.selected(pc, sent, clips));
+        assertNull(DvrClipsActivity.selected(pc, sent, clips.subList(1, 2)));
+        assertNull(DvrClipsActivity.selected(dvrHost("other", "Other"), sent, clips));
+        pc.serverCert = null;
+        assertNull(DvrClipsActivity.selected(pc, sent, clips));
+    }
+
+    @Test
+    public void shareAloneUsesAShortLivedReadOnlyCopyWithoutPublishingToMovies() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        FakeVideoMediaStoreProvider.reset(new File(app.getCacheDir(), "not-published.mp4"));
+        Robolectric.buildContentProvider(FakeVideoMediaStoreProvider.class).create(MediaStore.AUTHORITY);
+        File clip = DvrClipsStorage.createStagingFile(app, "abcdefgh");
+        try (FileOutputStream stream = new FileOutputStream(clip)) {
+            stream.write("mp4".getBytes(StandardCharsets.UTF_8));
+        }
+        Uri shared = DvrClipsStorage.prepareShare(app, new File(clip.getPath()) {
+            @Override public boolean renameTo(File target) {
+                // Some filesystems reject a move over an existing destination, even an empty placeholder.
+                return !target.exists() && super.renameTo(target);
+            }
+        });
+        assertFalse(clip.exists());
+        assertEquals(app.getPackageName() + ".reports", shared.getAuthority());
+        assertTrue(shared.getPath().endsWith(".mp4"));
+        Intent send = DvrClipsStorage.createShareIntent(shared, "Game");
+        assertTrue((send.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0);
+        assertEquals(0, send.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        assertNull(FakeVideoMediaStoreProvider.insertedValues);
+        File file = new File(new File(app.getCacheDir(), "clip-shares"), shared.getLastPathSegment());
+        assertEquals("content", shared.getScheme());
+        assertEquals("clip_shares", shared.getPathSegments().get(0));
+        boolean mapped = false;
+        try (android.content.res.XmlResourceParser paths = app.getResources().getXml(R.xml.report_paths)) {
+            while (paths.next() != XmlPullParser.END_DOCUMENT) {
+                if (paths.getEventType() == XmlPullParser.START_TAG
+                        && "clip_shares".equals(paths.getAttributeValue(null, "name"))) {
+                    assertEquals("cache-path", paths.getName());
+                    assertEquals("clip-shares/", paths.getAttributeValue(null, "path"));
+                    mapped = true;
+                }
+            }
+        }
+        assertTrue(mapped);
+        // FileProvider resolves roots with Android's slash separator.
+        if (File.separatorChar == '/') {
+            assertEquals(androidx.core.content.FileProvider.getUriForFile(app, shared.getAuthority(), file), shared);
+        }
+        DvrClipsStorage.deleteLeftovers(app);
+        assertEquals(3L, file.length());
+        assertTrue(file.setLastModified(System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2)));
+        DvrClipsStorage.deleteLeftovers(app);
+        assertFalse(file.exists());
     }
 
     @Test

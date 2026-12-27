@@ -6,26 +6,17 @@ use nightjar_desktop_config::strings::en;
 use nightjar_desktop_ui::ui::work::NO_WINDOW_OPEN;
 use nightjar_policy::workstation::windows::LostInput;
 
-const REFUSED: &str = en(
-    "The PC can’t show Work right now. Nightjar keeps trying. If no picture comes, restart the workstation.",
-);
-const USELESS_ANSWER: &str = en(
-    "Nightjar can’t use the PC’s answer, so Work shows no picture. It keeps trying. If none comes, update Nightjar and the PC’s streaming app.",
-);
-const NOT_SHOWN: &str = en(
-    "The PC sends the picture of Work, but this device can’t show it. Update Nightjar or install it again. Its log says why.",
-);
-const NONE_CAME: &str = en(
-    "Work is connected, but no picture has come from the PC yet. Nightjar keeps waiting. If none comes, disconnect and connect again.",
-);
+const REFUSED: &str = en("Nightjar is trying to restore the picture from Work.");
+const USELESS_ANSWER: &str = en("Nightjar is asking the PC for another picture of Work.");
+const NOT_SHOWN: &str = en("This device can’t show the video from Work.");
+const NONE_CAME: &str = en("Work is connected and waiting for video from the PC.");
 
 pub const WINDOW_KEEPS_FAILING: &str =
-    en("The PC can’t show one of your windows right now. Nightjar keeps trying.");
+    en("Nightjar is trying to restore one of your Work windows.");
 
 const SOME_LOST: &str =
-    en("Some of what you typed or clicked may not have reached the PC. Check it before you go on.");
-const CLICK_FIRST: &str =
-    en("Your typing doesn’t reach this window right now. Click into it to go on.");
+    en("Check the PC before continuing because it may have missed some typing or clicks.");
+const CLICK_FIRST: &str = en("Click this window to send your typing to the PC.");
 
 pub fn lost_input(lost: LostInput) -> &'static str {
     match lost {

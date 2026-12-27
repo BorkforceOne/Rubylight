@@ -124,6 +124,7 @@ final class NvHttpLaunch {
                 .put("launch_curtain", app != null && role == NvApp.Role.STREAM && app.getControl() == NvApp.Control.NONE)
                 // Opt in to 0x554C for any real stream launch/resume; nightjar-core still gates on PartyAudioVersion >= 1.
                 .put("party_audio", app != null && role == NvApp.Role.STREAM && app.getControl() != NvApp.Control.TERMINATE);
+        if (sc.getPauseAndPlay() != null) j.put("pause_and_play", sc.getPauseAndPlay());
         j.put("hdr_static_only", sc.getHdrStaticOnly());
         // nightjar-core asks only a PC that offers it.
         Boolean pcSurround = ctx.spatialSound == null ? null : ctx.spatialSound.headphoneSurround();

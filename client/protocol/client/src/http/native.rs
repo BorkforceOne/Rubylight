@@ -244,6 +244,33 @@ impl HostClient {
     /// Runs `Disconnect`, `End` or `CloseGame` and returns the session afterwards. `Resume`
     /// is [`HostClient::resume`]: it starts the stream, which this API never carries.
     pub fn session_action(&self, action: ActionId) -> Result<Session, Error> {
+        self.session_action_for(action, None)
+    }
+
+    /// Keep a delayed Quit or restore bound to the game the player saw. Older hosts
+    /// ignore unexpected fields on the original action, so use a separate path.
+    pub fn session_action_for(
+        &self,
+        action: ActionId,
+        target: Option<&rubylight_native_api::session::GameTarget>,
+    ) -> Result<Session, Error> {
+        if let Some(target) = target {
+            let path = match action {
+                ActionId::CloseGame => "session/quit-game",
+                ActionId::End if !target.separate => "session/restore-pc",
+                _ => {
+                    return Err(Error::InvalidArgument(
+                        "Action cannot target this game".into(),
+                    ));
+                }
+            };
+            if !target.is_valid() {
+                return Err(Error::InvalidArgument("Invalid game target".into()));
+            }
+            let body = serde_json::to_vec(target)
+                .map_err(|e| Error::InvalidArgument(format!("game target: {e}")))?;
+            return self.native(path, Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT);
+        }
         let path = match action {
             ActionId::Disconnect => "session/disconnect",
             ActionId::End => "session/end",

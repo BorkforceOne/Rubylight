@@ -67,7 +67,7 @@ public final class NightjarHttpJni {
     public static native String launchApp(long handle, String verb, String requestJson,
                                           String capsJson, boolean nvidia, int readTimeoutMs);
     public static native String disconnectRole(long handle, int roleOrdinal);
-    public static native String quitApp(long handle);
+    public static native String quitApp(long handle, String target);
     public static native String launchConfirmationClassify(int status, String body);
 
     // Bitrate, Clipboard, Image Clipboard, Metrics, Route, InternetPlay

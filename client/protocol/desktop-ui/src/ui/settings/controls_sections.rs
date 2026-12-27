@@ -183,10 +183,36 @@ pub(super) fn draw_controls_sections(
         ui,
         s,
         rows,
-        &["native_touchpad"],
+        &["native_touchpad", "exclusive_trackpad"],
         "Native touchpad gestures",
-        "With a desktop pointer, one finger moves this device's pointer and two or more go to the PC, for scrolling and 3/4-finger swipes. With a captured mouse, every finger goes to the PC. A PC that takes no touchpad fingers gets a mouse as before.",
-        |ui, s| toggle(ui, &mut s.native_touchpad),
+        if cfg!(target_os = "macos") {
+            en(
+                "Send trackpad gestures to a compatible PC. Exclusive keeps swipes on the PC while the mouse is captured, except for gestures macOS reserves.",
+            )
+        } else {
+            en(
+                "With a desktop pointer, one finger moves this device's pointer and two or more go to the PC, for scrolling and 3/4-finger swipes. With a captured mouse, every finger goes to the PC. A PC that takes no touchpad fingers gets a mouse as before.",
+            )
+        },
+        |ui, s| {
+            if !cfg!(target_os = "macos") {
+                return toggle(ui, &mut s.native_touchpad);
+            }
+            let mut choice = (s.native_touchpad, s.native_touchpad && s.exclusive_trackpad);
+            let current = choice;
+            let response = Combo::from_id_salt("trackpad-gestures")
+                .selected_text(tr(trackpad_name(choice)))
+                .show_ui(ui, |ui| {
+                    for each in [(false, false), (true, false), (true, true)] {
+                        ui.selectable_value(&mut choice, each, tr(trackpad_name(each)));
+                    }
+                })
+                .response;
+            if choice != current {
+                (s.native_touchpad, s.exclusive_trackpad) = choice;
+            }
+            response
+        },
     );
     rows.group(en("Keyboard"));
     setting_row(
@@ -749,9 +775,7 @@ pub(super) fn draw_controls_sections(
         &["overlay", "overlay_mode"],
         "Performance overlay",
         if modes.len() > 1 {
-            en(
-                "Displays live stream stats. Compact shows one line (FPS, ping, loss); Statistics and Debug show full diagnostics.",
-            )
+            en("Compact shows fps, ping and packet loss. Statistics and Debug show more detail.")
         } else {
             en("Shows live stream stats, such as frame rate, ping and lost frames, over the game.")
         },
@@ -992,7 +1016,7 @@ pub(super) fn draw_controls_sections(
         rows,
         &["stream_tips"],
         "Stream tips",
-        "After a few streams, Nightjar suggests a setting that does better on this device, with its numbers. It measures on this device only and changes nothing by itself. Turning this off deletes the measurements.",
+        "Nightjar can apply tips to settings on Auto and offer Undo on Home. You decide whether to apply other tips. Measurements stay on this device and are deleted when you turn this off.",
         |ui, s| toggle(ui, &mut s.stream_tips),
     );
     rows.group("");
@@ -1048,7 +1072,10 @@ pub(super) fn draw_controls_sections(
             let shown = if s.second_screen_width == 0 {
                 own_size.to_owned()
             } else {
-                format!("{}x{}", s.second_screen_width, s.second_screen_height)
+                trf(
+                    "{} × {}",
+                    &[&s.second_screen_width, &s.second_screen_height],
+                )
             };
             Combo::from_id_salt("second-screen-resolution")
                 .selected_text(shown)
@@ -1056,7 +1083,7 @@ pub(super) fn draw_controls_sections(
                     let mut v = (s.second_screen_width, s.second_screen_height);
                     ui.selectable_value(&mut v, (0, 0), own_size);
                     for (w, h) in SECOND_SCREEN_RESOLUTIONS {
-                        ui.selectable_value(&mut v, (w, h), format!("{w}x{h}"));
+                        ui.selectable_value(&mut v, (w, h), format!("{w} × {h}"));
                     }
                     (s.second_screen_width, s.second_screen_height) = v;
                 })

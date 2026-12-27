@@ -15,7 +15,7 @@
     <string name="split_screen_side_by_side">Side by side</string>
     <string name="split_screen_top_bottom">Top and bottom</string>
     <string name="split_screen_layout_help">Side by side cuts the screen down the middle; top and bottom cuts it across.</string>
-    <string name="split_screen_resolution_own">Screen\'s own (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Screen\'s own (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">The whole screen\'s: each side streams half of it.</string>
     <string name="split_screen_share">Bitrate share</string>
     <string name="split_screen_share_value" translatable="false">%1$s %2$d%% · %3$s %4$d%%</string>
@@ -37,5 +37,4 @@
     <string name="split_screen_keyboard_mouse">Keyboard and mouse</string>
     <string name="split_screen_to_side_by_side">Switch to side by side</string>
     <string name="split_screen_to_top_bottom">Switch to top and bottom</string>
-    <string name="split_screen_end_side">End this side</string>
 </resources>

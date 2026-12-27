@@ -64,6 +64,7 @@ public class StreamMenuTvFocusTest {
             @Override public void send(int[] keys) { }
         });
         menu.show();
+        menu.row(StreamMenu.Item.MORE).performClick();
         ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS);
         return menu;
     }
@@ -92,7 +93,7 @@ public class StreamMenuTvFocusTest {
             assertEquals(ControlCenterModel.DOCK, menu.sheet().placement());
             assertSame("focus starts on the first card, not on Disconnect", menu.row(KEYBOARD), focused);
             assertSame(menu.grid().getChildAt(0), focused);
-            assertEquals("the header says the stream's mode, as desktop Nightjar's", "1440p · 144 FPS · HEVC HDR",
+            assertEquals("the header says the stream's mode, as desktop Nightjar's", "2560 × 1440 · 144 fps · HEVC HDR",
                     menu.sheet().subtitle().getText().toString());
             assertSame("Right is the next card", menu.grid().getChildAt(1), focused.focusSearch(View.FOCUS_RIGHT));
             assertSame("Up from the first row reaches the chosen module",
@@ -113,6 +114,8 @@ public class StreamMenuTvFocusTest {
             menu.row(KEYBOARD).jumpDrawablesToCurrentState();
             capture(activity, menu, "tv-stream-menu.png");
 
+            menu.sheet().onBackPressed();
+            assertNotNull(menu.row(StreamMenu.Item.MORE));
             menu.sheet().onBackPressed();
             assertFalse(menu.sheet().isShowing());
             assertTrue("Back closes the menu and nothing else", chosen.isEmpty());

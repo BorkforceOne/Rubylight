@@ -26,10 +26,13 @@ pub enum Outcome {
     Failed,
 }
 
-/// Genres, themes, ratings, synopsis, release info and time to beat from IGDB.
+/// A game's public facts. Older records and records without a Steam store id come from IGDB.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
-    /// IGDB's name for the game.
+    /// Also used to check the identity of cached Steam store facts before displaying them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_id: Option<u32>,
+    /// The provider's name for the game.
     #[serde(default)]
     pub name: String,
     #[serde(default)]

@@ -76,7 +76,7 @@
 <WorkSection title="Resource preference" meta={dirty ? 'Unsaved change' : profileLabel(saved)} attention={dirty}>
   <p class="intro">
     {#if enabled}
-      Choose how the workstation shares this PC with local games. Limits apply only to the workstation and never use a global game limiter.
+      Choose how the private desktop shares this PC with local games. Limits apply only to the private desktop and never use a global game limiter.
     {:else}
       Choose how a future Work session shares this PC with local games. Saving this preference has no effect while Work streaming is unavailable.
     {/if}
@@ -84,7 +84,7 @@
 
   <form class="profile-form" onsubmit={handleSubmit}>
     <Choices
-      legend="Future workstation resource profile"
+      legend="Future Work resource profile"
       hideLegend
       pairs
       choices={availableOptions.map((option) => ({ ...option, icon: ICONS[option.id], tag: option.recommended ? 'Default' : undefined }))}
@@ -95,7 +95,7 @@
 
     {#if draft === 'custom'}
       <fieldset class="custom-panel" disabled={saving || disabled}>
-        <legend>Custom workstation limits</legend>
+        <legend>Custom Work limits</legend>
         <p class="custom-note">
           Leave a field empty to let Rubylight decide.
         </p>
@@ -115,7 +115,7 @@
                 value={customDraft.cpu_percent ?? ''}
                 oninput={(e) => updateCustomField('cpu_percent', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.cpu_percent.min}–{capabilities.cpu_percent.max}% of workstation CPU allocation</span>
+              <span class="range-hint">{capabilities.cpu_percent.min}–{capabilities.cpu_percent.max}% of Work CPU allocation</span>
             </div>
           {/if}
 
@@ -134,13 +134,13 @@
                 value={customDraft.bandwidth_mbps ?? ''}
                 oninput={(e) => updateCustomField('bandwidth_mbps', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.bandwidth_mbps.min}–{capabilities.bandwidth_mbps.max} Mbps for workstation streams</span>
+              <span class="range-hint">{capabilities.bandwidth_mbps.min}–{capabilities.bandwidth_mbps.max} Mbps for Work streams</span>
             </div>
           {/if}
 
           {#if capabilities.max_fps}
             <div class="limit-field">
-              <label for="{fieldPrefix}-fps">Maximum frame rate (FPS)</label>
+              <label for="{fieldPrefix}-fps">Maximum frame rate (fps)</label>
               <input
                 id="{fieldPrefix}-fps"
                 class="input num"
@@ -153,13 +153,13 @@
                 value={customDraft.max_fps ?? ''}
                 oninput={(e) => updateCustomField('max_fps', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.max_fps.min}–{capabilities.max_fps.max} fps workstation capture cap</span>
+              <span class="range-hint">{capabilities.max_fps.min}–{capabilities.max_fps.max} fps Work capture cap</span>
             </div>
           {/if}
 
           {#if capabilities.gpu_limit_supported && capabilities.gpu_limit_percent}
             <div class="limit-field">
-              <label for="{fieldPrefix}-gpu">Workstation GPU budget (%)</label>
+              <label for="{fieldPrefix}-gpu">Work GPU budget (%)</label>
               <input
                 id="{fieldPrefix}-gpu"
                 class="input num"
@@ -172,14 +172,14 @@
                 value={customDraft.gpu_limit_percent ?? ''}
                 oninput={(e) => updateCustomField('gpu_limit_percent', e.currentTarget.value)}
               />
-              <span class="range-hint">{capabilities.gpu_limit_percent.min}–{capabilities.gpu_limit_percent.max}% provider-enforced workstation GPU cap</span>
+              <span class="range-hint">{capabilities.gpu_limit_percent.min}–{capabilities.gpu_limit_percent.max}% provider-enforced Work GPU cap</span>
             </div>
           {/if}
         </div>
 
         {#if !capabilities.gpu_limit_supported}
           <p class="unsupported-note">
-            GPU cap unavailable: {capabilities.gpu_limit_reason || 'This host does not expose a workstation-scoped GPU limit control.'}
+            GPU cap unavailable: {capabilities.gpu_limit_reason || 'This host does not expose a per-session GPU limit control.'}
           </p>
         {/if}
       </fieldset>
@@ -191,7 +191,7 @@
           {#if draft !== saved}
             Change from <strong>{profileLabel(saved)}</strong> to <strong>{profileLabel(draft)}</strong> when saved.
           {:else}
-            Updated custom workstation limits will apply when saved.
+            Updated custom Work limits will apply when saved.
           {/if}
         </p>
         <div class="buttons" use:returnFocus>

@@ -11,8 +11,16 @@ use rubylight_native_api::advice::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config::{CodecPreference, FramePacing, HostRecord, Overrides, Settings};
+use crate::config::{CodecPreference, FramePacing, HostRecord, Overrides, Settings, Store};
 use crate::network_types::Network;
+use nightjar_policy::advice::{Auto, TestSpeed};
+
+/// Unix seconds, shared by the stream worker and Home.
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
 
 /// The settings a tip changes, and those that decide what a stream shows with them. A change of
 /// any of them by hand silences the tips until a stream ran with it.
@@ -37,7 +45,7 @@ const KEYS: &[&str] = &[
 
 /// A setting of one PC that a tip changed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Changed {
+pub(crate) struct Changed {
     /// [`HostRecord::server_id`].
     host: String,
     key: String,
@@ -49,6 +57,70 @@ struct Changed {
     closed: bool,
 }
 
+pub(crate) enum Restore {
+    Changed,
+    AlreadyBack,
+    Different,
+}
+
+impl Changed {
+    /// Selecting Manual on the PC's bitrate row may keep the exact rate the trial suggested.
+    fn pinned(&self, host: &HostRecord) -> bool {
+        self.key == "bitrate_kbps"
+            && own_value(host, "lower_bitrate").and_then(Value::as_str)
+                == Some(nightjar_policy::choices::LowerBitrate::Keep.as_str())
+    }
+
+    pub(crate) fn put_back_automatic(&self, host: &mut HostRecord) -> bool {
+        !self.pinned(host) && self.put_back(host)
+    }
+
+    fn put_back(&self, host: &mut HostRecord) -> bool {
+        if self.host != host.server_id() || own_value(host, &self.key) != Some(&self.after) {
+            return false;
+        }
+        write(host, &self.key, self.before.clone());
+        true
+    }
+
+    /// Apply exactly the same comparison to the latest file and to this window's last snapshot.
+    /// Leave every unrelated field as it was written, including fields from a newer version.
+    pub(crate) fn put_back_saved(
+        &self,
+        hosts: &mut Value,
+        automatic: bool,
+    ) -> std::io::Result<Restore> {
+        let rows = hosts
+            .as_array_mut()
+            .ok_or_else(|| std::io::Error::other("expected a list of PCs"))?;
+        for row in rows {
+            let current = row["settings"].get(&self.key);
+            if current != Some(&self.after) && current != self.before.as_ref() {
+                continue;
+            }
+            let host = HostRecord::deserialize(&*row)?;
+            if host.server_id() != self.host || (automatic && self.pinned(&host)) {
+                continue;
+            }
+            if current == self.before.as_ref() {
+                // The original save of the trial may itself have failed.
+                return Ok(Restore::AlreadyBack);
+            }
+            // Re-serializing the whole layer would also migrate unrelated settings.
+            if let Some(before) = &self.before {
+                row["settings"][&self.key] = before.clone();
+            } else if let Some(fields) = row["settings"].as_object_mut() {
+                fields.remove(&self.key);
+                if fields.is_empty() {
+                    row["settings"] = Value::Null;
+                }
+            }
+            return Ok(Restore::Changed);
+        }
+        Ok(Restore::Different)
+    }
+}
+
 /// `tips.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -56,6 +128,8 @@ pub struct Tips {
     book: Book,
     #[serde(skip_serializing_if = "Option::is_none")]
     changed: Option<Changed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test: Option<TestSpeed>,
 }
 
 /// Where a stream ran, as the app knows it when it ends.
@@ -226,15 +300,83 @@ pub fn here(
 }
 
 impl Tips {
+    /// Only the pickers with an Auto position delegate their choice. In particular, even a fresh
+    /// installation has an explicit pacing preference on desktop.
+    pub fn automatic(settings: &Settings, finding: &Finding) -> bool {
+        Auto {
+            codec: settings.codec == CodecPreference::Auto,
+            bitrate: settings.bitrate_kbps == 0 && !settings.lower_bitrate.keeps(),
+            frame_rate: settings.fps == 0,
+            ..Auto::default()
+        }
+        .accepts(finding)
+    }
+
     /// The saved tips; damaged ones, or those of another version, are empty.
     pub fn read(text: &str) -> Self {
         let mut changed = None;
+        let mut test = None;
         let book = Book::read(text, |text| {
             let tips: Self = serde_json::from_str(text).ok()?;
             changed = tips.changed;
+            test = tips.test;
             Some(tips.book)
         });
-        Self { book, changed }
+        Self {
+            book,
+            changed,
+            test,
+        }
+    }
+
+    /// Keep a completed Connection test. A delay-only test says nothing about throughput.
+    pub fn tested(
+        &mut self,
+        pc: &HostRecord,
+        address: &str,
+        network: &Network,
+        mbps: f64,
+        at: u64,
+    ) {
+        if mbps.is_finite()
+            && mbps > 0.
+            && !pc.server_id().is_empty()
+            && link(network) != Link::Unknown
+        {
+            self.test = Some(TestSpeed {
+                peer: peer(pc),
+                network: network_mark(network, address),
+                kbps: (mbps * 1000.) as u32,
+                at,
+            });
+        }
+    }
+
+    /// A fresh Auto start uses measurements on this PC and network only.
+    pub fn start(&self, pc: &HostRecord, network: &Network, usual: u32, now: u64) -> u32 {
+        self.start_on(pc.server_id(), &pc.address, network, usual, now)
+    }
+
+    /// Connection workers can use the selected endpoint without copying the entire paired record.
+    pub fn start_on(
+        &self,
+        server: &str,
+        address: &str,
+        network: &Network,
+        usual: u32,
+        now: u64,
+    ) -> u32 {
+        if server.is_empty() || address.is_empty() || link(network) == Link::Unknown {
+            return usual;
+        }
+        nightjar_policy::advice::measured_start(
+            usual,
+            &mark(&["pc", server]),
+            &network_mark(network, address),
+            now,
+            self.test.as_ref(),
+            self.book.records(),
+        )
     }
 
     /// Adds an ended stream.
@@ -286,6 +428,7 @@ impl Tips {
         let (place, change) = self.book.checking()?;
         (changed.host == host.server_id()
             && place.peer == peer(host)
+            && !(self.book.automatic_trial() && changed.pinned(host))
             && own_value(host, &changed.key) == Some(&changed.after))
         .then_some(change)
     }
@@ -311,6 +454,29 @@ impl Tips {
         host: &mut HostRecord,
         now: u64,
     ) -> bool {
+        self.respond(finding, answer, host, now, false)
+    }
+
+    /// The same single-setting change and Undo as accepting a suggestion, marked for rollback if
+    /// the video fails on the next launch.
+    pub fn apply_automatic(
+        &mut self,
+        finding: &Finding,
+        settings: &Settings,
+        host: &mut HostRecord,
+        now: u64,
+    ) -> bool {
+        Self::automatic(settings, finding) && self.respond(finding, Answer::Accept, host, now, true)
+    }
+
+    fn respond(
+        &mut self,
+        finding: &Finding,
+        answer: Answer,
+        host: &mut HostRecord,
+        now: u64,
+        automatic: bool,
+    ) -> bool {
         // Nothing to write, nothing to accept.
         let target = match answer {
             Answer::Accept => match target(finding.change) {
@@ -319,7 +485,12 @@ impl Tips {
             },
             Answer::Dismiss => None,
         };
-        if !self.book.answer(&finding.id, answer, now) {
+        let accepted = if automatic {
+            self.book.accept_automatic(&finding.id, now)
+        } else {
+            self.book.answer(&finding.id, answer, now)
+        };
+        if !accepted {
             return false;
         }
         let taken = self.changed.take();
@@ -328,7 +499,7 @@ impl Tips {
         };
         if finding.missed
             && let Some(taken) = taken
-            && self.put_back(taken, host)
+            && taken.put_back(host)
         {
             return true;
         }
@@ -355,16 +526,87 @@ impl Tips {
         self.book.undo(now);
         self.changed
             .take()
-            .is_some_and(|changed| self.put_back(changed, host))
+            .is_some_and(|changed| changed.put_back(host))
     }
 
-    fn put_back(&self, changed: Changed, host: &mut HostRecord) -> bool {
-        if changed.host != host.server_id() || own_value(host, &changed.key) != Some(&changed.after)
+    /// Failed video may undo the client's own trial, never a setting chosen by the player.
+    pub fn undo_failed_trial(&mut self, host: &mut HostRecord, now: u64) -> bool {
+        self.book.automatic_trial() && self.undo(host, now)
+    }
+
+    /// Also restore just that setting in the retry. A game or one-off command-line
+    /// choice may have hidden the trial, in which case this failure cannot judge it.
+    pub fn undo_failed_stream(
+        &mut self,
+        host: &mut HostRecord,
+        game: (&str, i32),
+        base: &Settings,
+        active: &mut Settings,
+        now: u64,
+    ) -> bool {
+        let Some(changed) = self.changed.as_ref() else {
+            return false;
+        };
+        let key = changed.key.clone();
+        if self
+            .undoable(host)
+            .and_then(target)
+            .is_none_or(|(field, _)| field != key)
         {
             return false;
         }
-        write(host, &changed.key, changed.before);
+        if host
+            .app_settings(game.0, game.1)
+            .is_some_and(|own| own.has(&[&key]))
+        {
+            return false;
+        }
+        let mut one = Overrides::default();
+        one.capture(active, &[&key]);
+        if one.value(&key) != Some(&changed.after) || !self.undo_failed_trial(host, now) {
+            return false;
+        }
+        one.capture(&host.settings(base), &[&key]);
+        *active = one.apply(active);
         true
+    }
+
+    /// Validate the setting saved with Undo against the change still being checked.
+    pub(crate) fn pending(&self) -> Option<(&Changed, bool)> {
+        let changed = self.changed.as_ref()?;
+        let (place, change) = self.book.checking()?;
+        let (key, after) = target(change)?;
+        (place.peer == mark(&["pc", &changed.host]) && changed.key == key && changed.after == after)
+            .then_some((changed, self.book.automatic_trial()))
+    }
+}
+
+impl Store {
+    /// Desktop and webOS retry with the previous setting only once the PC has it on disk.
+    pub fn undo_failed_stream_tip(
+        &self,
+        host: &mut HostRecord,
+        game: (&str, i32),
+        base: &Settings,
+        used_kbps: u32,
+        active: &mut Settings,
+        now: u64,
+    ) -> std::io::Result<bool> {
+        let mut retry = active.clone();
+        let restored = self.restore_tip(host, |tips, pc| {
+            // A mobile cap or an older decoder can have hidden a fixed PC bitrate.
+            // Check the trial again under the same lock as its Undo.
+            if let Some((_, Change::Bitrate { to, .. })) = tips.book.checking()
+                && to != used_kbps
+            {
+                return false;
+            }
+            tips.undo_failed_stream(pc, game, base, &mut retry, now)
+        })?;
+        if restored {
+            *active = retry;
+        }
+        Ok(restored)
     }
 }
 

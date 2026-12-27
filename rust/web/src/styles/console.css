@@ -157,6 +157,10 @@ button.copy:has(+ [role='status']:not(:empty)) {
       content-visibility var(--duration-base) allow-discrete,
       overflow 0s var(--duration-base) allow-discrete;
   }
+  /* A section jump measures the expanded page before starting its scroll. */
+  .shell details[open][data-section-jump]:not(.more)::details-content {
+    transition: none;
+  }
   @supports not (view-transition-name: shell) {
     main > :not(.loading-page) { animation: console-fade var(--duration-base) var(--ease-enter); }
   }

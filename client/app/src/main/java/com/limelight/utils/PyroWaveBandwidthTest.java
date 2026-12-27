@@ -9,6 +9,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.limelight.R;
 import com.limelight.binding.PlatformBinding;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.tips.TipBook;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvHTTP;
 
@@ -80,7 +81,9 @@ public final class PyroWaveBandwidthTest {
             String speed = null;
             double measuredMbps = Double.NaN;
             try {
-                http = new NvHTTP(ServerHelper.getCurrentAddressFromComputer(computer), computer.httpsPort,
+                ComputerDetails.AddressTuple address = ServerHelper.getCurrentAddressFromComputer(computer);
+                String network = TipBook.network(activity, address.address);
+                http = new NvHTTP(address, computer.httpsPort,
                         uniqueId, computer.serverCert, PlatformBinding.getCryptoProvider(activity.getApplicationContext()));
                 if (cancelled) {
                     http.cancelPendingRequests();
@@ -134,6 +137,10 @@ public final class PyroWaveBandwidthTest {
                     } else {
                         speed = activity.getString(R.string.connection_test_speed_unsupported);
                     }
+                }
+                if (!cancelled && Double.isFinite(measuredMbps) && network != null
+                        && network.equals(TipBook.network(activity, address.address))) {
+                    TipBook.tested(activity, computer.uuid, network, measuredMbps);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

@@ -99,7 +99,7 @@ const moonlight = site(
  *  and /pc/ has chapters of its own for both. */
 export const onThePc = [
   pc('Install Rubylight on the PC with your games.', 'Installiere Rubylight auf dem PC mit deinen Spielen.', { link: rubylight }),
-  pc('Open it there and choose a username and a password.', 'Öffne es dort und wähl einen Benutzernamen und ein Passwort.'),
+  pc('Open Rubylight on that PC and choose a password. You can keep the suggested username.', 'Öffne Rubylight dort und wähl ein Passwort. Du kannst den vorgeschlagenen Benutzernamen behalten.'),
 ]
 /** The step that says where to get Rubylight. */
 export const getsRubylight = ({ link }: Step) => link?.href.en === rubylight.href.en
@@ -110,8 +110,8 @@ const setup = pc(
 )
 const pairWith = (app: string) =>
   play(
-    `Open ${app} on the same network as your PC and choose the PC. Type the PIN it shows into Rubylight under *Devices* and press *Approve*.`,
-    `Öffne ${app} im selben Netzwerk wie dein PC und wähl ihn aus. Tippe die PIN, die ${app} zeigt, in Rubylight unter *Geräte* ein und drück *Zulassen*.`,
+    `Open ${app} on the same network as your PC and choose the PC. When your device asks to connect in Rubylight, enter the PIN it shows and press *Approve*.`,
+    `Öffne ${app} im selben Netzwerk wie dein PC und wähl ihn aus. Sobald dein Gerät in Rubylight um eine Verbindung bittet, gib die PIN aus ${app} ein und drück *Zulassen*.`,
   )
 const pair = pairWith('Nightjar')
 const pairMoonlight = pairWith('Moonlight')
@@ -126,13 +126,13 @@ const fromAndroid7 = step('Nightjar runs on Android 7.1 and newer.', 'Nightjar l
 
 const hdr = later(
   t('HDR', 'HDR'),
-  'For HDR, set *Settings → Recommended → HDR* in Nightjar to *Auto (recommended)* and turn HDR on in the game.',
-  'Für HDR stell in Nightjar *Einstellungen → Empfohlen → HDR* auf *Auto (empfohlen)* und schalte HDR im Spiel ein.',
+  'Turn on HDR in the game. On supported Android devices, new installs of Nightjar start with *Settings → Quick settings → HDR* set to *Auto (recommended)*.',
+  'Schalte HDR im Spiel ein. Auf unterstützten Android-Geräten steht in Nightjar nach der Erstinstallation *Einstellungen → Schnelleinstellungen → HDR* auf *Auto (empfohlen)*.',
 )
 const hdrOnComputer = later(
   t('HDR', 'HDR'),
-  'For HDR, first turn it on in the display settings of the computer you play on. Then set *Settings → Recommended → HDR* in Nightjar to *Auto (recommended)* and turn HDR on in the game.',
-  'Für HDR schalte es zuerst in den Anzeigeeinstellungen des Rechners ein, auf dem du spielst. Stell dann in Nightjar *Einstellungen → Empfohlen → HDR* auf *Auto (empfohlen)* und schalte HDR im Spiel ein.',
+  'For HDR, first turn it on in the display settings of the computer you play on. Then set *Settings → Quick settings → HDR* in Nightjar to *Auto (recommended)* and turn HDR on in the game.',
+  'Für HDR schalte es zuerst in den Anzeigeeinstellungen des Rechners ein, auf dem du spielst. Stell dann in Nightjar *Einstellungen → Schnelleinstellungen → HDR* auf *Auto (empfohlen)* und schalte HDR im Spiel ein.',
 )
 const hdrInMoonlight = later(
   t('HDR', 'HDR'),
@@ -146,8 +146,8 @@ const surround = later(
 )
 const wake = later(
   t('wake the PC with one press', 'PC per Knopfdruck wecken'),
-  'To wake the PC with one press, choose *Turn on* in Rubylight under *Settings → Essentials → Wake this PC from a device*.',
-  'Damit ein Knopfdruck den PC weckt, drück in Rubylight unter *Einstellungen → Grundlagen → Diesen PC von einem Gerät aus aufwecken* auf *Einschalten*.',
+  'To wake the PC with one press, choose *Turn on* in Rubylight under *Settings → Quick settings → Wake this PC from a device*.',
+  'Damit ein Knopfdruck den PC weckt, drück in Rubylight unter *Einstellungen → Schnelleinstellungen → Diesen PC von einem Gerät aus aufwecken* auf *Einschalten*.',
 )
 
 const [comingEn, comingDe] = [
@@ -169,7 +169,7 @@ const needs = 'docs/getting-started.md, “Before you start”'
 const refused = 'docs/troubleshooting.md, “Setup or the host says this PC cannot run Rubylight”'
 const choosing = 'docs/configuration.md, “Graphics card and capture method”'
 const pairing = 'docs/getting-started.md, “Open the console”, “Pair a device and start Desktop”'
-const turningOn = 'client/docs/settings.md, “Recommended”, “Audio”'
+const turningOn = 'client/docs/settings.md, “Quick settings”, “Audio”'
 const hdrGuide = 'docs/picture-and-smoothness.md, “Codec, HDR and sharp text”'
 const waking = 'docs/everyday-use.md, “Sleep and wake”'
 const moving = 'client/docs/pairing.md, “From Moonlight”'
@@ -573,7 +573,11 @@ export const devices: Device[] = [
         'Let Dev Manager extend LG’s developer mode. It runs for 50 hours at a time.',
         'Lass LGs Entwicklermodus vom Dev Manager verlängern. Er läuft immer 50 Stunden lang.',
       ),
-      hdr,
+      later(
+        t('HDR', 'HDR'),
+        'On LG TVs from 2020, check HDR in Nightjar’s settings and turn it on in the game.',
+        'Prüf auf LG-Fernsehern ab 2020 die HDR-Einstellung in Nightjar und schalte HDR im Spiel ein.',
+      ),
       wake,
     ],
     notes: [
@@ -811,8 +815,8 @@ export const devices: Device[] = [
     ],
     notes: [
       step(
-        'With a monitor or TV connected, choose *Picture → Video output* in the Control Center. The game moves there, and the phone becomes the touchpad.',
-        'Ist ein Monitor oder Fernseher angeschlossen, wähl im Kontrollzentrum *Bild → Videoausgabe*. Das Spiel zieht dorthin um, und das Handy wird zum Touchpad.',
+        'With a monitor or TV connected, choose *More → Picture → Video output* in the Control Center. The game moves there, and the phone becomes the touchpad.',
+        'Ist ein Monitor oder Fernseher angeschlossen, wähl im Kontrollzentrum *Mehr → Bild → Videoausgabe*. Das Spiel zieht dorthin um, und das Handy wird zum Touchpad.',
       ),
       fromAndroid7,
     ],
@@ -983,8 +987,8 @@ export const windows: Topic[] = [
     steps: [],
     notes: [
       step(
-        'To keep them on, choose *Settings → Essentials → Monitors while streaming → Stay on* in Rubylight.',
-        'Sollen sie anbleiben, wähl in Rubylight *Einstellungen → Grundlagen → Monitore beim Streamen → An lassen*.',
+        'To keep them on, choose *Settings → Quick settings → Monitors while streaming → Stay on* in Rubylight.',
+        'Sollen sie anbleiben, wähl in Rubylight *Einstellungen → Schnelleinstellungen → Monitore beim Streamen → An lassen*.',
       ),
     ],
     links: [displays],
@@ -1025,14 +1029,14 @@ export const windows: Topic[] = [
         'Öffne in Rubylight unter *Spiele* das Spiel und drück den Knopf *Auf … spielen* mit dem Namen deines Bildschirms.',
       ),
       step(
-        'In Nightjar, turn on HDR under *Settings → Recommended*. Start the stream and choose fullscreen in the game. Now its grayed-out HDR switch works.',
-        'Schalte in Nightjar HDR unter *Einstellungen → Empfohlen* ein. Starte den Stream und wähl im Spiel Vollbild. Jetzt geht der ausgegraute HDR-Schalter.',
+        'In Nightjar, check that *Settings → Quick settings → HDR* is set to *Auto (recommended)*. Start the stream and choose fullscreen in the game to use its HDR switch.',
+        'Prüf in Nightjar, ob *Einstellungen → Schnelleinstellungen → HDR* auf *Auto (empfohlen)* steht. Starte den Stream und wähl im Spiel Vollbild, damit du HDR einschalten kannst.',
       ),
     ],
     notes: [
       step(
-        'When Rubylight spots pale HDR, Nightjar offers *Read as HDR10* right in the Control Center, and one press brings full colors to this stream.',
-        'Erkennt Rubylight blasses HDR, bietet Nightjar gleich im Kontrollzentrum *Als HDR10 lesen* an. Ein Druck darauf bringt kräftige Farben in diesen Stream.',
+        'When Rubylight spots pale HDR, Nightjar offers *Read as HDR10* under *More → Quick* in the Control Center, and one press brings full colors to this stream.',
+        'Erkennt Rubylight blasses HDR, bietet Nightjar im Kontrollzentrum unter *Mehr → Schnell* die Option *Als HDR10 lesen* an. Ein Druck darauf bringt kräftige Farben in diesen Stream.',
       ),
       step(
         'To keep them for the game, press *Read as HDR10* on its page in Rubylight while HDR is on in the game.',
@@ -1055,17 +1059,17 @@ export const windows: Topic[] = [
     steps: [
       step('On the laptop, install Nightjar and pair it with the PC.', 'Installiere auf dem Laptop Nightjar und kopple ihn mit dem PC.', { link: downloads }),
       step(
-        'At the PC, open *Workstations* in Rubylight, choose *Set up* and go through the *PC checks*.',
-        'Öffne am PC in Rubylight *Arbeitsstationen*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.',
+        'At the PC, open *Work* in Rubylight, choose *Set up* and go through the *PC checks*.',
+        'Öffne am PC in Rubylight *Arbeit*, wähl *Einrichten* und geh die *PC-Prüfungen* durch.',
       ),
       step('Sign out of Windows at the PC and sign in again with your password.', 'Melde dich am PC von Windows ab und mit deinem Passwort wieder an.'),
       step(
-        'Open *Workstations* again, add your programs and choose *Enable & verify Workstation Mode*.',
-        'Öffne wieder *Arbeitsstationen*, füge deine Programme hinzu und wähl *Arbeitsstationsmodus aktivieren und prüfen*.',
+        'Open *Work* again, add your programs and choose *Enable & verify Work*.',
+        'Öffne wieder *Arbeit*, füge deine Programme hinzu und wähl *„Arbeit“ aktivieren und prüfen*.',
       ),
       step(
-        'Under *Device access*, choose *Edit access* for your laptop, select what it may do and choose *Save access*.',
-        'Wähl unter *Gerätezugriff* bei deinem Laptop *Zugriff bearbeiten*, hak an, was er darf, und wähl *Zugriff speichern*.',
+        'Under *Device access*, choose *Edit access* for your laptop. Pick *View*, *Control*, *Full access* or *Custom*, then choose *Save access*.',
+        'Wähl unter *Gerätezugriff* beim Laptop *Zugriff bearbeiten*. Wähl *Ansehen*, *Steuern*, *Vollzugriff* oder *Benutzerdefiniert* und dann *Zugriff speichern*.',
       ),
       step('On the laptop, open the PC in Nightjar and choose *Work*.', 'Öffne auf dem Laptop den PC in Nightjar und wähl *Arbeit*.'),
     ],
@@ -1076,7 +1080,7 @@ export const windows: Topic[] = [
     links: [guide('workstation-mode/', 'The whole guide', 'Die ganze Anleitung')],
     sources: [
       'docs/workstation-mode.md, “Prerequisites”, “Guided setup in the console”, “Manage access and sessions”',
-      'docs/everyday-use.md, “Workstations”',
+      'docs/everyday-use.md, “Work”',
       'client/README.md, “Work: a Windows desktop of your own”',
       'client/docs/console.md, “Games and Work”',
     ],
@@ -1094,12 +1098,12 @@ export const windows: Topic[] = [
     steps: [
       step('Install Nightjar on the device and pair it with the PC.', 'Installiere Nightjar auf dem Gerät und kopple es mit dem PC.', { link: downloads }),
       step(
-        'At the PC, open *Workstations* in Rubylight, choose *Set up*, go through the *PC checks* and add at least one program.',
-        'Öffne am PC in Rubylight *Arbeitsstationen*, wähl *Einrichten*, geh die *PC-Prüfungen* durch und füge mindestens ein Programm hinzu.',
+        'At the PC, open *Work* in Rubylight, choose *Set up*, go through the *PC checks* and add at least one program.',
+        'Öffne am PC in Rubylight *Arbeit*, wähl *Einrichten*, geh die *PC-Prüfungen* durch und füge mindestens ein Programm hinzu.',
       ),
       step(
-        'Under *Port, sound and view*, turn on *Isolated audio playback* and *Games in the background*, then choose *Enable & verify Workstation Mode*.',
-        'Schalte unter *Port, Ton und Darstellung* die *Isolierte Audiowiedergabe* und *Spiele im Hintergrund* ein und wähl *Arbeitsstationsmodus aktivieren und prüfen*.',
+        'Under *Picture and sound*, turn on *Isolated audio playback* and *Games in the background*, then choose *Enable & verify Work*.',
+        'Schalte unter *Bild und Ton* die *Isolierte Audiowiedergabe* und *Spiele im Hintergrund* ein und wähl *„Arbeit“ aktivieren und prüfen*.',
       ),
       step(
         'Add the game to the library with its own *.exe*, and turn on *Stream in the background* for the game or the device.',
@@ -1151,17 +1155,17 @@ export const network: Topic[] = [
     steps: [],
     notes: [
       step(
-        'At 1080p and 60 fps, Nightjar starts with 20 Mbps. Turn it up from there.',
-        'Bei 1080p und 60 fps beginnt Nightjar mit 20 Mbit/s. Von da an kannst du aufdrehen.',
+        'Auto chooses a starting bitrate using the measured connection when available, then adjusts it as you play.',
+        'Wenn ein Messwert vorliegt, wählt „Auto“ die Startbitrate anhand deiner Verbindung und passt sie beim Spielen weiter an.',
       ),
       step(
-        '*Why did my stream stutter?* in the Control Center names the cause and offers a fix.',
-        '*Warum hat der Stream geruckelt?* im Kontrollzentrum nennt die Ursache und bietet eine Lösung an.',
+        'Nightjar tells you when Auto lowers the bitrate to smooth out stutters. You can undo a trial change under *More → Picture → Diagnostics* on Android.',
+        'Nightjar zeigt dir, wenn „Auto“ bei Ruckeln die Bitrate senkt. Auf Android kannst du eine Änderung auf Probe unter *Mehr → Bild → Diagnose* zurücknehmen.',
       ),
     ],
     links: [guide('picture-and-smoothness/#an-unsteady-network', 'How the stream stays steady', 'So bleibt der Stream ruhig')],
     sources: [
-      'client/docs/stream-health.md, “What it names”, “Wi-Fi facts”',
+      'client/docs/stream-health.md, “What Auto changes”, “What it names”, “Wi-Fi facts”',
       'client/docs/PARITY-MATRIX.md, “PyroWave, 1080p60, 400 Mbps, 75 s per engine”',
       'docs/picture-and-smoothness.md, “An unsteady network”',
     ],

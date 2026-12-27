@@ -130,7 +130,7 @@
       case 'verifying':
         return ['Checking', size].filter(Boolean).join(' · ');
       case 'completed':
-        return [up ? 'Saved on the workstation' : 'Downloaded', size].filter(Boolean).join(' · ');
+        return [up ? 'Saved on the private desktop' : 'Downloaded', size].filter(Boolean).join(' · ');
       case 'cancelled':
         return 'Cancelled';
       case 'rejected':
@@ -235,7 +235,7 @@
 
   <section aria-label="Shared folders">
     {#if sharedFolders.length === 0}
-      <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Workstations and share one.</p>
+      <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
       <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
     {:else}
       <div class="shares">
@@ -347,7 +347,7 @@
           <p class="quiet">
             {uploadDestination.target === 'share'
               ? `Drop files here to put them in ${uploadDestination.shareName}.`
-              : 'Drop files here to put them on the workstation’s clipboard.'}
+              : 'Drop files here to put them on the private desktop’s clipboard.'}
           </p>
           <WorkButton icon="upload" onclick={() => fileInput?.click()}>Choose files…</WorkButton>
           <input

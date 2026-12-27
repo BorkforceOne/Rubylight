@@ -156,6 +156,40 @@ fn steam_app() -> crate::process::RunningApp {
 }
 
 #[test]
+fn a_tray_quit_cannot_follow_the_game_that_replaces_its_target() {
+    let fixture = Fixture::new();
+    let h = &fixture.host;
+    let second = steam_app();
+    let shown = second.tray_game(h.quick_suspend.returns()).unwrap();
+    *h.current_app.lock().unwrap() = Some(second);
+    let (tray, clicks) = std::sync::mpsc::channel();
+    let actions = forward_actions(clicks, h.maintain_wake().clone(), h);
+    tray.send(Action::QuitApp(Some(shown))).unwrap();
+    let worker = tray_quit_target(h, Some(shown)).unwrap();
+
+    // The second game exits while a confirmation is open or a worker is queued.
+    // Even identically titled games must stay distinct in both cases.
+    let original = steam_app();
+    let restored = original.tray_game(h.quick_suspend.returns()).unwrap();
+    *h.current_app.lock().unwrap() = Some(original);
+    let stream = fixture.session(fixture.client(u32::MAX), Role::Stream);
+    let Action::QuitApp(queued) = actions.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("tray lost the quit action");
+    };
+    assert_eq!(queued, Some(shown));
+    assert!(tray_quit_target(h, queued).is_none());
+    quit_from_tray(h, worker);
+    assert!(!stream.stopping());
+    assert!(tray_quit_target(h, Some(restored)).is_some());
+    assert!(tray_quit_target(h, None).is_none());
+    let other_return = QuitGame {
+        returns: restored.returns + 1,
+        ..restored
+    };
+    assert!(tray_quit_target(h, Some(other_return)).is_none());
+}
+
+#[test]
 fn a_steam_games_process_scan_leaves_the_running_app_to_the_stream() {
     let fixture = Fixture::new();
     *fixture.host.current_app.lock().unwrap() = Some(steam_app());
@@ -785,9 +819,17 @@ fn prechecked_adopted_throttles_to_one_hz_and_exited_prechecked_skips_syscalls_u
     );
     // Immediately after creation, < 1s elapsed -> precheck_adopted throttles cleanly.
     assert!(adopted.precheck_adopted().is_none());
-    assert!(!adopted.exited_prechecked(None, None, None).unwrap());
-    assert!(!adopted.exited_prechecked(None, None, Some(true)).unwrap());
-    assert!(adopted.exited_prechecked(None, None, Some(false)).unwrap());
+    assert!(!adopted.exited_prechecked(None, None, None, 0).unwrap());
+    assert!(
+        !adopted
+            .exited_prechecked(None, None, Some(true), 0)
+            .unwrap()
+    );
+    assert!(
+        adopted
+            .exited_prechecked(None, None, Some(false), 0)
+            .unwrap()
+    );
 
     // While throttled, `application_finished_with` waits 1s after adoption without blocking.
     *f.host.current_app.lock().unwrap() = Some(adopted);

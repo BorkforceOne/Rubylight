@@ -13,6 +13,8 @@ async fn an_unpaired_request_gets_403_not_paired_on_every_endpoint() {
         ("POST", "/session/end"),
         ("POST", "/session/continue-here"),
         ("POST", "/session/close-game"),
+        ("POST", "/session/quit-game"),
+        ("POST", "/session/restore-pc"),
         ("POST", "/session/couch-menu"),
         ("GET", "/radeon"),
         ("POST", "/radeon/settings"),
@@ -116,6 +118,8 @@ async fn unknown_paths_and_methods_answer_404_not_found_in_the_error_shape() {
         ("DELETE", "/session"),
         ("GET", "/session/end"),
         ("GET", "/session/close-game"),
+        ("GET", "/session/quit-game"),
+        ("GET", "/session/restore-pc"),
         ("GET", "/session/couch-menu"),
         ("POST", "/audio"),
         ("GET", "/audio/settings"),
@@ -273,9 +277,35 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
     s.host_control(true);
     let granted: Capabilities = serde_json::from_slice(&s.get("/capabilities").await.body).unwrap();
     assert!(granted.permissions.host_control);
+    assert!(
+        !granted
+            .features
+            .iter()
+            .any(|name| name == "session.targeted_quit" || name == "session.targeted_end")
+    );
+    s.host().paired.write().unwrap().clients[0].perm |= LAUNCH;
+    let granted: Capabilities = serde_json::from_slice(&s.get("/capabilities").await.body).unwrap();
+    assert!(
+        granted
+            .features
+            .iter()
+            .any(|name| name == "session.targeted_quit")
+    );
     s.host_control(false);
     let revoked: Capabilities = serde_json::from_slice(&s.get("/capabilities").await.body).unwrap();
     assert!(!revoked.permissions.host_control);
+    assert!(
+        revoked
+            .features
+            .iter()
+            .any(|name| name == "session.targeted_end")
+    );
+    assert!(
+        !revoked
+            .features
+            .iter()
+            .any(|name| name == "session.targeted_quit")
+    );
 }
 
 #[tokio::test]

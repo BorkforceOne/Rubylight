@@ -17,9 +17,13 @@
                     app:icon="@drawable/ic_glass_left" app:iconPadding="4dp" />
                 <LinearLayout android:id="@+id/detail_rows" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="vertical" android:clipChildren="false" android:clipToPadding="false">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="@dimen/nj_space_m"
-                        android:text="@string/detail_stream_controls" android:accessibilityHeading="true"
-                        android:textAppearance="@style/TextAppearance.Nightjar.Glass.Section" android:textColor="?attr/colorOnSurface" />
+                    <LinearLayout android:id="@+id/detail_clips" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="vertical" android:visibility="gone" android:layout_marginBottom="@dimen/nj_space_m"
+                        android:clipChildren="false" android:clipToPadding="false" />
+                    <com.limelight.ui.GlassButton android:id="@+id/detail_stream_controls" style="@style/Widget.Nightjar.Glass.Link"
+                        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="@dimen/nj_space_m"
+                        android:text="@string/detail_stream_controls" android:gravity="center_vertical|start"
+                        app:icon="@drawable/ic_glass_down" app:iconGravity="textEnd" app:iconPadding="@dimen/nj_space_m" />
                 </LinearLayout>
                 <include layout="@layout/view_game_about" />
             </com.limelight.console.GamePage>

@@ -350,6 +350,12 @@ impl ConnectionTable {
         self.entries.iter().find(|(i, _)| *i == id).map(|(_, s)| s)
     }
 
+    pub fn connected(&self, client_id: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|(_, state)| state.client_id() == Some(client_id))
+    }
+
     pub fn unauthenticated(&self) -> usize {
         self.entries
             .iter()

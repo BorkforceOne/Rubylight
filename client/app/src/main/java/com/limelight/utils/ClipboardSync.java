@@ -108,10 +108,16 @@ public final class ClipboardSync {
     private final ExecutorService ownedWorker;
     private final Executor uiExecutor;
     private boolean focused;
+    // The control thread can enqueue a copy just before Home, or just before a reconnect.
+    // A copy belongs only to the uninterrupted visible interval in which the PC sent it.
+    private volatile Object visible = new Object();
+    private boolean baseline;
+    private String keptText;
+    private Uri keptImage;
     private boolean waiting;
     private boolean running;
     private int told;
-    private long generation;
+    private volatile long generation;
     private String observedPlainText;
     private String writtenText;
     private Uri lastSeenImageUri;
@@ -202,7 +208,7 @@ public final class ClipboardSync {
      * read to keep it here, and only a focused app may read it.
      */
     public void connectionStarted(boolean hasFocus) {
-        focused = hasFocus;
+        focused = visible != null && hasFocus;
         if (focused) start();
         else waiting = true;
     }
@@ -214,13 +220,18 @@ public final class ClipboardSync {
             ClipSnapshot snap = clipboard.readSnapshot(imagesEnabled);
             current = snap.text;
             observedPlainText = current;
-            if (imagesEnabled && snap.clip != null && snap.clip.getItemCount() > 0) {
-                lastSeenImageUri = snap.clip.getItemAt(0).getUri();
+            if (imagesEnabled && snap.clip != null) {
+                lastSeenImageUri = firstImage(snap.clip);
                 lastSeenImageText = current;
                 if (lastSeenImageUri != null) observedPlainText = null;
             }
         } catch (SecurityException e) {
             LimeLog.warning("Clipboard sync: Android refused the read at the start: " + e.getMessage());
+        }
+        if (baseline) {
+            // The first focus of a newly established stream can itself follow an app switch.
+            keepHere(current, lastSeenImageUri);
+            current = null;
         }
         int result = imagesEnabled ? bridge.start(current, true) : bridge.start(current);
         if (result == MoonBridge.CLIPBOARD_SYNC_ON) {
@@ -236,8 +247,34 @@ public final class ClipboardSync {
         }
     }
 
-    /** The window gained or lost focus: a copy made in another app meanwhile goes now. */
+    /** A visible split or PiP window still follows the normal focus policy. Hiding the stream pauses both directions. */
+    public void pauseForAppSwitch() {
+        visible = null;
+        focused = false;
+        newCopy();
+        observedPlainText = null;
+        keepHere(null, null);
+    }
+
+    /** Keep copies made while hidden on this device. A replacement Surface can arrive before window focus. */
+    public void resumeAfterAppSwitch(boolean hasFocus) {
+        if (!running && !waiting) return;
+        visible = new Object();
+        focusChanged(hasFocus);
+    }
+
+    /** Called on the control thread. Bind to this connection and visibility before posting to the UI thread. */
+    public void fromHost(Consumer<ClipboardSync> copy) {
+        Object window = visible;
+        if (window == null) return;
+        uiExecutor.execute(() -> {
+            if (window == visible && running) copy.accept(this);
+        });
+    }
+
+    /** The window gained or lost focus: a copy made in another app while still visible goes now. */
     public void focusChanged(boolean hasFocus) {
+        if (visible == null) return;
         focused = hasFocus;
         if (!hasFocus) return;
         if (waiting) start();
@@ -254,9 +291,25 @@ public final class ClipboardSync {
      * Returns true when the sync engine accepted and sent the copy.
      */
     public boolean sendText(String text) {
-        if (!running || text == null || text.isEmpty()) return false;
+        if (!running || visible == null || text == null || text.isEmpty()) return false;
         newCopy();
         return pushLocal(text) == MoonBridge.CLIPBOARD_COPY_SENT;
+    }
+
+    private Uri firstImage(ClipData clip) {
+        if (!imagesEnabled || clip == null) return null;
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            Uri uri = clip.getItemAt(i).getUri();
+            if (uri != null) return uri;
+        }
+        return null;
+    }
+
+    /** Keep this separate from echo suppression. A rejected write from the PC leaves this same clip in place. */
+    private void keepHere(String text, Uri image) {
+        keptText = text;
+        keptImage = image;
+        baseline = text == null && image == null;
     }
 
     /** Reads the clipboard and sends text and/or image unless the rules know it. */
@@ -279,11 +332,13 @@ public final class ClipboardSync {
             }
             return false;
         }
-        Uri candidate = null;
-        if (imagesEnabled && clip != null) {
-            for (int i = 0; i < clip.getItemCount() && candidate == null; i++) {
-                candidate = clip.getItemAt(i).getUri();
-            }
+        Uri candidate = firstImage(clip);
+        // Keep the first readable clip on return local until the device clipboard actually changes.
+        if (baseline) keepHere(text, candidate);
+        if (keptText != null || keptImage != null) {
+            if (java.util.Objects.equals(text, keptText) && java.util.Objects.equals(candidate, keptImage)) return false;
+            keptText = null;
+            keptImage = null;
         }
         // A notification for our own text may arrive while its companion picture is downloading.
         if (candidate == null && writtenText != null && writtenText.equals(text)) return false;
@@ -314,6 +369,7 @@ public final class ClipboardSync {
 
     private void maybePushLocalImage(ClipData snapshot, long copy) {
         worker.execute(() -> {
+            if (generation != copy) return;
             boolean queued = false;
             File staged = null;
             try {
@@ -332,7 +388,7 @@ public final class ClipboardSync {
                         }
                     });
                     queued = true;
-                } else if (imageTransport != null) {
+                } else if (imageTransport != null && generation == copy) {
                     NvHTTP.ClipboardBlobRef ref = imageTransport.uploadBlob(MIME_PNG, staged);
                     uiExecutor.execute(() -> {
                         if (running && generation == copy && bridge.localBlobRef(ref.id, ref.mime, ref.size)
@@ -364,7 +420,7 @@ public final class ClipboardSync {
 
     /** A text copy from the PC. Android tells of the write as a change, which the rules then skip. */
     public void received(String text) {
-        if (!running) return;
+        if (!running || visible == null) return;
         newCopy();
         observedPlainText = text;
         writtenText = text;
@@ -376,9 +432,10 @@ public final class ClipboardSync {
 
     /** An inline PNG image from the PC (KIND_PNG). */
     public void receivedImage(byte[] png, String companionText) {
-        if (!running || !imagesEnabled || png == null || png.length == 0) return;
+        if (!running || visible == null || !imagesEnabled || png == null || png.length == 0) return;
         long copy = ++generation;
         worker.execute(() -> {
+            if (generation != copy) return;
             File incoming = null;
             try {
                 incoming = ClipboardImages.newIncoming(context);
@@ -403,10 +460,11 @@ public final class ClipboardSync {
 
     /** An out-of-band blob reference from the PC (KIND_REF = 3). */
     public void receivedBlobRef(String id, String mime, long size, String companionText) {
-        if (!running || !imagesEnabled || imageTransport == null) return;
+        if (!running || visible == null || !imagesEnabled || imageTransport == null) return;
         if (!MIME_PNG.equals(mime) || id == null || id.isEmpty()) return;
         long copy = ++generation;
         worker.execute(() -> {
+            if (generation != copy) return;
             File incoming = null;
             try {
                 incoming = ClipboardImages.newIncoming(context);
@@ -488,7 +546,7 @@ public final class ClipboardSync {
 
     /** A copy from the PC the rules refused: MoonBridge.CLIPBOARD_REFUSED_*. */
     public void refused(int reason) {
-        if (!running) return;
+        if (!running || visible == null) return;
         if (reason == MoonBridge.CLIPBOARD_REFUSED_IMAGE) {
             tell(TOLD_IMAGE, context.getString(R.string.clipboard_sync_image,
                     context.getString(R.string.stream_clipboard_image_receive)));
@@ -498,10 +556,13 @@ public final class ClipboardSync {
     }
 
     public void stop() {
+        visible = null;
         if (running) clipboard.stopListening();
         newCopy();
         running = false;
         waiting = false;
+        keptText = null;
+        keptImage = null;
         if (ownedWorker != null) {
             ownedWorker.shutdownNow();
         }

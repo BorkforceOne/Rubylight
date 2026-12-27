@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Kompakt</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s Hz ekran</string>
     <string name="overlay_compact_rtt">%1$s ms RTT</string>
     <string name="overlay_compact_loss">%%%1$s kayıp</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">Opaklık</string>
     <string name="overlay_compact_waiting">Video bekleniyor</string>
     <string name="link_notice_lowered">Bilgisayar bit hızını %1$s Mbps’ye düşürdü: ağ</string>
-    <string name="link_notice_keep">Bilgisayar bit hızını %1$s Mbps’ye düşürdü. Bit hızınızı korumak için Kontrol Merkezini açın ve “Bit hızımı koru”yu açın.</string>
+    <string name="link_notice_keep">Bilgisayar bit hızını %1$s Mbps değerine düşürdü. Ayarınızı korumak için Kontrol Merkezi › Kalite › Bit hızımı koru yolunu izleyin.</string>
     <string name="link_notice_lowered_only">Bilgisayar ağ nedeniyle bit hızını %1$s Mbps’ye düşürdü.</string>
     <string name="stream_keep_bitrate">Bit hızımı koru</string>
     <string name="stream_keep_bitrate_off">Bir sonraki yayından itibaren bilgisayar karar verir; bu yayın bit hızını korur.</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">Pencere içinde pencere</string>
     <string name="stream_quit_game">Oyundan çık</string>
     <string name="stream_quit_game_confirm">Bilgisayardaki oyundan çıkılsın mı?\nKaydedilmemiş ilerleme kaybolur.</string>
-    <string name="stream_end_session">Oturumu sonlandır</string>
-    <string name="stream_end_session_confirm">PC üzerindeki oturum sonlandırılsın mı?\nPC ekranını ve sesini geri alır. Oyun orada çalışmaya devam eder.</string>
+    <string name="stream_end_session">Ayrıl ve bilgisayarı geri yükle</string>
+    <string name="stream_end_session_confirm">Ayrılıp bilgisayar eski hâline getirilsin mi?\nPC ekranını ve sesini geri alır. Oyun orada çalışmaya devam eder.</string>
     <string name="stream_close_game">Oyundan çık</string>
     <string name="stream_close_game_confirm">Bilgisayardaki oyundan çıkılsın mı?\nKaydedilmemiş ilerleme kaybolur.</string>
     <string name="stream_choice_selected">Seçili</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">Bilgisayar komutları</string>
     <string name="stream_tile_diagnostics">Tanılama</string>
     <string name="stream_tile_session_graphics">Oturum ve grafik</string>
-    <string name="stream_tile_suspend_game">Oyunu duraklat</string>
+    <string name="stream_tile_suspend_game">Duraklat</string>
     <string name="stream_tile_resume_game">Oyuna devam et</string>
     <string name="stream_tile_more">Daha fazla</string>
     <string name="stream_tile_return">Yayına dön</string>
     <string name="stream_tile_add_shortcut">Kısayol ekle</string>
-    <string name="stream_tile_disconnect">Bağlantıyı kes</string>
-    <string name="stream_tile_end_session">Oturumu sonlandır</string>
+    <string name="stream_tile_disconnect">Ayrıl</string>
+    <string name="stream_tile_end_session">Ayrıl ve bilgisayarı geri yükle</string>
     <string name="stream_tile_close_game">Oyundan çık</string>
     <string name="stream_tile_quit_game">Oyundan çık</string>
     <string name="stream_shortcut_key_unsupported">%1$s bir kısayolda kullanılamaz: çıkarmak için dokunun.</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">Yayın ve cihaz tanılaması</string>
     <string name="diagnostics_copy">Tanılamayı kopyala</string>
     <string name="diagnostics_copied">Tanılama kopyalandı</string>
-    <string name="stream_leave_and_quit">Ayrıl ve kapat</string>
-    <string name="stream_leave_and_quit_confirm">Bu oyun bağlantı kesildiğinde kapanacak şekilde ayarlandı. Kaydedilmemiş ilerleme kaybolacak.</string>
+    <string name="stream_leave_and_quit">Oyundan çık</string>
+    <string name="stream_leave_and_quit_confirm">Ayrıldığında oyun kapanır. Kaydedilmemiş ilerlemen kaybolur.</string>
     <string name="stream_privacy_curtain">Gizlilik perdesi</string>
     <string name="stream_privacy_curtain_off">Kapalı</string>
     <string name="stream_privacy_curtain_blank">Siyah</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">İndirme iptal edildi</string>
     <string name="stream_menu_hint_connecting">Oyunda: %1$s</string>
     <string name="stream_no_controller">Bağlı kumanda yok. Oyunların çoğu kumanda ister: kabloyla bağlayın veya TV’nin Bluetooth ayarlarından eşleştirin.</string>
-    <string name="stream_controller_lost">Kumandanın bağlantısı kesildi. Pilini kontrol edip yeniden açın veya başka bir kumanda bağlayın.</string>
+    <string name="stream_controller_lost">Oyun kumandanın bağlantısı kesildi.</string>
     <string name="frame_generation_title">PC’de kare üretimi</string>
     <string name="frame_generation_base">Oyunun kare hızı</string>
     <string name="frame_generation_half">Yayının yarısı (%1$s fps)</string>

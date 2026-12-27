@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">進階</string>
-    <string name="settings_advanced_summary">解碼、相容性與封面圖片</string>
+    <string name="settings_section_advanced">專家</string>
+    <string name="settings_advanced_summary">視訊編解碼器、解碼和相容性</string>
     <string name="settings_section_debug">偵錯</string>
     <string name="settings_debug_summary">疑難排解與診斷</string>
     <string name="settings_custom">自訂</string>

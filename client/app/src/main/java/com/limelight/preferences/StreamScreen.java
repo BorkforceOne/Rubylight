@@ -113,7 +113,7 @@ public final class StreamScreen {
         if (id.startsWith(BUILT_IN_PANEL)) {
             String dim = name.isEmpty() ? id.substring(BUILT_IN_PANEL.length()) : name;
             return dim.isEmpty() ? context.getString(R.string.profiles_screen_built_in)
-                    : context.getString(R.string.profiles_screen_built_in) + " (" + dim.replace('x', '×') + ")";
+                    : context.getString(R.string.profiles_screen_built_in) + " (" + dim.replace("x", " × ") + ")";
         }
         return name.isEmpty() ? context.getString(R.string.profiles_screen_built_in) : name;
     }

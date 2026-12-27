@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::*;
+use crate::sdp::{AUDIO_PT, VIDEO_RTX_PT};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
@@ -37,6 +38,93 @@ fn the_threads_start_and_stop_on_a_real_socket() {
         "{:?}",
         started.elapsed()
     );
+}
+
+#[test]
+fn first_picture_requires_one_successful_primary_video_datagram() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    link.video(h264_frame(true, 800), 0, true);
+    let video = (0..20)
+        .find_map(|ms| {
+            link.host
+                .advance(link.now + Duration::from_millis(ms))
+                .unwrap();
+            link.host.drain_outgoing().find(|out| out.paced)
+        })
+        .expect("primary video from the connected RTP writer")
+        .data;
+    for pacing in [Pacing::Off, capped(1_000_000)] {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let to = receiver.local_addr().unwrap();
+        let (mut handle, _rx, _) = detached(TransportOptions::default());
+        let (events, received) = mpsc::channel();
+        Arc::get_mut(&mut handle.shared).unwrap().hooks.event =
+            Arc::new(move |event| events.send(event).unwrap());
+        let mut batch = Batch::default();
+        let mut last_peer = None;
+        let mut queue =
+            SendQueue::new(pacing, 30_000, PERIOD, false, Instant::now()).with_loss(1000);
+        let mut send = |queue: &mut SendQueue, packets: Vec<Vec<u8>>| {
+            for data in packets {
+                link.host.inject_transmit(to, data);
+            }
+            for out in link.host.drain_outgoing() {
+                queue.push(out);
+            }
+            send_due(&socket, queue, &mut batch, &handle.shared, &mut last_peer);
+        };
+        let packet = |first, second| {
+            let mut data = vec![0; 24];
+            data[..2].copy_from_slice(&[first, second]);
+            data
+        };
+        // Same destination, including STUN, DTLS, audio, RTCP reports, feedback and RTX.
+        send(
+            &mut queue,
+            vec![
+                packet(0, 1),
+                packet(22, 0xfe),
+                packet(0x80, AUDIO_PT),
+                packet(0x80, 200),
+                packet(0x81, 205),
+                packet(0x81, 206),
+                packet(0x80, VIDEO_RTX_PT),
+                video.clone(),
+            ],
+        );
+        assert_eq!(handle.stats().datagrams_sent, 7);
+        assert_eq!(handle.stats().simulated_losses, 1);
+        assert!(received.try_recv().is_err());
+        queue = queue.with_loss(0);
+        // The socket accepts the audio but the video exceeds UDP's maximum payload.
+        let mut too_big = video.clone();
+        too_big.resize(65_536, 0);
+        send(&mut queue, vec![packet(0x80, AUDIO_PT), too_big.clone()]);
+        assert_eq!(handle.stats().datagrams_sent, 8);
+        assert_eq!(handle.stats().send_errors, 1);
+        assert!(received.try_recv().is_err());
+        // A partially successful run of only video also proves that one packet went.
+        if pacing == Pacing::Off {
+            send(&mut queue, vec![too_big, video.clone()]);
+            assert_eq!(handle.stats().send_errors, 2);
+        } else {
+            send(&mut queue, vec![video.clone()]);
+        }
+        assert_eq!(received.try_recv().unwrap(), TransportEvent::FirstPicture);
+        let mut buffer = [0; 2048];
+        for _ in 0..8 {
+            assert_eq!(receiver.recv_from(&mut buffer).unwrap().0, 24);
+        }
+        let (len, _) = receiver.recv_from(&mut buffer).unwrap();
+        assert_eq!(&buffer[..len], &video);
+        send(&mut queue, vec![video.clone()]);
+        assert_eq!(handle.stats().datagrams_sent, 10);
+        assert!(received.try_recv().is_err());
+    }
 }
 
 #[test]
@@ -107,7 +195,8 @@ fn big_and_garbage_datagrams_on_the_real_socket_do_not_end_the_session() {
 
 #[test]
 fn a_frame_dropped_before_connecting_demands_a_keyframe_next() {
-    let (mut handle, _) = real_handle(Arc::default());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (mut handle, _) = real_handle(events.clone());
     assert_eq!(handle.submit_video(frame(false)), Submit::Dropped);
     assert_eq!(handle.submit_video(frame(true)), Submit::Queued);
     // The thread discards it (no peer yet), so the next delta is refused again.
@@ -116,6 +205,12 @@ fn a_frame_dropped_before_connecting_demands_a_keyframe_next() {
     });
     assert_eq!(handle.submit_video(frame(false)), Submit::Dropped);
     handle.close();
+    assert!(
+        !events
+            .lock()
+            .unwrap()
+            .contains(&TransportEvent::FirstPicture)
+    );
 }
 
 #[test]

@@ -54,7 +54,7 @@ export function specPills(stream: StreamSession): string[] {
 
 /** What a player recognises, for the line under the game's name. Stream details has the rest (specPills). */
 export function stageFacts(stream: StreamSession): string[] {
-  const facts = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
+  const facts = [`${stream.width} × ${stream.height}`, `${stream.fps} fps`];
   if (stream.hdr) facts.push('HDR');
   if (stream.vrr) facts.push('VRR');
   facts.push(codecName(stream));
@@ -155,7 +155,7 @@ export function networkSummary(stream: StreamSession): NetworkSummary | null {
     }
   }
   if (rttNow !== undefined) {
-    return { label: 'Network RTT', unit: 'ms', now: measured ? shortMs(rttNow) : '–' };
+    return { label: 'Network round trip', unit: 'ms', now: measured ? shortMs(rttNow) : '–' };
   }
   if (jitterNow !== undefined) {
     return { label: 'Network jitter', unit: 'ms', now: measured ? shortMs(jitterNow) : '–' };

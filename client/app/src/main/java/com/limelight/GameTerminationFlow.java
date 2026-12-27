@@ -84,6 +84,9 @@ final class GameTerminationFlow {
                 return;
             }
             game.recoveryBudgetExhausted = false;
+            DecoderSetupFailure decoderFailure = game.decoderRenderer == null ? null : game.decoderRenderer.getSetupFailure();
+            if (!packedRefused && hostRefusal == null && !game.hostExitRequested
+                    && Game.isDecoderStageFailure(decoderFailure, stage) && game.streamRecovery.tryVideoRecovery()) return;
             if (transientRecoveryFailure && game.streamRecovery.tryAutomaticRecovery()) return;
             final boolean recoveryExhausted = transientRecoveryFailure && game.recoveryBudgetExhausted;
             conn.dismissConnecting();
@@ -96,7 +99,6 @@ final class GameTerminationFlow {
             if (!game.displayedFailureDialog && game.foreground && !game.isFinishing()) {
                 game.displayedFailureDialog = true;
                 LimeLog.severe(stage + " failed: " + errorCode);
-                DecoderSetupFailure decoderFailure = game.decoderRenderer == null ? null : game.decoderRenderer.getSetupFailure();
                 int failureKind = NightjarSessionJni.classifyStartupFailure(
                         decoderFailure != null, stage, game.connectionErrorMessage != null, errorCode);
                 boolean decoderFailed = failureKind == NightjarSessionJni.STARTUP_DECODER_FAILURE;
@@ -205,6 +207,8 @@ final class GameTerminationFlow {
             if (keepRecoveryMediaFailure) game.getIntent().putExtra(Game.EXTRA_RECOVERY_MEDIA_FAILURE, true);
             game.recoveryBudgetExhausted = false;
             game.streamRecovery.noteTermination(errorCode);
+            if (localVideoFailure(errorCode) && !exitRequested && !hostGone && !endedSession && !guestEnded
+                    && movedTo == null && game.streamRecovery.tryVideoRecovery()) return;
             if (transientFailure && game.streamRecovery.tryAutomaticRecovery()) return;
             final boolean recoveryExhausted = transientFailure && game.recoveryBudgetExhausted;
             final NvConnection connection = game.conn;
@@ -248,6 +252,10 @@ final class GameTerminationFlow {
         if (errorCode == MoonBridge.CLIENT_ERROR_PACKED_444_REFUSED) return "packed_444_refused";
         String key = NightjarSessionJni.terminationTextKey(errorCode);
         return key == null ? "unexpected" : key;
+    }
+
+    private static boolean localVideoFailure(int errorCode) {
+        return errorCode == MoonBridge.CLIENT_ERROR_DECODER || errorCode == MoonBridge.CLIENT_ERROR_VULKAN_RENDERER;
     }
 
     static String terminationMessage(Game game, int errorCode) {
@@ -326,8 +334,7 @@ final class GameTerminationFlow {
                         && NetworkGrace.mayHaveGivenUp(game.prefConfig.networkGraceSeconds, errorCode);
                 boolean needsAction = game.stoppedStreamResumeIntent != null
                         || hostFailure != null
-                        // Its text names the setting to turn off.
-                        || errorCode == MoonBridge.CLIENT_ERROR_VULKAN_RENDERER
+                        || localVideoFailure(errorCode)
                         // Closing after the 10 s this takes looked like the app closing itself (nightjar#366).
                         || (NightjarPolicyJni.recoveryTransportTermination(errorCode)
                                 && game.streamRecovery.waitsForFirstPicture())
@@ -335,6 +342,8 @@ final class GameTerminationFlow {
                                 errorCode, portTestBlocked, graceGaveUp, recoveryExhausted);
                 if (game.foreground && guestText != 0) {
                     game.streamRecovery.showGuestEnded(guestText);
+                } else if (game.foreground && localVideoFailure(errorCode)) {
+                    game.streamRecovery.showVideoFailure(message);
                 } else if (game.foreground && needsAction) {
                     game.streamRecovery.showReconnectDialog(R.string.conn_terminated_title, message);
                 } else if (game.foreground) {

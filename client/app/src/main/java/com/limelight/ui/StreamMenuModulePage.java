@@ -29,6 +29,8 @@ import java.util.Map;
 final class StreamMenuModulePage {
     /** What a page needs of the menu it is part of. */
     interface Host {
+        Options current();
+
         /** A card or row was chosen. */
         void choose(Entry entry);
 
@@ -51,8 +53,9 @@ final class StreamMenuModulePage {
     private TileGrid grid;
     // What each of the model's cards became: a card or a status row. Hotkeys go by the model's order.
     private View[] cells = new View[0];
-    private StepSlider bitrateSlider, volumeSlider;
-    private TextView bitrateShown, volumeShown, audioNote, launchNotice, problems, encoderLoad, dvrSaveNote, dvrRecordNote;
+    private StreamMenuBitrate bitrate;
+    private StepSlider volumeSlider;
+    private TextView volumeShown, audioNote, launchNotice, problems, encoderLoad, dvrSaveNote, dvrRecordNote;
     private boolean problemsReconnectShown;
     // The lines about the picture's colours and the button under each, null for a line without one.
     private final List<TextView> colourTexts = new ArrayList<>();
@@ -61,9 +64,7 @@ final class StreamMenuModulePage {
     private TextView callNote;
     private MaterialButton keepPlayingTile;
     private String hostUpdateShown;
-    private MenuRow bitrateRow, monitorSwitchRow;
-    private TileGrid.Tile startBitrate;
-    private java.util.function.Supplier<CharSequence> startBitrateText;
+    private MenuRow monitorSwitchRow;
     private TileGrid.Tile streamMuteCard, privacyCurtainCard;
     // What Clips shows of Instant Replay's state; null on another page.
     private String dvrShown;
@@ -86,17 +87,16 @@ final class StreamMenuModulePage {
         names.clear();
         grid = null;
         cells = new View[0];
-        bitrateSlider = volumeSlider = null;
-        bitrateShown = volumeShown = audioNote = launchNotice = problems = encoderLoad = dvrSaveNote = dvrRecordNote = null;
+        bitrate = null;
+        volumeSlider = null;
+        volumeShown = audioNote = launchNotice = problems = encoderLoad = dvrSaveNote = dvrRecordNote = null;
         problemsReconnectShown = false;
         colourTexts.clear();
         colourButtons.clear();
         hostUpdateShown = null;
         callNote = null;
         keepPlayingTile = null;
-        bitrateRow = monitorSwitchRow = null;
-        startBitrate = null;
-        startBitrateText = null;
+        monitorSwitchRow = null;
         streamMuteCard = privacyCurtainCard = null;
         dvrShown = frameGenerationShown = null;
         padPresetRowShown = false;
@@ -115,12 +115,16 @@ final class StreamMenuModulePage {
     }
 
     StepSlider bitrateSlider() {
-        return bitrateSlider;
+        return bitrate == null ? null : bitrate.slider;
+    }
+
+    ChoiceButton bitrateSelection() {
+        return bitrate == null ? null : bitrate.selection();
     }
 
     /** The tile under the slider for a bitrate the player set, gone without one; null on a page without the slider. */
     TileGrid.Tile startBitrateTile() {
-        return startBitrate;
+        return bitrate == null ? null : bitrate.start;
     }
 
     StepSlider volumeSlider() {
@@ -259,6 +263,34 @@ final class StreamMenuModulePage {
         return labels.containsKey(id) ? StreamMenuCatalog.label(activity, labels, id) : activity.getString(entry.label);
     }
 
+    /** The small first page reuses the full menu's actions, including their live state and controller labels. */
+    void renderPrimary(List<StreamMenuModel.Cell> primary, Options o, List<Entry> offered,
+                       Map<String, String> labels, boolean capsShown) {
+        if (o.problems != null) problems = view.addProblem(o.problems);
+        if (!android.text.TextUtils.isEmpty(o.launchNotice)) launchNotice = view.addNotice(R.drawable.ic_info, o.launchNotice);
+        if (o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread) {
+            audioNote = view.addNote(view.addGroup(), activity.getString(R.string.stream_audio_unread), false);
+        }
+        grid = view.addCardGrid();
+        for (StreamMenuModel.Cell cell : primary) {
+            Entry entry = StreamMenuCatalog.find(offered, cell.id);
+            if (entry != null) grid.addView(card(entry, name(entry, labels), cell.on, cell.hotkey, capsShown));
+        }
+        Entry more = StreamMenuCatalog.action(Section.QUICK, Item.MORE, R.string.stream_tile_more, R.drawable.ic_glass_more);
+        grid.addView(card(more, activity.getString(more.label), null, null, capsShown));
+        MaterialButton first = (MaterialButton) grid.getChildAt(0);
+        // A stream with no input or media must never start on a way to interrupt it.
+        view.setFirstAction(!primary.isEmpty() && "reconnect".equals(primary.get(0).id)
+                ? (MaterialButton) grid.getChildAt(grid.getChildCount() - 1) : first);
+    }
+
+    boolean primaryNotesMatch(Options o) {
+        return (o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread) == (audioNote != null)
+                && android.text.TextUtils.equals(o.problems, problems == null ? null : problems.getText())
+                && android.text.TextUtils.equals(android.text.TextUtils.isEmpty(o.launchNotice) ? null : o.launchNotice,
+                launchNotice == null ? null : launchNotice.getText());
+    }
+
     void render(ControlCenterModel.Page page, Options o, List<Entry> offered, Map<String, String> labels,
                 List<KeyboardShortcuts.Shortcut> saved, boolean capsShown) {
         boolean quick = ControlCenterModel.QUICK.equals(page.module);
@@ -291,10 +323,20 @@ final class StreamMenuModulePage {
         if (quick && o.role == com.limelight.nvstream.http.NvApp.Role.STREAM && o.hostAudioUnread) {
             audioNote = view.addNote(view.addGroup(), activity.getString(R.string.stream_audio_unread), false);
         }
-        grid = view.addCardGrid();
         cells = new View[page.cards.size()];
+        if (ControlCenterModel.PICTURE.equals(page.module)) {
+            for (int i = 0; i < page.cards.size(); i++) {
+                StreamMenuModel.Cell cell = page.cards.get(i);
+                Entry entry = StreamMenuCatalog.find(offered, cell.id);
+                if (!addBitrate(o, entry, cell.hotkey)) continue;
+                cells[i] = bitrate.value;
+                break;
+            }
+        }
+        grid = view.addCardGrid();
         List<StreamMenuModel.Cell> status = new ArrayList<>();
         for (int at = 0; at < page.cards.size(); at++) {
+            if (cells[at] != null) continue;
             StreamMenuModel.Cell cell = page.cards.get(at);
             TileGrid.Tile card;
             if (cell.kind == StreamMenuModel.Cell.Kind.SHORTCUT) {
@@ -451,8 +493,8 @@ final class StreamMenuModulePage {
     }
 
     /**
-     * The page of a split screen's side, as desktop Nightjar's: who plays where, which leads on, the share of the bitrate, and as
-     * tiles what is done at once, the layout's switch and the side's end.
+     * The selected side shares the regular Leave and Quit game controls in the footer.
+     * This keeps the same confirmation when the game is set to quit on leave.
      */
     private void addSplit(StreamMenu.Split split, boolean capsShown) {
         Entry players = StreamMenuCatalog.action(Section.HOST, Item.SPLIT_SELECTOR, R.string.split_screen_who_plays_where, R.drawable.ic_gamepad);
@@ -475,19 +517,15 @@ final class StreamMenuModulePage {
         MenuRow microphone = addSplitSound(sound, Item.SPLIT_MICROPHONE, R.string.stream_microphone, R.drawable.ic_mic, split.microphone);
         if (split.microphoneOn) above = microphone;
         else microphone.setEnabled(false);
-        TileGrid tiles = view.addCardGrid();
         if (split.layoutLabel != 0) {
+            TileGrid tiles = view.addCardGrid();
             Entry layout = StreamMenuCatalog.action(Section.HOST, Item.SPLIT_LAYOUT, split.layoutLabel, R.drawable.ic_split_screen);
             TileGrid.Tile across = card(layout, activity.getString(split.layoutLabel), null, null, capsShown);
             tiles.addView(across);
-            // Down from a row as wide as both tiles never lands on what ends the side.
+            // Down from the last active row reaches Layout before the footer.
             across.setId(View.generateViewId());
             (above == null ? slider : above).setNextFocusDownId(across.getId());
         }
-        Entry end = StreamMenuCatalog.action(Section.HOST, Item.SPLIT_END, R.string.split_screen_end_side, R.drawable.ic_stop);
-        TileGrid.Tile ending = view.addEndingCard(tiles, R.drawable.ic_stop, activity.getString(R.string.split_screen_end_side));
-        host.put(end, ending);
-        ending.setOnClickListener(pressed -> host.choose(end));
     }
 
     /** The shown side's sound output or microphone, leading on to its choices. */
@@ -499,39 +537,19 @@ final class StreamMenuModulePage {
         return row;
     }
 
-    private void addBitrateSlider(Options o) {
-        if (bitrateSlider != null || o.bitrateKbps <= 0 || o.bitrateChange == null) return;
-        TextView[] shown = new TextView[1];
-        bitrateSlider = BitrateSlider.inline(context, o.bitrateKbps, o.bitratePyroWave, text -> {
-            if (shown[0] != null) shown[0].setText(text);
-            if (bitrateRow != null) bitrateRow.setValue(text);
-        }, o.bitrateChange);
-        BitrateSlider.limit(bitrateSlider, o.bitrateLimitKbps);
-        shown[0] = view.addSliderCard(activity.getString(R.string.stream_bitrate), BitrateSlider.text(activity, o.bitrateKbps), bitrateSlider);
-        // Why the slider ends there: more is a matter of the limit, not of this stream.
-        if (o.bitrateLimitKbps > 0) view.addNotice(R.drawable.ic_info, BitrateSlider.limitText(activity, o.bitrateLimitKbps));
-        bitrateShown = shown[0];
-        bitrateSlider.setEnabled(!o.bitrateWaiting);
-        if (o.startBitrateText == null || o.startBitrateKeep == null) return;
-        startBitrateText = o.startBitrateText;
-        startBitrate = view.addPassingTile("", null);
-        startBitrate.setOnClickListener(pressed -> {
-            o.startBitrateKeep.run();
-            showStartBitrate();
-        });
-        showStartBitrate();
+    boolean addBitrate(Options o, Entry entry, String hotkey) {
+        if (entry == null || (entry.item != Item.BITRATE && entry.item != Item.RATE_CHANGE)
+                || o.bitrateKbps <= 0 || o.bitrateChange == null || bitrate != null) return false;
+        bitrate = new StreamMenuBitrate(context, view, host, o, entry, hotkey);
+        return true;
     }
 
-    /** Pressed, the tile stays and says what it did, so the focus keeps its place. */
+    void refreshBitrate(Options o, boolean answered) {
+        if (bitrate != null) bitrate.refresh(o, answered);
+    }
+
     void showStartBitrate() {
-        if (startBitrate == null) return;
-        CharSequence text = startBitrateText.get();
-        if (text == null && startBitrate.hasFocus() && bitrateSlider != null) bitrateSlider.requestFocus();
-        startBitrate.setVisibility(text == null ? View.GONE : View.VISIBLE);
-        if (text == null || android.text.TextUtils.equals(text, startBitrate.getText())) return;
-        boolean offers = android.text.TextUtils.equals(text, activity.getString(R.string.stream_bitrate_keep));
-        startBitrate.setIconResource(offers ? R.drawable.ic_speed : R.drawable.ic_check);
-        ControlCenterCards.write(startBitrate, text, null);
+        if (bitrate != null) bitrate.showStart();
     }
 
     private void addVolumeSlider(Options o) {
@@ -689,13 +707,6 @@ final class StreamMenuModulePage {
         if (status.isEmpty()) return;
         // Its facts stand on the PC's own row where there is one.
         boolean nativeOffered = StreamMenuCatalog.find(offered, StreamMenuCatalog.id(Item.NATIVE_PAGE)) != null;
-        boolean quality = false;
-        for (StreamMenuModel.Cell cell : status) {
-            quality |= cell.id.equals(StreamMenuCatalog.id(Item.BITRATE)) || cell.id.equals(StreamMenuCatalog.id(Item.RATE_CHANGE));
-        }
-        if (quality && o.bitrateKbps > 0 && o.bitrateChange != null) {
-            addBitrateSlider(o);
-        }
         LinearLayout group = view.addRowGroup();
         String facts = o.connection == null ? null : o.connection.summary(activity);
         for (StreamMenuModel.Cell cell : status) {
@@ -704,11 +715,10 @@ final class StreamMenuModulePage {
             // The stream's facts stand on the PC's own row where there is one, else on the overlay's: once in the menu.
             if (entry.item == Item.NATIVE_PAGE || (entry.item == Item.OVERLAY_PAGE && !nativeOffered)) value = facts;
             // The rate-change row opens the frame-rate dialog; a host without it only has the bitrate row (nightjar #134).
-            else if (entry.item == Item.RATE_CHANGE && o.streamFps > 0) value = o.streamFps + " FPS";
+            else if (entry.item == Item.RATE_CHANGE && o.streamFps > 0) value = o.streamFps + " fps";
             else if (entry.item == Item.BITRATE && o.bitrateKbps > 0) value = BitrateSlider.text(activity, o.bitrateKbps);
             MenuRow row = view.addStatusRow(group, name(entry, labels), value,
                     cell.hotkey == null ? null : cell.hotkey.toUpperCase(Locale.ROOT));
-            if (entry.item == Item.BITRATE) bitrateRow = row;
             host.put(entry, row);
             row.setOnClickListener(pressed -> host.choose(entry));
             cells[page.cards.indexOf(cell)] = row;
@@ -717,12 +727,7 @@ final class StreamMenuModulePage {
 
     /** The stream's bitrate while the page is open: the slider and the bitrate row show it, without sending anything. */
     void showBitrate(int kbps, boolean usable) {
-        if (bitrateSlider == null || kbps <= 0) return;
-        bitrateSlider.setEnabled(usable);
-        BitrateSlider.moveTo(bitrateSlider, kbps);
-        String text = BitrateSlider.text(activity, kbps);
-        if (bitrateShown != null) bitrateShown.setText(text);
-        if (bitrateRow != null) bitrateRow.setValue(text);
+        if (bitrate != null) bitrate.showRate(kbps, usable);
     }
 
     /** The encoder's load as the PC says it now. */

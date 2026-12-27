@@ -90,17 +90,14 @@ fn couch_menu_model_changes_go_out_as_native_api_changes() {
 #[test]
 fn couch_menu_model_working_and_failures() {
     let mut run = Run::new(snapshot());
-    run.focus("Disconnect");
-    assert_eq!(run.nav(Nav::Accept), None, "Disconnect needs a confirm");
+    run.focus("Leave");
+    assert_eq!(run.nav(Nav::Accept), None, "Leave needs a confirm");
     assert_eq!(run.nav(Nav::Accept), Some(Action::Disconnect));
     assert!(run.menu.busy());
-    assert_eq!(
-        run.focused(),
-        "Disconnect (game keeps running) | Working..."
-    );
+    assert_eq!(run.focused(), "Leave | Working...");
     assert_eq!(run.nav(Nav::Accept), None, "accepts wait for the action");
     assert_eq!(run.nav(Nav::Down), None, "focus moves wait too");
-    assert!(run.focused().starts_with("Disconnect"), "nothing queued");
+    assert!(run.focused().starts_with("Leave"), "nothing queued");
     assert_eq!(run.nav(Nav::Right), None);
     assert_eq!(run.nav(Nav::Back), None, "Back cannot cancel mid-action");
     run.menu
@@ -118,7 +115,7 @@ fn couch_menu_model_working_and_failures() {
         "until the next action"
     );
     run.nav(Nav::Up);
-    assert_eq!(run.nav(Nav::Accept), None, "Disconnect arms again");
+    assert_eq!(run.nav(Nav::Accept), None, "Leave arms again");
     assert!(run.nav(Nav::Accept).is_some());
     assert_eq!(run.message(), "");
 }
@@ -140,9 +137,9 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
         let [x, y, w, h] = row(label);
         [x + w / 2, y + h / 2]
     };
-    let disconnect = middle("Disconnect");
+    let disconnect = middle("Leave");
     assert_eq!(run.nav(at(disconnect)), None, "a first tap only focuses");
-    assert!(run.focused().starts_with("Disconnect"));
+    assert!(run.focused().starts_with("Leave"));
     assert_eq!(
         run.nav(at(disconnect)),
         None,
@@ -172,7 +169,7 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
         "a note belongs to its row"
     );
     run.menu.finish(Ok(()));
-    let end = middle("End session");
+    let end = middle("Leave and restore PC");
     assert_eq!(run.nav(at(end)), None, "first tap focuses");
     assert_eq!(run.nav(at(end)), None, "second tap arms");
     assert_eq!(
@@ -183,7 +180,7 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
     run.menu.finish(Ok(()));
     let focused = run.focused();
     assert_eq!(run.nav(at([60, 40])), None, "the title is no row");
-    let gap = [x + 40, row("End session")[1] - 4];
+    let gap = [x + 40, row("Leave and restore PC")[1] - 4];
     assert_eq!(run.nav(at(gap)), None, "nor is the space between groups");
     assert_eq!(run.focused(), focused);
 }
@@ -346,7 +343,7 @@ fn couch_menu_model_pc_commands_run_by_index_after_a_confirm() {
     let rows = run.rows();
     let at = |label: &str| rows.iter().position(|row| row.starts_with(label));
     assert!(at("Night mode") < at("Lock PC"));
-    assert!(at("Desktop pet") < at("Disconnect"));
+    assert!(at("Desktop pet") < at("Leave"));
     run.focus("Desktop pet");
     assert_eq!(run.focused(), "Desktop pet | Run");
     assert_eq!(run.nav(Nav::Accept), None, "a command needs a confirm");

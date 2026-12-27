@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import Button from '../components/Button.svelte';
   import Disclosure from '../components/Disclosure.svelte';
@@ -81,13 +82,13 @@
   };
   $effect(() => {
     if (start) {
-      const moved = FROM_START[location.hash.slice(1)];
+      const moved = FROM_START[route.hash.slice(1)];
       if (moved) navigate(`/settings/${moved}`, { replace: true });
       return;
     }
-    const moved = linked ? null : movedAnchor(active.id, location.hash.slice(1));
+    const moved = linked ? null : movedAnchor(active.id, route.hash.slice(1));
     if (moved) navigate(`/settings/${moved.tab}${route.search}#${moved.anchor}`, { replace: true });
-    else if (section !== active.id || route.path === '/settings') navigate(`/settings/${active.id}${route.search}${location.hash}`, { replace: true });
+    else if (section !== active.id || route.path === '/settings') navigate(`/settings/${active.id}${route.search}${route.hash}`, { replace: true });
   });
 
   /** What the host has stored; null until loaded. */
@@ -141,7 +142,6 @@
   const defaults: ReadonlyMap<string, Setting> = $derived(new Map(described.map((setting) => [setting.key, setting])));
   // Encoder, NVIDIA and virtual display settings follow what this PC can run.
   const values = $derived(withHostGates(currentValues(described, edits, config), session.metadata));
-  const hasCoverApiKey = $derived(Boolean(String(values.steamgriddb_api_key ?? '').trim()));
   const changes = $derived(stored ? computeChanges(defaults, edits, stored) : {});
   const presetProblem = $derived(presetNotice(has(edits, PRESET) ? edits[PRESET] : config[PRESET]));
   /** Settings the preset covers that have a value of their own, even one equal to the preset's. */
@@ -189,7 +189,7 @@
     tabLayout(
       active.id,
       described.filter((setting) => !setting.partOf),
-      { changed: asked, visible: reachable, revealed: new Set(Object.keys(launcherOpen).filter((name) => launcherOpen[name])) },
+      { changed: asked, visible: reachable, requested: linked?.key, revealed: new Set(Object.keys(launcherOpen).filter((name) => launcherOpen[name])) },
     ),
   );
   const debugGroup = $derived(layout.groups.find((group) => group.name === DEBUG_GROUP));
@@ -270,14 +270,14 @@
   // A link to a section (#updates) opens and shows that section; hidden settings fall back to search.
   let jumped = '';
   $effect(() => {
-    const target = route.path + route.search;
+    const target = route.path + route.search + route.hash;
     // Back on Essentials, the same link may be followed again.
     if (start) jumped = '';
     if (stored === null || start || section !== active.id || jumped === target) return;
     jumped = target;
     const key = new URLSearchParams(route.search).get('setting');
     if (!key) {
-      const anchor = location.hash.slice(1);
+      const anchor = route.hash.slice(1);
       const launcherGroup = page.findAnchorLauncherGroup(anchor, active.id, described);
       if (launcherGroup) launcherOpen[launcherGroup] = true;
       const name = anchor && sections.find((candidate) => groupAnchor(candidate) === anchor);
@@ -532,7 +532,6 @@
     fixed={model.fixed}
     pnp={model.pnp}
     daily={model.daily}
-    {hasCoverApiKey}
     place={browsingResults ? placeOf(setting).group : ''}
     also={searching ? foundAs(setting, categoriesOf(setting), words) : undefined}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
@@ -677,13 +676,13 @@
     <div class="content" bind:this={contentElement} tabindex="-1">
       {#if loadError}
         <div class="notice danger load-error" role="alert">
-          <span>{stored ? 'Could not refresh the settings' : 'Could not load the settings'}: {loadError}</span>
+          <FailureText title={stored ? 'Could not refresh the settings.' : 'Could not load the settings.'} detail={loadError} />
           <Button size="sm" onclick={load}>Retry</Button>
         </div>
       {/if}
       {#if metadataError}
         <div class="notice warn load-error" role="alert">
-          <span>Couldn't refresh this PC's details ({metadataError}). Settings that depend on this PC's hardware may be hidden or listed from the last answer.</span>
+          <FailureText title="Some settings may be unavailable because the PC did not respond." detail={metadataError} />
           <Button size="sm" onclick={loadMetadata}>Retry</Button>
         </div>
       {/if}
@@ -709,7 +708,7 @@
           {otherKeys}
         />
       {:else if start}
-        <h2 class="visually-hidden">Essentials</h2>
+        <h2 class="visually-hidden">Quick settings</h2>
         <Essentials settings={essentials} {cautions} {values} row={essential} />
       {:else}
         <h2 class="visually-hidden">{active.label}</h2>

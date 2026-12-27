@@ -1,4 +1,4 @@
-//! Settings opens on Essentials, a view over the main controls from Video, Display, Controller and Audio.
+//! Settings opens on Quick settings, grouping everyday choices by what they change.
 //! The list of sections sits beside the rows; on a narrow window it comes first and leads to a page per
 //! section (`narrow`). Each section shows its main rows first, as
 //! Android's `settings_tiers.xml` lists them, then a "More settings" fold over the
@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::config::FramePacing;
-use nightjar_policy::choices::{BackButton, LowerBitrate, Roaming, SystemKeys};
+use nightjar_policy::choices::{BackButton, BitrateMode, LowerBitrate, Roaming, SystemKeys};
 use nightjar_policy::controllers::Controllers;
 use nightjar_policy::open_play::StartScreen;
 use nightjar_policy::presets::{self, Preset};
@@ -20,7 +20,7 @@ use nightjar_policy::stream_menu::{Hotkey, NO_TILE};
 
 mod essentials;
 mod shortcut_pages;
-use essentials::ESSENTIALS;
+use essentials::QUICK_SETTINGS;
 pub(super) use shortcut_pages::{RowAct, more_button};
 
 pub(super) const STREAM_RESET_LINK: &str = "stream-reset-link";
@@ -30,10 +30,9 @@ pub(super) const PACE_TEST_LINK: &str = "pace-test-link";
 /// The field for the player's SteamGridDB key, which "Choose picture" leads to.
 pub(super) const COVER_KEY_LINK: &str = "cover-key-link";
 
-/// The settings sections in the order Android lists them (App only on the main settings). Recommended is
-/// the simple layer (SimpleProfile): three plain choices over the settings the other sections hold.
+/// Quick settings has its own simple choices and borrows rows from the full sections below.
 pub(super) const SETTINGS_SECTIONS: [&str; SECTION_COUNT] = [
-    en("Recommended"),
+    QUICK_SETTINGS,
     en("Video"),
     en("Display & image"),
     en("Controller"),
@@ -41,7 +40,7 @@ pub(super) const SETTINGS_SECTIONS: [&str; SECTION_COUNT] = [
     en("Audio"),
     en("Streaming"),
     en("App"),
-    en("Advanced"),
+    en("Expert"),
     en("Debug"),
 ];
 /// How many sections there are; Controller is the controller editor, every controller setting in one place.
@@ -51,7 +50,7 @@ pub(super) const SECTION_COUNT: usize = 10;
 /// other sections under them, as Android's overview does (`StreamSettings.RAIL_FOLDED`). A PC's,
 /// game's or profile's settings list every section they have: they are the detail already.
 pub(super) const RAIL_MAIN: [&str; 5] = [
-    en("Recommended"),
+    QUICK_SETTINGS,
     en("Controller"),
     en("Mouse & keyboard"),
     en("Audio"),
@@ -61,7 +60,7 @@ pub(super) const RAIL_MAIN: [&str; 5] = [
 /// Whether this section's entry sits behind "More settings" on the main settings. An Apple TV
 /// lists every section: a fold is one more stop for the remote, and its few sections fit.
 pub(super) fn rail_folded(section: &str) -> bool {
-    !cfg!(target_os = "tvos") && section != ESSENTIALS && !RAIL_MAIN.contains(&section)
+    !cfg!(target_os = "tvos") && !RAIL_MAIN.contains(&section)
 }
 
 /// Shared default [`Settings`] instance so per-frame settings rendering and diff checks never
@@ -105,16 +104,10 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[
         &["width", "height", "native_scale"],
         &["fps"],
-        &["bitrate_kbps"],
+        &["bitrate_kbps", "lower_bitrate"],
         &["hdr"],
         &["hdr_max_brightness"],
-        &["lower_bitrate"],
         &["mobile_bitrate_kbps"],
-        &["codec"],
-        &["hdr_format"],
-        &["prefer_yuv444"],
-        &["sdr_10bit"],
-        &["native_decoders"],
         &["frame_warp"],
         &["motion_cover"],
         &["frame_generation"],
@@ -194,7 +187,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["pointer_region_lock"],
         &["mouse_speed"],
         &["mouse_nav_buttons"],
-        &["native_touchpad"],
+        &["native_touchpad", "exclusive_trackpad"],
         &["keyboard_follows_text_fields"],
         &["clipboard_sync"],
         &["capture_system_keys", "system_keys_fullscreen_only"],
@@ -267,8 +260,13 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["reduce_motion"],
     ],
     &[
+        &["codec"],
+        &["hdr_format"],
+        &["prefer_yuv444"],
+        &["sdr_10bit"],
         &["graphics_card"],
         &["renderer"],
+        &["native_decoders"],
         &["display_output"],
         &["steamos_dock_vrr_recovery"],
         &["mcp_troubleshooting_enabled"],
@@ -351,6 +349,7 @@ const TEST_PC_W: f32 = 150.0;
 
 mod advanced_sections;
 mod assist_card;
+mod bitrate;
 mod choices;
 pub(super) mod controller_section;
 mod controls_sections;
@@ -414,8 +413,8 @@ use choices::{
     controllers_name, decoder_name, emulated_controller_matches, enhancement_choice,
     lower_bitrate_name, mouse_name, no_results, not_used_with, nothing_customized,
     offers_extended_emulated_controllers, picked_keys, roaming_name, scrolling_name,
-    sharp_color_name, short_edge_name, system_keys_name, video_position_name, vrr_choice_name,
-    window_name,
+    sharp_color_name, short_edge_name, system_keys_name, trackpad_name, video_position_name,
+    vrr_choice_name, window_name,
 };
 use frame::Form;
 use row::{LayerState, PreviewSlot, settings_row};
@@ -482,6 +481,8 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) confirm_reset: &'a mut bool,
     pub(super) test_pc: &'a mut Option<u64>,
     pub(super) game_info_keys: &'a mut nightjar_policy::game_info::job::Keys,
+    pub(super) show_steamgriddb: bool,
+    pub(super) show_igdb: bool,
     pub(super) links: &'a mut Vec<(&'static str, Response)>,
     pub(super) reset_all: bool,
     pub(super) reset_stream: bool,
@@ -636,13 +637,10 @@ impl Launcher {
         let debug = self.settings_view.section == en("Debug")
             || self.settings_view.listing()
             || debug_listed(&self.settings, layered.then_some(&self.edit_overrides));
-        let sections: Vec<&'static str> = (!layered)
-            .then_some(ESSENTIALS)
+        let sections: Vec<&'static str> = SETTINGS_SECTIONS
             .into_iter()
-            .chain(SETTINGS_SECTIONS)
             .filter(|s| {
-                !(layered && (*s == "App" || *s == "Recommended" || *s == "Advanced"))
-                    && (debug || *s != en("Debug"))
+                !(layered && (*s == "App" || *s == QUICK_SETTINGS)) && (debug || *s != en("Debug"))
             })
             .filter(|s| !(self.tv && tv::hides_section(s)))
             .collect();
@@ -662,11 +660,11 @@ impl Launcher {
                 .is_some_and(|last| last + 1 < ui.ctx().cumulative_frame_nr())
         {
             // A fresh tab visit starts at the defaults. Explicit links and Back keep their destination.
-            self.settings_view.open(ESSENTIALS);
+            self.settings_view.open(QUICK_SETTINGS);
             self.settings_view.page_open = false;
         }
         if !sections.contains(&self.settings_view.section) {
-            // A page opened anew starts on its first section: Essentials on the main settings, the
+            // A page opened anew starts on its first section: Quick settings on the main settings, the
             // few choices most people need, and Video on a PC's, game's or profile's.
             self.settings_view.section = sections[0];
         }
@@ -870,8 +868,7 @@ impl Launcher {
         }
         // Android's Presets, under the section's title and above the rows they change; a PC's,
         // game's or profile's settings, a search and "Customized only" have none.
-        if !layered && !self.settings_view.listing() && preset_section(self.settings_view.section)
-        {
+        if !layered && !self.settings_view.listing() && preset_section(self.settings_view.section) {
             self.presets_row(&mut column);
             // A card of its own: the rows' group would otherwise join it.
             column.add_space(space::L);
@@ -1269,7 +1266,7 @@ impl Launcher {
         let own = match self.screen {
             Screen::HostSettings(_) => en("For this PC"),
             Screen::ProfileSettings(_) => en("In this profile"),
-            _ => en("For this game"),
+            _ => en("Custom for this game"),
         };
         let style = crate::glyphs::Style::of(view.pads);
         // Coming back from a sub-page, the link that opened it takes focus instead.
@@ -1364,6 +1361,14 @@ impl Launcher {
         let (custom_size_on, custom_fps_on) = (&mut self.custom_size, &mut self.custom_fps);
         let confirm_reset = &mut self.settings_view.confirm_reset;
         let test_pc = &mut self.settings_view.test_pc;
+        let requested = |provider: &str| {
+            self.settings_view
+                .query
+                .split_whitespace()
+                .any(|w| w.eq_ignore_ascii_case(provider))
+        };
+        let show_steamgriddb = self.picture_waits.is_some() || requested("SteamGridDB");
+        let show_igdb = requested("IGDB");
         let game_info_keys = &mut self.game_info_keys;
         let s = if layered {
             &mut self.edit_settings
@@ -1437,6 +1442,8 @@ impl Launcher {
                 confirm_reset,
                 test_pc,
                 game_info_keys,
+                show_steamgriddb,
+                show_igdb,
                 links: &mut links,
                 reset_all,
                 reset_stream: false,
@@ -1650,7 +1657,7 @@ impl Launcher {
         }
     }
 
-    /// Use the current screen's capabilities, as a choice in the Recommended section would.
+    /// Use the current screen's capabilities, as a choice in Quick settings would.
     pub(super) fn reset_stream_settings(&mut self, commands: &mut Vec<Command>) {
         if self.screen != Screen::Settings {
             return;

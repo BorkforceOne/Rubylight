@@ -24,17 +24,10 @@ test('the step follows the host: a code, a PIN request that waits, a device that
   assert.equal(steps.pairingStage({ sent: true }), 'confirm', 'PIN delivery is not pairing');
   assert.equal(steps.pairingStage({ pending: ['Steam Deck'], off: true }), 'code', 'no PIN is taken while pairing is off');
   assert.equal(steps.pairingStage({ pending: ['Steam Deck'], welcome: 'Pixel 9' }), 'ready');
-  assert.deepEqual(steps.pairingSteps('code').map(step => step.state), ['now', 'next', 'next']);
-  assert.deepEqual(steps.pairingSteps('confirm').map(step => step.state), ['done', 'now', 'next']);
-  assert.deepEqual(steps.pairingSteps('ready').map(step => step.state), ['done', 'done', 'done']);
-  assert.deepEqual(steps.pairingSteps('code').map(step => step.title), ['Start pairing', 'Confirm device', 'Paired']);
-  // While pairing is off no code shows, so no step is the current one.
-  assert.deepEqual(steps.pairingSteps('code', true).map(step => step.state), ['next', 'next', 'next']);
-  assert.deepEqual(steps.pairingSteps('ready', true).map(step => step.state), ['done', 'done', 'done']);
 });
 
 test('one sentence says what to do now, and never shows an address', () => {
-  assert.match(steps.pairingLead({ qr: true }), /In Nightjar, scan the QR code or choose this PC to get a PIN/);
+  assert.equal(steps.pairingLead({ qr: true }), 'Scan the QR code with Nightjar.');
   assert.match(steps.pairingLead({ qr: false }), /Nightjar, Moonlight or Artemis to get a PIN/);
   assert.match(steps.pairingLead({ off: true, qr: true }), /^Pairing is off/);
   assert.match(steps.pairingLead({ pending: ['Steam Deck'] }), /PIN only if you recognize the device/);
@@ -46,18 +39,16 @@ test('one sentence says what to do now, and never shows an address', () => {
   }
 });
 
-test('the rail marks the current step and reads done steps as done', () => {
+test('one live instruction replaces the step rail and keeps names beside the request', () => {
   const out = render(Cinema, { props: { facts: { pending: ['Steam Deck'], qr: true }, children: () => {} } }).body;
-  assert.match(out, /<ol class="rail[^"]*" aria-label="Pairing steps">/);
-  assert.equal((out.match(/aria-current="step"/g) ?? []).length, 1);
-  assert.match(out, /aria-current="step"[^>]*>[\s\S]*?Confirm device/);
-  assert.match(out, /Start pairing(?:<!--[^>]*-->)*<span class="visually-hidden[^"]*">: done<\/span>/);
+  assert.doesNotMatch(out, /<ol|aria-current="step"|Scan the QR code/);
+  assert.match(out, /role="status"/);
   assert.match(out, /Enter the four-digit PIN/);
   assert.doesNotMatch(out, /Steam Deck/, 'device names stay with their source addresses');
   const ready = render(Cinema, { props: { facts: { welcome: 'Pixel 9' }, children: () => {} } }).body;
   assert.match(ready, /Pixel 9 is paired\./);
   assert.doesNotMatch(ready, /aria-current="step"/);
-  assert.equal((ready.match(/: done</g) ?? []).length, 3);
+  assert.doesNotMatch(ready, /Enter the four-digit PIN|Scan the QR code/);
 });
 
 test('the one-time QR code keeps its contrast and countdown', () => {
@@ -93,7 +84,7 @@ test('access is a choice of tier cards: one radio group, the recommended one mar
   assert.equal((out.match(/class="choice[^"]*\bon\b/g) ?? []).length, 1);
   assert.match(out, /Play games[\s\S]*?Recommended/);
   for (const label of ['Play games', 'Watch only', 'Everything']) assert.match(out, new RegExp(label));
-  assert.match(out, /Everything[\s\S]*Work access requires separate permission in Workstations/);
+  assert.match(out, /Everything[\s\S]*Work needs separate permission/);
   const custom = render(AccessChoice, { props: { value: 'custom', legend: 'Access', custom: true, onchange: () => {} } }).body;
   assert.equal((custom.match(/type="radio"/g) ?? []).length, 4);
   assert.doesNotMatch(custom, /Recommended/);

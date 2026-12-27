@@ -61,8 +61,7 @@ const page = (item: NavItem, detail?: string): Entry => ({
 export const PAGES: readonly Entry[] = [
   ...primary.map((item) => page(item)),
   ...advanced.map((item) => page(item, 'Advanced')),
-  { id: 'page:/library/import', label: 'Add games', detail: 'Games', icon: 'plus', href: '/library/import', keywords: 'import launcher library' },
-  { id: 'page:/library/new', label: 'Add a program', detail: 'Games', icon: 'plus', href: '/library/new', keywords: 'manually app command exe' },
+  { id: 'page:/library/import', label: 'Add games', detail: 'Games', icon: 'plus', href: '/library/import', keywords: 'import launcher library manually app program command exe' },
 ];
 
 /** The link that opens a setting's row in Settings, on whichever tab holds it. */

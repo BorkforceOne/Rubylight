@@ -36,6 +36,10 @@ fn main() {
             .unwrap_or_else(|e| {
                 panic!("embed the icon and manifest (needs windres or rc.exe on PATH): {e}")
             });
+    } else if target_os == "ios" {
+        // Nightjar still runs on iOS 16.0, before ActivityKit was present.
+        println!("cargo:rustc-link-arg-bins=-Wl,-weak_framework,ActivityKit");
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,/usr/lib/swift");
     } else if target_os == "linux" {
         // The Linux package ships FFmpeg in lib/ beside the executable; the run path finds it
         // there, whatever FFmpeg the machine has.

@@ -265,6 +265,9 @@ fn the_way_to_the_key_comes_back_to_the_dialog() {
     let fake = found();
     fake.key.lock().unwrap().clear();
     let mut f = opened(page(PLAYED_GAME, Some(&fake)));
+    assert!(!shows(&f, "Add the key"));
+    click_text(&mut f, "SteamGridDB");
+    f.settle();
     click_text(&mut f, "Add the key");
     f.settle();
     assert!(f.l.screen == Screen::Settings && f.no_dialog());
@@ -275,6 +278,8 @@ fn the_way_to_the_key_comes_back_to_the_dialog() {
     assert!(matches!(f.l.screen, Screen::Game { .. }) && f.no_dialog());
 
     let mut f = opened(f);
+    click_text(&mut f, "SteamGridDB");
+    f.settle();
     click_text(&mut f, "Add the key");
     f.settle();
     *fake.key.lock().unwrap() = "key".into();

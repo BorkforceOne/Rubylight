@@ -12,6 +12,9 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+#[cfg(any(target_os = "macos", test))]
+mod exclusive;
+
 use nightjar_core::input::packets::touchpad;
 pub use nightjar_core::input::touchpad::{Frame, Gesture, RawContact, Tracker, Transport};
 use sdl3_sys::everything::*;
@@ -149,6 +152,8 @@ type Source = trackpad::Trackpad;
 #[derive(Default)]
 pub struct Touchpad {
     pub tracker: Tracker,
+    #[cfg(target_os = "macos")]
+    exclusive: exclusive::Capture<exclusive::Tap>,
     gesture: Gesture,
     /// The mouse mode of the last pump, so a change lifts everything.
     absolute: bool,
@@ -193,8 +198,48 @@ const NOTCHED_WHEELS: bool = !cfg!(any(
 ));
 
 impl super::Streaming {
+    #[cfg(target_os = "macos")]
+    fn swipes_refused(&mut self) {
+        self.show_toast(crate::strings::tr(
+            "macOS kept its swipes, but the PC still receives trackpad touches.",
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn release_trackpad(&mut self) {
+        let pad = &mut self.touchpad;
+        let (revoked, outs) = pad.exclusive.release(
+            exclusive::Tap::disabled,
+            pad.source.as_mut(),
+            &mut pad.gesture,
+            &mut pad.tracker,
+        );
+        if let Some(transport) = pad.transport
+            && !outs.is_empty()
+        {
+            let _ = self.session.input(|q| transport.send(outs, q));
+        }
+        if revoked {
+            self.swipes_refused();
+        }
+    }
+
     /// Sends what the touchpad did since the last call; called after each round of events.
     pub fn pump_touchpad(&mut self, window: *mut SDL_Window) {
+        #[cfg(target_os = "macos")]
+        {
+            let wants_swipes = self.settings.native_touchpad
+                && self.settings.exclusive_trackpad
+                && self.touchpad.transport.is_some()
+                && route(self.captured, self.focused, self.absolute) == Route::All;
+            if self.touchpad.exclusive.set(
+                wants_swipes,
+                || exclusive::Tap::acquire(window),
+                exclusive::Tap::disabled,
+            ) {
+                self.swipes_refused();
+            }
+        }
         if !self.settings.native_touchpad {
             if let Some(transport) = self.touchpad.transport.take() {
                 let outs = self.touchpad.gesture.cancel(&mut self.touchpad.tracker);
@@ -222,9 +267,17 @@ impl super::Streaming {
                 self.touchpad.started = true;
                 let transport = Transport::of(self.session.input(|q| q.feature_flags()));
                 match transport {
-                    None => eprintln!(
-                        "nightjar: touchpad gestures stay a mouse: the PC takes no touchpad contacts"
-                    ),
+                    None => {
+                        eprintln!(
+                            "nightjar: touchpad gestures stay a mouse: the PC takes no touchpad contacts"
+                        );
+                        #[cfg(target_os = "macos")]
+                        if self.settings.exclusive_trackpad {
+                            self.show_toast(crate::strings::tr(
+                                "This PC only supports the trackpad as a mouse.",
+                            ));
+                        }
+                    }
                     Some(transport) => match Source::install(window) {
                         Ok(source) => {
                             self.touchpad.source = Some(source);

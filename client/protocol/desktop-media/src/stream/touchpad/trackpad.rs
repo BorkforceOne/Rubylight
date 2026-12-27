@@ -141,6 +141,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_swap_releases_the_tap_and_contacts_without_another_pump() {
+        use super::super::{Gesture, Tracker, exclusive::Capture};
+        use nightjar_core::input::{packets::touch_event, touchpad::Out};
+        use std::{rc::Rc, time::Instant};
+
+        let guard = Rc::new(());
+        let mut capture = Capture::default();
+        assert!(!capture.set(true, || Some(guard.clone()), |_| false));
+        let mut pad = Trackpad::default();
+        pad.touch(SDL_EVENT_FINGER_DOWN, 1, 0.1, 0.2, 0.3);
+        pad.button(true);
+        let Some(Event::Frame(frame)) = pad.take().pop() else {
+            panic!("expected a touch")
+        };
+        let mut tracker = Tracker::default();
+        let mut gesture = Gesture::default();
+        tracker.frame(frame, Instant::now());
+        assert!(tracker.touching());
+        // A second finger arrives locally just before the other PC opens its menu.
+        pad.touch(SDL_EVENT_FINGER_DOWN, 2, 0.5, 0.6, 0.7);
+        let (revoked, outs) =
+            capture.release(|_| false, Some(&mut pad), &mut gesture, &mut tracker);
+        assert!(!revoked);
+        assert_eq!(Rc::strong_count(&guard), 1);
+        assert!(!pad.touching() && pad.take().is_empty());
+        assert!(!tracker.touching());
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Contacts { contacts, buttons: 0, .. }]
+                if contacts.len() == 1 && contacts[0].event == touch_event::CANCEL
+        ));
+
+        // A later refusal must survive the next release without another prompt.
+        assert!(capture.set(true, || None, |_| false));
+        let (revoked, outs) =
+            capture.release(|_| false, Some(&mut pad), &mut gesture, &mut tracker);
+        assert!(!revoked && outs.is_empty());
+        assert!(!capture.set(true, || panic!("do not reclaim"), |_| false));
+    }
+
+    #[test]
     fn fingers_gather_into_one_frame_per_pump() {
         let mut t = Trackpad::default();
         assert!(t.take().is_empty());

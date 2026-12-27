@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The Stream page's guests (docs/browser-guests.md): invite links, who watches, kick and
   // revoke. A link's token is shown once, right after it is made: the host keeps only its hash.
   import { onDestroy, onMount } from 'svelte';
@@ -101,7 +102,7 @@
     roomOptions
       .filter((o) => o.codec === roomChoice?.codec)
       .sort((a, b) => a.width * a.height - b.width * b.height)
-      .map((o) => ({ value: `${o.width}x${o.height}`, label: `${o.width}×${o.height}` })),
+      .map((o) => ({ value: `${o.width}x${o.height}`, label: `${o.width} × ${o.height}` })),
   );
   const roomRateOptions = $derived(
     (roomOptions.find((o) => o.codec === roomChoice?.codec && o.width === roomChoice?.width && o.height === roomChoice?.height)?.frameRates ?? []).map((f) => ({
@@ -419,13 +420,16 @@
     <div class="room-banner" role="status">
       <div class="room-summary">
         <Badge tone="live">Open to guests</Badge>
-        <span class="name">{codecName(activeRoom.codec)} · {activeRoom.width}×{activeRoom.height} · {activeRoom.fps} fps{monitor ? ` · ${monitor}` : ''}</span>
+        <span class="name">{codecName(activeRoom.codec)} · {activeRoom.width} × {activeRoom.height} · {activeRoom.fps} fps{monitor ? ` · ${monitor}` : ''}</span>
       </div>
       <p class="muted when">Streaming this PC's screen straight to browser guests. Your monitor and speakers stay untouched, and starting a normal stream ends it.</p>
     </div>
   {/if}
   {#if loadError && !status}
-    <p class="notice danger row" role="alert">{loadError}</p>
+    <div class="notice danger row" role="alert">
+      <FailureText title="Could not load guests." detail={loadError} />
+      <Button size="sm" onclick={load}>Retry</Button>
+    </div>
   {:else if !guests.length && !invites.length}
     <p class="muted row">{activeRoom ? 'No guests watching yet. Share an invite link to let them join.' : 'No guests'}</p>
   {:else}

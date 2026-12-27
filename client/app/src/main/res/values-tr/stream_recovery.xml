@@ -9,7 +9,7 @@
     <string name="continue_here_browser_stream">Başka bir cihaz bu oyunu tarayıcıda oynuyor ve bu yayın onunla birlikte çalışamaz. Önce o yayını sonlandırın.</string>
     <string name="stream_recovery_exhausted">Otomatik kurtarma bir dakika içinde yeniden bağlanamadı. Oyununuz kapatılmadı. Bağlantıyı kontrol edin, ardından tekrar denemek için “Yayına yeniden bağlan”ı seçin.</string>
     <string name="stream_recovery_paused">Yayından ayrıldığınız için otomatik kurtarma durduruldu. Devam etmek için “Yayına yeniden bağlan”ı seçin.</string>
-    <string name="stream_stop_timeout">Önceki bağlantı henüz kapanmadı. Birazdan tekrar deneyin.</string>
+    <string name="stream_stop_timeout">Önceki yayın hâlâ kapatılıyor.</string>
     <plurals name="startup_launch_timeout">
         <item quantity="one">Bilgisayar başlatmaya %1$d saniye içinde yanıt vermedi. Tekrar deneyin veya bilgisayarın ne yaptığını kontrol edin.</item>
         <item quantity="other">Bilgisayar başlatmaya %1$d saniye içinde yanıt vermedi. Tekrar deneyin veya bilgisayarın ne yaptığını kontrol edin.</item>

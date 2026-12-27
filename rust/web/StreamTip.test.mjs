@@ -50,11 +50,16 @@ test('a change that did not help offers the way back, and keeping it is an answe
 });
 
 test('after the change the card offers OK and Undo, and without either there is no card', () => {
-  const out = html({ applied: { device: 'Living room TV', kbps: 55_000 } });
+  const out = html({ applied: { id: 'change', device: 'Living room TV', kbps: 55_000 } });
   assert.match(out, /55 Mbps is set for Living room TV from the next stream\./);
   assert.match(out, /OK[\s\S]*Undo/);
   assert.doesNotMatch(out, /No thanks|Why\?/);
   assert.doesNotMatch(html({}), /<section|Stream tip/);
+});
+
+test('a change without a receipt cannot be acknowledged or undone', () => {
+  const out = html({ applied: { device: 'Living room TV', kbps: 55_000 } });
+  assert.equal(out.match(/<button[^>]*\bdisabled\b/g)?.length, 2);
 });
 
 test('the numbers name both sides, and an unmeasured one claims no loss figure', () => {
@@ -77,4 +82,11 @@ test('its numbers get the decimal sign of the language', () => {
 
 test('a device name is text, never markup', () => {
   assert.doesNotMatch(html({ tip: { ...tip, device: '<img src=x>' } }), /<img/);
+});
+
+test('the automatic change says what moved, for which device and why, with Undo', () => {
+  const out = html({ applied: { id: 'change', device: 'Living room TV', kbps: 55_000, automatic: true } });
+  assert.match(out, /Auto lowered the bitrate to 55 Mbps for Living room TV to reduce stutter\./);
+  assert.match(out, /OK[\s\S]*Undo/);
+  assert.doesNotMatch(out, /Try 55|No thanks/);
 });

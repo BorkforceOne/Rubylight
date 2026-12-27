@@ -67,17 +67,27 @@ public class StreamMenuNavigationTest {
             state.videoFormat = 0x0200;
             state.hdr = true;
             StreamMenu menu = new StreamMenu(activity, () -> state, item -> { }, null, null);
-            assertArrayEquals(new String[] {"Open World", "1440p · 144 FPS · HEVC HDR"}, menu.header(state));
+            assertArrayEquals(new String[] {"Open World", "2560 × 1440 · 144 fps · HEVC HDR"}, menu.header(state));
             StreamMenu.Options starting = options("rubylight-serverinfo.xml", NvApp.Role.STREAM);
             starting.appName = "Open World";
             starting.host.name = "Gaming PC";
             assertArrayEquals(new String[] {"Open World", "Gaming PC"}, menu.header(starting));
             menu.show();
             assertEquals("Open World", menu.sheet().heading().toString());
-            assertEquals("1440p · 144 FPS · HEVC HDR", menu.sheet().subtitle().getText().toString());
-            // When live connection RTT is present, the telemetry header shows latency alongside FPS and codec/HDR.
+            assertEquals("2560 × 1440 · 144 fps · HEVC HDR", menu.sheet().subtitle().getText().toString());
+            // When live connection RTT is present, the telemetry header shows latency alongside fps and codec/HDR.
             state.connection = new com.limelight.console.ConnectionInfo("Gaming PC", 0x0200, 2560, 1440, 144, 40000, null, 4);
-            assertArrayEquals(new String[] {"Open World", "1440p · 144 FPS · 4 ms · HEVC HDR"}, menu.header(state));
+            assertArrayEquals(new String[] {"Open World", "Network 4 ms · 2560 × 1440 · 144 fps · HEVC HDR"}, menu.header(state));
+            // A TV's window can negotiate an unusual height. Neither a preset nor the shorter edge describes it.
+            state.streamWidth = 1134;
+            state.streamHeight = 638;
+            state.streamFps = 60;
+            state.videoFormat = 0x0001;
+            state.hdr = false;
+            state.connection = new com.limelight.console.ConnectionInfo("Gaming PC", 0x0001, 1134, 638, 60, 8000, null, 8);
+            assertEquals("Network 8 ms · 1134 × 638 · 60 fps · H.264", menu.header(state)[1]);
+            state.connection = new com.limelight.console.ConnectionInfo("Gaming PC", 0x0001, 1134, 638, 60, 8000, null, -1);
+            assertEquals("1134 × 638 · 60 fps · H.264", menu.header(state)[1]);
             state.connection = null;
             // A page a level down shows its own title and no mode.
             menu.reveal(OVERLAY_PAGE).performClick();
@@ -90,9 +100,9 @@ public class StreamMenuNavigationTest {
         }
     }
 
-    /** Without the live frame-rate change the row sets the bitrate, so it shows the bitrate, not the frame rate (nightjar #134). */
+    /** One live value doubles as the precise entry button. Only rate-change hosts include the frame rate. */
     @Test
-    public void theBitrateRowShowsTheBitrateAndTheRateChangeRowTheFrameRate() {
+    public void theBitrateRowIncludesTheFrameRateOnlyWhenItCanChange() {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
@@ -115,7 +125,8 @@ public class StreamMenuNavigationTest {
             state.rateChange = true;
             menu = new StreamMenu(activity, () -> state, item -> { }, null, null);
             menu.show();
-            assertEquals("60 FPS", ((MenuRow) menu.reveal(RATE_CHANGE)).value().toString());
+            assertEquals(BitrateSlider.text(activity, 80000) + " · 60 fps",
+                    ((MenuRow) menu.reveal(RATE_CHANGE)).value().toString());
             menu.sheet().dismiss();
         }
     }
@@ -129,7 +140,7 @@ public class StreamMenuNavigationTest {
             StreamMenu menu = new StreamMenu(activity, () -> options("rubylight-serverinfo.xml", NvApp.Role.STREAM), chosen::add);
             menu.show();
             View back = menu.sheet().findViewById(R.id.action_sheet_back);
-            assertEquals("A module's page has no back arrow", View.GONE, back.getVisibility());
+            assertEquals("The first page has no back arrow", View.GONE, back.getVisibility());
             menu.reveal(OVERLAY_PAGE).performClick();
             assertEquals(StreamMenu.Page.OVERLAY, menu.page());
             assertNotNull(menu.row(OVERLAY_DEBUG));
@@ -140,12 +151,15 @@ public class StreamMenuNavigationTest {
             assertEquals(View.VISIBLE, back.getVisibility());
             back.performClick();
             assertEquals(StreamMenu.Page.MAIN, menu.page());
-            assertEquals(View.GONE, back.getVisibility());
+            assertEquals("More can go back to the first page", View.VISIBLE, back.getVisibility());
             menu.row(OVERLAY_PAGE).performClick();
             menu.sheet().onBackPressed();
             assertTrue(menu.sheet().isShowing());
             assertEquals(StreamMenu.Page.MAIN, menu.page());
             assertNotNull(menu.row(DISCONNECT));
+            menu.sheet().onBackPressed();
+            assertNotNull(menu.row(MORE));
+            assertEquals(View.GONE, back.getVisibility());
             menu.sheet().onBackPressed();
             assertFalse(menu.sheet().isShowing());
         }
@@ -200,7 +214,7 @@ public class StreamMenuNavigationTest {
             assertNotNull(menu.row(DISCONNECT));
             assertNotNull(menu.reveal(KEYBOARD_KEYS));
             assertEquals(ControlCenterModel.CONTROLLER, menu.module());
-            assertEquals("Open the PC’s menu", menu.reveal(HOST_MENU).getText().toString());
+            assertEquals("Couch menu", menu.reveal(HOST_MENU).getText().toString());
             assertEquals(ControlCenterModel.PC, menu.module());
             menu.row(HOST_MENU).performClick();
             assertEquals(Arrays.asList(HOST_MENU), chosen);
@@ -225,6 +239,8 @@ public class StreamMenuNavigationTest {
                 press(menu, key);
                 assertEquals(StreamMenu.Page.MAIN, menu.page());
                 assertTrue(menu.sheet().isShowing());
+                press(menu, key);
+                assertNotNull(menu.row(MORE));
                 press(menu, key);
                 assertFalse(menu.sheet().isShowing());
             }
@@ -425,7 +441,9 @@ public class StreamMenuNavigationTest {
             assertNotSame(menu.row(DISCONNECT), first);
             assertNotNull("Reconnect is on Power", menu.reveal(RECONNECT));
             assertEquals(ControlCenterModel.POWER, menu.module());
-            // Back opened the menu; Back again only closes it.
+            // Return from Power to the first page, then close without leaving.
+            menu.sheet().onBackPressed();
+            assertNotNull(menu.row(MORE));
             menu.sheet().onBackPressed();
             assertFalse(menu.sheet().isShowing());
             assertTrue(chosen.isEmpty());

@@ -593,6 +593,8 @@ pub(crate) fn start(
             hdr: false,
             audio_channels: 2,
             guest_room: true,
+            continue_from: None,
+            pause_and_play: None,
             output: output.clone(),
         },
     )

@@ -127,13 +127,15 @@ public class StreamMenuSuspendSectionTest {
         assertFalse(section.paused());
         assertEquals(context.getString(R.string.quick_suspend_resumed), host.said.get(2));
 
-        // No answer is said too, never swallowed.
-        transport.reply("pc", "quick_suspend.resume", NativeApiFixtures.error("network", "connection refused"));
+        // A stale Resume cannot act on a game that is already running.
         section.choose(StreamMenu.Item.RESUME_GAME);
+        assertEquals(3, host.said.size());
+        // A failed request for the offered action is still reported.
+        transport.reply("pc", "quick_suspend.suspend", NativeApiFixtures.error("network", "connection refused"));
+        section.choose(StreamMenu.Item.SUSPEND_GAME);
         assertTrue(host.said.get(3), host.said.get(3).contains("connection refused"));
-        // One request for each press: refused by name, refused without one, paused, then twice Resume.
         assertEquals(Arrays.asList("pc|quick_suspend", "pc|quick_suspend.suspend", "pc|quick_suspend.suspend",
-                "pc|quick_suspend.suspend", "pc|quick_suspend.resume", "pc|quick_suspend.resume"), transport.calls);
+                "pc|quick_suspend.suspend", "pc|quick_suspend.resume", "pc|quick_suspend.suspend"), transport.calls);
     }
 
     @Test

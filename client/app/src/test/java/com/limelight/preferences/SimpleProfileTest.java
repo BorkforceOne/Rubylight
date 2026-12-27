@@ -17,6 +17,7 @@ import android.preference.PreferenceManager;
 import com.limelight.binding.video.DecoderBenchmark;
 import com.limelight.console.HomeSettings;
 import com.limelight.console.OpenPlay;
+import com.limelight.tips.TipCalls;
 
 import org.junit.After;
 import org.junit.Before;
@@ -32,7 +33,7 @@ import java.lang.reflect.Method;
 
 /**
  * The simple layer on Android: a choice writes the existing settings, a changed advanced setting reads as
- * Custom, Back to recommended restores it, and console mode reuses Home. Uses real {@code nightjar_core} via JNI.
+ * Custom, Back to recommended restores it, and the startup picker reuses the Home preference. Uses real {@code nightjar_core} via JNI.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = android.app.Application.class,
@@ -155,8 +156,8 @@ public class SimpleProfileTest {
         assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "smoothest"));
         SimpleProfilePreference row = openSmoothnessRow();
         assertEquals("Smoothest", row.getEntry().toString());
-        // The fresh install's HDR switch is off, and the row follows that too instead of calling
-        // the profile Custom: only the advanced settings decide.
+        // The row follows the advanced switch even when other choices already match a profile.
+        prefs.edit().putBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false).commit();
         assertEquals("off", SimpleProfile.chosen(context)[2]);
 
         // Back to recommended, an advanced setting or a preset moves the settings under the row.
@@ -206,22 +207,27 @@ public class SimpleProfileTest {
         assertEquals("off", current.adaptiveQuality);
     }
 
-    /** An HDR10 screen and 10-bit HEVC decoder, as an HDR TV or phone reports. */
+    /** An HDR10 screen and HDR10 HEVC decoder, as an HDR TV or phone reports. */
     private void hdrDisplay() {
         hdrDisplay(context);
     }
 
     static void hdrDisplay(android.content.Context context) {
+        hdrDisplay(context, "video/hevc", MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10);
+    }
+
+    private static void hdrDisplay(Context context, String mime, int profile) {
         android.view.Display display = PreferenceConfiguration.defaultDisplay(context);
         assertNotNull(display);
         org.robolectric.Shadows.shadowOf(display).setDisplayHdrCapabilities(display.getDisplayId(),
                 1000f, 500f, 0.0001f, android.view.Display.HdrCapabilities.HDR_TYPE_HDR10);
-        MediaFormat format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        MediaFormat format = MediaFormat.createVideoFormat(mime, 1920, 1080);
         MediaCodecInfo.CodecProfileLevel main10 = new MediaCodecInfo.CodecProfileLevel();
-        main10.profile = MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10;
-        main10.level = MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51;
+        main10.profile = profile;
+        main10.level = "video/hevc".equals(mime) ? MediaCodecInfo.CodecProfileLevel.HEVCMainTierLevel51
+                : MediaCodecInfo.CodecProfileLevel.AV1Level51;
         ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder()
-                .setName("OMX.rubylight.hevc.hdr.decoder")
+                .setName("OMX.rubylight." + mime.substring(6) + ".decoder")
                 .setIsEncoder(false)
                 .setIsHardwareAccelerated(true)
                 .setCapabilities(MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
@@ -235,31 +241,116 @@ public class SimpleProfileTest {
     }
 
     @Test
-    public void aFreshHdrInstallShowsTheHdrRowOffBecauseTheStreamIsSdr() {
+    public void aFreshInstallUsesAutoWithoutOpeningSettings() {
         hdrDisplay();
-        PreferenceConfiguration.migrateToNativeDefaults(context);
-        assertTrue("the screen offers HDR10", SimpleProfile.hdrOffered(context));
-        assertFalse("a fresh install leaves the HDR switch off", SimpleProfile.current(context).hdr);
-        // The HDR row renders SimpleProfile.chosen()'s HDR entry: it must be what the stream does.
-        assertFalse(SimpleProfile.custom(context, SimpleProfile.HDR));
-        String[] shown = SimpleProfile.chosen(context);
-        assertNotNull(shown);
-        assertEquals("off", shown[2]);
-        // A pick in another row keeps the HDR switch and the HDR choice Off.
+        // PcView does this before inflating Android's preferences.
+        PreferenceConfiguration.keepEarlierPacing(context);
+        PreferenceManager.setDefaultValues(context, com.limelight.R.xml.preferences, true);
+        assertTrue(PreferenceConfiguration.readPreferences(context).enableHdr);
+        assertTrue(SimpleProfile.current(context).hdr);
+        assertEquals("auto", SimpleProfile.rowChoice(context, SimpleProfile.HDR));
         assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "balanced"));
-        assertFalse("a pick in another row must not turn HDR on",
-                prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, true));
-        assertEquals("off", prefs.getString(SimpleProfile.HDR, null));
-        assertNotNull(SimpleProfile.chosen(context));
-        assertEquals("off", SimpleProfile.chosen(context)[2]);
-        // The HDR row's own Auto choice turns it on, and a later pick elsewhere leaves it on.
-        assertTrue(SimpleProfile.apply(context, SimpleProfile.HDR, "auto"));
-        assertTrue(prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false));
-        assertTrue(SimpleProfile.apply(context, SimpleProfile.PICTURE, "best"));
-        assertTrue("a pick in another row keeps HDR on",
-                prefs.getBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, false));
-        assertNotNull(SimpleProfile.chosen(context));
+        assertTrue(PreferenceConfiguration.readPreferences(context).enableHdr);
         assertEquals("auto", SimpleProfile.chosen(context)[2]);
+    }
+
+    @Test
+    public void freshDefaultsStayAutomaticUntilPickedEvenAtTheSameValue() {
+        hdrDisplay();
+        PreferenceConfiguration.keepEarlierPacing(context);
+        PreferenceManager.setDefaultValues(context, com.limelight.R.xml.preferences, true);
+        TipCalls.Here fresh = TipSettings.here(context, "fresh-pc");
+        assertTrue(fresh.autoFrameRate);
+        assertTrue(fresh.autoPacing);
+        assertTrue(fresh.autoHdr);
+
+        FpsPreference fps = new FpsPreference(context, null);
+        fps.setKey(PreferenceConfiguration.FPS_PREF_STRING);
+        assertTrue(fps.callChangeListener(prefs.getString(fps.getKey(), null)));
+        assertFalse(TipSettings.here(context, "fresh-pc").autoFrameRate);
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "balanced"));
+        TipCalls.Here manual = TipSettings.here(context, "fresh-pc");
+        assertFalse(manual.autoFrameRate);
+        assertFalse(manual.autoPacing);
+        assertTrue(manual.autoHdr);
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.SMOOTHNESS, "auto"));
+        assertTrue(TipSettings.here(context, "fresh-pc").autoPacing);
+        assertFalse(TipSettings.here(context, "fresh-pc").autoFrameRate);
+        assertTrue(SimpleProfile.apply(context, SimpleProfile.HDR, "off"));
+        assertFalse(TipSettings.here(context, "fresh-pc").autoHdr);
+        assertTrue(SimpleProfile.applyRecommended(context));
+        TipCalls.Here restored = TipSettings.here(context, "fresh-pc");
+        assertTrue(restored.autoFrameRate);
+        assertTrue(restored.autoPacing);
+        assertTrue(restored.autoHdr);
+    }
+
+    @Test
+    public void oldOrRestoredPreferencesThatMatchSetupStayExplicit() {
+        hdrDisplay();
+        prefs.edit().putInt(PreferenceConfiguration.PREFS_VERSION_PREF_STRING, PreferenceConfiguration.PROFILE_NATIVE_VERSION)
+                .putString(PreferenceConfiguration.FPS_PREF_STRING, "60")
+                .putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, FramePacingChoice.BALANCED)
+                .putBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, true).commit();
+        PreferenceConfiguration.keepEarlierPacing(context);
+        TipCalls.Here old = TipSettings.here(context, "old-pc");
+        assertTrue(old.autoBitrate);
+        assertFalse(old.autoFrameRate);
+        assertFalse(old.autoPacing);
+        assertFalse(old.autoHdr);
+    }
+
+    @Test
+    public void aDirectFirstStreamUsesAutoOnlyWithAHdrDecoder() {
+        hdrDisplay();
+        assertTrue(PreferenceConfiguration.readPreferences(context).enableHdr);
+        prefs.edit().clear().commit();
+        ShadowMediaCodecList.reset();
+        SimpleProfile.forgetCapabilities();
+        SimpleProfile.forgetCodecs();
+        assertFalse(PreferenceConfiguration.readPreferences(context).enableHdr);
+        assertEquals("auto", SimpleProfile.rowChoice(context, SimpleProfile.HDR));
+    }
+
+    @Test
+    public void plainHevcMain10OnAnHdrScreenKeepsTheFirstStreamInSdr() {
+        hdrDisplay(context, "video/hevc", MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
+        assertTrue(SimpleProfile.codecs().hevc);
+        assertFalse(SimpleProfile.codecs().hdr);
+        assertFalse(PreferenceConfiguration.readPreferences(context).enableHdr);
+        assertEquals("auto", SimpleProfile.rowChoice(context, SimpleProfile.HDR));
+    }
+
+    @Test
+    public void plainAv1Main10OnAnHdrScreenKeepsTheFirstStreamInSdr() {
+        hdrDisplay(context, "video/av01", MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10);
+        assertTrue(SimpleProfile.codecs().av1);
+        assertFalse(SimpleProfile.codecs().hdr);
+        assertFalse(PreferenceConfiguration.readPreferences(context).enableHdr);
+        assertEquals("auto", SimpleProfile.rowChoice(context, SimpleProfile.HDR));
+    }
+
+    @Test
+    public void av1Hdr10PlusQualifiesForHdrAuto() {
+        hdrDisplay(context, "video/av01", MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus);
+        assertTrue(PreferenceConfiguration.readPreferences(context).enableHdr);
+    }
+
+    @Test
+    public void upgradingOrRecoveringDoesNotTurnHdrBackOn() {
+        hdrDisplay();
+        for (Boolean previous : new Boolean[] {null, false, true}) {
+            SharedPreferences.Editor old = prefs.edit().clear().putString("frame_pacing", "balanced");
+            if (previous != null) old.putBoolean(PreferenceConfiguration.ENABLE_HDR_PREF_STRING, previous);
+            old.commit();
+            boolean enabled = Boolean.TRUE.equals(previous);
+            assertEquals(enabled, PreferenceConfiguration.readPreferences(context).enableHdr);
+            assertEquals(enabled ? "auto" : "off", SimpleProfile.rowChoice(context, SimpleProfile.HDR));
+            assertTrue(SimpleProfile.apply(context, SimpleProfile.PICTURE, "best"));
+            assertEquals(enabled, PreferenceConfiguration.readPreferences(context).enableHdr);
+        }
+        PreferenceConfiguration.resetStreamingSettings(context);
+        assertFalse(PreferenceConfiguration.readPreferences(context).enableHdr);
     }
 
     @Test
@@ -294,7 +385,7 @@ public class SimpleProfileTest {
     @Test
     public void recommendedRowsEvaluatePerRowAndHdrPickerMatchesEffectiveHdrWithManualOverrides() {
         hdrDisplay();
-        // Fresh install (HDR switch off) with manual resolution, FPS, bitrate, and codec overrides.
+        // Older settings with an implicit HDR Off and manual resolution, frame rate, bitrate and codec.
         prefs.edit()
                 .putString(PreferenceConfiguration.RESOLUTION_PREF_STRING, "2560x1440")
                 .putBoolean(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING, false)
@@ -393,24 +484,26 @@ public class SimpleProfileTest {
     }
 
     @Test
-    public void theConsoleModeSwitchFollowsTheStartScreenChosenOnTheSameScreen() {
-        org.robolectric.android.controller.ActivityController<StreamSettings> controller =
-                org.robolectric.Robolectric.buildActivity(StreamSettings.class).setup();
-        try {
-            StreamSettings.SettingsFragment simple = SettingsStructureTest.open(controller.get(), "simple");
-            android.preference.SwitchPreference console =
-                    (android.preference.SwitchPreference) simple.findPreference("checkbox_console_home");
-            assertNotNull(console);
-            assertTrue(console.isChecked());
-
-            // "When Nightjar opens" on the same screen picks Show my PCs.
+    public void theOldHomeSwitchNowLeadsToTheSingleStartupPicker() {
+        android.content.Intent intent = new android.content.Intent(context, StreamSettings.class)
+                .putExtra(StreamSettings.EXTRA_SECTION, "simple")
+                .putExtra(StreamSettings.EXTRA_FOCUS_KEY, HomeSettings.PREF_KEY);
+        try (org.robolectric.android.controller.ActivityController<StreamSettings> controller =
+                     org.robolectric.Robolectric.buildActivity(StreamSettings.class, intent).setup().visible()) {
+            StreamSettings screen = controller.get();
+            settleConsole(screen);
+            assertEquals("app", screen.section);
+            StreamSettings.SettingsFragment app = (StreamSettings.SettingsFragment) SettingsStructureTest.shown(screen);
+            assertNull(app.findPreference(HomeSettings.PREF_KEY));
+            android.preference.Preference start = app.findPreference(OpenPlay.SETTING);
+            assertNotNull(start);
+            CharSequence home = start.getSummary();
             SharedPreferences.Editor editor = prefs.edit();
             StartScreenChoice.save(prefs, editor, StartScreenChoice.PCS);
             assertTrue(editor.commit());
-
-            assertFalse("the switch follows the start screen", console.isChecked());
-        } finally {
-            controller.pause().stop().destroy();
+            settleConsole(screen);
+            assertFalse("the choice follows the stored start screen", home.equals(start.getSummary()));
+            assertFalse(HomeSettings.enabled(context));
         }
     }
 
@@ -436,9 +529,7 @@ public class SimpleProfileTest {
             row.setKey(key);
             row.onSetInitialValue(true, null);
         }
-        ConsoleModePreference console = new ConsoleModePreference(context, null);
-        console.setKey(HomeSettings.PREF_KEY);
-        console.onSetInitialValue(true, true);
+        assertEquals(StartScreenChoice.LAST, StartScreenChoice.read(prefs));
         for (String key : new String[] {PreferenceConfiguration.FRAME_PACING_PREF_STRING,
                 PreferenceConfiguration.VIDEO_FORMAT_PREF_STRING, PreferenceConfiguration.BITRATE_PREF_STRING,
                 PreferenceConfiguration.ENABLE_HDR_PREF_STRING, OpenPlay.SETTING, HomeSettings.PREF_KEY}) {
@@ -568,15 +659,16 @@ public class SimpleProfileTest {
 
     @Test
     public void consoleModeReusesHomeAndThePcList() {
-        ConsoleModePreference console = new ConsoleModePreference(context, null);
-        console.setKey(HomeSettings.PREF_KEY);
         prefs.edit().putString(OpenPlay.SETTING, "last").commit();
-
-        assertTrue(console.persistBoolean(true));
+        SharedPreferences.Editor editor = prefs.edit();
+        StartScreenChoice.save(prefs, editor, StartScreenChoice.HOME);
+        assertTrue(editor.commit());
         assertTrue(HomeSettings.enabled(context));
         assertEquals("pcs", prefs.getString(OpenPlay.SETTING, null));
 
-        assertTrue(console.persistBoolean(false));
+        editor = prefs.edit();
+        StartScreenChoice.save(prefs, editor, StartScreenChoice.PCS);
+        assertTrue(editor.commit());
         assertFalse(HomeSettings.enabled(context));
         assertEquals("pcs", prefs.getString(OpenPlay.SETTING, null));
     }
@@ -585,9 +677,7 @@ public class SimpleProfileTest {
     public void bindingConsoleModeKeepsLastAndChosen() {
         for (String screen : new String[] {"last", "chosen"}) {
             prefs.edit().putString(OpenPlay.SETTING, screen).putBoolean(HomeSettings.PREF_KEY, true).commit();
-            ConsoleModePreference console = new ConsoleModePreference(context, null);
-            console.setKey(HomeSettings.PREF_KEY);
-            console.onSetInitialValue(true, true);
+            assertEquals(screen, StartScreenChoice.read(prefs));
             assertEquals(screen, prefs.getString(OpenPlay.SETTING, null));
             assertTrue(prefs.getBoolean(HomeSettings.PREF_KEY, false));
         }
@@ -602,15 +692,9 @@ public class SimpleProfileTest {
                 org.robolectric.Robolectric.buildActivity(StreamSettings.class).setup().visible();
         try {
             settleConsole(controller.get());
-            android.app.Fragment root = controller.get().getFragmentManager().findFragmentById(com.limelight.R.id.settings_sections);
-            if (root == null) root = controller.get().getFragmentManager().findFragmentById(com.limelight.R.id.stream_settings);
-            assertTrue("the settings fragment owns the preference manager", root != null);
-            android.preference.PreferenceScreen screen =
-                    ((android.preference.PreferenceFragment) root).getPreferenceManager()
-                            .createPreferenceScreen(context);
-            ConsoleModePreference console = new ConsoleModePreference(context, null);
-            console.setKey(HomeSettings.PREF_KEY);
-            screen.addPreference(console);
+            StreamSettings.SettingsFragment app = SettingsStructureTest.open(controller.get(), "app");
+            assertNotNull(app.getPreferenceScreen().findPreference(OpenPlay.SETTING));
+            assertEquals(StartScreenChoice.HOME, StartScreenChoice.read(prefs));
             assertEquals("old", prefs.getString(OpenPlay.SETTING, null));
             assertTrue(prefs.getBoolean(HomeSettings.PREF_KEY, false));
         } finally {

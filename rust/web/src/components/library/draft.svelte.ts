@@ -333,7 +333,7 @@ export class AppDraft {
   /** Every reason Save is off, named: the footer counts these and Review opens their panels. */
   readonly problems = $derived.by<string[]>(() => {
     const found: string[] = [];
-    if (this.gameOverrideInvalid) found.push('A game override is out of range.');
+    if (this.gameOverrideInvalid) found.push('A custom setting for this game is out of range.');
     if (this.nameMissing) found.push('Enter a name.');
     if (this.radeonError) found.push(this.radeonError);
     if (this.filesError) found.push(this.filesError);

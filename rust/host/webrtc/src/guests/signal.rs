@@ -230,7 +230,8 @@ impl Bridge {
                     self.guests.note_guest_bwe(self.id, target_kbps);
                 }
             }
-            TransportEvent::Disconnected
+            TransportEvent::FirstPicture
+            | TransportEvent::Disconnected
             | TransportEvent::Reconnected
             | TransportEvent::ChannelOpen(_)
             | TransportEvent::ChannelRejected(_)

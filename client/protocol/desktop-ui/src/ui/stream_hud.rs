@@ -1284,7 +1284,10 @@ mod tests {
         theme::apply(&ctx);
         theme::set_over_video(&ctx, true);
         let lines = vec![
-            ("Video".to_owned(), "2560x1440 · 120 FPS · HEVC".to_owned()),
+            (
+                "Video".to_owned(),
+                "2560 × 1440 · 120 fps · HEVC".to_owned(),
+            ),
             ("Video encoder".to_owned(), "62%".to_owned()),
         ];
         let mut rects = [Rect::NOTHING; 3];
@@ -1305,7 +1308,7 @@ mod tests {
                     Stats::Compact {
                         mark: "●",
                         health: [0x69, 0xdb, 0x7c],
-                        text: "120 FPS · 4 ms",
+                        text: "120 fps · 4 ms",
                         notice: Some("The PC lowered the bitrate"),
                     }
                 } else {
@@ -1316,7 +1319,7 @@ mod tests {
                 };
                 let look = StatsLook::default();
                 rects[0] = stats(&ctx, Align2::LEFT_TOP, egui::vec2(16.0, 16.0), what, look);
-                rects[1] = toast(&ctx, "The game started at 1920×1080.");
+                rects[1] = toast(&ctx, "The game started at 1920 × 1080.");
                 prompt(&ctx, "prompt-test", |ui| {
                     heading(ui, "Remote Input connected");
                     line(ui, "Keyboard, mouse and controllers control the PC.");
@@ -1488,7 +1491,7 @@ mod tests {
             "High Contrast rim ignores opacity reduction"
         );
 
-        let lines = vec![("Video".to_owned(), "2560x1440 · 120 FPS".to_owned())];
+        let lines = vec![("Video".to_owned(), "2560 × 1440 · 120 fps".to_owned())];
         for kind in 0..3 {
             let ctx = Context::default();
             theme::apply(&ctx);
@@ -1517,7 +1520,7 @@ mod tests {
                         1 => Stats::Compact {
                             mark: "●",
                             health: [0x69, 0xdb, 0x7c],
-                            text: "120 FPS · 8 ms RTT · 0% loss",
+                            text: "120 fps · 8 ms RTT · 0% loss",
                             notice: None,
                         },
                         _ => Stats::Lines {
@@ -1709,17 +1712,17 @@ mod tests {
     fn the_overlay_keeps_its_size_at_any_zoom_of_the_pass_and_follows_its_setting() {
         theme::own_palette();
         let lines = [
-            ("FPS".to_owned(), "119.9 shown · 120.0 received".to_owned()),
+            ("fps".to_owned(), "119.9 shown · 120.0 received".to_owned()),
             ("Network".to_owned(), "1 ms ±0 · 0.00% loss".to_owned()),
         ];
         let compact = Stats::Compact {
             mark: "●",
             health: [0x69, 0xdb, 0x7c],
-            text: "119.9 FPS · 1 ms RTT · 0.0% loss",
+            text: "119.9 fps · 1 ms RTT · 0.0% loss",
             notice: None,
         };
         let statistics = Stats::Lines {
-            title: "3840x2160 120 fps, AV1",
+            title: "3840 × 2160 120 fps, AV1",
             lines: &lines,
         };
         for what in [compact, statistics] {

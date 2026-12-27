@@ -38,7 +38,7 @@ use nightjar_core::work_video::{
     Video,
 };
 use nightjar_core::work_webauthn::{CancelReason as WebAuthnCancelReason, Error as WebAuthnError};
-use nightjar_desktop_config::strings::{en, trf};
+use nightjar_desktop_config::strings::{en, tr, trf};
 use nightjar_desktop_media::workstation::{
     audio::{WorkAudioAdapter, WorkAudioSink, WorkMicSource},
     clipboard::{
@@ -145,6 +145,11 @@ impl std::fmt::Debug for WorkTlsEndpoint {
     }
 }
 
+/// Keep the specific handshake error available under Details without putting it in the header.
+fn connection_issue(summary: &'static str, detail: &str) -> String {
+    format!("{}\n\n{}", tr(summary), tr(detail))
+}
+
 impl WorkTlsEndpoint {
     /// Validates `ticket`, decodes the paired host leaf certificate DER, and binds
     /// the client certificate/key from `identity` for TLS 1.3 ALPN `rubylight-work/1`.
@@ -153,17 +158,26 @@ impl WorkTlsEndpoint {
         record: &HostRecord,
         identity: &ClientIdentity,
     ) -> Result<Self, String> {
+        let invalid = |why: &str| {
+            connection_issue(en("The PC sent invalid connection details for Work."), why)
+        };
+        let identity_error = |why: &str| {
+            connection_issue(
+                en("Nightjar couldn’t verify the PC’s identity for Work."),
+                why,
+            )
+        };
         if ticket.work_alpn != WORK_ALPN {
-            return Err(trf(
+            return Err(invalid(&trf(
                 "Unsupported Work ALPN ({0}); expected {1}.",
                 &[&ticket.work_alpn, &WORK_ALPN],
-            ));
+            )));
         }
         if ticket.work_port == 0 {
-            return Err(en("Attachment ticket named port 0.").to_owned());
+            return Err(invalid(en("Attachment ticket named port 0.")));
         }
         if ticket.generation == 0 {
-            return Err(en("Attachment ticket named generation 0.").to_owned());
+            return Err(invalid(en("Attachment ticket named generation 0.")));
         }
         if ticket.attachment_token.is_empty()
             || ticket.attachment_token.len() > 128
@@ -172,25 +186,31 @@ impl WorkTlsEndpoint {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
-            return Err(en("Attachment ticket carried an invalid attachment token.").to_owned());
+            return Err(invalid(en(
+                "Attachment ticket carried an invalid attachment token.",
+            )));
         }
         let role = match ticket.role {
             WireRole::Control => Role::Control,
             WireRole::Viewer => Role::Viewer,
             WireRole::Unknown => {
-                return Err(en("Attachment ticket carried an unknown Work role.").to_owned());
+                return Err(invalid(en(
+                    "Attachment ticket carried an unknown Work role.",
+                )));
             }
         };
         let host_pem = record.server_certificate.as_deref().ok_or_else(|| {
-            en("This PC is not paired with a pinned host certificate.").to_owned()
+            identity_error(en("This PC is not paired with a pinned host certificate."))
         })?;
         let pinned_host_cert_der = pem_decode_certificate(host_pem)
-            .map_err(|e| trf("Invalid host certificate: {}", &[&e.to_string()]))?;
+            .map_err(|e| identity_error(&trf("Invalid host certificate: {}", &[&e.to_string()])))?;
         if pinned_host_cert_der.is_empty() {
-            return Err(en("Pinned host certificate is empty.").to_owned());
+            return Err(identity_error(en("Pinned host certificate is empty.")));
         }
         if record.address.trim().is_empty() {
-            return Err(en("Paired PC has no address for Work TLS transport.").to_owned());
+            return Err(invalid(en(
+                "Paired PC has no address for Work TLS transport.",
+            )));
         }
         let pinned_host_cert_sha256 = fingerprint(&pinned_host_cert_der);
         Ok(Self {
@@ -752,10 +772,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
     ) -> Result<(Self, bool), String> {
         let endpoint = WorkTlsEndpoint::prepare(&ticket, record, identity)?;
         if detached.retired_token(&ticket) {
-            return Err(
-                en("The previous workstation connection expired. Reconnect to continue.")
-                    .to_owned(),
-            );
+            return Err(en("Your connection to Work expired.").to_owned());
         }
         if !detached.same_pairing(host_id, record, identity) || !detached.matches_owner(&ticket) {
             for transfer in detached.transfers.values_mut() {
@@ -871,16 +888,25 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
     /// come live immediately (B1).
     pub fn dial_and_attach(&mut self, identity: &ClientIdentity) -> Result<(), String> {
         let config = self.endpoint.to_tls_config(identity);
-        let channels = connect_work_channels(&config, &self.controller, self.stamp)
-            .map_err(|err| trf("Work TLS 1.3 connection failed: {}", &[&err.to_string()]))?;
+        let channels =
+            connect_work_channels(&config, &self.controller, self.stamp).map_err(|err| {
+                connection_issue(
+                    en("Nightjar couldn’t connect securely to Work."),
+                    &trf("Work TLS 1.3 connection failed: {}", &[&err.to_string()]),
+                )
+            })?;
         self.attach_channels(channels);
         eprintln!("nightjar: Work: connected, asking the PC for its picture");
         self.video_request_gen = self.video_request_gen.saturating_add(1).max(1);
         self.video_retry_attempts = 0;
         self.video_terminal_error = None;
         self.desired.video = true;
-        self.begin_video_negotiation()
-            .map_err(|err| trf("Work video negotiation failed: {}", &[&format!("{err:?}")]))?;
+        self.begin_video_negotiation().map_err(|err| {
+            connection_issue(
+                en("Work couldn’t start video from this PC."),
+                &trf("Work video negotiation failed: {}", &[&format!("{err:?}")]),
+            )
+        })?;
         Ok(())
     }
 
@@ -1403,10 +1429,10 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
             && self.routes.microphone.is_some();
         if !allowed {
             self.media_audio.set_mic_muted_with_source(mic_source, true);
-            return Err(
-                en("Microphone cannot be unmuted until active controller consent, capability, and host attachment are live.")
-                    .to_owned(),
-            );
+            return Err(en(
+                "The microphone needs a live connection and permission from the device in control.",
+            )
+            .to_owned());
         }
         // H6: Explicitly restore `mic_enabled = true` before unmuting so `mute -> poll -> unmute`
         // resumes live microphone capture immediately!
@@ -3138,7 +3164,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
             drop(pending);
             remove_staging_file(&staging_path);
             drop(reservation);
-            return Err(en("Workstation transport is not connected.").to_owned());
+            return Err(en("Work isn’t connected.").to_owned());
         };
         let pending_direct = channels
             .begin_direct_file(&mut self.controller, pending, policy_revision)
@@ -3197,7 +3223,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
         let pending = PendingFile::new(self.controller.session(), self.stamp, wire_file, handle)
             .map_err(|_| en("Could not bind local upload consent.").to_owned())?;
         let Some(channels) = self.channels.as_mut() else {
-            return Err(en("Workstation transport is not connected.").to_owned());
+            return Err(en("Work isn’t connected.").to_owned());
         };
         let pending_direct = channels
             .begin_direct_file(&mut self.controller, pending, prep.policy_revision)
@@ -3272,15 +3298,14 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
             drop(pending);
             remove_staging_file(&staging_path);
             drop(reservation);
-            return Err(en("Workstation transport is not connected.").to_owned());
+            return Err(en("Work isn’t connected.").to_owned());
         };
         let (negotiation, bytes) = pending
             .negotiate(
                 self.controller.session(),
-                channels
-                    .transport()
-                    .binding()
-                    .map_err(|_| en("Workstation TLS binding is unavailable.").to_owned())?,
+                channels.transport().binding().map_err(|_| {
+                    en("Nightjar couldn’t verify the secure connection to Work.").to_owned()
+                })?,
             )
             .map_err(|_| {
                 remove_staging_file(&staging_path);
@@ -3367,13 +3392,10 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
             let mut completed = false;
             for _ in 0..256 {
                 let Some(channels) = self.channels.as_mut() else {
-                    return Err(en("Workstation transport is not connected.").to_owned());
+                    return Err(en("Work isn’t connected.").to_owned());
                 };
                 let Some(route) = self.routes.clipboard.as_ref() else {
-                    return Err(en(
-                        "The workstation clipboard is unavailable. Reconnect and try again.",
-                    )
-                    .to_owned());
+                    return Err(en("The Work clipboard is unavailable.").to_owned());
                 };
                 match channels.flush_clipboard(&mut self.controller, route) {
                     Ok(true) => {
@@ -3387,7 +3409,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
                 }
             }
             if !completed {
-                return Err(en("The workstation clipboard is busy. Try again.").to_owned());
+                return Err(en("The Work clipboard is busy.").to_owned());
             }
         }
         Ok(())
@@ -3413,34 +3435,33 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
         let pending = PendingFile::new(self.controller.session(), self.stamp, wire_file, handle)
             .map_err(|_| en("Could not bind clipboard upload consent.").to_owned())?;
         if self.channels.is_none() {
-            return Err(en("Workstation transport is not connected.").to_owned());
+            return Err(en("Work isn’t connected.").to_owned());
         }
         if self
             .channels
             .as_mut()
             .is_some_and(|channels| channels.transport().binding().is_err())
         {
-            return Err(en("Workstation TLS binding is unavailable.").to_owned());
+            return Err(en("Nightjar couldn’t verify the secure connection to Work.").to_owned());
         }
         // Announce only after PendingFile validation and before negotiate() takes the RWBN
         // sequence, so a failed announcement leaves the same transport's next bind usable.
         self.announce_clipboard_file_offer(entry)?;
         let (negotiation, bytes) = {
             let Some(channels) = self.channels.as_mut() else {
-                return Err(en("Workstation transport is not connected.").to_owned());
+                return Err(en("Work isn’t connected.").to_owned());
             };
             pending
                 .negotiate(
                     self.controller.session(),
-                    channels
-                        .transport()
-                        .binding()
-                        .map_err(|_| en("Workstation TLS binding is unavailable.").to_owned())?,
+                    channels.transport().binding().map_err(|_| {
+                        en("Nightjar couldn’t verify the secure connection to Work.").to_owned()
+                    })?,
                 )
                 .map_err(|_| en("Clipboard upload negotiation failed.").to_owned())?
         };
         let Some(channels) = self.channels.as_mut() else {
-            return Err(en("Workstation transport is not connected.").to_owned());
+            return Err(en("Work isn’t connected.").to_owned());
         };
         if channels.transport().send(&bytes).is_err() {
             self.transport_failed = true;
@@ -3483,9 +3504,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
 
     fn ensure_file_transfer_slot_available(&mut self) -> Result<(), String> {
         if !self.is_active() || self.endpoint.role != Role::Control {
-            return Err(
-                en("An active controller attachment is required for file transfers.").to_owned(),
-            );
+            return Err(en("Take control of Work to transfer files.").to_owned());
         }
         self.flush_pending_file_cancels();
         if self.needs_transport_reset
@@ -3503,9 +3522,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
             );
         }
         if self.has_in_flight_rwbn() {
-            return Err(
-                en("Another workstation channel negotiation is still in flight.").to_owned(),
-            );
+            return Err(en("Work is still connecting.").to_owned());
         }
         Ok(())
     }
@@ -3535,9 +3552,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
         fresh_consent: bool,
     ) -> Result<(), String> {
         if !self.is_active() || self.endpoint.role != Role::Control {
-            return Err(
-                en("An active controller attachment is required to resume transfers.").to_owned(),
-            );
+            return Err(en("Take control of Work to resume transfers.").to_owned());
         }
         let (direction, origin, is_local_pause, is_pending_pause, requires_fresh) = {
             let Some(managed) = self.file_transfers.get(&transfer_id) else {
@@ -3670,7 +3685,7 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
                 .map_err(|_| en("Resume negotiation was refused.").to_owned()),
             None => {
                 drop(pending);
-                Err(en("Workstation transport is not connected.").to_owned())
+                Err(en("Work isn’t connected.").to_owned())
             }
         };
         let pending_direct = match begin_result {

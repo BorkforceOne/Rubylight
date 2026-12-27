@@ -2,11 +2,11 @@
 <resources>
     <string name="startup_connection_failed">Không thể kết nối với PC. Hãy kiểm tra xem ứng dụng stream của PC có đang chạy, hai thiết bị có kết nối được với nhau và tường lửa của PC có cho phép stream không. Sau đó thử lại.</string>
     <string name="startup_permission_denied">PC đã từ chối yêu cầu này. Trong giao diện web của PC, hãy bật thiết bị này và cho phép xem hoặc mở ứng dụng.</string>
-    <string name="startup_host_error">PC không thể bắt đầu stream này (lỗi %1$d). Hãy kiểm tra trạng thái trong giao diện web của PC, làm mới danh sách ứng dụng rồi thử lại.</string>
+    <string name="startup_host_error">PC không thể bắt đầu stream này.\n\nLỗi %1$d</string>
     <string name="startup_invalid_host">PC trả về thông tin phiên bản không hợp lệ. Hãy cập nhật hoặc khởi động lại ứng dụng stream của PC rồi thử lại.</string>
     <string name="startup_virtual_display_unavailable">PC này không có màn hình ảo nên sẽ stream màn hình của chính nó.</string>
     <string name="startup_not_paired">Thiết bị này không còn được ghép đôi. Hãy quay lại danh sách PC và ghép đôi lại.</string>
-    <string name="startup_app_missing">Ứng dụng này không còn trong thư viện của PC. Hãy làm mới danh sách ứng dụng và chọn ứng dụng khác.</string>
+    <string name="startup_app_missing">Ứng dụng này không còn trong thư viện của PC.</string>
     <string name="startup_resume_missing">Phiên này không còn khả dụng. Hãy làm mới danh sách ứng dụng và chọn một phiên.</string>
     <string name="startup_host_resolution_unsupported">PC không hỗ trợ độ phân giải trên 4K. Hãy chọn 4K hoặc thấp hơn trong Cài đặt stream.</string>
     <string name="startup_device_resolution_unsupported">Độ phân giải trên 4K cần thiết bị này hỗ trợ HEVC hoặc AV1. Hãy chọn độ phân giải thấp hơn hoặc codec khác.</string>

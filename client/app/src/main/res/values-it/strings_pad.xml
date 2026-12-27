@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Pulsanti gamepad</string>
     <string name="pad_edit_auto_hide_desktop">Nascondi automaticamente nelle sessioni Desktop</string>
     <string name="pad_haptic_title">Feedback aptico</string>
-    <string name="pad_haptic_inherit">Predefinito</string>
+    <string name="pad_haptic_inherit">Usa impostazione predefinita</string>
     <string name="pad_haptic_off">Disattivato</string>
     <string name="pad_haptic_light">Leggero</string>
     <string name="pad_haptic_medium">Medio</string>

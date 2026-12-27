@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Gyro-Empfindlichkeit</string>
     <string name="touch_gyro_accel">Gyro-Beschleunigung</string>
     <string name="touch_gyro_forwarded">Gyro-Zielen pausiert. Das Gyroskop des Geräts wird bereits für die Controllerbewegung verwendet.</string>
-    <string name="touch_gyro_unavailable">Gyro-Zielen nicht verfügbar. Kein funktionierendes Gyroskop gefunden.</string>
+    <string name="touch_gyro_unavailable">Dieses Gerät hat kein funktionierendes Gyroskop zum Zielen.</string>
 </resources>

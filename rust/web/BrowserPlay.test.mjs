@@ -639,8 +639,8 @@ async function switching(t) {
   const said = [];
   const game = (id, title, running = false) => ({ id, title, artworkAvailable: false, running });
   return {
-    sent, receive, said, game,
-    begin: (quits) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), { quits }),
+    stream, sent, receive, said, game,
+    begin: (quits, pauseAndPlay) => stream.start('2', choice, { play: async () => {}, srcObject: null }, (text) => said.push(text), { quits: typeof quits === 'string' ? game(quits, 'First', true) : quits, pauseAndPlay }),
     /** The host's list, and what the page asks for once it has read it. */
     list: async (...apps) => {
       assert.equal(sent.at(-1).type, 'get-apps');
@@ -685,7 +685,7 @@ test('a game that is in the way quits only after the player agreed', ANSWERED, a
   assert.match(body, /Quit Portal 2 and start Skybound\?/);
   assert.match(body, /Unsaved progress may be lost/);
   // The focus goes to the first button, which must not be the one that quits a game.
-  assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit and start</);
+  assert.match(body, /<button class="action[^"]*" data-nav[^>]*>Back to games<[\s\S]*data-nav[^>]*>Quit game</);
 });
 
 test('after a failed switch the next start gets its own offer', ANSWERED, async (t) => {
@@ -759,8 +759,8 @@ test('yes quits the game the question named, never one that was started since', 
   assert.deepEqual(sent.slice(before).map((message) => message.type), ['stop-session']);
 
   // Both pages say which game the player agreed to.
-  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /start\(replacing\.app, true, gesture, replacing\.running\.id\)/);
-  assert.match(readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8'), /if \(agreed && [^)]*\) void start\(app, running\.id\);/);
+  assert.match(readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8'), /start\(replacing\.app, true, gesture, replacing\.running\)/);
+  assert.match(readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8'), /if \(agreed && [^)]*\) void start\(app, running\);/);
 });
 
 test('a held Enter or OK presses Enter on the PC once', () => {
@@ -1146,4 +1146,46 @@ test('cover requests follow search and focus while one old cover is in flight', 
   release();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, ['0', '499', '498']);
+});
+
+test('Pause and play is an explicit single launch with no switch-session fallback', ANSWERED, async t => {
+  const { begin, stream, sent, refuse } = await switching(t);
+  const previous = 'cf6d44cf-b68c-441d-8a3c-00de4cc3b218';
+  await assert.rejects(begin(undefined, previous), /keep both games/);
+  stream.capabilities = { ...stream.capabilities, extensions: { ...stream.capabilities.extensions, pauseAndPlay: true } };
+  await assert.rejects(begin('1', previous), /keep both games/);
+  const started = begin(undefined, previous);
+  assert.equal(sent.at(-1).type, 'start-session');
+  assert.equal(sent.at(-1).appId, '2');
+  assert.equal(sent.at(-1).pauseAndPlay, previous);
+  refuse('start-session', 'The PC can no longer keep both games open.');
+  await assert.rejects(started, /keep both games/);
+  assert.equal(sent.filter(r => ['start-session', 'switch-session', 'stop-host-session'].includes(r.type)).length, 1);
+  const props = { next: 'Horizon', running: 'Circuit', onkeep() {}, onreplace() {} };
+  assert.doesNotMatch(render(ReplaceCard, { props }).body, /Pause and play/);
+  const card = render(ReplaceCard, { props: { ...props, onpause() {} } }).body;
+  assert.match(card, /Back to games[\s\S]*Pause and play[\s\S]*Quit game/);
+});
+
+test('an old replacement question cannot quit a new visit to the same game', ANSWERED, async t => {
+  const { begin, stream, sent, refuse, list, game } = await switching(t);
+  const target = '1.cf6d44cf-b68c-441d-8a3c-00de4cc3b218.1';
+  const original = { ...game('1', 'Horizon', true), quitTarget: target };
+  stream.capabilities = { ...stream.capabilities, extensions: { ...stream.capabilities.extensions, targetedQuit: true } };
+  for (const [confirmed, current] of [
+    [original, { ...original, quitTarget: target.slice(0, -1) + '2' }],
+    [original, game('1', 'Horizon', true)],
+    [game('1', 'Horizon', true), original],
+  ]) {
+    const stale = assert.rejects(begin(confirmed), /game changed/);
+    await list(current);
+    await stale;
+  }
+  assert.ok(sent.every(m => !['start-session', 'switch-session', 'stop-host-session'].includes(m.type)));
+  const replace = begin(original);
+  const request = await list(original);
+  assert.equal(request.type, 'switch-session');
+  assert.equal(request.quitTarget, target);
+  refuse(request.type, 'The game changed before it could be closed.');
+  await assert.rejects(replace, /game changed/);
 });

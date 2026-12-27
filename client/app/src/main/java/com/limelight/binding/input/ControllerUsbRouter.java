@@ -22,6 +22,7 @@ import java.util.List;
  */
 final class ControllerUsbRouter {
     private final ControllerHandler handler;
+    private volatile boolean outputHeld;
     private final WaveformPcmToRumbleFallback waveformFallback = new WaveformPcmToRumbleFallback();
 
     ControllerUsbRouter(ControllerHandler handler) {
@@ -55,7 +56,24 @@ final class ControllerUsbRouter {
         return pads;
     }
 
-    void handleControllerAudio(int kind, byte[] payload) {
+    // This monitor covers only the in-memory pad queues, never a motor write or the input lock.
+    // Once the hold has cleared them, a receive callback cannot put a sample back behind it.
+    void holdGameOutput(boolean held) {
+        synchronized (this) {
+            outputHeld = held;
+        }
+        // Only the activity releases this hold. Tell the USB workers outside the receive lock.
+        if (!held) return;
+        waveformFallback.clear();
+        for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
+            if (context.device != null) context.device.discardGameOutput();
+        }
+        for (WaveformHapticsSink companion : handler.companionWaveformSinks.values()) companion.discardPlayback();
+    }
+
+    synchronized void handleControllerAudio(int kind, byte[] payload) {
+        // Negotiation and the host's mute choice have to survive an app switch.
+        if (outputHeld && kind != AbstractController.AUDIO_CONTROL) return;
         if (handler.stopped || !handler.conn.canSendControllerInput() || payload == null || payload.length < 4) return;
         short id = (short) ((payload[2] & 255) | ((payload[3] & 255) << 8));
         AbstractController controller = handler.waveformControllers.getSlot(id);
@@ -72,7 +90,7 @@ final class ControllerUsbRouter {
 
             @Override public boolean active() {
                 AbstractController[] controllers = handler.waveformControllers.valuesSnapshot();
-                if (handler.stopped || controllers.length == 0 || !handler.conn.canSendControllerInput()) {
+                if (outputHeld || handler.stopped || controllers.length == 0 || !handler.conn.canSendControllerInput()) {
                     return false;
                 }
                 for (AbstractController controller : controllers) {
@@ -85,8 +103,8 @@ final class ControllerUsbRouter {
         };
     }
 
-    boolean routeHeadphoneAudio(short[] samples, int length, float volume) {
-        if (handler.stopped || handler.waveformControllers.isEmpty() || !handler.conn.canSendControllerInput()) {
+    synchronized boolean routeHeadphoneAudio(short[] samples, int length, float volume) {
+        if (outputHeld || handler.stopped || handler.waveformControllers.isEmpty() || !handler.conn.canSendControllerInput()) {
             return false;
         }
         // A single headset owns normal game sound; controller-specific effects remain per-pad.
@@ -99,24 +117,23 @@ final class ControllerUsbRouter {
     }
 
     void handleControllerHaptics(short controllerNumber, int sequence, byte[] pcm) {
-        if (handler.stopped || !handler.rumbleAllowed || !handler.conn.canSendControllerInput()) return;
-        // Avoid the input monitor and HID transfers on the control receive thread.
-        AbstractController controller = handler.waveformControllers.getSlot(controllerNumber);
-        if (controller != null) {
-            controller.controllerHaptics(sequence, pcm);
-            return;
-        }
-        WaveformHapticsSink companion = handler.companionWaveformSinks.get(controllerNumber);
-        if (companion != null && companion.isOperational()) {
-            companion.offer(sequence, pcm);
-            return;
-        }
-        if (handler.prefConfig.waveformRumbleFallback) {
-            WaveformPcmToRumbleFallback.MotorLevel level = waveformFallback.process(controllerNumber, sequence, pcm);
-            if (level != null) {
-                handler.submitAuthoredFallbackRumble(controllerNumber, level.low, level.high);
+        WaveformPcmToRumbleFallback.MotorLevel level;
+        synchronized (this) {
+            if (outputHeld || handler.stopped || !handler.rumbleAllowed || !handler.conn.canSendControllerInput()) return;
+            AbstractController controller = handler.waveformControllers.getSlot(controllerNumber);
+            if (controller != null) {
+                controller.controllerHaptics(sequence, pcm);
+                return;
             }
+            WaveformHapticsSink companion = handler.companionWaveformSinks.get(controllerNumber);
+            if (companion != null && companion.isOperational()) {
+                companion.offer(sequence, pcm);
+                return;
+            }
+            if (!handler.prefConfig.waveformRumbleFallback) return;
+            level = waveformFallback.process(controllerNumber, sequence, pcm);
         }
+        if (level != null && !outputHeld) handler.submitAuthoredFallbackRumble(controllerNumber, level.low, level.high);
     }
 
     void resetWaveformFallback() {
@@ -124,9 +141,9 @@ final class ControllerUsbRouter {
         handler.rumble.expireAuthoredFallbackRumble(Long.MAX_VALUE);
     }
 
-    void handleSetAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft,
-                                   byte typeRight, byte[] left, byte[] right) {
-        if (handler.stopped) {
+    synchronized void handleSetAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft,
+                                                 byte typeRight, byte[] left, byte[] right) {
+        if (outputHeld || handler.stopped) {
             return;
         }
         for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
@@ -137,7 +154,7 @@ final class ControllerUsbRouter {
     }
 
     void handleSteamHaptic(short controllerNumber, byte[] report) {
-        if (handler.stopped || !handler.rumbleAllowed || report == null || report.length == 0) {
+        if (outputHeld || handler.stopped || !handler.rumbleAllowed || report == null || report.length == 0) {
             return;
         }
         handler.rumble.handleSteamHaptic(controllerNumber, report);

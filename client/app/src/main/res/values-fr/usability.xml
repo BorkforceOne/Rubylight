@@ -2,11 +2,11 @@
 <resources>
     <string name="startup_connection_failed">Impossible de se connecter au PC. Vérifiez que son application de streaming est lancée, que les deux appareils peuvent communiquer et que le pare-feu du PC autorise le streaming. Puis réessayez.</string>
     <string name="startup_permission_denied">Le PC a refusé cette demande. Dans l’interface Web du PC, activez cet appareil et autorisez la visualisation ou le lancement d’applications.</string>
-    <string name="startup_host_error">Le PC n’a pas pu démarrer ce stream (erreur %1$d). Vérifiez l’état dans l’interface Web du PC, actualisez la liste des applications et réessayez.</string>
+    <string name="startup_host_error">Le PC n’a pas pu démarrer ce stream.\n\nErreur %1$d</string>
     <string name="startup_invalid_host">Le PC a renvoyé une version de serveur non valide. Mettez à jour ou redémarrez son application de streaming et réessayez.</string>
     <string name="startup_virtual_display_unavailable">Ce PC n’a pas d’écran virtuel : il diffuse donc son propre écran.</string>
     <string name="startup_not_paired">Cet appareil n’est plus associé. Revenez à la liste des PC et associez-le de nouveau.</string>
-    <string name="startup_app_missing">Cette application n’est plus dans la bibliothèque du PC. Actualisez la liste des applications et choisissez-en une autre.</string>
+    <string name="startup_app_missing">Cette application n’est plus dans la bibliothèque du PC.</string>
     <string name="startup_resume_missing">Cette session n’est plus disponible. Actualisez la liste des applications et choisissez une session.</string>
     <string name="startup_host_resolution_unsupported">Le PC ne prend pas en charge les résolutions supérieures à 4K. Choisissez 4K ou moins dans les paramètres de stream.</string>
     <string name="startup_device_resolution_unsupported">Les résolutions supérieures à 4K nécessitent la prise en charge du HEVC ou de l’AV1 sur cet appareil. Choisissez une résolution plus basse ou un autre codec.</string>

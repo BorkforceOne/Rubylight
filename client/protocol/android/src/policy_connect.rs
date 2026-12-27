@@ -127,6 +127,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_classi
         LaunchFailureKind::PermissionDenied { has_reason: true } => 2,
         LaunchFailureKind::HostMessage { .. } => 3,
         LaunchFailureKind::HostError { .. } => 4,
+        LaunchFailureKind::AppMissing => 5,
     }
 }
 

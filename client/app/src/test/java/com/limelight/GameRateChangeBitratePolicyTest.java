@@ -25,6 +25,7 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.List;
 
 import static com.limelight.GameRateChangeTest.Harness.*;
+import static com.limelight.ui.StreamMenuModel.LiveBitrate.*;
 import static com.limelight.nvstream.RateChangeResult.*;
 import static org.junit.Assert.*;
 
@@ -88,26 +89,26 @@ public class GameRateChangeBitratePolicyTest {
     @Test
     public void turningKeepMyBitrateOnSendsOneChangeAtTheStreamsBitrateAndStoresNever() {
         h.startStream(h.recording());
-        AlertDialog dialog = h.openDialog();
-        com.google.android.material.materialswitch.MaterialSwitch keep = keepSwitch(dialog);
-        assertFalse(keep.isChecked());
-        keep.setChecked(true);
+        android.view.View keep = h.mode(KEEP);
+        assertFalse(keep.isSelected());
+        keep.performClick();
         ShadowLooper.idleMainLooper();
         assertEquals(1, h.sent.size());
         assertEquals("the stream's bitrate", 50_000, h.sent.get(0)[1]);
         assertEquals("only the bitrate", 0, h.sent.get(0)[2]);
-        assertTrue(dialog.isShowing());
+        assertTrue(h.game.menuActions.streamMenuOpen());
         // Stored as choosing Never in Settings.
         assertEquals(com.limelight.preferences.AutoBitrateChoice.KEEP, h.stored().getString(com.limelight.preferences.AutoBitrateChoice.SETTINGS_KEY, null));
         assertTrue(h.prefs.keepBitrate);
         assertTrue(PreferenceConfiguration.readPreferences(h.game).keepBitrate);
-        // Its answer shows nothing, and the switch stays on when the dialog opens again; nothing more goes out.
+        // Its answer shows nothing, and Keep stays selected when the menu opens again; nothing more goes out.
         int toasts = ShadowToast.shownToastCount();
         h.game.rateChange(new RateChangeResult(h.sent.get(0)[0], 50_000, 0, STATUS_APPLIED, REASON_NONE, STATUS_UNCHANGED, REASON_NONE));
         ShadowLooper.idleMainLooper();
         assertEquals(toasts, ShadowToast.shownToastCount());
-        dialog.dismiss();
-        assertTrue(keepSwitch(h.openDialog()).isChecked());
+        h.game.menuActions.closeStreamMenu();
+        ShadowLooper.idleMainLooper();
+        assertTrue(h.mode(KEEP).isSelected());
         assertEquals(1, h.sent.size());
     }
 
@@ -120,23 +121,22 @@ public class GameRateChangeBitratePolicyTest {
         h.game.rateChange(new RateChangeResult(h.sent.get(0)[0], 30_000, 60_000, STATUS_APPLIED, REASON_NONE, STATUS_UNCHANGED, REASON_NONE));
         ShadowLooper.idleMainLooper();
         // The chosen bitrate already makes the PC stand back: on, and nothing to send.
-        com.google.android.material.materialswitch.MaterialSwitch keep = keepSwitch(h.openDialog());
-        assertTrue(keep.isChecked());
-        keep.setChecked(false);
-        keep.setChecked(true);
+        assertTrue(h.mode(KEEP).isSelected());
+        h.mode(MANUAL).performClick();
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals(2, h.sent.size());
         assertEquals("the player's bitrate, not the stream's", 30_000, h.sent.get(1)[1]);
     }
 
     @Test
-    public void aStreamStartedWithNeverShowsTheSwitchOnAndSendsNothingMore() {
+    public void aStreamStartedWithNeverSelectsKeepAndSendsNothingMore() {
         h.prefs.keepBitrate = true;
         h.startStream(h.recording());
-        assertTrue("on before the takeover", keepSwitch(h.openDialog()).isChecked());
+        assertTrue("on before the takeover", h.mode(KEEP).isSelected());
         runFor(1);
         assertEquals(1, h.sent.size());
-        assertTrue(keepSwitch(h.openDialog()).isChecked());
+        assertTrue(h.mode(KEEP).isSelected());
         runFor(5);
         assertEquals("nothing more", 1, h.sent.size());
     }
@@ -146,7 +146,7 @@ public class GameRateChangeBitratePolicyTest {
         h.prefs.keepBitrate = true;
         h.startStream(h.recording());
         // Within the first second, before the stream start's delayed takeover runs.
-        keepSwitch(h.openDialog()).setChecked(false);
+        h.mode(MANUAL).performClick();
         ShadowLooper.idleMainLooper();
         runFor(5);
         assertEquals("the player turned it off first", 0, h.sent.size());
@@ -161,8 +161,7 @@ public class GameRateChangeBitratePolicyTest {
         h.startStream(h.recording());
         runFor(1);
         assertEquals(1, h.sent.size());
-        com.google.android.material.materialswitch.MaterialSwitch keep = keepSwitch(h.openDialog());
-        keep.setChecked(false);
+        h.mode(MANUAL).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals("nothing goes out", 1, h.sent.size());
         assertEquals(com.limelight.preferences.AutoBitrateChoice.PC, h.stored().getString(com.limelight.preferences.AutoBitrateChoice.SETTINGS_KEY, null));
@@ -179,7 +178,7 @@ public class GameRateChangeBitratePolicyTest {
         h.startStream(h.recording());
         assertFalse(h.game.adaptation.isAdaptiveBitrateEnabled());
         assertFalse((boolean) ReflectionHelpers.callInstanceMethod(h.game.adaptation, "isRateChangeBitrateOn"));
-        assertTrue(keepSwitch(h.openDialog()).isChecked());
+        assertTrue(h.mode(KEEP).isSelected());
         // The control case: without Never the PC's stored choice starts the busy-network controller.
         h.prefs.keepBitrate = false;
         h.startStream(h.recording());
@@ -224,8 +223,7 @@ public class GameRateChangeBitratePolicyTest {
         assertTrue(h.game.adaptation.hostLinkHasRoomBeforeQualityReduction(true));
 
         // Keep my bitrate, manual bitrate, or Lower it sooner disables host link room.
-        AlertDialog dialog = h.openDialog();
-        keepSwitch(dialog).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertFalse(h.game.adaptation.hostLinkHasRoomBeforeQualityReduction(true));
 
@@ -234,7 +232,7 @@ public class GameRateChangeBitratePolicyTest {
         h.game.rateChange(new RateChangeResult(h.sent.get(h.sent.size() - 1)[0], 50_000, 0,
                 STATUS_APPLIED, REASON_NONE, STATUS_UNCHANGED, REASON_NONE));
         ShadowLooper.idleMainLooper();
-        keepSwitch(dialog).setChecked(false);
+        h.mode(MANUAL).performClick();
         ShadowLooper.idleMainLooper();
         assertTrue(h.game.adaptation.clientTookBitrate);
         assertFalse("host stays in takeover for this session even after Keep my bitrate turns off",
@@ -289,7 +287,7 @@ public class GameRateChangeBitratePolicyTest {
     public void aReconnectSendsTheTakeoverAgainOnTheNewSession() {
         // The switch turned on, then the stream reconnects: exactly one takeover on the new session.
         h.startStream(h.recording());
-        keepSwitch(h.openDialog()).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals(1, h.sent.size());
         ShadowDialog.reset();
@@ -311,20 +309,20 @@ public class GameRateChangeBitratePolicyTest {
     }
 
     @Test
-    public void theSwitchSendsTheBitrateTheStreamStartedWithNotTheSetting() {
+    public void keepSendsTheBitrateTheStreamStartedWithNotTheSetting() {
         // A link test before the launch started the stream below the setting.
         ReflectionHelpers.setField(h.game, "currentBitrate", 40_000);
         h.startStream(h.recording());
-        keepSwitch(h.openDialog()).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals(40_000, h.sent.get(0)[1]);
     }
 
     @Test
-    public void theSwitchStoresOnlyLowerBitratesKeysAsTheOverlaysSwitchDoes() {
+    public void keepStoresOnlyLowerBitratesKeysAsTheOverlaysSwitchDoes() {
         com.limelight.preferences.AutoBitrateChoice.setForPc(h.game, "another-pc", com.limelight.preferences.AutoBitrateChoice.SOONER);
         h.startStream(h.recording());
-        keepSwitch(h.openDialog()).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals("another PC's own choice stays", com.limelight.preferences.AutoBitrateChoice.SOONER, h.game.getSharedPreferences(
                 com.limelight.preferences.AutoBitrateChoice.PC_STORE, android.content.Context.MODE_PRIVATE).getString("another-pc", null));
@@ -332,10 +330,10 @@ public class GameRateChangeBitratePolicyTest {
     }
 
     @Test
-    public void onTheSecondScreenTheSwitchHoldsForItsStreamWithoutStoring() {
+    public void onTheSecondScreenKeepHoldsForItsStreamWithoutStoring() {
         h.game.setIntent(new Intent().putExtra(Game.EXTRA_PC_UUID, "rate-change-pc").putExtra(DualScreen.EXTRA_SECOND_SCREEN, true));
         h.startStream(h.recording());
-        keepSwitch(h.openDialog()).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertEquals(1, h.sent.size());
         assertTrue(h.prefs.keepBitrate);
@@ -613,10 +611,52 @@ public class GameRateChangeBitratePolicyTest {
     }
 
     @Test
+    public void liveAutoAndKeepReplaceEachOtherEvenWhileThePcCountsTheBitrate() {
+        h.prefs.rateChangeBitrate = true;
+        h.startStreamAsking(h.recording());
+        assertTrue(h.mode(AUTO).isSelected());
+        h.mode(KEEP).performClick();
+        assertTrue(h.mode(KEEP).isSelected());
+        assertFalse(h.game.adaptation.automaticBitrateOn());
+        assertTrue(h.prefs.keepBitrate);
+        h.mode(AUTO).performClick();
+        assertTrue(h.mode(AUTO).isSelected());
+        assertFalse(h.prefs.keepBitrate);
+        h.answerQuery(OLDER_PC_KBPS);
+        runFor(2);
+        assertTrue(h.game.adaptation.isRateChangeBitrateOn());
+        assertFalse(h.game.adaptation.isAdaptiveBitrateEnabled());
+        assertFalse(h.game.adaptation.keepBitrateShown());
+        assertTrue("the cancelled takeover stays cancelled", h.sent.isEmpty());
+        assertEquals(OLDER_PC_KBPS, h.game.adaptation.applyBitrateFromMenu(12_000));
+        assertTrue("a late slider step cannot take Auto back", h.sent.isEmpty());
+    }
+
+    @Test
+    public void thePickerFollowsThePcWhileAManualChangeIsOutstanding() {
+        h.prefs.rateChangeBitrate = true;
+        h.startStream(h.recording());
+        h.mode(MANUAL).performClick();
+        assertFalse(h.game.adaptation.automaticBitrateOn());
+        assertEquals(32_000, h.game.adaptation.applyBitrateFromMenu(32_000));
+        h.mode(AUTO).performClick();
+        assertTrue(h.mode(MANUAL).isSelected());
+        assertFalse(h.game.adaptation.automaticBitrateOn());
+        h.game.rateChange(new RateChangeResult(h.sent.get(0)[0], 32_000, 0,
+                STATUS_APPLIED, REASON_NONE, STATUS_UNCHANGED, REASON_NONE));
+        ShadowLooper.idleMainLooper();
+        assertTrue(h.mode(KEEP).isSelected());
+        h.mode(AUTO).performClick();
+        assertTrue(h.game.adaptation.isRateChangeBitrateOn());
+        assertFalse(h.mode(KEEP).isSelected());
+        assertEquals(1, h.sent.size());
+    }
+
+    @Test
     public void automaticBitrateTurnedOffBeforeTheAnswerStaysOff() {
         h.prefs.rateChangeBitrate = true;
         h.startStreamAsking(h.recording());
-        ReflectionHelpers.callInstanceMethod(h.game.adaptation, "toggleAdaptiveBitrateFromMenu");
+        h.game.adaptation.chooseLiveBitrate(MANUAL);
         assertFalse((boolean) ReflectionHelpers.callInstanceMethod(h.game.adaptation, "isRateChangeBitrateOn"));
         h.answerQuery(OLDER_PC_KBPS);
         assertFalse((boolean) ReflectionHelpers.callInstanceMethod(h.game.adaptation, "isRateChangeBitrateOn"));
@@ -627,7 +667,7 @@ public class GameRateChangeBitratePolicyTest {
     @Test
     public void keepMyBitrateTurnedOnBeforeTheAnswerSendsWhatThePcAnswered() {
         h.startStreamAsking(h.recording());
-        keepSwitch(h.openDialog()).setChecked(true);
+        h.mode(KEEP).performClick();
         ShadowLooper.idleMainLooper();
         assertTrue("nothing before the answer", h.sent.isEmpty());
         assertTrue(h.game.adaptation.keepBitrateShown());

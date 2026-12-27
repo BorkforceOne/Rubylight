@@ -41,6 +41,15 @@ impl LinkPage {
     }
 }
 
+/// Page links wait until the user finishes any action already underway.
+pub(crate) fn opens_page(text: &str) -> bool {
+    #[cfg(target_os = "ios")]
+    if crate::iphone::Destination::parse(text).is_some() {
+        return true;
+    }
+    PlayUri::is_link(text)
+}
+
 /// Whether Copy link is offered: a link needs the system's clipboard, which a display that Nightjar
 /// drives by itself does not come with.
 pub fn offered() -> bool {
@@ -111,6 +120,8 @@ impl crate::App {
             _ => id_of(&[], game),
         };
         match PlayUri::make(&game.host, &app, &game.title) {
+            #[cfg(target_os = "ios")]
+            Some(link) if crate::ios_bridge::launcher::share_link(&link) => {}
             Some(link) if crate::sdl::copy_text(&link) => self.launcher.toast(tr("Link copied")),
             Some(_) => self.launcher.message(
                 tr("Could not copy the link"),
@@ -175,12 +186,7 @@ impl crate::App {
         match action {
             Action::ShowGame => {
                 if let Some(screen) = page {
-                    self.launcher.open(screen);
-                    self.link_page = Some(LinkPage {
-                        screen,
-                        opened: Instant::now(),
-                        used: false,
-                    });
+                    self.show_link_page(screen);
                 }
             }
             Action::NoGame => refused(
@@ -207,6 +213,31 @@ impl crate::App {
                 });
             }
         }
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn open_widget_page(&mut self, destination: crate::iphone::Destination) {
+        self.leave_for_link();
+        let hosts: Vec<_> = self.hosts.list.iter().map(Host::ui_view).collect();
+        let sources: Vec<_> = hosts.iter().map(console::Source::of).collect();
+        let page = destination.page(
+            &sources,
+            &self.launcher.recents,
+            &self.launcher.hidden_games,
+            self.launcher.root(),
+        );
+        self.show_link_page(page);
+    }
+
+    fn show_link_page(&mut self, screen: Screen) {
+        if screen != self.launcher.screen {
+            self.launcher.open(screen);
+        }
+        self.link_page = Some(LinkPage {
+            screen,
+            opened: Instant::now(),
+            used: false,
+        });
     }
 
     /// The page the window is on goes, as if the player had left it: a link's own page stands on

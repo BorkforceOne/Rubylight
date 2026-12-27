@@ -428,6 +428,31 @@ fn a_guests_request_that_came_too_soon_is_passed_on_when_its_wait_is_over() {
 }
 
 #[test]
+fn stop_queued_after_a_connected_video_write_closes_without_a_first_picture() {
+    let (mut handle, rx, _) = detached(TransportOptions::default());
+    let (events, received) = mpsc::channel();
+    Arc::get_mut(&mut handle.shared).unwrap().hooks.event =
+        Arc::new(move |event| events.send(event).unwrap());
+    let link = Link::connected(spec(VideoCodec::H264, false));
+    let frame = frame_of(h264_frame(true, 800), true);
+    assert_eq!(handle.submit_video(frame), Submit::Queued);
+    handle.tx.send(Command::Stop).unwrap();
+    worker::media_loop(
+        link.host,
+        SendQueue::new(Pacing::Off, 30_000, PERIOD, false, Instant::now()),
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
+        rx,
+        handle.shared.clone(),
+    );
+    assert_eq!(handle.stats().video_frames, 1, "the RTP writer accepted it");
+    assert_eq!(handle.stats().datagrams_sent, 0);
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        [TransportEvent::Closed]
+    );
+}
+
+#[test]
 fn stale_deltas_after_a_drop_are_discarded_by_the_thread() {
     let mut link = Link::connected(spec(VideoCodec::H264, false));
     let (handle, _rx, _idr) = detached(TransportOptions::default());

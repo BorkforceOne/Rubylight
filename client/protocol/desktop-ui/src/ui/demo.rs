@@ -460,6 +460,7 @@ fn fill_demo_facts(hosts: &mut Hosts) {
         let store_ref = store.map(|s| (s, item.index.to_string()));
         let store_pair = store_ref.as_ref().map(|(s, id)| (*s, id.as_str()));
         let facts = Facts {
+            steam_id: None,
             name: title.to_owned(),
             genres: item.genres.iter().map(|s| (*s).to_owned()).collect(),
             themes: item.themes.iter().map(|s| (*s).to_owned()).collect(),

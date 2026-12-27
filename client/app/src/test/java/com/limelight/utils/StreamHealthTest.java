@@ -9,6 +9,20 @@ public class StreamHealthTest {
         return new StreamHealth.Sample(time, fresh, 60, loss, 1, decode, host, display,
                 released, released, shown, heat, false);
     }
+    @Test public void autoOnlyRespondsToSustainedCurrentNetworkLoss() {
+        StreamHealth network = new StreamHealth();
+        StreamHealth decoder = new StreamHealth();
+        for (int n = 1; n <= 15; n++) {
+            float loss = n >= 12 ? 4 : 0;
+            network.add(sample(n * 1000L, true, loss, 4, 3, 2, 55, 55, 0));
+            decoder.add(sample(n * 1000L, true, loss, 21, 3, 2, 55, 55, 0));
+            if (n < 15) assertFalse(network.sustainedLoss(n * 1000L));
+        }
+        assertTrue(network.sustainedLoss(15_000));
+        assertFalse(decoder.sustainedLoss(15_000));
+        assertFalse(network.sustainedLoss(18_000));
+    }
+
     @Test public void hostEvidenceSaysWhetherItIncludesTheSend() {
         StreamHealth withSend = new StreamHealth();
         StreamHealth withoutSend = new StreamHealth();

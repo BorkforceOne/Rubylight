@@ -1,7 +1,6 @@
 // The settings Settings opens with, from MAIN_KEYS (settings.toml), worded for a short list. The
 // categories and search still use the full catalog.
 import type { ConfigValue } from '../../lib/api';
-import { linuxHost } from '../../lib/platform';
 import type { Setting } from '../../lib/settings-types';
 import { SETTING as PRESET } from '../../lib/stream-presets';
 import { MAIN_KEYS, onHome, presetOutcome, type VirtualDisplayDriver } from '../../lib/schema/main';
@@ -10,21 +9,18 @@ import { MAIN_KEYS, onHome, presetOutcome, type VirtualDisplayDriver } from '../
 // the effect once, beside the control, instead of adding notes below the row.
 export function conciseDefault(setting: Setting, preset: string): Setting {
   switch (setting.key) {
-    case 'sunshine_name':
-      if (linuxHost) return setting;
-      return { ...setting, description: 'The name devices see. Leave blank to use the Windows name.' };
     case 'dd_resolution_option':
-      return { ...setting, description: 'Match the device or keep the PC’s resolution. Virtual screens match the device unless fixed.' };
+      return { ...setting, description: 'Match the device or keep the PC’s resolution. Virtual displays match the device unless fixed.' };
     case 'virtual_display_layout':
-      return { ...setting, description: 'Turn off the PC monitors while using a virtual screen, or leave them on.' };
+      return { ...setting, description: 'Turn off the PC monitors while using a virtual display, or leave them on.' };
     case PRESET:
       return { ...setting, description: presetOutcome(preset) ?? setting.description };
     case 'stream_audio':
       return { ...setting, description: 'Send sound from this PC to the streaming device.' };
     case 'stream_mic':
       return { ...setting, description: 'Allow the device to send its microphone audio to this PC.' };
-    case 'enable_pairing':
-      return { ...setting, description: 'Allow new devices to pair. Existing pairings stay active either way.' };
+    case 'dd_hdr_option':
+      return { ...setting, description: 'Match the stream or choose when this display uses HDR.' };
     default:
       return setting;
   }

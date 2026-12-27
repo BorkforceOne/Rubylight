@@ -65,6 +65,9 @@ pub struct OpenDvrClips {
     pub done: Option<String>,
     /// The clip `done` tells of, when it was saved on this device.
     pub saved: Option<std::path::PathBuf>,
+    saved_id: Option<String>,
+    /// Only a press of Share may present the local file after the download.
+    share_after_save: Option<String>,
 }
 
 impl BrowserState for OpenDvrClips {
@@ -107,6 +110,8 @@ impl DvrClips {
             action_error: None,
             done: None,
             saved: None,
+            saved_id: None,
+            share_after_save: None,
         });
         self.list(false);
     }
@@ -176,6 +181,8 @@ impl DvrClips {
         open.action_error = None;
         open.done = None;
         open.saved = None;
+        open.saved_id = None;
+        open.share_after_save = None;
         if let Err(e) = open
             .requests
             .start("dvr-clip-download", move |source, waker| {
@@ -189,6 +196,46 @@ impl DvrClips {
         {
             open.downloading = None;
             open.action_error = Some(e.to_string());
+        }
+    }
+
+    /// Use the PC's current list, never a path or a guessed id supplied by a row.
+    pub(in crate::ui) fn share_clip(&mut self, host: u64, id: &str) {
+        let Some(open) = self.for_host(host) else {
+            return;
+        };
+        if open.downloading.is_some() || !rubylight_native_api::dvr::valid_clip_id(id) {
+            return;
+        }
+        let Some(clip) = open.clips.iter().find(|c| c.id == id).cloned() else {
+            return;
+        };
+        if open.saved_id.as_deref() == Some(id) && open.saved.is_some() {
+            open.share_after_save = Some(id.to_owned());
+            return;
+        }
+        self.save_clip(host, &clip);
+        if let Some(open) = self.for_host(host)
+            && open.downloading.as_ref().is_some_and(|job| job.id == id)
+        {
+            open.share_after_save = Some(id.to_owned());
+        }
+    }
+
+    pub(in crate::ui) fn take_share(&mut self, host: u64) -> Option<std::path::PathBuf> {
+        let open = self.for_host(host)?;
+        if open.downloading.is_some() {
+            return None;
+        }
+        let id = open.share_after_save.take()?;
+        (open.saved_id.as_ref() == Some(&id))
+            .then(|| open.saved.clone())
+            .flatten()
+    }
+
+    pub(in crate::ui) fn forget_share(&mut self, host: u64) {
+        if let Some(open) = self.for_host(host) {
+            open.share_after_save = None;
         }
     }
 
@@ -257,9 +304,10 @@ impl DvrClips {
                     }
                 }
                 ClipAnswer::Downloaded { id, result } => {
-                    if open.downloading.as_ref().is_some_and(|d| d.id == id) {
-                        open.downloading = None;
+                    if open.downloading.as_ref().is_none_or(|d| d.id != id) {
+                        continue;
                     }
+                    open.downloading = None;
                     match result {
                         Ok((saved_path, _)) => {
                             let msg = trf(
@@ -267,9 +315,12 @@ impl DvrClips {
                                 &[&nightjar_desktop_config::shown_path(&saved_path)],
                             );
                             open.done = Some(msg.clone());
+                            open.saved_id = Some(id);
                             open.saved = Some(saved_path);
                             open.action_error = None;
-                            toast = Some(msg);
+                            if open.share_after_save.is_none() {
+                                toast = Some(msg);
+                            }
                         }
                         Err(e) => {
                             open.action_error = Some(trf(en("Could not save clip: {}"), &[&e]));

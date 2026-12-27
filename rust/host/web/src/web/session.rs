@@ -41,13 +41,13 @@ pub(super) fn console(h: &Shared, method: &str, data: &Value) -> anyhow::Result<
 /// administrator. The answer is the native API's `QuickSuspendStatus`; a
 /// refusal is its `refused` state with the reason, never an error.
 pub(super) fn quick_suspend(h: &Shared, method: &str, path: &str) -> Value {
-    use butterpollo_stream::quick_suspend::{Who, resume, status, suspend};
+    use butterpollo_stream::quick_suspend::{Who, resume, suspend, switch};
     let status = match (method, path) {
-        ("POST", "/api/session/suspend") => suspend(h, Who::Console),
-        ("POST", "/api/session/resume") => resume(h, Who::Console),
-        _ => status(h),
+        ("POST", "/api/session/suspend") => suspend(h, Who::Console).for_console(),
+        ("POST", "/api/session/resume") => resume(h, Who::Console).for_console(),
+        _ => switch::read(h, Who::Console),
     };
-    let mut answer = serde_json::to_value(status.for_console()).unwrap_or_default();
+    let mut answer = serde_json::to_value(status).unwrap_or_default();
     answer["status"] = Value::Bool(true);
     answer
 }
@@ -82,7 +82,8 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
         ("GET", "/api/session/status") => {
             let current = h.current_app.lock().unwrap();
             let sessions = h.sessions.lock().unwrap();
-            let id = current.as_ref().map(|running| h.app_id_now(running.id));
+            let target = current.as_ref().map(|app| h.foreground_target(app));
+            let id = target.as_ref().map(|game| game.app_id);
             let uuid = id.and_then(|id| {
                 h.apps
                     .read()
@@ -93,7 +94,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             });
-            let mut status = json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid})),"launch":current.as_ref().map(|a|a.generation.as_str())});
+            let mut status = json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid})),"launch":target.as_ref().map(ToString::to_string),"generation":target.as_ref().map(|game|&game.generation)});
             drop(sessions);
             drop(current);
             if let Some(summary) = super::workstations::overview(h) {

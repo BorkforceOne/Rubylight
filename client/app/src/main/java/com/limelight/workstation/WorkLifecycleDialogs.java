@@ -15,13 +15,13 @@ import java.util.List;
 
 /**
  * Destructive or consent-sensitive Work actions always pass through an explicit confirmation.
- * The End workstation and Restart workstation dialogs keep Cancel focused by default and never
+ * The Sign out of Work and Restart Work apps dialogs keep Cancel focused by default and never
  * blur the surface behind them.
  */
 public final class WorkLifecycleDialogs {
     public static final String CANCEL = "Cancel";
-    public static final String RESTART = "Restart workstation";
-    public static final String END = "End workstation";
+    public static final String RESTART = "Restart Work apps";
+    public static final String END = "Sign out of Work";
     public static final String CONTINUE = "Continue";
     public static final String ACCEPT = "Accept";
     public static final String RESUME = "Resume";
@@ -92,6 +92,12 @@ public final class WorkLifecycleDialogs {
         String positive = context.getString(resuming
                 ? R.string.ws_files_resume : R.string.ws_files_accept);
         return confirm(context, title, message, positive, onConfirm);
+    }
+
+    static AlertDialog confirmSharing(Context context, CharSequence action, Runnable allow) {
+        return confirm(context, context.getString(R.string.ws_tab_devices),
+                context.getString(R.string.ws_access_confirm, action),
+                context.getString(R.string.ws_access_allow), allow);
     }
 
     private static AlertDialog confirm(Context context, String title, String message,

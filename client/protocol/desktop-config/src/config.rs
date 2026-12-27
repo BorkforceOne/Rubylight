@@ -151,6 +151,9 @@ pub struct Settings {
     /// Rubylight) instead of the pointer the system makes of them: Raw Input on Windows, evdev
     /// on Linux, the trackpad's touches on macOS.
     pub native_touchpad: bool,
+    /// macOS only. While sending native contacts with a captured mouse, ask macOS to leave
+    /// trackpad swipes to the PC. Never takes effect without a compatible PC.
+    pub exclusive_trackpad: bool,
     pub right_alt_as_meta: bool,
     /// macOS only: swap Command (`LGUI`/`RGUI`) with Alt (`LALT`/`RALT`) so Command sends Alt and
     /// Option sends the Windows key (when Send system keys is enabled).
@@ -675,7 +678,7 @@ pub(super) mod labels {
     pub const ULTRA_LOW_LATENCY: &str = en("Ultra low latency");
     pub const LOW_LATENCY: &str = en("Low latency");
     pub const BALANCED: &str = en("Balanced");
-    pub const BALANCED_FPS_LIMIT: &str = en("Balanced with FPS limit");
+    pub const BALANCED_FPS_LIMIT: &str = en("Balanced with a frame rate limit");
     pub const SMOOTHEST_VIDEO: &str = en("Smoothest video (more delay)");
     pub const ON: &str = en("On");
     pub const OFF: &str = en("Off");

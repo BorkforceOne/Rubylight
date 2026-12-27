@@ -475,7 +475,7 @@ fn standing(host: &Host, app: &App, running: bool, hidden: bool) -> (Badge, &'st
         return says(tr("Hidden"));
     }
     match app.control {
-        AppControl::DisconnectMonitor | AppControl::DisconnectInput => says(tr("Disconnect")),
+        AppControl::DisconnectMonitor | AppControl::DisconnectInput => says(tr("Leave")),
         AppControl::Terminate => says(tr("Quit game")),
         _ if app.role(false) == AppRole::RemoteMonitor => says(tr("View only")),
         AppControl::Input => says(tr("Input-only")),

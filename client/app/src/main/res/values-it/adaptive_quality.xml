@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_adaptive_quality">Qualità adattiva</string>
-    <string name="summary_adaptive_quality">Riduce automaticamente risoluzione o FPS se la rete è congestionata, la decodifica è lenta o il dispositivo si scalda, poi li ripristina. Richiede il supporto dell’host; non disponibile con PyroWave.</string>
+    <string name="summary_adaptive_quality">Riduce la risoluzione o la frequenza dei fotogrammi se la rete rallenta o il dispositivo si scalda, poi la ripristina quando la situazione migliora. Richiede un PC compatibile e non funziona con PyroWave.</string>
     <string name="title_adaptive_quality_min_resolution">Risoluzione minima</string>
     <string name="summary_adaptive_quality_min_resolution">Risoluzione minima a cui scenderà Qualità adattiva.</string>
     <string name="title_adaptive_quality_min_fps">Frequenza minima dei fotogrammi</string>
@@ -12,8 +12,8 @@
     <string name="quality_battery">Prolunga l’autonomia</string>
     <string name="quality_use_settings">Usa impostazioni app</string>
     <string name="quality_about">Come funziona</string>
-    <string name="quality_stream_help">Salvato per questo PC. “Privilegia la fluidità” riduce prima la risoluzione; “Privilegia i dettagli” riduce prima gli FPS. “Prolunga l’autonomia” limita gradualmente il carico a un massimo di 60 FPS e a un lato corto di 1080 pixel, entro i tuoi limiti minimi. Codec, HDR e scelta dello schermo restano quelli negoziati.</string>
+    <string name="quality_stream_help">Salvato per questo PC. “Privilegia la fluidità” riduce prima la risoluzione; “Privilegia i dettagli” riduce prima gli fps. “Prolunga l’autonomia” limita gradualmente il carico a un massimo di 60 fps e a un lato corto di 1080 pixel, entro i tuoi limiti minimi. Codec, HDR e scelta dello schermo restano quelli negoziati.</string>
     <string name="quality_unavailable">Qualità adattiva disattivata: questo PC o dispositivo non può cambiare risoluzione e frequenza dei fotogrammi durante lo stream.</string>
     <string name="quality_request_failed">Qualità adattiva interrotta: il PC non ha potuto applicare la nuova risoluzione. Scegli un’altra modalità nel Centro di controllo.</string>
-    <string name="quality_status">Qualità adattiva: %1$s · %2$d × %3$d · obiettivo %4$d FPS</string>
+    <string name="quality_status">Qualità adattiva: %1$s · %2$d × %3$d · obiettivo %4$d fps</string>
 </resources>

@@ -71,7 +71,8 @@ final class FramePacingChoice {
     /** Writes a choice of {@link #VALUES}; anything else writes nothing. */
     static void save(SharedPreferences.Editor editor, String choice) {
         if (!known(choice)) return;
-        editor.putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, choice);
+        editor.putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, choice)
+                .remove(TipSettings.AUTO_PACING);
     }
 
     /** Puts the choice on a PC, game or profile layer, or follows the layers below when null. */

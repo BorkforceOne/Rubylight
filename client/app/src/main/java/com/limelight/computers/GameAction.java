@@ -10,6 +10,7 @@ import androidx.lifecycle.LifecycleOwner;
 import com.limelight.R;
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.GameQuitTarget;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.ui.NavigationDialogBuilder;
@@ -27,6 +28,7 @@ public final class GameAction {
     private final X509Certificate certificate;
     private final int runningId;
     private final String runningUuid;
+    private final GameQuitTarget quitTarget;
 
     public GameAction(ComputerDetails pc, ComputerManagerBinder binder) {
         this.binder = binder;
@@ -34,6 +36,7 @@ public final class GameAction {
         certificate = pc.serverCert;
         runningId = pc.runningGameId;
         runningUuid = pc.runningGameUuid;
+        quitTarget = pc.caps.gameQuitTarget();
     }
 
     /** A number alone is not enough on hosts that reuse it. A stable identity also survives a custom title. */
@@ -49,6 +52,12 @@ public final class GameAction {
     public boolean sameSession(ComputerDetails pc) {
         return pc != null && runningId == pc.runningGameId
                 && Objects.toString(runningUuid, "").equalsIgnoreCase(Objects.toString(pc.runningGameUuid, ""));
+    }
+
+    /** A title, app number and install ID can all repeat after a fresh start or a return from another game. */
+    public boolean sameQuit(ComputerDetails pc, NvApp app) {
+        return sameSession(pc) && (app.getRole() != NvApp.Role.STREAM
+                || quitTarget.matches(app) && quitTarget.sameRun(pc.caps.gameQuitTarget()));
     }
 
     /** Use the new address for the same paired PC. Never carry consent over a service rebind or lost grant. */
@@ -112,7 +121,8 @@ public final class GameAction {
                 ComputerDetails current = host.get();
                 ComputerManagerBinder binder = manager.get();
                 int issue = shown.problem(current, binder, quit);
-                if (issue == 0 && (!shown.sameSession(current) || known != null && !sameApp(known, running.get())
+                if (issue == 0 && (!(quit ? shown.sameQuit(current, game) : shown.sameSession(current))
+                        || known != null && !sameApp(known, running.get())
                         || !game.matchesRunningApp(current.runningGameId, current.runningGameUuid))) {
                     issue = R.string.library_replace_changed;
                 }

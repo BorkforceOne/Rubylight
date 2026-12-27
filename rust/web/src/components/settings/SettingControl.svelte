@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { showField, storeField } from '../../lib/stream-units';
   import { tick, untrack } from 'svelte';
   import PathPicker from '../PathPicker.svelte';
   import FoldersControl from './FoldersControl.svelte';
   import RomProfilesControl from './RomProfilesControl.svelte';
+  import KeyBindings from './KeyBindings.svelte';
   import ListControl from './ListControl.svelte';
   import SelectControl from './SelectControl.svelte';
   import SteamAccountSelect from './SteamAccountSelect.svelte';
@@ -30,7 +32,6 @@
     describedby,
     daily,
     pnp,
-    hasCoverApiKey,
   }: {
     setting: Setting;
     /** On the control the row's label points at. */
@@ -54,7 +55,6 @@
      * and a setter (null clears it). Kept only for cards that share a name.
      */
     pnp?: { value: string; onchange: (value: string | null) => void };
-    hasCoverApiKey?: boolean;
   } = $props();
 
   const control = $derived(setting.control);
@@ -73,10 +73,10 @@
   // ---------- number ----------
 
   // What is typed, so a half-typed number is not replaced while editing.
-  let numberText = $state(untrack(() => invalidText ?? (typeof value === 'number' ? String(value) : '')));
+  let numberText = $state(untrack(() => invalidText ?? (typeof value === 'number' ? showField(setting.key, String(value)) : '')));
 
   $effect(() => {
-    const next = control.kind === 'number' && typeof value === 'number' ? value : null;
+    const next = control.kind === 'number' && typeof value === 'number' ? Number(showField(setting.key, String(value))) : null;
     const pending = invalidText;
     untrack(() => {
       if (control.kind !== 'number') return;
@@ -99,7 +99,7 @@
       oninvalid?.(text);
     } else {
       oninvalid?.(null);
-      onchange(toNumber(text) ?? '');
+      onchange(toNumber(storeField(setting.key, text)) ?? '');
     }
   }
 
@@ -218,7 +218,10 @@
 
   // ---------- text ----------
 
-  const textShown = $derived(invalidText ?? current);
+  // Keep the player's spelling and caret while typing e.g. '7.' or '1920x'.
+  let entry = $state<string>();
+  const textShown = $derived(invalidText ?? (entry !== undefined && (entry === '' || storeField(setting.key, entry) === current)
+    ? entry : showField(setting.key, current)));
   const textProblem = $derived(control.kind === 'text' ? textError(setting, textShown) : '');
   const isTime = $derived(control.kind === 'text' && control.time === true);
   // A time field shows nothing for text it cannot read, such as 3:00, which
@@ -226,12 +229,14 @@
   const fieldValue = $derived(isTime ? timeOfDay(textShown) : textShown);
 
   function editText(text: string) {
+    entry = text;
+    if (presets.length) customChosen = true;
     editingCustom = true;
     if (textError(setting, text)) {
       oninvalid?.(text);
     } else {
       oninvalid?.(null);
-      onchange(text);
+      onchange(storeField(setting.key, text));
     }
   }
 
@@ -315,7 +320,9 @@
 {:else if control.kind === 'folders'}
   <FoldersControl {id} {value} {onchange} {oninvalid} />
 {:else if control.kind === 'rom-profiles'}
-  <RomProfilesControl {id} {value} {onchange} {oninvalid} {hasCoverApiKey} />
+  <RomProfilesControl {id} {value} {onchange} {oninvalid} />
+{:else if setting.key === 'keybindings'}
+  <KeyBindings {id} {value} {onchange} {describedby} />
 {:else if control.kind === 'json'}
   <textarea
     {id}
@@ -370,6 +377,7 @@
       aria-invalid={textProblem ? 'true' : undefined}
       aria-describedby={describe(!!textProblem && `${id}-text`)}
       value={fieldValue}
+      onblur={() => (entry = undefined)}
       oninput={(event) => editText(event.currentTarget.value)}
     />
   {/snippet}

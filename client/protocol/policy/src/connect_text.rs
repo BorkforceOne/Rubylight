@@ -203,6 +203,7 @@ pub enum LaunchFailureKind {
     PermissionDenied { has_reason: bool },
     HostMessage { code: i32 },
     HostError { code: i32 },
+    AppMissing,
 }
 
 /// Classifies a launch HTTP error into [`LaunchFailureKind`].
@@ -217,6 +218,14 @@ pub fn classify_launch_failure(
     let has_reason = !trimmed_reason.trim().is_empty();
     if code == 401 || code == 403 {
         LaunchFailureKind::PermissionDenied { has_reason }
+    } else if code == 404
+        && trimmed_reason
+            .trim()
+            .eq_ignore_ascii_case("application not found")
+    {
+        // Only a missing game warrants returning to the library. An older PC can
+        // also send a 404 for an endpoint it doesn't implement.
+        LaunchFailureKind::AppMissing
     } else if has_reason {
         LaunchFailureKind::HostMessage { code }
     } else {
@@ -350,6 +359,14 @@ mod tests {
         assert_eq!(
             classify_launch_failure(false, 401, "  "),
             LaunchFailureKind::PermissionDenied { has_reason: false }
+        );
+        assert_eq!(
+            classify_launch_failure(false, 404, "application not found"),
+            LaunchFailureKind::AppMissing
+        );
+        assert_eq!(
+            classify_launch_failure(false, 404, "Endpoint not found"),
+            LaunchFailureKind::HostMessage { code: 404 }
         );
         assert_eq!(
             classify_launch_failure(false, 503, "Encoder failed"),

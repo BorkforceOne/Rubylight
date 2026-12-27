@@ -429,7 +429,7 @@ impl Streaming {
         lines.push((
             "Stream".into(),
             format!(
-                "{}x{} {} fps, {}",
+                "{} × {} {} fps, {}",
                 f.width,
                 f.height,
                 f.fps,
@@ -893,6 +893,13 @@ impl Streaming {
                 ..tick
             };
             self.doctor.add(&warm);
+            if self.focused
+                && !self.menu_visible
+                && self.facts.format & VIDEO_FORMAT_MASK_PYROWAVE == 0
+                && self.doctor.sustained_loss(tick.now_ms)
+            {
+                self.smooth_network_loss();
+            }
             self.tips_tick(&warm, &stats.video);
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
             self.generated_heat(tick.now_ms, heat);
@@ -1395,7 +1402,7 @@ pub(crate) fn format_audio_line(
         parts.push(nightjar_core::audio::passthrough::codec_name(codec).to_owned());
     }
     if let Some(kbps) = bitrate_kbps.filter(|&k| k > 0) {
-        parts.push(format!("{kbps} kbps"));
+        parts.push(format!("{} Mbps", f64::from(kbps) / 1000.0));
     }
     let ch = match channels {
         0 => "no output device".to_owned(),
@@ -1519,7 +1526,7 @@ impl Streaming {
         let decoder = lock(&self.shared.decoder_name).clone();
         let display = self.plan.display.reported_refresh_hz().map(|hz| {
             format!(
-                "{}×{} @ {:.2} Hz",
+                "{} × {} @ {:.2} Hz",
                 self.plan.display.width, self.plan.display.height, hz
             )
         });
@@ -1583,12 +1590,12 @@ mod audio_and_diagnostics_tests {
         let opus = format_audio_line(CODEC_OPUS, Some(128), 2, 48_000, 32, 20_000, 0, 0, 0);
         assert_eq!(
             opus,
-            "Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 20 ms buffered"
+            "Opus · 0.128 Mbps · stereo · 48 kHz · 32-bit float, 20 ms buffered"
         );
 
         let pcm = format_audio_line(CODEC_PCM, Some(1536), 6, 48_000, 16, 15_000, 2, 1, 3);
         assert!(
-            pcm.contains("PCM · 1536 kbps · 5.1 · 48 kHz · 16-bit, 15 ms buffered"),
+            pcm.contains("PCM · 1.536 Mbps · 5.1 · 48 kHz · 16-bit, 15 ms buffered"),
             "{pcm}"
         );
         assert!(pcm.contains("2 packets dropped to stay in sync"), "{pcm}");
@@ -1607,7 +1614,7 @@ mod audio_and_diagnostics_tests {
             arch: "x86_64",
             renderer: "direct3d11",
             decoder: "Direct3D 11",
-            display: Some("2560×1440 @ 120.00 Hz".into()),
+            display: Some("2560 × 1440 @ 120.00 Hz".into()),
         };
         let full_host = HostDiagnostics {
             version: Some("7.2.0".into()),
@@ -1617,10 +1624,10 @@ mod audio_and_diagnostics_tests {
             git_commit: Some("abc1234".into()),
         };
         let lines = vec![
-            ("Stream".into(), "2560×1440 · 120 FPS · HEVC".into()),
+            ("Stream".into(), "2560 × 1440 · 120 fps · HEVC".into()),
             (
                 "Audio".into(),
-                "Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 18 ms buffered".into(),
+                "Opus · 0.128 Mbps · stereo · 48 kHz · 32-bit float, 18 ms buffered".into(),
             ),
         ];
         let full = format_diagnostics_report(&client, "Hades II", "Desk PC", &full_host, &lines);
@@ -1628,12 +1635,12 @@ mod audio_and_diagnostics_tests {
             "Nightjar: 7.2.0 (windows x86_64)",
             "Renderer: direct3d11",
             "Decoder: Direct3D 11",
-            "Display: 2560×1440 @ 120.00 Hz",
+            "Display: 2560 × 1440 @ 120.00 Hz",
             "Version: 7.2.0 (abc1234)",
             "OS: Windows 11 Pro 24H2 (build 26100)",
             "GPU: AMD Radeon RX 9070 XT",
             "Driver: 32.0.13031.3015",
-            "Audio: Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 18 ms buffered",
+            "Audio: Opus · 0.128 Mbps · stereo · 48 kHz · 32-bit float, 18 ms buffered",
         ] {
             assert!(full.contains(expected), "missing {expected:?} in:\n{full}");
         }

@@ -26,7 +26,7 @@ function shown(stored = {}, edits = {}) {
 test('the selector offers the four presets of the host table, Balanced by default', () => {
   const setting = settings.get('stream_preset');
   assert.deepEqual(setting.control.options.map((option) => option.value), ['lowest_latency', 'balanced', 'reference', 'workstation']);
-  assert.deepEqual(setting.control.options.map((option) => option.label), ['Lowest latency', 'Balanced', 'Reference quality', 'Workstation']);
+  assert.deepEqual(setting.control.options.map((option) => option.label), ['Lowest latency', 'Balanced', 'Reference quality', 'Work']);
   assert.equal(setting.default, 'balanced');
   assert.equal(setting.advanced, false);
   const html = render(SettingControl, {

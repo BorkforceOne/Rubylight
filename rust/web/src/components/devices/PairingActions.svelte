@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onMount, tick } from 'svelte';
   import Button from '../Button.svelte';
   import { api, watchSession, type PairingAccess, type PendingPairing } from '../../lib/api';
@@ -146,9 +147,9 @@
     {/if}
   </div>
   {#if rejected}
-    <p class="retry" id="{uid}-error" role="alert">Check the PIN on your device and try again. If it expired, start pairing again on the device.</p>
+    <p class="retry" id="{uid}-error" role="alert">Check the PIN on your device and try again.</p>
   {:else if declineError}
-    <p class="retry" role="alert">Couldn’t decline this request. {declineError}</p>
+    <div class="retry" role="alert"><FailureText title="Couldn’t decline this request." detail={declineError} /></div>
   {/if}
 </form>
 

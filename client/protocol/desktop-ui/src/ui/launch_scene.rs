@@ -3,6 +3,7 @@
 //! curtain (`launch_curtain.rs`) sets the same words over the same art.
 
 use super::design_tokens as t;
+use super::dialogs::error_details;
 use super::frame::{self, Form};
 use super::stage::{self, Picture, Stage};
 use super::*;
@@ -54,6 +55,8 @@ pub(crate) fn test_words(outcome: conn_test::Outcome) -> &'static str {
 pub enum Failure {
     /// A start that ended before its first picture.
     Start,
+    /// A launch rejected because the game is gone from this PC's library.
+    AppMissing,
     /// A dropped stream that automatic reconnecting did not bring back.
     Reconnect,
     /// A running stream that ended with an error.
@@ -62,7 +65,7 @@ pub enum Failure {
 
 fn failure_title(failure: Failure) -> &'static str {
     match failure {
-        Failure::Start => tr("The stream could not start"),
+        Failure::Start | Failure::AppMissing => tr("The stream could not start"),
         Failure::Reconnect => tr("Connection interrupted"),
         Failure::Stream => tr("The stream ended"),
     }
@@ -301,8 +304,8 @@ impl Launcher {
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 }
             }
-            let (advice, primary) = remedy(view.hosts.get(launch.host_id), body);
-            // Why a stream ended stays above what stands in the way of going back to it.
+            let (advice, primary) = remedy(view.hosts.get(launch.host_id), body, *failure);
+            // If the PC changed, keep the old reason under the current obstacle.
             let ended = (*failure == Failure::Stream && advice != tr(body)).then(|| tr(body));
             let page = FailurePage {
                 launch,
@@ -329,6 +332,10 @@ impl Launcher {
         }
         match action {
             Remedy::Retry => commands.push(Command::RetryLaunch),
+            Remedy::RefreshApps => {
+                commands.push(Command::ReadAppsAgain(host));
+                commands.push(Command::OpenApps(host));
+            }
             Remedy::Apps => commands.push(Command::OpenApps(host)),
             Remedy::Pair => commands.push(Command::Pair(host)),
             Remedy::Settings => self.open_stream_settings(view.hosts.get(host), app, commands),
@@ -421,7 +428,7 @@ impl Launcher {
         };
         let under = Under {
             id: Id::unique("launch-stage"),
-            game: Id::unique(("launch", launch.host_id, launch.app_id)),
+            game: Id::unique(("stage", launch.host_id, launch.app_id as u32)),
             picture,
         };
         let placed = words.show(ui, under, Size::STAGE.height);
@@ -498,7 +505,7 @@ pub(super) fn stage_button(ui: &Ui, room: Rect, face: &Face<'_>) -> Rect {
 struct FailurePage<'a> {
     launch: &'a ConnectingView,
     failure: Failure,
-    /// Why a running stream ended, over what stands in the way of going back to it.
+    /// Why a running stream ended, when something else now prevents a reconnect.
     ended: Option<&'a str>,
     advice: &'a str,
     primary: Remedy,
@@ -546,19 +553,14 @@ impl FailurePage<'_> {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        let line = |words: &str| stage::Line::new(words, *ON_SURFACE_VARIANT).rows(usize::MAX);
+        let (lead, detail) = error_details::split(self.advice);
         let stage = Stage {
             id: Id::unique("launch-stage"),
-            game: Id::unique(("launch", self.launch.host_id, self.launch.app_id)),
+            game: Id::unique(("stage", self.launch.host_id, self.launch.app_id as u32)),
             picture,
             status: (!what.is_empty()).then(|| stage::Line::new(what, *ON_SURFACE).dot(*ERROR)),
             title: failure_title(self.failure),
-            lines: self
-                .ended
-                .into_iter()
-                .chain([self.advice])
-                .map(line)
-                .collect(),
+            lines: vec![stage::Line::new(lead, *ON_SURFACE_VARIANT).rows(usize::MAX)],
             over: BACK_H,
         };
         let placed = stage.show(ui);
@@ -568,7 +570,9 @@ impl FailurePage<'_> {
             }
             Remedy::Retry => (tr("Reconnect"), Some(Icon::Refresh), "launch-retry"),
             Remedy::Pair => (tr("Pair"), None, "launch-pair"),
-            Remedy::Apps => (tr("Choose an app"), Some(Icon::Grid), "launch-choose"),
+            Remedy::Apps | Remedy::RefreshApps => {
+                (tr("Choose an app"), Some(Icon::Grid), "launch-choose")
+            }
             Remedy::Settings => (
                 tr("Stream settings"),
                 Some(Icon::Sliders),
@@ -583,7 +587,9 @@ impl FailurePage<'_> {
         // The PC can be unpaired while the page is up: Pair takes over from the button that went.
         let orphaned =
             self.primary == Remedy::Pair && ui.memory(|memory| memory.focused().is_none());
-        if first || orphaned || self.primary == Remedy::Back {
+        let newly_back = self.primary == Remedy::Back
+            && ui.memory(|m| m.focused() != Some(Id::unique("launch-details")));
+        if first || orphaned || newly_back {
             main.request_focus();
         }
         if first || orphaned {
@@ -594,18 +600,30 @@ impl FailurePage<'_> {
         // The card comes without a press, with the focus on its button: a screen reader hears
         // there what happened and why.
         ui.ctx().accesskit_node_builder(main.id, |node| {
-            let ended = self.ended.map_or_else(String::new, |why| format!("{why} "));
             let title = failure_title(self.failure);
-            node.set_description(format!("{title}. {ended}{}", self.advice));
+            node.set_description(format!("{title}. {lead}"));
         });
         let mut pressed = main.clicked().then_some(self.primary);
+        if self.primary == Remedy::Retry || !detail.is_empty() || self.ended.is_some() {
+            ui.add_space(space::S);
+            if error_details::expanded(ui, Id::unique("launch-details"), first) {
+                for words in self
+                    .ended
+                    .into_iter()
+                    .chain([detail])
+                    .filter(|s| !s.is_empty())
+                {
+                    ui.add(egui::Label::new(RichText::new(words).color(ON_SURFACE_VARIANT)).wrap());
+                }
+                if self.primary == Remedy::Retry {
+                    pressed = self.details(ui).or(pressed);
+                }
+            }
+        }
+        ui.add_space(space::XXL + frame::foot(&ctx));
         if self.primary == Remedy::Back {
             return pressed;
         }
-        if self.primary == Remedy::Retry {
-            pressed = self.details(ui).or(pressed);
-        }
-        ui.add_space(space::XXL + frame::foot(&ctx));
         // The way back stands where every page has it, and comes last for the keys.
         let top = page.top() + frame::bar_band(&ctx).min;
         let back = if Form::of(&ctx) == Form::Phone {
@@ -646,12 +664,6 @@ impl FailurePage<'_> {
             running,
         );
         let rows: Vec<_> = settings.into_iter().chain([test]).collect();
-        ui.add_space(space::S);
-        ui.label(
-            RichText::new(tr("Details"))
-                .font(bold(text::SECTION))
-                .color(ON_SURFACE),
-        );
         ui.add_space(space::XS);
         let mut pressed = None;
         column(ui, t::LAYOUT_SETTINGS_MAX_WIDTH, |ui| {
@@ -670,6 +682,7 @@ enum Remedy {
     Retry,
     Pair,
     Apps,
+    RefreshApps,
     Settings,
     Test,
     Back,
@@ -681,7 +694,7 @@ const APP_GONE: &str =
 
 /// The worker sends both English keys and localized messages. Only match complete, known
 /// messages here. A host's own reason remains intact and never initiates an action by itself.
-fn remedy<'a>(pc: Option<&Host>, body: &'a str) -> (&'a str, Remedy) {
+fn remedy<'a>(pc: Option<&Host>, body: &'a str, failure: Failure) -> (&'a str, Remedy) {
     let Some(pc) = pc else {
         return (tr("This PC is no longer in your list."), Remedy::Back);
     };
@@ -692,15 +705,14 @@ fn remedy<'a>(pc: Option<&Host>, body: &'a str) -> (&'a str, Remedy) {
     if !pc.paired() || body == tr("This PC is not paired.") {
         return (tr("Pair with this PC first"), Remedy::Pair);
     }
+    if failure == Failure::AppMissing {
+        return (body, Remedy::RefreshApps);
+    }
     if body == tr(APP_GONE) || body == tr("The PC’s app list has no entry for this game.") {
         return (body, Remedy::Apps);
     }
-    if body
-        == tr(
-            "No video decoder on this device can play this stream. Choose another Video codec in Settings, then start the stream again.",
-        )
-    {
-        return (body, Remedy::Settings);
+    if body == tr("This device can’t play this video.") {
+        return (body, Remedy::Back);
     }
     (body, Remedy::Retry)
 }

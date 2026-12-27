@@ -624,9 +624,8 @@ fn hdr_turned_off_by_the_device_is_also_a_choice() {
 }
 
 #[test]
-fn a_fresh_hdr_screen_reads_hdr_off_until_the_switch_is_on() {
-    // A fresh install stores no choice (Android) or Auto (desktop), and the HDR switch it never
-    // set leaves the stream SDR: the row reads Off, not the recommended Auto.
+fn a_saved_hdr_switch_takes_precedence_over_the_default_profile() {
+    // Existing settings may have an implicit or explicit Off beside the recommended Auto.
     let capabilities = hdr_device();
     let mut current = current_of(Choices::default(), &capabilities);
     current.hdr = false;
@@ -643,7 +642,7 @@ fn a_fresh_hdr_screen_reads_hdr_off_until_the_switch_is_on() {
     assert_eq!(
         chosen(&current, &capabilities),
         Some(fresh),
-        "a fresh Android install stores nothing"
+        "an older Android install can lack a stored choice"
     );
     // A pick in another row carries the row's Off, so it never turns HDR on behind the player's back.
     let picked = values(

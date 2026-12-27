@@ -102,7 +102,7 @@ static UIScreen *nj_ios_screen_for_window(void *ui_window) {
     return nil;
 }
 
-static UIWindow *nj_ios_active_window(void *ui_window) {
+UIWindow *nj_ios_active_window(void *ui_window) {
     if (ui_window) {
         return (__bridge UIWindow *)ui_window;
     }
@@ -1507,16 +1507,8 @@ float nj_ios_keyboard_height(void) {
 #endif // !TARGET_OS_TV
 
 #if !TARGET_OS_TV
-bool nj_ios_share_file(void *ui_window, const char *path) {
-    (void)ui_window;
-    if (!path || path[0] == '\0') {
-        return false;
-    }
-    NSString *nsPath = [NSString stringWithUTF8String:path];
-    if (!nsPath) {
-        return false;
-    }
-    NSURL *url = [NSURL fileURLWithPath:nsPath];
+static bool nj_ios_share_item(id item) {
+    if (!item) return false;
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             // Re-query the active UIWindow on the main thread rather than capturing raw void* across async.
@@ -1529,7 +1521,7 @@ bool nj_ios_share_file(void *ui_window, const char *path) {
                 return;
             }
             UIActivityViewController *activity =
-                [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+                [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
             if (activity.popoverPresentationController) {
                 activity.popoverPresentationController.sourceView = vc.view;
                 activity.popoverPresentationController.sourceRect =
@@ -1539,6 +1531,18 @@ bool nj_ios_share_file(void *ui_window, const char *path) {
         }
     });
     return true;
+}
+
+bool nj_ios_share_file(void *ui_window, const char *path) {
+    (void)ui_window;
+    NSString *file = path ? [NSString stringWithUTF8String:path] : nil;
+    return file.length && nj_ios_share_item([NSURL fileURLWithPath:file]);
+}
+
+bool nj_ios_share_link(const char *text) {
+    // A custom URL as plain text works with Copy, Notes and messaging extensions.
+    NSString *link = text ? [NSString stringWithUTF8String:text] : nil;
+    return link.length && nj_ios_share_item(link);
 }
 
 // ---------------------------------------------------------------------------
@@ -1919,7 +1923,9 @@ static _Atomic int32_t g_qr_problem = 0;
 
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
     [cancel setTitle:self.cancelTitle forState:UIControlStateNormal];
-    cancel.titleLabel.font = [UIFont boldSystemFontOfSize:17.0];
+    cancel.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    cancel.titleLabel.adjustsFontForContentSizeCategory = YES;
+    cancel.titleLabel.numberOfLines = 0;
     [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     cancel.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.75];
     cancel.layer.cornerRadius = 12.0;
@@ -1929,8 +1935,9 @@ static _Atomic int32_t g_qr_problem = 0;
     [NSLayoutConstraint activateConstraints:@[
         [cancel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16.0],
         [cancel.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16.0],
+        [cancel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16.0],
         [cancel.widthAnchor constraintGreaterThanOrEqualToConstant:88.0],
-        [cancel.heightAnchor constraintEqualToConstant:44.0],
+        [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
     ]];
 
 #if !TARGET_OS_SIMULATOR

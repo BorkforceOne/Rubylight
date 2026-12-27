@@ -38,12 +38,12 @@ test('a table that scrolls sideways fades the edge that hides columns', () => {
 
 test('the stats capsule names the codec as the rest of the page does', () => {
   const capsule = (codec) => render(Capsule, { props: { stats: { fps: 60, mbps: 20, rttMs: 4, codec, width: 1920, height: 1080 }, codec: 'HEVC · 1080p60' } }).body;
-  assert.match(capsule('H265'), /HEVC 1080p/);
+  assert.match(capsule('H265'), /HEVC 1920 × 1080/);
   assert.doesNotMatch(capsule('H265'), /H265/);
-  assert.match(capsule('H264'), /H\.264 1080p/);
-  assert.match(capsule('AV1'), /AV1 1080p/);
+  assert.match(capsule('H264'), /H\.264 1920 × 1080/);
+  assert.match(capsule('AV1'), /AV1 1920 × 1080/);
   // A codec the page does not offer keeps the browser's name.
-  assert.match(capsule('VP9'), /VP9 1080p/);
+  assert.match(capsule('VP9'), /VP9 1920 × 1080/);
 });
 
 test('a game without a cover gets the same drawn one on the play page and in the console', () => {

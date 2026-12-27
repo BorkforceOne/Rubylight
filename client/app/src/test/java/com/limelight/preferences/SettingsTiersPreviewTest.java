@@ -83,7 +83,7 @@ public class SettingsTiersPreviewTest {
         assertNotNull("more_advanced", more);
         more.getOnPreferenceClickListener().onPreferenceClick(more);
         SettingsStructureTest.settle(screen);
-        scrollTo(screen, advanced, "list_hevc_low_latency_mode", width, height, 1);
+        scrollTo(screen, advanced, "checkbox_vulkan_render", width, height, 1);
         write(screen.getWindow().getDecorView(), width, height, new File(directory, name + "-" + shot + "-advanced-open.png"));
     }
 

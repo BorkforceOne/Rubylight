@@ -17,7 +17,7 @@ export const settings: Setting[] = [
   {
     key: 'locale',
     label: 'Couch menu language',
-    description: 'Language of the couch menu you open during a stream.',
+    description: 'Language of the Couch menu you open during a stream.',
     category: 'general',
     group: 'Name and language',
     control: { kind: 'select', options: locales },
@@ -111,8 +111,8 @@ export const settings: Setting[] = [
   {
     key: 'stream_tips',
     label: 'Stream tips',
-    description: 'After a few streams with lost pictures, the start page suggests a lower bitrate for that device. Nothing changes unless you choose it.',
-    details: 'Uses only what this PC sent and what the device reported lost; it stays on this PC. Off also deletes these measurements and your answers. Newer Nightjar apps give tips themselves, so this covers Moonlight and other apps.',
+    description: 'When a device keeps losing frames, Home lowers its bitrate on Auto and offers Undo. With a fixed bitrate, you choose whether to apply the tip.',
+    details: 'Measurements stay on this PC. Turning tips off clears their history. Nightjar manages its own tips. A lower bitrate can reduce stutter and soften fine detail.',
     category: 'general',
     group: 'Stream tips',
     control: { kind: 'toggle' },

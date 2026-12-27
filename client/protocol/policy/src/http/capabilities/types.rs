@@ -126,6 +126,12 @@ pub enum Feature {
     /// appear only while the host's `quick_suspend` setting is on; known only after
     /// [`super::HostCapabilities::with_native`], and only with Launch or Host control.
     QuickSuspend,
+    /// The dedicated guarded launch route, never an ordinary replacement.
+    PauseAndPlay,
+    /// Native Quit with an explicit foreground launch and both grants.
+    TargetedQuit,
+    /// Restore display and audio only for the confirmed foreground game.
+    TargetedEnd,
     /// Stream DVR (0x554A): save the last seconds of the stream as a clip on the host PC, or
     /// record it. Needs `StreamDvrVersion` 1 in serverinfo and `stream.dvr` in the native
     /// features, so it is known only after [`super::HostCapabilities::with_native`]. Whether
@@ -223,7 +229,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 86] = [
+    pub const ALL: [Feature; 89] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -282,6 +288,9 @@ impl Feature {
         Feature::HostUpdate,
         Feature::PairingApprove,
         Feature::QuickSuspend,
+        Feature::PauseAndPlay,
+        Feature::TargetedQuit,
+        Feature::TargetedEnd,
         Feature::StreamDvr,
         Feature::AwayWakeRelay,
         Feature::StreamDoctorV2,
@@ -400,6 +409,8 @@ pub struct Evidence {
     pub network_path_version: i32,
     pub controller_preparation: bool,
     pub current_game_uuid: bool,
+    /// Absent on older hosts. A paired host advertises "none" while idle.
+    pub game_quit_target: Option<String>,
     pub cursor_shape_version: i32,
     /// `FrameWarpVersion`: listed only by hosts before 7.0.
     pub frame_warp_version: i32,
@@ -486,6 +497,12 @@ pub struct Evidence {
     pub quick_suspend_version: i32,
     /// `session.quick_suspend` in native features, with Launch or Host control.
     pub quick_suspend_offered: bool,
+    /// Both session features and the permission to launch games.
+    pub pause_and_play_offered: bool,
+    /// The native action requires Launch and Host control.
+    pub targeted_quit_offered: bool,
+    /// The scoped End action requires Launch.
+    pub targeted_end_offered: bool,
     /// `stream.dvr` in native features.
     pub stream_dvr_offered: bool,
     /// `wake.relay` in native features, with the launch permission or Host control.

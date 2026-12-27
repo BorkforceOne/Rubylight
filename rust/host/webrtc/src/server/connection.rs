@@ -43,6 +43,8 @@ pub(super) struct Connection {
     pub(super) peer: Peer,
     pub(super) challenge: Challenge,
     pub(super) client: Option<Authenticated>,
+    /// Set only by the console's authenticated upgrade, never by a paired page.
+    pub(super) signed_in_console: bool,
     pub(super) pairing: Option<Pairing>,
     /// Challenge nonce snapshotted when a sealed `request-pairing` starts so an intervening
     /// `authenticate` cannot invalidate credential sealing.
@@ -99,6 +101,7 @@ impl Connection {
             id,
             peer,
             client: None,
+            signed_in_console: false,
             pairing: None,
             pairing_nonce: None,
             offered: None,
@@ -125,11 +128,11 @@ pub(super) async fn connection(
 ) {
     let ip = peer.address.ip().to_canonical();
     let registered = match &console {
-        Some((sign_in, _)) => Some(clients.open_authenticated(ip, &sign_in.client_id)),
+        Some((sign_in, _)) => clients.open_authenticated(ip, &sign_in.client_id, sign_in.handoff),
         None => clients.open(ip),
     };
     let Some(Registered { id, mut closed }) = registered else {
-        tracing::debug!(peer = %peer.address, "WebRTC connection refused: this peer has all the unauthenticated connections the host allows");
+        tracing::debug!(peer = %peer.address, "WebRTC connection refused: this console is already open or the peer has reached its connection limit");
         let _ = send_frame(&mut socket, Message::Close(None)).await;
         return;
     };
@@ -154,6 +157,7 @@ pub(super) async fn connection(
     match console {
         Some((sign_in, every)) => {
             tracing::info!(device = %sign_in.name, peer = %peer.address, "WebRTC console connection opened");
+            state.signed_in_console = true;
             state.client = Some(Authenticated {
                 client_id: sign_in.client_id,
                 name: sign_in.name,
@@ -166,6 +170,10 @@ pub(super) async fn connection(
         }
         None => out.push(state.auth_required()),
     }
+    // Keep an in-flight disk check across select iterations, even while
+    // the browser is continuously sending signalling messages.
+    let revoked = console_revoked(&h, &mut signed_in);
+    tokio::pin!(revoked);
     let mut flow = Flow::Continue;
     // The close frame a host-side close sends; none unless it has a reason to give.
     let mut close = None;
@@ -214,7 +222,7 @@ pub(super) async fn connection(
                 .await;
                 return;
             }
-            reason = console_revoked(&h, &mut signed_in) => {
+            reason = &mut revoked => {
                 tracing::info!(peer = %peer.address, id, reason, "WebRTC console connection closed");
                 drop(state);
                 let _ = send(&mut socket, &mut out).await;
@@ -280,7 +288,14 @@ async fn console_revoked(
     };
     loop {
         every.tick().await;
-        if !signed_in() {
+        // An idle stream may be the console's only remaining connection.
+        // A local recovery must end it without waiting for another HTTP call.
+        let host = h.clone();
+        if tokio::task::spawn_blocking(move || host.reload_credentials())
+            .await
+            .is_err()
+            || !signed_in()
+        {
             return "signed out";
         }
         if !h.config.read().unwrap().webrtc_server() {
@@ -458,7 +473,11 @@ impl Connection {
                     ));
                 } else {
                     let h = self.h.clone();
-                    let apps = tokio::task::spawn_blocking(move || app_list(&h))
+                    let client = self
+                        .client
+                        .as_ref()
+                        .and_then(|c| self.clients.verify(&h, &c.client_id).ok());
+                    let apps = tokio::task::spawn_blocking(move || app_list(&h, client.as_ref()))
                         .await
                         .unwrap_or_default();
                     out.push(ServerMessage::Apps { apps });
@@ -495,7 +514,19 @@ impl Connection {
                 }
             }
             ClientMessage::StartSession {
+                continue_from: Some(_),
+                ..
+            } if !self.signed_in_console => {
+                out.push(Self::error(
+                    ErrorCode::NotAuthenticated,
+                    kind,
+                    "Only the signed-in console can move a game here",
+                ));
+            }
+            ClientMessage::StartSession {
                 app_id,
+                continue_from,
+                pause_and_play,
                 video,
                 audio,
             } => {
@@ -505,6 +536,8 @@ impl Connection {
                     kind,
                     Command::Start(Request {
                         app_id,
+                        continue_from,
+                        pause_and_play,
                         video,
                         audio,
                     }),
@@ -513,17 +546,25 @@ impl Connection {
             }
             ClientMessage::SwitchSession {
                 app_id,
+                quit_target,
                 video,
                 audio,
             } => {
                 self.reported_failure = false;
                 self.command(
                     kind,
-                    Command::Switch(Request {
-                        app_id,
-                        video,
-                        audio,
-                    }),
+                    Command::change_host_for(
+                        &self.h,
+                        quit_target.as_deref(),
+                        None,
+                        Some(Request {
+                            app_id,
+                            continue_from: None,
+                            pause_and_play: None,
+                            video,
+                            audio,
+                        }),
+                    ),
                     out,
                 )
             }
@@ -539,7 +580,11 @@ impl Connection {
                 }
                 None => out.push(ServerMessage::session_status(SessionState::Idle, None)),
             },
-            ClientMessage::StopHostSession => self.command(kind, Command::StopHost, out),
+            ClientMessage::StopHostSession { session_id } => self.command(
+                kind,
+                Command::change_host_for(&self.h, None, session_id, None),
+                out,
+            ),
             ClientMessage::Answer { session_id, sdp } => {
                 // An answer with no session behind it is late signalling.
                 match &self.session {
@@ -723,7 +768,7 @@ impl Connection {
     /// The messages that follow `authenticated` and `paired`.
     pub(super) fn startup(&mut self, out: &mut Vec<ServerMessage>) {
         out.push(gateway_status(&self.h, self.peer.local.ip()));
-        let (capabilities, offered) = capabilities(&self.h, self.access());
+        let (capabilities, offered) = capabilities(&self.h, self.access(), self.signed_in_console);
         self.offered = Some(offered);
         out.push(capabilities);
     }
@@ -734,7 +779,7 @@ impl Connection {
         if self.client.is_none() {
             return;
         }
-        let (capabilities, offered) = capabilities(&self.h, self.access());
+        let (capabilities, offered) = capabilities(&self.h, self.access(), self.signed_in_console);
         if self.offered.as_ref() != Some(&offered) {
             self.offered = Some(offered);
             out.push(capabilities);

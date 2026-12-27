@@ -48,6 +48,10 @@ pub struct QuickSuspendStatus {
     pub suspended_since_unix_ms: Option<u64>,
     /// The device that suspended it, null unless suspended.
     pub suspended_by: Option<String>,
+    /// Current app generation for a guarded launch. Absent without permission or
+    /// capacity. Re-read before the launch and never fall back to replacing the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_and_play: Option<String>,
 }
 
 /// The body of `POST /session/suspend` and `POST /session/resume`: empty, an
@@ -56,9 +60,37 @@ pub struct QuickSuspendStatus {
 #[serde(deny_unknown_fields)]
 pub struct QuickSuspendRequest {}
 
+/// Only a full host-generated UUID can identify the game to pause. In
+/// particular, the value is a single URL query component, never an argument list.
+pub fn valid_generation(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, ch)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                ch == b'-'
+            } else {
+                ch.is_ascii_hexdigit()
+            }
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_launch_needs_a_full_generation() {
+        let id = "894b8bf0-26b8-4efb-838e-d28159281a1b";
+        assert!(valid_generation(id));
+        for other in [
+            "",
+            "------------------------------------",
+            &id[..35],
+            &id.replace('-', "&"),
+            &id.replace('e', "g"),
+        ] {
+            assert!(!valid_generation(other));
+        }
+    }
 
     #[test]
     fn an_unknown_state_from_a_newer_host_still_parses() {
@@ -68,6 +100,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(status.state, SuspendState::Unknown);
+        assert_eq!(status.pause_and_play, None);
         assert!(serde_json::from_str::<QuickSuspendRequest>(r#"{"disconnect":true}"#).is_err());
         assert!(serde_json::from_str::<QuickSuspendRequest>("{}").is_ok());
     }

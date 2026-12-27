@@ -6,6 +6,7 @@
 //! client certificate, trusting only the host certificate pinned at pairing. The API is
 //! blocking; call it from a worker thread.
 
+pub mod bitrate_trial;
 mod client_ops;
 mod clipboard_image;
 mod coop;

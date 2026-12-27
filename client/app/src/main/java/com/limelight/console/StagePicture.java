@@ -97,6 +97,7 @@ final class StagePicture {
 
     void clear(boolean animate) {
         now = null;
+        stage.launchArt = null;
         main.removeCallbacks(giveUp);
         stage.art().clear(animate);
         stage.showCover(false);
@@ -104,6 +105,7 @@ final class StagePicture {
 
     void destroy() {
         now = null;
+        stage.launchArt = null;
         main.removeCallbacks(giveUp);
     }
 
@@ -128,6 +130,9 @@ final class StagePicture {
             if (loaders != null && artwork) askForWide(game, loaders, pc, app);
         }
         Bitmap wide = loaders == null || !artwork ? null : loaders.heroArt().peek(pc, app, game.source);
+        Bitmap cover = loaders == null || wide != null ? null : loaders.peek(host, app);
+        Bitmap current = wide != null ? wide : cover;
+        stage.launchArt = current == null ? null : new GameLaunchArt(game, current);
         stage.showCover(wide == null && !wideMayCome);
         if (!artwork) {
             stage.art().clear(animate);
@@ -137,7 +142,6 @@ final class StagePicture {
             stage.art().show(game.key + ":wide", wide, null, game.title, animate);
             return;
         }
-        Bitmap cover = loaders == null ? null : loaders.peek(host, app);
         if (cover != null) stage.art().show(game.key + ":" + artKey + ":cover", null, cover, game.title, animate);
         else if (loaders == null || loaders.lacksArt(host, app)) stage.art().show("tile:" + game.title, null, null, game.title, animate);
         // Still loading: another game's picture does not stay behind this one's name.

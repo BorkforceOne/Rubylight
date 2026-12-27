@@ -180,15 +180,17 @@ public class DialogGlassTest {
     }
 
     @Test
-    public void aDialogSetAfterItsBuilderStillHasItsButtons() {
-        // The builder creates the views for the capsule bar, so a later setButton would be lost: nothing may do that.
+    public void anErrorKeepsOneFocusedActionAfterTheBuilderRuns() {
         com.limelight.utils.Dialog.displayDialog(activity, "Title", "Message", false);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        android.app.Dialog shown = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-        Button ok = ((AlertDialog) shown).getButton(DialogInterface.BUTTON_POSITIVE);
+        AlertDialog shown = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        Button ok = shown.getButton(DialogInterface.BUTTON_POSITIVE);
         assertEquals(View.VISIBLE, ok.getVisibility());
         assertEquals(activity.getString(android.R.string.ok), ok.getText().toString());
-        assertEquals(View.VISIBLE, ((AlertDialog) shown).getButton(DialogInterface.BUTTON_NEUTRAL).getVisibility());
+        assertEquals(R.drawable.button_moon, backgroundOf(ok));
+        assertTrue(ok.hasFocus());
+        assertFalse(shown.getButton(DialogInterface.BUTTON_NEGATIVE).isShown());
+        assertFalse(shown.getButton(DialogInterface.BUTTON_NEUTRAL).isShown());
         com.limelight.utils.Dialog.closeDialogs(activity);
     }
 

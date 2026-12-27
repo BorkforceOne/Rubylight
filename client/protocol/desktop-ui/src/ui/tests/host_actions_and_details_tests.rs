@@ -1645,11 +1645,7 @@ fn quit_game_questions_open_with_focus_on_cancel() {
     ] {
         f.l.ask(dialog);
         f.settle();
-        assert!(
-            shows(&f, "Quit game") || shows(&f, "Quit and start"),
-            "{:?}",
-            f.drawn
-        );
+        assert!(shows(&f, "Quit game"), "{:?}", f.drawn);
         assert!(
             !shows(&f, "Quit app"),
             "one name for the action: {:?}",
@@ -2036,6 +2032,10 @@ fn listed_game_page(size: Vec2) -> (Frames, u64, Screen) {
     ));
     f.l.go(page);
     f.settle();
+    assert!(!shows(&f, "Controller"));
+    click_text(&mut f, "Stream settings");
+    f.settle();
+    assert!(shows(&f, "Controller"), "{:?}", f.drawn);
     (f, pc, page)
 }
 
@@ -2090,7 +2090,7 @@ fn back_from_a_games_stream_settings_returns_to_their_row() {
         f.press(Key::Escape);
         f.l.restore_key = Some("play".into());
         f.settle();
-        let row = last_text_at(&f, "Stream settings");
+        let row = last_text_at(&f, "Game settings");
         let commands = f.click_at(row, egui::PointerButton::Primary);
         let app = commands
             .into_iter()
@@ -2111,9 +2111,15 @@ fn back_from_a_games_stream_settings_returns_to_their_row() {
 /// Leaving a linked section closes it: on a phone the main settings then open on their list.
 #[test]
 fn the_main_settings_open_on_their_list_after_a_games_controller_settings() {
-    let (mut f, _, page) = listed_game_page(vec2(390.0, 844.0));
-    click_text(&mut f, "Controller");
+    let (mut f, pc, page) = listed_game_page(vec2(390.0, 844.0));
+    // The expanded controller row sits below the artwork and game details.
+    f.scroll_to_end();
     f.settle();
+    let row = last_text_at(&f, "Controller");
+    assert!((0.0..f.size.y).contains(&row.y), "{row:?}");
+    f.click_at(row, egui::PointerButton::Primary);
+    f.settle();
+    assert_eq!(f.l.screen, Screen::AppSettings(pc));
     f.press(Key::Escape);
     assert_eq!(f.l.screen, page);
     f.l.go(Screen::Settings);
@@ -2184,7 +2190,7 @@ fn an_unknown_games_controller_row_opens_nothing() {
     let (mut f, _, page) = listed_game_page(vec2(1280.0, 1600.0));
     f.hosts.list[0].apps = Apps::NotLoaded;
     f.settle();
-    for row in ["Controller", "Stream settings"] {
+    for row in ["Controller", "Game settings"] {
         let at = last_text_at(&f, row);
         let commands = f.click_at(at, egui::PointerButton::Primary);
         f.settle();
@@ -2224,18 +2230,20 @@ fn a_games_controller_row_says_whose_settings_apply() {
         uuid: "install-0".into(),
         ..game(1000)
     }]));
+    f.settle();
+    click_text(&mut f, "Stream settings");
     let says = |f: &mut Frames, line: &str| {
         f.settle();
-        // The whole line: the Stream settings row goes on after it.
+        // The whole line. The Game settings row goes on after it.
         assert!(shows(f, line), "{line}: {:?}", f.drawn);
     };
-    says(&mut f, "Uses the default settings");
+    says(&mut f, "Use default");
     let profile = f.l.profiles.create("Couch", set("deadzone")).unwrap();
     f.l.profiles.active = Some(profile);
     says(&mut f, "From profile Couch");
     f.l.profiles.active = None;
     f.hosts.list[0].record.settings = Some(set("fps"));
-    says(&mut f, "Uses the default settings");
+    says(&mut f, "Use default");
     f.hosts.list[0].record.settings = Some(set("deadzone"));
     says(&mut f, "Uses settings for this PC");
     f.hosts.list[0].record.settings = None;
@@ -2246,11 +2254,11 @@ fn a_games_controller_row_says_whose_settings_apply() {
     says(&mut f, "Uses settings for this PC");
     let record = &mut f.hosts.list[0].record;
     record.save_app_settings("install-0", 1000, set("deadzone"));
-    says(&mut f, "Custom overrides for this game");
+    says(&mut f, "Custom for this game");
     let record = &mut f.hosts.list[0].record;
     record.save_app_settings("install-0", 1000, Overrides::default());
     record.save_game_maps("install-0", 1000, remapped());
-    says(&mut f, "Custom overrides for this game");
+    says(&mut f, "Custom for this game");
 }
 
 #[test]

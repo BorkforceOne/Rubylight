@@ -84,7 +84,9 @@ final class SettingRules {
                 String lower = AutoBitrateChoice.read(prefs);
                 boolean quality = !"off".equals(prefs.getString("adaptive_quality_mode", "off"));
                 if (quality || AutoBitrateChoice.SOONER.equals(lower)) return null;
-                return context.getString(R.string.tag_unused_without_any, context.getString(R.string.title_lower_bitrate),
+                String sooner = context.getString(R.string.title_seekbar_bitrate) + " › "
+                        + context.getString(R.string.bitrate_mode_sooner);
+                return context.getString(R.string.tag_unused_without_any, sooner,
                         context.getString(R.string.title_adaptive_quality_setting));
             }
             case PreferenceConfiguration.FRAME_GENERATION_PREF_STRING:
@@ -353,11 +355,6 @@ final class SettingRules {
                 || !"0".equals(prefs.getString(PreferenceConfiguration.MOBILE_BITRATE_PREF_STRING, "0"));
     }
 
-    /** The bitrate slider is the player's while Automatic bitrate is off. */
-    static boolean bitrateShown(SharedPreferences prefs) {
-        return PreferenceConfiguration.isBitrateUserSet(prefs);
-    }
-
     private static boolean pyroWaveChosen(SharedPreferences prefs) {
         return "forcepyrowave".equals(prefs.getString("video_format", "auto"));
     }
@@ -481,6 +478,8 @@ final class SettingRules {
     static final String MOUSE_NAV_BUTTONS = "checkbox_mouse_nav_buttons";
     static final String LOCAL_MOUSE_CURSOR = "checkbox_local_mouse_cursor";
     static final String BACK_AS_META = "checkbox_back_as_meta";
+    static final String STEAMGRIDDB = "game_info_steamgriddb";
+    static final String IGDB_ID = "game_info_igdb_client_id";
     static final String IGDB_SECRET = "game_info_igdb_client_secret";
     static final String OVERLAY_POSITION = "performance_overlay_position";
     static final String OVERLAY_SIZE = PreferenceConfiguration.OVERLAY_SIZE_PREF_STRING;
@@ -511,8 +510,7 @@ final class SettingRules {
     /**
      * Rows that belong to another row and leave with it, as {@link #WHEN_ROWS} do, with the reason their tag gives
      * ({@link #unusedReason}). Only a row whose page for a PC, game or profile offers it too, or that nothing there can
-     * make act, may be here; the others (HDR maximum brightness, Fractional V-Sync, Display phase lock, the Vulkan front
-     * buffer, Mute on focus loss) stay and say why.
+     * make act, may be here. HDR maximum brightness, Vulkan front buffer and Mute on focus loss stay and say why.
      */
     static final java.util.List<String> TAGGED_ROWS = java.util.Arrays.asList(
             HdrFormatChoice.PREF_KEY, "checkbox_onscreen_own_player");
@@ -525,12 +523,31 @@ final class SettingRules {
             ADAPTIVE_QUALITY_MIN_RESOLUTION, ADAPTIVE_QUALITY_MIN_FPS);
 
     /** Whether the row {@code key} leaves the list while it does nothing. */
-    static boolean leavesWhenIdle(String key) {
-        return WHEN_ROWS.contains(key) || TAGGED_ROWS.contains(key);
+    /**
+     * The decoder probes its own low-latency support and remembers hangs. Display timing follows
+     * the actual refresh ratio and host timing support. These are compatibility overrides. Preserve
+     * changed values and leave the controls reachable by search, direct links and Show debug settings.
+     */
+    static final java.util.List<String> AUTOMATIC_ROWS = java.util.Arrays.asList(
+            PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING,
+            PreferenceConfiguration.AV1_LOW_LATENCY_MODE_PREF_STRING,
+            PreferenceConfiguration.MTK_LOW_LATENCY_MODE_PREF_STRING,
+            FRACTIONAL_VSYNC, PHASE_LOCK);
+
+    /** Optional accounts have setup rows only on a deliberate search or a direct link. */
+    static String provider(String key) {
+        if (STEAMGRIDDB.equals(key)) return "steamgriddb";
+        if (IGDB_ID.equals(key) || IGDB_SECRET.equals(key)) return "igdb";
+        return null;
     }
 
-    /** Whether a row that can leave the list ({@link #leavesWhenIdle}) does nothing now. */
+    static boolean leavesWhenIdle(String key) {
+        return WHEN_ROWS.contains(key) || TAGGED_ROWS.contains(key) || AUTOMATIC_ROWS.contains(key) || provider(key) != null;
+    }
+
+    /** Whether a row that still holds its default can leave the list. */
     static boolean idle(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
+        if (AUTOMATIC_ROWS.contains(key)) return !prefs.getBoolean(SHOW_DEBUG, false);
         // Beside a chosen FSR or SGSR it stays and says why, as Upscaling does (upscalingShown).
         if (PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING.equals(key)) return !sharpeningChosen(prefs);
         if (WHEN_ROWS.contains(key)) return missing(context, key, prefs, devices) != null;
@@ -626,7 +643,7 @@ final class SettingRules {
 
     /** Null while the row applies. Sharpness can stay visible even when its renderer is inactive. */
     static String whenReason(Context context, String key, SharedPreferences prefs, SettingDevices devices) {
-        if (TAGGED_ROWS.contains(key)) return unusedReason(context, key, prefs);
+        if (TAGGED_ROWS.contains(key) || AUTOMATIC_ROWS.contains(key)) return unusedReason(context, key, prefs);
         if (PreferenceConfiguration.UPSCALING_SHARPNESS_PREF_STRING.equals(key)) {
             if (upscalingUsesSharpness(context, prefs)) return null;
             int vulkan = vulkanPathTitle(context, prefs);

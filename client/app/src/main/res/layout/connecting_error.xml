@@ -26,15 +26,18 @@
         <com.limelight.ui.GlassButton android:id="@+id/conn_retry" style="@style/Widget.Nightjar.Glass.Play"
             android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp"
             app:icon="@drawable/ic_refresh" android:text="@string/pair_try_again" />
-        <TextView android:id="@+id/conn_error_details" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="32dp" android:layout_marginBottom="12dp" android:accessibilityHeading="true" android:text="@string/title_details"
-            android:textAppearance="@style/TextAppearance.Nightjar.Title" android:textColor="?attr/colorOnSurface" />
+        <com.limelight.ui.GlassButton android:id="@+id/conn_error_details" style="@style/Widget.Nightjar.Glass.Control"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+            android:visibility="gone" android:text="@string/settings_show_details" app:icon="@drawable/ic_expand_more" />
+        <TextView android:id="@+id/conn_error_detail_text" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:visibility="gone" android:layout_marginTop="8dp" android:layout_marginBottom="8dp"
+            android:textAppearance="@style/TextAppearance.Nightjar.Body" android:textColor="?attr/colorOnSurfaceVariant" />
         <com.limelight.ui.RowGroup android:id="@+id/conn_rows" android:layout_width="match_parent" android:layout_height="wrap_content">
             <com.limelight.ui.MenuRow android:id="@+id/conn_settings" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
             <com.limelight.ui.MenuRow android:id="@+id/conn_test" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="@string/conn_test_network" />
         </com.limelight.ui.RowGroup>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        <LinearLayout android:id="@+id/conn_test_status" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:gravity="center_vertical">
             <com.google.android.material.progressindicator.CircularProgressIndicator
                 android:id="@+id/conn_test_working" android:layout_width="wrap_content" android:layout_height="wrap_content" android:indeterminate="true"

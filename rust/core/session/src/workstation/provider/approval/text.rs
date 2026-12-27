@@ -15,8 +15,8 @@ pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String
         return None;
     }
     let question = match (prompt.resuming, prompt.handoff, prompt.viewer) {
-        (false, false, false) => "Start a new workstation session?",
-        (true, false, false) => "Resume this workstation session?",
+        (false, false, false) => "Start a new Work session?",
+        (true, false, false) => "Resume this Work session?",
         (false, true, false) => "Switch control to this device?",
         (false, false, true) => "Share the current view with this device?",
         _ => return None,
@@ -36,14 +36,12 @@ pub(super) fn describe(prompt: &super::super::LocalPrompt<'_>) -> Option<(String
         if *prompt.grant != expected {
             return None;
         }
-        body.push_str(
-            "This device can see the shared view only. It cannot control the workstation.",
-        );
+        body.push_str("This device can see the shared view only and cannot control Work.");
     } else {
         if prompt.handoff {
-            body.push_str("The current controller will lose control. ");
+            body.push_str("The other device will lose control. ");
         }
-        body.push_str("This device can view and control the workstation.");
+        body.push_str("This device can view and control Work.");
         let rights = additional_rights(*prompt.grant)?;
         if !rights.is_empty() {
             body.push_str("\n\nOther saved permissions include ");
@@ -194,15 +192,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(laptop.0.starts_with("Start"));
-        assert!(resume.0.starts_with("Resume"));
+        assert_eq!(laptop.0, "Start a new Work session?");
+        assert_eq!(resume.0, "Resume this Work session?");
         assert!(handoff.0.starts_with("Switch control"));
         assert!(viewer.0.starts_with("Share"));
-        assert!(
-            handoff
-                .1
-                .contains("The current controller will lose control.")
-        );
+        assert!(handoff.1.contains("The other device will lose control."));
         assert!(viewer.1.contains("shared view only"));
         assert!(viewer.1.contains("cannot control"));
         assert!(!viewer.1.contains("clipboard"));

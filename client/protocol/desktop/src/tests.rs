@@ -830,7 +830,9 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
     };
     assert_eq!(
         start_toast(None, None, None, true),
-        format!("{prefix}+Tab opens controls, {prefix}+Q disconnects, {prefix}+Z frees the mouse")
+        format!(
+            "{prefix}+Tab opens controls, {prefix}+Q leaves the stream, {prefix}+Z frees the mouse"
+        )
     );
     // It names the key the layout has there: the key labelled Y on QWERTZ.
     crate::shortcuts_runtime::use_layout(&[(
@@ -839,7 +841,9 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
     )]);
     assert_eq!(
         start_toast(None, None, None, true),
-        format!("{prefix}+Tab opens controls, {prefix}+Q disconnects, {prefix}+Y frees the mouse")
+        format!(
+            "{prefix}+Tab opens controls, {prefix}+Q leaves the stream, {prefix}+Y frees the mouse"
+        )
     );
     crate::shortcuts_runtime::use_layout(&[]);
     // The hint follows the hotkeys as bound.
@@ -847,7 +851,7 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
     shortcuts::turn_off_hotkey("capture").unwrap();
     assert_eq!(
         start_toast(None, None, None, true),
-        format!("{prefix}+Tab opens controls, {ctrl}+F9 disconnects")
+        format!("{prefix}+Tab opens controls, {ctrl}+F9 leaves the stream")
     );
     assert_eq!(
         start_toast(None, Some("Streaming in YUV 4:4:4."), None, true),
@@ -1117,7 +1121,7 @@ fn an_hdr_stream_straight_to_the_display_says_what_keeps_it_in_sdr() {
     );
     assert_eq!(
         kms_no_hdr(None, false),
-        "The GPU renderer has no HDR output here. Set Renderer to Automatic for HDR."
+        "HDR is unavailable on this display with the current renderer."
     );
 }
 

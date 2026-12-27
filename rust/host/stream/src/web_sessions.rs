@@ -1,10 +1,20 @@
 //! Previous root.session_tokens format; only one-way token hashes are persisted.
 use butterpollo_crypto::crypto;
+use butterpollo_session::state::Credentials;
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+/// What authorized a session. A login must still match the exact account
+/// verified before issuance. A refresh must still name a live session.
+pub enum Grant {
+    Login(Credentials),
+    Refresh(WebSession),
+    #[cfg(any(test, feature = "test-support"))]
+    Fixture(String),
+}
+
 #[derive(Clone)]
 pub struct WebSession {
     pub created: u64,

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import android.app.Application;
 import android.content.Intent;
@@ -183,10 +184,13 @@ public class SplitScreenTest {
         sides[0].app = racing;
         sides[1].pc = pc("b");
         sides[1].app = shooter;
+        sides[1].fromCache = true;
         sides[1].profile = "couch";
         SplitScreenSetup.pick(sides, 0, pc("b"), true);
         assertEquals("b", sides[0].pc.uuid);
         assertSame(shooter, sides[0].app);
+        assertTrue(sides[0].fromCache);
+        assertFalse(sides[1].fromCache);
         assertEquals("couch", sides[0].profile);
         assertEquals("a", sides[1].pc.uuid);
         assertSame(racing, sides[1].app);
@@ -204,6 +208,58 @@ public class SplitScreenTest {
         pc.pairState = pairing;
         pc.serverCert = com.limelight.nativeapi.NativeApiFixtures.certificate();
         return pc;
+    }
+
+    /** Android TV does not offer activity embedding. The ordinary two-PC check still applies. */
+    @Test
+    @Config(sdk = 28, qualifiers = "television")
+    public void aTvOffersSplitScreenOnceTwoPcsArePaired() throws Exception {
+        try (var controller = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            android.app.Activity tv = controller.get();
+            ComputerDetails here = saved("here", com.limelight.nvstream.http.PairingManager.PairState.PAIRED);
+            ComputerDetails other = saved("other", null);
+            ComputerDetails refused = saved("refused", com.limelight.nvstream.http.PairingManager.PairState.NOT_PAIRED);
+            assertTrue(GameSplitTvSecond.television(tv));
+            assertTrue(GameSplitSide.available(tv));
+            assertFalse(SplitScreenSetup.offered(tv, java.util.Arrays.asList(here, refused)));
+            assertTrue(SplitScreenSetup.offered(tv, java.util.Arrays.asList(here, other)));
+            android.content.pm.ActivityInfo upper = tv.getPackageManager().getActivityInfo(
+                    new android.content.ComponentName(tv, GameSplitTvSecond.class), 0);
+            assertFalse(upper.exported);
+            assertTrue(upper.processName, upper.processName.endsWith(":split2"));
+            android.content.res.Resources.Theme theme = tv.getResources().newTheme();
+            theme.applyStyle(upper.getThemeResource(), true);
+            android.util.TypedValue value = new android.util.TypedValue();
+            assertTrue(theme.resolveAttribute(android.R.attr.windowIsTranslucent, value, true));
+            assertTrue("the first game stays visible", value.data != 0);
+        }
+    }
+
+    /** The TV's compositor gets two bounded windows, even when the stream size differs from the display. */
+    @Test
+    @Config(qualifiers = "television")
+    public void aTvFitsEachGameAndItsConnectingScreenIntoItsOwnHalf() {
+        try (var controller = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            android.app.Activity tv = controller.get();
+            for (int[] display : new int[][] {{1280, 720}, {1920, 1080}, {3840, 2160}}) {
+                for (SplitScreen.Layout layout : SplitScreen.Layout.values()) {
+                    Rect[] halves = SplitScreen.sideRects(layout, display[0], display[1]);
+                    for (int side = 0; side < 2; side++) {
+                        Intent stream = side(side, layout.key, 50, 0);
+                        android.view.Window start = new android.app.Dialog(tv).getWindow();
+                        for (android.view.Window window : new android.view.Window[] {tv.getWindow(), start}) {
+                            GameSplitTvSecond.place(window, stream, display[0], display[1], false);
+                            android.view.WindowManager.LayoutParams p = window.getAttributes();
+                            assertEquals(halves[side], new Rect(p.x, p.y, p.x + p.width, p.y + p.height));
+                            assertEquals(0, p.flags & android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                        }
+                        GameSplitTvSecond.place(start, stream, display[0], display[1], true);
+                        assertEquals(halves[side].centerX(), display[0] / 2 + start.getAttributes().x);
+                        assertEquals(halves[side].centerY(), display[1] / 2 + start.getAttributes().y);
+                    }
+                }
+            }
+        }
     }
 
     /** A stream a shortcut started: no saved PC has answered the app yet, and none has a pair state. */
@@ -409,6 +465,7 @@ public class SplitScreenTest {
                 org.robolectric.Robolectric.buildActivity(com.limelight.ui.ToolbarIconTintTest.Screen.class).setup().visible();
         final android.app.Activity screen = controller.get();
         volatile ComputerDetails.State there = ComputerDetails.State.OFFLINE;
+        volatile com.limelight.nvstream.http.PairingManager.PairState pairing;
         final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
         int closed;
         Runnable beforeStart = () -> {};
@@ -426,6 +483,7 @@ public class SplitScreenTest {
                     try {
                         ComputerDetails answer = saved(uuid, null);
                         answer.state = there;
+                        answer.pairState = pairing;
                         answer.activeAddress = new ComputerDetails.AddressTuple("192.0.2.8", 47989);
                         answer.httpsPort = 47984;
                         asked.incrementAndGet();
@@ -543,8 +601,19 @@ public class SplitScreenTest {
         }
     }
 
+    /** The PC replaced the game, keeping its name. Only the new ID is valid. */
+    @org.robolectric.annotation.Implements(value = com.limelight.nvstream.http.NvHTTP.class, isInAndroidSdk = false)
+    public static class FreshGames {
+        @org.robolectric.annotation.Implementation
+        public String getAppListRaw() {
+            return "<?xml version=\"1.0\"?><root status_code=\"200\">"
+                    + "<App><AppTitle>Shooter</AppTitle><ID>17</ID></App></root>";
+        }
+    }
+
     /** The stream's microphone was muted: the sides that start in its place are muted too. */
     @Test
+    @Config(shadows = FreshGames.class)
     public void bothSidesStartMutedAfterAMutedStream() throws Exception {
         try (Sleeper setup = new Sleeper(false)) {
             setup.there = ComputerDetails.State.ONLINE;
@@ -554,6 +623,12 @@ public class SplitScreenTest {
                     + "<App><AppTitle>Shooter</AppTitle><ID>7</ID></App></root>");
             setup.pickIt();
             setup.find(setup.text(R.string.audio_haptics_scene_game), 1).performClick();
+            // The paired PC's list arrives on a worker even if the device has a saved copy.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (!shownGames(setup.sheet).contains("Shooter") && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            }
             setup.find("Shooter", 0).performClick();
             primary(setup.sheet, setup.text(R.string.split_screen_start)).performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -562,6 +637,63 @@ public class SplitScreenTest {
             assertTrue(first.getBooleanExtra(Game.EXTRA_MICROPHONE_MUTED, false));
             android.content.Intent second = first.getParcelableExtra(GameSplitSide.EXTRA_SECOND);
             assertTrue(second.getBooleanExtra(Game.EXTRA_MICROPHONE_MUTED, false));
+            assertEquals("the refreshed launch ID must replace cached ID 7", 17, second.getIntExtra(Game.EXTRA_APP_ID, 0));
+        }
+    }
+
+    @Test
+    @Config(shadows = FreshGames.class)
+    public void aWakingPcMustConfirmTheSelectedGameBeforeTheCurrentStreamEnds() throws Exception {
+        checkAfterWake(7, false);
+        checkAfterWake(17, true);
+    }
+
+    @Test
+    @Config(shadows = FreshGames.class)
+    public void aWakingPcThatLostPairingClearsTheCachedGameAndExplainsWhy() throws Exception {
+        try (Sleeper setup = new Sleeper(false)) {
+            setup.beforeStart = () -> fail("the original stream must stay open");
+            SplitScreenSetup.keepGames(setup.screen, pc("asleep"), "<?xml version=\"1.0\"?><root status_code=\"200\">"
+                    + "<App><AppTitle>Shooter</AppTitle><ID>17</ID></App></root>");
+            setup.pickIt();
+            String game = setup.text(R.string.audio_haptics_scene_game);
+            setup.find(game, 1).performClick();
+            setup.find("Shooter", 0).performClick();
+            assertEquals("Shooter", setup.find(game, 1).value().toString());
+            android.view.View start = primary(setup.sheet, setup.text(R.string.split_screen_start));
+            assertFalse(start.isEnabled());
+            setup.pairing = com.limelight.nvstream.http.PairingManager.PairState.NOT_PAIRED;
+            setup.there = ComputerDetails.State.ONLINE;
+            for (int i = 0; i < 50 && !start.isEnabled(); i++) setup.pass(1);
+            assertEquals(setup.text(R.string.scut_not_paired), org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertEquals(setup.text(R.string.split_screen_pick_game), setup.find(game, 1).value().toString());
+            assertTrue("the cached selection no longer blocks setup", start.isEnabled());
+            start.performClick();
+            assertNull(org.robolectric.Shadows.shadowOf(setup.screen).getNextStartedActivity());
+        }
+    }
+
+    private void checkAfterWake(int savedId, boolean unchanged) throws Exception {
+        try (Sleeper setup = new Sleeper(false)) {
+            java.util.concurrent.atomic.AtomicBoolean left = new java.util.concurrent.atomic.AtomicBoolean();
+            setup.beforeStart = () -> left.set(true);
+            SplitScreenSetup.keepGames(setup.screen, pc("asleep"), "<?xml version=\"1.0\"?><root status_code=\"200\">"
+                    + "<App><AppTitle>Shooter</AppTitle><ID>" + savedId + "</ID></App></root>");
+            setup.pickIt();
+            String game = setup.text(R.string.audio_haptics_scene_game);
+            setup.find(game, 1).performClick();
+            setup.find("Shooter", 0).performClick();
+            assertEquals("Shooter", setup.find(game, 1).value().toString());
+            setup.there = ComputerDetails.State.ONLINE;
+            android.view.View start = primary(setup.sheet, setup.text(R.string.split_screen_start));
+            for (int i = 0; i < 50 && !start.isEnabled(); i++) setup.pass(1);
+            assertTrue("the paired PC has answered", start.isEnabled());
+            assertEquals("a different game with the same name must be picked again",
+                    unchanged ? "Shooter" : setup.text(R.string.split_screen_pick_game), setup.find(game, 1).value().toString());
+            assertFalse("a reply alone cannot leave the original stream", left.get());
+            start.performClick();
+            assertEquals("only a reconfirmed game can leave the original stream", unchanged, left.get());
+            assertEquals(unchanged, org.robolectric.Shadows.shadowOf(setup.screen).getNextStartedActivity() != null);
         }
     }
 
@@ -587,6 +719,12 @@ public class SplitScreenTest {
         String raw = "<?xml version=\"1.0\"?><root status_code=\"200\">"
                 + "<App><AppTitle>Racing</AppTitle><ID>7</ID></App></root>";
         assertEquals("Racing", SplitScreenSetup.keepGames(app, pc, raw).get(0).getAppName());
+        assertEquals("Racing", SplitScreenSetup.gamesWhileWaking(app, pc).get(0).getAppName());
+        pc.activeAddress = new ComputerDetails.AddressTuple("192.0.2.7", 47989);
+        pc.state = ComputerDetails.State.OFFLINE;
+        assertNotNull("an offline PC can retain an address", SplitScreenSetup.gamesWhileWaking(app, pc));
+        pc.state = ComputerDetails.State.ONLINE;
+        assertNull("an online PC must refresh stale launch IDs", SplitScreenSetup.gamesWhileWaking(app, pc));
         assertEquals(7, com.limelight.utils.ServerHelper.cachedAppList(app, pc("never-opened")).get(0).getAppId());
     }
 

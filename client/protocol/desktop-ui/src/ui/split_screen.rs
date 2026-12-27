@@ -274,6 +274,8 @@ pub fn selector(ctx: &egui::Context, view: &SelectorView) -> bool {
 pub enum Answer {
     /// Close what the PC runs and start the side's game.
     Replace,
+    /// The PC can keep the running game open while starting this side.
+    PauseAndPlay,
     /// Play what the PC runs on this side instead.
     Resume(i32),
     /// Leave the side out.
@@ -344,10 +346,10 @@ pub fn question(ctx: &egui::Context, area: Rect, view: &QuestionView) -> Option<
                     ui.add_space(space::M);
                     ui.horizontal_wrapped(|ui| {
                         for (answer, words) in &view.answers {
-                            let button = if *answer == Answer::Replace {
-                                danger_button(ui, words)
-                            } else {
-                                quiet_button(ui, words)
+                            let button = match answer {
+                                Answer::Replace => danger_button(ui, words),
+                                Answer::PauseAndPlay => primary_button(ui, words),
+                                _ => quiet_button(ui, words),
                             };
                             if *answer == view.chosen {
                                 button.request_focus();
@@ -578,11 +580,7 @@ pub fn show_section(ui: &mut Ui, view: &CardView) -> Option<CardAction> {
     let tiles = [
         (G::Controller, tr("Who plays where"), CardAction::Selector),
         (G::Screen, words, CardAction::Layout(other)),
-        (
-            G::Leave,
-            tr("End this side"),
-            CardAction::EndSide(view.current),
-        ),
+        (G::Leave, tr("Leave"), CardAction::EndSide(view.current)),
     ];
     let mut out = None;
     cards::grid(ui, tiles.len(), |ui, n, width| {
@@ -830,7 +828,7 @@ mod tests {
     }
 
     fn asking(resume: Option<i32>) -> QuestionView {
-        let mut answers = vec![(Answer::Replace, "Close and start".to_owned())];
+        let mut answers = vec![(Answer::Replace, "Quit game".to_owned())];
         answers.extend(resume.map(|app| (Answer::Resume(app), "Resume Racing".to_owned())));
         answers.push((Answer::Cancel, "Cancel".to_owned()));
         QuestionView {

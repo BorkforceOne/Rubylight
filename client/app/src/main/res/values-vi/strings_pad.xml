@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Nút tay cầm</string>
     <string name="pad_edit_auto_hide_desktop">Tự ẩn khi phát trực tuyến Màn hình nền</string>
     <string name="pad_haptic_title">Phản hồi rung</string>
-    <string name="pad_haptic_inherit">Mặc định</string>
+    <string name="pad_haptic_inherit">Dùng mặc định</string>
     <string name="pad_haptic_off">Tắt</string>
     <string name="pad_haptic_light">Nhẹ</string>
     <string name="pad_haptic_medium">Vừa</string>

@@ -1,13 +1,12 @@
 ---
 /** The Control Center over the running game. The little racing game of this site drives in a handheld, the menu slides over
- *  it, and each of its nine areas opens the page it has in the app. On a phone there's no drawn device: there the phone
+ *  it, and More opens the areas of the app. On a phone there's no drawn device: there the phone
  *  itself is one. Without scripts the menu is open and the game stands still. */
 import { Image } from 'astro:assets'
 import wide from '@/assets/play-wide.webp'
 import Fold from '@/components/Fold.astro'
 import { stage } from '@/components/home/text.ts'
 import Icon from '@/components/Icon.astro'
-import { shotOf } from '@/data/shots.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import { areas } from './center/app.ts'
 import Keys from './center/Keys.astro'
@@ -35,7 +34,7 @@ const t = words[lang].center
 
   <div class="wrap stage">
     <Frame device="handheld">
-      <div class="game" data-game role="img" aria-label={shotOf('handheld-center').alt[lang]}>
+      <div class="game" data-game aria-hidden="true">
         <Image src={wide} alt="" widths={[960, 1440, 2160]} sizes="(min-width: 1000px) 90vw, (min-width: 600px) 130vw, 170vw" loading="lazy" />
         <canvas data-canvas aria-hidden="true"></canvas>
       </div>
@@ -47,7 +46,7 @@ const t = words[lang].center
 
   <div class="wrap">
     <ul class="areas" role="list">
-      {areas.map(({ id, name: [, en, de] }, i) => <li class:list={{ now: i === 0 }} data-area={id}><button type="button" aria-controls={`cc-${id}-page`}><b>{lang === 'de' ? de : en}</b> <span>{t.sections[i]}</span></button></li>)}
+      {areas.map(({ id, name: [, en, de] }, i) => <li data-area={id}><button type="button" aria-expanded="false" aria-controls={`cc-${id}-page`}><b>{lang === 'de' ? de : en}</b> <span>{t.sections[i]}</span></button></li>)}
     </ul>
     <div class="after">
       <p>{t.ways}</p>
@@ -375,7 +374,7 @@ const t = words[lang].center
       inset: var(--space-3) var(--space-3) auto auto;
     }
 
-    /* The nine names are in the menu itself, so only the line about the open one stands below it. */
+    /* In More, only the caption for the open area stands below the menu. */
     :global(html.js) .areas {
       grid-template-columns: minmax(0, 1fr);
       margin: 0;
@@ -389,7 +388,6 @@ const t = words[lang].center
       padding: 0;
       background: none;
       box-shadow: none;
-      pointer-events: none;
     }
   }
 </style>

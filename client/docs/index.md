@@ -28,7 +28,7 @@ The [quick start](quick-start.md) walks you through adding a PC, pairing and sta
 | Take my settings, PCs and profiles to another device | Save a backup: [Android](settings.md#app) · [Windows, Linux and Mac](settings.md#app-1) |
 | Use the Control Center during a stream, or leave a game | [The Control Center](controls.md#the-control-center) · [Leaving a game](controls.md#leaving-a-game) |
 | Wake or put the PC to sleep, or install a host update with one tap | [Wake a sleeping PC](pairing.md#wake-a-sleeping-pc) · [The PC's power and host updates](console.md#the-pcs-power-and-host-updates) |
-| Pause the game on the PC, or save a clip of the last moments | [Quick Suspend](console.md#quick-suspend) · [Instant Replay](console.md#instant-replay) |
+| Pause the game on the PC, or save a clip of the last moments | [Pause a game](console.md#quick-suspend) · [Instant Replay](console.md#instant-replay) |
 | Keep the PC's desktop hidden while a game starts | [The launch curtain](console.md#the-launch-curtain) |
 | Switch captured PC monitors live during a stream (`Ctrl+Alt+Shift+F1`–`F12`) | [Features](features.md#picture) · [Host feature support](PARITY-MATRIX.md) |
 | Start games from Beacon, ES-DE, Daijisho, Pegasus or the TV's home screen | [Launcher integrations](FRONTENDS.md) |

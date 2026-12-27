@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">不支援的按鍵：%1$s</string>
     <string name="stream_hotkey_repeated">重複的按鍵：%1$s</string>
-    <string name="stream_hotkey_action_quit">中斷連線</string>
+    <string name="stream_hotkey_action_quit">離開</string>
     <string name="stream_hotkey_action_capture">釋放或擷取輸入</string>
     <string name="stream_hotkey_action_overlay">效能覆蓋層</string>
     <string name="stream_hotkey_action_stream_menu">控制中心</string>

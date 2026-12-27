@@ -1,9 +1,10 @@
 //! Host housekeeping and user actions, independent of listener setup.
 use crate::{
     maintenance,
+    nvhttp::QuitTarget,
     state::{AppStop, Shared},
 };
-use butterpollo_session::session::Role;
+use butterpollo_session::{session::Role, tray::QuitGame};
 use butterpollo_win_io::{process::StopSignal, tray::Action};
 use rubylight_native_api::session::State;
 use std::{
@@ -133,7 +134,7 @@ fn application_finished_with(
                 .as_ref()
                 .filter(|(generation, _)| generation == &app.generation)
                 .map(|(_, running)| *running);
-            match app.exited_prechecked(scan, watched, adopted_running) {
+            match app.exited_prechecked(scan, watched, adopted_running, h.quick_suspend.returns()) {
                 Ok(finished) => finished,
                 Err(error) => {
                     tracing::warn!(%error, "application exit check failed");
@@ -202,6 +203,27 @@ fn start_deferred(h: &Shared) {
         }
     });
 }
+/// A menu or launch notice can predate a return, even to the same launch.
+fn tray_quit_target(h: &Shared, game: Option<QuitGame>) -> Option<QuitTarget> {
+    let game = game?;
+    let target = QuitTarget::for_game(h, &game.generation.to_string())?;
+    (game.returns == h.quick_suspend.returns()).then_some(target)
+}
+
+fn quit_from_tray(h: &Shared, target: QuitTarget) {
+    // A launch in progress can be unrelated. Wait without cancelling it.
+    let _transition = h.launch_transition.lock().unwrap();
+    if !target.matches(h) {
+        return;
+    }
+    tracing::info!("quitting the running app from the tray");
+    // While the stream a move waited for still runs: see `Host::stop_app`.
+    h.settle_move();
+    let canceled = h.sessions.lock().unwrap().stop_host_streams();
+    drop(canceled);
+    h.stop_app(AppStop::Tray);
+}
+
 fn user_action(h: &Shared, action: Action, web_port: u16) {
     match action {
         Action::Open => {
@@ -245,19 +267,12 @@ fn user_action(h: &Shared, action: Action, web_port: u16) {
                 release_displays(&h);
             });
         }
-        Action::QuitApp => {
-            tracing::info!("quitting the running app from the tray");
+        Action::QuitApp(game) => {
+            let Some(target) = tray_quit_target(h, game) else {
+                return;
+            };
             let h = h.clone();
-            // Stopping the app waits for it to exit.
-            tokio::task::spawn_blocking(move || {
-                h.stop_launch(|_| true);
-                let _transition = h.launch_transition.lock().unwrap();
-                // While the stream a move waited for still runs: see `Host::stop_app`.
-                h.settle_move();
-                let canceled = h.sessions.lock().unwrap().stop_host_streams();
-                drop(canceled);
-                h.stop_app(AppStop::Tray);
-            });
+            tokio::task::spawn_blocking(move || quit_from_tray(&h, target));
         }
         Action::SetBitrateKbps(kbps) => {
             if let Some(live) = apply_tray_bitrate(h, TrayBitrateChange::Set(kbps)) {
@@ -377,12 +392,10 @@ fn apply_tray_bitrate(
 /// Keep routine app status in the tray instead of covering the captured
 /// desktop with launch, pause and resume notifications.
 fn show_app(h: &Shared, tray: &mut butterpollo_session::tray::Tracker) {
-    let app = h
-        .current_app
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|app| app.name.clone());
+    let app = h.current_app.lock().unwrap().as_ref().and_then(|app| {
+        app.tray_game(h.quick_suspend.returns())
+            .map(|game| (app.name.clone(), game))
+    });
     let is_streaming = streaming(h);
     // Keep the tray's live bitrate snapshot current while streaming; clear when idle.
     let live_bitrate = if is_streaming {
@@ -737,6 +750,9 @@ pub async fn maintain(
                     let Ok(_transition) = h.launch_transition.try_lock() else {
                         return;
                     };
+                    if crate::quick_suspend::switch::rollback_unconnected(&h) {
+                        return;
+                    }
                     h.reap_paused_display();
                     if let Some(reason) = application_finished(&h) {
                         let canceled = h.sessions.lock().unwrap().stop_host_streams();

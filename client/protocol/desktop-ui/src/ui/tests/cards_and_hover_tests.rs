@@ -88,11 +88,11 @@ fn an_inherited_row_opens_from_a_controller_and_only_a_new_value_overrides_it() 
     );
     assert_eq!(f.l.edit_overrides.apply(&f.l.inherited_settings).fps, 60);
     assert!(
-        shows(&f, "For this game") && shows(&f, "Otherwise 120 fps"),
+        shows(&f, "Custom for this game") && shows(&f, "Otherwise 120 fps"),
         "{:?}",
         f.drawn
     );
-    click_text(&mut f, "Reset");
+    click_text(&mut f, "Use default");
     assert!(f.l.edit_overrides.is_empty(), "{:?}", f.l.edit_overrides);
     assert_eq!(f.l.edit_settings.fps, 120);
     assert!(shows(&f, "120 fps"), "{:?}", f.drawn);
@@ -172,6 +172,9 @@ fn a_value_from_a_pc_or_profile_says_so_on_the_game_settings_and_page() {
         host: pc,
         app: 1000,
     });
+    f.settle();
+    assert!(!f.drawn.iter().any(|text| text.contains("Travel")));
+    click_text(&mut f, "Stream settings");
     f.settle();
     let line = f
         .drawn
@@ -931,16 +934,16 @@ fn the_side_list_stays_below_the_chrome_while_the_rows_scroll() {
     demo_page(&mut f, Page::Settings);
     f.l.settings_view.section = "Video";
     f.settle();
-    let (entry, row) = (top_of(&f, "Audio"), top_of(&f, "Video codec"));
+    let (entry, row) = (top_of(&f, "Audio"), top_of(&f, "Frame Warp"));
     wheel(&mut f, Pos2::new(1500.0, 600.0), -200.0);
-    assert!(top_of(&f, "Video codec") < row - 50.0, "the rows move");
+    assert!(top_of(&f, "Frame Warp") < row - 50.0, "the rows move");
     assert!(
         (top_of(&f, "Audio") - entry).abs() < 0.5,
         "the sections do not"
     );
     wheel(&mut f, Pos2::new(120.0, 680.0), 200.0);
     assert!(
-        (top_of(&f, "Video codec") - row).abs() < 0.5,
+        (top_of(&f, "Frame Warp") - row).abs() < 0.5,
         "the wheel over the list scrolls the page too"
     );
 
@@ -1440,7 +1443,7 @@ fn settings_stand_on_both_sides_of_an_open_duos_fold() {
             .map(|&(_, r, _)| r)
             .collect::<Vec<_>>()
     };
-    for name in ["Recommended", "Controller", "More settings"] {
+    for name in ["Quick settings", "Controller", "More settings"] {
         let rects = at(name);
         assert!(
             !rects.is_empty() && rects.iter().all(|r| r.right() < 455.5),

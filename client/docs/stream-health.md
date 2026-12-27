@@ -2,7 +2,13 @@
 
 [Nightjar docs](index.md) › [Troubleshooting](index.md#troubleshooting)
 
-**Why did my stream stutter?**, the Stream Doctor, names what made the stream stutter in plain words, with the number behind it, offers fixes for this stream that one tap undoes, and says when an upscaler costs more than it gives. Open it on the Control Center's Picture page: on Android under **Diagnostics**, on Windows, Linux and macOS directly on the page.
+In the Control Center, open **More → Picture**. On Android, choose **Diagnostics**. Select **Why did my stream stutter?** to see what slowed the stream down, the measurement behind it and any fixes you can undo.
+
+## What Auto changes
+
+**Bitrate → Auto** uses recent measurements from this PC and network when you start a game. A connection test is useful for an hour. Measurements from a longer stream can help for up to a day. Nightjar leaves room for bursts of video, sound and lost packets. Without a usable measurement it starts from the picture size, frame rate and codec. Reusing these measurements adds no new speed test. The separate PyroWave test and mobile data limit still apply.
+
+During play, the PC or Nightjar can lower the bitrate when the connection struggles. On a compatible PC without an active bitrate controller, repeated network losses can trigger a single trial at a lower rate. Nightjar briefly tells you when the bitrate drops. A lower rate can smooth out motion but soften fine detail. To reverse a trial, open the Stream Doctor. A trial ends with the stream.
 
 ## What it names
 
@@ -23,24 +29,24 @@ With a PC that offers its own measurements (Rubylight), the finding also uses th
 
 ## Fixes for this stream
 
-Where it helps, the card offers one-tap fixes that last for this stream only and change no setting:
+The card can offer two changes for the current stream.
 
 - **Lower bitrate to** a fifth less **(this stream)**, through the PC's own doctor where it offers one, otherwise as the classic bitrate trial below.
 - **Lower resolution to** one step down **(this stream)**, with a PC that can change a running stream's size. If the PC can't change it or keeps the size, the card says so and nothing changes.
 
-Each fix turns into its undo once applied (on Android **Undo: back to** the earlier bitrate or size; on the desktop **Undo bitrate trial** and **Undo resolution change**). Only the device that started the stream can apply them; a guest sees the finding without the fixes.
+Once a change takes effect, its button becomes **Undo**. Only the device that started the stream can apply these changes. Guests can still see the findings.
 
 ## Stream tips
 
-The Stream Doctor explains one stream. **Stream tips** compare many: after a few evenings Home may show one card such as **On this device, HEVC pictures are shown 3 ms sooner than AV1**, with one button that switches.
+**Stream tips** compare several streams on this device. If a change consistently helps and the setting is on **Auto**, Home applies it to this PC for the next stream and tells you what changed. For example, Nightjar might have measured that this device shows HEVC pictures 3 ms sooner than AV1. If you picked the setting yourself, Home leaves the decision to you.
 
 - **Why?** shows both sides in numbers.
 - **No thanks** ends that tip for good. So does leaving it unanswered on three days.
-- A change applies to this PC only, from the next stream. **Undo** stays on the card until you choose **OK**. After four more evenings Nightjar compares: if the change did not help, it says so and offers the way back.
+- **Undo** restores the previous setting. Nightjar remembers when you undo an automatic change and avoids repeating it in the same conditions. If video fails while the change is being tried, Nightjar can restore that setting before reconnecting. After four more evenings, it checks whether the change helped.
 - If the Wi-Fi router keeps leaving its channel, the tip says so and has only **Got it**: the fix is in the router's settings. It stays away when the message after the stream already named the router.
 - A tip needs five evenings with each of the two values, or a problem on four of the last five evenings, on the same network and screen. Most players see one rarely.
 
-Nothing changes by itself, nothing shows during a stream and nothing leaves the device. Turn it off with **Stream tips** in the settings, which also deletes the measurements.
+The history stays on this device. Turning off **Stream tips** stops new tips and deletes the history. If Nightjar is still testing an automatic change, it restores the previous setting first. A tip you accepted yourself or a setting you changed later stays as you chose it.
 
 ## Colors of HDR games
 
@@ -63,7 +69,7 @@ The report identifies network loss and variation, slow decoding, host processing
 
 Play for a few seconds, then open the report right after a stutter. Sampling continues while menus are open and pauses while the app is in the background or a host action runs. Stage counters older than two seconds are not used, old history expires, and advice is withheld when there is no recent video.
 
-The classic bitrate trial needs a host that supports bitrate changes during a stream (Rubylight 3.0): it lowers the encoder bitrate by 20%, to no less than 500 kbps, for this session. Play similar content for another 30 seconds, then return and undo it if nothing improved. It is not offered while **Lower bitrate when the network is busy**, automatic quality or a manual change controls the bitrate. With other hosts the card gives the same findings and advice without the bitrate fix.
+The classic trial needs a host that accepts bitrate changes during play. It lowers the encoder bitrate by 20%, with a floor of 0.5 Mbps. Try a similar scene for 30 seconds, then undo the trial if nothing improved. When automatic quality, a bitrate controller or a manual change already controls the rate, Nightjar avoids applying another adjustment. Other hosts still get the report.
 
 ## Wi-Fi facts
 

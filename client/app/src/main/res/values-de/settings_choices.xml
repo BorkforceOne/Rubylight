@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Adaptive Bitrate</string>
     <string name="lower_bitrate_pc">PC-Standard</string>
-    <string name="lower_bitrate_lost">Aggressiv</string>
-    <string name="lower_bitrate_keep">Aus (feste Bitrate)</string>
-    <string name="summary_lower_bitrate">Bei „Aus“ (feste Bitrate) kann das Bild in schwachen Netzwerken einfrieren. „PC-Standard“ senkt die Bitrate bei Paketverlust; „Aggressiv“ senkt sie früher, um Ruckler zu vermeiden.</string>
+    <string name="lower_bitrate_keep">Feste Bitrate</string>
     <string name="title_back_button">Back-Taste</string>
     <string name="back_button_back">Zurück</string>
     <string name="back_button_menu">Kontrollzentrum</string>

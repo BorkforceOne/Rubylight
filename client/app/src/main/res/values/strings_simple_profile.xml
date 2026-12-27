@@ -8,7 +8,7 @@
 -->
 <resources>
     <string name="settings_section_simple">Recommended</string>
-    <string name="settings_section_simple_summary">Quick presets for smoothness, quality, and HDR.</string>
+    <string name="settings_section_simple_summary">Smoothness, picture, sound and controls</string>
     <string name="title_simple_smoothness">Stream smoothness</string>
     <string name="summary_simple_smoothness">Auto uses VRR when available and keeps even cadence on higher-refresh screens. Balanced paces to the stream\'s rate with the newest frame. Smoothest prioritizes even motion with extra delay; Low delay turns VRR and Fractional V-Sync off for less delay.</string>
     <string name="simple_smoothest">Smoothest</string>
@@ -20,8 +20,8 @@
     <string name="simple_picture_best">Best</string>
     <string name="simple_picture_save_data">Save data</string>
     <string name="title_simple_screen">Screen</string>
-    <string name="summary_simple_screen">Uses this screen\'s native resolution and refresh rate. Lower them in Video if the stream stutters.</string>
-    <string name="simple_screen_value">%1$d×%2$d at %3$d Hz</string>
+    <string name="summary_simple_screen">Use this screen’s size and refresh rate or choose your own.</string>
+    <string name="simple_screen_value">%1$d × %2$d at %3$d Hz</string>
     <string name="title_simple_hdr">HDR</string>
     <string name="simple_hdr_auto">Auto (recommended)</string>
     <string name="summary_simple_hdr">Enables brighter highlights and richer color on HDR displays. Auto turns HDR on only when your screen, decoder, and PC all support it.</string>
@@ -30,7 +30,7 @@
     <string name="simple_back_to_recommended">Reset stream settings</string>
     <string name="summary_simple_back_to_recommended">Restore recommended video settings. Console mode stays the same.</string>
     <string name="simple_reset_title">Reset stream settings?</string>
-    <string name="simple_reset_message">This replaces custom resolution, frame rate, bitrate, codec, HDR, smoothness and picture quality settings. It also clears automatic bitrate choices for individual PCs. Console mode stays the same.</string>
+    <string name="simple_reset_message">This replaces custom resolution, frame rate, bitrate, codec, HDR, smoothness and picture quality settings. This also resets the bitrate mode saved for each PC. Console mode stays the same.</string>
     <string name="simple_profile_failed">The recommended settings could not be read on this device</string>
 
     <string-array name="simple_smoothness_names">

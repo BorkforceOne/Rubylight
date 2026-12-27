@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Phím không được hỗ trợ: %1$s</string>
     <string name="stream_hotkey_repeated">Phím bị lặp: %1$s</string>
-    <string name="stream_hotkey_action_quit">Ngắt kết nối</string>
+    <string name="stream_hotkey_action_quit">Rời đi</string>
     <string name="stream_hotkey_action_capture">Nhả hoặc chiếm đầu vào</string>
     <string name="stream_hotkey_action_overlay">Lớp phủ hiệu năng</string>
     <string name="stream_hotkey_action_stream_menu">Trung tâm điều khiển</string>

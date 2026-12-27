@@ -341,7 +341,12 @@ export function holdSectionInView(frame: HTMLElement | undefined, element: HTMLE
 export function scrollSectionIntoView(frame: HTMLElement | undefined, name: string, smooth: boolean): boolean {
   const element = document.getElementById(groupAnchor(name));
   if (!element) return false;
+  // A folded section may still be growing. Scrolling against the old page
+  // height clamps a jump near the end, leaving the wrong section highlighted.
+  // Keep the smooth scroll itself as the single transition for this jump.
+  element.setAttribute('data-section-jump', '');
   element.scrollIntoView({ block: 'start', behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'auto' });
+  element.removeAttribute('data-section-jump');
   if (!smooth) holdSectionInView(frame, element);
   return true;
 }
@@ -350,7 +355,12 @@ export function scrollSectionIntoView(frame: HTMLElement | undefined, name: stri
 export function focusSettingRow(key: string): boolean {
   const row = document.querySelector<HTMLElement>(`[data-setting="${CSS.escape(key)}"]`);
   if (!row) return false;
+  // Until the disclosure finishes opening, its content can refuse focus.
+  // Use the same immediate expansion as a jump to the section.
+  const section = row.closest('details[open]');
+  section?.setAttribute('data-section-jump', '');
   row.scrollIntoView({ block: 'center' });
+  section?.removeAttribute('data-section-jump');
   // The label may have an info button before its input. Land on the
   // editable control first and keep a hardware explanation focusable too.
   const control = row.querySelector<HTMLElement>('.control :is(input, select, textarea, button):enabled');

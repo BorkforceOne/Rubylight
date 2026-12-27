@@ -33,6 +33,7 @@ import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.nvstream.wol.WakeRelayKeys;
 import com.limelight.nvstream.wol.WakeTargets;
 import com.limelight.preferences.LinkGate;
+import com.limelight.ui.FailureMessage;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.PairingCinemaSheet;
 import com.limelight.utils.UiHelper;
@@ -799,12 +800,12 @@ public final class HostActions {
 
     public void showError(CharSequence title, CharSequence message, Runnable retry) {
         if (gone()) return;
-        MaterialAlertDialogBuilder builder = new NavigationDialogBuilder(activity).setTitle(title).setMessage(message);
+        NavigationDialogBuilder builder = FailureMessage.dialog(activity, message);
+        builder.setTitle(title);
         if (retry == null) {
             builder.setPositiveButton(android.R.string.ok, null);
         } else {
-            builder.setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.pair_try_again, (dialog, which) -> retry.run());
+            builder.setPositiveButton(R.string.pair_try_again, (dialog, which) -> retry.run());
         }
         AlertDialog shown = builder.create();
         keepError(shown);

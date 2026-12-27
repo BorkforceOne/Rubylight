@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">게임패드 버튼</string>
     <string name="pad_edit_auto_hide_desktop">데스크톱 스트림에서 자동 숨기기</string>
     <string name="pad_haptic_title">햅틱</string>
-    <string name="pad_haptic_inherit">기본값</string>
+    <string name="pad_haptic_inherit">기본값 사용</string>
     <string name="pad_haptic_off">사용 안함</string>
     <string name="pad_haptic_light">약하게</string>
     <string name="pad_haptic_medium">보통</string>

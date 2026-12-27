@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nightjar_core::http::native_api::session::GameTarget;
 use nightjar_core::http::{Error, HostClient, InfoPath};
 use nightjar_desktop_config::strings::tr;
 
@@ -32,7 +33,7 @@ fn declined() -> String {
 
 /// A cancel request has no read timeout. Bound it here so a stalled PC cannot hold the
 /// stop gate forever. A 599 starts a shorter, read-only wait within the same deadline.
-pub fn quit_app(client: HostClient) -> Result<(), String> {
+pub fn quit_app(client: HostClient, target: Option<GameTarget>) -> Result<(), String> {
     let canceller = client.canceller();
     let deadline = Instant::now() + QUIT_TIMEOUT;
     let (tx, rx) = mpsc::channel();
@@ -40,7 +41,8 @@ pub fn quit_app(client: HostClient) -> Result<(), String> {
         .name("quit-game".into())
         .spawn(move || {
             let result = quit_game(
-                || client.cancel(),
+                target.as_ref(),
+                |game| client.cancel_game(game),
                 || {
                     // Tell the waiting thread to shorten the timeout even if serverinfo stalls.
                     tx.send(Progress::Verifying).map_err(|_| Error::Cancelled)?;
@@ -85,22 +87,25 @@ pub fn quit_app(client: HostClient) -> Result<(), String> {
     }
 }
 
-/// A refusal can race RTSP teardown. Retry it just once. A 599 can also mean the game
-/// belongs to another client, so only check its status, never send another cancel.
+/// Only a legacy refusal can race RTSP teardown. A guarded acknowledgement
+/// names the exact game, so a later serverinfo result cannot confirm it.
 fn quit_game(
-    mut cancel: impl FnMut() -> Result<bool, Error>,
+    target: Option<&GameTarget>,
+    mut cancel: impl FnMut(Option<&GameTarget>) -> Result<bool, Error>,
     verify_closed: impl FnOnce() -> Result<(), Error>,
     retry_delay: Duration,
 ) -> Result<(), String> {
-    let mut result = cancel();
-    if matches!(result, Ok(false)) {
+    let mut result = cancel(target);
+    if target.is_none() && matches!(result, Ok(false)) {
         thread::sleep(retry_delay);
-        result = cancel();
+        result = cancel(None);
     }
     match result {
         Ok(true) => Ok(()),
         Ok(false) => Err(declined()),
-        Err(e) if e.http_status() == Some(599) => verify_closed().map_err(|e| describe(&e)),
+        Err(e) if target.is_none() && e.http_status() == Some(599) => {
+            verify_closed().map_err(|e| describe(&e))
+        }
         Err(e) => Err(describe(&e)),
     }
 }
@@ -110,11 +115,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_targeted_quit_never_retries_or_rechecks_the_replacement() {
+        check_refusal(GameTarget::parse("7.321cc676-7410-4bdf-bd40-ad077d399d19.3").unwrap());
+        check_refusal(GameTarget::for_stream(
+            7,
+            "321cc676-7410-4bdf-bd40-ad077d399d19",
+        ));
+    }
+
+    fn check_refusal(game: GameTarget) {
+        for refusal in [None, Some(409), Some(599)] {
+            let mut calls = 0;
+            let result = quit_game(
+                Some(&game),
+                |sent| {
+                    calls += 1;
+                    assert_eq!(sent, Some(&game));
+                    match refusal {
+                        Some(code) => Err(Error::Status {
+                            code,
+                            message: String::new(),
+                        }),
+                        None => Ok(false),
+                    }
+                },
+                || panic!("a new serverinfo cannot confirm an earlier game"),
+                Duration::ZERO,
+            );
+            assert!(result.is_err());
+            assert_eq!(calls, 1);
+        }
+    }
+
+    #[test]
     fn retries_only_one_decline() {
         for accepted in [false, true] {
             let mut replies = [false, accepted].into_iter();
             let result = quit_game(
-                || Ok(replies.next().unwrap()),
+                None,
+                |_| Ok(replies.next().unwrap()),
                 || unreachable!(),
                 Duration::ZERO,
             );
@@ -128,7 +167,8 @@ mod tests {
         for closed in [false, true] {
             let mut calls = 0;
             let result = quit_game(
-                || {
+                None,
+                |_| {
                     calls += 1;
                     Err(Error::Status {
                         code: 599,
@@ -153,7 +193,8 @@ mod tests {
     fn ordinary_errors_are_reported_without_retry_or_poll() {
         let mut calls = 0;
         let result = quit_game(
-            || {
+            None,
+            |_| {
                 calls += 1;
                 Err(Error::CertificateMismatch)
             },

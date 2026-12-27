@@ -13,7 +13,7 @@
     <string name="console_favourite_remove">Remover dos favoritos</string>
     <string name="console_favourite_description">Favorito</string>
     <string name="console_badge_running">Em execução</string>
-    <string name="console_badge_suspended">Pausado</string>
+    <string name="console_badge_suspended">Em pausa</string>
     <string name="console_card_on_host">Em %1$s</string>
     <string name="console_card_on_hosts">Em %1$d PCs</string>
     <string name="console_host_games">Jogos: %1$d</string>
@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Ir para PCs</string>
     <string name="console_detail_profile">Configurações de transmissão</string>
     <string name="console_detail_replaces">%1$s está em execução. Iniciar este jogo vai encerrá-lo.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Jogados recentemente</string>
     <string name="console_row_other">Outros apps</string>
@@ -66,7 +66,7 @@
     <string name="console_pc_off_title">PC inacessível</string>
     <string name="console_host_cached_games">Jogos salvos: %1$d</string>
     <string name="console_running_on">Em execução em %1$s</string>
-    <string name="console_suspended_on">Pausado em %1$s</string>
+    <string name="console_suspended_on">Em pausa em %1$s</string>
     <string name="console_played_time">%1$s de jogo</string>
     <string name="game_update_waiting">Atualização pendente</string>
     <string name="game_update_waiting_size">Atualização pendente, %1$s</string>
@@ -77,4 +77,12 @@
     <string name="game_update_now">Atualizar agora</string>
     <string name="game_update_asked">Foi pedido a %1$s que atualize %2$s</string>
     <string name="game_update_failed">Não foi possível atualizar %1$s</string>
+    <string name="game_pause_play">Pausar e jogar</string>
+    <string name="home_playing_on">Jogando em %1$s</string>
+    <string name="game_pause_play_message">Pausar %1$s e iniciar %2$s? Você pode voltar a %1$s mais tarde.</string>
+    <string name="game_new_clips">Novos clipes</string>
+    <string name="game_share">Compartilhar</string>
+    <string name="game_info_steam_get">Obter informações do jogo no Steam</string>
+    <string name="game_info_steam_disclosure">O ID do jogo será enviado ao Steam.</string>
+    <string name="game_info_steam_unavailable">O Steam não conseguiu fornecer detalhes deste jogo.</string>
 </resources>

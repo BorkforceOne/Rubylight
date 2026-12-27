@@ -323,7 +323,7 @@ fn credentials_profile(installed: bool) -> Result<PathBuf> {
 }
 
 fn reset_credentials(directory: PathBuf, username: String, password: &str) -> Result<PathBuf> {
-    state::Host::reset_credentials_in_profile(&directory, username, password)
+    state::Host::reset_credentials_in_profile(&directory, None, username, password)
         .context("saving the credentials (an installed host needs an administrator)")?;
     Ok(directory)
 }

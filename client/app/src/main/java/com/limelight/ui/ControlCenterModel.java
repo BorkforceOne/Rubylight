@@ -66,6 +66,8 @@ public final class ControlCenterModel {
 
     /** The Control Center for what a stream offers. */
     public static final class Dock {
+        /** Shortcuts to cards in the full menu, followed by More. */
+        public final List<StreamMenuModel.Cell> primary;
         /** The modules that have something, in rail order; Quick is always there. */
         public final List<Page> pages;
         /** Close, then the ways out under every page. */
@@ -73,7 +75,8 @@ public final class ControlCenterModel {
         /** The tile id each controller button runs now. */
         public final Map<String, String> buttons;
 
-        Dock(List<Page> pages, List<String> footer, Map<String, String> buttons) {
+        Dock(List<StreamMenuModel.Cell> primary, List<Page> pages, List<String> footer, Map<String, String> buttons) {
+            this.primary = Collections.unmodifiableList(primary);
             this.pages = Collections.unmodifiableList(pages);
             this.footer = Collections.unmodifiableList(footer);
             this.buttons = Collections.unmodifiableMap(buttons);
@@ -182,6 +185,9 @@ public final class ControlCenterModel {
                 request.put("gates", open);
             }
             JSONObject answer = (JSONObject) ask(request);
+            List<StreamMenuModel.Cell> primary = new ArrayList<>();
+            JSONArray first = answer.getJSONArray("primary");
+            for (int i = 0; i < first.length(); i++) primary.add(cell(first.get(i)));
             List<Page> pages = new ArrayList<>();
             JSONArray modules = answer.getJSONArray("pages");
             for (int i = 0; i < modules.length(); i++) {
@@ -203,7 +209,7 @@ public final class ControlCenterModel {
                 String key = keys.next();
                 running.put(key, chosen.getString(key));
             }
-            return new Dock(pages, footer, running);
+            return new Dock(primary, pages, footer, running);
         } catch (JSONException | ClassCastException | NullPointerException e) {
             throw new StreamMenuModel.Refused("invalid", "unreadable dock: " + e.getMessage());
         }

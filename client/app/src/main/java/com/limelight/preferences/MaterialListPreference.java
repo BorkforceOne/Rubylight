@@ -63,7 +63,12 @@ public class MaterialListPreference extends ListPreference {
     @Override
     protected boolean callChangeListener(Object newValue) {
         if (!super.callChangeListener(newValue)) return false;
-        if (PreferenceConfiguration.FRAME_PACING_PREF_STRING.equals(getKey())) BalancedPacingNotice.nothingToAsk(getContext());
+        if (PreferenceConfiguration.FRAME_PACING_PREF_STRING.equals(getKey())) {
+            TipSettings.picked(getContext(), TipSettings.AUTO_PACING);
+            BalancedPacingNotice.nothingToAsk(getContext());
+        } else if (PreferenceConfiguration.FPS_PREF_STRING.equals(getKey())) {
+            TipSettings.picked(getContext(), TipSettings.AUTO_FPS);
+        }
         return true;
     }
 

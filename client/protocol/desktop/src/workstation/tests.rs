@@ -526,7 +526,9 @@ fn coordinator_handles_refusal_error_ticket_and_disconnect_truthfully() {
         .status_notice
         .as_deref()
         .expect("truthful TLS dial error notice");
-    assert!(notice.contains("Work TLS 1.3 connection failed"));
+    assert!(notice.starts_with(
+        "Nightjar couldn’t connect securely to Work.\n\nWork TLS 1.3 connection failed"
+    ));
     assert!(!notice.contains("unreachable_work_token"));
 
     // Valid ticket against a live loopback TLS 1.3 Work server attaches Channels.
@@ -1891,7 +1893,7 @@ fn clipboard_file_upload_refuses_without_both_grants_or_attachment() {
             .unwrap()
             .status_notice
             .as_deref()
-            .is_some_and(|notice| notice.contains("Attach to the workstation"))
+            .is_some_and(|notice| notice.contains("Connect to Work"))
     );
 }
 

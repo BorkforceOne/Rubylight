@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Lado a lado</string>
     <string name="split_screen_top_bottom">Arriba y abajo</string>
     <string name="split_screen_layout_help">Lado a lado divide la pantalla por la mitad en vertical; arriba y abajo la divide en horizontal.</string>
-    <string name="split_screen_resolution_own">La de la pantalla (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">La de la pantalla (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">La de toda la pantalla: cada lado transmite la mitad.</string>
     <string name="split_screen_share">Reparto de la tasa de bits</string>
     <string name="split_screen_pick_pc">Elige un PC</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Teclado y ratón</string>
     <string name="split_screen_to_side_by_side">Cambiar a lado a lado</string>
     <string name="split_screen_to_top_bottom">Cambiar a arriba y abajo</string>
-    <string name="split_screen_end_side">Terminar este lado</string>
 </resources>

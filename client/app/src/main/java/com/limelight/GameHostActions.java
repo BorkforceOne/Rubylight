@@ -1235,7 +1235,7 @@ final class GameHostActions {
                     game.getString(details.frameLimiterEnabled ? R.string.stream_enabled : R.string.stream_disabled),
                     game.getString(details.virtualDisplayFrameLimiterEnabled ? R.string.stream_enabled : R.string.stream_disabled),
                     details.frameLimiterFpsLimitMilliHz == 0 ? game.getString(R.string.stream_limiter_stream_rate) :
-                            String.format(Locale.getDefault(), "%.3f FPS", details.frameLimiterFpsLimitMilliHz / 1000.0)));
+                            String.format(Locale.getDefault(), "%.3f fps", details.frameLimiterFpsLimitMilliHz / 1000.0)));
         }
         status.append("\n\n").append(game.getString(!game.prefConfig.vrr ? R.string.stream_android_pacing :
                 game.useArr ? R.string.stream_android_arr : R.string.stream_android_max_refresh));

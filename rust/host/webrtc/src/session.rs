@@ -18,7 +18,7 @@ use super::{
 use anyhow::{Result, ensure};
 use butterpollo_media_policy::performance::{Claims, Timing};
 use butterpollo_session::webrtc::protocol::{
-    AudioSettings, ControlMessage, ServerMessage, VideoSettings, classify_control,
+    AudioSettings, ContinueFrom, ControlMessage, ServerMessage, VideoSettings, classify_control,
 };
 use butterpollo_stream::{
     state::{Session, Shared},
@@ -139,9 +139,7 @@ impl Sender {
                 Submit::Queued => {
                     let sent_at = Instant::now();
                     stats.latency_us.store(micros(latency), Ordering::Relaxed);
-                    if stats.frames.fetch_add(1, Ordering::Relaxed) == 0 {
-                        butterpollo_stream::stream::first_picture::sent(session);
-                    }
+                    stats.frames.fetch_add(1, Ordering::Relaxed);
                     stats.bytes.fetch_add(bytes, Ordering::Relaxed);
                     let age = claim.as_ref().map_or(0, |claim| {
                         micros(claim.claimed.saturating_duration_since(claim.presented))
@@ -318,6 +316,11 @@ impl Bridge {
                 self.connected.store(true, Ordering::SeqCst);
                 let _ = self.events.send(Event::Connected);
             }
+            TransportEvent::FirstPicture => {
+                if let Some(session) = self.session() {
+                    butterpollo_stream::stream::first_picture::sent(&session);
+                }
+            }
             TransportEvent::Closed => {
                 self.closed.store(true, Ordering::SeqCst);
                 tracing::info!("WebRTC transport closed; ending the session");
@@ -429,15 +432,23 @@ impl Bridge {
 /// A request to start or switch to an app.
 pub struct Request {
     pub app_id: String,
+    pub continue_from: Option<ContinueFrom>,
+    pub pause_and_play: Option<String>,
     pub video: VideoSettings,
     pub audio: AudioSettings,
 }
 
 pub enum Command {
     Start(Request),
-    Switch(Request),
     Stop,
-    StopHost,
+    /// Stop the game or replace it with a new one. Both can end a game
+    /// and must carry the same guard through the actor queue.
+    ChangeHost {
+        next: Option<Request>,
+        queued: Instant,
+        session_id: Option<u64>,
+        target: Option<butterpollo_stream::nvhttp::QuitTarget>,
+    },
     Answer {
         session_id: u64,
         sdp: String,
@@ -447,6 +458,29 @@ pub enum Command {
         candidate: String,
         mid: String,
     },
+}
+
+impl Command {
+    /// Capture the intent on the signalling side, before another Start can
+    /// finish or fail on the actor.
+    pub(crate) fn change_host_for(
+        h: &Shared,
+        quit_target: Option<&str>,
+        session_id: Option<u64>,
+        next: Option<Request>,
+    ) -> Self {
+        Self::ChangeHost {
+            next,
+            queued: Instant::now(),
+            session_id,
+            target: butterpollo_stream::nvhttp::QuitTarget::capture_for(h, quit_target),
+        }
+    }
+
+    #[cfg(test)]
+    fn change_host(h: &Shared, next: Option<Request>) -> Self {
+        Self::change_host_for(h, None, None, next)
+    }
 }
 
 pub(crate) const COMMAND_CAP: usize = 64;
@@ -489,6 +523,7 @@ pub fn spawn(
         inbox,
         out,
         live: None,
+        last_start: None,
     };
     tokio::spawn(actor.run());
     Commands(commands)

@@ -21,9 +21,9 @@
     <string name="stream_rate_change_reason_encoder_failed">El codificador del PC no ha podido funcionar con ese valor, así que la transmisión se ha quedado como estaba.</string>
     <string name="stream_rate_change_reason_superseded">Un cambio más reciente lo ha reemplazado.</string>
     <string name="stream_rate_change_reason_other">El PC no ha podido aplicarlo.</string>
-    <string name="stream_rate_change_auto_stopped">La tasa de bits según pérdidas se ha detenido en esta transmisión: el PC ha rechazado un cambio. %1$s</string>
-    <string name="stream_rate_change_auto_not_sent">La tasa de bits según pérdidas se ha detenido en esta transmisión: no se ha podido enviar un cambio al PC.</string>
+    <string name="stream_rate_change_auto_stopped">La tasa de bits de esta transmisión ha dejado de ajustarse automáticamente. %1$s</string>
+    <string name="stream_rate_change_auto_not_sent">El cambio de tasa de bits no llegó al PC y se desactivó el modo «Automático» en esta transmisión.</string>
     <string name="stream_rate_change_no_answer">El PC no ha respondido al cambio.</string>
-    <string name="stream_rate_change_auto_no_answer">La tasa de bits según pérdidas se ha detenido en esta transmisión: el PC no ha respondido a un cambio.</string>
-    <string name="summary_rate_change_bitrate">Reduce la tasa de bits en cuanto se pierden fotogramas y la sube cuando la red se despeja, en lugar de Tasa de bits adaptable. Requiere soporte del PC.</string>
+    <string name="stream_rate_change_auto_no_answer">El PC no respondió al cambio de tasa de bits y se desactivó el modo «Automático» en esta transmisión.</string>
+    <string name="summary_rate_change_bitrate">El modo «Automático» baja la tasa de bits si se pierden fotogramas y vuelve a subirla cuando mejora la conexión.</string>
 </resources>

@@ -228,7 +228,7 @@ fn show_app(
 fn show_processes(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkIntent>) {
     rows::heading(ui, tr("Task Manager"), &[]);
     if work.processes.is_empty() {
-        rows::note_row(ui, tr("No workstation processes reported."));
+        rows::note_row(ui, tr("No apps are running in Work."));
         return;
     }
     for process in &work.processes {
@@ -249,7 +249,7 @@ fn show_process(
     } else if is_app {
         trf("Work app (PID {})", &[&pid])
     } else {
-        trf("Workstation worker (PID {})", &[&pid])
+        trf("Work process (PID {})", &[&pid])
     };
     let kind = if is_app { tr("App") } else { tr("Worker") };
     let mut facts = vec![kind.to_owned(), format!("PID {pid}")];
@@ -291,13 +291,13 @@ fn show_terminal(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkIntent
     }
     let note = work.terminal.note.as_deref().filter(|s| !s.is_empty());
     lines.push(Line::facts(note.map_or_else(
-        || tr("Runs as the workstation user inside the isolated session, never as the host service."),
+        || tr("Runs inside Work with its own Windows account."),
         tr,
     )));
     let words = if work.terminal.running {
-        tr("Focus workstation terminal")
+        tr("Focus Work terminal")
     } else {
-        tr("Open workstation terminal")
+        tr("Open Work terminal")
     };
     let open = [Act::new(Id::unique(OPEN_TERMINAL_ID), words).icon(Icon::Terminal)];
     if rows::row(ui, "", &lines, &open).is_some() {

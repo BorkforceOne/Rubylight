@@ -34,6 +34,13 @@ pub(super) fn library_running_for_quit(pc: Option<&hosts::Host>) -> bool {
 }
 
 impl App {
+    fn running_app_changed(&mut self) {
+        self.launcher.message(
+            tr("The running app changed"),
+            tr("The PC runs another app now. Check the screen and try again."),
+        );
+    }
+
     /// Saves the keyboard shortcuts with the controller combos that still fit them, and tells the
     /// controllers, which a running stream listens to.
     pub(super) fn save_shortcuts(&mut self) -> std::io::Result<()> {
@@ -60,8 +67,23 @@ impl App {
                     kind,
                     from,
                 }) => self.launch(host, app, resume, kind, from),
-                Some(PinPending::QuitAndLaunch { host, app, named }) => {
-                    self.command(Command::QuitAndLaunch { host, app, named })
+                Some(PinPending::QuitAndLaunch {
+                    host,
+                    app,
+                    named,
+                    target,
+                }) => {
+                    // A PIN can stay open through a switch, even back to the same game.
+                    if self
+                        .hosts
+                        .get(host)
+                        .is_some_and(|pc| pc.quit_target().is_ok_and(|now| now == target))
+                    {
+                        self.command(Command::QuitAndLaunch { host, app, named });
+                    } else {
+                        self.forget_pin_grant();
+                        self.running_app_changed();
+                    }
                 }
                 Some(PinPending::ContinueHere { host, app }) => self.hosts.continue_here(host, app),
                 Some(PinPending::Split { setup, side }) => {
@@ -118,6 +140,7 @@ impl App {
                 }
             }
             Command::WantFacts(games) => self.hosts.want_facts(games),
+            Command::StoreFacts { id, fetch } => self.hosts.store_lookup(id, fetch),
             Command::Power(offer) => {
                 // One at a time: a second confirm while logind waits on its password is dropped.
                 if self.power_request.is_none() {
@@ -187,13 +210,14 @@ impl App {
                 let now = pc.and_then(|h| h.running_app());
                 let library_running = library_running_for_quit(pc);
                 match console::recheck_quit(named, now, library_running) {
-                    console::Running::Changed => self.launcher.message(
-                        tr("The running app changed"),
-                        tr("The PC runs another app now. Check the screen and try again."),
-                    ),
+                    console::Running::Changed => self.running_app_changed(),
                     // It quit meanwhile: read the PC again so its Quit game goes too.
                     console::Running::Gone => self.hosts.poll_one(host),
-                    console::Running::Same => self.hosts.quit_app(host),
+                    console::Running::Same => {
+                        if let Some(pc) = pc {
+                            self.hosts.quit_app(host, pc.quit_target());
+                        }
+                    }
                 }
             }
             Command::RememberHome { host, work } => {
@@ -219,29 +243,40 @@ impl App {
             }
             Command::ControlAction { host, app } => self.hosts.control_action(host, app),
             Command::QuitAndLaunch { host, app, named } => {
-                // Quitting the running game is part of this start: the PIN comes first.
-                if self.pin_holds(host, PinPending::QuitAndLaunch { host, app, named }) {
-                    return;
-                }
                 // The PC may run another app than the prompt named: look again before closing anything.
                 let pc = self.hosts.get(host);
                 let now = pc.and_then(|h| h.running_app());
                 let library_running = library_running_for_quit(pc);
                 match console::recheck_quit(named, now, library_running) {
-                    console::Running::Changed => self.launcher.message(
-                        tr("The running app changed"),
-                        tr("The PC runs another app now. Check the screen and try again."),
-                    ),
+                    console::Running::Changed => self.running_app_changed(),
                     console::Running::Gone => {
-                        self.launch(host, app, false, LaunchKind::Stream, LaunchFrom::Replace)
+                        // No quit granted the PIN, so the ordinary launch still asks for it.
+                        self.launch(host, app, false, LaunchKind::Stream, LaunchFrom::Launcher)
                     }
                     console::Running::Same => {
+                        let Some(pc) = pc else { return };
+                        let Ok(target) = pc.quit_target() else {
+                            self.running_app_changed();
+                            return;
+                        };
+                        // Quitting is part of this start, so keep its confirmation through the PIN.
+                        if self.pin_holds(
+                            host,
+                            PinPending::QuitAndLaunch {
+                                host,
+                                app,
+                                named,
+                                target: target.clone(),
+                            },
+                        ) {
+                            return;
+                        }
                         self.pending_launch = Some((host, app));
-                        self.hosts.quit_app(host);
+                        self.hosts.quit_app(host, Ok(target));
                     }
                 }
             }
-            Command::ConfirmReplace => {
+            Command::ConfirmReplace | Command::PauseAndPlay => {
                 if let Some(mut plan) = self.pending_replace.take() {
                     if self.launch_pending() {
                         eprintln!(
@@ -250,11 +285,18 @@ impl App {
                         );
                         return;
                     }
-                    eprintln!(
-                        "nightjar: launching app {} again, closing the running app as confirmed",
-                        plan.app.id
-                    );
-                    plan.confirm_replace = true;
+                    if matches!(command, Command::PauseAndPlay) {
+                        if plan.pause_and_play.is_none() {
+                            return;
+                        }
+                        // A guarded launch can neither resume nor approve quitting the first game.
+                        plan.confirm_replace = false;
+                        plan.resume = false;
+                        plan.start_or_resume = false;
+                    } else {
+                        plan.pause_and_play = None;
+                        plan.confirm_replace = true;
+                    }
                     self.refresh_plan(&mut plan);
                     let stopping = self.take_stopping();
                     self.begin_attempt(*plan, stopping);
@@ -941,9 +983,27 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                     .choose(|done| sdl::choose_files(window, done));
             }
             Command::ShareFile(path) => {
-                let window = crate::ios_bridge::uikit_window(self.window);
-                if !crate::ios_bridge::share_file(window, &path) {
-                    eprintln!("nightjar: no share sheet for {}", path.display());
+                #[cfg(any(target_os = "ios", target_os = "tvos"))]
+                {
+                    let window = crate::ios_bridge::uikit_window(self.window);
+                    if !crate::ios_bridge::share_file(window, &path) {
+                        self.launcher.toast(tr("The clip could not be shared."));
+                    }
+                }
+                #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+                if path.is_file()
+                    && nightjar_desktop_media::clipboard_files::write_os_files(
+                        std::slice::from_ref(&path),
+                    )
+                    .is_ok()
+                {
+                    self.launcher
+                        .toast(tr("Clip copied. Paste it into another app."));
+                } else {
+                    self.launcher.toast(tr("The clip could not be shared."));
+                    if let Some(dir) = path.parent() {
+                        let _ = logfile::show_folder(dir);
+                    }
                 }
             }
             Command::OpenWebUi(url) => {
@@ -1034,6 +1094,7 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
             Command::ReadAppsAgain(host) => {
                 self.hosts.poll_one(host);
                 self.hosts.load_apps(host);
+                self.hosts.refresh_native(host, true);
             }
             Command::RequestArt { host, app, version } => {
                 self.hosts.request_art(host, app, &version, &self.store)

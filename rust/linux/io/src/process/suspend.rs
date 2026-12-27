@@ -2,6 +2,38 @@
 use super::inspect::{pidfd, signal};
 use butterpollo_session::quick_suspend::{self, Resumed};
 
+/// Memory available without swapping, also bounded by a cgroup v2 limit
+/// where the service runs under one. A missing measurement is never a yes.
+pub fn available_memory() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let kib = info
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"))?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()?;
+    let mut available = kib.checked_mul(1024)?;
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    if let Some(name) = cgroup.lines().find_map(|line| line.strip_prefix("0::/")) {
+        let root = std::path::Path::new("/sys/fs/cgroup");
+        let path = root.join(name);
+        for dir in path.ancestors().take_while(|dir| *dir != root) {
+            let max = std::fs::read_to_string(dir.join("memory.max")).ok()?;
+            if max.trim() != "max" {
+                let limit: u64 = max.trim().parse().ok()?;
+                let current: u64 = std::fs::read_to_string(dir.join("memory.current"))
+                    .ok()?
+                    .trim()
+                    .parse()
+                    .ok()?;
+                available = available.min(limit.saturating_sub(current));
+            }
+        }
+    }
+    Some(available)
+}
+
 /// Why a process could not be suspended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuspendError {

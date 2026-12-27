@@ -48,7 +48,7 @@ public class AdvancedOptionsTest {
     private static final String LEGACY_UNLOCK = "developer_options";
     /** The controls Advanced shows with its More row open. */
     private static final String[] ADVANCED_CONTROLS = {
-            "checkbox_phone_performance_hints", "list_hevc_low_latency_mode", "checkbox_vulkan_render",
+            "video_format", "sharp_color", "checkbox_phone_performance_hints", "checkbox_vulkan_render",
             "checkbox_vulkan_front_buffer", "list_low_latency_release_mode"
     };
 
@@ -136,6 +136,7 @@ public class AdvancedOptionsTest {
 
     @Test
     public void av1LowLatencyFlagsShowNextToHevcsOnlyWithAnAv1Decoder() {
+        prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment advanced = open(screen, "advanced");
@@ -256,7 +257,7 @@ public class AdvancedOptionsTest {
             assertEquals("Debug", screen.getString(StreamSettings.sectionTitle("debug")));
             // The overview says what each holds now that input settings left Advanced.
             assertEquals("Troubleshooting and diagnostics", root(screen).findPreference("debug").getSummary().toString());
-            assertEquals("Decoding, compatibility, and artwork", root(screen).findPreference("advanced").getSummary().toString());
+            assertEquals("Video codec, decoding and compatibility", root(screen).findPreference("advanced").getSummary().toString());
             PreferenceScreen debugRows = open(screen, "debug").getPreferenceScreen();
             assertEquals(DEBUG_MAIN, SettingsStructureTest.keys((PreferenceGroup) debugRows.findPreference("category_debug")));
             assertNull(debugRows.findPreference("category_debug_pyrowave"));

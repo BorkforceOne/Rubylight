@@ -539,15 +539,15 @@ export interface GrantMeta {
 export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   view: {
     key: 'view',
-    label: 'View workstation',
-    hint: 'See the workstation desktop or explicitly shared windows.',
+    label: 'View desktop',
+    hint: 'See the private desktop or explicitly shared windows.',
     group: 'access',
     requires: 'none',
   },
   control: {
     key: 'control',
-    label: 'Control workstation',
-    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use keyboard, mouse and applications in the workstation. Requires View workstation.',
+    label: 'Control desktop',
+    hint: linuxHost ? 'Use the keyboard and mouse in Desktop view.' : 'Use keyboard, mouse and applications in the private desktop. Requires View.',
     group: 'access',
     requires: 'view',
   },
@@ -558,7 +558,7 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
     group: 'access',
     requires: 'view',
     sensitive: 'internet',
-    confirmReason: 'Allows this device to reach the workstation from outside your local network.',
+    confirmReason: 'Allows this device to reach the private desktop from outside your local network.',
   },
   require_approval: {
     key: 'require_approval',
@@ -570,7 +570,7 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   clipboard_read: {
     key: 'clipboard_read',
     label: 'Read clipboard',
-    hint: linuxHost ? 'Read the private desktop’s clipboard.' : 'Read text, images and files copied inside the workstation.',
+    hint: linuxHost ? 'Read the private desktop’s clipboard.' : 'Read text, images and files copied inside the private desktop.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
@@ -579,11 +579,11 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   clipboard_write: {
     key: 'clipboard_write',
     label: 'Write clipboard',
-    hint: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Paste text, images and files from this device into the workstation.',
+    hint: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Paste text, images and files from this device into the private desktop.',
     group: 'data',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Lets this device send clipboard text and files into the workstation.',
+    confirmReason: linuxHost ? 'Paste into the private desktop’s clipboard.' : 'Lets this device send clipboard text and files into the private desktop.',
   },
   files_read: {
     key: 'files_read',
@@ -606,50 +606,50 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   notifications: {
     key: 'notifications',
     label: 'Forward notifications',
-    hint: 'Show workstation application notifications on this device.',
+    hint: 'Show Work application notifications on this device.',
     group: 'data',
     requires: 'control',
   },
   playback: {
     key: 'playback',
     label: 'Audio playback',
-    hint: 'Receive the workstation audio mix on this device.',
+    hint: 'Receive audio from Work on this device.',
     group: 'peripherals',
     requires: 'control',
   },
   microphone: {
     key: 'microphone',
     label: 'Microphone',
-    hint: 'Forward this device’s microphone into the workstation.',
+    hint: 'Forward this device’s microphone into the private desktop.',
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Forwards live microphone audio from this device into the workstation.',
+    confirmReason: 'Forwards live microphone audio from this device into the private desktop.',
   },
   webcam: {
     key: 'webcam',
     label: 'Webcam',
-    hint: 'Forward this device’s camera into the workstation.',
+    hint: 'Forward this device’s camera into the private desktop.',
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Forwards camera video from this device into the workstation.',
+    confirmReason: 'Forwards camera video from this device into the private desktop.',
   },
   printer: {
     key: 'printer',
     label: 'Printer',
-    hint: 'Forward workstation print jobs to this device’s printers.',
+    hint: 'Forward Work print jobs to this device’s printers.',
     group: 'peripherals',
     requires: 'control',
   },
   usb: {
     key: 'usb',
     label: 'Approved USB devices',
-    hint: 'Attach explicitly approved USB devices from this device to the workstation.',
+    hint: 'Attach explicitly approved USB devices from this device to the private desktop.',
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Allows forwarding approved USB hardware from this device into the workstation.',
+    confirmReason: 'Allows forwarding approved USB hardware from this device into the private desktop.',
   },
   tablet: {
     key: 'tablet',
@@ -661,16 +661,16 @@ export const GRANT_META: Readonly<Record<GrantKey, GrantMeta>> = {
   security_key: {
     key: 'security_key',
     label: 'Security keys (WebAuthn)',
-    hint: 'Use a remote security key or passkey inside the workstation. Controller-only and separate from USB forwarding.',
+    hint: 'Use a remote security key or passkey inside the private desktop. Requires control and is separate from USB forwarding.',
     group: 'peripherals',
     requires: 'control',
     sensitive: 'sensitive',
-    confirmReason: 'Allows this device to answer security key and passkey requests from workstation apps.',
+    confirmReason: 'Allows this device to answer security key and passkey requests from Work apps.',
   },
   terminal: {
     key: 'terminal',
     label: 'Integrated terminal',
-    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a workstation shell under your signed-in Windows account.',
+    hint: linuxHost ? 'Run shell commands inside the private desktop.' : 'Open a shell in Work under your signed-in Windows account.',
     group: 'system',
     requires: 'control',
     sensitive: 'sensitive',
@@ -695,13 +695,13 @@ export const GRANT_GROUPS: readonly GrantGroup[] = [
   {
     id: 'data',
     title: 'Data and notifications',
-    description: 'Available only when Control workstation is granted.',
+    description: 'Available only with Control access.',
     keys: ['clipboard_read', 'clipboard_write', 'files_read', 'files_write', 'notifications'],
   },
   {
     id: 'peripherals',
     title: 'Audio and peripherals',
-    description: 'Each peripheral class is granted separately and requires Control workstation.',
+    description: 'Each peripheral class is granted separately and requires Control.',
     keys: ['playback', 'microphone', 'webcam', 'printer', 'usb', 'tablet', 'security_key'],
   },
   {
@@ -723,7 +723,7 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'Balances workstation responsiveness with local gaming and scales back workstation capture under contention.',
+    hint: 'Balances Work responsiveness with local gaming and scales back Work capture under contention.',
     recommended: true,
   },
   {
@@ -733,13 +733,13 @@ export const PROFILE_OPTIONS: readonly ProfileOption[] = [
   },
   {
     id: 'workstation_priority',
-    label: 'Workstation priority',
-    hint: 'Prioritizes crisp desktop text, input responsiveness and workstation capture consistency.',
+    label: 'Work priority',
+    hint: 'Prioritizes crisp desktop text, input responsiveness and Work capture consistency.',
   },
   {
     id: 'custom',
     label: 'Custom',
-    hint: 'Set explicit workstation CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
+    hint: 'Set explicit Work CPU, bandwidth, frame rate and supported GPU limits without affecting local games.',
   },
 ] as const;
 
@@ -756,7 +756,7 @@ export const DEFAULT_PROFILE_CAPABILITIES: Readonly<WorkstationProfileCapabiliti
   max_fps: Object.freeze({ min: 15, max: 120, step: 5, default: 60 }),
   gpu_limit_percent: null,
   gpu_limit_supported: false,
-  gpu_limit_reason: 'This host does not report a workstation-scoped GPU limit control. Global game limiters are never applied.',
+  gpu_limit_reason: 'This host does not report a per-session GPU limit control. Global game limiters are never applied.',
 });
 
 export const DEFAULT_IDLE_POLICY: Readonly<WorkstationIdlePolicy> = Object.freeze({
@@ -780,11 +780,11 @@ export const IDLE_MODE_OPTIONS: readonly {
   {
     id: 'auto_detach',
     label: 'Auto-detach idle attachments',
-    hint: 'Disconnect idle remote viewers and controllers after a timeout while keeping workstation apps running.',
+    hint: 'Remove idle devices after a timeout and keep apps running.',
   },
   {
     id: 'idle_timeout',
-    label: 'End workstation after idle timeout',
+    label: 'End Work after idle timeout',
     hint: linuxHost
       ? 'End the private desktop after the last device disconnects and the timer runs out. Reconnecting stops the timer.'
       : 'Sign out after the last device disconnects and the timer runs out. Reconnecting stops the timer. Unsaved work may be lost.',
@@ -875,29 +875,29 @@ interface ActivityEventMeta {
 
 const UNKNOWN_EVENT_META: ActivityEventMeta = {
   label: 'Other activity',
-  detail: 'Recorded workstation event.',
+  detail: 'Recorded Work event.',
   tone: 'neutral',
 };
 
 const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMeta>> = {
   started: {
     label: 'Started',
-    detail: 'Started a new workstation session.',
+    detail: 'Started a new Work session.',
     tone: 'ok',
   },
   resumed: {
     label: 'Resumed',
-    detail: 'Reconnected to the running workstation session.',
+    detail: 'Reconnected to the running Work session.',
     tone: 'ok',
   },
   handoff: {
-    label: 'Controller handoff',
-    detail: 'Took control of the running workstation session.',
+    label: 'Control transferred',
+    detail: 'Took control of the running Work session.',
     tone: 'accent',
   },
   viewer_joined: {
     label: 'Viewer joined',
-    detail: 'Joined the workstation session in view-only mode.',
+    detail: 'Joined the Work session in view-only mode.',
     tone: 'accent',
   },
   declined: {
@@ -917,17 +917,17 @@ const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMe
   },
   failed: {
     label: 'Failed',
-    detail: 'The device could not connect to the workstation.',
+    detail: 'The device could not connect to the private desktop.',
     tone: 'danger',
   },
   access_saved: {
     label: 'Access saved',
-    detail: 'Saved workstation permissions for this device.',
+    detail: 'Saved Work permissions for this device.',
     tone: 'neutral',
   },
   revoked: {
     label: 'Access revoked',
-    detail: 'Removed saved workstation permissions for this device.',
+    detail: 'Removed saved Work permissions for this device.',
     tone: 'warn',
   },
   emergency_disconnect: {
@@ -937,7 +937,7 @@ const ACTIVITY_EVENT_META: Readonly<Record<WorkstationEventKind, ActivityEventMe
   },
   revoked_all: {
     label: 'All access revoked',
-    detail: 'Removed saved workstation permissions for all devices.',
+    detail: 'Removed saved Work permissions for all devices.',
     tone: 'danger',
   },
 };
@@ -1083,6 +1083,23 @@ export function diffGrants(saved: WorkstationGrant, draft: WorkstationGrant): Gr
     sensitiveAdded,
     internetAdded: added.includes('wan'),
   };
+}
+
+export const ACCESS_PRESETS = [
+  { id: 'view', label: 'View' },
+  { id: 'control', label: 'Control' },
+  { id: 'full', label: 'Full access' },
+] as const;
+export type AccessPreset = (typeof ACCESS_PRESETS)[number]['id'];
+
+/** Give the chosen local capabilities only. Internet access always needs a
+ * separate choice in Custom. Approval stays on wherever the PC supports it. */
+export function presetGrant(preset: AccessPreset, available: (key: GrantKey) => boolean, keepApproval = false): WorkstationGrant {
+  const grant = { ...EMPTY_GRANT, view: true, control: preset !== 'view', require_approval: keepApproval || available('require_approval') };
+  if (preset === 'full') {
+    for (const key of CONTROL_DEPENDENT_KEYS) grant[key] = available(key);
+  }
+  return grant;
 }
 
 /** Whether saving this grant diff requires an explicit confirmation dialog. */
@@ -2090,7 +2107,7 @@ export function validateProvisioning(
     draft.shared_folders.some((folder) => Boolean(folder.unsafe_id));
   if (hasUnsafeIds) {
     unsafeIdsError =
-      'Saved Workstation provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
+      'Saved Work provisioning contains an ID outside JavaScript’s safe integer range. Update the host configuration directly before saving from the browser.';
     summary.push(unsafeIdsError);
   }
 
@@ -2104,7 +2121,7 @@ export function validateProvisioning(
     summary.push(portError);
   } else if (portValue === 0) {
     if (enabled) {
-      portError = `Enter a TCP port between 1 and 65535 before enabling Workstation Mode (recommended: ${DEFAULT_WORK_PORT}).`;
+      portError = `Enter a TCP port between 1 and 65535 before enabling Work (recommended: ${DEFAULT_WORK_PORT}).`;
       summary.push(portError);
     }
   } else if (isHostReservedPort(portValue, reservations)) {
@@ -2198,18 +2215,18 @@ export function validateProvisioning(
 
   if (enabled) {
     if (draft.presentation_default === 'desktop' && !desktopVerified) {
-      presentationError = 'Full workstation desktop capture has not been verified on this host yet. Choose Approved applications.';
+      presentationError = 'Full desktop capture has not been verified on this host yet. Choose Approved applications.';
       summary.push(presentationError);
     }
     if (draft.presentation_default === 'apps' && draft.applications.length === 0) {
-      applicationsBanner = 'Add at least one approved application before enabling Workstation Mode.';
+      applicationsBanner = 'Add at least one approved application before enabling Work.';
       summary.push(applicationsBanner);
     }
   }
 
   const serializedBytes = serializedProvisioningBytes(draft);
   if (serializedBytes > MAX_WORKSTATION_POLICY_BYTES) {
-    policySizeError = `Workstation configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
+    policySizeError = `Work configuration is ${serializedBytes} bytes, exceeding the ${MAX_WORKSTATION_POLICY_BYTES}-byte (64 KiB) host policy limit. Shorten names/paths or remove unused entries.`;
     summary.push(policySizeError);
   }
 
@@ -2360,7 +2377,7 @@ export function setupStateLabel(state?: WorkstationSetupState): string {
     case 'checking':
       return 'Checking isolation';
     case 'starting':
-      return 'Starting workstation';
+      return 'Starting Work';
     case 'repairing':
       return 'Applying repair';
     case 'needs_sign_out':
@@ -2671,7 +2688,7 @@ export function presentationLabel(mode: WorkstationPresentationMode, customLabel
   if (customLabel) return customLabel;
   switch (mode) {
     case 'desktop':
-      return 'Full workstation desktop';
+      return 'Full desktop';
     case 'apps':
       return 'Shared app windows';
     case 'single_app':
@@ -2775,7 +2792,7 @@ export function normalizeAccess(raw: unknown): WorkstationAccess {
   // for editing grants. Never synthesize a revision or omit devices.
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
       !profile || !VALID_PROFILES.has(profile) || !Array.isArray(devices) || devices.length > 256) {
-    throw new Error('The host returned invalid workstation settings. Refresh to try again.');
+    throw new Error('The host returned invalid Work settings. Refresh to try again.');
   }
   const seen = new Set<string>();
   const normalizedDevices: WorkstationDevice[] = [];

@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="startup_host_message">ПК не вдалося почати цю трансляцію: %1$s (помилка %2$d)</string>
+    <string name="startup_host_message">ПК не вдалося почати цю трансляцію.\n\n%1$s (помилка %2$d)</string>
     <string name="startup_launch_cancelled">Запуск скасовано.</string>
     <string name="startup_confirmation_timed_out">Ви не підтвердили вчасно. Запустіть ще раз.</string>
     <string name="startup_confirmation_rejected">Сеанс на ПК змінився до вашого підтвердження. Запустіть ще раз.</string>
     <string name="startup_other_account_title">У Windows увійшов інший користувач</string>
     <string name="startup_other_account">ПК перемкнувся на інший обліковий запис Windows. Запустіть гру ще раз, якщо хочете вести трансляцію з нього.</string>
-    <string name="decoder_setup_rejected">Відеодекодер цього пристрою (%1$s) не зміг запустити %2$s у %3$dx%4$d при %5$d кадр/с: %6$s. Причина не в ПК. У налаштуваннях спробуйте H.264, нижчу роздільність або меншу частоту кадрів. Якщо це повторюється, скористайтеся «Повідомити про проблему».</string>
-    <string name="decoder_setup_none">На цьому пристрої немає відеодекодера для %1$s. Виберіть інший відеокодек у налаштуваннях.</string>
-    <string name="pyrowave_link_notice">PyroWave з роздільністю %1$dx%2$d і %3$d FPS потребує %4$d Мбіт/с; можливо, це більше, ніж пропускає з’єднання (%5$d Мбіт/с). Зменште роздільність чи частоту кадрів або виберіть HEVC чи AV1.</string>
-    <string name="startup_not_started">Не вдалося запустити трансляцію (помилка %1$s). Спробуйте ще раз. Якщо це повторюється, оновіть Nightjar і застосунок для трансляції на ПК.</string>
+    <string name="decoder_setup_rejected">Не вдалося запустити відео на цьому пристрої.\n\n%1$s · %2$s · %3$d × %4$d · %5$d fps\n%6$s</string>
+    <string name="decoder_setup_none">Цей пристрій не може відтворити це відео.\n\n%1$s</string>
+    <string name="pyrowave_link_notice">Для PyroWave з %1$d × %2$d і %3$d fps потрібно %4$d Mbps, а це з’єднання підтримує %5$d Mbps.</string>
+    <string name="startup_not_started">Не вдалося запустити трансляцію.\n\nПомилка %1$s</string>
     <string name="startup_audio_failed">Не вдалося запустити звук на цьому пристрої. Перевірте аудіовихід і спробуйте ще раз.</string>
 </resources>

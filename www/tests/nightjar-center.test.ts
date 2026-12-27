@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { areas, icons, say, type Word } from '../src/components/nightjar/center/app.ts'
+import { areas, icons, primary, say, type Word } from '../src/components/nightjar/center/app.ts'
 import { words } from '../src/components/nightjar/text.ts'
 
 const app = (path: string) => readFileSync(new URL(`../../client/${path}`, import.meta.url), 'utf8')
@@ -32,6 +32,7 @@ const policy = app('protocol/policy/src/control_center.rs')
 
 const every: Word[] = [
   ...Object.values(say),
+  ...primary.map((tile) => tile.name),
   ...areas.flatMap(({ name, tiles, slider, note, rows = [] }) => [
     name,
     ...tiles.map((tile) => tile.name),
@@ -56,7 +57,23 @@ test('every icon is the app’s own', () => {
   }
 })
 
-test('the nine areas are the app’s, in its order', () => {
+test('the first page offers the app’s actions for a PC that can change quality and pause', () => {
+  const menu = app('protocol/policy/src/stream_menu.rs')
+  const first = policy.slice(policy.indexOf('fn primary('), policy.indexOf('impl Dock'))
+  const offered = ['keyboard', 'rate_change', 'suspend_game']
+  assert.match(first, /keyboard = card\("keyboard"\)/)
+  assert.match(first, /pause = card\("resume_game"\).+card\("suspend_game"\)/)
+  assert.match(first, /keyboard\.or_else[^\n]*\n\s*card\("rate_change"\)[^\n]*\n\s*pause,/)
+  assert.deepEqual(primary.map((tile) => tile.id), [...offered, 'more'])
+  for (const tile of primary.slice(0, -1)) {
+    assert.ok(menu.includes(`grid("${tile.id}",`) && menu.includes(`"${tile.name[1]}")`), tile.id)
+  }
+  assert.equal(areas.find((area) => area.id === 'picture')?.slider?.id, primary[1]?.id)
+  assert.equal(areas.flatMap(({ tiles }) => tiles).filter(({ id }) => id === 'rate_change' || id === 'bitrate').length, 0)
+  assert.match(policy, /FOOTER[^=]*= \["disconnect", "close_game", "quit_game"\]/)
+})
+
+test('the nine areas under More are the app’s, in its order', () => {
   const order = /ALL[^=]*=\s*\[([^\]]+)\]/
     .exec(policy)?.[1]
     ?.split(',')
@@ -78,5 +95,7 @@ test('every tile and row stands on the page the app puts it on', () => {
       .map((part) => part.split(`"${action}"`)[1])
       .map((after) => after && /Module::(\w+)/.exec(after)?.[1]?.toLowerCase())
       .find(Boolean)
-  for (const { id, tiles, rows = [] } of areas) for (const entry of [...tiles, ...rows]) assert.equal(page(entry.id), id, entry.id)
+  for (const { id, tiles, slider, rows = [] } of areas) {
+    for (const entry of [...tiles, ...rows, ...(slider ? [slider] : [])]) assert.equal(page(entry.id), id, entry.id)
+  }
 })

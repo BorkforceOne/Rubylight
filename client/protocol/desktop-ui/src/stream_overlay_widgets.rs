@@ -14,6 +14,8 @@ use crate::menu_style;
 use crate::strings::{en, tr, trf};
 use crate::ui::{Combo, Tone, clicked_for};
 
+pub mod live_bitrate;
+
 const MIN_KBPS: u32 = 500;
 const MAX_KBPS: u32 = nightjar_policy::bitrate::MAX_BITRATE_KBPS;
 const PYROWAVE_MAX_KBPS: u32 = nightjar_policy::pyrowave::MAX_RUNTIME_KBPS;
@@ -129,16 +131,14 @@ pub fn kbps_for(position: f64, max_kbps: u32) -> u32 {
 }
 
 pub fn bitrate_label(kbps: u32) -> String {
-    if kbps < 1000 {
-        return format!("{kbps} kbps");
-    }
-    let mbps = f64::from(kbps) / 1000.0;
-    // 349,999 kbps, a PC's rounding, is 350 Mbps and not 350.0.
-    if ((kbps + 50) / 100).is_multiple_of(10) {
-        format!("{mbps:.0} Mbps")
+    // At 1 Mbps and above show tenths, suppressing a trailing zero. Keep
+    // all three digits at low rates so entering 755 kbps round-trips.
+    let kbps = if kbps < 1000 {
+        kbps
     } else {
-        format!("{mbps:.1} Mbps")
-    }
+        kbps.saturating_add(50) / 100 * 100
+    };
+    crate::strings::megabits(kbps)
 }
 
 /// Typed text: a number in Mbps, or with a kbps or Mbps suffix.
@@ -153,7 +153,11 @@ pub fn parse_bitrate_for(text: &str, max_kbps: u32) -> Option<u32> {
     let (number, scale) = if let Some(n) = text.strip_suffix("kbps") {
         (n, 1.0)
     } else {
-        (text.strip_suffix("mbps").unwrap_or(&text), 1000.0)
+        let unit = trf("{} Mbps", &[&""]).trim().to_lowercase();
+        let number = text
+            .strip_suffix("mbps")
+            .or_else(|| text.strip_suffix(&unit));
+        (number.unwrap_or(&text), 1000.0)
     };
     let value = number
         .trim()
@@ -188,13 +192,13 @@ impl Scrub {
 
 /// The bitrate slider. `value` (kbps) follows it; true when the new value should be sent.
 pub fn bitrate_slider(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
-    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, true)
+    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, true, false)
 }
 
 /// Compact bitrate slider without a leading "Bitrate" label (for wide cards whose own header
 /// already titles the control).
 pub fn bitrate_slider_bar(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
-    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, false)
+    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, false, false)
 }
 
 /// [`bitrate_slider_bar`] with an explicit codec ceiling (e.g. 2 Gbps standard, 8 Gbps PyroWave).
@@ -203,8 +207,9 @@ pub fn bitrate_slider_bar_for(
     value: &mut u32,
     max_kbps: u32,
     enabled: bool,
+    focus_first: bool,
 ) -> bool {
-    bitrate_slider_inner(ui, value, max_kbps, enabled, false)
+    bitrate_slider_inner(ui, value, max_kbps, enabled, false, focus_first)
 }
 
 fn bitrate_slider_inner(
@@ -213,20 +218,20 @@ fn bitrate_slider_inner(
     max_kbps: u32,
     enabled: bool,
     show_label: bool,
+    focus_first: bool,
 ) -> bool {
     let ceiling = ceiling_for(max_kbps);
-    // A bitrate between two steps (the PC's own rounding, a typed one) stands on the nearest: the
-    // slider would move it there itself, which looked like the player's change and was sent again and
-    // again. It keeps its own number until it is moved.
+    // Keep an off-step value exact until an edit. Rounding on display would repeatedly send
+    // the PC's own answer back, and would swallow a typed change to the nearest whole step.
     let held = *value;
-    let before = position_for(held, ceiling).round();
+    let before = position_for(held, ceiling);
     let mut at = before;
-    let label = move |at: f64| {
-        bitrate_label(if at == before {
+    let mbps = move |at: f64| {
+        f64::from(if at == before {
             held
         } else {
             kbps_for(at, ceiling)
-        })
+        }) / 1000.0
     };
     let response = ui
         .horizontal(|ui| {
@@ -240,12 +245,13 @@ fn bitrate_slider_inner(
                     &mut at,
                     0.0..=f64::from(positions_for(ceiling)),
                     1.0,
-                    label,
-                    |rail| rail.step_by(1.0),
+                    |at| trf("{} Mbps", &[&mbps(at)]),
+                    |rail| rail.step_by(1.0).clamping(egui::SliderClamping::Edits),
                     |field| {
                         field
                             .speed(0.25)
-                            .custom_formatter(move |at, _| label(at))
+                            .suffix(" Mbps")
+                            .custom_formatter(move |at, _| mbps(at).to_string())
                             .custom_parser(move |text| {
                                 parse_bitrate_for(text, ceiling).map(|k| position_for(k, ceiling))
                             })
@@ -255,6 +261,11 @@ fn bitrate_slider_inner(
             .inner
         })
         .inner;
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label(tr("Bitrate")));
+    if focus_first && enabled {
+        response.request_focus();
+    }
     if at != before {
         *value = kbps_for(at, ceiling);
     }
@@ -724,7 +735,8 @@ mod tests {
         assert_eq!(parse_bitrate("10 kbps"), Some(500), "clamped to the range");
         assert_eq!(parse_bitrate("fast"), None);
         assert_eq!(parse_bitrate("-4"), None);
-        assert_eq!(bitrate_label(800), "800 kbps");
+        assert_eq!(bitrate_label(800), "0.8 Mbps");
+        assert_eq!(bitrate_label(755), "0.755 Mbps");
         assert_eq!(bitrate_label(1_500), "1.5 Mbps");
         assert_eq!(bitrate_label(150_000), "150 Mbps");
         // PyroWave extended range up to 8 Gbps preserves 0.5–2000 Mbps positions and round-trips cleanly.
@@ -831,7 +843,8 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        sent = bitrate_slider_bar_for(ui, &mut value, PYROWAVE_MAX_KBPS, true);
+                        sent =
+                            bitrate_slider_bar_for(ui, &mut value, PYROWAVE_MAX_KBPS, true, false);
                     },
                 )
                 .textures_delta
@@ -852,6 +865,60 @@ mod tests {
             let (moved, _) = frame(vec![key(egui::Key::ArrowRight)]);
             assert!(moved > held, "a step still moves it: {moved}");
             assert!(take_pending_bitrate_slider(&ctx));
+        }
+    }
+
+    #[test]
+    fn precise_entry_accepts_the_nearest_step_without_rounding_on_focus() {
+        let ctx = egui::Context::default();
+        let mut rate = 23_456;
+        let mut frame = |events, first| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    bitrate_slider_bar_for(ui, &mut rate, MAX_KBPS, true, first);
+                },
+            )
+            .textures_delta
+            .clear();
+            rate
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        assert_eq!(frame(vec![], true), 23_456);
+        assert_eq!(frame(vec![key(egui::Key::Tab)], false), 23_456);
+        assert_eq!(frame(vec![], false), 23_456);
+        assert!(!take_pending_bitrate_slider(&ctx));
+        assert_eq!(frame(vec![egui::Event::Text("24".into())], false), 24_000);
+        assert_eq!(frame(vec![key(egui::Key::Enter)], false), 24_000);
+        assert!(take_pending_bitrate_slider(&ctx));
+    }
+
+    #[test]
+    fn quality_gives_the_slider_focus_only_when_it_can_change_the_rate() {
+        for enabled in [true, false] {
+            let ctx = egui::Context::default();
+            let mut rate = 23_456;
+            for first in [true, false] {
+                ctx.run_ui(Default::default(), |ui| {
+                    assert!(!bitrate_slider_bar_for(
+                        ui, &mut rate, MAX_KBPS, enabled, first
+                    ));
+                })
+                .textures_delta
+                .clear();
+            }
+            assert_eq!(ctx.memory(|m| m.focused().is_some()), enabled);
+            assert_eq!(rate, 23_456);
+            assert!(!take_pending_bitrate_slider(&ctx));
         }
     }
 

@@ -81,7 +81,7 @@ impl Launcher {
         let clear = if matches!(self.screen, Screen::AppSettings(_)) {
             en("Clear all for this game")
         } else {
-            en("Reset overrides")
+            en("Use defaults")
         };
         // The rows set here, and the settings set here that have no row (e.g. from a newer build
         // or the stream menu): Clear all clears those too.
@@ -114,7 +114,7 @@ impl Launcher {
             {
                 tr("Using main settings").to_owned()
             }
-            0 => tr("Using inherited settings").to_owned(),
+            0 => tr("Using defaults").to_owned(),
             1 => tr("1 setting is set here.").to_owned(),
             n => trf("{} settings are set here.", &[&n]),
         };
@@ -147,10 +147,7 @@ impl Launcher {
                         .font(semibold(text::BODY))
                         .color(ON_SURFACE),
                 );
-                line(
-                    ui,
-                    tr("Only settings you change here override your defaults."),
-                );
+                line(ui, tr("Settings you leave unchanged use your defaults."));
                 if let Some(hidden) = &hidden {
                     line(ui, hidden);
                 }
@@ -344,7 +341,8 @@ impl Launcher {
             *ON_SURFACE_VARIANT,
         );
         let left = rect.left() + PAD;
-        job.wrap = egui::text::TextWrapping::truncate_at_width((at.left() - space::S - left).max(1.0));
+        job.wrap =
+            egui::text::TextWrapping::truncate_at_width((at.left() - space::S - left).max(1.0));
         let words = ui.painter().layout_job(job);
         ui.painter().galley(
             Pos2::new(left, rect.center().y - words.size().y / 2.0),
@@ -437,9 +435,7 @@ impl Launcher {
                 continue;
             }
             let at = section_index(name);
-            let badge = if *name == ESSENTIALS {
-                Badge::None
-            } else if listing {
+            let badge = if listing {
                 Badge::Found(self.settings_view.found[at])
             } else if layered {
                 Badge::Set(
@@ -678,7 +674,7 @@ pub(in crate::ui) fn setting_row(
             let width = if second {
                 0.0
             } else {
-                action_width(tr("Keep this value"), size).max(action_width(tr("Reset"), size))
+                action_width(tr("Keep this value"), size).max(action_width(tr("Use default"), size))
             };
             settings_row(
                 ui,
@@ -715,7 +711,7 @@ pub(in crate::ui) fn setting_row(
                     }
                     if !second {
                         let action = if own {
-                            tr("Reset")
+                            tr("Use default")
                         } else {
                             tr("Keep this value")
                         };
@@ -763,7 +759,7 @@ pub(in crate::ui) fn setting_row(
                 },
             )
         }
-        (None, Some(_)) if essentials => {
+        (None, Some(_)) if essentials && custom_reset.is_none() && !defer_reset => {
             let text = row::RowText {
                 label,
                 hint: description,
@@ -948,8 +944,7 @@ pub(super) enum Badge {
 pub(super) fn section_icon(name: &str) -> Icon {
     match name {
         n if n == en("Profiles") => Icon::Folder,
-        ESSENTIALS => Icon::Bolt,
-        n if n == en("Recommended") => Icon::Star,
+        QUICK_SETTINGS => Icon::Bolt,
         n if n == en("Video") => Icon::Video,
         n if n == en("Display & image") => Icon::Monitor,
         n if n == en("Controller") => Icon::Controller,
@@ -957,7 +952,7 @@ pub(super) fn section_icon(name: &str) -> Icon {
         n if n == en("Audio") => Icon::Speaker,
         n if n == en("Streaming") => Icon::Network,
         n if n == en("App") => Icon::App,
-        n if n == en("Advanced") => Icon::Sliders,
+        n if n == en("Expert") => Icon::Sliders,
         _ => Icon::Terminal,
     }
 }

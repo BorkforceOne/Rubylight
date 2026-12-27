@@ -2,11 +2,11 @@
 <resources>
     <string name="startup_connection_failed">PC に接続できませんでした。ストリーミングアプリが動作していること、両方のデバイスが互いに通信できること、PC のファイアウォールがストリーミングを許可していることを確認してから、もう一度お試しください。</string>
     <string name="startup_permission_denied">PC がこのリクエストを拒否しました。PC のウェブ UI で、このデバイスを有効にし、アプリの表示または起動を許可してください。</string>
-    <string name="startup_host_error">PC がこのストリームを開始できませんでした（エラー %1$d）。PC のウェブ UI で状態を確認し、アプリ一覧を更新してからもう一度お試しください。</string>
+    <string name="startup_host_error">PC がこのストリームを開始できませんでした。\n\nエラー %1$d</string>
     <string name="startup_invalid_host">PC が無効なサーバーバージョンを返しました。ストリーミングアプリを更新または再起動してから、もう一度お試しください。</string>
     <string name="startup_virtual_display_unavailable">この PC には仮想ディスプレイがないため、PC 自体の画面をストリーミングします。</string>
     <string name="startup_not_paired">このデバイスのペアリングは解除されています。PC 一覧に戻ってもう一度ペアリングしてください。</string>
-    <string name="startup_app_missing">このアプリは PC のライブラリにもうありません。アプリ一覧を更新して別のアプリを選んでください。</string>
+    <string name="startup_app_missing">このアプリは PC のライブラリにもうありません。</string>
     <string name="startup_resume_missing">このセッションは利用できなくなりました。アプリ一覧を更新してセッションを選んでください。</string>
     <string name="startup_host_resolution_unsupported">PC は 4K を超える解像度に対応していません。ストリーミング設定で 4K 以下を選んでください。</string>
     <string name="startup_device_resolution_unsupported">4K を超える解像度には、このデバイスの HEVC または AV1 対応が必要です。より低い解像度か別のコーデックを選んでください。</string>

@@ -6,14 +6,19 @@
     <string name="settings_from_main">Dalle impostazioni principali</string>
     <string name="settings_show_details">Mostra dettagli</string>
     <string name="settings_hide_details">Nascondi dettagli</string>
-    <string name="settings_essentials">Essenziali</string>
+    <string name="settings_essentials">Impostazioni rapide</string>
     <string name="settings_customized">Impostazioni personalizzate</string>
     <string name="settings_customized_empty">Tutte le impostazioni sono ai valori predefiniti</string>
     <string name="settings_customized_empty_help">Qui compaiono le impostazioni che cambi rispetto ai valori predefiniti.</string>
-    <string name="settings_only_changes">Solo le impostazioni modificate qui sostituiscono quelle predefinite.</string>
-    <string name="settings_overrides">Personalizzazioni e profili</string>
-    <string name="settings_reset_overrides">Ripristina personalizzazioni</string>
+    <string name="settings_only_changes">Sono personalizzate solo le impostazioni che modifichi qui.</string>
+    <string name="settings_overrides">Impostazioni personalizzate e profili</string>
+    <string name="settings_reset_overrides">Usa impostazione predefinita</string>
     <string name="game_uses_defaults">Usa le impostazioni predefinite</string>
-    <string name="game_uses_overrides">Personalizzazioni per questo gioco</string>
+    <string name="game_uses_overrides">Personalizza per questo gioco</string>
     <string name="game_uses_pc">Usa le impostazioni di questo PC</string>
+    <string name="settings_quick_sound">Audio</string>
+    <string name="settings_quick_controls">Comandi</string>
+    <string name="bitrate_mode_auto">Automatico</string>
+    <string name="bitrate_mode_sooner">Regola prima</string>
+    <string name="bitrate_mode_manual">Manuale</string>
 </resources>

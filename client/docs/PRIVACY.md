@@ -36,10 +36,21 @@ settings at any time, and remove listed names under **Settings → Profiles**.
 its length, codec, resolution, frame rate and bitrate, how quickly and evenly
 pictures came, and whether pictures were lost or the device got hot. The
 network, screen and decoder are stored as short marks instead of names or
-addresses. The PC is stored as a mark on a computer and by its identifier on
-Android, beside the setting a tip changed so that it can be undone. The records
+addresses. Stream measurements identify the PC by a short mark on desktop
+and webOS, and by its identifier on Android. To offer **Undo**, Nightjar
+keeps the PC identifier alongside the setting a tip changed. The records
 stay on this device for at most 90 days and are never sent, backed up, synced or
-put into reports. Turning **Stream tips** off deletes them.
+put into reports. Turning **Stream tips** off stops recording and deletes the
+history. If Nightjar is still testing an automatic change, it restores the
+previous setting first. If it cannot save that setting, it keeps the local
+file and tries again the next time it starts.
+
+To pick a starting bitrate, Nightjar can keep the latest successful connection
+test alongside those records. It saves the measured speed, time and the PC and
+network identifiers described above. Auto uses the test for up to one hour.
+It can also use recent measurements from large video frames for up to a day.
+Those measurements contain no pictures. Turning **Stream tips** off clears
+this history too.
 
 A short, redacted event log is kept in memory. A redacted record of the latest
 crash or abnormal exit is saved locally. Android also saves one line about each
@@ -155,7 +166,15 @@ Nightjar project is involved. Turn the setting off to never contact them.
 Opening a help or source link contacts the website you choose to visit. The
 site and your browser apply their own privacy practices.
 
-**Artwork and game info** (Settings → Advanced, off until you enter a key).
+**Get game info from Steam** is optional. For a known Steam game, choosing
+this action sends its numeric game ID directly to `store.steampowered.com`.
+Steam sees your public IP address and that ID. Nightjar caches the returned
+details locally. This lookup needs no developer key and uses no Rubylight
+cloud service.
+
+Background lookups are off by default. Search Settings for **SteamGridDB** or
+**IGDB** to set up an optional service. Services you've already set up appear
+under **Settings → Expert → Artwork and game info**.
 With a SteamGridDB API key, Nightjar sends the names (or Steam app ids) of
 games your PC has no cover for to `www.steamgriddb.com` and downloads the cover
 it finds. With an IGDB client ID and secret (a Twitch developer app), it asks
@@ -167,7 +186,8 @@ profiles or logs, and the token only in memory. What came back is kept in the
 app's cache folder (`game-info`) for up to 30 days; on computers its pictures
 take at most 512 MB. Those services see your
 public IP address and the game names; their own terms and privacy policies
-apply. Clear the fields to stop it.
+apply. Clear the service's fields to stop its background lookups. Choosing
+**Get game info from Steam** remains available independently.
 
 **Choose picture** in a game's options asks SteamGridDB for the covers of that
 game when you open it, with your key: it sends the game's name or Steam app id,
@@ -235,8 +255,8 @@ controller layouts, cached app lists and cover art, and its logs in
 (`~/.var/app/io.github.ramazankara.nightjar/config/nightjar` in the Flatpak)
 or `~/Library/Application Support/Nightjar` on macOS.
 Screenshots you take with F12 and statistics you export are saved there too.
-**Stream tips** keep their records in `tips.json` there, as described for Android
-above; turning the setting off deletes the file.
+**Stream tips** keep their records in `tips.json` there. Turning tips off
+restores any pending automatic change and deletes the file as described above.
 The log keeps the last two runs and stays on the computer until you attach it
 to a report yourself. If you list a home Wi-Fi for named profiles, its name is
 stored in the settings and compared on this computer when a stream starts; it

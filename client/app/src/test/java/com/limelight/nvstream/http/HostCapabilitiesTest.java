@@ -590,14 +590,39 @@ public class HostCapabilitiesTest {
     }
 
     @Test
+    public void losingNativeHostControlKeepsTheSameTargetForTheHttpRequest() throws Exception {
+        String run = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.2";
+        String host = "<RustHostVersion>8.1.6</RustHostVersion><PairStatus>1</PairStatus>"
+                + "<NativeApiVersion>1</NativeApiVersion>";
+        String grants = "{\"api_version\":1,\"host\":{\"name\":\"RL\",\"version\":\"8.1.6\",\"unique_id\":\"rl\"},"
+                + "\"features\":[\"session.targeted_quit\",\"session.targeted_end\"],\"permissions\":{\"list\":true,"
+                + "\"view\":true,\"launch\":true,\"host_control\":true}}";
+        HostCapabilities base = caps(host + "<GameQuitTarget>" + run + "</GameQuitTarget>");
+        assertEquals(run, base.gameQuitTarget().checked());
+        assertFalse(base.has(TARGETED_QUIT));
+        HostCapabilities authorized = base.withNativeCapabilities(grants);
+        assertTrue(authorized.has(TARGETED_QUIT));
+        HostCapabilities denied = authorized.withNativeCapabilities(grants.replace("\"host_control\":true", "\"host_control\":false"));
+        assertFalse(denied.has(TARGETED_QUIT));
+        assertTrue(denied.has(TARGETED_END));
+        assertFalse(base.withNativeCapabilities(grants.replace("\"launch\":true", "\"launch\":false")).has(TARGETED_END));
+        assertEquals(run, denied.gameQuitTarget().checked());
+        HostCapabilities missing = caps(host).withNativeCapabilities(grants);
+        assertFalse(missing.has(TARGETED_QUIT));
+        assertFalse(missing.has(TARGETED_END));
+        assertFalse("a native-only offer cannot authorize legacy Quit", missing.gameQuitTarget().canQuit());
+    }
+
+    @Test
     public void unrecognizedHostsRuleNothingOutAndNeverSeenHostsKnowNothing() {
         HostCapabilities other = caps("<appversion>7.1.431.0</appversion><PairStatus>1</PairStatus>");
         for (Feature feature : Feature.values()) {
             assertFalse(other.has(feature));
             assertTrue(HostCapabilities.UNKNOWN.availability(feature).isUnknown());
-            if (feature == SLEEP) {
-                // Paired: a host with Sleep PC would have sent its power fields.
-                assertTrue(other.availability(feature).isNever());
+            if (feature == SLEEP || feature == TARGETED_QUIT || feature == TARGETED_END) {
+                // A paired host would have sent its power fields or the game-target marker, even when idle.
+                assertTrue(feature.name(), other.availability(feature).isNever());
+                assertFalse(feature.name(), other.mayHave(feature));
                 continue;
             }
             assertTrue(feature.name(), other.availability(feature).isUnknown());

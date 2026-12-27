@@ -9,6 +9,20 @@ use std::{
 
 pub mod status;
 
+/// Identity when the tray displayed the game. A failed switch can bring
+/// back the same launch, so its return count matters as well as its UUID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuitGame {
+    pub generation: uuid::Uuid,
+    pub returns: u64,
+}
+
+#[cfg(any(test, feature = "test-internals"))]
+pub const TEST_GAME: QuitGame = QuitGame {
+    generation: uuid::Uuid::from_u128(1),
+    returns: 0,
+};
+
 /// An action selected from the host tray menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -20,8 +34,8 @@ pub enum Action {
     StopSessions,
     /// Disconnect remote Workstation Mode access without closing apps or touching gaming displays.
     DisconnectWork,
-    /// Quit the running app, as the console's close button does.
-    QuitApp,
+    /// Quit only the game shown. None is the disabled "No app running" row.
+    QuitApp(Option<QuitGame>),
     /// Set the active stream's live bitrate directly (in kbps).
     SetBitrateKbps(u32),
     /// Adjust the active stream's live bitrate by a signed delta (in kbps).
@@ -51,7 +65,7 @@ pub enum Icon {
 /// The running app and whether a client streams it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
-    pub app: Option<String>,
+    pub app: Option<(String, QuitGame)>,
     pub streaming: bool,
     /// A session of any role is live (a stream, a remote monitor or an
     /// input-only session): the icon shows streaming even though no app
@@ -78,12 +92,15 @@ impl Tracker {
             Icon::Idle
         }
     }
-    pub fn app(&self) -> Option<&str> {
-        self.status.app.as_deref()
+    pub fn app(&self) -> Option<(&str, QuitGame)> {
+        self.status
+            .app
+            .as_ref()
+            .map(|(name, game)| (name.as_str(), *game))
     }
     /// The tooltip line, while an app runs.
     pub fn summary(&self) -> Option<String> {
-        let app = self.status.app.as_ref()?;
+        let (app, _) = self.app()?;
         Some(if self.paused {
             format!("{app} is paused")
         } else {
@@ -124,7 +141,7 @@ impl Tracker {
 pub enum NoticeAction {
     EnterPin,
     GuestJoin,
-    QuitApp,
+    QuitApp(QuitGame),
 }
 /// How the tray puts up a notice it just posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +196,7 @@ impl Notices {
         }
     }
     pub fn post(&mut self, notice: &QueuedNotice, now: Instant) -> Post {
-        if notice.action == Some(NoticeAction::QuitApp) {
+        if matches!(notice.action, Some(NoticeAction::QuitApp(_))) {
             for up in std::mem::take(&mut self.up) {
                 self.hold(up);
             }
@@ -187,7 +204,7 @@ impl Notices {
             self.posted = Some(now);
             return Post::ClearThenShow;
         }
-        if self.action == Some(NoticeAction::QuitApp) {
+        if matches!(self.action, Some(NoticeAction::QuitApp(_))) {
             self.hold(notice.clone());
             return Post::Held;
         }
@@ -226,13 +243,13 @@ impl Notices {
         released
     }
     fn quit_older_than(&self, age: Duration, now: Instant) -> bool {
-        self.action == Some(NoticeAction::QuitApp)
+        matches!(self.action, Some(NoticeAction::QuitApp(_)))
             && self.posted.is_some_and(|posted| now - posted >= age)
     }
     /// The notification was clicked: what to do, and what may go up now. A click
     /// too soon after a launch error leaves it and what waits for it as they are.
     pub fn clicked(&mut self, now: Instant) -> (Option<NoticeAction>, Vec<QueuedNotice>) {
-        if self.action == Some(NoticeAction::QuitApp)
+        if matches!(self.action, Some(NoticeAction::QuitApp(_)))
             && !self.quit_older_than(QUIT_CLICKABLE_AFTER, now)
         {
             tracing::info!("a click this soon after a launch error was on an older notification");
@@ -258,8 +275,8 @@ impl Notices {
     }
     /// Another app runs or none does, so a click can't mean the one that quit.
     /// Only that goes: a device still waits for its PIN.
-    pub fn app_changed(&mut self) -> Vec<QueuedNotice> {
-        if self.action != Some(NoticeAction::QuitApp) {
+    pub fn app_changed(&mut self, game: Option<QuitGame>) -> Vec<QueuedNotice> {
+        if !matches!(self.action, Some(NoticeAction::QuitApp(shown)) if Some(shown) != game) {
             return Vec::new();
         }
         self.action = None;
@@ -290,7 +307,7 @@ impl Notices {
     /// When [`Notices::tick`] next has something to do: the hold of a launch error ends.
     pub fn due(&self) -> Option<Instant> {
         let posted = self.posted?;
-        (self.action == Some(NoticeAction::QuitApp)).then(|| posted + QUIT_HOLDS_FOR)
+        matches!(self.action, Some(NoticeAction::QuitApp(_))).then(|| posted + QUIT_HOLDS_FOR)
     }
 }
 

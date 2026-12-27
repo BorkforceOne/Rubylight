@@ -144,16 +144,15 @@ public final class PairingCinemaSheet {
      * be run.
      */
     public static AlertDialog showFailure(Activity activity, CharSequence title, CharSequence message, Runnable retry) {
-        NavigationDialogBuilder builder = new NavigationDialogBuilder(activity);
-        builder.setTitle(title).setMessage(message);
+        NavigationDialogBuilder builder = FailureMessage.dialog(activity, message);
+        builder.setTitle(title);
         if (retry == null) {
             builder.setPositiveButton(android.R.string.ok, null);
         } else {
-            builder.setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.pair_try_again, (d, which) -> {
-                        d.dismiss();
-                        retry.run();
-                    });
+            builder.setPositiveButton(R.string.pair_try_again, (d, which) -> {
+                d.dismiss();
+                retry.run();
+            });
         }
         AlertDialog dialog = placed(activity, builder);
         dialog.show();

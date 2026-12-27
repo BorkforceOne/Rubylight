@@ -79,10 +79,10 @@ public class PerformanceOverlayTest {
 
     @Test
     public void statisticsSeparatesMeasuredStagesInReadableLines() {
-        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920×1080 · AV1 · HDR",
+        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920 × 1080 · AV1 · HDR",
                 59.94f, 60, 20.4f, 0.14f, 8, 1, 2.1f, -1, 4.6f, 1.2f, false).toString();
-        assertEquals("1920×1080 · AV1 · HDR\n" +
-                "FPS: 59.9 shown · 60.0 received\n" +
+        assertEquals("1920 × 1080 · AV1 · HDR\n" +
+                "Frame rate · 59.9 fps shown · 60.0 fps received\n" +
                 "Video: 20.4 Mbps\n" +
                 "Network: 8 ms ±1 · 0.14% loss\n" +
                 "Host: 2.1 ms\n" +
@@ -92,7 +92,7 @@ public class PerformanceOverlayTest {
 
     @Test
     public void theBandwidthOnTheWireFollowsTheVideoPayloadOnceMeasured() {
-        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920×1080 · AV1 · HDR",
+        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920 × 1080 · AV1 · HDR",
                 59.94f, 60, 20.4f, 23.04f, 0.14f, 8, 1, 2.1f, -1, 4.6f, 1.2f, false).toString();
         assertTrue(text, text.contains("\nVideo: 20.4 Mbps · 23.0 on the wire\nNetwork: 8 ms ±1 · 0.14% loss\n"));
         String before = PerformanceOverlay.statisticsText(context(Locale.US), "s",
@@ -104,7 +104,7 @@ public class PerformanceOverlayTest {
     @Test
     public void pyrowaveSubmissionIsLabelledAndNeverMixedWithCompletionPercentiles() {
         Context context = context(Locale.US);
-        String statistics = PerformanceOverlay.statisticsText(context, "1920×1080 · PyroWave · SDR",
+        String statistics = PerformanceOverlay.statisticsText(context, "1920 × 1080 · PyroWave · SDR",
                 120, 120, 900, 0, 4, 1, 1.5f, -1, 0.76f, 9.4f, true).toString();
         assertTrue(statistics.contains("CPU submission: 0.76 ms · Display wait: 9.40 ms"));
 
@@ -128,9 +128,9 @@ public class PerformanceOverlayTest {
     @Test
     public void unavailableReadingsAreNotDisplayedAsZerosOrGuessedFromOtherStages() {
         for (float missing : new float[] {-1, Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY}) {
-            String text = PerformanceOverlay.statisticsText(context(Locale.US), "1280×720 · PyroWave · SDR",
+            String text = PerformanceOverlay.statisticsText(context(Locale.US), "1280 × 720 · PyroWave · SDR",
                     missing, 60, missing, missing, missing, missing, missing, missing, missing, missing, false).toString();
-            assertTrue(text.contains("FPS: — shown · 60.0 received"));
+            assertTrue(text.contains("Frame rate · — fps shown · 60.0 fps received"));
             assertTrue(text.contains("Video: — Mbps"));
             assertTrue(text.contains("Network: — ms ±— · —% loss"));
             assertTrue(text.contains("Host: — ms"));
@@ -143,10 +143,12 @@ public class PerformanceOverlayTest {
 
     @Test
     public void germanUsesLocalizedLabelsAndMeasurements() {
-        String text = PerformanceOverlay.statisticsText(context(Locale.GERMANY), "1920×1080 · HEVC · SDR",
+        String text = PerformanceOverlay.statisticsText(context(Locale.GERMANY), "1920 × 1080 · HEVC · SDR",
                 59.94f, 60, 20.4f, 0.14f, 8, 1, 2.1f, -1, 4.6f, 1.2f, false).toString();
-        assertTrue(text.contains("FPS: 59,9 gezeigt · 60,0 empfangen"));
-        assertTrue(text.contains("Video: 20,4 Mbit/s\nNetzwerk: 8 ms ±1 · 0,14 % Verlust"));
+        assertTrue(text, text.contains(context(Locale.GERMANY).getString(
+                com.limelight.R.string.stats_frame_rates, "59,9", "60,0")));
+        assertTrue(text, text.contains(context(Locale.GERMANY).getString(
+                com.limelight.R.string.stats_video, "20,4") + "\nNetzwerk: 8 ms ±1 · 0,14 % Verlust"));
         assertTrue(text.contains("Host: 2,1 ms"));
     }
 
@@ -165,13 +167,13 @@ public class PerformanceOverlayTest {
         }
         float[] rates = stats.getFrameRates(startNs + 2020000000L);
         double[][] summary = stats.summarize();
-        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1280×720 · PyroWave · SDR",
+        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1280 × 720 · PyroWave · SDR",
                 PerformanceOverlay.renderedFps(rates), rates[0], 12, 1.2f, 8, 1, PerformanceOverlay.average(summary, 4),
                 PerformanceOverlay.average(summary, 7), stats.takeDecodeTimeMs(),
                 PerformanceOverlay.average(summary, 2), false).toString();
         // Every frame is released for rendering; only half get a render callback (rates[2] is 30).
         assertEquals(30, rates[2], 0.5f);
-        assertTrue(text.contains("FPS: 60.0 shown"));
+        assertTrue(text.contains("Frame rate · 60.0 fps shown"));
         assertTrue(text.contains("Host: 2.1 ms"));
         assertTrue(text.contains("Decode: 4.00 ms · Display wait: 4.00 ms"));
     }
@@ -186,7 +188,7 @@ public class PerformanceOverlayTest {
         // The number shown is the rendered rate; on-screen drops still turn the dot red.
         CharSequence poor = PerformanceOverlay.compactText(context(Locale.US),
                 PerformanceOverlay.renderedFps(confirmed), PerformanceOverlay.healthFps(confirmed), 60, 8, 0, 4);
-        assertTrue(poor.toString().contains("60.0 FPS"));
+        assertTrue(poor.toString().contains("60.0 fps"));
         assertEquals(PerformanceOverlay.Health.POOR, healthOf(poor));
         CharSequence good = PerformanceOverlay.compactText(context(Locale.US),
                 PerformanceOverlay.renderedFps(unreported), PerformanceOverlay.healthFps(unreported), 60, 8, 0, 4);
@@ -237,15 +239,15 @@ public class PerformanceOverlayTest {
         stats.onHostTiming(hostReport(4900, 100, 600, 4200), 1000000000L);
         double[][] summary = stats.summarize();
         float header = PerformanceOverlay.average(summary, 4);
-        String without = PerformanceOverlay.statisticsText(context(Locale.US), "1280×720 · PyroWave · SDR",
+        String without = PerformanceOverlay.statisticsText(context(Locale.US), "1280 × 720 · PyroWave · SDR",
                 120, 120, 450, 0, 8, 1, header, -1, 1, 1, false).toString();
-        String with = PerformanceOverlay.statisticsText(context(Locale.US), "1280×720 · PyroWave · SDR",
+        String with = PerformanceOverlay.statisticsText(context(Locale.US), "1280 × 720 · PyroWave · SDR",
                 120, 120, 450, 0, 8, 1, header, PerformanceOverlay.average(summary, FrameLatencyStats.HOST_SENT_STAGE),
                 1, 1, false).toString();
         // The same first value with and without a report, which only adds its own.
         assertTrue(without, without.contains("\nHost: 0.5 ms\n"));
         assertEquals(without.replace("\nHost: 0.5 ms\n", "\nHost: 0.5 ms · 4.9 incl. send\n"), with);
-        String german = PerformanceOverlay.statisticsText(context(Locale.GERMANY), "1280×720 · PyroWave · SDR",
+        String german = PerformanceOverlay.statisticsText(context(Locale.GERMANY), "1280 × 720 · PyroWave · SDR",
                 120, 120, 450, 0, 8, 1, 0.5f, 4.9f, 1, 1, false).toString();
         assertTrue(german, german.contains("\nHost: 0,5 ms · 4,9 mit Senden\n"));
     }
@@ -328,12 +330,12 @@ public class PerformanceOverlayTest {
     @Test
     public void compactIsOneLineOfShownFpsRoundTripAndLoss() {
         CharSequence text = PerformanceOverlay.compactText(context(Locale.US), 119.94f, 120, 8, 0.14f, 4.6f);
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss", text.toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss", text.toString());
         assertFalse(text.toString().contains("\n"));
         // The figure is the measured network round trip, labelled as one: never a sum passed off as latency.
         assertFalse(text.toString().contains("13 ms"));
         assertEquals(color(R.color.nj_color_ok), dotColor(text));
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss",
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss",
                 PerformanceOverlay.describeCompact(context(Locale.US), text));
     }
 
@@ -343,7 +345,7 @@ public class PerformanceOverlayTest {
         LinkNoticeStatus status = LinkNoticeStatus.parse(LinkNoticeStatus.STATE_LIMITED, 150_000, 37_500);
         CharSequence compact = PerformanceOverlay.compactText(context, 119.94f, 120, 8, 0.14f, 4.6f);
         CharSequence with = PerformanceOverlay.withLinkNotice(context, compact, status);
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss\nPC lowered the bitrate to 38 Mbps: network", with.toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss\nPC lowered the bitrate to 38 Mbps: network", with.toString());
         assertEquals(color(R.color.nj_color_ok), dotColor(with));
         android.text.Spanned spanned = (android.text.Spanned) with;
         android.text.style.ForegroundColorSpan[] amber = spanned.getSpans(compact.length(), with.length(),
@@ -362,14 +364,14 @@ public class PerformanceOverlayTest {
         Context context = context(Locale.US);
         CharSequence compact = PerformanceOverlay.compactText(context, 119.94f, 120, 8, 0.14f, 4.6f);
         CharSequence withBoth = PerformanceOverlay.withCompactDeviceInfo(compact, "84%", "20:15");
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss · 84% · 20:15", withBoth.toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss · 84% · 20:15", withBoth.toString());
         assertEquals(color(R.color.nj_color_ok), dotColor(withBoth));
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss · 84% · 20:15",
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss · 84% · 20:15",
                 PerformanceOverlay.describeCompact(context, withBoth, null));
 
         // Desktop / Android TV devices with no battery still show the clock cleanly.
         CharSequence clockOnly = PerformanceOverlay.withCompactDeviceInfo(compact, null, "20:15");
-        assertEquals("● 119.9 FPS · 8 ms RTT · 0.1% loss · 20:15", clockOnly.toString());
+        assertEquals("● 119.9 fps · 8 ms RTT · 0.1% loss · 20:15", clockOnly.toString());
         assertEquals(color(R.color.nj_color_ok), dotColor(clockOnly));
 
         // Waiting-for-video empty base text stays empty so callers show the localized waiting text instead.
@@ -382,10 +384,10 @@ public class PerformanceOverlayTest {
         LinkNoticeStatus floor = LinkNoticeStatus.parse(LinkNoticeStatus.STATE_FLOOR, 150_000, 4_500);
         assertEquals("PC lowered the bitrate to 4.5 Mbps: network",
                 PerformanceOverlay.linkNoticeText(context(Locale.US), floor));
-        assertEquals("PC hat die Bitrate auf 4,5 Mbit/s gesenkt: Netzwerk",
+        assertEquals("PC hat die Bitrate auf 4,5 Mbps gesenkt: Netzwerk",
                 PerformanceOverlay.linkNoticeText(context(Locale.GERMANY), floor));
         CharSequence compact = PerformanceOverlay.compactText(context(Locale.US), 119.94f, 120, 8, 0.14f, 4.6f);
-        assertEquals("Stream good: 119.9 FPS · 8 ms RTT · 0.1% loss. PC lowered the bitrate to 4.5 Mbps: network",
+        assertEquals("Stream good: 119.9 fps · 8 ms RTT · 0.1% loss. PC lowered the bitrate to 4.5 Mbps: network",
                 PerformanceOverlay.describeCompact(context(Locale.US), compact, floor));
         assertEquals(PerformanceOverlay.describeCompact(context(Locale.US), compact),
                 PerformanceOverlay.describeCompact(context(Locale.US), compact, null));
@@ -395,7 +397,7 @@ public class PerformanceOverlayTest {
     @Test
     public void compactLeavesOutUnmeasuredValuesAndWaitsWithoutAnyReading() {
         for (float missing : new float[] {-1, Float.NaN, Float.POSITIVE_INFINITY}) {
-            assertEquals("● 60.0 FPS · 0.0% loss",
+            assertEquals("● 60.0 fps · 0.0% loss",
                     PerformanceOverlay.compactText(context(Locale.US), 60, 60, missing, 0, 4).toString());
             assertEquals("● 12 ms RTT",
                     PerformanceOverlay.compactText(context(Locale.US), missing, missing, 12, missing, missing).toString());
@@ -427,20 +429,21 @@ public class PerformanceOverlayTest {
         assertTrue(PerformanceOverlay.describeCompact(context(Locale.US), fair).startsWith("Stream struggling: "));
     }
 
-    // Regression: a Retroid Pocket 5 (60 Hz panel) streaming 120 fps showed "▲ 103.0 FPS" in amber
-    // while Moonlight and Artemis showed a healthy 120 FPS stream: the screen cannot show more than 60.
+    // Regression: a Retroid Pocket 5 (60 Hz panel) streaming 120 fps showed "▲ 103.0 fps" in amber
+    // while Moonlight and Artemis showed a healthy 120 fps stream: the screen cannot show more than 60.
     @Test
     public void aStreamFasterThanTheScreenIsJudgedAgainstTheRefreshRateAndSaysSo() {
         assertEquals(PerformanceOverlay.Health.GOOD, PerformanceOverlay.health(60, 120, 60, 8, 0, 4));
         assertEquals(PerformanceOverlay.Health.GOOD, PerformanceOverlay.health(101.5f, 120, 60, 8, 0, 4));
         CharSequence text = PerformanceOverlay.compactText(context(Locale.US), 103, 101.5f, 120, 60, 8, 0, 4);
-        assertEquals("● 103.0 FPS · 60 Hz screen · 8 ms RTT · 0.0% loss", text.toString());
+        assertEquals("● 103.0 fps · 60 Hz screen · 8 ms RTT · 0.0% loss", text.toString());
         assertEquals(PerformanceOverlay.Health.GOOD, healthOf(text));
-        assertEquals("● 103,0 FPS · 60-Hz-Bildschirm · 8 ms RTT · 0,0 % Verlust",
+        assertEquals("● " + context(Locale.GERMANY).getString(com.limelight.R.string.overlay_compact_fps, "103,0")
+                        + " · 60-Hz-Bildschirm · 8 ms RTT · 0,0 % Verlust",
                 PerformanceOverlay.compactText(context(Locale.GERMANY), 103, 101.5f, 120, 60, 8, 0, 4).toString());
         // Without a known refresh rate the dot judges the received rate as before.
         assertEquals(PerformanceOverlay.Health.POOR, PerformanceOverlay.health(60, 120, -1, 8, 0, 4));
-        assertEquals("✕ 103.0 FPS · 8 ms RTT · 0.0% loss",
+        assertEquals("✕ 103.0 fps · 8 ms RTT · 0.0% loss",
                 PerformanceOverlay.compactText(context(Locale.US), 103, 60, 120, -1, 8, 0, 4).toString());
     }
 
@@ -451,16 +454,16 @@ public class PerformanceOverlayTest {
         // Below the panel rate the frames still judge against the received rate.
         assertEquals(PerformanceOverlay.Health.POOR, PerformanceOverlay.health(40, 60, 120, 8, 0, 4));
         CharSequence text = PerformanceOverlay.compactText(context(Locale.US), 40, 40, 60, 60, 8, 0, 4);
-        assertEquals("✕ 40.0 FPS · 8 ms RTT · 0.0% loss", text.toString());
+        assertEquals("✕ 40.0 fps · 8 ms RTT · 0.0% loss", text.toString());
         // A 60 fps stream on a 59.94 Hz panel is not faster than the screen.
         assertFalse(PerformanceOverlay.fasterThanScreen(60, 59.94f));
         assertTrue(PerformanceOverlay.fasterThanScreen(120, 60));
         assertFalse(PerformanceOverlay.fasterThanScreen(120, -1));
-        assertEquals("● 59.9 FPS · 8 ms RTT · 0.0% loss",
+        assertEquals("● 59.9 fps · 8 ms RTT · 0.0% loss",
                 PerformanceOverlay.compactText(context(Locale.US), 59.94f, 59.94f, 60, 59.94f, 8, 0, 4).toString());
         assertEquals(60, PerformanceOverlay.refreshHz(16_666_667L), 0.01f);
         assertEquals(-1, PerformanceOverlay.refreshHz(0), 0);
-        assertEquals("✕ 40.0 FPS · 8 ms RTT · 0.0% loss", PerformanceOverlay.compactText(context(Locale.US),
+        assertEquals("✕ 40.0 fps · 8 ms RTT · 0.0% loss", PerformanceOverlay.compactText(context(Locale.US),
                 40, 40, 60, PerformanceOverlay.panelHz(0, 60), 8, 0, 4).toString());
     }
 
@@ -473,7 +476,7 @@ public class PerformanceOverlayTest {
         // A loss of too few frames to judge stands in the text, and the dot stays green.
         PerformanceOverlay.Health unjudged = PerformanceOverlay.health(1, 1, 60, 8, -1, 4);
         CharSequence compact = PerformanceOverlay.compactText(context(Locale.US), 1, 1, 60, 8, 66.7f, unjudged);
-        assertEquals("● 1.0 FPS · 8 ms RTT · 66.7% loss", compact.toString());
+        assertEquals("● 1.0 fps · 8 ms RTT · 66.7% loss", compact.toString());
         assertEquals(PerformanceOverlay.Health.GOOD, healthOf(compact));
         CharSequence micro = PerformanceOverlay.microText(context(Locale.US), 1, 8, 66.7f, unjudged);
         assertEquals("● 1 · 8ms · 67%", micro.toString());
@@ -482,12 +485,12 @@ public class PerformanceOverlayTest {
 
     @Test
     public void theReceivedFrameRateStandsOnceBesideTheShownOne() {
-        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920×1080 · HEVC · SDR",
+        String text = PerformanceOverlay.statisticsText(context(Locale.US), "1920 × 1080 · HEVC · SDR",
                 103, 120, 20.4f, 0.14f, 8, 1, 2.1f, -1, 4.6f, 1.2f, false).toString();
-        assertTrue(text, text.startsWith("1920×1080 · HEVC · SDR\nFPS: 103.0 shown · 120.0 received\n"));
-        String before = PerformanceOverlay.statisticsText(context(Locale.US), "1920×1080 · HEVC · SDR",
+        assertTrue(text, text.startsWith("1920 × 1080 · HEVC · SDR\nFrame rate · 103.0 fps shown · 120.0 fps received\n"));
+        String before = PerformanceOverlay.statisticsText(context(Locale.US), "1920 × 1080 · HEVC · SDR",
                 -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, false).toString();
-        assertTrue(before, before.startsWith("1920×1080 · HEVC · SDR\n"));
+        assertTrue(before, before.startsWith("1920 × 1080 · HEVC · SDR\n"));
     }
 
     @Test
@@ -518,7 +521,7 @@ public class PerformanceOverlayTest {
         }
         // With the refresh unknown the frames judge against the received rate and no hint shows.
         float unknown = PerformanceOverlay.panelHz((long) (1e9 / 0.0), 0);
-        assertEquals("✕ 40.0 FPS · 8 ms RTT · 0.0% loss",
+        assertEquals("✕ 40.0 fps · 8 ms RTT · 0.0% loss",
                 PerformanceOverlay.compactText(context(Locale.US), 40, 40, 120, unknown, 8, 0, 4).toString());
     }
 
@@ -539,7 +542,7 @@ public class PerformanceOverlayTest {
     @Test
     public void germanCompactUsesLocalizedNumbersAndWords() {
         CharSequence text = PerformanceOverlay.compactText(context(Locale.GERMANY), 59.94f, 60, 8, 0.14f, 4.6f);
-        assertEquals("● 59,9 FPS · 8 ms RTT · 0,1 % Verlust", text.toString());
+        assertEquals("● 59,9 fps · 8 ms RTT · 0,1 % Verlust", text.toString());
         assertTrue(PerformanceOverlay.describeCompact(context(Locale.GERMANY), text).startsWith("Stream läuft gut: "));
     }
 
@@ -558,9 +561,9 @@ public class PerformanceOverlayTest {
     public void debugRetainsTimingPercentilesAndDriverFallbackDetails() {
         String detail = "GPU: Turnip\nFallback: system driver\n" +
                 "Delay in ms: avg/p95/p99\nDecode: 4.00 / 5.00 / 6.00 (n=600)";
-        String text = PerformanceOverlay.debugText(context(Locale.US), "1280×720 · PyroWave · HDR",
+        String text = PerformanceOverlay.debugText(context(Locale.US), "1280 × 720 · PyroWave · HDR",
                 "Network RTT: — ms", detail).toString();
-        assertTrue(text.startsWith("Video\n1280×720"));
+        assertTrue(text.startsWith("Video\n1280 × 720"));
         assertTrue(text.contains("\n\nNetwork\nNetwork RTT: — ms"));
         assertTrue(text.endsWith("\n\nDecode\n" + detail));
     }

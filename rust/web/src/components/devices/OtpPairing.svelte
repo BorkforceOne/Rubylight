@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
   import PasswordField from '../shell/PasswordField.svelte';
@@ -72,7 +73,7 @@
       </Field>
     </div>
     {#if issue !== null}
-      <p class="notice danger" role="alert">Creating a PIN failed: {issue}</p>
+      <div class="notice danger" role="alert"><FailureText title="Creating a PIN failed." detail={issue} /></div>
     {/if}
     <div>
       <Button type="submit" variant="primary" {busy} disabled={tooShort}>{otp ? 'Create a new PIN' : 'Create PIN'}</Button>

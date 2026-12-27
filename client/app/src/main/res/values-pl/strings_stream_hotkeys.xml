@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Nieobsługiwany klawisz: %1$s</string>
     <string name="stream_hotkey_repeated">Powtórzony klawisz: %1$s</string>
-    <string name="stream_hotkey_action_quit">Rozłącz</string>
+    <string name="stream_hotkey_action_quit">Opuść</string>
     <string name="stream_hotkey_action_capture">Zwolnij lub przechwyć sterowanie</string>
     <string name="stream_hotkey_action_overlay">Nakładka wydajności</string>
     <string name="stream_hotkey_action_stream_menu">Centrum sterowania</string>

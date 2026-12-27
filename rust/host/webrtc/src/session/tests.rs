@@ -58,6 +58,8 @@ fn the_launch_asks_for_the_requests_channels() {
     let f = Fixture::new();
     for audio_channels in [2, 6, 8] {
         let checked = super::actor::Checked {
+            continue_from: None,
+            pause_and_play: None,
             client: f.client(u32::MAX),
             settings: StreamSettings {
                 width: 1920,
@@ -296,6 +298,9 @@ fn a_transport_that_connected_before_the_session_gets_its_keyframe_when_bound() 
     assert_eq!(requested(&session), (false, 0));
     bridge.bind(&session);
     assert_eq!(requested(&session), (true, 1));
+    assert!(!session.launch.timeline.first_picture_sent());
+    bridge.event(TransportEvent::FirstPicture);
+    assert!(session.launch.timeline.first_picture_sent());
     // A path that drops and returns changes nothing by itself.
     bridge.event(TransportEvent::Disconnected);
     bridge.event(TransportEvent::Reconnected);
@@ -441,21 +446,26 @@ async fn switch_session_is_refused_when_another_device_owns_remote_session() {
         false,
         out_tx,
     );
-    assert!(commands.send(Command::Switch(Request {
-        app_id: other_id.to_string(),
-        video: VideoSettings {
-            width: 1920,
-            height: 1080,
-            fps: 60,
-            codec: "hevc".into(),
-            bitrate_kbps: 20_000,
-            hdr: false,
-        },
-        audio: AudioSettings {
-            channels: 2,
-            sample_rate: None,
-        },
-    })));
+    assert!(commands.send(Command::change_host(
+        &f.host,
+        Some(Request {
+            continue_from: None,
+            pause_and_play: None,
+            app_id: other_id.to_string(),
+            video: VideoSettings {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: "hevc".into(),
+                bitrate_kbps: 20_000,
+                hdr: false,
+            },
+            audio: AudioSettings {
+                channels: 2,
+                sample_rate: None,
+            },
+        })
+    )));
     let reply = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
         .await
         .expect("timed out waiting for switch-session reply")
@@ -524,6 +534,8 @@ async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_web
         out_tx,
     );
     let req = move || Request {
+        continue_from: None,
+        pause_and_play: None,
         app_id: app_id.to_string(),
         video: VideoSettings {
             width: 1920,
@@ -540,7 +552,7 @@ async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_web
     };
 
     // 1. Active WebRTC stream owned by another device still blocks same-app takeover.
-    assert!(commands.send(Command::Switch(req())));
+    assert!(commands.send(Command::change_host(&f.host, Some(req()))));
     let reply = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
         .await
         .expect("timed out waiting for webrtc exclusivity refusal")
@@ -565,7 +577,7 @@ async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_web
         .unwrap()
         .active
         .remove(&webrtc_stream.launch.id);
-    assert!(commands.send(Command::Switch(req())));
+    assert!(commands.send(Command::change_host(&f.host, Some(req()))));
     let first = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
         .await
         .expect("timed out waiting for resuming state")
@@ -602,6 +614,106 @@ async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_web
 }
 
 #[tokio::test]
+async fn quit_queued_behind_a_failed_pause_and_play_keeps_the_first_game() {
+    use butterpollo_session::webrtc::protocol::ErrorCode;
+    use butterpollo_stream::process::RunningApp;
+
+    for switch in [false, true] {
+        let f = Fixture::new();
+        let first = f.host.apps.read().unwrap()[0].clone();
+        let mut second = first.clone();
+        second.name = "Next game".into();
+        second.computed_id = Some(first.id() + 1);
+        let next = second.id().to_string();
+        f.host.apps.write().unwrap().push(second);
+        let caller = crate::WebRtcRuntime::for_host(&f.host)
+            .clients
+            .console_device(&f.host, "owner")
+            .unwrap();
+        let mut running = RunningApp::with_environment(&first, Default::default()).unwrap();
+        running.owner = caller.uuid.clone();
+        let generation = running.generation.clone();
+        *f.host.current_app.lock().unwrap() = Some(running);
+        let (out, mut replies) = tokio::sync::mpsc::channel(16);
+        let commands = spawn(
+            f.host.clone(),
+            test_media(&f),
+            caller.webrtc().unwrap().0.to_owned(),
+            "127.0.0.1:5000".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+            false,
+            out,
+        );
+        // Queue both on this single-thread runtime before the actor has run.
+        // The disabled pause option refuses B before even parking A, so the
+        // app generation alone would still look current to the second command.
+        let request = |pause_and_play| Request {
+            app_id: next.clone(),
+            continue_from: None,
+            pause_and_play,
+            video: VideoSettings {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                codec: "hevc".into(),
+                bitrate_kbps: 20_000,
+                hdr: false,
+            },
+            audio: AudioSettings {
+                channels: 2,
+                sample_rate: None,
+            },
+        };
+        assert!(commands.send(Command::Start(request(Some(generation.clone())))));
+        let kind = if switch {
+            "switch-session"
+        } else {
+            "stop-host-session"
+        };
+        assert!(commands.send(Command::change_host(&f.host, switch.then(|| request(None)))));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut failed_start = false;
+            while let Some(reply) = replies.recv().await {
+                match reply {
+                    ServerMessage::Error { request_type, .. }
+                        if request_type == "start-session" =>
+                    {
+                        failed_start = true;
+                    }
+                    ServerMessage::Error {
+                        request_type,
+                        code: ErrorCode::HostOperationActive,
+                        ..
+                    } if request_type == kind => {
+                        assert!(failed_start);
+                        return;
+                    }
+                    ServerMessage::HostSessionStatus { .. } => {
+                        panic!("stale Quit reached the host")
+                    }
+                    _ => {}
+                }
+            }
+            panic!("session actor stopped before answering Quit");
+        })
+        .await
+        .expect("the actor must answer both operations");
+        assert_eq!(
+            f.host
+                .current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .generation,
+            generation
+        );
+        drop(commands);
+        f.host.stop.store(true, Ordering::Release);
+    }
+}
+
+#[tokio::test]
 async fn late_stop_streams_refusal_emits_failed_host_session_status() {
     use butterpollo_session::{
         session::Transport,
@@ -635,6 +747,8 @@ async fn late_stop_streams_refusal_emits_failed_host_session_status() {
         out_tx,
     );
     let req = Request {
+        continue_from: None,
+        pause_and_play: None,
         app_id: app_id.to_string(),
         video: VideoSettings {
             width: 1920,
@@ -665,7 +779,7 @@ async fn late_stop_streams_refusal_emits_failed_host_session_status() {
 
     // 1. Late refusal during `switch` (after Resuming is already announced) must emit Failed.
     let (release_lock, lock_thread) = hold_launch_transition();
-    assert!(commands.send(Command::Switch(req)));
+    assert!(commands.send(Command::change_host(&f.host, Some(req))));
     let announced = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
         .await
         .unwrap()
@@ -712,7 +826,7 @@ async fn late_stop_streams_refusal_emits_failed_host_session_status() {
 
     // 2. Late refusal during `stop-host-session` (after Stopping is announced) must emit Failed.
     let (release_lock, lock_thread) = hold_launch_transition();
-    assert!(commands.send(Command::StopHost));
+    assert!(commands.send(Command::change_host(&f.host, None)));
     let announced = tokio::time::timeout(Duration::from_secs(2), out_rx.recv())
         .await
         .unwrap()
@@ -832,6 +946,8 @@ async fn a_codec_turned_off_for_the_console_is_refused_in_the_stream_and_in_a_gu
     for (codec, name) in [("hevc", "HEVC"), ("av1", "AV1")] {
         let said = format!("{name} is turned off for this device");
         assert!(commands.send(Command::Start(Request {
+            continue_from: None,
+            pause_and_play: None,
             app_id: "0".into(),
             video: VideoSettings {
                 width: 1920,
@@ -880,4 +996,39 @@ async fn a_codec_turned_off_for_the_console_is_refused_in_the_stream_and_in_a_gu
     }
     drop(commands);
     f.host.stop.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_quit_from_a_departed_browser_stream_does_not_stop_the_game() {
+    use butterpollo_session::webrtc::protocol::ErrorCode;
+    use butterpollo_stream::process::RunningApp;
+    let f = Fixture::new();
+    let app = f.host.apps.read().unwrap()[0].clone();
+    let caller = crate::WebRtcRuntime::for_host(&f.host)
+        .clients
+        .console_device(&f.host, "owner")
+        .unwrap();
+    let mut running = RunningApp::with_environment(&app, Default::default()).unwrap();
+    running.owner = caller.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let (out, mut replies) = tokio::sync::mpsc::channel(16);
+    let commands = spawn(
+        f.host.clone(),
+        test_media(&f),
+        caller.webrtc().unwrap().0.to_owned(),
+        "127.0.0.1:5000".parse().unwrap(),
+        "127.0.0.1".parse().unwrap(),
+        false,
+        out,
+    );
+    assert!(commands.send(Command::change_host_for(&f.host, None, Some(77), None)));
+    let reply = tokio::time::timeout(Duration::from_secs(5), replies.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(reply, ServerMessage::Error { request_type, code: ErrorCode::HostOperationActive, .. }
+        if request_type == "stop-host-session")
+    );
+    assert!(f.host.current_app.lock().unwrap().is_some());
 }

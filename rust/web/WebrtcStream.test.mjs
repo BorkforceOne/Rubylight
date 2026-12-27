@@ -68,7 +68,7 @@ test('keys travel by DOM code and buttons 0 to 4 only', () => {
 });
 
 test('the pointer position leaves out the letterbox bars', () => {
-  // 1920×1080 in a 1000×1000 box at (100, 50): 1000×562.5, with 218.75 px bars above and below.
+  // 1920 × 1080 in a 1000 × 1000 box at (100, 50): 1000 × 562.5, with 218.75 px bars above and below.
   const box = { left: 100, top: 50, width: 1000, height: 1000 };
   const video = { width: 1920, height: 1080 };
   const at = (x, y) => input.positionMessage(x, y, box, video);
@@ -91,7 +91,7 @@ test('the padding AMD adds to AV1 is neither shown nor counted in the pointer po
   const wanted = { width: 1920, height: 1080 };
   const shown = input.shownSize(padded, wanted);
   assert.deepEqual(shown, wanted);
-  // Columns too (1968×2184 encodes as 1984×2186).
+  // Columns too (1968 × 2184 encodes as 1984 × 2186).
   assert.deepEqual(input.shownSize({ width: 1984, height: 2186 }, { width: 1968, height: 2184 }), { width: 1968, height: 2184 });
   // A size the padding can't explain is the picture.
   const other = { width: 1280, height: 720 };
@@ -650,7 +650,8 @@ test('concurrent signalling requests preserve each other’s waiters and correla
   // Stream.svelte refreshes auth status before fetching the WebSocket CSRF token.
   const { readFileSync } = await import('node:fs');
   const streamSource = readFileSync(new URL('./src/pages/Stream.svelte', import.meta.url), 'utf8');
-  assert.match(streamSource, /const auth = await api\.auth\.status\(\);[\s\S]*?ConsoleStream\.connect\(await sessionCsrfToken\(\)\)/);
+  assert.match(streamSource, /move = takeMove\(\);\s*handoff = !!move;\s*void check\(\)/);
+  assert.match(streamSource, /const auth = await api\.auth\.status\(\);[\s\S]*?ConsoleStream\.connect\(await sessionCsrfToken\(\), handoff \? signalUrl\(location\) \+ '\?handoff' : undefined\)/);
   assert.ok(playMod.PlayStream);
   void socket;
 });
@@ -1107,4 +1108,39 @@ test('Stream.svelte invalidates CachedRect when flow bar or notices above video 
     globalThis.document = prevDoc;
     globalThis.ResizeObserver = prevRo;
   }
+});
+
+test('Quit names the connected stream and never retries a stale confirmation unscoped', async () => {
+  const { stream, socket } = await openStream();
+  stream.capabilities = { extensions: { targetedQuit: true } };
+  await assert.rejects(stream.quit(), /game changed/);
+  let closed = 0;
+  stream.pc = { close() { closed++; } };
+  stream.sessionId = 19;
+  const quitting = stream.quit();
+  assert.deepEqual(socket.sent.at(-1), { version: 2, type: 'stop-host-session', sessionId: 19 });
+  assert.equal(stream.sessionId, null);
+  socket.receive({ type: 'host-session-status', state: 'stopping' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(closed, 0);
+  socket.receive({ type: 'host-session-status', state: 'stopped' });
+  await quitting;
+  assert.equal(closed, 1);
+  await assert.rejects(stream.quit(), /game changed/);
+  assert.equal(socket.sent.filter(m => m.type === 'stop-host-session').length, 1);
+});
+
+test('a refused scoped quit closes only its own peer', async () => {
+  const { stream, socket } = await openStream();
+  stream.capabilities = { extensions: { targetedQuit: true } };
+  let closed = 0;
+  stream.pc = { close() { closed++; } };
+  stream.sessionId = 22;
+  const quitting = stream.quit();
+  stream.pc = { close() { assert.fail('closed the replacement'); } };
+  stream.sessionId = 23;
+  socket.receive({ type: 'error', requestType: 'stop-host-session', code: 'session-active', message: 'Game changed.' });
+  await assert.rejects(quitting, /Game changed/);
+  assert.equal(stream.sessionId, 23);
+  assert.equal(closed, 1);
 });

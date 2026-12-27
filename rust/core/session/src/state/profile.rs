@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    fs::File,
     path::{Path, PathBuf},
 };
 
@@ -61,6 +62,16 @@ fn derive_pbkdf2(salt_hex: &str, password: &str) -> Result<String> {
     ))
 }
 
+/// The account used to authorize a pending operation has since changed.
+#[derive(Debug)]
+pub struct CredentialsChanged;
+impl std::fmt::Display for CredentialsChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("credentials changed; please try again")
+    }
+}
+impl std::error::Error for CredentialsChanged {}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credentials {
     pub username: String,
@@ -68,6 +79,33 @@ pub struct Credentials {
     pub salt: String,
 }
 impl Credentials {
+    /// Serialize the host, paired-state saves and local recovery across
+    /// processes. The JSON is atomically replaced, so lock a stable, empty
+    /// neighbour. Dropping the handle releases the lock, even after a crash.
+    pub fn lock(path: &Path) -> Result<File> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".lock");
+        std::fs::create_dir_all(path.parent().context("missing state folder")?)?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(name)?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    /// Validate the complete account under the lock, including the absence
+    /// of an account during first setup. Hold the returned file until commit.
+    pub fn lock_if_current(path: &Path, expected: Option<&Self>) -> Result<File> {
+        let guard = Self::lock(path)?;
+        if Self::load(path)?.as_ref() != expected {
+            return Err(CredentialsChanged.into());
+        }
+        Ok(guard)
+    }
+
     /// The web console's credentials in `path`; None until they are set.
     pub fn load(path: &Path) -> Result<Option<Self>> {
         let document = load_json(path, json!({}))?;

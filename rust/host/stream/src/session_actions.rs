@@ -1,7 +1,7 @@
 //! Session action execution and permission checks shared by `couch_menu`, `native_api`, and
 //! `reconnect_tests`, decoupled from `axum` response types.
 
-use crate::state::Shared;
+use crate::{nvhttp::QuitTarget, session_control::CloseGame, state::Shared};
 use butterpollo_session::error_catalog;
 use butterpollo_session::{
     native::{self, LAUNCH, VIEW},
@@ -186,6 +186,47 @@ pub enum Action {
 /// Checks `client`'s permissions, then runs the action. The native API endpoints
 /// and the couch menu's rows both run session actions through here.
 pub fn session_action(h: &Shared, client: &Client, action: Action) -> Result<(), Failure> {
+    session_action_at(h, client, action, QuitTarget::capture(h))
+}
+
+/// Restore display and audio for the confirmed foreground game. Never stop
+/// an intervening launch, a separate game or a previous game that just returned.
+pub fn restore_pc_for(
+    h: &Shared,
+    client: &Client,
+    target: &rubylight_native_api::session::GameTarget,
+) -> Result<(), Failure> {
+    require(client, LAUNCH, "Launch apps")?;
+    let _transition = h.transition()?;
+    h.restore_pc_locked(&client.uuid, target)?;
+    Ok(())
+}
+
+/// An explicit foreground game never cancels a pending launch or a co-op
+/// slot. Its identity is checked under the transition and again at teardown.
+pub fn close_named_game(
+    h: &Shared,
+    client: &Client,
+    target: &rubylight_native_api::session::GameTarget,
+) -> Result<(), Failure> {
+    require(client, LAUNCH, "Launch apps")?;
+    require_host_control(client)?;
+    if target.separate {
+        return crate::nvhttp::quit_separate(h, &client.uuid, target).map_err(Failure::from);
+    }
+    h.close_game_for(&client.uuid, CloseGame::Confirmed(target))
+        .map(drop)
+        .map_err(Failure::from)
+}
+
+/// Queueing is part of the wait. A queued End or Close must not follow a
+/// failed launch back to the game the user chose to keep.
+pub fn session_action_at(
+    h: &Shared,
+    client: &Client,
+    action: Action,
+    target: Option<QuitTarget>,
+) -> Result<(), Failure> {
     match action {
         Action::Disconnect => require_view_or_launch(client)?,
         Action::End => require(client, LAUNCH, "Launch apps")?,
@@ -196,36 +237,98 @@ pub fn session_action(h: &Shared, client: &Client, action: Action) -> Result<(),
     }
     let device = client.uuid.as_str();
     let disconnect = matches!(action, Action::Disconnect);
+    // End returns the PC's display to normal. Like Disconnect, it must
+    // leave a background game open. Only an explicit Quit may close it.
+    let keep_game = !matches!(action, Action::CloseGame);
+    if target
+        .as_ref()
+        .is_some_and(|target| target.quit_isolated(h, device, keep_game))
+    {
+        return Ok(());
+    }
+    let target = if disconnect {
+        target
+            .as_ref()
+            .filter(|target| target.stream_id().is_some())
+    } else {
+        let received = target.as_ref().ok_or(Refusal::Busy)?;
+        if !received.matches(h) {
+            return Ok(());
+        }
+        Some(received)
+    };
     let stopped_launch = match action {
         Action::Disconnect => false,
-        Action::End => h.stop_launch(|launching| launching == device),
-        Action::CloseGame => {
-            h.stop_launch(|launching| crate::nvhttp::same_device(launching, device))
-        }
+        Action::End => h.stop_launch_at(target, |launching| launching == device),
+        Action::CloseGame => h.stop_launch_at(target, |launching| {
+            crate::nvhttp::same_device(launching, device)
+        }),
     };
-    if crate::nvhttp::quit_nucleus_stream(h, device, disconnect)? {
+    if target.is_some_and(|received| !received.matches(h)) {
+        return Ok(());
+    }
+    if crate::nvhttp::quit_nucleus_stream_at(h, device, keep_game, target)? {
         return Ok(());
     }
     let done = match action {
-        Action::Disconnect => h.disconnect_session(Some(device)),
-        Action::End => h.end_session(Some(device)),
-        Action::CloseGame => h.close_game(device),
+        Action::Disconnect | Action::End => {
+            // The owner check and second-screen fallback must be one operation.
+            let _transition = h.transition()?;
+            if target.is_some_and(|target| !target.matches(h)) {
+                return Ok(());
+            }
+            let done = if disconnect {
+                h.disconnect_session_locked(Some(device))
+            } else {
+                h.end_session_locked(Some(device))
+            };
+            if matches!(done, Err(Refusal::NotOwner))
+                && device.ends_with(butterpollo_session::state::SECOND_SCREEN_SUFFIX)
+            {
+                end_second_screen(
+                    h,
+                    device,
+                    !disconnect,
+                    target.and_then(QuitTarget::stream_id),
+                );
+                return Ok(());
+            }
+            done
+        }
+        Action::CloseGame => {
+            h.close_game_for(device, CloseGame::Received(target.ok_or(Refusal::Busy)?))
+        }
     };
     match done {
         Err(Refusal::NoSession) if stopped_launch => Ok(()),
-        Err(Refusal::NotOwner)
-            if device.ends_with(butterpollo_session::state::SECOND_SCREEN_SUFFIX)
-                && !matches!(action, Action::CloseGame) =>
-        {
-            end_second_screen(h, device, matches!(action, Action::End));
-            Ok(())
-        }
         done => done.map(drop).map_err(Failure::from),
     }
 }
 
-fn end_second_screen(h: &Shared, screen: &str, end: bool) {
-    let canceled = h.sessions.lock().unwrap().request_stop(Some(screen));
+fn end_second_screen(h: &Shared, screen: &str, end: bool, stream: Option<&str>) {
+    let mut sessions = h.sessions.lock().unwrap();
+    let canceled = if let Some(id) = stream {
+        let Some(session) = sessions.active.get(id) else {
+            return;
+        };
+        if session.stopping() || session.launch.client.uuid != screen {
+            return;
+        }
+        session.stop();
+        // An overlapping reconnect owns the screen and its display now.
+        if sessions.pending.values().any(|l| l.client.uuid == screen)
+            || sessions
+                .active
+                .values()
+                .any(|s| s.launch.client.uuid == screen && !s.stopping())
+        {
+            return;
+        }
+        Vec::new()
+    } else {
+        sessions.request_stop(Some(screen))
+    };
+    drop(sessions);
     drop(canceled);
     crate::remote_display::disconnect(h, Some(screen));
     if end {

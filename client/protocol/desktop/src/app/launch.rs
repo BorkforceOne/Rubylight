@@ -225,9 +225,11 @@ impl App {
             "nightjar: the PC asks to confirm closing its running app for app {}",
             plan.app.id
         );
-        let (running, played_on) = match played {
-            Some(played) => (played.app.title, Some(played.device)),
-            None => (
+        let can_pause = plan.pause_and_play.is_some();
+        let (running, played_on) = match (played, &plan.pause_and_play) {
+            (Some(played), _) => (played.app.title, Some(played.device)),
+            (None, Some(offer)) => (offer.title.clone(), None),
+            (None, None) => (
                 self.hosts.get(plan.host_id).map_or_else(
                     || tr("the running app").into(),
                     |h| ui::running_name(&h.ui_view()),
@@ -246,6 +248,7 @@ impl App {
             app,
             running,
             played_on,
+            can_pause,
         });
     }
 
@@ -1545,6 +1548,7 @@ impl App {
             recovery: None,
             video_shown: false,
             confirm_replace: false,
+            pause_and_play: None,
             display_luminance: self
                 .current_hdr_calibration()
                 .map(nightjar_policy::hdr_calibration::to_display_luminance)

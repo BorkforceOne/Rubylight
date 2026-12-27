@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Sensibilidade do giroscópio</string>
     <string name="touch_gyro_accel">Aceleração do giroscópio</string>
     <string name="touch_gyro_forwarded">Mira pausada. O controle já usa o giroscópio do dispositivo para detectar movimento.</string>
-    <string name="touch_gyro_unavailable">Mira indisponível. Nenhum giroscópio funcional encontrado.</string>
+    <string name="touch_gyro_unavailable">Este dispositivo não tem um giroscópio funcional para mirar.</string>
 </resources>

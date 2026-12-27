@@ -24,6 +24,11 @@
             android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.limelight.demo.DemoControllerMappingActivity" android:exported="false" />
         <activity android:name="com.limelight.demo.DemoGpuDriverSettings" android:exported="false" />
+        <!-- Two bundled sample decoders in the same windows and processes as a TV split. -->
+        <activity android:name="com.limelight.DemoTvSplit" android:exported="false"
+            android:process=":split1" android:theme="@style/StreamTheme" />
+        <activity android:name="com.limelight.DemoTvSplit$Second" android:exported="false"
+            android:process=":split2" android:theme="@style/SplitTvStreamTheme" />
         <activity android:name="com.limelight.demo.DemoGameActivity" android:exported="false"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"

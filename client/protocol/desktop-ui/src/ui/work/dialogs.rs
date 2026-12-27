@@ -112,10 +112,10 @@ fn show_words(ui: &mut Ui, dialog: &WorkDialog) {
     let (plain, quiet) = (*ON_SURFACE, *ON_SURFACE_VARIANT);
     match dialog {
         WorkDialog::RestartWorkstation { affected_apps, .. } => {
-            rows::asks(ui, tr("Restart workstation"));
+            rows::asks(ui, tr("Restart Work"));
             rows::body(
                 ui,
-                tr("Restarts workstation applications only and never reboots the PC."),
+                tr("Restarts the apps in Work and keeps the PC running."),
                 plain,
             );
             rows::body(
@@ -125,23 +125,17 @@ fn show_words(ui: &mut Ui, dialog: &WorkDialog) {
                 ),
                 quiet,
             );
-            show_names(ui, tr("Affected workstation apps"), affected_apps);
+            show_names(ui, tr("Apps that will restart"), affected_apps);
         }
         WorkDialog::EndWorkstation { running_apps, .. } => {
-            rows::asks(ui, tr("End workstation"));
+            rows::asks(ui, tr("End Work"));
+            rows::body(ui, tr("End Work and lose any unsaved changes?"), plain);
             rows::body(
                 ui,
-                tr("Sign out of the workstation session? Unsaved documents will be lost."),
-                plain,
-            );
-            rows::body(
-                ui,
-                tr(
-                    "Use Disconnect instead if you want to leave your work running in the background.",
-                ),
+                tr("Choose Leave to keep your apps running on the PC."),
                 quiet,
             );
-            show_names(ui, tr("Open workstation apps"), running_apps);
+            show_names(ui, tr("Apps open in Work"), running_apps);
         }
         WorkDialog::AppTransfer {
             app_name,
@@ -153,7 +147,7 @@ fn show_words(ui: &mut Ui, dialog: &WorkDialog) {
             rows::body(
                 ui,
                 tr(
-                    "Separate instance is the default. Document handoff opens the work in the workstation and verifies it before offering to close the original on the PC.",
+                    "By default the app opens a separate copy. If you move a document, Nightjar checks that it opened in Work before offering to close the original on the PC.",
                 ),
                 plain,
             );
@@ -185,10 +179,10 @@ fn show_words(ui: &mut Ui, dialog: &WorkDialog) {
             };
             rows::asks(ui, question);
             let watching = if *viewer_count == 1 {
-                tr("1 paired viewer is currently watching this workstation.").to_owned()
+                tr("1 paired device is watching Work.").to_owned()
             } else {
                 trf(
-                    "{} paired viewers are currently watching this workstation.",
+                    "{} paired devices are watching Work.",
                     &[&viewer_count.to_string()],
                 )
             };
@@ -221,10 +215,10 @@ fn choices(dialog: &WorkDialog) -> Vec<Act<'static>> {
     let act = |id: &'static str, words: &'static str| Act::new(Id::unique(id), words);
     match dialog {
         WorkDialog::RestartWorkstation { .. } => {
-            vec![act(WORK_DIALOG_CONFIRM_RESTART_ID, tr("Restart workstation")).tone(Tone::Primary)]
+            vec![act(WORK_DIALOG_CONFIRM_RESTART_ID, tr("Restart Work")).tone(Tone::Primary)]
         }
         WorkDialog::EndWorkstation { .. } => {
-            vec![act(WORK_DIALOG_CONFIRM_END_ID, tr("End workstation")).tone(Tone::Danger)]
+            vec![act(WORK_DIALOG_CONFIRM_END_ID, tr("End Work")).tone(Tone::Danger)]
         }
         WorkDialog::AppTransfer { .. } => vec![
             act(

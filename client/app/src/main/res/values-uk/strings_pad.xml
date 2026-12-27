@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Кнопки геймпада</string>
     <string name="pad_edit_auto_hide_desktop">Автоприховування під час трансляції робочого столу</string>
     <string name="pad_haptic_title">Вібровідгук</string>
-    <string name="pad_haptic_inherit">За замовчуванням</string>
+    <string name="pad_haptic_inherit">Використовувати типові налаштування</string>
     <string name="pad_haptic_off">Вимкнено</string>
     <string name="pad_haptic_light">Легкий</string>
     <string name="pad_haptic_medium">Середній</string>

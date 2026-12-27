@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">Tiempo de envío de CPU: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">Decodificación completa</string>
     <string name="stats_waiting">Esperando las estadísticas de la transmisión…</string>
-    <string name="stats_frame_rates">FPS: %1$s mostrados · %2$s recibidos</string>
+    <string name="stats_frame_rates">Fotogramas · %1$s fps mostrados · %2$s fps recibidos</string>
     <string name="stats_network">Red: %1$s ms ±%2$s · %3$s %% pérdida</string>
     <string name="stats_host">PC: %1$s ms</string>
     <string name="stats_client">Decodificación: %1$s ms · Espera de pantalla: %2$s ms</string>

@@ -51,6 +51,8 @@ public class QuitFailureMessageTest {
     @Test
     public void aGameThatNoLongerRunsSaysThatTheRunningGameChanged() {
         assertEquals(app.getString(R.string.library_replace_changed),
+                said(new HostHttpResponseException(409, "stale target")));
+        assertEquals(app.getString(R.string.library_replace_changed),
                 said(new NativeApiException(NativeApiException.Kind.API, "x", 409, "not_session_owner", null, 0)));
     }
 

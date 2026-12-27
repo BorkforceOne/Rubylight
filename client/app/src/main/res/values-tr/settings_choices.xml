@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Uyarlanabilir bit hızı</string>
     <string name="lower_bitrate_pc">Bilgisayar varsayılanı</string>
-    <string name="lower_bitrate_lost">Agresif</string>
-    <string name="lower_bitrate_keep">Kapalı (sabit bit hızı)</string>
-    <string name="summary_lower_bitrate">Kapalı (sabit bit hızı) zayıf ağlarda donabilir. Bilgisayar varsayılanı paket kaybında bit hızını düşürür; Agresif takılmayı önlemek için daha erken düşürür.</string>
+    <string name="lower_bitrate_keep">Sabit bit hızı</string>
     <string name="title_back_button">Geri düğmesi</string>
     <string name="back_button_back">Geri</string>
     <string name="back_button_menu">Kontrol Merkezi</string>

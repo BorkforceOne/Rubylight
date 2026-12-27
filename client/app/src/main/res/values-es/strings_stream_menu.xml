@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Compacta</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">pantalla de %1$s Hz</string>
     <string name="overlay_compact_rtt">%1$s ms RTT</string>
     <string name="overlay_compact_loss">%1$s %% pérdida</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">Opacidad</string>
     <string name="overlay_compact_waiting">Esperando vídeo</string>
     <string name="link_notice_lowered">El PC bajó la tasa de bits a %1$s Mbps: red</string>
-    <string name="link_notice_keep">El PC bajó la tasa de bits a %1$s Mbps. Para mantener tu tasa de bits, abre el Centro de control y activa «Mantener mi tasa de bits».</string>
+    <string name="link_notice_keep">El PC bajó la tasa de bits a %1$s Mbps. Para conservar tu ajuste, elige Centro de control › Calidad › Mantener mi tasa de bits.</string>
     <string name="link_notice_lowered_only">El PC bajó la tasa de bits a %1$s Mbps por la red.</string>
     <string name="stream_keep_bitrate">Mantener mi tasa de bits</string>
     <string name="stream_keep_bitrate_off">El PC decide a partir de la próxima transmisión; esta conserva su tasa de bits.</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">Imagen en imagen</string>
     <string name="stream_quit_game">Cerrar juego</string>
     <string name="stream_quit_game_confirm">¿Cerrar el juego en el PC?\nSe pierde el progreso no guardado.</string>
-    <string name="stream_end_session">Finalizar sesión</string>
-    <string name="stream_end_session_confirm">¿Finalizar la sesión en el PC?\nEl PC recupera su pantalla y su sonido. El juego sigue en ejecución allí.</string>
+    <string name="stream_end_session">Salir y restaurar el PC</string>
+    <string name="stream_end_session_confirm">¿Salir y restaurar el PC?\nEl PC recupera su pantalla y su sonido. El juego sigue en ejecución allí.</string>
     <string name="stream_close_game">Cerrar juego</string>
     <string name="stream_close_game_confirm">¿Cerrar el juego en el PC?\nSe pierde el progreso no guardado.</string>
     <string name="stream_choice_selected">Seleccionado</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">Comandos del PC</string>
     <string name="stream_tile_diagnostics">Diagnóstico</string>
     <string name="stream_tile_session_graphics">Sesión y gráficos</string>
-    <string name="stream_tile_suspend_game">Pausar juego</string>
+    <string name="stream_tile_suspend_game">Pausar</string>
     <string name="stream_tile_resume_game">Reanudar juego</string>
     <string name="stream_tile_more">Más</string>
     <string name="stream_tile_return">Volver a la transmisión</string>
     <string name="stream_tile_add_shortcut">Añadir atajo</string>
-    <string name="stream_tile_disconnect">Desconectar</string>
-    <string name="stream_tile_end_session">Finalizar sesión</string>
+    <string name="stream_tile_disconnect">Salir</string>
+    <string name="stream_tile_end_session">Salir y restaurar el PC</string>
     <string name="stream_tile_close_game">Cerrar juego</string>
     <string name="stream_tile_quit_game">Cerrar juego</string>
     <string name="stream_shortcut_key_unsupported">%1$s no puede formar parte de un atajo: tócalo para quitarlo.</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">Diagnóstico de transmisión y dispositivo</string>
     <string name="diagnostics_copy">Copiar diagnóstico</string>
     <string name="diagnostics_copied">Diagnóstico copiado</string>
-    <string name="stream_leave_and_quit">Salir y cerrar</string>
-    <string name="stream_leave_and_quit_confirm">El juego se cerrará al desconectar. Se perderá el progreso sin guardar.</string>
+    <string name="stream_leave_and_quit">Cerrar juego</string>
+    <string name="stream_leave_and_quit_confirm">El juego se cerrará cuando salgas. Se perderá el progreso sin guardar.</string>
     <string name="stream_privacy_curtain">Cortina de privacidad</string>
     <string name="stream_privacy_curtain_off">Desactivada</string>
     <string name="stream_privacy_curtain_blank">Negro</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">Descarga cancelada</string>
     <string name="stream_menu_hint_connecting">En el juego: %1$s</string>
     <string name="stream_no_controller">No hay ningún mando conectado. La mayoría de los juegos necesitan uno: conéctalo por cable o vincúlalo en los ajustes de Bluetooth del televisor.</string>
-    <string name="stream_controller_lost">El mando se ha desconectado. Comprueba la batería y vuelve a encenderlo, o conecta otro.</string>
+    <string name="stream_controller_lost">El mando ha perdido la conexión.</string>
     <string name="frame_generation_title">Generación de fotogramas en el PC</string>
     <string name="frame_generation_base">Tasa de fotogramas del juego</string>
     <string name="frame_generation_half">Mitad de la transmisión (%1$s fps)</string>

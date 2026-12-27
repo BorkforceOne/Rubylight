@@ -12,7 +12,7 @@
     <string name="wifi_band_6">6 GHz</string>
     <string name="wifi_mhz">%1$d MHz</string>
     <string name="wifi_dbm">%1$d dBm</string>
-    <string name="wifi_mbps">%1$d Mbit/s</string>
+    <string name="wifi_mbps">%1$d Mbps</string>
     <string name="wifi_line_band">WLAN-Band: %1$s · Kanal %2$s · Breite %3$s</string>
     <string name="wifi_line_signal">WLAN-Signal: %1$s (%2$s)</string>
     <string name="wifi_line_signal_unknown">WLAN-Signal: nicht verfügbar</string>

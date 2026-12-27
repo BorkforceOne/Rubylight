@@ -62,7 +62,7 @@ struct Demo {
     keep_bitrate: bool,
     /// The app's row right under the bitrate, when it has one.
     bitrate_row: Option<&'static str>,
-    picture_switches: bool,
+    picture_modes: bool,
     audio_surround_row: bool,
     usb_panel: Option<crate::stream_overlay_widgets::UsbPanelView>,
     controller_settings_note: bool,
@@ -121,7 +121,7 @@ impl Demo {
             adaptive_bitrate: false,
             keep_bitrate: true,
             bitrate_row: None,
-            picture_switches: false,
+            picture_modes: false,
             audio_surround_row: false,
             usb_panel: None,
             controller_settings_note: false,
@@ -144,10 +144,17 @@ impl Demo {
         self.kbps = 110_000;
     }
 
+    fn first_page(&mut self, ctx: &Context, lang: crate::strings::Lang) {
+        self.desktop_stream(lang);
+        self.available.pc_keyboard = true;
+        self.state.set_primary(ctx, true);
+    }
+
     fn dock(&self) -> Dock {
         let gates = Gates {
             stream_dvr: self.available.dvr.is_some(),
             party_audio: self.available.party_audio,
+            quick_suspend: self.available.suspend.is_some(),
             ..Gates::default()
         };
         let mut buttons = nightjar_policy::stream_menu::Buttons::default();
@@ -206,9 +213,9 @@ impl Demo {
                 line: if self.sub_page.is_some() {
                     "Open World · Living Room PC"
                 } else if self.desktop_demo {
-                    "20.0 FPS · 1 ms RTT · 0.0% loss · AV1"
+                    "20.0 fps · 1 ms RTT · 0.0% loss · AV1"
                 } else {
-                    "120 FPS · 4 ms · 1440p HEVC HDR"
+                    "2560 × 1440 · 120 fps · HEVC HDR · 4 ms RTT"
                 },
                 telemetry_dot: self.sub_page.is_none().then_some([0x45, 0xE0, 0xA0]),
                 surface: self.surface,
@@ -217,14 +224,14 @@ impl Demo {
                 side: self.sides.map(|(current, _)| half(self.size, current)),
                 sides: self.sides.map(|(_, switch)| switch),
             };
-            let (saved, kbps, night_mode, headphone_surround, adaptive_bitrate, keep_bitrate, picture_switches, audio_surround_row, usb_panel, controller_settings_note, notice, host_update, confirm_host_update, sub_page, guests) = (
+            let (saved, kbps, night_mode, headphone_surround, adaptive_bitrate, keep_bitrate, picture_modes, audio_surround_row, usb_panel, controller_settings_note, notice, host_update, confirm_host_update, sub_page, guests) = (
                 &self.saved,
                 &mut self.kbps,
                 &mut self.night_mode,
                 &mut self.headphone_surround,
                 &mut self.adaptive_bitrate,
                 &mut self.keep_bitrate,
-                self.picture_switches,
+                self.picture_modes,
                 self.audio_surround_row,
                 self.usb_panel.as_ref(),
                 self.controller_settings_note,
@@ -235,6 +242,7 @@ impl Demo {
                 &self.guests,
             );
             let (mut chosen, mut leave) = (None, None);
+            let primary = self.state.primary;
             self.shown = show(
                 &ctx,
                 &mut self.state,
@@ -244,6 +252,13 @@ impl Demo {
                     // As the app's page does: it scrolls to the row that takes the focus.
                     crate::gui::follow_focus_under(ui, "control-center-demo", 0.0);
                     let focus_first = ctx.memory(|m| m.focused().is_none());
+                    if primary {
+                        chosen = stream_menu::primary_cards(
+                            ui, &dock, saved, None, focus_first,
+                            nightjar_policy::http::HostPlatform::Windows,
+                        );
+                        return;
+                    }
                     if let Some(ver) = confirm_host_update {
                         stream_menu::confirm_update_host(ui, ver, focus_first);
                         return;
@@ -293,34 +308,41 @@ impl Demo {
                         .filter_map(|id| stream_menu::row_tile(id))
                         .chain(own)
                         .collect();
+                    if tab == Module::Picture && self.available.quality {
+                        use crate::stream_overlay_widgets::live_bitrate::{Action, Editor};
+                        use nightjar_policy::stream_menu::{BitrateEditor, LiveBitrate};
+                        let editor = Editor {
+                            modes: BitrateEditor::new(picture_modes, *adaptive_bitrate, picture_modes.then_some(*keep_bitrate)),
+                            max_kbps: nightjar_policy::bitrate::MAX_BITRATE_KBPS,
+                            limit_kbps: 0,
+                            waiting: false,
+                            busy: false,
+                            start: self.bitrate_row,
+                        };
+                        if let Some(Action::Mode(mode)) = editor.show(ui, kbps, focus_first) {
+                            *adaptive_bitrate = mode == LiveBitrate::Auto;
+                            *keep_bitrate = mode == LiveBitrate::Keep;
+                        }
+                        if self.desktop_demo {
+                            menu_style::fold(ui, "rate-change", tr("Frame rate"), |_| {});
+                            menu_style::fold(ui, "stream-health", tr("Why did my stream stutter?"), |_| {});
+                            menu_style::fold(ui, "stream-size", tr("Stream size"), |_| {});
+                        }
+                    }
                     chosen = stream_menu::tab_cards_for_platform(
                         ui,
                         &dock,
                         tab,
                         saved,
                         None,
-                        focus_first,
+                        focus_first && ctx.memory(|m| m.focused().is_none()),
                         nightjar_policy::http::HostPlatform::Windows,
                         &app,
                     );
                     if tab == Module::Picture {
-                        if self.available.quality {
-                            cards::wide(ui, glyphs::Icon::Gauge, tr("Bitrate"), None, |ui| {
-                                crate::stream_overlay_widgets::bitrate_slider_bar(ui, kbps, true);
-                            });
-                            if let Some(label) = self.bitrate_row {
-                                menu_style::action(ui, glyphs::Icon::Gauge, label, None);
-                            }
-                        }
-                        if picture_switches {
-                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Adaptive bitrate"), adaptive_bitrate);
-                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Keep my bitrate"), keep_bitrate);
-                        }
                         if self.desktop_demo {
-                            menu_style::fold(ui, "rate-change", tr("Change bitrate / frame rate"), |_| {});
-                            menu_style::fold(ui, "stream-health", tr("Why did my stream stutter?"), |_| {});
                             menu_style::caption(ui, tr("Active monitor"));
-                            for (n, name) in ["LG UltraGear OLED · 2560×1440", "Dell 4K Studio · 3840×2160"].into_iter().enumerate() {
+                            for (n, name) in ["LG UltraGear OLED · 2560 × 1440", "Dell 4K Studio · 3840 × 2160"].into_iter().enumerate() {
                                 let state = (n == 0).then(|| tr("Active"));
                                 cards::option(ui, Id::unique(("monitor", n)), name, state, n == 0);
                             }
@@ -634,6 +656,50 @@ fn the_panel_floats_at_the_right_edge_and_its_content_has_the_whole_width() {
 }
 
 #[test]
+fn the_first_page_fits_without_scrolling_and_has_no_module_tabs() {
+    for size in [
+        vec2(393.0, 852.0),
+        vec2(960.0, 540.0),
+        vec2(1280.0, 720.0),
+        vec2(1280.0, 800.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        let ctx = context();
+        let mut demo = Demo::new();
+        demo.size = size;
+        demo.first_page(&ctx, crate::strings::Lang::De);
+        demo.settle(&ctx);
+        let page = demo.state.page_area.unwrap();
+        for id in ["pc_keyboard", "bitrate", "suspend_game", "more"] {
+            let card = ctx.read_response(stream_menu::card_id(id)).unwrap();
+            assert!(card.rect.height() >= tokens::LAYOUT_TOUCH_MIN);
+            assert!(
+                page.expand(0.5).contains_rect(card.rect),
+                "{id} in {size:?}: {:?} outside {page:?}",
+                card.rect
+            );
+        }
+        assert!(ctx.read_response(tab_id(Module::Quick)).is_none());
+        let more = ctx.read_response(stream_menu::card_id("more")).unwrap();
+        let docked = placed(&ctx).placement == Placement::Dock;
+        if docked {
+            assert!(
+                page.bottom() - more.rect.bottom() <= FOOTER_GAP,
+                "empty space below More at {size:?}: {page:?} vs {:?}",
+                more.rect
+            );
+        }
+        demo.down_to_return(&ctx);
+        demo.state.set_primary(&ctx, false);
+        demo.settle(&ctx);
+        assert!(ctx.read_response(tab_id(Module::Quick)).is_some());
+        if docked {
+            assert_eq!(panel(&ctx).bottom(), size.y - FLOAT);
+        }
+    }
+}
+
+#[test]
 fn german_tv_quick_keeps_the_focused_row_and_pinned_actions_in_view() {
     for size in [vec2(960.0, 540.0), vec2(720.0, 480.0)] {
         let ctx = context();
@@ -653,7 +719,7 @@ fn german_tv_quick_keeps_the_focused_row_and_pinned_actions_in_view() {
             );
             assert!(hit.bottom() <= page.top());
         }
-        for label in ["Hilfe", "Zurück zum Stream", "Trennen", "Spiel beenden"] {
+        for label in ["Hilfe", "Zurück zum Stream", "Verlassen", "Spiel beenden"] {
             let text = shapes
                 .iter()
                 .find_map(|s| match &s.shape {
@@ -735,7 +801,7 @@ fn split_screen_has_its_own_module_at_the_end_that_the_triggers_reach() {
     assert_eq!(demo.state.tab, Module::Split);
     let shapes = demo.settle(&ctx);
     let all = texts(&shapes);
-    for row in ["Who plays where", "End this side"] {
+    for row in ["Who plays where", "Leave"] {
         assert!(all.iter().any(|(t, _)| t == row), "{row}: {all:?}");
     }
     demo.state.request_step(false);
@@ -948,16 +1014,21 @@ fn the_header_says_how_the_stream_runs_and_only_picture_has_the_bitrate() {
     let all = texts(&shapes);
     assert!(
         all.iter()
-            .any(|(text, _)| text == "120 FPS · 4 ms · 1440p HEVC HDR"),
+            .any(|(text, _)| text == "2560 × 1440 · 120 fps · HEVC HDR · 4 ms RTT"),
         "live telemetry header shown: {all:?}"
     );
     for tab in Module::ALL {
         demo.state.select(&ctx, tab);
         let all = texts(&demo.settle(&ctx));
-        let bitrate = |wanted: &str| all.iter().any(|(text, _)| text == wanted);
-        let here = tab == Module::Picture;
-        assert_eq!(bitrate("Bitrate"), here, "{tab:?}: {all:?}");
-        assert_eq!(bitrate("40 Mbps"), here, "{tab:?}: {all:?}");
+        let expected = usize::from(tab == Module::Picture);
+        let headings = all.iter().filter(|(text, _)| text == "Bitrate").count();
+        // The editable number and its fixed suffix are separate pieces of text.
+        let rates = all
+            .windows(2)
+            .filter(|pair| pair[0].0 == "40" && pair[1].0 == " Mbps")
+            .count();
+        assert_eq!(headings, expected, "{tab:?}: {all:?}");
+        assert_eq!(rates, expected, "{tab:?}: {all:?}");
     }
 }
 
@@ -970,7 +1041,7 @@ fn the_ring_around_return_to_stream_touches_nothing() {
     let back = ctx.read_response(focused(&ctx).unwrap()).unwrap().rect;
     let out: Vec<Rect> = texts_at(&demo.settle(&ctx))
         .into_iter()
-        .filter(|(text, _)| ["Disconnect", "Quit game"].contains(&text.as_str()))
+        .filter(|(text, _)| ["Leave", "Quit game"].contains(&text.as_str()))
         .map(|(_, rect)| rect)
         .collect();
     assert_eq!(out.len(), 2);
@@ -1007,6 +1078,81 @@ fn what_is_done_at_once_is_a_tile() {
     for id in ["usb_devices", "controller_settings", "help", "picture"] {
         assert!(stream_menu::row_tile(id).is_none(), "{id}");
     }
+}
+
+/// The controller's A is Enter. Choosing one mode returns to the picker,
+/// and opening or cancelling it leaves a non-step bitrate alone.
+#[test]
+fn one_live_bitrate_picker_takes_the_pad_from_auto_to_manual_and_keep() {
+    let ctx = context();
+    let mut demo = Demo::new();
+    demo.state.tab = Module::Picture;
+    demo.picture_modes = true;
+    demo.adaptive_bitrate = true;
+    demo.keep_bitrate = false;
+    demo.kbps = 12_345;
+    let all = texts(&demo.settle(&ctx));
+    assert_eq!(all.iter().filter(|(s, _)| s == "Bitrate").count(), 1);
+    assert!(all.iter().any(|(s, _)| s == "Auto"));
+    assert!(
+        !all.iter()
+            .any(|(s, _)| s == "Automatic bitrate" || s == "Keep my bitrate")
+    );
+    let picker = focused(&ctx).unwrap();
+    let press = |demo: &mut Demo, k| {
+        demo.frame(&ctx, key(k, Modifiers::NONE));
+        demo.settle(&ctx);
+    };
+    for (down, auto, keep) in [(1, false, false), (2, false, true), (0, true, false)] {
+        press(&mut demo, Key::Enter);
+        assert!(egui::ComboBox::is_open(&ctx, picker));
+        for _ in 0..down {
+            press(&mut demo, Key::ArrowDown);
+        }
+        press(&mut demo, Key::Enter);
+        assert_eq!((demo.adaptive_bitrate, demo.keep_bitrate), (auto, keep));
+        assert_eq!(focused(&ctx), Some(picker));
+    }
+    press(&mut demo, Key::Enter);
+    press(&mut demo, Key::ArrowDown);
+    press(&mut demo, Key::Escape);
+    assert_eq!(focused(&ctx), Some(picker));
+    assert!(demo.adaptive_bitrate && !demo.keep_bitrate);
+    assert_eq!(demo.kbps, 12_345);
+    assert!(!crate::stream_overlay_widgets::take_pending_bitrate_slider(
+        &ctx
+    ));
+}
+
+#[test]
+fn tapping_auto_on_a_compact_panel_cancels_the_previous_slider_step() {
+    let ctx = context();
+    let mut demo = Demo::new();
+    demo.size = vec2(720.0, 480.0);
+    demo.state.tab = Module::Picture;
+    demo.picture_modes = true;
+    demo.keep_bitrate = false;
+    demo.settle(&ctx);
+    for k in [Key::ArrowDown, Key::ArrowRight] {
+        demo.frame(&ctx, key(k, Modifiers::NONE));
+        demo.settle(&ctx);
+    }
+    assert!(demo.kbps > 40_000, "the D-pad moved the live slider");
+    for word in ["Manual", "Auto"] {
+        let all = texts_at(&demo.settle(&ctx));
+        let (_, at) = all
+            .iter()
+            .find(|(s, _)| s == word)
+            .unwrap_or_else(|| panic!("{word} missing from {all:?}"));
+        for events in click(at.center()) {
+            demo.frame(&ctx, events);
+        }
+    }
+    demo.settle(&ctx);
+    assert!(demo.adaptive_bitrate && !demo.keep_bitrate);
+    assert!(!crate::stream_overlay_widgets::take_pending_bitrate_slider(
+        &ctx
+    ));
 }
 
 /// A row right under the bitrate that says what it did once pressed keeps its place and the focus.
@@ -1121,7 +1267,7 @@ fn the_footer_stays_under_every_module_with_one_control_in_dangers_tone() {
     for tab in Module::ALL {
         demo.state.select(&ctx, tab);
         let texts = texts(&demo.settle(&ctx));
-        for label in ["Return to stream", "Disconnect", "Quit game"] {
+        for label in ["Return to stream", "Leave", "Quit game"] {
             assert_eq!(
                 texts.iter().filter(|(text, _)| text == label).count(),
                 1,
@@ -1382,7 +1528,7 @@ fn sample_usb_panel() -> crate::stream_overlay_widgets::UsbPanelView {
 }
 
 /// Issue #217 regression: in Spanish, German, and Japanese across both standard (408 px) and
-/// compact (352 px) panels, all modules, long switches (Picture / Audio), open USB devices fold,
+/// compact (352 px) panels, all modules, the bitrate picker and long audio switches, open USB devices fold,
 /// and controller settings note stay strictly within the panel bounds without clipping or overlap.
 #[test]
 fn spanish_german_and_japanese_control_center_tabs_and_rows_stay_inside_panel() {
@@ -1396,7 +1542,7 @@ fn spanish_german_and_japanese_control_center_tabs_and_rows_stay_inside_panel() 
                 demo.size = size;
                 demo.lang = Some(lang);
                 demo.state.tab = tab;
-                demo.picture_switches = true;
+                demo.picture_modes = true;
                 demo.audio_surround_row = true;
                 demo.night_mode = false;
                 demo.usb_panel = Some(sample_usb_panel());
@@ -1537,7 +1683,7 @@ fn every_module_screenshots() {
                     japanese_font(ctx);
                 }
                 demo.state.tab = tab;
-                demo.picture_switches = true;
+                demo.picture_modes = true;
                 demo.bitrate_row = Some("The next stream starts with 60 Mbps");
                 demo.audio_surround_row = true;
                 demo.available.party_audio = true;
@@ -1601,6 +1747,22 @@ fn control_center_screenshots() {
     let japanese = std::env::var_os("NIGHTJAR_SHOTS_JA_FONT");
     let tv = (960.0, 540.0, 2.0);
     let compact = (720.0, 480.0, 1.0);
+    for (name, size, lang, look) in [
+        ("cc-primary-handheld", deck, Ja, Look::Night),
+        ("cc-primary-720", (1280.0, 720.0, 1.0), De, Look::Day),
+        ("cc-primary-4k", (1920.0, 1080.0, 2.0), De, Look::Night),
+        ("cc-primary-tv", tv, De, Look::HighContrast),
+    ] {
+        if wanted(name) && (lang != Ja || japanese.is_some()) {
+            shoot(&dir, name, size, look, true, |demo, ctx| {
+                demo.first_page(ctx, lang);
+                set_close(ctx, name == "cc-primary-4k");
+                if lang == Ja {
+                    japanese_font(ctx);
+                }
+            });
+        }
+    }
     for (suffix, size, lang, look, scroll) in [
         ("tv", tv, De, Look::Night, false),
         ("tv-footer", tv, De, Look::Night, true),
@@ -1636,11 +1798,11 @@ fn control_center_screenshots() {
                     demo.available.mouse = Some(true);
                     demo.available.dvr = Some(true);
                     demo.notice = Some(
-                        "The game started at 1920×1080: the PC could not switch its display to 2560×1440.",
+                        "The game started at 1920 × 1080: the PC could not switch its display to 2560 × 1440.",
                     );
                     demo.input = InputSource::Pad(glyphs::Style::Xbox);
                     demo.desktop_demo = true;
-                    demo.picture_switches = true;
+                    demo.picture_modes = true;
                     demo.audio_surround_row = true;
                     demo.available.party_audio = true;
                     demo.guests = sample_guests();
@@ -1760,7 +1922,7 @@ fn control_center_screenshots() {
                 demo.night_mode = false;
                 demo.headphone_surround = false;
                 demo.adaptive_bitrate = false;
-                demo.picture_switches = true;
+                demo.picture_modes = true;
                 demo.audio_surround_row = true;
                 demo.usb_panel = Some(sample_usb_panel());
                 demo.controller_settings_note = true;
@@ -1873,7 +2035,7 @@ fn a_close_dock_grows_and_shrinks_with_its_page() {
         demo.size = vec2(1920.0, 1080.0) / 0.8;
         demo.desktop_stream(lang);
         demo.available.mouse = Some(true);
-        demo.picture_switches = true;
+        demo.picture_modes = true;
         demo.audio_surround_row = true;
         demo.guests = sample_guests();
         for tab in Module::ALL.into_iter().chain([Module::Quick]) {
@@ -1883,7 +2045,7 @@ fn a_close_dock_grows_and_shrinks_with_its_page() {
             let tab = demo.state.tab;
             let g = placed(&ctx);
             let page = demo.state.page_area.expect("a page");
-            let id = close_id().with((tab.key(), false));
+            let id = demo.state.page_id(false, true);
             let measured = || ctx.data(|d| d.get_temp::<f32>(id));
             let needed = measured().expect("measured");
             assert_eq!(g.panel.height(), needed, "{lang:?} {tab:?}");
@@ -1938,7 +2100,7 @@ fn a_close_dock_cuts_no_words_the_roomy_one_shows() {
                 demo.available.mouse = Some(true);
                 demo.available.party_audio = true;
                 demo.available.suspend = Some(true);
-                demo.picture_switches = true;
+                demo.picture_modes = true;
                 demo.audio_surround_row = true;
                 demo.guests = sample_guests();
                 demo.host_update = Some("8.2.0");
@@ -1974,7 +2136,7 @@ fn all_control_center_tabs_render_localized_rows_with_no_raw_keys() {
             let mut demo = Demo::new();
             demo.lang = Some(lang);
             demo.state.tab = tab;
-            demo.picture_switches = true;
+            demo.picture_modes = true;
             demo.audio_surround_row = true;
             demo.controller_settings_note = true;
             let shapes = demo.settle(&ctx);
@@ -2016,9 +2178,9 @@ fn overflowing_control_center_page_emits_scroll_fade_and_clears_footer() {
         demo.state.tab = tab;
         demo.available.mouse = Some(true);
         demo.available.dvr = Some(true);
-        demo.picture_switches = true;
+        demo.picture_modes = true;
         demo.notice = Some(
-            "The game started at 1920×1080: the PC could not switch its display to 2560×1440.",
+            "The game started at 1920 × 1080: the PC could not switch its display to 2560 × 1440.",
         );
         let shapes = demo.settle(&ctx);
 
@@ -2119,7 +2281,7 @@ fn down_walks_a_scrolling_page_to_its_end_before_the_footer_and_never_back() {
     let ctx = context();
     let mut demo = Demo::new();
     demo.size = vec2(1280.0, 560.0);
-    demo.picture_switches = true;
+    demo.picture_modes = true;
     demo.audio_surround_row = true;
     demo.settle(&ctx);
     // Onto Picture, then into its page.
@@ -2189,7 +2351,7 @@ fn down_walks_a_scrolling_page_to_its_end_before_the_footer_and_never_back() {
     let first = ctx.read_response(walked[return_at]).unwrap();
     assert!(
         after.rect.center().x < first.rect.center().x,
-        "the left way out (Disconnect) first, under Return to stream"
+        "the left way out (Leave) first, under Return to stream"
     );
 }
 
@@ -2291,7 +2453,7 @@ fn a_close_panels_foot_glides_to_the_next_pages_height() {
     let mut demo = Demo::new();
     demo.size = vec2(1920.0, 1080.0) / 0.8;
     demo.desktop_stream(crate::strings::Lang::De);
-    demo.picture_switches = true;
+    demo.picture_modes = true;
     for module in [Module::Picture, Module::Quick] {
         demo.state.select(&ctx, module);
         demo.settle(&ctx);

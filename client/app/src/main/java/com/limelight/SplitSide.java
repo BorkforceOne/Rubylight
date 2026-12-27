@@ -70,6 +70,7 @@ final class SplitSide implements ServiceConnection {
     /** The side the one Control Center shows and the side whose inputs drive it, or NO_SIDE. */
     private int panel = SplitScreenService.NO_SIDE, driver = SplitScreenService.NO_SIDE;
     private boolean panelMovesHere;
+    private boolean peerTerminal;
     /** The side that asks something before its game can start, or NO_SIDE. */
     private int asks = SplitScreenService.NO_SIDE;
     private final SplitDialogInput dialogInput;
@@ -116,6 +117,7 @@ final class SplitSide implements ServiceConnection {
     void release(boolean ended) {
         dialogInput.reset();
         if (ended) send(SplitScreenService.MSG_ENDED, side, null);
+        else if (game.menuActions.isTerminalDialog()) terminalDialog(false);
         if (bound) {
             game.unbindService(this);
             bound = false;
@@ -136,6 +138,7 @@ final class SplitSide implements ServiceConnection {
         hello.putString(SplitScreen.EXTRA_LAYOUT, SplitScreen.layout(game.getIntent()).key);
         hello.putString(SplitScreen.EXTRA_PLACED, placedJson);
         hello.putBoolean(SplitScreen.EXTRA_SELECTOR, selector);
+        hello.putBoolean(SplitScreenService.KEY_TERMINAL, game.tvWindows && game.menuActions.isTerminalDialog());
         hello.putLong(SplitScreen.EXTRA_STARTED, game.getIntent().getLongExtra(SplitScreen.EXTRA_STARTED, 0));
         hello.putString(SplitScreenService.KEY_GAMES, game.getIntent().getStringExtra(Game.EXTRA_APP_NAME));
         Message msg = Message.obtain(null, SplitScreenService.MSG_HELLO, side, 0);
@@ -179,6 +182,7 @@ final class SplitSide implements ServiceConnection {
     private void send(int what, int arg1, int arg2, Bundle data) {
         if (coordinator == null) return;
         Message msg = Message.obtain(null, what, arg1, arg2);
+        msg.replyTo = mine;
         if (data != null) msg.setData(data);
         try {
             coordinator.send(msg);
@@ -239,6 +243,11 @@ final class SplitSide implements ServiceConnection {
         send(SplitScreenService.MSG_PANEL, side, 0, null);
     }
 
+    /** The TV's focused window may be the other side, and this one may have no gamepad. */
+    void terminalDialog(boolean open) {
+        if (game.tvWindows && !alone) send(SplitScreenService.MSG_TERMINAL, side, open ? 1 : 0, null);
+    }
+
     /** Asked to show the Control Center, this side cannot: it stays on the other side. */
     void panelStaysThere() {
         if (panelMovesHere) panelClosed();
@@ -254,6 +263,7 @@ final class SplitSide implements ServiceConnection {
     /** This side asks something before its game can start: until {@link #answered}, every input of either side answers it. */
     void asks(Dialog question) {
         if (alone) return;
+        if (game.tvWindows) GameSplitTvSecond.place(game, question.getWindow(), true);
         watch(question);
         send(SplitScreenService.MSG_ASKS, side, 1, null);
     }
@@ -326,6 +336,7 @@ final class SplitSide implements ServiceConnection {
         data.setClassLoader(Messenger.class.getClassLoader());
         boolean taken = inputTaken();
         peer = data.getParcelable(SplitScreenService.KEY_PEER);
+        peerTerminal = data.getBoolean(SplitScreenService.KEY_PEER_TERMINAL);
         int newShare = data.getInt(SplitScreenService.KEY_SHARE, share);
         boolean newSelector = data.getBoolean(SplitScreenService.KEY_SELECTOR, false);
         readPlaced(data.getString(SplitScreenService.KEY_PLACED));
@@ -429,6 +440,14 @@ final class SplitSide implements ServiceConnection {
      */
     int ownerOf(InputEvent event) {
         if (alone) return ANY;
+        if (game.tvWindows && event instanceof KeyEvent && ControllerHandler.isRemoteControlEvent((KeyEvent) event)) {
+            // The TV remote operates the menu in sight even if the keyboard or a gamepad belongs elsewhere.
+            if (isForAndroid((KeyEvent) event)) return ANY;
+            if (aSideAsks()) return asks;
+            if (panel != SplitScreenService.NO_SIDE) return driver;
+            // If both failed, answer the focused window first.
+            return peerTerminal && !game.menuActions.isTerminalDialog() ? 1 - side : side;
+        }
         InputDevice device = event.getDevice();
         if (device == null || device.isVirtual()) return ANY;
         int source = event.getSource();
@@ -502,6 +521,8 @@ final class SplitSide implements ServiceConnection {
         boolean pointer = input.isFromSource(InputDevice.SOURCE_CLASS_POINTER);
         boolean toDialog = owner != ANY && forDialog(owner) && !pointer;
         if (!toDialog && !pointer && selectorTakesInput()) return;
+        // A forwarded remote key was for a dialog. It may have closed while the event crossed processes.
+        if (!toDialog && game.tvWindows && input instanceof KeyEvent && ControllerHandler.isRemoteControlEvent((KeyEvent) input)) return;
         deliver(input, toDialog);
     }
 
@@ -522,6 +543,9 @@ final class SplitSide implements ServiceConnection {
     void watch(Dialog dialog) {
         Window window = dialog.getWindow();
         if (window == null || window.getCallback() == null) return;
+        if (game.tvWindows && com.limelight.ui.ConnectingScreen.of(dialog) != null) {
+            GameSplitTvSecond.place(game, window, false);
+        }
         Window.Callback own = window.getCallback();
         window.setCallback((Window.Callback) Proxy.newProxyInstance(Window.Callback.class.getClassLoader(),
                 new Class<?>[] {Window.Callback.class}, (proxy, method, args) -> {

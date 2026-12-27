@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { tick } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
@@ -236,7 +237,7 @@
           {#if searching}
             <p class="muted state">Searching…</p>
           {:else if searchError}
-            <p class="notice danger">Searching GameDB failed: {searchError}</p>
+            <div class="notice danger"><FailureText title="Searching GameDB failed." detail={searchError} /><Button size="sm" onclick={() => search(wanted)}>Retry</Button></div>
           {:else if results && results.length === 0}
             <p class="muted state">No covers found for “{searchedFor}”.</p>
           {/if}

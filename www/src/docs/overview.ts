@@ -32,7 +32,7 @@ export interface Topic {
 /** Lines of the indexes that are long or full of terms, in words that are quicker to read. A line that changes in the
  *  document no longer matches and is shown as it is. */
 const clearer: Record<string, string> = {
-  'Install Rubylight, or run it without installing': 'Install Rubylight, or run it without installing it',
+  'Install Rubylight on Windows, or run it without installing': 'Install Rubylight on Windows or run a portable copy',
   'Move from another Moonlight host, or keep it and try Rubylight beside it': 'Switch from Sunshine, Apollo or Vibepollo',
   'Pick a client for my device': 'Find the right app for my device',
   'Stream isolated Windows apps or manage Work permissions': 'Work in Windows apps while someone else uses the PC',

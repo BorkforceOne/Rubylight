@@ -16,7 +16,7 @@
     <!-- The address first and apart: the name is the device's to choose, and could name one. -->
     {#if request.address}<span class="from">Pairing request from {pairingSource(request.address)}</span>{/if}
     <span class="title">
-      <bdi class="name">{request.name}</bdi>
+      <strong><bdi class="name">{request.name}</bdi> wants to connect</strong>
       {#if request.webrtc}<Badge>WebRTC</Badge>{/if}
     </span>
     <span class="muted age">Requested {duration(request.age_seconds)} ago</span>

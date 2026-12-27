@@ -56,10 +56,11 @@ impl Registry {
         {
             let mut state = self.lock();
             if let Some(entry) = state.sessions.get_mut(&seat.session)
-                && let Some(holder) = entry.holders.get_mut(seat.slot)
-                && holder.as_deref() == Some(launch)
+                && let Some(Some(holder)) = entry.holders.get_mut(seat.slot)
+                && holder.held
+                && holder.id == launch
             {
-                *holder = None;
+                holder.held = false;
                 let device = entry.instance.session(|s| {
                     s.slots
                         .get(seat.slot)
@@ -113,7 +114,7 @@ impl Registry {
                 let slot = s
                     .join(&client.uuid, &client.name, client.allows_coop_join())?
                     .slot();
-                if entry.holders.get(slot).is_none_or(Option::is_none) {
+                if !entry.holders.get(slot).is_some_and(PlayerLaunch::held) {
                     s.leave(&client.uuid, Instant::now());
                 }
                 Ok(slot)
@@ -150,6 +151,26 @@ impl Registry {
             "Co-op helper: player removed in the web console"
         );
         Some(device)
+    }
+
+    /// Receipt snapshot only. Do not reap or wait for a worker on a request thread.
+    pub(crate) fn player_launches(&self) -> Vec<PlayerLaunch> {
+        let mut players = Vec::new();
+        for entry in self.lock().sessions.values() {
+            entry.instance.session(|session| {
+                if session.ended() {
+                    return;
+                }
+                for (i, launch) in entry.holders.iter().enumerate() {
+                    if let Some(launch) = launch
+                        && session.slot_of(&launch.client) == Some(i)
+                    {
+                        players.push(launch.clone());
+                    }
+                }
+            });
+        }
+        players
     }
 
     /// The running background stream `device` plays in, whether its stream
@@ -216,7 +237,7 @@ impl Registry {
             .map(|entry| Listed {
                 app_id: entry.app_id,
                 session: entry.instance.session(|s| s.clone()),
-                held: entry.holders.iter().map(Option::is_some).collect(),
+                held: entry.holders.iter().map(PlayerLaunch::held).collect(),
             })
             .collect()
     }
@@ -235,7 +256,7 @@ impl Registry {
                 stopping.push(entry.instance.clone());
                 now
             });
-            entry.holders.iter().any(Option::is_some) || now.duration_since(since) < LINGER
+            entry.holders.iter().any(PlayerLaunch::held) || now.duration_since(since) < LINGER
         });
         stopping
     }

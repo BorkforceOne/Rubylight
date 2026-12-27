@@ -26,6 +26,7 @@ mod frame;
 pub mod frame_generation;
 mod from_moonlight;
 mod game;
+mod game_clips;
 pub mod glass;
 mod hdr_calibration;
 mod help;
@@ -86,6 +87,8 @@ pub use cards::focus_has_options;
 use cards::*;
 pub(crate) use chrome::BACK_SIZE;
 use covers::*;
+#[cfg(any(target_os = "ios", test))]
+pub use dialogs::MenuOutcome;
 use dialogs::*;
 pub(crate) use frame::foot as page_foot;
 pub use from_moonlight::FromMoonlight;
@@ -96,7 +99,7 @@ pub use launch_scene::{Failure, settings_line};
 use library::*;
 pub use library::{
     asked_start, at_sentence_start, join_target, playing_elsewhere, policy_role, quit_question,
-    running_name,
+    replacement_text, running_name,
 };
 use nightjar_policy::http::PcPower;
 pub use settings::{DISPLAY_CHOICES, overlay_size_list, pick_display_choice};
@@ -167,7 +170,7 @@ pub struct Launcher {
     /// does (`settings::tv`).
     pub tv: bool,
     /// The size Interface scale's Auto stands for, in percent, where the app knows it better than
-    /// the screen's size tells: the webOS app's TV size. None: `viewport_scale::auto_percent`.
+    /// the screen's size tells: webOS on a TV or Dynamic Type on iOS. None: `viewport_scale::auto_percent`.
     pub auto_zoom: Option<u32>,
     /// Drawn on iOS / iPadOS: Settings hides desktop-only rows and exposes mobile touch,
     /// orientation, on-screen controls, and haptics settings (`settings::ios`).
@@ -187,6 +190,8 @@ pub struct Launcher {
     controller_held: std::collections::BTreeMap<u8, u32>,
     /// The button pressed on a controller the page is yet to show, and that controller's key.
     controller_find: Option<(String, usize)>,
+    /// Two presses on the controller picture, scoped to this page and model.
+    controller_editor: controller_remaps::Editor,
     /// The device in the hand: what the button hints name.
     pub input_source: crate::input_source::InputSource,
     /// A controller's button went down since the last frame, whatever it does here.
@@ -370,6 +375,7 @@ pub struct Launcher {
     pub folders: crate::folders_page::SharedFolders,
     /// The details page's Stream DVR clips browser (list, save to device, delete).
     pub dvr_clips: pcs::DvrClips,
+    returned_clips: Option<game_clips::Returned>,
     /// The details page's list of Nucleus Co-op sessions.
     pub coop: crate::coop_page::CoopSessions,
     /// The Files page and its transfers.
@@ -492,6 +498,7 @@ impl Launcher {
             inherited_maps: Default::default(),
             controller_held: Default::default(),
             controller_find: None,
+            controller_editor: Default::default(),
             input_source: crate::input_source::InputSource::None,
             pad_pressed: false,
             shortcuts,
@@ -596,6 +603,7 @@ impl Launcher {
             remote: Default::default(),
             folders: Default::default(),
             dvr_clips: Default::default(),
+            returned_clips: None,
             coop: Default::default(),
             files: Default::default(),
             latency_bench: Default::default(),
@@ -720,9 +728,7 @@ impl Launcher {
             });
         self.remote.poll(page);
         self.folders.poll(page);
-        if let Some(toast) = self.dvr_clips.poll(page) {
-            self.toast(toast);
-        }
+        self.poll_game_clips(&ctx, &view, page, &mut commands);
         // A co-op join that went through streams its slot: the session's entry, launched as any.
         if let Some((host, app)) = self.coop.poll(page) {
             commands.push(Command::Launch {

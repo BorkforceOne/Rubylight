@@ -209,6 +209,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PairStatus", Reading::Read),
     ("currentgame", Reading::Read),
     ("currentgameuuid", Reading::Read),
+    ("GameQuitTarget", Reading::Read),
     ("state", Reading::Read),
     ("MaxLumaPixelsHEVC", Reading::Read),
     ("ServerCodecModeSupport", Reading::Read),
@@ -445,10 +446,11 @@ fn expected(feature: Feature) -> Availability {
         // Hibernate is only offered when the test backend reports S4 + full hiberfile.
         Feature::PcHibernate => Unsupported(None),
         Feature::PairingApprove => Unsupported(Some(Reason::PairingApprovePermission)),
-        // Update installation requires Host control, which this client lacks.
-        Feature::HostUpdate => Unsupported(None),
+        // Restoring this device's game takes Launch. Quit also needs Host control.
+        Feature::TargetedEnd => Supported,
+        Feature::HostUpdate | Feature::TargetedQuit => Unsupported(None),
         // Quick Suspend is off by default.
-        Feature::QuickSuspend => Unsupported(None),
+        Feature::QuickSuspend | Feature::PauseAndPlay => Unsupported(None),
         // Listed only where Lossless Scaling is found, which a test host never looks for.
         Feature::FrameGeneration => Unsupported(None),
         // Away wake relay is off by default.

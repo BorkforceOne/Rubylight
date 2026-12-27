@@ -76,10 +76,20 @@ pub(in crate::ui) struct SettingsView {
     /// The PC chosen for the main settings' Connection test and PyroWave frame pace, until
     /// Nightjar closes.
     pub(in crate::ui) test_pc: Option<u64>,
-    /// The display's HDR state was read for this visit to the Recommended section.
+    /// The display's HDR state was read for this visit to Quick settings.
     pub(in crate::ui) hdr_probed: bool,
     /// Previewable rows whose visual details diagram is currently expanded.
     pub(in crate::ui) open_previews: Vec<&'static str>,
+}
+
+/// Fold state is stored by its original section name. Renaming a page keeps old clients and
+/// synced settings in agreement without rewriting the saved section list.
+fn saved_section(name: &str) -> &str {
+    match name {
+        QUICK_SETTINGS => en("Recommended"),
+        "Expert" => en("Advanced"),
+        _ => name,
+    }
 }
 
 impl SettingsView {
@@ -87,7 +97,10 @@ impl SettingsView {
     pub(in crate::ui) fn remembered(rail_more: bool, more_sections: &[String]) -> Self {
         let mut more = [false; SECTION_COUNT];
         for name in more_sections {
-            if let Some(idx) = SETTINGS_SECTIONS.iter().position(|s| *s == name.as_str()) {
+            if let Some(idx) = SETTINGS_SECTIONS
+                .iter()
+                .position(|s| saved_section(s) == name.as_str())
+            {
                 more[idx] = true;
             }
         }
@@ -105,7 +118,7 @@ impl SettingsView {
             .iter()
             .enumerate()
             .filter(|&(idx, _)| self.more[idx])
-            .map(|(_, &name)| name.to_owned())
+            .map(|(_, &name)| saved_section(name).to_owned())
             .collect()
     }
 
@@ -130,7 +143,7 @@ impl SettingsView {
             self.to_top = true;
             self.open_previews.clear();
         }
-        if section == en("Recommended") {
+        if section == QUICK_SETTINGS {
             self.hdr_probed = false;
         }
         self.section = section;
@@ -171,7 +184,7 @@ impl SettingsView {
             if rail_folded(self.section) {
                 // A narrow window that shows the list goes on showing it.
                 let page_open = self.page_open;
-                self.open(ESSENTIALS);
+                self.open(QUICK_SETTINGS);
                 self.page_open = page_open;
             }
         } else {
@@ -302,7 +315,7 @@ pub(crate) fn simple_current(
     }
 }
 
-/// Which row on the Recommended page the user changed, so a single row never wipes unrelated
+/// Which row on the Quick settings page the user changed, so a single row never wipes unrelated
 /// advanced choices (such as a manual bitrate, resolution, or frame rate; Rubylight #184).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SimpleRow {

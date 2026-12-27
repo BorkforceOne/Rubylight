@@ -17,6 +17,8 @@ import org.robolectric.annotation.Config;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 import static com.limelight.preferences.SettingsStructureTest.keys;
 import static com.limelight.preferences.SettingsStructureTest.open;
@@ -43,8 +45,8 @@ public class SettingsRowCountTest {
         context().getSharedPreferences("SettingsScreenState", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
-    /** Settings' rows at the defaults, every More row open (+audio_output_device, +hdr_calibration, +radial_wheel, +stick_calibration, +hud_customize, +audio_haptics, +backup_and_sync, +mute_on_focus_loss, +list_during_calls, +wake_on_lan, +checkbox_auto_quick_suspend, +list_steam_haptics_target, +list_emulated_controller, +list_hevc_low_latency_mode, +list_low_latency_release_mode, +checkbox_ui_sounds, +checkbox_home_artwork, +conntest_auto, +color_lut, +checkbox_vulkan_front_buffer, +checkbox_wifi_keepawake, +list_work_shortcut_mode, +checkbox_motion_cover, +list_frame_generation, +checkbox_games_outside, +stream_tips, +checkbox_spatial_sound, +controller_shortcuts_help, +controller_shortcut_combos; category_usb_controllers is hidden without USB host, list_mtk_low_latency_mode is hidden without MediaTek decoders, list_av1_low_latency_mode without an AV1 decoder, and HDR rows are hidden without HDR10; the waveform fallback counts here since it lives in Audio, not the hidden USB category). */
-    static final int ROWS_AT_DEFAULTS = 141;
+    /** Count a shared quick control once. SteamGridDB setup and the IGDB ID no longer show on a first visit. */
+    static final int ROWS_AT_DEFAULTS = 134;
 
     @Test
     public void rowCountsAtTheDefaults() {
@@ -54,7 +56,7 @@ public class SettingsRowCountTest {
         built.get().devices = SettingsHideTest.NOTHING_ATTACHED;
         try (ActivityController<StreamSettings> controller = built.setup()) {
             StreamSettings screen = controller.get();
-            int total = 0;
+            Set<String> unique = new LinkedHashSet<>();
             for (String section : StreamSettings.SECTIONS.keySet()) {
                 if (!listed(screen, section)) {
                     if (print) System.out.println("ROWS " + section + " not listed");
@@ -68,9 +70,13 @@ public class SettingsRowCountTest {
                         if (!key.startsWith(StreamSettings.MORE_PREFIX)) rows.add(key);
                     }
                 }
-                total += rows.size();
+                unique.addAll(rows);
                 if (print) System.out.println("ROWS " + section + " " + rows.size() + " " + rows);
             }
+            org.junit.Assert.assertFalse(unique.contains(SettingRules.STEAMGRIDDB));
+            org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_ID));
+            org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_SECRET));
+            int total = unique.size();
             if (print) System.out.println("ROWS total " + total);
             org.junit.Assert.assertEquals("rows shown at the defaults", ROWS_AT_DEFAULTS, total);
         }

@@ -3,6 +3,8 @@
 //! "detail": why}`. The app's `GameInfoModelTest` and this module's test read the same contract file.
 //!
 //! - `{"op": "built_in"}`: `{"pictures": [{"bytes": n, "sha256": hex}]}`, the pictures a PC brings itself
+//! - `{"op": "steam_store", "steam": id}` after a press on a Steam game gives `{"url", "limit"}`.
+//!   Send the same request with the returned text in `body` for `{"facts": facts | null}`.
 //! - `{"op": "clean", "name": n, "game_id": id | null, "store": {"source", "id"} | null}`: `{"clean": text, "key": key, "steam": id | null,
 //!   "game": bool}`; `game` is false for an entry never looked up by itself, such as the desktop
 //! - `{"op": "start", "game": {"name", "steam"}, "keys": {...}, "wants": {...}, "session": s | null,
@@ -42,6 +44,11 @@ use super::redact::redact;
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Call {
     BuiltIn,
+    SteamStore {
+        steam: u64,
+        #[serde(default)]
+        body: Option<String>,
+    },
     Clean {
         name: String,
         #[serde(default)]
@@ -122,6 +129,13 @@ struct StoreEntry {
 fn answer(call: Call) -> Value {
     match call {
         Call::BuiltIn => json!({"pictures": built_in::BUILT_IN}),
+        Call::SteamStore { steam, body } => match body {
+            None => json!({
+                "url": super::steam_store::url(steam),
+                "limit": super::steam_store::LIMIT,
+            }),
+            Some(body) => json!({"facts": super::steam_store::facts(steam, body.as_bytes())}),
+        },
         Call::Clean {
             name,
             game_id,

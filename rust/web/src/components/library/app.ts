@@ -1,6 +1,6 @@
 // Helpers shared by the library grid and the app editor.
-import { ApiError, api, type App, type SessionStatus } from '../../lib/api';
-import { confirm, failed } from '../../lib/feedback.svelte';
+import { ApiError, api, type App, type QuickSuspendStatus, type SessionStatus } from '../../lib/api';
+import { confirm, failed, notify } from '../../lib/feedback.svelte';
 import { isCoverStyle, type CoverStyle } from './cover-generator';
 
 /** The cover placeholder's letters, shared with the play page (lib/initials.ts). */
@@ -60,10 +60,42 @@ export async function saveApp(record: App, onchanged: () => Promise<string | und
   }
 }
 
-export async function launchApp(app: App): Promise<boolean> {
+export interface PauseOffer {
+  generation: string;
+  state: 'ready' | 'suspended';
+  game: string;
+}
+
+/** Never offer a switch based on the name alone. It can name another launch. */
+export function pauseOffer(status: SessionStatus | null, quick?: QuickSuspendStatus | null): PauseOffer | null {
+  const name = runningName(status);
+  const generation = status?.generation ?? status?.launch;
+  if (!name || status?.activeSessions !== 0 || !generation || generation !== quick?.pause_and_play ||
+      quick.app_title !== name || (quick.state !== 'ready' && quick.state !== 'suspended')) return null;
+  return { game: name, generation, state: quick.state };
+}
+
+export function canPauseAndPlay(app: App, offer: PauseOffer | null): boolean {
+  return Boolean(offer && app.uuid && !app['not-installed'] && (app.cmd?.trim() || app['playnite-id']));
+}
+
+export async function launchApp(app: App, offer: PauseOffer | null = null): Promise<boolean> {
   if (!app.uuid) return false;
   try {
-    await api.apps.launch(app.uuid);
+    if (offer) {
+      if (!canPauseAndPlay(app, offer) || !await confirm({
+        title: `Pause ${offer.game} and play ${app.name}?`,
+        message: 'Quit the second game to return to the first one.',
+        confirm: 'Pause and play',
+      })) return false;
+      const fresh = await api.sessions.suspendStatus();
+      if (fresh.pause_and_play !== offer.generation || fresh.app_title !== offer.game ||
+          fresh.state !== offer.state) {
+        notify('The PC can no longer keep both games open.', 'warn', 0);
+        return false;
+      }
+    }
+    await api.apps.launch(app.uuid, offer?.generation);
     return true;
   } catch (error) {
     failed('Launching the app failed', error);

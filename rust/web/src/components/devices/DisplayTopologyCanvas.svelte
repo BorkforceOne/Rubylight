@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   /**
    * The display map: each display the host lists, drawn where it sits on the Windows desktop,
    * with its mode, scale, HDR and role in the list beside it.
@@ -100,7 +101,7 @@
   const dirty = $derived(Boolean(initialBoxes && draftBoxes && arrangementChanged(initialBoxes, draftBoxes)));
   const validationError = $derived(activeBoxes && dirty ? validateBoxes(normalizeOrigin(activeBoxes)) : null);
   const selectedTile = $derived(map?.tiles.find((t) => t.id === selected) ?? null);
-  const compactMode = (tile: Tile) => (tile.pxWidth > 0 && tile.pxHeight > 0 ? `${tile.pxWidth}×${tile.pxHeight}` : '');
+  const compactMode = (tile: Tile) => (tile.pxWidth > 0 && tile.pxHeight > 0 ? `${tile.pxWidth} × ${tile.pxHeight}` : '');
   /** "3840 × 2160 · 144 Hz · 150% · HDR on · Left of Studio Display"; what Windows did not report is left out. */
   const facts = (tile: Tile) =>
     [tile.mode, tile.scale, hdrText(tile), tile.primary ? '' : tile.place].filter(Boolean).join(' · ');
@@ -257,7 +258,7 @@
     {#if error && onretry}
       <LoadState {error} what="the displays" {onretry} />
     {:else if error}
-      <p class="note" role="status">The displays could not be read: {error}</p>
+      <div class="note" role="status"><FailureText title="Could not list displays." detail={error} /></div>
     {:else}
       <div class="loading"><Skeleton shape="block" height="140px" label="Loading the displays" /></div>
     {/if}
@@ -267,7 +268,7 @@
     </EmptyState>
   {:else}
     {#if error}
-      <p class="note" role="status">This may be out of date; the displays could not be read again: {error}</p>
+      <div class="note" role="status"><FailureText title="Could not refresh the displays." detail={error} /></div>
     {/if}
     <div class="stage" class:editable={canArrange}>
       <div

@@ -236,7 +236,7 @@ impl Discovery {
                 Some(workstation::Edition::Home) => (
                     Blocked,
                     format!(
-                        "Windows Home, build {n}. Workstation support on Home has not been verified. Keep using Games on this PC."
+                        "Work hasn’t been verified on Windows Home build {n}, so use Games on this PC."
                     ),
                 ),
                 Some(edition) => {
@@ -433,7 +433,7 @@ fn refused(reason: AccessError) -> Response {
     match reason {
         AccessError::Conflict => error(
             StatusCode::CONFLICT,
-            "Workstation access changed. Refresh before saving again.",
+            "Work access changed, so check the latest permissions before saving again.",
         ),
         AccessError::Invalid => error(
             StatusCode::BAD_REQUEST,
@@ -441,7 +441,7 @@ fn refused(reason: AccessError) -> Response {
         ),
         AccessError::Unavailable => error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Workstation permissions are unavailable. Check the host profile and try again.",
+            "Work permissions are unavailable, so check the PC’s profile and try again.",
         ),
     }
 }
@@ -730,7 +730,8 @@ fn enrich(
     let isolation_lost = !recovery && value["session"]["phase"] == "blocked";
     if recovery {
         state = "blocked";
-        message = "Work cleanup is pending. Retry cleanup to verify the changes owned by this workstation.".into();
+        message =
+            "Work cleanup is pending. Retry cleanup to check the changes made by Work.".into();
         value["repair"] = repair(RetryCleanup, None);
     } else if isolation_lost {
         state = "blocked";

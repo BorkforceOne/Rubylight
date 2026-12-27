@@ -28,6 +28,46 @@ fn clip(request_id: u32, outcome: Outcome, reason: Reason) -> ClipResult {
 }
 
 #[test]
+fn a_clip_save_during_recording_can_finish_two_files() {
+    let mut dvr = Dvr::default();
+    dvr.state(state(State::Recording, Reason::None));
+    let request = dvr.request(Op::SaveClip, Instant::now());
+    assert_eq!(dvr.finishing(), 2);
+    dvr.clip(&clip(request.request_id, Outcome::Saved, Reason::None));
+    assert_eq!(dvr.finishing(), 1);
+    dvr.request(Op::StopRecord, Instant::now());
+    assert_eq!(dvr.finishing(), 1, "the same recording");
+    dvr.state(state(State::Armed, Reason::None));
+    dvr.request(Op::SaveClip, Instant::now() - ANSWER);
+    assert_eq!(dvr.finishing(), 0, "an expired request");
+}
+
+#[test]
+fn only_successful_clip_ids_are_retained_across_play() {
+    let mut dvr = Dvr::default();
+    dvr.state(state(State::Recording, Reason::None));
+    assert_eq!(dvr.finishing(), 1);
+    dvr.state(state(State::Armed, Reason::None));
+    let mut result = clip(7, Outcome::Saved, Reason::None);
+    result.clip_id = "../path/file".into();
+    dvr.clip(&result);
+    assert!(dvr.saved.is_empty() && dvr.finishing() == 0);
+    result.clip_id = "clip-1234".into();
+    result.outcome = Outcome::Failed;
+    dvr.clip(&result);
+    assert!(dvr.saved.is_empty());
+    result.outcome = Outcome::Saved;
+    for i in 0..15 {
+        result.clip_id = format!("clip-{i:04}");
+        dvr.clip(&result);
+        dvr.clip(&result);
+    }
+    assert_eq!(dvr.saved.len(), 12);
+    assert_eq!(dvr.saved[0], "clip-0003");
+    assert_eq!(dvr.saved[11], "clip-0014");
+}
+
+#[test]
 fn the_entries_follow_the_host_state() {
     let now = Instant::now();
     let mut dvr = Dvr::default();

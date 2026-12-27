@@ -180,9 +180,11 @@ public class SettingsInteractionTest {
 
             // A bitrate the user picks stays, even when it equals the current size's default.
             for (int chosen : new int[] {45500, PreferenceConfiguration.getDefaultBitrate("1920x1080", "120")}) {
-                android.preference.Preference bitrate = fragment.findPreference(PreferenceConfiguration.BITRATE_PREF_STRING);
-                assertTrue(bitrate.getOnPreferenceChangeListener().onPreferenceChange(bitrate, chosen));
-                prefs.edit().putInt(PreferenceConfiguration.BITRATE_PREF_STRING, chosen).commit();
+                BitrateSeekBarPreference bitrate = (BitrateSeekBarPreference) fragment.findPreference(
+                        PreferenceConfiguration.BITRATE_PREF_STRING);
+                bitrate.onCreateDialogView().findViewWithTag(BitrateSeekBarPreference.Mode.MANUAL).performClick();
+                bitrate.acceptValue(chosen);
+                assertTrue(PreferenceConfiguration.isBitrateUserSet(prefs));
                 choose(fragment, PreferenceConfiguration.RESOLUTION_PREF_STRING, "1280x720");
                 choose(fragment, PreferenceConfiguration.FPS_PREF_STRING, "60");
                 assertEquals(chosen, prefs.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, 0));

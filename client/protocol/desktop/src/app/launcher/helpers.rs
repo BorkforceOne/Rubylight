@@ -344,7 +344,7 @@ impl App {
     /// Cocoa / UIKit delivers a URL opened by Launch Services or Universal Links as an SDL drop event.
     /// Queue it for the same confirmation and certificate checks as a command-line link.
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-    pub(crate) fn take_pairing_url(&self, event: &SDL_Event) -> bool {
+    pub(crate) fn take_pairing_url(&mut self, event: &SDL_Event) -> bool {
         unsafe {
             if SDL_EventType(event.r#type) != SDL_EVENT_DROP_FILE || event.drop.data.is_null() {
                 return false;
@@ -352,6 +352,16 @@ impl App {
             if let Ok(url) = std::ffi::CStr::from_ptr(event.drop.data).to_str()
                 && cli::is_link(url)
             {
+                #[cfg(target_os = "ios")]
+                if crate::iphone::take_widget_link(
+                    url,
+                    self.iphone.in_stream || self.streaming.is_some(),
+                    &self.links,
+                    &mut self.open_play,
+                    &mut self.launcher.dialog,
+                ) {
+                    return true;
+                }
                 self.links.put(url.to_owned());
                 return true;
             }

@@ -7,6 +7,8 @@ use super::*;
 pub enum ConnectFailed {
     /// What to tell the user.
     Message(String),
+    /// The PC no longer lists the selected game. Repeating that launch cannot help.
+    AppMissing(String),
     /// The PC asks the user to confirm closing the running app; the plan launches again with
     /// the answer.
     ConfirmReplace {
@@ -150,6 +152,34 @@ impl Connecting {
     /// What this start was asked to do: a failed start's card makes it again.
     pub fn plan(&self) -> &LaunchPlan {
         &self.plan
+    }
+
+    /// The local pipeline was built after the PC accepted the launch. A video stage
+    /// number alone is ambiguous, and device loss has its own recovery path.
+    pub fn failed_video_rejoin(&self, away: bool) -> Option<LaunchPlan> {
+        if self.interrupt.is_interrupted() || self.plan.join {
+            return None;
+        }
+        let notices = lock(&self.shared.notices);
+        if !notices
+            .iter()
+            .any(|notice| matches!(notice, Notice::DecoderFailed(_)))
+            || notices
+                .iter()
+                .any(|notice| matches!(notice, Notice::RenderDeviceLost(_)))
+        {
+            return None;
+        }
+        drop(notices);
+        automatic_rejoin(
+            &self.plan,
+            self.plan.role(),
+            self.settings.auto_reconnect,
+            away,
+            0,
+            false,
+            false,
+        )
     }
 
     /// Sessions this attempt set aside to stop.
@@ -408,15 +438,22 @@ impl Connecting {
                     app: self.plan.app.id,
                     device,
                 }
+            } else if e.refusal == Some(LaunchFailureKind::AppMissing) {
+                ConnectFailed::AppMissing(e.message)
             } else if expired {
                 ConnectFailed::Message(recovery_gave_up(lock(&self.shared.last_failure).as_deref()))
-            } else if e.asks_replace {
+            } else if e.asks_replace && self.plan.pause_and_play.is_none() {
+                let mut plan = Box::new(self.plan.clone());
+                plan.pause_and_play = lock(&self.shared.pause_offer).take();
                 ConnectFailed::ConfirmReplace {
-                    plan: Box::new(self.plan.clone()),
+                    plan,
                     played: lock(&self.shared.replaces).take(),
                 }
             } else if e.packed_refused {
-                ConnectFailed::PackedRefused(Box::new(self.plan.clone()))
+                // The app already started. The next request resumes it.
+                let mut plan = Box::new(self.plan.clone());
+                plan.pause_and_play = None;
+                ConnectFailed::PackedRefused(plan)
             } else {
                 ConnectFailed::Message(decoder_failed.unwrap_or(e.message))
             }),
@@ -439,8 +476,10 @@ impl Connecting {
     }
 }
 
+#[derive(Default)]
 pub(in crate::stream) struct ConnectError {
     pub(in crate::stream) message: String,
+    pub(in crate::stream) refusal: Option<LaunchFailureKind>,
     pub(in crate::stream) retryable: bool,
     pub(in crate::stream) asks_replace: bool,
     pub(in crate::stream) moved_to: Option<String>,
@@ -448,15 +487,25 @@ pub(in crate::stream) struct ConnectError {
     pub(in crate::stream) cause: Option<&'static str>,
 }
 
+impl ConnectError {
+    pub(super) fn host_refused(code: i32, message: &str, guarded: bool) -> Self {
+        let (kind, message) = nightjar_desktop_config::failure_text::launch_refusal(code, message);
+        if guarded && kind != LaunchFailureKind::AppMissing {
+            return pause_unavailable_text().into();
+        }
+        Self {
+            message,
+            refusal: Some(kind),
+            ..Self::default()
+        }
+    }
+}
+
 impl From<String> for ConnectError {
     fn from(message: String) -> Self {
         Self {
             message,
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..Self::default()
         }
     }
 }

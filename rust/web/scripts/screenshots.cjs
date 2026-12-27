@@ -218,7 +218,7 @@ const replies = {
       now: { streams: 5, minutes: 412, lossy: 48, troubled: 4 }, other: null } },
     back: { tip: { id: 'missed:loss:80000kbps>55000kbps', device: 'Living room TV', missed: true, from_kbps: 55_000, to_kbps: 80_000,
       now: { streams: 3, minutes: 190, lossy: 44, troubled: 3 }, other: { streams: 5, minutes: 412, lossy: 48, troubled: 4 } } },
-    applied: { applied: { device: 'Living room TV', kbps: 55_000 } },
+    applied: { applied: { id: '550c9b95-51af-45ab-8b06-a9d2859809ec', device: 'Living room TV', kbps: 55_000 } },
   }[process.env.SHOT_TIP] },
   '/api/frame-limiter/status': { enabled: false, configured_provider: 'none', active_provider: 'none', resolved_path: '' },
   '/api/power': power(),
@@ -322,7 +322,9 @@ if (['ready', 'streaming', 'paired-now'].includes(home)) {
   replies['/api/power'] = power(true);
 }
 if (home === 'streaming') {
-  replies['/api/session/status'] = { activeSessions: 1, appRunning: true, appName: 'Skybound', paused: false, running: true,
+  metadata.webrtc = { enabled: true, running: true };
+  replies['/api/config'].webrtc_server = 'enabled';
+  replies['/api/session/status'] = { status: true, launch: 'cf6d44cf-b68c-441d-8a3c-00de4cc3b218', activeSessions: 1, appRunning: true, appName: 'Skybound', paused: false, running: true,
     app: { name: 'Skybound', id: 3, uuid: 'steam-620' } };
   replies['/api/rtsp/sessions'] = { status: true, sessions: [liveStream()] };
   replies['/api/privacy-curtain'] = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 };

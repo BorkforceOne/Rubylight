@@ -25,6 +25,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import com.limelight.Game;
 import com.limelight.PcViewLifecycleTest;
 import com.limelight.R;
 import com.limelight.nativeapi.ConsoleRepository;
@@ -33,6 +34,7 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.preferences.GlPreferences;
 import com.limelight.ui.Motion;
+import com.limelight.utils.LaunchSource;
 
 import org.junit.After;
 import org.junit.Before;
@@ -291,6 +293,25 @@ public class CoverGlideTest {
         page.pause();
         assertFalse(CoverGlide.gliding());
         assertEquals(1f, stage(opened).cover().getTransitionAlpha(), 0f);
+    }
+
+    @Test
+    public void oneStreamCanTakeItsOwnArtAndReturnToItWithOrWithoutMotion() {
+        GameDetailShellTest.Detail page = open(press(portal));
+        frames(24);
+        Bitmap art = Bitmap.createBitmap(96, 144, Bitmap.Config.ARGB_8888);
+        stage(page).launchArt = new GameLaunchArt(StagePicture.Subject.of(portal), art);
+        Intent stream = new Intent().putExtra(Game.EXTRA_APP_ID, portal.appId)
+                .putExtra(Game.EXTRA_PC_UUID, portal.hostUuid);
+        assertNull(GameLaunchArt.open(page, stream, LaunchSource.RECOVERY));
+        assertNull(GameLaunchArt.open(page, new Intent(stream).putExtra(Game.EXTRA_PC_UUID, "other"), LaunchSource.CONSOLE_PLAY));
+        assertNotNull(GameLaunchArt.open(page, stream, LaunchSource.CONSOLE_PLAY));
+        assertNull(GameLaunchArt.take(new Intent(stream).putExtra(Game.EXTRA_APP_ID, portal.appId + 1)));
+        assertEquals(art, GameLaunchArt.take(stream));
+        assertNull("an internal handoff has no second entrance", GameLaunchArt.take(stream));
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putString(Motion.REDUCE_MOTION, Motion.REDUCE).commit();
+        assertNull("no scale-up", GameLaunchArt.open(page, stream, LaunchSource.CONSOLE_RESUME));
+        assertEquals("the art is still there", art, GameLaunchArt.take(stream));
     }
 
     @Test

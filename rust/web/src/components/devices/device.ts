@@ -1,4 +1,5 @@
 // Paired-device permissions and the editable form of a device's settings.
+import { showField, storeField } from '../../lib/stream-units';
 import type { Tristate } from '../TristateField.svelte';
 import { PERM, PERM_ALL, type Client } from '../../lib/api';
 import { joinsCoop, storedCoopJoin } from '../../lib/coop-view';
@@ -138,7 +139,7 @@ function choice(value: unknown, allowed: { value: string }[]): string {
 /** The host reads WIDTHxHEIGHTxREFRESH, with up to three decimals in the refresh. */
 export function validDisplayMode(value: string): boolean {
   if (value.trim() === '') return true;
-  const match = /^\s*(\d{1,5})[xX](\d{1,5})[xX](\d{1,4}(?:\.\d{1,3})?)\s*$/.exec(value);
+  const match = /^\s*(\d{1,5})[xX](\d{1,5})[xX](\d{1,4}(?:\.\d{1,3})?)\s*$/.exec(storeField('display_mode', value));
   if (!match) return false;
   const [width, height, rate] = [Number(match[1]), Number(match[2]), Number(match[3])];
   return width >= 1 && width <= 16384 && height >= 1 && height <= 16384 && rate >= 1 && rate <= 1000;
@@ -325,7 +326,7 @@ export function toDraft(client: Client): Draft {
     enabled: flag(client.enabled) !== false,
     perm: client.perm & PERM_ALL,
     output_name_override: text(client.output_name_override),
-    display_mode: text(client.display_mode),
+    display_mode: showField('display_mode', text(client.display_mode)),
     always_use_virtual_display: flag(client.always_use_virtual_display) === true,
     remember_display_mode: flag(client.remember_display_mode) === true,
     remembered_resolution: text(client.remembered_resolution),
@@ -435,7 +436,7 @@ function serialise(draft: Draft): Changes {
     enabled: draft.enabled,
     perm: draft.perm,
     output_name_override: draft.output_name_override || null,
-    display_mode: draft.display_mode.trim() || null,
+    display_mode: storeField('display_mode', draft.display_mode.trim()) || null,
     always_use_virtual_display: draft.always_use_virtual_display,
     remember_display_mode: draft.remember_display_mode,
     // Turning it off forgets the kept resolution and scale.

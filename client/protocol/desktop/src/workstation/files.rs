@@ -128,11 +128,11 @@ pub fn open_and_hash_local_file(
         .metadata()
         .map_err(|_| en("Could not inspect the selected file.").to_owned())?;
     if !meta.is_file() {
-        return Err(en("Only regular files can be uploaded to a workstation share.").to_owned());
+        return Err(en("Choose a regular file to upload to Work.").to_owned());
     }
     let expected_size = meta.len();
     if expected_size > MAX_FILE_SIZE_BYTES {
-        return Err(en("The selected file exceeds the 16 GiB workstation limit.").to_owned());
+        return Err(en("The file exceeds the 16 GiB limit for Work.").to_owned());
     }
     let mut hasher = StreamingSha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -153,7 +153,7 @@ pub fn open_and_hash_local_file(
         read_total = read_total.saturating_add(n as u64);
         if read_total > MAX_FILE_SIZE_BYTES {
             volatile_zero_bytes(&mut buf);
-            return Err(en("The selected file exceeds the 16 GiB workstation limit.").to_owned());
+            return Err(en("The file exceeds the 16 GiB limit for Work.").to_owned());
         }
     }
     volatile_zero_bytes(&mut buf);
@@ -325,10 +325,7 @@ impl StagingReservation {
                 .checked_add(bytes)
                 .ok_or_else(|| en("Insufficient staging space for this download.").to_owned())?;
             if next > MAX_AGGREGATE_STAGING_BYTES {
-                return Err(
-                    en("Insufficient staging space: aggregate workstation download staging limit reached.")
-                        .to_owned(),
-                );
+                return Err(en("Finish another download before starting this one.").to_owned());
             }
             match ACTIVE_STAGING_BYTES.compare_exchange_weak(
                 current,
@@ -377,7 +374,7 @@ fn staging_root_candidate() -> PathBuf {
 pub fn prepare_private_staging_dir(dir: &Path) -> Result<PathBuf, String> {
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent).map_err(|_| {
-            en("Could not create parent directory for workstation staging.").to_owned()
+            en("Nightjar couldn’t create a temporary folder for this transfer.").to_owned()
         })?;
     }
     // POSIX/Unix owner-private 0700 directory creation & ownership verification.
@@ -496,9 +493,7 @@ pub fn create_private_staging_file(
     if let Some(avail) = available_disk_space(&dir)
         && avail < expected_bytes.saturating_add(MIN_FREE_SPACE_HEADROOM_BYTES)
     {
-        return Err(
-            en("Insufficient free disk space to stage this workstation download.").to_owned(),
-        );
+        return Err(en("There isn’t enough free space for this download.").to_owned());
     }
     let pid = std::process::id();
     for _ in 0..32 {
@@ -2125,10 +2120,7 @@ fn run_worker_task(task: WorkerTask, tx: &Sender<WorkFilesWorkerEvent>) {
                     local_file: None,
                     size: 0,
                     sha256: [0; 32],
-                    result: Err(en(
-                        "The selected filename is not permitted by workstation policy.",
-                    )
-                    .to_owned()),
+                    result: Err(en("The PC doesn’t allow that filename in Work.").to_owned()),
                 });
                 return;
             };
@@ -2206,10 +2198,7 @@ fn run_worker_task(task: WorkerTask, tx: &Sender<WorkFilesWorkerEvent>) {
                     local_file: None,
                     size: 0,
                     sha256: [0; 32],
-                    result: Err(en(
-                        "The selected filename is not permitted by workstation policy.",
-                    )
-                    .to_owned()),
+                    result: Err(en("The PC doesn’t allow that filename in Work.").to_owned()),
                 });
                 return;
             };
@@ -2306,20 +2295,14 @@ fn describe_files_http_error(error: &nightjar_core::http::Error) -> String {
         Error::Tls(_) => en("Secure connection to the PC failed.").into(),
         Error::CertificateMismatch => crate::hosts::ANOTHER_PC_ANSWERS.into(),
         Error::Status { code: 401, .. } | Error::NotPaired => en("This PC is not paired.").into(),
-        Error::Status { code: 403, .. } => {
-            en("This device does not have permission for workstation files.").into()
-        }
+        Error::Status { code: 403, .. } => en("This device can’t access files in Work.").into(),
         Error::Status { .. } | Error::OtherAccount { .. } => {
             en("The host rejected the files request.").into()
         }
-        Error::NotFound(_) => en("Workstation files are not available on this host.").into(),
+        Error::NotFound(_) => en("Work files aren’t available on this PC.").into(),
         Error::Api { status: 401, .. } => en("This PC is not paired.").into(),
-        Error::Api { status: 403, .. } => {
-            en("This device does not have permission for workstation files.").into()
-        }
-        Error::Api { status: 404, .. } => {
-            en("Workstation files are not available on this host.").into()
-        }
+        Error::Api { status: 403, .. } => en("This device can’t access files in Work.").into(),
+        Error::Api { status: 404, .. } => en("Work files aren’t available on this PC.").into(),
         Error::Api { .. } => en("The host rejected the files request.").into(),
         Error::Malformed(_) => en("The host returned an invalid files response.").into(),
         Error::InvalidIdentity(_) => en("Client identity or paired PC is unavailable.").into(),
@@ -2799,10 +2782,7 @@ mod tests {
             )),
         });
         assert!(!api_403.contains("raw 403 detail"));
-        assert_eq!(
-            api_403,
-            en("This device does not have permission for workstation files.")
-        );
+        assert_eq!(api_403, en("This device can’t access files in Work."));
     }
 
     #[test]

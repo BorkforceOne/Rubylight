@@ -122,6 +122,103 @@ async fn close_game_needs_host_control_and_ends_the_game() {
 }
 
 #[tokio::test]
+async fn targeted_quit_checks_host_control_and_the_same_running_game() {
+    let s = Setup::new();
+    let _stream = s.streaming();
+    let (id, generation) = {
+        let game = s.host().current_app.lock().unwrap();
+        let game = game.as_ref().unwrap();
+        (game.id, game.generation.clone())
+    };
+    let path = format!("{PREFIX}/session/quit-game");
+    let call = |body: String| {
+        send(
+            &s.f,
+            true,
+            &s.connection,
+            "POST",
+            &path,
+            Some("application/json"),
+            body,
+        )
+    };
+    let body = |returns: u64| {
+        serde_json::json!({
+            "app_id": id, "generation": generation, "returns": returns
+        })
+        .to_string()
+    };
+    call("{}".into()).await.assert_error(400, "invalid_request");
+    call(body(0))
+        .await
+        .assert_error(403, "host_control_required");
+    s.host_control(true);
+    call(body(1)).await.assert_error(409, "no_session");
+    assert_eq!(s.state(), SessionState::Streaming);
+    assert!(s.game_running());
+    let closed = call(body(0)).await.session();
+    assert_eq!(closed.state, SessionState::Idle);
+    assert!(!closed.game_running);
+    assert_eq!(s.displays(), 0);
+    call(body(0)).await.assert_error(409, "no_session");
+}
+
+#[tokio::test]
+async fn targeted_quit_and_restore_use_the_same_launch_but_restore_needs_only_launch() {
+    use rubylight_native_api::session::GameTarget;
+    let s = Setup::new();
+    let _stream = s.streaming();
+    let foreground = || {
+        let game = s.host().current_app.lock().unwrap();
+        s.host().foreground_target(game.as_ref().unwrap())
+    };
+    let path = format!("{PREFIX}/session/restore-pc");
+    let call = |target: &GameTarget| {
+        send(
+            &s.f,
+            true,
+            &s.connection,
+            "POST",
+            &path,
+            Some("application/json"),
+            serde_json::to_string(target).unwrap(),
+        )
+    };
+    let first = foreground();
+    call(&GameTarget::for_stream(first.app_id, &first.generation))
+        .await
+        .assert_error(400, "invalid_request");
+    s.host().paired.write().unwrap().clients[0].perm = VIEW_BIT;
+    call(&first).await.assert_error(403, "permission_required");
+    s.host().paired.write().unwrap().clients[0].perm = LAUNCH;
+    // The same owner restarted the same title before its earlier request arrived.
+    s.run_game();
+    let current = foreground();
+    assert_ne!(first.generation, current.generation);
+    call(&first).await.assert_error(409, "no_session");
+    let other = other_device(&s.f, LAUNCH, true);
+    send(
+        &s.f,
+        true,
+        &other,
+        "POST",
+        &path,
+        Some("application/json"),
+        serde_json::to_string(&current).unwrap(),
+    )
+    .await
+    .assert_error(409, "not_session_owner");
+    assert_eq!(s.state(), SessionState::Streaming);
+    assert_eq!(s.displays(), 1);
+    let response = call(&current).await;
+    assert_eq!(response.headers[header::CACHE_CONTROL], "no-store");
+    let restored = response.session();
+    assert_eq!(restored.state, SessionState::Idle);
+    assert!(restored.game_running && s.game_running());
+    assert_eq!(s.displays(), 0);
+}
+
+#[tokio::test]
 async fn close_game_also_closes_a_game_that_end_left_running() {
     let s = Setup::new();
     s.host_control(true);

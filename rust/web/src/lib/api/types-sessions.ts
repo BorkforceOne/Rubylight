@@ -87,6 +87,8 @@ export interface StutterReport {
 }
 export type Role = 'stream' | 'remote_monitor' | 'input_only';
 export interface StreamSession {
+  /** Browser tabs signed in as the same user share a single console device. */
+  console?: boolean;
   /** The guest id when this stream joined another device's game as a guest (`/api/session-guests`). */
   guest?: number | null;
   encoder: string;
@@ -255,19 +257,20 @@ export interface StreamTip {
   id: string;
   device: string;
   missed: boolean;
+  automatic?: boolean;
   from_kbps: number;
   to_kbps: number;
   now: StreamTipSide;
   /** The streams at `to_kbps`, when there were any. */
   other: StreamTipSide | null;
 }
-export type StreamTipAnswer = 'accept' | 'dismiss';
+export type StreamTipAnswer = 'accept' | 'dismiss' | 'auto';
 /** `GET /api/advice`: at most one of the two. */
 export interface StreamTipState {
   status: true;
   tip: StreamTip | null;
-  /** The limit set on a tip, while it can be undone and until OK. */
-  applied: { device: string; kbps: number } | null;
+  /** Undo and OK use the ID of this change, even if the same tip comes back. */
+  applied: { id: string; device: string; kbps: number; automatic?: boolean } | null;
 }
 
 export interface SessionStatus {
@@ -279,8 +282,10 @@ export interface SessionStatus {
   running: boolean;
   /** `uuid` is the library app that runs; null for one that is no longer in the library. */
   app: { name: string; id: number; uuid?: string | null } | null;
-  /** Names this start of the app, for quitting that one and no later one. */
+  /** Opaque confirmation for Quit, renewed when a parked game returns. */
   launch?: string | null;
+  /** Identifies the running process for Continue here and Pause and play. */
+  generation?: string | null;
   /** Only while an AI assistant waits for access or for an answer to its suggestion. */
   assistantWaiting?: true;
   /** An AI assistant has access right now. */
@@ -300,6 +305,8 @@ export interface QuickSuspendStatus {
   suspended_count: number;
   suspended_since_unix_ms?: number | null;
   suspended_by?: string | null;
+  /** Identifies this start of the game while it can be kept paused. */
+  pause_and_play?: string;
 }
 export interface DisplayDevice {
   device_id: string;

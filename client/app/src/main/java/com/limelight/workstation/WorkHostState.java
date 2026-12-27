@@ -409,6 +409,7 @@ public final class WorkHostState {
     /** The questions after a lost connection come at once, 2 s later and 4 s after that, each once the one before has failed. */
     private static final int END_UNANSWERED_MOST = 3;
     private static final int MAX_INVITEE_ROWS = 128;
+    // Exact English wire messages from older PCs that omit the refusal code.
     private static final String NO_WINDOW_AT_START =
             "Work didn't start, because its program opened no window that can be shown. Try again.";
     private static final String NO_WINDOW_RIGHT_NOW =
@@ -745,7 +746,7 @@ public final class WorkHostState {
     public enum ResourceProfile {
         BALANCED("Balanced"),
         PROTECT_LOCAL_GAMING("Protect local gaming"),
-        WORKSTATION_PRIORITY("Workstation priority"),
+        WORKSTATION_PRIORITY("Work priority"),
         CUSTOM("Custom");
 
         public final String label;
@@ -1609,7 +1610,7 @@ public final class WorkHostState {
         if (!canEnterFullDesktop()) return;
         if (!viewers.isEmpty()) {
             failLocal("presentation", text("ws_err_full_desktop_viewers_confirm",
-                    "Disconnect viewers before switching to full desktop."));
+                    "Remove viewers before sharing the full desktop."));
             return;
         }
         switchPresentation(PresentationKind.FULL_DESKTOP, false, Collections.<Long>emptyList(),
@@ -1639,12 +1640,12 @@ public final class WorkHostState {
         }
         if (!grants.control || "viewer".equals(role)) {
             failLocal("presentation", text("ws_err_full_desktop_controller_only",
-                    "Only the workstation controller can switch to full desktop."));
+                    "Only the device in control can show the full desktop."));
             return false;
         }
         if (!hasAttachment() || currentIdentity == null) {
             failLocal("presentation", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return false;
         }
         return true;
@@ -1682,7 +1683,7 @@ public final class WorkHostState {
                 refreshViewers();
             }
             failLocal("presentation", text("ws_err_full_desktop_audience_changed",
-                    "Viewers changed before confirmation; review the updated audience and try again."));
+                    "The viewers changed before you confirmed who can watch."));
             return;
         }
         switchPresentation(PresentationKind.FULL_DESKTOP, true, Collections.<Long>emptyList(),
@@ -1703,7 +1704,7 @@ public final class WorkHostState {
         if (!canEnterFullDesktop()) return;
         if (viewerVisitIds == null || viewerVisitIds.isEmpty()) {
             failLocal("presentation", text("ws_err_full_desktop_viewers_confirm",
-                    "Disconnect viewers before switching to full desktop."));
+                    "Remove viewers before sharing the full desktop."));
             return;
         }
         Set<Long> unique = new LinkedHashSet<>();
@@ -1728,7 +1729,7 @@ public final class WorkHostState {
                 refreshViewers();
             }
             failLocal("presentation", text("ws_err_full_desktop_audience_changed",
-                    "Viewers changed before confirmation; review the updated audience and try again."));
+                    "The viewers changed before you confirmed who can watch."));
             return;
         }
         switchPresentation(PresentationKind.FULL_DESKTOP, false, new ArrayList<>(unique),
@@ -1746,7 +1747,7 @@ public final class WorkHostState {
             if (!canEnterFullDesktop()) return;
         } else if (!hasAttachment() || currentIdentity == null) {
             failLocal("presentation", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (fullDesktopTransitionInFlight || pendingPresentation != null) {
@@ -1930,7 +1931,7 @@ public final class WorkHostState {
             }
             lastMessage = pending.disconnectViewers
                     ? text("ws_msg_switched_desktop_disconnected",
-                            "Disconnected viewers and switched to full desktop presentation.")
+                            "Removed viewers and switched to the full desktop.")
                     : text("ws_msg_switched_desktop",
                             "Switched to full desktop presentation.");
         } else {
@@ -2098,11 +2099,11 @@ public final class WorkHostState {
             if (handoff) discardRetainedResumeState();
             lastError = null;
             lastMessage = handoff ? text("ws_msg_handed_off", "Control handed off.")
-                    : text("ws_msg_disconnected", "Disconnected; work keeps running.");
+                    : text("ws_msg_disconnected", "Work is still running on the PC.");
         } else if (isEnding()) {
             // The PC hangs up first and then signs Work out.
             endUnanswered = 0;
-            lastMessage = text("ws_msg_ending", "Ending the workstation…");
+            lastMessage = text("ws_msg_ending", "Signing out of Work…");
         } else {
             sayConnectionLost();
         }
@@ -2112,7 +2113,7 @@ public final class WorkHostState {
 
     private void sayConnectionLost() {
         lastMessage = text("ws_msg_connection_lost_resume",
-                "Connection lost. Resume to reconnect.");
+                "Resume to reconnect to Work.");
     }
 
     public void releaseLocalInput() {
@@ -2200,12 +2201,12 @@ public final class WorkHostState {
         }
         if (!hasAttachment()) {
             failLocal("file offer", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return false;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("file offer", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return false;
         }
         if (hasActiveFileTransfer()) {
@@ -2279,13 +2280,13 @@ public final class WorkHostState {
         }
         if (!hasAttachment()) {
             deleteQuietly(stagingPath);
-            failLocal("upload", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("upload", text("ws_err_connect_first", "Connect to Work first."));
             return false;
         }
         if (!hasLiveControlAttachment()) {
             deleteQuietly(stagingPath);
             failLocal("upload", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return false;
         }
         if (!grants.canClipboardWrite()) {
@@ -2343,12 +2344,12 @@ public final class WorkHostState {
         }
         if (!hasAttachment()) {
             failLocal("file transfer", text("ws_err_resume_needs_session",
-                    "Resume requires an attached workstation."));
+                    "Connect to Work to resume your download."));
             return false;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("file transfer", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return false;
         }
         if (!canResumeTransfer(matched)) {
@@ -2566,7 +2567,7 @@ public final class WorkHostState {
         if (!hasLiveControlAttachment()) {
             throw new NativeApiException(NativeApiException.Kind.UNAVAILABLE,
                     text("ws_err_control_unavailable",
-                            "Workstation control is not advertised or is unavailable on this host."));
+                            "This PC can’t offer Work control right now."));
         }
         if (clipboard) {
             if (upload) {
@@ -2607,12 +2608,12 @@ public final class WorkHostState {
         final long gen = generation != 0 ? generation : 1;
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
-            failLocal("files", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("files", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("files", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         if (!grants.canFilesRead() && !grants.canFilesWrite()) {
@@ -2626,7 +2627,7 @@ public final class WorkHostState {
             if (!hasLiveControlAttachment()) {
                 throw new NativeApiException(NativeApiException.Kind.UNAVAILABLE,
                         text("ws_err_control_unavailable",
-                                "Workstation control is not advertised or is unavailable on this host."));
+                                "This PC can’t offer Work control right now."));
             }
             if (!grants.canFilesRead() && !grants.canFilesWrite()) {
                 throw new NativeApiException(NativeApiException.Kind.UNAVAILABLE,
@@ -2645,12 +2646,12 @@ public final class WorkHostState {
     public void openShare(@NonNull NativeWorkstation.ShareSummary share) {
         if (share == null) return;
         if (!hasAttachment()) {
-            failLocal("files", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("files", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("files", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         if (!grants.canFilesRead()) {
@@ -2725,12 +2726,12 @@ public final class WorkHostState {
         final long gen = generation != 0 ? generation : 1;
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
-            failLocal("files", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("files", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("files", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         if (!grants.canFilesRead()) {
@@ -2799,12 +2800,12 @@ public final class WorkHostState {
         final long gen = generation != 0 ? generation : 1;
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
-            failLocal("download", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("download", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("download", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         if (hasActiveFileTransfer()) {
@@ -2851,7 +2852,7 @@ public final class WorkHostState {
             }
             if (!hasLiveControlAttachment()) {
                 failLocal("download", text("ws_err_control_unavailable",
-                        "Workstation control is not advertised or is unavailable on this host."));
+                        "This PC can’t offer Work control right now."));
                 return;
             }
             if (!capabilities.filesDownload || !grants.canFilesRead()) {
@@ -2885,13 +2886,13 @@ public final class WorkHostState {
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
             deleteQuietly(stagingPath);
-            failLocal("upload", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("upload", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             deleteQuietly(stagingPath);
             failLocal("upload", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         if (hasActiveFileTransfer()) {
@@ -2938,7 +2939,7 @@ public final class WorkHostState {
                     if (!hasLiveControlAttachment()) {
                         deleteQuietly(stagingPath);
                         failLocal("upload", text("ws_err_control_unavailable",
-                                "Workstation control is not advertised or is unavailable on this host."));
+                                "This PC can’t offer Work control right now."));
                         return;
                     }
                     if (!grants.canFilesWrite()) {
@@ -3157,7 +3158,7 @@ public final class WorkHostState {
             } catch (RuntimeException error) {
                 NativeApiException wrapped = new NativeApiException(
                         NativeApiException.Kind.MALFORMED,
-                        error.getMessage() == null ? "Invalid workstation reply"
+                        error.getMessage() == null ? "The PC sent an unreadable reply."
                                 : error.getMessage());
                 main.execute(() -> {
                     if (request != latestAttachRequest || attachmentEpoch != expectedEpoch) return;
@@ -3176,7 +3177,7 @@ public final class WorkHostState {
     void releaseControl(@Nullable AttachmentIdentity confirmed) {
         if (!matchesAttachment(confirmed) || !canReleaseControl()) {
             failLocal("handoff", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         handoff();
@@ -3186,7 +3187,7 @@ public final class WorkHostState {
     public void handoff() {
         if ((hasAttachment() && !canReleaseControl()) || (hasStatus && !grants.control)) {
             failLocal("handoff", text("ws_err_control_unavailable",
-                    "Workstation control is not advertised or is unavailable on this host."));
+                    "This PC can’t offer Work control right now."));
             return;
         }
         final String attachment = attachmentToken;
@@ -3212,7 +3213,7 @@ public final class WorkHostState {
     public void disconnect() {
         final String attachment = attachmentToken;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("disconnect", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("disconnect", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         latestAttachRequest = 0;
@@ -3228,7 +3229,7 @@ public final class WorkHostState {
     public void restart(boolean confirmRestart) {
         final String attachment = attachmentToken;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("restart", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("restart", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3242,7 +3243,7 @@ public final class WorkHostState {
     public void end(boolean confirmEnd) {
         final String attachment = attachmentToken;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("end", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("end", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         latestAttachRequest = 0;
@@ -3250,7 +3251,7 @@ public final class WorkHostState {
         final long gen = generation != 0 ? generation : 1;
         leave("end");
         lastError = null;
-        lastMessage = text("ws_msg_ending", "Ending the workstation…");
+        lastMessage = text("ws_msg_ending", "Signing out of Work…");
         notifyChanged();
         run("end", () -> client.workstationSession(NativeWorkstation.SessionRequest.end(
                 attachment, gen, request, generation, revision, confirmEnd)),
@@ -3267,7 +3268,7 @@ public final class WorkHostState {
         if (owner == null || attachment == null || attachment.isEmpty()
                 || !matchesAttachment(owner)) {
             failLocal("viewers", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (pendingViewerRequest != 0) return;
@@ -3296,7 +3297,7 @@ public final class WorkHostState {
     public void inviteViewer(@Nullable Invitee invitee) {
         if (invitee == null) {
             failLocal("invite viewer", text("ws_err_viewers_stale",
-                    "That viewer list changed. Refresh and try again."));
+                    "The list of viewers has changed."));
             return;
         }
         inviteViewer(invitee.device);
@@ -3308,24 +3309,24 @@ public final class WorkHostState {
         if (owner == null || attachment == null || attachment.isEmpty()
                 || !matchesAttachment(owner)) {
             failLocal("invite viewer", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("invite viewer", text("ws_err_viewers_controller_only",
-                    "Only the active controller can manage viewers."));
+                    "Only the device in control can manage viewers."));
             return;
         }
         if (device == null || device.isEmpty()
                 || device.length() > MAX_INVITEE_DEVICE_LENGTH) {
             failLocal("invite viewer", text("ws_err_viewers_stale",
-                    "That viewer list changed. Refresh and try again."));
+                    "The list of viewers has changed."));
             return;
         }
         final Invitee target = findInvitee(device);
         if (target == null) {
             failLocal("invite viewer", text("ws_err_viewers_stale",
-                    "That viewer list changed. Refresh and try again."));
+                    "The list of viewers has changed."));
             return;
         }
         if (target.invited) {
@@ -3362,17 +3363,17 @@ public final class WorkHostState {
         if (owner == null || attachment == null || attachment.isEmpty()
                 || !matchesAttachment(owner)) {
             failLocal("remove viewer", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (!hasLiveControlAttachment()) {
             failLocal("remove viewer", text("ws_err_viewers_controller_only",
-                    "Only the active controller can manage viewers."));
+                    "Only the device in control can manage viewers."));
             return;
         }
         if (visit == 0L || !hasViewerVisit(visit)) {
             failLocal("remove viewer", text("ws_err_viewers_stale",
-                    "That viewer list changed. Refresh and try again."));
+                    "The list of viewers has changed."));
             return;
         }
         if (pendingViewerRequest != 0) return;
@@ -3469,7 +3470,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("displays", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("displays", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3487,7 +3488,7 @@ public final class WorkHostState {
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
             failLocal("apply displays", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (next == null || next.isEmpty()) {
@@ -3497,7 +3498,7 @@ public final class WorkHostState {
         }
         if (next.size() > 1) {
             failLocal("apply displays", text("ws_err_single_virtual_monitor",
-                    "Rubylight 8.0 supports one virtual monitor; extra monitors are not available."));
+                    "This PC supports one virtual display."));
             return;
         }
         Display panel = next.get(0);
@@ -3518,7 +3519,7 @@ public final class WorkHostState {
         }
         if (!panel.primary || panel.x != 0 || panel.y != 0) {
             failLocal("apply displays", text("ws_err_display_primary_origin",
-                    "The virtual monitor must remain primary at (0, 0)."));
+                    "Keep the virtual display as the main display at (0, 0)."));
             return;
         }
         if (!isValidOrientation(panel.orientation)) {
@@ -3604,7 +3605,7 @@ public final class WorkHostState {
         final AttachmentIdentity bound = currentIdentity;
         if (attachment == null || attachment.isEmpty() || bound == null) {
             failLocal("match display", text("ws_err_connect_first",
-                    "Connect to the workstation first."));
+                    "Connect to Work first."));
             return;
         }
         if (!chosen) {
@@ -3657,7 +3658,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("apps", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("apps", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3719,7 +3720,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("launch app", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("launch app", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3738,7 +3739,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("close window", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("close window", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3756,7 +3757,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("transfer app", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("transfer app", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3776,7 +3777,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("manage", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("manage", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3793,7 +3794,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("peripherals", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("peripherals", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3814,7 +3815,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("terminal", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("terminal", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3823,7 +3824,7 @@ public final class WorkHostState {
                 json -> {
                     parseManage(json);
                     lastMessage = text("ws_msg_terminal_opened",
-                            "Terminal opened in the workstation.");
+                            "Opened a terminal in Work.");
                     notifyChanged();
                 });
     }
@@ -3832,7 +3833,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("terminate process", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("terminate process", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3859,7 +3860,7 @@ public final class WorkHostState {
         final String attachment = attachmentToken;
         final long gen = generation != 0 ? generation : 1;
         if (attachment == null || attachment.isEmpty()) {
-            failLocal("peripheral", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("peripheral", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         final long request = nextRequestId();
@@ -3903,7 +3904,7 @@ public final class WorkHostState {
         final AttachmentIdentity owner = currentAttachmentIdentity();
         final String attachment = attachmentToken;
         if (owner == null || attachment == null) {
-            failLocal("browser grant", text("ws_err_connect_first", "Connect to the workstation first."));
+            failLocal("browser grant", text("ws_err_connect_first", "Connect to Work first."));
             return;
         }
         if (browserRequestPending()) return;
@@ -3984,7 +3985,7 @@ public final class WorkHostState {
 
     private String browserErrorMessage() {
         return text("ws_browser_error",
-                "Could not update browser access. Check the connection and try again.");
+                "Couldn’t update browser access.");
     }
 
     // ------------------------------------------------------------------
@@ -4025,7 +4026,7 @@ public final class WorkHostState {
             } catch (RuntimeException error) {
                 NativeApiException wrapped = new NativeApiException(
                         NativeApiException.Kind.MALFORMED,
-                        error.getMessage() == null ? "Invalid workstation reply" : error.getMessage());
+                        error.getMessage() == null ? "The PC sent an unreadable reply." : error.getMessage());
                 main.execute(() -> {
                     if (onAbortOrError != null) onAbortOrError.run();
                     if (expected != null && !matchesAttachment(expected)) return;
@@ -4082,7 +4083,7 @@ public final class WorkHostState {
         if (!("status".equals(action) && isLossOpen()
                 && error.getKind() == NativeApiException.Kind.NETWORK)) {
             lastError = error.getMessage() == null
-                    ? text("ws_err_action_failed", "Workstation action failed.")
+                    ? text("ws_err_action_failed", "Work couldn’t complete that request.")
                     : error.getMessage();
             lastMessage = null;
         } else if (isEnding() && ++endUnanswered >= END_UNANSWERED_MOST) {
@@ -4221,7 +4222,7 @@ public final class WorkHostState {
             if ("disconnect".equals(action)) {
                 phase = "detached";
                 lastMessage = text("ws_msg_disconnected",
-                        "Disconnected; work keeps running.");
+                        "Work is still running on the PC.");
             } else if ("handoff".equals(action)) {
                 if (callerRelease) {
                     phase = "detached";
@@ -4231,15 +4232,15 @@ public final class WorkHostState {
                 lastMessage = text("ws_msg_handed_off", "Control handed off.");
             } else if ("end".equals(action)) {
                 phase = "ended";
-                lastMessage = text("ws_msg_ended", "Workstation ended.");
+                lastMessage = text("ws_msg_ended", "Signed out of Work.");
             } else if ("restart".equals(action)) {
-                lastMessage = text("ws_msg_restarting", "Workstation restarting its apps.");
+                lastMessage = text("ws_msg_restarting", "Restarting Work apps…");
             } else if ("resume".equals(action)) {
-                lastMessage = text("ws_msg_resumed", "Resumed the workstation.");
+                lastMessage = text("ws_msg_resumed", "Resumed Work.");
             } else if ("watch".equals(action)) {
-                lastMessage = text("ws_msg_watching", "Watching the workstation.");
+                lastMessage = text("ws_msg_watching", "Viewing Work.");
             } else {
-                lastMessage = text("ws_msg_started", "Started the workstation.");
+                lastMessage = text("ws_msg_started", "Started Work.");
             }
         } else if (reply.isRefused()) {
             if ("end".equals(action)) ending = false;
@@ -4353,12 +4354,12 @@ public final class WorkHostState {
         // The PC answers an End at once; its status says when the sign-out is over.
         if (pcEnding) {
             ending = true;
-            lastMessage = text("ws_msg_ending", "Ending the workstation…");
+            lastMessage = text("ws_msg_ending", "Signing out of Work…");
             return;
         }
         boolean ended = "ended".equals(phase);
         if (ended && (ending || offeredToResume)) {
-            lastMessage = text("ws_msg_ended", "Workstation ended.");
+            lastMessage = text("ws_msg_ended", "Signed out of Work.");
         } else if (!ending || isLossOpen() || hasAttachment() && "active".equals(phase)) {
             return;
         } else if ("detached".equals(phase)) {

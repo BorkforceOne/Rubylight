@@ -13,7 +13,7 @@
     <string name="console_favourite_remove">Retirer des favoris</string>
     <string name="console_favourite_description">Favori</string>
     <string name="console_badge_running">En cours</string>
-    <string name="console_badge_suspended">Suspendu</string>
+    <string name="console_badge_suspended">En pause</string>
     <string name="console_card_on_host">Sur %1$s</string>
     <string name="console_card_on_hosts">Sur %1$d PC</string>
     <string name="console_host_games">Jeux : %1$d</string>
@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">Aller aux PC</string>
     <string name="console_detail_profile">Paramètres du stream</string>
     <string name="console_detail_replaces">%1$s est en cours. Lancer ce jeu le quittera.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbit/s</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">Joués récemment</string>
     <string name="console_row_other">Autres applications</string>
@@ -66,7 +66,7 @@
     <string name="console_pc_off_title">PC inaccessible</string>
     <string name="console_host_cached_games">Jeux enregistrés : %1$d</string>
     <string name="console_running_on">En cours sur %1$s</string>
-    <string name="console_suspended_on">Suspendu sur %1$s</string>
+    <string name="console_suspended_on">En pause sur %1$s</string>
     <string name="console_played_time">%1$s de jeu</string>
     <string name="game_update_waiting">Mise à jour en attente</string>
     <string name="game_update_waiting_size">Mise à jour en attente, %1$s</string>
@@ -77,4 +77,12 @@
     <string name="game_update_now">Mettre à jour</string>
     <string name="game_update_asked">Demande envoyée à %1$s : mettre à jour %2$s</string>
     <string name="game_update_failed">Impossible de mettre à jour %1$s</string>
+    <string name="game_pause_play">Mettre en pause et jouer</string>
+    <string name="home_playing_on">En cours sur %1$s</string>
+    <string name="game_pause_play_message">Mettre %1$s en pause et lancer %2$s ? Vous pourrez revenir à %1$s plus tard.</string>
+    <string name="game_new_clips">Nouveaux clips</string>
+    <string name="game_share">Partager</string>
+    <string name="game_info_steam_get">Obtenir les infos du jeu sur Steam</string>
+    <string name="game_info_steam_disclosure">L’identifiant du jeu sera envoyé à Steam.</string>
+    <string name="game_info_steam_unavailable">Steam n’a pas pu fournir de détails sur ce jeu.</string>
 </resources>

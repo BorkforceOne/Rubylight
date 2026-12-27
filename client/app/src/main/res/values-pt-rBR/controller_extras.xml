@@ -64,7 +64,7 @@
     <string name="controller_test_rumble_try_failed">O Nightjar não encontrou uma forma de fazer este controle vibrar. A vibração dele continua desativada.</string>
     <string name="controller_test_rumble_try_not_felt">A vibração deste controle continua desativada. Se a intensidade ajustada no próprio controle estiver em 0, aumente-a e tente de novo.</string>
     <string name="controller_test_rumble_forget">Desativar a vibração de novo</string>
-    <string name="controller_test_rumble_try_left">O controle se desconectou enquanto o Nightjar testava a vibração. Se ele não voltar sozinho, conecte-o de novo. Depois, escolha “Testar a vibração” mais uma vez.</string>
+    <string name="controller_test_rumble_try_left">O controle perdeu a conexão durante o teste de vibração.</string>
     <string name="controller_test_rumble_try_not_asked">O Android não mostrou a pergunta sobre o acesso USB, e sem esse acesso o Nightjar não consegue testar a vibração. Conecte o controle de novo e escolha “Testar a vibração” mais uma vez.</string>
     <string name="wired_xbox_rumble_title">Vibração deste controle</string>
     <string name="wired_xbox_rumble_question">O Android não consegue fazer este controle vibrar. Talvez o Nightjar consiga. Ele deve tentar enquanto você joga?\n\nO Nightjar passa a cuidar do controle durante a transmissão e depois o devolve ao Android. O controle se desconecta por um momento. O Android pode pedir acesso USB. Você pode mudar isso depois em %1$s.</string>

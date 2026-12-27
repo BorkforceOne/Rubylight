@@ -383,6 +383,7 @@ pub use apps::{
     CoopApp, configured, entries_of, entry_name, executable, file_name, names_executable,
     starts_exe, starts_launcher,
 };
+pub(crate) use registry::PlayerLaunch;
 pub use registry::Registry;
 pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 

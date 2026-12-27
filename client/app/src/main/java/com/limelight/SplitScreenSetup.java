@@ -63,6 +63,7 @@ public final class SplitScreenSetup {
     static final class Side {
         ComputerDetails pc;
         NvApp app;
+        boolean fromCache;
         String profile;
         String audioOutput = "auto";
         String microphone = "auto";
@@ -80,6 +81,7 @@ public final class SplitScreenSetup {
     private final Runnable closed;
     /** The PCs being asked. */
     private final Set<String> asking = new HashSet<>();
+    private final Set<ComputerDetails> checkingGames = new HashSet<>();
     private final HomeWake wake;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable askAgain = new Runnable() {
@@ -213,6 +215,8 @@ public final class SplitScreenSetup {
     }
 
     private void showAnswers() {
+        if (ended) return;
+        for (Side side : sides) checkWakingGame(side);
         showSides.forEach(Runnable::run);
         showPcs.run();
     }
@@ -254,7 +258,7 @@ public final class SplitScreenSetup {
     private void showStart() {
         boolean there = true;
         for (Side side : sides) {
-            there &= side.pc == null || side.pc.state == ComputerDetails.State.ONLINE
+            there &= side.pc == null || side.pc.state == ComputerDetails.State.ONLINE && !side.fromCache
                     || side.pc.state == ComputerDetails.State.OFFLINE && HostWaker.canWake(activity, side.pc);
         }
         start.setEnabled(there);
@@ -488,16 +492,58 @@ public final class SplitScreenSetup {
         if (trades && there.pc != null && there.pc.uuid.equals(pc.uuid)) {
             ComputerDetails otherPc = here.pc;
             NvApp otherApp = here.app;
+            boolean otherFromCache = here.fromCache;
             String otherProfile = here.profile;
             here.app = there.app;
+            here.fromCache = there.fromCache;
             here.profile = there.profile;
             there.pc = otherPc;
             there.app = otherApp;
+            there.fromCache = otherFromCache;
             there.profile = otherProfile;
         } else {
             here.app = null;
+            here.fromCache = false;
         }
         here.pc = pc;
+    }
+
+    /** An offline PC can be picked before it wakes. Once it answers, its list takes precedence:
+     * even a game with the same name can now have a different launch ID. */
+    static List<NvApp> gamesWhileWaking(android.content.Context context, ComputerDetails pc) {
+        return pc.state != ComputerDetails.State.ONLINE || pc.activeAddress == null
+                ? ServerHelper.cachedAppList(context, pc) : null;
+    }
+
+    /** Keep a choice made while waking only if the PC still offers that exact game.
+     * A late answer may update the matching side after a swap, but can never start a stream. */
+    private void checkWakingGame(Side side) {
+        ComputerDetails pc = side.pc;
+        if (!side.fromCache || pc == null || pc.state != ComputerDetails.State.ONLINE) return;
+        if (pc.pairState == PairingManager.PairState.NOT_PAIRED) {
+            side.app = null;
+            side.fromCache = false;
+            Toast.makeText(activity, R.string.scut_not_paired, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (pc.activeAddress == null || !checkingGames.add(pc)) return;
+        NvApp picked = side.app;
+        readGames(pc, games -> {
+            checkingGames.remove(pc);
+            if (ended) return;
+            for (Side current : sides) {
+                if (current.pc != pc || current.app != picked || !current.fromCache) continue;
+                current.app = games == null ? null : games.stream()
+                        .filter(game -> com.limelight.computers.GameAction.sameApp(picked, game))
+                        .findFirst().orElse(null);
+                current.fromCache = false;
+                if (current.app == null) {
+                    Toast.makeText(activity, games == null ? R.string.native_error_unreachable
+                            : R.string.startup_app_missing, Toast.LENGTH_LONG).show();
+                }
+            }
+            showAnswers();
+        });
     }
 
     /** Asks {@code pc} for its games beside the UI and keeps them as the PC's own page does; null when it did not answer. */
@@ -528,7 +574,7 @@ public final class SplitScreenSetup {
     }
 
     /** The games of {@code side}'s PC to choose from, under a search where there are many. */
-    private void showGames(List<NvApp> apps, Side side, MenuRow gameRow) {
+    private void showGames(List<NvApp> apps, Side side, boolean fromCache) {
         List<NvApp> games = new ArrayList<>();
         List<String> titles = new ArrayList<>();
         for (NvApp app : apps) {
@@ -545,8 +591,9 @@ public final class SplitScreenSetup {
             row.setOnClickListener(c -> {
                 if (search != null) hideKeyboard(search);
                 side.app = app;
+                side.fromCache = fromCache;
                 sheet.back();
-                gameRow.setValue(app.getAppName());
+                showAnswers();
             });
             rows.add(row);
         }
@@ -627,24 +674,23 @@ public final class SplitScreenSetup {
                 }
                 sheet.showActionPage(v, activity.getString(R.string.audio_haptics_scene_game), () -> {
                     sheet.setSubtitle(activity.getString(R.string.split_screen_game_help));
-                    java.util.function.Consumer<List<NvApp>> showGames = apps -> showGames(apps, side, gameRow);
-                    List<NvApp> apps = ServerHelper.cachedAppList(activity, side.pc);
+                    ComputerDetails requested = side.pc;
+                    List<NvApp> apps = gamesWhileWaking(activity, requested);
                     if (apps != null && !apps.isEmpty()) {
-                        showGames.accept(apps);
+                        showGames(apps, side, true);
                         return;
                     }
-                    // This device never opened the PC's games: ask it now. The note is on this page only, so an
-                    // answer after the page was left changes nothing on screen, and the next opening has the list.
+                    // Ignore a late reply if the player left the page or changed PCs.
                     android.widget.TextView note = sheet.addNote(sheet.addGroup(),
                             activity.getString(R.string.split_screen_reading_games), false);
-                    readGames(side.pc, games -> {
-                        if (!note.isAttachedToWindow()) return;
+                    readGames(requested, games -> {
+                        if (side.pc != requested || !note.isAttachedToWindow()) return;
                         if (games == null) {
                             note.setText(R.string.native_error_unreachable);
                             return;
                         }
                         note.setVisibility(View.GONE);
-                        showGames.accept(games);
+                        showGames(games, side, false);
                         sheet.focusFirstAction();
                     });
                 });
@@ -773,6 +819,8 @@ public final class SplitScreenSetup {
                 return;
             }
         }
+        // The current stream must stay open while either saved selection is being checked.
+        if (sides[0].fromCache || sides[1].fromCache) return;
         String placed = placedAtStart();
         boolean selector = anyPad();
         long started = SystemClock.elapsedRealtime();

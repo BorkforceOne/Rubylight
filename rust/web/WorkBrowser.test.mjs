@@ -38,7 +38,7 @@ test('standalone /work/ bundle strictly excludes admin console, /play/, /guest/ 
     assert.equal(forbiddenImport.test(source), false, `${file} must not import console, /play/, /guest/ or admin auth/router modules`);
     assert.equal(forbiddenBlur.test(source), false, `${file} must not apply stream-time backdrop-filter blur`);
     assert.equal(/document\.cookie/.test(source), false, `${file} must never read admin-console cookies`);
-    assert.equal(/['"`]\/api\//.test(source), false, `${file} must not call the console API, which the workstation port does not serve`);
+    assert.equal(/['"`]\/api\//.test(source), false, `${file} must not call the console API, which the private desktop port does not serve`);
     assert.equal(/\/guest\b/.test(source) && /inviteToken/.test(source), false, `${file} must never accept /guest invite links`);
   }
 });
@@ -87,7 +87,7 @@ test('authorizeWorkSession posts to /work/auth with credentials: omit and reject
           end_workstation: true,
         },
         displays: [{ id: 'd1', label: 'Primary Work', width: 2560, height: 1440, primary: true }],
-        presentations: [{ id: 'p1', kind: 'desktop', label: 'Full workstation desktop' }],
+        presentations: [{ id: 'p1', kind: 'desktop', label: 'Full desktop' }],
         affected_apps: ['VS Code', 'Terminal'],
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -213,7 +213,7 @@ test('WorkAuthCard renders explicit workstation auth without console cookies or 
       onopendiagnostics: () => {},
     },
   });
-  assert.match(body, /Open your workstation/);
+  assert.match(body, /Open Work/);
   assert.match(body, /Paste the one-time code/);
   assert.match(body, />Code<\/label>/);
   assert.match(body, /value="controller"[^>]*checked/);
@@ -232,7 +232,7 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
       { id: 'd2', label: 'Side Display', width: 1920, height: 1080, primary: false },
     ],
     presentations: [
-      { id: 'p1', kind: 'desktop', label: 'Full workstation desktop' },
+      { id: 'p1', kind: 'desktop', label: 'Full desktop' },
       { id: 'p2', kind: 'apps', label: 'Shared app windows' },
     ],
     indicators: {
@@ -280,18 +280,18 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
   assert.match(restricted, /Keyboard on the PC/);
   assert.match(restricted, /Ctrl\+Alt\+Shift\+R/);
   assert.match(restricted, /Primary Work/);
-  assert.match(restricted, /Full workstation desktop/);
+  assert.match(restricted, /Full desktop/);
   assert.match(restricted, /Recording/);
   assert.match(restricted, /Microphone on/);
   assert.match(restricted, /Sharing desktop/);
   assert.match(restricted, /People, 2 watching/);
-  assert.match(restricted, /Disconnect/);
+  assert.match(restricted, /Leave/);
   assert.doesNotMatch(restricted, /Clipboard|Files|name="?Microphone|>Microphone<|Mute|Volume/);
 
   // What ends the work is behind More, each only with its own permission.
   const restrictedMenu = render(WorkMenu, { props: { ...baseProps, compact: true, onpick: () => {}, capabilities: restrictedCaps } }).body;
-  assert.match(restrictedMenu, /Restart workstation/);
-  assert.match(restrictedMenu, /End workstation/);
+  assert.match(restrictedMenu, /Restart Work/);
+  assert.match(restrictedMenu, /End Work/);
   assert.match(restrictedMenu, /Primary Work/);
   assert.doesNotMatch(restrictedMenu, /Hand off control|Microphone|Mute|Volume/);
 
@@ -312,9 +312,9 @@ test('WorkToolbar gates optional controls by effective capabilities and exposes 
   const viewerHtml = render(WorkToolbar, { props: { ...baseProps, role: 'viewer', capabilities: viewerCaps } }).body;
   assert.match(viewerHtml, /View only/);
   assert.match(viewerHtml, /Continue here/);
-  assert.doesNotMatch(viewerHtml, /Release keyboard|Primary Work|Full workstation desktop|Clipboard|Files/);
+  assert.doesNotMatch(viewerHtml, /Release keyboard|Primary Work|Full desktop|Clipboard|Files/);
   const viewerMenu = render(WorkMenu, { props: { ...baseProps, role: 'viewer', compact: true, onpick: () => {}, capabilities: viewerCaps } }).body;
-  assert.doesNotMatch(viewerMenu, /Restart workstation|End workstation|Hand off control|Primary Work|Full workstation desktop/);
+  assert.doesNotMatch(viewerMenu, /Restart Work|End Work|Hand off control|Primary Work|Full desktop/);
 });
 
 test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly without taskbar emulation', () => {
@@ -363,7 +363,7 @@ test('WorkAudiencePanel, WorkDiagnosticsCard and Work root render cleanly withou
   assert.match(diagHtml, /without emulating a native taskbar/);
 
   const rootHtml = render(WorkPage).body;
-  assert.match(rootHtml, /Open your workstation/);
+  assert.match(rootHtml, /Open Work/);
 });
 
 class FakeWorkSocket {
@@ -542,7 +542,7 @@ function makeGrant(overrides = {}) {
       host_name: 'Office PC',
       generation: 5,
       role: 'controller',
-      device_name: 'Browser Workstation',
+      device_name: 'Browser Work',
       path: 'lan',
       permissions: {
         control: true,
@@ -1546,7 +1546,7 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
     // M5: 34 presentations (apps + desktop + 32 apps) preserved & audience `presentation` mapped.
     const manyPresentations = [
       { id: 'apps', kind: 'apps', label: 'Shared applications' },
-      { id: 'desktop', kind: 'desktop', label: 'Full workstation desktop' },
+      { id: 'desktop', kind: 'desktop', label: 'Full desktop' },
       ...Array.from({ length: 32 }, (_, i) => ({ id: `app-${i + 1}`, kind: 'single_app', label: `App ${i + 1}` })),
     ];
     const grant = work.normalizeWorkAuthGrant(
@@ -2129,7 +2129,7 @@ test('Wave 19B-Fix2 M4, M5, M6: real host file_offer downloads end-to-end, unsol
   }).body;
   assert.match(unconfirmedHtml, /Not confirmed yet/);
   assert.match(unconfirmedHtml, /the PC has not answered/);
-  assert.doesNotMatch(unconfirmedHtml, /The workstation ended|its apps are closed/);
+  assert.doesNotMatch(unconfirmedHtml, /The private desktop ended|its apps are closed/);
 
   // The host's own reason replaces the page's sentence; its silence never does.
   const revokedHtml = render(WorkAuthCard, {
@@ -2513,7 +2513,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
     },
   }).body;
   assert.match(clipboardUploadHtml, /Choose files…/);
-  assert.match(clipboardUploadHtml, /on the workstation’s clipboard/);
+  assert.match(clipboardUploadHtml, /on the private desktop’s clipboard/);
 
   // Writable share active + clipboardWrite=false -> share upload dropzone & picker ARE offered.
   const writableShareHtml = render(WorkFilesPanel, {

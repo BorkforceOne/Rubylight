@@ -28,7 +28,7 @@ public class ResolutionStepsTest {
         pref.setEntryValues(new CharSequence[] {"1280x720", "1920x1080"});
         ResolutionSteps.addTo(context, pref, "1920x1080");
         assertArrayEquals(new CharSequence[] {"1280x720", "1920x1080", "1632x918", "1440x810", "960x540"}, pref.getEntryValues());
-        assertEquals("85% of screen size (1632×918)", pref.getEntries()[2].toString());
+        assertEquals("85% of screen size (1632 × 918)", pref.getEntries()[2].toString());
         assertEquals("720p keeps its own name", "720p", pref.getEntries()[0].toString());
         ResolutionSteps.addTo(context, pref, null);
         assertEquals(5, pref.getEntryValues().length);

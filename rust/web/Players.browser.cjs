@@ -129,9 +129,9 @@ test('"Quit game" asks once more, and leaving the button takes the question back
   const menu = await openMenu(page);
   await menu.getByRole('button', { name: /^Quit game/ }).click();
   await menu.getByRole('button', { name: /^Confirm quit\?/ }).waitFor();
-  await menu.getByRole('button', { name: /^Disconnect/ }).focus();
+  await menu.getByRole('button', { name: /^Leave/ }).focus();
   await menu.getByRole('button', { name: /^Quit game/ }).waitFor();
-  await menu.getByRole('button', { name: /^Disconnect/ }).click();
+  await menu.getByRole('button', { name: /^Leave/ }).click();
   await page.getByRole('button', { name: 'Skybound, running' }).waitFor();
 });
 
@@ -139,6 +139,12 @@ for (const stress of ['', 'de', 'cjk']) {
   test(`The stream menu fits small windows${stress ? ` with long ${stress} names` : ''}`, async t => {
     const page = await open(t, '/play/', 'stream', { stress });
     const menu = await openMenu(page);
+    // The game requests fullscreen on launch. Chromium cannot resize the
+    // window until it is in windowed mode, just like a player dragging it.
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await menu.waitFor();
     for (const viewport of [DESKTOP, ...SMALL]) {
       await page.setViewportSize(viewport);
       assertFits(await layout(page, 'dialog'), `menu at ${viewport.width}x${viewport.height}`);

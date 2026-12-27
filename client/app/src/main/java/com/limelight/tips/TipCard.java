@@ -162,6 +162,15 @@ public final class TipCard extends LinearLayout {
         }
         TipText text = new TipText(getContext());
         TipCalls.Tip tip = shown.tip;
+        if (tip != null && tip.automatic) {
+            if (!busy && !counted) {
+                counted = true;
+                StreamTips.Shown about = shown;
+                Context context = getContext();
+                act(() -> StreamTips.automatic(context, about, StreamTips.now()));
+            }
+            return;
+        }
         String says = tip == null ? text.made(shown) : text.sentence(tip);
         if (says == null) {
             // A newer version's sentence.

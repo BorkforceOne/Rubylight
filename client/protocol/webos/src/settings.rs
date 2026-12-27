@@ -161,6 +161,58 @@ impl StreamOptions {
         }
     }
 
+    /// A TV limit may have prevented a saved choice from running. This stream cannot judge it.
+    pub fn hides_picture_choice(&self, settings: &Settings) -> bool {
+        (settings.bitrate_kbps != 0 && settings.bitrate_kbps != self.bitrate_kbps)
+            || (settings.fps != 0 && settings.fps != self.fps)
+            || (settings.hdr && !self.hdr)
+            || match settings.codec {
+                CodecPreference::Auto => false,
+                CodecPreference::H264 => self.codec != Codec::H264,
+                CodecPreference::Hevc => self.codec != Codec::Hevc,
+                CodecPreference::Av1 => self.codec != Codec::Av1,
+                CodecPreference::PyroWave | CodecPreference::PyroWave444 => true,
+            }
+    }
+
+    /// Only a display-following dimension or refresh rate may change on a decoder retry.
+    /// Keep a lower measured start or an in-stream bitrate the player chose.
+    pub fn simplify_picture(&mut self, settings: &Settings) -> bool {
+        let native = settings.width == 0 || settings.height == 0;
+        let Some([w, h, rate]) = nightjar_policy::recovery::video_retry(
+            settings.auto_reconnect,
+            false,
+            !settings.dual_screen,
+            settings.codec.is_pyrowave(),
+            [
+                if native { self.width } else { 0 },
+                if native { self.height } else { 0 },
+                if settings.fps == 0 { self.fps } else { 0 },
+            ],
+        ) else {
+            return false;
+        };
+        if w == 0 && rate == 0 {
+            return false;
+        }
+        if w != 0 {
+            (self.width, self.height) = (w, h);
+        }
+        if rate != 0 {
+            self.fps = rate;
+        }
+        if self.bitrate_automatic && !settings.lower_bitrate.keeps() {
+            self.bitrate_kbps = self
+                .bitrate_kbps
+                .min(nightjar_policy::bitrate::default_kbps(
+                    self.width,
+                    self.height,
+                    self.fps,
+                ));
+        }
+        true
+    }
+
     /// Remote Input shows no picture: the plainest stream, as on the desktop, which every TV and
     /// PC takes. The PC's display and sound settings stay the player's.
     pub fn for_input_only(&mut self) {
@@ -318,6 +370,59 @@ mod tests {
     }
 
     #[test]
+    fn decoder_retry_only_simplifies_display_following_options() {
+        let d = tv_display(Some((3840, 2160)), Some(120), None);
+        let auto = Settings::default();
+        let mut options = StreamOptions::from_settings(&auto, d, false);
+        options.bitrate_kbps = 4_000;
+        assert!(options.simplify_picture(&auto));
+        assert_eq!(
+            (options.width, options.height, options.fps),
+            (1280, 720, 60)
+        );
+        assert_eq!(options.bitrate_kbps, 4_000);
+        assert!(!options.simplify_picture(&auto));
+
+        let manual = Settings {
+            width: 2560,
+            height: 1440,
+            fps: 90,
+            bitrate_kbps: 32_000,
+            codec: CodecPreference::Hevc,
+            ..Settings::default()
+        };
+        let mut options = StreamOptions::from_settings(&manual, d, false);
+        assert!(!options.simplify_picture(&manual));
+        let auto_rate = Settings { fps: 0, ..manual };
+        let mut options = StreamOptions::from_settings(&auto_rate, d, false);
+        assert!(options.simplify_picture(&auto_rate));
+        assert_eq!(
+            (options.width, options.height, options.fps),
+            (2560, 1440, 60)
+        );
+        assert_eq!(options.bitrate_kbps, 32_000);
+        assert_eq!(options.codec, Codec::Hevc);
+
+        for excluded in [
+            Settings {
+                auto_reconnect: false,
+                ..Settings::default()
+            },
+            Settings {
+                dual_screen: true,
+                ..Settings::default()
+            },
+            Settings {
+                codec: CodecPreference::PyroWave,
+                ..Settings::default()
+            },
+        ] {
+            let mut options = StreamOptions::from_settings(&excluded, d, false);
+            assert!(!options.simplify_picture(&excluded));
+        }
+    }
+
+    #[test]
     fn automatic_follows_the_whole_panel() {
         let settings = Settings::default();
         // A 120 Hz 4K panel streams at 4K120, an 8K one at 8K: the TV warns, it does not hold back.
@@ -417,6 +522,30 @@ mod tests {
             let options = StreamOptions::from_settings(&settings, display, false);
             assert_eq!((options.width, options.height, options.fps), expected);
         }
+    }
+
+    #[test]
+    fn legacy_limits_hide_a_trial_but_automatic_picture_choices_do_not() {
+        let display = tv_display(Some((3840, 2160)), Some(120), Some(4));
+        let mut settings = Settings {
+            width: 3840,
+            height: 2160,
+            fps: 0,
+            bitrate_kbps: 40_000,
+            ..Settings::default()
+        };
+        let mut options = StreamOptions::from_settings(&settings, display, false);
+        assert!(!options.hides_picture_choice(&settings));
+        options.limit_to_legacy(Limit::from_answer(None));
+        assert_eq!(options.bitrate_kbps, 20_000);
+        assert!(options.hides_picture_choice(&settings));
+        settings.bitrate_kbps = 0;
+        assert!(!options.hides_picture_choice(&settings));
+        settings.fps = 120;
+        assert!(options.hides_picture_choice(&settings));
+        settings.fps = 0;
+        settings.codec = CodecPreference::Hevc;
+        assert!(options.hides_picture_choice(&settings));
     }
 
     #[test]

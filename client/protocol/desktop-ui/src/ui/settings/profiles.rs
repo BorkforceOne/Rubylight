@@ -110,7 +110,7 @@ impl Launcher {
         }
         let mut labels = vec![
             tr("Profiles"),
-            tr("Overrides & profiles"),
+            tr("Custom settings and profiles"),
             tr("Manage profiles"),
             tr("Saved profiles"),
             tr("Active profile"),
@@ -164,12 +164,10 @@ impl Launcher {
                 .entries
                 .iter()
                 .find(|p| p.id == id)
-                .map_or(tr("Missing profile; main settings apply"), |p| {
-                    p.name.as_str()
-                })
+                .map_or(tr("Missing profile, using defaults"), |p| p.name.as_str())
         });
         let summary = trf(
-            "Next stream: {}, then PC and game overrides.",
+            "Your next stream uses {} with any custom PC and game settings.",
             &[&selected_name],
         );
         let new = ui
@@ -236,7 +234,7 @@ impl Launcher {
             let active = profile_control(
                 ui,
                 en("Active profile"),
-                en("Main settings apply wherever the profile has no override."),
+                en("Settings you leave unchanged use your defaults."),
                 |ui| {
                     profile_choice(
                         ui,
@@ -579,16 +577,20 @@ impl Launcher {
             ui,
             en("Mobile data bitrate limit"),
             en(
-                "Also applies to metered Wi-Fi or Ethernet, after all profile, PC and game overrides. 0 means no limit.",
+                "This limit also applies to metered Wi-Fi and Ethernet, including streams with custom settings. Set it to 0 for no limit.",
             ),
             |ui| {
-                step_value(
-                    ui,
-                    &mut self.profiles.mobile_limit_kbps,
-                    0..=500_000,
-                    1000.0,
-                    |d| d.speed(100).suffix(" kbps"),
-                )
+                let mut mbps = f64::from(self.profiles.mobile_limit_kbps) / 1000.0;
+                let response = step_value(ui, &mut mbps, 0.0..=500.0, 1.0, |d| {
+                    d.speed(0.1)
+                        .max_decimals(3)
+                        .suffix(" Mbps")
+                        .clamp_existing_to_range(false)
+                });
+                if response.changed() {
+                    self.profiles.mobile_limit_kbps = (mbps * 1000.0).round() as u32;
+                }
+                response
             },
         );
         let drag_dirty_id = Id::unique("mobile-limit-drag-dirty");

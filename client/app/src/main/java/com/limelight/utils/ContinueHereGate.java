@@ -91,8 +91,7 @@ public final class ContinueHereGate {
     }
 
     /** Whether {@code move} asks about starting {@code app}. */
-    @VisibleForTesting
-    static boolean asks(boolean offered, boolean plainStart, StreamMove move, NvApp app) {
+    public static boolean asks(boolean offered, boolean plainStart, StreamMove move, NvApp app) {
         return move.playingOn != null && com.limelight.nvstream.jni.NightjarPolicyJni.continueHereAsksOnSelect(
                 offered, plainStart,
                 reachesTheRunningGame(app.getControl()) || app.matchesRunningApp(move.playingAppId, move.playingAppUuid));

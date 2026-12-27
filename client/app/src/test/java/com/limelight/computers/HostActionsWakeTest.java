@@ -8,7 +8,6 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 import android.os.Looper;
-import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -100,11 +99,11 @@ public class HostActionsWakeTest {
         }
     }
 
-    private static String latestMessage() {
+    private static AlertDialog latestError() {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotNull(dialog);
-        return ((TextView) dialog.findViewById(android.R.id.message)).getText().toString();
+        return dialog;
     }
 
     @Test
@@ -129,7 +128,8 @@ public class HostActionsWakeTest {
         wake(pc);
         pass(TIMEOUT_MS + 1_000);
         assertEquals(Arrays.asList("sent pc", "ended pc"), events);
-        assertEquals(controller.get().getString(R.string.console_wake_timeout, "Office"), latestMessage());
+        HostFailureDialog.check(latestError(), "Office did not wake up in time.",
+                controller.get().getString(R.string.console_wake_timeout, "Office"));
         int resent = sent.size();
         assertTrue(resent > 1);
 
@@ -144,7 +144,8 @@ public class HostActionsWakeTest {
         wake(pc);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertEquals(Arrays.asList("sent pc", "ended pc"), events);
-        assertEquals(controller.get().getString(R.string.wol_fail), latestMessage());
+        HostFailureDialog.check(latestError(), "Nightjar couldn’t send the wake signal.",
+                controller.get().getString(R.string.wol_fail));
         pass(TIMEOUT_MS);
         assertEquals(1, sent.size());
     }
@@ -182,7 +183,8 @@ public class HostActionsWakeTest {
         ComputerDetails unknown = pc("den", "Den");
         unknown.macAddress = null;
         wake(unknown);
-        assertEquals(controller.get().getString(R.string.wol_no_mac), latestMessage());
+        HostFailureDialog.check(latestError(), "Nightjar can’t wake this PC yet.",
+                controller.get().getString(R.string.wol_no_mac));
         assertTrue(sent.isEmpty());
         assertTrue(events.isEmpty());
     }

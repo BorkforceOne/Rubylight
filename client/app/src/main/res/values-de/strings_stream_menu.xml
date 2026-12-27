@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Kompakt</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s-Hz-Bildschirm</string>
     <string name="overlay_compact_rtt">%1$s ms RTT</string>
     <string name="overlay_compact_loss">%1$s %% Verlust</string>
@@ -10,9 +10,9 @@
     <string name="overlay_micro_loss">%1$s%%</string>
     <string name="overlay_opacity_section">Deckkraft</string>
     <string name="overlay_compact_waiting">Warte auf Video</string>
-    <string name="link_notice_lowered">PC hat die Bitrate auf %1$s Mbit/s gesenkt: Netzwerk</string>
-    <string name="link_notice_keep">Der PC hat die Bitrate auf %1$s Mbit/s gesenkt. Um deine Bitrate zu behalten, öffne das Kontrollzentrum und schalte „Meine Bitrate behalten“ ein.</string>
-    <string name="link_notice_lowered_only">Der PC hat die Bitrate wegen des Netzwerks auf %1$s Mbit/s gesenkt.</string>
+    <string name="link_notice_lowered">PC hat die Bitrate auf %1$s Mbps gesenkt: Netzwerk</string>
+    <string name="link_notice_keep">Der PC hat die Bitrate auf %1$s Mbps gesenkt. Um deine Einstellung beizubehalten, wähle Kontrollzentrum › Qualität › Meine Bitrate behalten.</string>
+    <string name="link_notice_lowered_only">Der PC hat die Bitrate wegen des Netzwerks auf %1$s Mbps gesenkt.</string>
     <string name="stream_keep_bitrate">Meine Bitrate behalten</string>
     <string name="stream_keep_bitrate_off">Ab dem nächsten Stream entscheidet der PC; dieser Stream behält seine Bitrate.</string>
     <string name="overlay_health_good">Stream läuft gut</string>
@@ -31,8 +31,8 @@
     <string name="stream_picture_in_picture">Bild im Bild</string>
     <string name="stream_quit_game">Spiel beenden</string>
     <string name="stream_quit_game_confirm">Spiel auf dem PC beenden?\nNicht gespeicherter Fortschritt geht verloren.</string>
-    <string name="stream_end_session">Sitzung beenden</string>
-    <string name="stream_end_session_confirm">Die Sitzung auf dem PC beenden?\nDer PC bekommt Bildschirm und Ton zurück. Das Spiel läuft dort weiter.</string>
+    <string name="stream_end_session">Verlassen und PC wiederherstellen</string>
+    <string name="stream_end_session_confirm">Verlassen und den PC wiederherstellen?\nDer PC bekommt Bildschirm und Ton zurück. Das Spiel läuft dort weiter.</string>
     <string name="stream_close_game">Spiel beenden</string>
     <string name="stream_close_game_confirm">Spiel auf dem PC beenden?\nNicht gespeicherter Fortschritt geht verloren.</string>
     <string name="stream_choice_selected">Ausgewählt</string>
@@ -87,13 +87,13 @@
     <string name="stream_tile_pc_commands">PC-Befehle</string>
     <string name="stream_tile_diagnostics">Diagnose</string>
     <string name="stream_tile_session_graphics">Sitzung und Grafik</string>
-    <string name="stream_tile_suspend_game">Spiel pausieren</string>
+    <string name="stream_tile_suspend_game">Pausieren</string>
     <string name="stream_tile_resume_game">Spiel fortsetzen</string>
     <string name="stream_tile_more">Mehr</string>
     <string name="stream_tile_return">Zurück zum Stream</string>
     <string name="stream_tile_add_shortcut">Kürzel hinzufügen</string>
-    <string name="stream_tile_disconnect">Trennen</string>
-    <string name="stream_tile_end_session">Sitzung beenden</string>
+    <string name="stream_tile_disconnect">Verlassen</string>
+    <string name="stream_tile_end_session">Verlassen und PC wiederherstellen</string>
     <string name="stream_tile_close_game">Spiel beenden</string>
     <string name="stream_tile_quit_game">Spiel beenden</string>
     <string name="stream_shortcut_key_unsupported">%1$s kann nicht Teil eines Tastenkürzels sein: Zum Entfernen antippen.</string>
@@ -102,8 +102,8 @@
     <string name="stream_diagnostics">Stream- &amp; Gerätediagnose</string>
     <string name="diagnostics_copy">Diagnose kopieren</string>
     <string name="diagnostics_copied">Diagnose kopiert</string>
-    <string name="stream_leave_and_quit">Verlassen und beenden</string>
-    <string name="stream_leave_and_quit_confirm">Dieses Spiel wird beim Trennen beendet. Ungespeicherter Fortschritt geht verloren.</string>
+    <string name="stream_leave_and_quit">Spiel beenden</string>
+    <string name="stream_leave_and_quit_confirm">Das Spiel wird beim Verlassen beendet. Ungespeicherter Fortschritt geht verloren.</string>
     <string name="stream_privacy_curtain">Sichtschutz</string>
     <string name="stream_privacy_curtain_off">Aus</string>
     <string name="stream_privacy_curtain_blank">Schwarz</string>
@@ -155,14 +155,14 @@
     <string name="dvr_clips_download_cancelled">Download abgebrochen</string>
     <string name="stream_menu_hint_connecting">Im Spiel: %1$s</string>
     <string name="stream_no_controller">Kein Controller verbunden. Die meisten Spiele brauchen einen: Schließe ihn an oder kopple ihn in den Bluetooth-Einstellungen des Fernsehers.</string>
-    <string name="stream_controller_lost">Der Controller wurde getrennt. Prüfe seinen Akku und schalte ihn wieder ein oder verbinde einen anderen.</string>
+    <string name="stream_controller_lost">Dein Controller hat die Verbindung verloren.</string>
     <string name="frame_generation_title">Bildgenerierung auf dem PC</string>
     <string name="frame_generation_base">Bildrate des Spiels</string>
-    <string name="frame_generation_half">Hälfte des Streams (%1$s FPS)</string>
+    <string name="frame_generation_half">Hälfte des Streams (%1$s fps)</string>
     <string name="frame_generation_base_hint">Der PC hält das Spiel auf dieser Bildrate. Lossless Scaling ergänzt den Rest.</string>
     <string name="frame_generation_not_allowed">Um das zu ändern, erlaube diesem Gerät in der Rubylight-Konsole die „Host-Steuerung“.</string>
     <string name="frame_generation_starting">Lossless Scaling startet auf dem PC …</string>
-    <string name="frame_generation_on">Bis zu %1$d FPS mit Lossless Scaling</string>
+    <string name="frame_generation_on">Bis zu %1$d fps mit Lossless Scaling</string>
     <string name="frame_generation_next_start">Gilt ab dem nächsten Start des Spiels</string>
     <string name="frame_generation_failed">Lossless Scaling läuft auf dem PC nicht. Es werden keine Bilder erzeugt.</string>
     <string name="frame_generation_never_opened">Öffne Lossless Scaling einmal auf dem PC und versuche es dann erneut.</string>

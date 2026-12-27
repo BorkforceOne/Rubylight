@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The monitor an app streams: one of this PC's, as Settings lists them, or a name typed for one that is not connected.
   import { linuxHost } from '../../lib/platform';
   import { onMount } from 'svelte';
@@ -48,12 +49,10 @@
 <Field
   label="Physical display"
   {id}
-  hint={status?.error
-    ? `Could not list displays: ${status.error}`
-    : 'A monitor chosen here is streamed in place of a virtual display, unless the device asks for one.'}
+  hint="A monitor chosen here is streamed in place of a virtual display, unless the device asks for one."
 >
   <select {id} class="select" aria-describedby="{id}-hint" bind:value={() => (typed ? TYPED : saved), choose}>
-    <option value="">Use the host setting</option>
+    <option value="">Use default</option>
     {#each monitors as option (option.value)}
       <option value={option.value}>{option.label}</option>
     {/each}
@@ -63,6 +62,7 @@
     {/if}
   </select>
 </Field>
+{#if status?.error}<FailureText title="Could not list displays." detail={status.error} />{/if}
 {#if typed}
   <Field
     label="Monitor name"

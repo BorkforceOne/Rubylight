@@ -25,10 +25,11 @@ use rubylight_native_api::{error::ErrorCode, quick_suspend::QuickSuspendRequest}
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
-    let status = tokio::task::spawn_blocking(move || quick_suspend::status(&h))
-        .await
-        .map_err(|error| Failure::internal("run Quick Suspend", error))?;
-    Ok(json(StatusCode::OK, &status.for_device()))
+    let status =
+        tokio::task::spawn_blocking(move || quick_suspend::switch::read(&h, Who::Device(&client)))
+            .await
+            .map_err(|error| Failure::internal("run Quick Suspend", error))?;
+    Ok(json(StatusCode::OK, &status))
 }
 
 /// `POST /session/suspend` with `{}`.

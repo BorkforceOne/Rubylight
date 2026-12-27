@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // Nightjar can scan this PC's code or show a PIN, as Moonlight does.
   // Submitting a PIN does not confirm pairing. Only the paired list does.
   import { onMount, tick, untrack, type Snippet } from 'svelte';
@@ -66,7 +67,7 @@
   const asking = $derived(!pairingOff && session.pending.length > 0);
   const preset = $derived(ACCESS_CHOICES.find((choice) => choice.id === access));
   let method = $state<'pin' | 'qr' | null>(null);
-  const selected = $derived(!hasAddress ? 'pin' : method ?? (qrOff || asking ? 'pin' : 'qr'));
+  const selected = $derived(!hasAddress || asking ? 'pin' : method ?? (qrOff ? 'pin' : 'qr'));
   let receipt = $state<{ device: string; outcome: Decision | 'ended' } | null>(null);
   const result = $derived(!asking && !pairingOff && !welcome ? receipt : null);
   const sent = $derived(result?.outcome === 'sent');
@@ -81,7 +82,7 @@
   let qrHeading = $state<HTMLHeadingElement>();
   let welcomeHeading = $state<HTMLHeadingElement>();
 
-  // A new request brings the PIN method forward on a phone. Keep ordinary
+  // A new request brings the PIN method forward on any screen. Keep ordinary
   // polling from ever taking focus or clearing a PIN the user is still typing.
   $effect(() => {
     const first = session.pending[0];
@@ -189,6 +190,7 @@
 
   function pairAnother() {
     welcome = null;
+    method = null;
     receipt = null;
     checked = false;
     onpaired?.(null);
@@ -201,7 +203,7 @@
   $effect(() => {
     const search = route.search;
     const want = query('pair');
-    const target = pairLinkTarget(want === 'qr' && !hasAddress ? 'pin' : want, session.pending.length, qr, pairingOff);
+    const target = pairLinkTarget(want === 'qr' && (!hasAddress || asking) ? 'pin' : want, session.pending.length, qr, pairingOff);
     if (!target || !session.metadata) {
       followed = null;
       return;
@@ -260,8 +262,7 @@
     {:else}
       <div class="waiting" aria-live="polite">
         {#if pendingError}
-          <strong>Couldn’t check for pairing requests</strong>
-          <p>Check that Rubylight is running and try again.</p>
+          <strong>Couldn’t check for pairing requests.</strong>
         {:else if result?.outcome === 'declined'}
           <p>Only this request from <bdi>{result.device}</bdi> ended. Paired devices keep their access.</p>
         {:else if result?.outcome === 'ended'}
@@ -317,15 +318,18 @@
 
 {#snippet body()}
   <!-- Words at the start, the code in the place a cover has on the other stages. -->
-  <div class="ways" class:with-pin={selected === 'pin'}>
+  <div class="ways">
     <div class="words">
       {@render intro?.()}
       <PairingCinema
         showLead={!bare || !welcome}
-        facts={{ welcome: welcome?.name, pending: session.pending.map((request) => request.name), sent, off: pairingOff, qr }}
+        facts={{ welcome: welcome?.name, pending: session.pending.map((request) => request.name), sent, off: pairingOff, qr: qr && selected === 'qr' }}
       >
         {#if clientsError}
-          <p class="notice warn" role="status">Couldn't refresh the paired-device list ({clientsError}). Newly paired devices may be missing.</p>
+          <div class="notice warn" role="status">
+            <FailureText title="Couldn’t refresh the paired-device list." detail={clientsError} />
+            <Button size="sm" onclick={loadClients}>Retry</Button>
+          </div>
         {/if}
         {#if welcome}
           {@render welcomed(welcome)}
@@ -342,21 +346,19 @@
               <AccessChoice legend="This device can" recommend value={access} onchange={(next) => { if (next !== 'custom') access = next; }} />
             </details>
           {/if}
-          {#if hasAddress}
-            <div class="methods" role="group" aria-label="Pairing method">
-              <button type="button" aria-pressed={selected === 'qr'} aria-controls="qr-method" onclick={() => (method = 'qr')}>
-                Scan QR code
-              </button>
-              <button type="button" aria-pressed={selected === 'pin'} aria-controls="pin-method" onclick={() => (method = 'pin')}>
-                Use PIN{#if asking && selected !== 'pin'}{' '}<span class="count">{session.pending.length}</span>{/if}
-              </button>
+          {#if selected === 'pin'}{@render pinWay()}{/if}
+          {#if hasAddress && !asking}
+            <div>
+              <Button size="sm" onclick={() => {
+                method = selected === 'qr' ? 'pin' : 'qr';
+                void tick().then(() => (selected === 'qr' ? qrHeading : pinHeading)?.focus());
+              }}>{selected === 'qr' ? 'Use PIN' : 'Scan QR code'}</Button>
             </div>
           {/if}
-          {@render pinWay()}
         {/if}
       </PairingCinema>
     </div>
-    {#if !welcome && !pairingOff && hasAddress}
+    {#if !welcome && !pairingOff && selected === 'qr'}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
         <h3 id="pair-qr" bind:this={qrHeading} tabindex="-1">Scan with Nightjar</h3>
         <QrPairing access={granted} first={firstDevice} lock={qrOff ? unlock : undefined} lockNote="Pairing with a QR code is off." />
@@ -368,9 +370,9 @@
   {#if !pairingOff && (!welcome || asking)}
     <div class="more">
       {#if firstDevice}
-        <p class="muted">The first device gets Everything. Work access requires separate permission in Workstations.</p>
+        <p class="muted">The first device gets Everything. Work needs separate permission.</p>
       {/if}
-      {#if !welcome}
+      {#if !welcome && !asking}
         <details class="alternatives">
           <summary>Other ways to pair</summary>
           <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
@@ -392,7 +394,6 @@
 <style>
   .pairing { container-type: inline-size; min-width: 0; }
   .room { padding: var(--space-3); }
-  .methods { display: none; }
   .allow { display: flex; }
   .ways {
     display: grid;
@@ -482,52 +483,6 @@
     .words :global(.cinema) { gap: var(--space-4); }
     .qr-way { justify-items: center; }
     .welcome { justify-content: flex-start; }
-    .methods {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: var(--space-1);
-      background: var(--sunken);
-      padding: var(--space-1);
-      border-radius: var(--radius);
-    }
-    .methods button {
-      transition: background-color var(--duration-fast), color var(--duration-fast);
-      background: transparent;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: var(--space-2);
-      min-height: var(--control-height);
-      padding: var(--space-1);
-      border: 0;
-      border-radius: var(--radius-sm);
-      font-size: var(--text-sm);
-      color: var(--ink-2);
-      font-weight: var(--weight-medium);
-    }
-    .methods button[aria-pressed=true] {
-      background: var(--control-hover);
-      color: var(--ink);
-      font-weight: var(--weight-semibold);
-    }
-    .methods button:hover { color: var(--ink); }
-    .count {
-      padding-inline: var(--space-1-5);
-      color: var(--accent-ink);
-      background: var(--accent);
-      border-radius: var(--radius-pill);
-      font-size: var(--text-xs);
-    }
-    /* The segments name the method already. */
-    .way.qr-way > h3 {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
-    .ways.with-pin .qr-way, .ways:not(.with-pin) .pin { display: none; }
     .next-actions { width: 100%; }
   }
   @container (max-width: 420px) {

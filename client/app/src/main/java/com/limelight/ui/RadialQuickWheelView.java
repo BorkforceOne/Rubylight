@@ -265,8 +265,14 @@ public final class RadialQuickWheelView extends View {
 
     /** Shows the player's own places, clockwise from the top; {@code available} dims those that do nothing now. */
     public void showPlaces(WheelSlots.Seat[] places, boolean[] available, boolean micMuted) {
+        showPlaces(places, available, micMuted, false);
+    }
+
+    /** A game's saved quit-on-leave choice also changes the spoken name during the countdown. */
+    public void showPlaces(WheelSlots.Seat[] places, boolean[] available, boolean micMuted, boolean quitsOnLeave) {
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = label(getContext(), places[i], micMuted);
+            labels[i] = quitsOnLeave && places[i].action == StartRadialWheelState.Sector.DISCONNECT
+                    ? getContext().getString(R.string.stream_quit_game) : label(getContext(), places[i], micMuted);
             enabled[i] = available[i];
             danger[i] = places[i].countdown;
         }

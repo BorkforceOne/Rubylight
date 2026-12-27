@@ -51,12 +51,12 @@
     <string name="doctor_stage_packetize">Empaquetado</string>
     <string name="doctor_stage_send">Envío</string>
     <string name="doctor_remedy_bitrate">Bajar la tasa de bits a %1$s Mbps (esta transmisión)</string>
-    <string name="doctor_remedy_resolution">Bajar la resolución a %1$d×%2$d (esta transmisión)</string>
+    <string name="doctor_remedy_resolution">Bajar la resolución a %1$d × %2$d (esta transmisión)</string>
     <string name="doctor_undo_bitrate">Deshacer: volver a %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Deshacer: volver a %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Deshacer: volver a %1$d × %2$d</string>
     <string name="doctor_host_only">Solo el dispositivo anfitrión: el dispositivo que inició esta transmisión puede aplicar estas correcciones.</string>
-    <string name="doctor_resize_not_sent">La transmisión no pudo cambiar a %1$d×%2$d. No se ha cambiado nada.</string>
-    <string name="doctor_resize_kept">El PC mantuvo el tamaño de la transmisión en lugar de %1$d×%2$d. No se ha cambiado nada.</string>
+    <string name="doctor_resize_not_sent">La transmisión no pudo cambiar a %1$d × %2$d. No se ha cambiado nada.</string>
+    <string name="doctor_resize_kept">El PC mantuvo el tamaño de la transmisión en lugar de %1$d × %2$d. No se ha cambiado nada.</string>
     <string name="doctor_host_unread">No se pudieron leer las mediciones propias del PC: %1$s</string>
     <string name="doctor_advice_wifi">Usa un cable o un canal Wi-Fi de 5 o 6 GHz menos ocupado.</string>
     <string name="doctor_advice_scans">Los tirones llegaron aproximadamente cada %1$s: las búsquedas de redes Wi-Fi en segundo plano de este dispositivo o del PC causan un ritmo así.</string>

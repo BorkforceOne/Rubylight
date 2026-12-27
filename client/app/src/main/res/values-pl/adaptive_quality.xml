@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_adaptive_quality">Adaptacyjna jakość</string>
-    <string name="summary_adaptive_quality">Automatycznie obniża rozdzielczość lub FPS przy przeciążeniu sieci, wolnym dekodowaniu lub przegrzaniu, a potem je przywraca. Wymaga obsługi przez komputer; niedostępne z PyroWave.</string>
+    <string name="summary_adaptive_quality">Gdy sieć zwalnia lub urządzenie się nagrzewa, zmniejsza rozdzielczość lub liczbę klatek, a po poprawie warunków przywraca poprzednią wartość. Wymaga obsługi przez komputer i nie działa z PyroWave.</string>
     <string name="title_adaptive_quality_min_resolution">Minimalna rozdzielczość</string>
     <string name="summary_adaptive_quality_min_resolution">Najniższa rozdzielczość, do jakiej zejdzie Adaptacyjna jakość.</string>
     <string name="title_adaptive_quality_min_fps">Minimalna liczba klatek</string>
@@ -12,8 +12,8 @@
     <string name="quality_battery">Wydłuż czas pracy baterii</string>
     <string name="quality_use_settings">Użyj ustawień aplikacji</string>
     <string name="quality_about">Jak to działa</string>
-    <string name="quality_stream_help">Zapisywane dla tego komputera. „Zachowaj płynność” najpierw obniża rozdzielczość; „Zachowaj szczegóły” najpierw obniża FPS. „Wydłuż czas pracy baterii” stopniowo ogranicza pracę do maksymalnie 60 FPS i krótszej krawędzi 1080 pikseli, w granicach ustawionych minimów. Kodek, HDR i wybór ekranu pozostają takie, jak uzgodniono z komputerem.</string>
+    <string name="quality_stream_help">Zapisywane dla tego komputera. „Zachowaj płynność” najpierw obniża rozdzielczość; „Zachowaj szczegóły” najpierw obniża fps. „Wydłuż czas pracy baterii” stopniowo ogranicza pracę do maksymalnie 60 fps i krótszej krawędzi 1080 pikseli, w granicach ustawionych minimów. Kodek, HDR i wybór ekranu pozostają takie, jak uzgodniono z komputerem.</string>
     <string name="quality_unavailable">Adaptacyjna jakość jest wyłączona: ten komputer lub urządzenie nie może zmieniać rozdzielczości i liczby klatek podczas strumienia.</string>
     <string name="quality_request_failed">Adaptacyjna jakość zatrzymana: komputer nie mógł zastosować nowej rozdzielczości. Wybierz inny tryb w Centrum sterowania.</string>
-    <string name="quality_status">Adaptacyjna jakość: %1$s · %2$d × %3$d · cel %4$d FPS</string>
+    <string name="quality_status">Adaptacyjna jakość: %1$s · %2$d × %3$d · cel %4$d fps</string>
 </resources>

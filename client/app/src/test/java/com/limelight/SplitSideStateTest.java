@@ -242,8 +242,8 @@ public class SplitSideStateTest {
                 Game.EXTRA_PC_NAME, Game.EXTRA_SERVER_ID, Game.EXTRA_SERVER_CERT, Game.EXTRA_JOIN_RUNNING,
                 // What the player set, and what this device was found unable to do.
                 Game.EXTRA_MICROPHONE_MUTED, Game.EXTRA_MOUSE_MODE_LOCK, Game.EXTRA_MAGNIFIER_OPEN, Game.EXTRA_PACKED_OFF,
-                "rubylight.passthroughNotice");
-        List<String> left = Arrays.asList(Game.EXTRA_REPLACED_APP_NAME, Game.EXTRA_STREAM_NETWORK,
+                "rubylight.passthroughNotice", "rubylight.guardedResume");
+        List<String> left = Arrays.asList(Game.EXTRA_REPLACED_APP_NAME, Game.EXTRA_PAUSE_AND_PLAY, Game.EXTRA_STREAM_NETWORK,
                 Game.EXTRA_RECOVERY_MEDIA_FAILURE, Game.EXTRA_TRIP_RESUME_STARTED, "rubylight.tripBudget",
                 "rubylight.outputResumeOnly", "RecoveryAttempts", "RecoveryStarted", "RecoveryVideoShown", "Reconnect",
                 GameRecovery.EXTRA_RECOVERY_RELAUNCH, GameRecovery.EXTRA_RECOVERY_MANUAL_BITRATE,
@@ -266,6 +266,14 @@ public class SplitSideStateTest {
                     kept.contains(extra.getKey()) != left.contains(extra.getKey()));
             assertEquals(extra.getValue(), kept.contains(extra.getKey()), own.hasExtra(extra.getKey()));
         }
+    }
+
+    @Test public void aSideThatBeganWithPauseAndPlayCanOnlyRejoinWhenItTakesTheWholeScreen() {
+        Intent own = SplitScreen.ownStream(side.getIntent().putExtra(Game.EXTRA_PAUSE_AND_PLAY, "single press"));
+        assertFalse(own.hasExtra(Game.EXTRA_PAUSE_AND_PLAY));
+        side.setIntent(own);
+        assertTrue(side.streamRecovery.isResumeOnlyStream());
+        assertTrue(side.streamRecovery.isJoinRunningStream());
     }
 
     /** The side's own stream is the same stream coming back: it asks for no PIN, as a reconnect by itself does not. */

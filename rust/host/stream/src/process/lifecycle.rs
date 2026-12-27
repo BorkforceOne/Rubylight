@@ -6,7 +6,9 @@ use super::focus::{
 };
 use super::{RunningApp, session_processes};
 use anyhow::Result;
-use butterpollo_session::{session::session_return::Owner, state::App, steam::Tracked};
+use butterpollo_session::{
+    session::session_return::Owner, state::App, steam::Tracked, tray::QuitGame,
+};
 use butterpollo_win_io::process::Process;
 use std::{collections::HashMap, time::Duration};
 
@@ -406,7 +408,15 @@ impl RunningApp {
         if self.settings_swap.is_some() && self.settings_watch.elapsed() >= SETTINGS_WATCH {
             self.watch_game();
         }
-        self.exited_after_watch(scan)
+        self.exited_after_watch(scan, None)
+    }
+
+    /// Read together with the return count while the caller holds `current_app`.
+    pub(crate) fn tray_game(&self, returns: u64) -> Option<QuitGame> {
+        Some(QuitGame {
+            generation: self.generation.parse().ok()?,
+            returns,
+        })
     }
 
     /// Exit check using `watched` / `adopted_running` pre-collected without holding `current_app`.
@@ -415,6 +425,7 @@ impl RunningApp {
         scan: Option<&ProcessScan>,
         watched: Option<Vec<butterpollo_session::game_settings::Watched>>,
         adopted_running: Option<bool>,
+        returns: u64,
     ) -> Result<bool> {
         if self.adopted {
             return Ok(matches!(adopted_running, Some(false)));
@@ -424,7 +435,7 @@ impl RunningApp {
         {
             swap.watch(processes);
         }
-        self.exited_after_watch(scan)
+        self.exited_after_watch(scan, self.tray_game(returns))
     }
 
     /// Follow the store's game in `scan`; none for an app without one.
@@ -440,7 +451,11 @@ impl RunningApp {
         let path = |pid| scan.paths.get(&pid).cloned().flatten();
         Some(tracker.update(&scan.processes, path))
     }
-    fn exited_after_watch(&mut self, scan: Option<&ProcessScan>) -> Result<bool> {
+    fn exited_after_watch(
+        &mut self,
+        scan: Option<&ProcessScan>,
+        game: Option<QuitGame>,
+    ) -> Result<bool> {
         #[cfg(target_os = "linux")]
         if let Some(child) = self.child.as_ref().filter(|child| child.is_gamescope())
             && child.exit_code()?.is_some()
@@ -491,13 +506,13 @@ impl RunningApp {
                 self.detached = true;
                 tracing::info!(app=%self.name,"application launcher exited; retaining its streaming session");
                 if let Some(code) = error {
-                    butterpollo_win_io::tray::launch_error(&self.name, code);
+                    butterpollo_win_io::tray::launch_error(&self.name, code, game);
                 }
                 Ok(false)
             }
             ExitAction::Finished => {
                 if code.is_some_and(super::focus::missing_command) {
-                    butterpollo_win_io::tray::launch_error(&self.name, 9009);
+                    butterpollo_win_io::tray::launch_error(&self.name, 9009, game);
                 }
                 Ok(true)
             }

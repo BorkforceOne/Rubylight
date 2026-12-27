@@ -81,3 +81,25 @@ fn an_answer_needs_an_id_and_a_known_word() {
     assert!(post(json!({"id": "x", "answer": "yes"})).contains("dismiss"));
     assert!(post(json!({"id": "x", "answer": "dismiss"})).contains("no longer applies"));
 }
+
+#[test]
+fn undo_and_ok_need_the_applied_change_id() {
+    let f = Fixture::new();
+    for (path, mut body) in [
+        ("/api/advice/undo", json!({})),
+        ("/api/advice/answer", json!({"answer": "done"})),
+    ] {
+        let error = |data: &Value| {
+            super::super::advice::handle(&f.host, "POST", path, data)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(error(&body).contains("id is missing"));
+        for id in [json!(""), json!(null), json!(42)] {
+            body["id"] = id;
+            assert!(error(&body).contains("id is missing"));
+        }
+        body["id"] = json!("stale");
+        assert!(error(&body).contains("no longer applies"));
+    }
+}

@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Unsupported key: %1$s</string>
     <string name="stream_hotkey_repeated">Repeated key: %1$s</string>
-    <string name="stream_hotkey_action_quit">Disconnect</string>
+    <string name="stream_hotkey_action_quit">Leave</string>
     <string name="stream_hotkey_action_capture">Release or capture input</string>
     <string name="stream_hotkey_action_overlay">Performance overlay</string>
     <string name="stream_hotkey_action_stream_menu">Control Center</string>

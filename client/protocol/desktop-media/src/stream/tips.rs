@@ -25,8 +25,7 @@ pub struct Tips {
     to_glass: bool,
     /// The bitrate the stream started with: what was set, while an automatic moves it.
     start_kbps: u32,
-    /// The stream came back from a lost connection with a bitrate the player set in it before: that
-    /// one is not the settings'. Known from the first tick on.
+    /// A temporary bitrate or a cap hid the saved choice. Known from the first tick on.
     temporary: Option<bool>,
     /// The message after this stream names the router already: one hint for one cause.
     pub(super) router_told: bool,
@@ -126,6 +125,15 @@ pub fn pacing(setting: FramePacing, vrr: bool) -> Pacing {
     }
 }
 
+impl LaunchPlan {
+    /// The fixed bitrate that could actually run, or zero when the launch chose one automatically.
+    pub fn trial_bitrate_kbps(&self) -> u32 {
+        let rate = capped_bitrate(self.settings.bitrate_kbps, self.bitrate_limit_kbps)
+            .min(nightjar_policy::bitrate::MAX_BITRATE_KBPS);
+        self.resume_bitrate_kbps.map_or(rate, |cut| rate.min(cut))
+    }
+}
+
 impl Streaming {
     /// What the stream runs with now.
     fn tips_setup(&mut self) -> Setup {
@@ -150,10 +158,13 @@ impl Streaming {
             return;
         }
         let setup = self.tips_setup();
-        let saved = self.plan.bitrate_before_manual;
-        self.tips
-            .temporary
-            .get_or_insert(saved.is_some_and(|kbps| kbps != self.settings.bitrate_kbps));
+        let requested = self.settings.bitrate_kbps;
+        self.tips.temporary.get_or_insert(
+            self.plan
+                .bitrate_before_manual
+                .is_some_and(|kbps| kbps != requested)
+                || (requested != 0 && setup.bitrate_kbps != requested),
+        );
         self.tips.tick(stats, video, setup);
     }
 

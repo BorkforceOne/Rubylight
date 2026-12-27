@@ -126,6 +126,13 @@ struct AppliedHdr {
     info: Option<HdrInfo>,
 }
 
+/// Only a local decoder failure can justify retrying with a different picture.
+/// Audio failures and losing the video plane to another app must stay separate.
+pub enum MediaFailure {
+    Video(String),
+    Other(String),
+}
+
 /// What the decoder, the audio output and the stream's listener share.
 pub struct MediaShared {
     /// The legacy NDL v1 path: no HDR, no render buffer, no shared load to unload.
@@ -133,7 +140,7 @@ pub struct MediaShared {
     channels: u8,
     hdr_asked: bool,
     load_gen: AtomicU64,
-    error: Mutex<String>,
+    error: Mutex<Option<MediaFailure>>,
     error_pending: AtomicBool,
     codec: Mutex<&'static str>,
     /// The `VIDEO_FORMAT_*` the PC chose.
@@ -181,7 +188,7 @@ impl MediaShared {
             channels: audio.channel_count,
             hdr_asked,
             load_gen: AtomicU64::new(0),
-            error: Mutex::new(String::new()),
+            error: Mutex::new(None),
             error_pending: AtomicBool::new(false),
             codec: Mutex::new("?"),
             format: AtomicU32::new(0),
@@ -227,30 +234,39 @@ impl MediaShared {
 
     /// The TV cannot show the stream: what the player can do about it, with NDL's own words.
     fn fail_video(&self, detail: impl std::fmt::Display) {
-        self.fail_with_detail(
-            tr("Video could not start on this device. Choose a lower resolution or another video codec in the settings, then try again."),
+        self.fail(MediaFailure::Video(Self::detail(
+            tr("Video could not start on this device."),
             &detail,
-        );
+        )));
+    }
+
+    /// A vanished backend or invalid negotiation cannot be repaired by resizing frames.
+    fn unsupported_video(&self, detail: impl std::fmt::Display) {
+        self.fail(MediaFailure::Other(Self::detail(
+            tr("Video could not start on this device."),
+            &detail,
+        )));
     }
 
     /// [`Self::fail_video`] for the sound.
     fn fail_audio(&self, detail: impl std::fmt::Display) {
-        self.fail_with_detail(
+        self.fail(MediaFailure::Other(Self::detail(
             tr("Audio could not start on this device. Check its sound output, then try again."),
             &detail,
-        );
+        )));
     }
 
-    fn fail_with_detail(&self, advice: &str, detail: &dyn std::fmt::Display) {
+    fn detail(advice: &str, detail: &dyn std::fmt::Display) -> String {
         let detail = trf("Technical details: {}", &[detail]);
-        self.fail(format!("{advice}\n\n{detail}"));
+        format!("{advice}\n\n{detail}")
     }
 
     /// Ends the stream with `message`, in the player's language.
-    fn fail(&self, message: String) {
+    fn fail(&self, failure: MediaFailure) {
+        let (MediaFailure::Video(message) | MediaFailure::Other(message)) = &failure;
         logf!("media: {message}");
         let mut error = self.error.lock().unwrap_or_else(|p| p.into_inner());
-        *error = message;
+        *error = Some(failure);
         self.error_pending.store(true, Ordering::Release);
     }
 
@@ -333,7 +349,7 @@ impl MediaShared {
             && self.frames.load(Ordering::Relaxed) == 0
             && self.due_without_a_frame.fetch_add(1, Ordering::Relaxed) >= LOADS_WITHOUT_A_FRAME
         {
-            self.fail(tr(NEVER_TAKEN).to_owned());
+            self.fail(MediaFailure::Video(tr(NEVER_TAKEN).to_owned()));
             crate::sdl::wake();
             return false;
         }
@@ -435,27 +451,35 @@ impl MediaShared {
                 &[&(LOAD_AGAIN_US / 1_000_000)],
             );
             if let Some(Err(error)) = played {
-                self.fail_with_detail(&message, error);
+                self.fail(MediaFailure::Video(Self::detail(&message, error)));
             } else {
-                self.fail(message);
+                self.fail(MediaFailure::Video(message));
             }
             crate::sdl::wake();
         }
         *recovery
     }
 
-    pub fn take_error(&self) -> String {
+    pub fn take_failure(&self) -> Option<MediaFailure> {
         if self.stalled() && !self.error_pending.load(Ordering::Acquire) {
             self.poll_legacy_recovery(None);
         }
         if !self.error_pending.load(Ordering::Acquire) {
-            return String::new();
+            return None;
         }
         let mut error = self.error.lock().unwrap_or_else(|p| p.into_inner());
         // Both stores are under the same mutex, so a concurrent failure cannot
         // lose its notification while the previous message is being consumed.
         self.error_pending.store(false, Ordering::Relaxed);
-        std::mem::take(&mut *error)
+        error.take()
+    }
+
+    #[cfg(test)]
+    fn take_error(&self) -> String {
+        match self.take_failure() {
+            Some(MediaFailure::Video(message) | MediaFailure::Other(message)) => message,
+            None => String::new(),
+        }
     }
 
     pub fn codec_name(&self) -> &'static str {
@@ -636,8 +660,8 @@ struct NdlVideo {
 impl VideoDecoder for NdlVideo {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         if setup.width <= 0 || setup.height <= 0 {
-            self.shared.fail_video(format!(
-                "the PC chose invalid video dimensions ({}x{})",
+            self.shared.unsupported_video(format!(
+                "the PC chose invalid video dimensions ({} × {})",
                 setup.width, setup.height
             ));
             return Err(-1);
@@ -649,7 +673,7 @@ impl VideoDecoder for NdlVideo {
         } else if setup.format & VIDEO_FORMAT_MASK_H264 != 0 {
             (ndl::VIDEO_H264, "H.264")
         } else {
-            self.shared.fail_video(format!(
+            self.shared.unsupported_video(format!(
                 "the PC chose a format the TV cannot decode (0x{:x})",
                 setup.format
             ));
@@ -658,7 +682,7 @@ impl VideoDecoder for NdlVideo {
         *self.shared.codec.lock().unwrap_or_else(|p| p.into_inner()) = name;
         self.shared.format.store(setup.format, Ordering::Relaxed);
         let ndl = ndl::ndl().map_err(|e| {
-            self.shared.fail_video(e);
+            self.shared.unsupported_video(e);
             -1
         })?;
         let generation = ndl
@@ -983,13 +1007,13 @@ fn legacy_video_refusal(setup: &VideoSetup, limit: Limit) -> Option<String> {
         || setup.format & (VIDEO_FORMAT_MASK_H265 | VIDEO_FORMAT_MASK_AV1) != 0
     {
         return Some(format!(
-            "this TV decodes H.264 only (the PC chose format 0x{:x}); pick H.264 in Settings",
+            "this TV decodes H.264 only (the PC chose format 0x{:x})",
             setup.format
         ));
     }
     if !Mode::of(setup).is_some_and(|picture| limit.holds(picture)) {
         return Some(format!(
-            "this TV's decoder doesn't take {}x{}; pick 1080p or lower in Settings",
+            "this TV's decoder doesn't take {} × {}",
             setup.width, setup.height
         ));
     }
@@ -1016,7 +1040,7 @@ impl LegacyVideo {
         if let Some(owner) = self.owner.take() {
             legacy.close_video_if_owner(owner);
         }
-        self.shared.fail(match refused {
+        self.shared.fail(MediaFailure::Video(match refused {
             Refused::Picture(_) => trf(
                 "This TV showed no picture at {}×{} and {} fps. Start the stream again: it will use a smaller picture.",
                 &[&mode.width, &mode.height, &mode.fps],
@@ -1025,7 +1049,7 @@ impl LegacyVideo {
                 "This TV showed no picture at {} Mbps. Start the stream again: it will use at most {} Mbps.",
                 &[&copy::mbps(self.kbps), &copy::mbps(LARGE_PICTURE_KBPS)],
             ),
-        });
+        }));
         crate::sdl::wake();
     }
 
@@ -1119,10 +1143,10 @@ impl LegacyVideo {
             // sitting frozen with continuing audio.
             self.owner = None;
             legacy.close_video_if_owner(owner);
-            self.shared.fail(
+            self.shared.fail(MediaFailure::Other(
                 tr("Another app or a menu of the TV took the video decoder. Reconnect to go on playing.")
                     .to_owned(),
-            );
+            ));
             crate::sdl::wake();
             return DecodeStatus::Ok;
         }
@@ -1191,7 +1215,8 @@ impl LegacyVideo {
 impl VideoDecoder for LegacyVideo {
     fn setup(&mut self, setup: &VideoSetup) -> Result<(), i32> {
         let Some(legacy) = ndl::legacy() else {
-            self.shared.fail_video("the legacy NDL v1 is not available");
+            self.shared
+                .unsupported_video("the legacy NDL v1 is not available");
             return Err(-1);
         };
         let limit = decoder_limit::older_path(legacy.reports_pictures());
@@ -1643,6 +1668,29 @@ pub fn audio_renderer(shared: Arc<MediaShared>) -> Box<dyn AudioRenderer> {
 mod tests {
     use super::*;
     use crate::ndl::test_support::*;
+
+    #[test]
+    fn only_a_video_failure_requests_a_simpler_picture() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let shared = MediaShared::new(AudioConfiguration::STEREO, false);
+        shared.unsupported_video("the backend is not available");
+        assert!(matches!(
+            shared.take_failure(),
+            Some(MediaFailure::Other(_))
+        ));
+        shared.fail_audio("decoder refused");
+        assert!(matches!(
+            shared.take_failure(),
+            Some(MediaFailure::Other(_))
+        ));
+        assert!(shared.take_failure().is_none());
+        shared.fail_video("decoder refused");
+        assert!(matches!(
+            shared.take_failure(),
+            Some(MediaFailure::Video(_))
+        ));
+        assert!(shared.take_failure().is_none());
+    }
 
     #[test]
     fn early_hdr_mode_before_ndl_load_is_persisted_and_applied_on_load_and_channel_reload() {

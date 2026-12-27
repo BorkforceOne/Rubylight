@@ -54,8 +54,8 @@ class Run(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tools:
             env = maccheck.environment(dev.ROOT, tools)
             times = {path: path.stat().st_mtime_ns for path in pathlib.Path(tools).rglob('*') if path.is_file()}
-            self.assertEqual({path.name for path in times}, {'standin', 'clang', 'xcrun', 'libde265.a', 'libclang_rt.ios.a', 'sdl3.pc'})
-            for name in ('standin', 'bin/clang', 'bin/xcrun'):
+            self.assertEqual({path.name for path in times}, {'standin', 'swiftc', 'clang', 'xcrun', 'libde265.a', 'libclang_rt.ios.a', 'sdl3.pc'})
+            for name in ('standin', 'swiftc', 'bin/clang', 'bin/xcrun'):
                 self.assertTrue(os.access(pathlib.Path(tools, name), os.X_OK), name)
             # A second run leaves them alone, or Cargo would run the build scripts again.
             self.assertEqual(maccheck.environment(dev.ROOT, tools), env)
@@ -83,6 +83,12 @@ class Tools(unittest.TestCase):
         self.assertTrue(pathlib.Path(self.ask('xcrun', '--sdk', 'iphoneos', '--show-sdk-path')).is_dir())
         clang = self.ask('xcrun', '--sdk', 'iphoneos', 'clang', '--print-resource-dir')
         self.assertTrue(pathlib.Path(clang, 'lib/darwin/libclang_rt.ios.a').is_file(), clang)
+
+    def test_ios_bridge_finds_swift_by_the_compiler(self):
+        compiler = pathlib.Path(self.ask('xcrun', '--sdk', 'iphoneos', '--find', 'clang'))
+        made = self.tools / 'stream_activity.o'
+        self.ask(str(compiler.with_name('swiftc')), '-emit-object', 'Activity.swift', '-o', str(made))
+        self.assertEqual(made.read_bytes(), b'')
 
     def test_clang_is_replaced_for_macs_only(self):
         made = self.tools / 'made.o'

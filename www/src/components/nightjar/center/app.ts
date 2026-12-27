@@ -1,4 +1,4 @@
-/** The Control Center as the app has it: its nine areas, what is on each page, the words and the icons. Nothing here is
+/** The Control Center as the app has it, from the first actions to the areas under More. Nothing here is
  *  made up. Which tile is on which page and in which order is in client/protocol/policy/src/control_center.rs, the words are
  *  the Android app's (client/app/src/main/res/values*, by the name of the string), the icons are its drawables.
  *  tests/nightjar-center.test.ts compares all of it with the app. */
@@ -23,12 +23,12 @@ export interface Area {
   id: string
   name: Word
   tiles: Tile[]
-  /** A slider below the tiles: its value in words and how far it is pulled, from 0 to 1. */
-  slider?: { name: Word; value: Record<Lang, string>; at: number }
+  /** The demo's single control for this setting. */
+  slider?: { id: string; name: Word; value: number; unit: Record<Lang, string> }
   /** A heading with a line of text. */
   note?: { title: Word; text: Word }
   /** What opens a page of its own. */
-  rows?: { id: string; name: Word; key?: string }[]
+  rows?: { id: string; name: Word; key?: string; icon?: keyof typeof icons }[]
 }
 
 export const say = {
@@ -36,16 +36,30 @@ export const say = {
   on: ['native_on', 'On', 'An'],
   off: ['native_off', 'Off', 'Aus'],
   back: ['stream_tile_return', 'Return to stream', 'Zurück zum Stream'],
-  leave: ['stream_tile_disconnect', 'Disconnect', 'Trennen'],
+  up: ['sheet_back', 'Back', 'Zurück'],
+  more: ['stream_tile_more', 'More', 'Mehr'],
+  resume: ['stream_tile_resume_game', 'Resume game', 'Spiel fortsetzen'],
+  leave: ['stream_tile_disconnect', 'Leave', 'Verlassen'],
   quit: ['stream_tile_quit_game', 'Quit game', 'Spiel beenden'],
 } as const satisfies Record<string, Word>
+
+const keyboard: Tile = { id: 'keyboard', icon: 'keyboard', name: ['stream_tile_keyboard', 'Keyboard', 'Tastatur'], key: 'Y' }
+const pause: Tile = { id: 'suspend_game', icon: 'pause', name: ['stream_tile_suspend_game', 'Pause', 'Pausieren'] }
+
+/** A PC with live quality control and permission to pause this game. */
+export const primary: Tile[] = [
+  keyboard,
+  { id: 'rate_change', icon: 'speed', name: ['stream_tile_quality', 'Quality', 'Qualität'] },
+  pause,
+  { id: 'more', icon: 'glass_more', name: say.more },
+]
 
 export const areas: Area[] = [
   {
     id: 'quick',
     name: ['control_center_quick', 'Quick', 'Schnell'],
     tiles: [
-      { id: 'keyboard', icon: 'keyboard', name: ['stream_tile_keyboard', 'Keyboard', 'Tastatur'], key: 'Y' },
+      keyboard,
       { id: 'controller_mouse', icon: 'mouse_pointer', name: ['stream_tile_mouse', 'Mouse', 'Maus'], on: false, key: 'X' },
       { id: 'overlay', icon: 'overlay', name: ['stream_tile_overlay', 'Overlay', 'Overlay'], on: false, key: 'RB' },
       { id: 'touch_mode', icon: 'touch', name: ['stream_tile_touch_mode', 'Touch mode', 'Touch-Modus'] },
@@ -60,7 +74,7 @@ export const areas: Area[] = [
       { id: 'magnifier', icon: 'magnifier', name: ['stream_tile_magnifier', 'Magnifier', 'Lupe'], on: false },
       { id: 'picture_in_picture', icon: 'picture_in_picture', name: ['stream_picture_in_picture', 'Picture-in-picture', 'Bild im Bild'] },
     ],
-    slider: { name: ['stream_bitrate', 'Bitrate', 'Bitrate'], value: { en: '20 Mbps', de: '20 Mbit/s' }, at: 0.42 },
+    slider: { id: 'rate_change', name: ['stream_bitrate', 'Bitrate', 'Bitrate'], value: 20, unit: { en: ' Mbps', de: ' Mbps' } },
     rows: [{ id: 'overlay_page', name: ['stream_tile_diagnostics', 'Diagnostics', 'Diagnose'] }],
   },
   {
@@ -73,7 +87,7 @@ export const areas: Area[] = [
       { id: 'headphone_surround', icon: 'headphones', name: ['stream_headphone_surround', 'Headphone surround', 'Kopfhörer-Surround'], on: true },
       { id: 'stream_volume', icon: 'speaker', name: ['stream_audio_mute', 'Mute audio', 'Ton stummschalten'], on: false },
     ],
-    slider: { name: ['stream_audio_volume', 'Stream volume', 'Stream-Lautstärke'], value: { en: '100%', de: '100 %' }, at: 1 },
+    slider: { id: 'stream_volume', name: ['stream_audio_volume', 'Stream volume', 'Stream-Lautstärke'], value: 100, unit: { en: '%', de: ' %' } },
   },
   {
     id: 'clips',
@@ -96,6 +110,7 @@ export const areas: Area[] = [
     ],
     rows: [
       { id: 'native_page', name: ['stream_tile_session_graphics', 'Session and graphics', 'Sitzung und Grafik'] },
+      { id: 'host_menu', name: ['stream_host_menu', 'Couch menu', 'Sofamenü'] },
       { id: 'files', name: ['files_menu', 'Files', 'Dateien'] },
     ],
   },
@@ -118,10 +133,10 @@ export const areas: Area[] = [
   {
     id: 'power',
     name: ['control_center_power', 'Power', 'Ein/Aus'],
-    tiles: [
-      { id: 'suspend_game', icon: 'pause', name: ['stream_tile_suspend_game', 'Suspend game', 'Spiel pausieren'] },
+    tiles: [pause],
+    rows: [
       { id: 'reconnect', icon: 'refresh', name: ['stream_reconnect', 'Reconnect stream', 'Stream neu verbinden'] },
-      { id: 'end_host_session', icon: 'stop', name: ['stream_end_session', 'End session', 'Sitzung beenden'] },
+      { id: 'end_host_session', icon: 'stop', name: ['stream_end_session', 'Leave and restore PC', 'Verlassen und PC wiederherstellen'] },
     ],
   },
   // only where the device can show two streams and a second PC is paired
@@ -134,6 +149,12 @@ export const areas: Area[] = [
 
 /** The app's own drawables, client/app/src/main/res/drawable/ic_<name>.xml: 24 by 24, drawn with a line. */
 export const icons = {
+  refresh: 'M19.6 12a7.6 7.6 0 1 1-2.3-5.4L20 9 M20 4.4V9h-4.6',
+  stop: 'M8.5,6.5h7a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z',
+  arrow_back: 'M14.5 6.5L9 12l5.5 5.5',
+  glass_more: 'M3.7 12a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0ZM10.3 12a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0ZM16.9 12a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0Z',
+  speed: 'M5,18a8,8 0,1 1,14 0 M12,14l3.5,-4.5 M12,14v0.1',
+  resume: 'M7.5 5.6c0-1 1.1-1.6 1.9-1.1l10 6.4a1.3 1.3 0 0 1 0 2.2l-10 6.4c-0.8 0.5-1.9-0.1-1.9-1.1Z',
   keyboard:
     'M5.2 6h13.6a2.4 2.4 0 0 1 2.4 2.4v7.2a2.4 2.4 0 0 1 -2.4 2.4h-13.6a2.4 2.4 0 0 1 -2.4 -2.4v-7.2a2.4 2.4 0 0 1 2.4 -2.4Z M6.6 10h0.01M10.2 10h0.01M13.8 10h0.01M17.4 10h0.01 M8.4 14.2h7.2',
   mouse_pointer: 'M6,3.5V18.5L10,14.8L12.8,20.5L15.3,19.3L12.6,13.8H18Z',
@@ -163,8 +184,6 @@ export const icons = {
   keys: 'M2,9h5.5v6H2z M9.25,9h5.5v6h-5.5z M16.5,9H22v6h-5.5z',
   menu_button: 'M12,2.5a9.5,9.5 0,1 1,0 19a9.5,9.5 0,1 1,0 -19z M8,8.8h8 M8,12h8 M8,15.2h8',
   pause: 'M8,5.5v13M16,5.5v13',
-  refresh: 'M19.6 12a7.6 7.6 0 1 1-2.3-5.4L20 9 M20 4.4V9h-4.6',
-  stop: 'M8.5,6.5h7a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-7a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z',
   stream_leave: 'M10 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h3 M15.5 8l4 4-4 4M19.2 12H10',
   power: 'M12 3.6v7.6 M7 6.6a7.8 7.8 0 1 0 10 0',
   split_screen: 'M3,5h18v14H3z M12,5v14',

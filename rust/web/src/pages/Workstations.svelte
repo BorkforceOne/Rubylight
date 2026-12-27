@@ -80,7 +80,6 @@
   const status = $derived(loadedStatus ?? initialStatus);
   let loadError = $state('');
   let refreshing = $state(false);
-  let checkedAt = $state('');
   let conflict = $state('');
 
   let profileDraft = $state<WorkstationProfile>('balanced');
@@ -248,7 +247,7 @@
     const count = devices.length;
     if (stale) return 'These are the last known permissions. Check again before editing.';
     if (!count) return suggestAccess
-      ? 'Pair a device, then return to Workstations and choose Edit access. Pairing alone gives no Work access.'
+      ? 'Pair a device, then return to Work and choose Edit access. Pairing alone gives no Work access.'
       : 'No paired devices. Pairing alone gives no Work access.';
     if (!devices.some((device) => device.enabled)) return 'All paired devices are switched off. In Devices, turn on Allow this device to connect for one you trust.';
     if (!suggestAccess) return 'Saving permissions won’t enable Work or change game access.';
@@ -312,7 +311,7 @@
       devices: Object.keys(deviceDrafts),
     })) {
       next = { ...next, access: { ...base, emergency: next.access.emergency, activity: next.access.activity } };
-      conflict = 'Workstation access settings changed in another session.';
+      conflict = 'Work access settings changed in another session.';
     }
     loadedStatus = next;
     liveAgent = next.agent ?? next.session?.agent ?? null;
@@ -342,7 +341,6 @@
       setupError = '';
     }
     pruneDeviceMaps(next.access.devices);
-    checkedAt = new Date().toLocaleTimeString();
   }
 
   async function applyActionReply(
@@ -371,7 +369,7 @@
     pendingRepair = null;
     revokeDialogOpen = false;
     if (error instanceof ApiError && error.status === 409) {
-      conflict = errorMessage(error) || 'Workstation access settings changed in another session.';
+      conflict = errorMessage(error) || 'Work access settings changed in another session.';
     } else if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
       failed(operation, error, 'danger');
     } else {
@@ -387,7 +385,7 @@
     if (manual && !options.preserveDirty && hasUnsavedChanges && !conflict) {
       const ok = await confirm({
         title: 'Discard unsaved changes?',
-        message: 'Refreshing loads the latest saved workstation settings from this PC and discards unsaved edits.',
+        message: 'Refreshing loads the latest saved Work settings from this PC and discards unsaved edits.',
         confirm: 'Discard and refresh',
       });
       if (!ok) return;
@@ -406,19 +404,10 @@
     try {
       const next = await api.workstations.status();
       if (requestId !== latestLoad || unmounted || (options.background && mutating)) return;
-      // An agent refresh must never advance a draft's base revision or dismiss
-      // an access conflict. Only setup transitions need a full background reload.
-      if (options.background && (stale || !isTransitionalSetupState(status?.setup_state))) {
+      // Keep the revision and the permissions shown by an open confirmation.
+      // Polling must never acknowledge a concurrent edit on the owner's behalf.
+      if (options.background && (stale || pendingGrant || revokeDialogOpen || pendingRepair)) {
         liveAgent = next.agent ?? next.session?.agent ?? null;
-        if (status && !stale) {
-          // Keep the access and setup revisions the owner edited. Runtime and listener state can change independently.
-          loadedStatus = {
-            ...next,
-            access: { ...status.access, emergency: next.access.emergency, activity: next.access.activity },
-            provisioning: status.provisioning,
-            provisioning_revision: status.provisioning_revision,
-          };
-        }
         pollErrorCount = 0;
         pollError = '';
         pollTick += 1;
@@ -433,7 +422,6 @@
       loadError = '';
       pollErrorCount = 0;
       pollError = '';
-      checkedAt = new Date().toLocaleTimeString();
       if (options.background) pollTick += 1;
     } catch (error) {
       if (requestId === latestLoad && !unmounted) {
@@ -477,7 +465,12 @@
   // Use one timer and preserve drafts. Never let a poll race a write or manual refresh.
   $effect(() => {
     void pollTick;
-    if (unmounted || !status || refreshing || mutating) return;
+    if (unmounted || !status || refreshing) return;
+    if (mutating) {
+      // A slow read that started before the write may return after its reply.
+      latestLoad += 1;
+      return;
+    }
     const transitioning = !stale && isTransitionalSetupState(status.setup_state);
     const delay = Math.max(transitioning ? 0 : 3000, transitionalPollDelayMs(pollErrorCount));
     let pending = false;
@@ -510,8 +503,8 @@
     window.addEventListener('beforeunload', warn);
     const unguard = guardNavigation(() =>
       confirm({
-        title: 'Discard unsaved workstation changes?',
-        message: 'Leaving will discard your edits to Workstation setup, device access or resource preference.',
+        title: 'Discard unsaved Work changes?',
+        message: 'Leaving will discard your edits to Work setup, device access or resource preference.',
         confirm: 'Discard',
       }),
     );
@@ -552,7 +545,7 @@
     try {
       const updated = await api.workstations.saveProfile(status.access.revision, nextProfile, custom);
       applyUpdatedAccess(updated, { syncProfile: true });
-      notify('Saved workstation resource preference.', 'ok');
+      notify('Saved Work resource preference.', 'ok');
     } catch (error) {
       saveFailed('Saving resource preference failed', error);
     } finally {
@@ -566,7 +559,7 @@
     try {
       const updated = await api.workstations.saveIdlePolicy(status.access.revision, nextPolicy);
       applyUpdatedAccess(updated, { syncIdlePolicy: true });
-      notify('Saved workstation idle policy.', 'ok');
+      notify('Saved Work idle policy.', 'ok');
     } catch (error) {
       saveFailed('Saving idle policy failed', error);
     } finally {
@@ -596,8 +589,8 @@
   async function handleDisconnectController() {
     await runSessionAction(
       'disconnect_controller',
-      'Disconnecting controller',
-      'Disconnected workstation controller. Running apps stay open.',
+      'Removing the device in control',
+      'The device left Work and your apps are still open.',
       (rev, gen) => api.workstations.disconnectController(rev, gen),
     );
   }
@@ -636,11 +629,14 @@
 
   async function handleStopBackgroundGame() {
     if (!status || actionsLocked) return;
-    const launch = status.background_game?.launch;
+    const game = status.background_game;
+    if (!game) return;
+    const { launch } = game;
+    const name = game.app || 'the running game';
     const ok = await confirm({
-      title: 'End this background game?',
+      title: `Quit ${name}?`,
       message: 'The game closes at once on this PC and on the device playing it. Progress it has not saved is lost.',
-      confirm: 'End game',
+      confirm: 'Quit game',
       danger: true,
     });
     if (!ok || actionsLocked) return;
@@ -648,13 +644,13 @@
     try {
       await api.workstations.stopBackgroundGame(launch);
       await load(false, { preserveDirty: true });
-      notify('Background game ended.', 'ok');
+      notify('The game closed.', 'ok');
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         // Another game by now. Nothing about the saved settings is in doubt.
-        failed('Ending the background game failed', error);
+        failed('Quitting the game failed', error);
         await load(false, { preserveDirty: true });
-      } else saveFailed('Ending the background game failed', error);
+      } else saveFailed('Quitting the game failed', error);
     } finally {
       sessionBusyAction = '';
     }
@@ -663,8 +659,8 @@
   async function handleRestartSession() {
     await runSessionAction(
       'restart_session',
-      'Restarting workstation',
-      'Workstation session restart requested. This PC was not rebooted.',
+      'Restarting Work',
+      'Work session restart requested. This PC was not rebooted.',
       (rev, gen) => api.workstations.restartSession(rev, gen),
     );
   }
@@ -734,14 +730,14 @@
     if (!requestId) {
       saveFailed(
         'Approving AI agent session failed',
-        new Error('Approval request is no longer pending. Refresh and try again.'),
+        new Error('This request has expired.'),
       );
       return;
     }
     if (!activeAgent?.awaiting_approval || activeAgent.pending_request_id?.trim() !== requestId) {
       saveFailed(
         'Approving AI agent session failed',
-        new Error('Approval request changed before confirmation. Refresh and try again.'),
+        new Error('This request changed before confirmation.'),
       );
       return;
     }
@@ -775,8 +771,8 @@
   async function handleEndSession() {
     await runSessionAction(
       'end_session',
-      'Ending workstation',
-      'Workstation session ended.',
+      'Ending Work',
+      'Work session ended.',
       (rev, gen) => api.workstations.endSession(rev, gen),
     );
   }
@@ -861,17 +857,17 @@
       notify(
         reply.message ||
           (isTransitionalSetupState(nextState)
-            ? 'Saved Workstation setup — verifying isolation on this PC…'
+            ? 'Saved Work setup — verifying isolation on this PC…'
             : nextProvisioning.enabled
-              ? 'Saved Workstation Mode setup.'
-              : 'Saved Workstation setup changes.'),
+              ? 'Saved Work setup.'
+              : 'Saved Work setup changes.'),
         'ok',
       );
     } catch (error) {
       if (error instanceof ApiError && error.status === 400) {
         setupError = errorMessage(error);
       } else {
-        saveFailed('Saving Workstation setup failed', error);
+        saveFailed('Saving Work setup failed', error);
       }
     } finally {
       savingSetup = false;
@@ -943,9 +939,9 @@
       applyUpdatedAccess(updated, { resetDeviceId: device.id });
       pendingGrant = null;
       // Global notices can outlive a pairing, even after a refresh or navigation.
-      notify('Saved workstation access.', 'ok');
+      notify('Saved Work access.', 'ok');
     } catch (error) {
-      saveFailed('Saving workstation access failed', error);
+      saveFailed('Saving Work access failed', error);
     } finally {
       savingDeviceId = null;
     }
@@ -958,9 +954,9 @@
       const updated = await api.workstations.revokeAll(status.access.revision);
       applyUpdatedAccess(updated, { resetAllDrafts: true });
       revokeDialogOpen = false;
-      notify('Revoked workstation access for all devices.', 'ok');
+      notify('Revoked Work access for all devices.', 'ok');
     } catch (error) {
-      saveFailed('Revoking workstation access failed', error);
+      saveFailed('Revoking Work access failed', error);
     } finally {
       revokingAll = false;
     }
@@ -968,25 +964,23 @@
 </script>
 
 <div class="page">
-  {#snippet refresh()}
+  {#snippet openWork()}
     {#if workUrl}<Button icon="external" href={workUrl}>Open Work</Button>{/if}
-    <span class="checked" role="status">{refreshing ? 'Checking…' : `Checked ${checkedAt}`}</span>
-    <Button icon="refresh" disabled={mutating} busy={refreshing} onclick={() => void load(true)}>Refresh</Button>
   {/snippet}
   <PageHeader
-    title="Workstations"
+    title="Work"
     subtitle={linuxHost ? 'A private, offline desktop that runs under your Linux account.' : 'A second Windows desktop on this PC, for work from your other devices.'}
-    actions={status && !stale ? refresh : undefined}
+    actions={workUrl ? openWork : undefined}
   />
 
   {#if conflict}
     <div class="conflict" tabindex="-1" use:revealConflict>
       <Banner tone="danger" live title="Review saved Work access">
-        {conflict} Refresh to discard your edits and check the saved permissions before trying again.
-        {#if loadError}<p>Refresh failed. {loadError}</p>{/if}
+        {conflict}
+        {#if loadError}<details><summary>Details</summary>{loadError}</details>{/if}
         {#snippet actions()}
           <Button size="sm" variant="primary" busy={refreshing} onclick={() => void load(true)}>
-            Refresh latest settings
+            Discard edits and reload
           </Button>
         {/snippet}
       </Banner>
@@ -995,28 +989,28 @@
 
   {#if status === null}
     {#if loadError}
-      <LoadState error={loadError} what="workstation setup" onretry={() => load(false)} />
+      <LoadState error={loadError} what="Work setup" onretry={() => load(false)} />
       <a class="home" href="/" use:link>Back to Home</a>
     {:else}
       <div class="loading-stack">
         <p class="visually-hidden">{linuxHost ? 'Review device access for a private desktop.' : 'Check this PC and prepare device access for a separate Windows desktop.'}</p>
-        <Skeleton shape="block" height="148px" label="Loading workstation setup" />
+        <Skeleton shape="block" height="148px" label="Loading Work setup" />
         <Skeleton shape="block" height="164px" />
         <Skeleton shape="block" height="200px" />
       </div>
     {/if}
   {:else}
     {#if loadError && !conflict}
-      <LoadState error={loadError} what="workstation setup" stale onretry={() => load(true)} />
+      <LoadState error={loadError} what="Work setup" stale onretry={() => load(true)} />
     {/if}
 
     {#if pollError && !stale}
       <Banner
         tone="warn"
         live
-        title={isTransitionalSetupState(status.setup_state) ? 'Could not refresh Workstation status' : 'Could not refresh AI agent status'}
+        title="Work could not update."
       >
-        {pollError.replace(/\.+$/, '')}. Retrying automatically…
+        <details><summary>Details</summary>{pollError}</details>
         {#snippet actions()}
           <Button
             size="sm"
@@ -1131,11 +1125,9 @@
         resetSignal={setupResetSignal}
         saving={savingSetup}
         {repairing}
-        {refreshing}
         disabled={actionsLocked}
         {stale}
         serverError={setupError}
-        onrefresh={() => void load(true, { preserveDirty: true })}
         onrepair={(action) => (pendingRepair = action)}
         onendsession={linuxHost ? undefined : handleEndSession}
         onsave={saveSetup}
@@ -1262,7 +1254,7 @@
 <Dialog
   open={pendingGrant !== null}
   title={pendingGrant ? `Confirm sensitive access for ${deviceDisplayName(pendingGrant.device.name)}?` : ''}
-  description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Workstation sessions run under your signed-in Windows account. Review the access this device will have.'}
+  description={linuxHost ? 'Work runs under your Linux account. Review the access this device will have.' : 'Work sessions run under your signed-in Windows account. Review the access this device will have.'}
   dismissible={savingDeviceId === null}
   onclose={() => {
     if (savingDeviceId === null) pendingGrant = null;
@@ -1321,8 +1313,8 @@
 
 <Dialog
   bind:open={revokeDialogOpen}
-  title="Revoke all workstation access?"
-  description="This clears every saved workstation grant across all devices. Paired devices stay paired for normal streaming."
+  title="Revoke all Work access?"
+  description="This clears every saved Work grant across all devices. Paired devices stay paired for normal streaming."
   dismissible={!revokingAll}
 >
   <div class="confirm-body">
@@ -1408,15 +1400,6 @@
     container-type: inline-size;
   }
   .conflict { scroll-margin-block: var(--bar-height); }
-  .checked {
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    font-size: var(--text-xs);
-  }
-  /* Under the title the button starts the line. */
-  @media (max-width: 600px) {
-    .checked { order: 1; }
-  }
   .home {
     display: inline-flex;
     align-items: center;

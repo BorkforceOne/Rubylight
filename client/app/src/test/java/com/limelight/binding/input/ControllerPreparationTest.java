@@ -831,6 +831,57 @@ public class ControllerPreparationTest {
         }
     }
 
+    @Test public void aHeldStreamKeepsControllerNegotiationButDropsPadAndCompanionPlayback() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ControllerHandler handler = handler(activity.get(), new Connection(73));
+            class WiredPad extends Pad {
+                int cleared, triggers;
+                @Override public void discardGameOutput() { cleared++; }
+                @Override public void setAdaptiveTriggers(byte flags, byte l, byte r, byte[] left, byte[] right) { triggers++; }
+            }
+            class Companion implements com.limelight.binding.input.haptics.WaveformHapticsSink {
+                int queued;
+                public boolean isOperational() { return true; }
+                public void offer(int sequence, byte[] pcm) { queued++; }
+                public void discardPlayback() { queued = 0; }
+                public boolean isPlaybackActive() { return queued != 0; }
+                public void setOnPlaybackChanged(java.util.function.Consumer<Boolean> listener) {}
+                public boolean canTest() { return false; }
+                public boolean isTesting() { return false; }
+                public void testChannels() {}
+                public void cancelTest() {}
+                public void stop() { fail("a hold must keep the USB route"); }
+            }
+            WiredPad pad = new WiredPad();
+            Companion companion = new Companion();
+            ControllerHandler.UsbDeviceContext context = handler.new UsbDeviceContext();
+            context.device = pad;
+            context.assignedControllerNumber = true;
+            handler.usbDeviceContexts.put(pad.getControllerId(), context);
+            try {
+                context.sendControllerArrival();
+                handler.companionWaveformSinks.put((short) 1, companion);
+                for (int step = 0; step < 3; step++) {
+                    if (step > 0) handler.holdGameOutput(step == 1);
+                    handler.handleControllerAudio(0x5533, new byte[] {1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0});
+                    handler.handleControllerAudio(0x5535, new byte[] {1, 3, 0, 0, 3, 0, 0, 0});
+                    handler.handleControllerHaptics((short) 0, step, new byte[4]);
+                    handler.handleControllerHaptics((short) 1, step, new byte[4]);
+                    handler.handleSetAdaptiveTriggers((short) 0, (byte) 12, (byte) 2, (byte) 3, new byte[10], new byte[10]);
+                    assertEquals(step != 1, handler.headphoneAudioSink().active());
+                    assertEquals(step != 1, handler.routeHeadphoneAudio(new short[2], 2, 1));
+                    int played = step == 2 ? 2 : 1;
+                    assertEquals(step == 0 ? 0 : 1, pad.cleared);
+                    assertEquals(played, pad.waveforms);
+                    assertEquals(played, pad.headphonePackets);
+                    assertEquals(played, pad.triggers);
+                    assertEquals("control messages still reach the pad", step + 1 + played, pad.audioPackets);
+                    assertEquals("old companion samples must be gone", step == 1 ? 0 : 1, companion.queued);
+                }
+            } finally { handler.destroy(); }
+        }
+    }
+
     @Test public void keyboardOnlyAccessCannotUseAnAlreadyBoundControllerAudioRoute() {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             Connection connection = new Connection(73);

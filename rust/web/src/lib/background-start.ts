@@ -33,7 +33,7 @@ export function backgroundPlace(closed: BackgroundStart['closed']): { href: stri
   if (closed === 'helper_cant_run') return { href: INSTALL_GUIDE, label: 'How to install Rubylight', guide: true };
   if (closed === 'no_helper') return { href: settingLink('nucleus_path'), label: 'Co-op helper folder' };
   if (closed === 'invalid_mode' || closed === 'windows_home') return { href: settingLink('background_mode'), label: 'Background game mode' };
-  return { href: '/workstations', label: 'Workstations' };
+  return { href: '/workstations', label: 'Work' };
 }
 
 /**

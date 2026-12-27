@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">不支持的按键：%1$s</string>
     <string name="stream_hotkey_repeated">重复的按键：%1$s</string>
-    <string name="stream_hotkey_action_quit">断开连接</string>
+    <string name="stream_hotkey_action_quit">离开</string>
     <string name="stream_hotkey_action_capture">释放或捕获输入</string>
     <string name="stream_hotkey_action_overlay">性能叠加层</string>
     <string name="stream_hotkey_action_stream_menu">控制中心</string>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import Button from '../Button.svelte';
   import { returnFocus } from '../../lib/design/focus';
 
@@ -95,7 +96,7 @@
   <div class="save-bar" class:editing={pending > 0} use:keepFocusVisible>
     {#if pending > 0}
       {#if saveError}
-        <p class="problem failure" role="alert">Saving settings failed. {saveError} Your edits are still here.</p>
+        <div class="problem failure" role="alert"><FailureText title="Saving settings failed, but your edits are still here." detail={saveError} /></div>
       {/if}
       {@const review = invalid ? 'Review errors' : 'Review changes'}
       <button class="review" type="button" disabled={saving} onclick={onreview} aria-label={review} aria-describedby="pending-status">

@@ -251,18 +251,14 @@ fn a_chosen_bitrate_below_pyrowaves_minimum_is_warned_in_the_settings() {
     };
     assert_eq!(
         pyrowave_bitrate_warning(&low, 1920, 1080, 60).as_deref(),
-        Some(
-            "Below the level where the project's test scenes kept detail for PyroWave: 187 Mbps or more at 1920x1080, 60 fps. Text and textures may lose detail; raise the bitrate or use HEVC or AV1."
-        )
+        Some("PyroWave may lose fine detail below 187 Mbps at 1920 × 1080 and 60 fps.")
     );
     let german = crate::strings::with_lang(crate::strings::Lang::De, || {
         pyrowave_bitrate_warning(&low, 1920, 1080, 60)
     });
     assert_eq!(
         german.as_deref(),
-        Some(
-            "PyroWave liegt unter dem Niveau, auf dem die Testbilder des Projekts Details behielten: 187 Mbit/s oder mehr bei 1920x1080, 60 FPS. Text und Texturen können Details verlieren; erhöhe die Bitrate oder nutze HEVC oder AV1."
-        )
+        Some("PyroWave kann unter 187 Mbps bei 1920 × 1080 und 60 fps feine Details verlieren.")
     );
     assert_eq!(
         pyrowave_bitrate_warning(
@@ -324,14 +320,14 @@ fn a_pyrowave_link_notice_names_the_mode_the_rate_and_the_link() {
     let text = connect::pyrowave_link_text(&notice, 3840, 2160, 120);
     assert_eq!(
         text,
-        "PyroWave at 3840×2160, 120 fps asks for 1493 Mbps; that may be more than this link carries (900 Mbps). Lower the resolution or frame rate, or use HEVC or AV1."
+        "PyroWave at 3840 × 2160 and 120 fps needs 1493 Mbps, which may exceed your connection’s 900 Mbps."
     );
     let german = crate::strings::with_lang(crate::strings::Lang::De, || {
         connect::pyrowave_link_text(&notice, 3840, 2160, 120)
     });
     assert_eq!(
         german,
-        "PyroWave bei 3840×2160 mit 120 FPS verlangt 1493 Mbit/s; das ist vielleicht mehr, als diese Verbindung schafft (900 Mbit/s). Senke die Auflösung oder Bildrate oder nutze HEVC oder AV1."
+        "PyroWave braucht bei 3840 × 2160 und 120 fps 1493 Mbps. Das kann die 900 Mbps deiner Verbindung übersteigen."
     );
     // 1080p60 is far under the unknown link's cap, and a chosen rate above it is named too.
     assert_eq!(
@@ -353,7 +349,7 @@ fn the_pyrowave_minimum_notice_follows_the_bitrate_actually_sent() {
     assert_eq!(capped, 100_000);
     let notice = pyrowave_minimum_notice(capped, 1920, 1080, 60).expect("100 Mbps is below 187");
     assert!(
-        notice.contains("187 Mbps or more at 1920x1080, 60 fps"),
+        notice == "PyroWave may lose fine detail below 187 Mbps at 1920 × 1080 and 60 fps.",
         "{notice}"
     );
     let automatic_4k = start_bitrate(&Settings::default(), 3840, 2160, 240, true, 0);

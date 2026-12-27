@@ -148,7 +148,7 @@ export function codecLabel(codec: string): string {
 /** "2560×1440 · 120 fps"; what the host did not record is left out. */
 export function pictureText(clip: Pick<ClipSummary, 'width' | 'height' | 'fps'>): string {
   const parts = [];
-  if (clip.width && clip.height) parts.push(`${clip.width}×${clip.height}`);
+  if (clip.width && clip.height) parts.push(`${clip.width} × ${clip.height}`);
   if (clip.fps > 0) parts.push(`${Number.isInteger(clip.fps) ? clip.fps : clip.fps.toFixed(1)} fps`);
   return parts.join(' · ') || '–';
 }

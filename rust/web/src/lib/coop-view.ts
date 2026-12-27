@@ -396,16 +396,16 @@ export function endConfirmation(session: CoopSession): Confirmation {
   if (session.kind === 'background') {
     const who = session.players.find((player) => player.device)?.name ?? 'The device';
     return {
-      title: `End the background stream of ${session.title}?`,
+      title: `Quit ${session.title} on this PC?`,
       message: `Ends ${who}’s stream and closes ${session.title} on this PC.`,
-      confirm: 'End stream',
+      confirm: 'Quit game',
       danger: true,
     };
   }
   return {
-    title: `End co-op in ${session.title}?`,
+    title: `Quit ${session.title} for everyone?`,
     message: `Ends every player’s stream and closes ${session.title} on this PC.`,
-    confirm: 'End co-op',
+    confirm: 'Quit game',
     danger: true,
   };
 }

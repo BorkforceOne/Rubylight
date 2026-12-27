@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">前往電腦</string>
     <string name="console_detail_profile">串流設定</string>
     <string name="console_detail_replaces">%1$s 正在執行。啟動此遊戲會將其結束。</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">最近玩過</string>
     <string name="console_row_other">其他應用程式</string>
@@ -73,4 +73,12 @@
     <string name="game_update_now">立即更新</string>
     <string name="game_update_asked">已要求 %1$s 更新 %2$s</string>
     <string name="game_update_failed">無法更新 %1$s</string>
+    <string name="game_pause_play">暫停並遊玩</string>
+    <string name="home_playing_on">正在 %1$s 上遊玩</string>
+    <string name="game_pause_play_message">暫停《%1$s》並啟動《%2$s》？稍後可以繼續玩《%1$s》。</string>
+    <string name="game_new_clips">新片段</string>
+    <string name="game_share">分享</string>
+    <string name="game_info_steam_get">從 Steam 取得遊戲資訊</string>
+    <string name="game_info_steam_disclosure">這會將遊戲 ID 傳送給 Steam。</string>
+    <string name="game_info_steam_unavailable">Steam 無法提供這款遊戲的詳細資料。</string>
 </resources>

@@ -64,7 +64,7 @@
     <string name="controller_test_rumble_try_failed">Nightjar no ha encontrado la forma de hacer vibrar este mando. Su vibración sigue desactivada.</string>
     <string name="controller_test_rumble_try_not_felt">La vibración de este mando sigue desactivada. Si la intensidad de vibración del propio mando está en 0, súbela y vuelve a intentarlo.</string>
     <string name="controller_test_rumble_forget">Volver a desactivar la vibración</string>
-    <string name="controller_test_rumble_try_left">El mando se ha desconectado mientras Nightjar probaba su vibración. Si no vuelve solo, conéctalo de nuevo. Después, elige otra vez «Probar la vibración».</string>
+    <string name="controller_test_rumble_try_left">El mando perdió la conexión durante la prueba de vibración.</string>
     <string name="controller_test_rumble_try_not_asked">Android no ha mostrado su pregunta sobre el acceso USB, y sin él Nightjar no puede probar la vibración. Conecta de nuevo el mando y elige otra vez «Probar la vibración».</string>
     <string name="wired_xbox_rumble_title">Vibración para este mando</string>
     <string name="wired_xbox_rumble_question">Android no puede hacer vibrar este mando. Quizá Nightjar sí pueda. ¿Quieres que lo intente mientras juegas?\n\nNightjar controlará el mando durante la transmisión y después se lo devolverá a Android. El mando se desconectará un momento. Es posible que Android pida acceso USB. Puedes cambiar esta opción más tarde en %1$s.</string>

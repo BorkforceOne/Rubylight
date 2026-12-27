@@ -143,7 +143,7 @@ fn group(id: &RowId) -> u8 {
         RowId::BackToGame | RowId::BackToMain => 0,
         RowId::Radeon | RowId::Preset | RowId::Item(_) | RowId::RadeonSetting(_) => 1,
         RowId::Command(_) => 2,
-        RowId::Disconnect | RowId::Restore => 3,
+        RowId::Pause | RowId::Disconnect | RowId::Restore => 3,
         RowId::End | RowId::CloseGame => 4,
     }
 }

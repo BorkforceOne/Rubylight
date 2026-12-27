@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Gamepad-Tasten</string>
     <string name="pad_edit_auto_hide_desktop">Bei Desktop-Streams automatisch ausblenden</string>
     <string name="pad_haptic_title">Haptik</string>
-    <string name="pad_haptic_inherit">Standard</string>
+    <string name="pad_haptic_inherit">Standard verwenden</string>
     <string name="pad_haptic_off">Aus</string>
     <string name="pad_haptic_light">Leicht</string>
     <string name="pad_haptic_medium">Mittel</string>

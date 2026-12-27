@@ -31,6 +31,8 @@ export type Stat = {
   state?: string;
   nominated?: boolean;
   currentRoundTripTime?: number;
+  availableIncomingBitrate?: number;
+  selectedCandidatePairId?: string;
 };
 
 export type StatsReport = { forEach(visit: (stat: Stat) => void): void };
@@ -246,7 +248,7 @@ export function formatStreamDiagnostics(input: StreamDiagnosticsInput): string {
 
   let streamSpec = '';
   if (codec || (width > 0 && height > 0) || targetFps > 0) {
-    const dims = width > 0 && height > 0 ? `${width}×${height}` : height > 0 ? `${height}p` : '';
+    const dims = width > 0 && height > 0 ? `${width} × ${height}` : '';
     const rate = targetFps > 0 ? `@ ${targetFps} fps` : '';
     streamSpec = [codec, dims, rate].filter(Boolean).join(' ');
   } else if (input.picture?.trim()) {
@@ -255,7 +257,7 @@ export function formatStreamDiagnostics(input: StreamDiagnosticsInput): string {
 
   const parts = [
     streamSpec ? `Stream: ${streamSpec}` : '',
-    `FPS: ${statText(stats?.fps ?? null)}`,
+    `fps: ${statText(stats?.fps ?? null)}`,
     `Bitrate: ${statText(stats?.mbps ?? null, 1)} Mbps`,
     `RTT: ${statText(stats?.rttMs ?? null)} ms`,
   ].filter(Boolean);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onDestroy, onMount } from 'svelte';
   import Button from '../Button.svelte';
   import StatusPill from '../StatusPill.svelte';
@@ -27,7 +28,7 @@
 
   const text = $derived.by(() => {
     if (running) return 'Turning on. The network drops for a few seconds.';
-    if (!power) return loadError ? `Could not check: ${loadError}` : 'Checking the network adapters…';
+    if (!power) return loadError ? "The adapters' wake settings could not be read." : 'Checking the network adapters…';
     if (power.fix.error) return "The adapters' wake settings could not be read.";
     if (offer) return 'Let a device wake this PC from sleep. Turning this on changes the network adapter immediately and may briefly disconnect you.';
     return ready?.text ?? '';
@@ -86,10 +87,10 @@
   <div class="layout">
     <div class="text">
       <span class="label">Wake this PC from a device</span>
-      <p class="description">
-        {text}
+      <div class="description">
+        {#if loadError || power?.fix.error}<FailureText title={text} detail={loadError || power?.fix.error || undefined} />{:else}{text}{/if}
         <a href={details} use:link>Wake details</a>
-      </p>
+      </div>
     </div>
     <div class="control">
       {#if offer || running}

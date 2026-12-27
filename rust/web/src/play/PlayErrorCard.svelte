@@ -1,14 +1,15 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   /**
    * The play page when the PC does not answer or refuses: why, in the page's own words
    * (Play.svelte's `failed`), and one way on: Try again.
    */
-  let { message, onretry }: { message: string; onretry: () => void } = $props();
+  let { message, detail, onretry }: { message: string; detail?: string; onretry: () => void } = $props();
 </script>
 
 <div class="fault">
   <h1>Can’t play right now</h1>
-  <p role="alert">{message}</p>
+  <div class="reason" role="alert"><FailureText title={message} {detail} /></div>
   <div><button class="action" data-nav onclick={onretry}>Try again</button></div>
 </div>
 
@@ -25,7 +26,7 @@
     line-height: var(--leading-tight);
     text-wrap: balance;
   }
-  p {
+  .reason {
     margin: 0;
     color: var(--media-ink-2);
     font-size: 1.1em;

@@ -807,3 +807,48 @@ fn an_imported_game_is_resolved_before_the_worker_opens() {
     }
     test.games.stop(End::Interrupted);
 }
+
+#[test]
+fn an_old_quit_cannot_follow_a_device_into_another_isolated_start() {
+    let test = Test::new();
+    assert!(test.games.latest_start().is_none());
+    let first = test
+        .open_after(test.launch(), || {
+            assert!(!test.games.quit_at(&test.client.uuid, "unknown"));
+        })
+        .unwrap();
+    let old = test.games.latest_start().unwrap().id;
+    let stream = test.connect(&first);
+    stream.plays();
+    stream.session.stop();
+    stream.over(&test.fixture.host).unwrap();
+    let second = test
+        .open_after(test.launch(), || {
+            assert!(!test.games.quit_at(&test.client.uuid, &old));
+        })
+        .unwrap();
+    let current = test.games.latest_start().unwrap().id;
+    assert_ne!(old, current);
+    let stream = test.connect(&second);
+    stream.plays();
+    assert!(!test.games.quit_at(&test.client.uuid, &old));
+    assert!(!stream.session.stopping());
+    assert!(test.games.quit_at(&test.client.uuid, &current));
+    stream.over(&test.fixture.host).unwrap();
+    assert!(!test.games.busy());
+}
+
+#[test]
+fn replacing_the_work_provider_never_reuses_a_quit_target() {
+    let original = Test::new();
+    let old = original.open(original.launch()).unwrap();
+    assert!(original.games.quit_at(&original.client.uuid, &old.id));
+    let replacement = Test::new();
+    let new = replacement
+        .open_after(replacement.launch(), || {
+            assert!(!replacement.games.quit_at(&replacement.client.uuid, &old.id));
+        })
+        .unwrap();
+    assert!(!replacement.games.quit_at(&replacement.client.uuid, &old.id));
+    assert!(replacement.games.quit_at(&replacement.client.uuid, &new.id));
+}

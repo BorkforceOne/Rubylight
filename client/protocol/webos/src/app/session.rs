@@ -201,6 +201,8 @@ impl<'a> App<'a> {
         if self.running.is_none() || !self.overlay.doctor.start_step() {
             return;
         }
+        self.overlay.tried = true;
+        self.overlay.auto_trial.clear();
         self.overlay.bitrate_by_hand = false;
         self.ask_doctor(move |client| crate::doctor::step(client, undo));
     }
@@ -325,7 +327,10 @@ impl<'a> App<'a> {
             && self
                 .model
                 .get(spec.host)
-                .is_some_and(|host| leaving_quits(&host.record, &running.app_uuid, spec))
+                .is_some_and(|host| {
+                    running.can_quit_game(host.info.as_ref())
+                        && leaving_quits(&host.record, &running.app_uuid, spec)
+                })
     }
 
     /// The player leaves the stream, with Disconnect in the Control Center or with the quit combo:
@@ -449,6 +454,119 @@ impl<'a> App<'a> {
         }
     }
 
+    /// Local playback can fail in the same tick as a transport error. Handle the local
+    /// failure once so the network reconnect cannot start the same broken decoder again.
+    pub(super) fn finish_media_failure(&mut self) -> bool {
+        let Some(running) = &self.running else {
+            return false;
+        };
+        let message = match running.media.take_failure() {
+            None => return false,
+            Some(crate::media::MediaFailure::Other(message)) => message,
+            Some(crate::media::MediaFailure::Video(message)) => {
+                if let Some(launch) = self.running_launch
+                    && running.role == AppRole::Stream
+                    && running.controller_game.0 == launch.app
+                {
+                    let failed = stream::FailedPicture {
+                        pc_uuid: running.uuid.clone(),
+                        game_uuid: running.app_uuid.clone(),
+                        bitrate_kbps: running.bitrate_kbps,
+                        bitrate_automatic: running.bitrate_automatic,
+                    };
+                    if self.retry_local_video(launch, failed) {
+                        return true;
+                    }
+                }
+                message
+            }
+        };
+        if self.running.is_some() {
+            self.end_stream(false, Some(message));
+        } else if matches!(self.launcher.dialog, Dialog::None) {
+            // The PC disappeared from the list while the first connection closed.
+            self.launcher.message(tr("The stream ended"), message);
+        }
+        true
+    }
+
+    /// One resume-only attempt after a local decoder failure. The ordinary reconnect budget
+    /// and the PC's check for a stream moved to another device still apply.
+    pub(super) fn retry_local_video(
+        &mut self,
+        launch: LaunchSpec,
+        failed: stream::FailedPicture,
+    ) -> bool {
+        if self.background
+            || !self.stream_auto_reconnect
+            || !matches!(self.launcher.dialog, Dialog::None)
+        {
+            return false;
+        }
+        let Some(host) = self.model.get(launch.host).filter(|h| h.paired()) else {
+            return false;
+        };
+        let Some(game) = super::command::app_to_launch(host, launch.app, true) else {
+            return false;
+        };
+        let Some(spec) = launch.video_rejoin(self.uuid_of(launch.host).as_deref(), &game, &failed)
+        else {
+            return false;
+        };
+        let mut backoff = self
+            .running
+            .as_ref()
+            .and_then(|r| r.recovery.clone())
+            .unwrap_or_default();
+        if self.running.is_some() {
+            backoff.reset_after(self.overlay.started.elapsed().as_millis() as u64);
+        }
+        let now = stream::now_ms();
+        backoff.begin(now);
+        if backoff.video_tried() || !backoff.allows_attempt(now) {
+            return false;
+        }
+        let mut active =
+            super::command::start_settings(&self.launcher, &host.record, &game.uuid, game.id);
+        if !active.auto_reconnect || active.codec.is_pyrowave() || active.dual_screen {
+            return false;
+        }
+        let simpler = crate::settings::StreamOptions::from_settings(
+            &active,
+            self.launcher.display,
+            self.multichannel,
+        )
+        .simplify_picture(&active);
+        let previous = active.bitrate_kbps;
+        // A measured Auto start can happen to match a fixed rate saved while the TV was playing.
+        let used_kbps = if failed.bitrate_automatic {
+            0
+        } else {
+            failed.bitrate_kbps
+        };
+        let restored = previous == used_kbps
+            && self.undo_failed_stream_tip(launch.host, (&game.uuid, game.id), &mut active);
+        if !simpler && !restored {
+            return false;
+        }
+        backoff.note_video_retry(restored);
+        let recovery = Recovery {
+            backoff,
+            bitrate_kbps: if restored && previous != active.bitrate_kbps {
+                0
+            } else {
+                failed.bitrate_kbps
+            },
+            bitrate_automatic: failed.bitrate_automatic,
+        };
+        if self.running.is_some() {
+            self.overlay.tips = Default::default();
+            self.end_stream(false, None);
+        }
+        self.launch_with(spec.host, spec.app, spec.intent, Some(recovery), None);
+        self.connecting.is_some()
+    }
+
     /// The connection ended by itself: a stream that lost it comes back on its own when it may, and
     /// else its card says why.
     pub(super) fn stream_dropped(&mut self, code: i32, reason: Option<String>) {
@@ -475,7 +593,7 @@ impl<'a> App<'a> {
         };
         logf!("the connection was lost: reconnecting");
         self.end_stream(false, None);
-        self.launch_with(spec.host, spec.app, spec.intent, Some(recovery));
+        self.launch_with(spec.host, spec.app, spec.intent, Some(recovery), None);
         if self.connecting.is_none()
             && let Some(body) = reason
         {
@@ -595,7 +713,7 @@ impl<'a> App<'a> {
     }
 
     pub(super) fn menu_confirmed(&mut self, exit: HostExit, yes: bool) {
-        if !yes {
+        if !yes || !self.exits().contains(&exit) {
             self.overlay.page = MenuPage::Grid;
             self.overlay.focus_first = true;
             return;
@@ -607,12 +725,39 @@ impl<'a> App<'a> {
         }
     }
 
+    /// The compatibility path for a PC without link notices. The trial is an encoder rate,
+    /// distinct from the rate-change control stream's target. It never replaces a saved target.
+    pub(super) fn health_trial(&mut self, undo: bool) {
+        let Some(running) = &self.running else { return };
+        if self.overlay.bitrate_busy {
+            return;
+        }
+        self.overlay.tried = true;
+        self.overlay.bitrate_busy = true;
+        let trial = self.overlay.auto_trial;
+        let session_id = running.session_id;
+        let client = running.client.detached();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let outcome = client.bitrate_trial(trial, undo);
+            send_event(
+                &tx,
+                Event::HealthTrial {
+                    session_id,
+                    outcome,
+                },
+            );
+        });
+    }
+
     /// Asks the PC for another bitrate mid-stream; its answer comes back as `Event::RateChange`,
     /// or as `Event::Bitrate` from a PC that takes it over HTTP only.
     pub(super) fn set_bitrate(&mut self, kbps: u32) {
         let Some(running) = &self.running else {
             return;
         };
+        self.overlay.tried = true;
+        self.overlay.auto_trial.clear();
         if self.overlay.rates.offered {
             let request = self.overlay.rates.change(kbps, Instant::now());
             match running.session.send(ClientMessage::RateChange(request)) {
@@ -676,29 +821,24 @@ impl<'a> App<'a> {
     /// game as its session allows them (`session_page::actions`), else the classic Quit game.
     /// A remote monitor and an input-only session run beside a game and leave it alone.
     pub(super) fn exits(&self) -> Vec<HostExit> {
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|r| r.role != AppRole::Stream)
-        {
+        let Some(running) = self.running.as_ref().filter(|r| r.role == AppRole::Stream) else {
+            return Vec::new();
+        };
+        let host = self
+            .running_launch
+            .and_then(|spec| self.model.get(spec.host));
+        if !running.can_quit_game(host.and_then(|h| h.info.as_ref())) {
             return Vec::new();
         }
-        let host = self.running_launch.and_then(|spec| self.model.get(spec.host));
+        let target = running.quit_target();
         match host {
-            Some(h) if h.native_api() => {
-                let hints = h.native.session_hints();
-                let exits: Vec<HostExit> = nightjar_desktop_ui::session_page::actions(
-                    hints.launch,
-                    hints.host_control,
-                    h.native.session.as_ref(),
-                )
-                .into_iter()
-                .filter(|entry| entry.blocked.is_none())
-                .map(|entry| entry.exit)
-                .collect();
-                if exits.is_empty() { vec![HostExit::QuitApp] } else { exits }
-            }
-            _ => vec![HostExit::QuitApp],
+            Some(h) if h.native_api() => nightjar_desktop_ui::session_page::stream_exits(
+                h.native.session_hints(h.info.as_ref()),
+                h.native.session.as_ref(),
+                &target,
+            ),
+            _ if HostExit::QuitApp.applies_to(&target) => vec![HostExit::QuitApp],
+            _ => Vec::new(),
         }
     }
 
@@ -710,9 +850,32 @@ impl<'a> App<'a> {
         };
         let client = running.client.detached();
         let uuid = running.uuid.clone();
+        let caps = self
+            .running_launch
+            .and_then(|spec| self.model.get(spec.host))
+            .and_then(|pc| pc.info.as_ref())
+            .map(|info| &info.capabilities);
+        let target = if action == ActionId::End {
+            nightjar_desktop_ui::session_page::restore_target(&running.quit_target(), caps)
+                .cloned()
+                .map(Some)
+        } else if action == ActionId::CloseGame {
+            let offered = caps.is_some_and(|caps| caps.has(Feature::TargetedQuit));
+            running.quit_target().and_then(|game| {
+                if game.is_some() && !offered {
+                    return Err(nightjar_core::http::Error::InvalidArgument(
+                        tr("Not available right now.").into(),
+                    ));
+                }
+                Ok(game)
+            })
+        } else {
+            Ok(None)
+        };
         let tx = self.tx.clone();
         stream::spawn_host_teardown(move || {
-            if let Err(e) = client.session_action(action) {
+            if let Err(e) = target.and_then(|game| client.session_action_for(action, game.as_ref()))
+            {
                 logf!("session action {action:?}: {e}");
                 let what = match action {
                     ActionId::CloseGame => tr("Could not quit the game"),

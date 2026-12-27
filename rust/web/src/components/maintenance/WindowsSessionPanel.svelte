@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import { onMount } from 'svelte';
   import Button from '../Button.svelte';
   import { api, type ConsoleRecovery } from '../../lib/api';
@@ -72,7 +73,7 @@
     </Button>
   {/snippet}
   {#if error}
-    <p class="notice danger" role="alert">Could not check the Windows session: {error}</p>
+    <div class="notice danger" role="alert"><FailureText title="Could not check the Windows session." detail={error} /></div>
   {/if}
   {#if requested}
     <p class="notice" role="status">Return requested. Windows may restart Rubylight while it switches sessions.</p>

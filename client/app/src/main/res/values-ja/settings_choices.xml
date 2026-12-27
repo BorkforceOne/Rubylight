@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">適応ビットレート</string>
     <string name="lower_bitrate_pc">PC のデフォルト</string>
-    <string name="lower_bitrate_lost">積極的</string>
-    <string name="lower_bitrate_keep">オフ（固定ビットレート）</string>
-    <string name="summary_lower_bitrate">「オフ（固定ビットレート）」は、回線が弱いと映像が止まることがあります。「PC のデフォルト」はパケット損失時にビットレートを下げ、「積極的」はカクつきを防ぐためさらに早く下げます。</string>
+    <string name="lower_bitrate_keep">固定ビットレート</string>
     <string name="title_back_button">戻るボタン</string>
     <string name="back_button_back">戻る</string>
     <string name="back_button_menu">コントロールセンター</string>

@@ -216,6 +216,15 @@ pub struct AudioSettings {
     pub sample_rate: Option<u32>,
 }
 
+/// The game and device on Home when the owner pressed Continue here.
+/// A normal start, a switch and recovery never displace another player.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContinueFrom {
+    pub launch: String,
+    pub device: String,
+}
+
 /// What the client sends. The `type` values are the protocol's. `pair-client`
 /// has no variant: it only ever gets `unsupported-pairing`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -243,14 +252,23 @@ pub enum ClientMessage {
         app_id: String,
     },
     StopSession,
-    StopHostSession,
+    StopHostSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<u64>,
+    },
     StartSession {
         app_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continue_from: Option<ContinueFrom>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pause_and_play: Option<String>,
         video: VideoSettings,
         audio: AudioSettings,
     },
     SwitchSession {
         app_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quit_target: Option<String>,
         video: VideoSettings,
         audio: AudioSettings,
     },
@@ -319,7 +337,7 @@ impl ClientMessage {
             Self::GetApps => "get-apps",
             Self::GetAppArtwork { .. } => "get-app-artwork",
             Self::StopSession => "stop-session",
-            Self::StopHostSession => "stop-host-session",
+            Self::StopHostSession { .. } => "stop-host-session",
             Self::StartSession { .. } => "start-session",
             Self::SwitchSession { .. } => "switch-session",
             Self::Answer { .. } => "answer",
@@ -363,6 +381,16 @@ impl ClientMessage {
                     ));
                 }
             }
+            Self::StartSession {
+                continue_from: Some(from),
+                ..
+            } if from.launch.is_empty()
+                || from.launch.len() > 64
+                || from.device.is_empty()
+                || from.device.len() > 128 =>
+            {
+                return Err(invalid("The game and device to continue are required"));
+            }
             Self::GetAppArtwork { app_id }
             | Self::StartSession { app_id, .. }
             | Self::SwitchSession { app_id, .. } => {
@@ -385,7 +413,7 @@ impl ClientMessage {
                     *line = sanitize_log_line(line);
                 }
             }
-            Self::GetApps | Self::StopSession | Self::StopHostSession => {}
+            Self::GetApps | Self::StopSession | Self::StopHostSession { .. } => {}
         }
         Ok(())
     }
@@ -423,6 +451,36 @@ pub fn parse_client_message(text: &str) -> Result<ClientMessage, ProtocolError> 
             ErrorCode::UnsupportedMessage,
             format!("Unsupported message type: {kind}"),
         ));
+    }
+    if let Some(target) = value.get("quitTarget")
+        && (kind != "switch-session"
+            || target
+                .as_str()
+                .and_then(rubylight_native_api::session::GameTarget::parse)
+                .is_none())
+    {
+        return Err(invalid("A replacement needs the game to quit"));
+    }
+    if kind == "stop-host-session"
+        && value
+            .get("sessionId")
+            .is_some_and(|id| id.as_u64().unwrap_or_default() == 0)
+    {
+        return Err(invalid("A quit needs the current stream"));
+    }
+    if let Some(generation) = value.get("pauseAndPlay")
+        && (kind != "start-session"
+            || value.get("continueFrom").is_some()
+            || !generation
+                .as_str()
+                .is_some_and(rubylight_native_api::quick_suspend::valid_generation))
+    {
+        return Err(invalid("A pause needs a single game to keep open"));
+    }
+    if let Some(from) = value.get("continueFrom")
+        && (kind != "start-session" || !from.is_object())
+    {
+        return Err(invalid("continueFrom belongs only to a stream start"));
     }
     let mut message: ClientMessage =
         serde_json::from_value(value).map_err(|_| invalid("Message fields are invalid"))?;
@@ -487,6 +545,12 @@ pub struct AppEntry {
     pub title: String,
     pub artwork_available: bool,
     pub running: bool,
+    /// When present, this entry may start while the named launch stays paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_and_play: Option<String>,
+    /// Only on the running game, for a client allowed to replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quit_target: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

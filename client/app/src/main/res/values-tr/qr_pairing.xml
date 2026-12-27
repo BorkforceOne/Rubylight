@@ -3,7 +3,7 @@
     <string name="addpc_scan_qr">QR kodunu tara</string>
     <string name="addpc_scan_code">Eşleştirme kodu tara</string>
     <string name="addpc_qr_hint">Eşleştirme QR kodunu bilgisayarın “Cihazlar” sayfasında gösterin ve bilgisayarı ekleyip aynı anda eşleştirmek için tarayın.</string>
-    <string name="addpc_qr_invalid">Bu geçerli bir eşleştirme kodu değil. Bilgisayarda yeni bir QR kodu gösterin ve yeniden tarayın.</string>
+    <string name="addpc_qr_invalid">Bilgisayarın yeni bir eşleştirme kodu göstermesi gerekiyor.</string>
     <string name="addpc_link_ended">Android bu ekranı işlem bitmeden yeniden başlattı. Bilgisayar listenizde yoksa bağlantıyı yeniden açın veya yeni bir QR kodu tarayın.</string>
     <string name="pair_link_address">Adres: %1$s</string>
     <string name="addpc_qr_camera_denied">Tarama için kamera gerekir. Bu uygulama için Android ayarlarından izin verin veya bilgisayarın adresini yazın.</string>

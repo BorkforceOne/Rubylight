@@ -12,6 +12,8 @@ import androidx.core.view.ViewCompat;
 
 import com.google.android.material.color.MaterialColors;
 import com.limelight.R;
+import com.limelight.nativeapi.ConsoleSnapshot;
+import com.limelight.preferences.RowPage;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.IgdbRatingRingView;
 import com.limelight.ui.PageMetrics;
@@ -30,7 +32,11 @@ final class GameAbout {
     private final Context context;
     private final PageMetrics metrics;
     private final View view;
-    private final TextView synopsis;
+    private final TextView synopsis, source;
+    private final CharSequence igdb;
+    private final LinearLayout store;
+    private final View fetch;
+    private Runnable lookup;
     private final View ratings, members, critics;
     private final LinearLayout facts;
     private final int lines;
@@ -41,6 +47,14 @@ final class GameAbout {
         context = view.getContext();
         metrics = PageMetrics.of(context);
         synopsis = view.findViewById(R.id.detail_synopsis);
+        source = view.findViewById(R.id.detail_about_source);
+        igdb = source.getText();
+        store = view.findViewById(R.id.detail_steam);
+        RowPage page = new RowPage(store);
+        ViewGroup group = page.surface();
+        fetch = page.action(group, context.getString(R.string.game_info_steam_get),
+                context.getString(R.string.game_info_steam_disclosure), page.open(group),
+                () -> { if (lookup != null) lookup.run(); });
         ratings = view.findViewById(R.id.detail_ratings);
         members = view.findViewById(R.id.detail_rating_members);
         critics = view.findViewById(R.id.detail_rating_critics);
@@ -71,19 +85,36 @@ final class GameAbout {
         fold();
     }
 
-    /** Shows what is known of the game; null or empty takes the whole part away. */
-    void show(GameInfoModel.Details details) {
-        open = false;
+    /** Include what the host knows even when no online source has been selected. */
+    void show(GameInfoModel.Details details, ConsoleSnapshot.Source local, boolean steam, Runnable request) {
+        lookup = steam ? null : request;
+        store.setVisibility(lookup == null ? View.GONE : View.VISIBLE);
+        source.setVisibility(details == null || details.isEmpty() ? View.GONE : View.VISIBLE);
+        source.setText(steam ? Stores.name("steam", null) : igdb);
+        String summary = details == null ? null : details.summary;
+        if (!TextUtils.equals(synopsis.getText(), summary)) open = false;
         fold();
-        boolean says = details != null && !details.isEmpty();
+        List<Fact> known = details == null ? new ArrayList<>() : factsOf(context, details);
+        if (local != null) {
+            add(known, context, R.string.home_view_group_collection, TextUtils.join(", ", local.collections));
+            if (local.lastPlayed != null && local.lastPlayed > 0 && local.lastPlayed <= Long.MAX_VALUE / 1000L) {
+                add(known, context, R.string.home_view_sort_last_played,
+                        android.text.format.DateFormat.getMediumDateFormat(context).format(new java.util.Date(local.lastPlayed * 1000L)));
+            }
+        }
+        boolean says = lookup != null || !known.isEmpty() || details != null && !details.isEmpty();
         view.setVisibility(says ? View.VISIBLE : View.GONE);
         if (!says) return;
-        synopsis.setText(details.summary);
-        synopsis.setVisibility(TextUtils.isEmpty(details.summary) ? View.GONE : View.VISIBLE);
-        boolean rated = rate(members, details.rating, details.ratingCount, R.string.game_info_members, R.string.game_info_ratings_count);
-        boolean reviewed = rate(critics, details.aggregatedRating, details.aggregatedRatingCount, R.string.game_info_critics, R.string.game_info_reviews_count);
+        synopsis.setText(summary);
+        synopsis.setVisibility(TextUtils.isEmpty(summary) ? View.GONE : View.VISIBLE);
+        boolean rated = details != null && rate(members, details.rating, details.ratingCount, R.string.game_info_members, R.string.game_info_ratings_count);
+        boolean reviewed = details != null && rate(critics, details.aggregatedRating, details.aggregatedRatingCount, R.string.game_info_critics, R.string.game_info_reviews_count);
         ratings.setVisibility(rated || reviewed ? View.VISIBLE : View.GONE);
-        fill(factsOf(context, details));
+        fill(known);
+    }
+
+    void loading(boolean busy) {
+        RowPage.enable(fetch, !busy);
     }
 
     private boolean rate(View rating, Double score, Integer count, int who, int counted) {

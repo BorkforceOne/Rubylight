@@ -1396,6 +1396,8 @@ fn freeze(frozen: &Mutex<Frozen>, rules: Option<Rules>) -> bool {
 #[derive(Default)]
 struct PollState {
     polling: bool,
+    /// One hotplug scan, independent of the controllers lent during a present.
+    discover: bool,
     quit: bool,
 }
 
@@ -1592,6 +1594,13 @@ impl Poller {
         }
     }
 
+    #[cfg(any(target_os = "windows", test))]
+    fn discover(&self) {
+        let (state, wake) = &*self.state;
+        lock(state).discover = true;
+        wake.notify_one();
+    }
+
     fn set(&self, polling: bool) {
         let (state, wake) = &*self.state;
         let mut state = lock(state);
@@ -1699,12 +1708,13 @@ fn poll_loop(
     loop {
         {
             let mut state = lock(state);
-            while !state.polling && !state.quit {
+            while !state.polling && !state.discover && !state.quit {
                 state = wake.wait(state).unwrap_or_else(|p| p.into_inner());
             }
             if state.quit {
                 return;
             }
+            state.discover = false;
         }
         let sleep_ns = if let Some(_in_update) = barrier.try_enter_update() {
             let mouse_next = update();
@@ -2117,6 +2127,24 @@ impl DirectMotion {
     /// How many keys, clicks, wheel turns and controller events left from the filter.
     pub fn input_count(&self) -> u64 {
         self.shared.sent_input.load(Ordering::Relaxed)
+    }
+
+    /// Queue a Windows hotplug scan on the guarded controller thread. If direct input is
+    /// disabled or that thread is unavailable, the caller still needs to poll SDL itself.
+    #[cfg(target_os = "windows")]
+    pub fn request_pad_discovery(&self) -> bool {
+        let Some(poller) = &self.poller else {
+            return false;
+        };
+        if poller
+            .thread
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
+        {
+            return false;
+        }
+        poller.discover();
+        true
     }
 
     /// Monotonic session timestamp (µs) of the last active controller input seen by the filter, or of

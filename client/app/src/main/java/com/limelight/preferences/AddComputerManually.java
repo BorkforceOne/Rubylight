@@ -452,7 +452,7 @@ public class AddComputerManually extends NightjarActivity {
     }
 
     private void showAccepted() {
-        Dialog.displayDialog(this, getString(R.string.invite_accepted_title),
+        Dialog.displayInformation(this, getString(R.string.invite_accepted_title),
                 getString(R.string.invite_accepted, kept.accepted), this::openInvited);
     }
 

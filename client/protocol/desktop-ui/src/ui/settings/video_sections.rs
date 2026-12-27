@@ -1,4 +1,4 @@
-//! Settings rows for Recommended, Video, and Display & image sections.
+//! Settings rows for Quick settings, Video, Expert and Display & image.
 
 use super::*;
 use nightjar_policy::video_codec::hdr::HdrFormatChoice;
@@ -20,13 +20,10 @@ pub(super) fn draw_video_sections(
     let custom_size_on = &mut *ctx.custom_size_on;
     let custom_fps_on = &mut *ctx.custom_fps_on;
     let probe_device = ctx.probe_device;
-    let (gpu_mode, ten_bit, auto_renderer) = (ctx.gpu_mode, ctx.ten_bit, ctx.auto_renderer);
-    let gpu_probe =
-        move |ui: &Ui| run_gpu_probe(ui, probe_device, gpu_mode, ten_bit, auto_renderer);
     let screen = ctx.screen;
     // "Customized only" lists the settings these choices write, in their own sections.
-    if !ctx.layered && !rows.customized_only() && (open == en("Recommended") || rows.searching()) {
-        rows.section(ui, en("Recommended"));
+    if !ctx.layered && !rows.customized_only() && (open == QUICK_SETTINGS || rows.searching()) {
+        rows.section(ui, QUICK_SETTINGS);
         if !ctx.hdr_probed {
             if let Some(probe) = ctx.hdr_display_probe {
                 ctx.hdr_display = probe();
@@ -131,7 +128,7 @@ pub(super) fn draw_video_sections(
                 jump_video = button.clicked();
                 ui.label(
                     RichText::new(trf(
-                        "{0}×{1} at {2} Hz",
+                        "{0} × {1} at {2} Hz",
                         &[
                             &display.width,
                             &display.height,
@@ -184,31 +181,6 @@ pub(super) fn draw_video_sections(
             choices.hdr = simple::Hdr::Off;
             simple_apply_row(s, &display, &caps, choices, SimpleRow::Hdr);
         }
-        // Console mode: the existing Home start screen, not a second launcher.
-        rows.action("simple_console");
-        let mut console = start_screen(s) == StartScreen::Home;
-        setting_row(
-            ui,
-            s,
-            rows,
-            &[],
-            "Console mode",
-            "Opens directly into a full-screen game launcher designed for controllers and remotes. Turn off to start on the PC list instead.",
-            |ui, s| {
-                let response = toggle(ui, &mut console);
-                if response.changed() {
-                    set_start_screen(
-                        s,
-                        if console {
-                            StartScreen::Home
-                        } else {
-                            StartScreen::Pcs
-                        },
-                    );
-                }
-                response
-            },
-        );
         // This resets settings outside this section too, so explain the scope before applying it.
         rows.action("simple_back");
         setting_row(
@@ -235,16 +207,16 @@ pub(super) fn draw_video_sections(
 
     rows.section(ui, en("Video"));
     let native_scale = crate::stream_types::normalize_native_scale(s.native_scale);
-    let native = trf("Native ({}x{})", &[&display.width, &display.height]);
+    let native = trf("Native ({} × {})", &[&display.width, &display.height]);
     let scaled_label = |pct: u32| {
         let (w, h) = crate::stream_types::scaled_native_resolution(display, pct);
-        trf("Native {}% ({}x{})", &[&pct, &w, &h])
+        trf("Native {}% ({} × {})", &[&pct, &w, &h])
     };
     let is_native = s.width == 0 || s.height == 0;
     // iPhone Duo has one more size, named after the phone.
     let duo_size = safe_area::duo(ui.ctx()).map(|_| DUO_RESOLUTION);
     let offered = |size: (u32, u32)| RESOLUTIONS.contains(&size) || duo_size == Some(size);
-    let duo_label = |(w, h): (u32, u32)| format!("iPhone Duo ({w}x{h})");
+    let duo_label = |(w, h): (u32, u32)| format!("iPhone Duo ({w} × {h})");
     let custom_size =
         !is_native && (*custom_size_on == Some(screen) || !offered((s.width, s.height)));
     let current = if is_native {
@@ -254,11 +226,11 @@ pub(super) fn draw_video_sections(
             scaled_label(native_scale)
         }
     } else if custom_size {
-        trf("Custom ({}x{})", &[&s.width, &s.height])
+        trf("Custom ({} × {})", &[&s.width, &s.height])
     } else if duo_size == Some((s.width, s.height)) {
         duo_label((s.width, s.height))
     } else {
-        format!("{}x{}", s.width, s.height)
+        trf("{} × {}", &[&s.width, &s.height])
     };
     let mut chose = None;
     setting_row(
@@ -308,7 +280,7 @@ pub(super) fn draw_video_sections(
                         if ui
                             .selectable_label(
                                 !is_native && s.width == w && s.height == h,
-                                format!("{w}x{h}"),
+                                format!("{w} × {h}"),
                             )
                             .clicked()
                         {
@@ -384,7 +356,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["fps"],
         "Frame rate",
-        "Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.",
+        "Higher frame rates look smoother and use more bandwidth and decoding power.",
         |ui, s| {
             Combo::from_id_salt("fps")
                 .selected_text(fps_text)
@@ -432,58 +404,7 @@ pub(super) fn draw_video_sections(
             *custom_fps_on = Some(screen);
         }
     }
-    let (w, h, fps, bitrate) = stream_mode(s, display);
-    let recommended = stream_mode_default_bitrate(s, display);
-    let mut automatic = s.bitrate_kbps == 0;
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["bitrate_kbps"],
-        "Automatic bitrate",
-        "Automatically picks a bitrate matching your resolution, frame rate, and codec. On mobile data or another metered network it uses a quarter of that, but at least 5 Mbps. Turn off to set a custom bitrate.",
-        |ui, s| {
-            let r = toggle(ui, &mut automatic);
-            if r.changed() {
-                s.bitrate_kbps = if automatic { 0 } else { recommended };
-            }
-            r
-        },
-    );
-    if !automatic {
-        let codec_max = nightjar_policy::bitrate::max_bitrate_kbps(s.codec.is_pyrowave());
-        let max_mbps = crate::stream_overlay_widgets::slider_ceiling(ui.ctx(), codec_max, bitrate)
-            as f32
-            / 1000.0;
-        let mut mbps = bitrate as f32 / 1000.0;
-        // A chosen bitrate below PyroWave's minimum stays; the row says what it costs.
-        if let Some(warning) = pyrowave_bitrate_warning(s, w, h, fps) {
-            rows.note(warning, *WARN);
-        }
-        setting_row(
-            ui,
-            s,
-            rows,
-            &["bitrate_kbps"],
-            "Bitrate",
-            "Video bandwidth per second. Higher looks sharper; lower it if the stream stutters or drops frames.",
-            |ui, s| {
-                let r = log_slider(
-                    ui,
-                    &mut mbps,
-                    0.5..=max_mbps,
-                    0.5,
-                    mbps_text,
-                    |rail| rail.logarithmic(true).step_by(0.5),
-                    |field| field.suffix(" Mbps").max_decimals(1).speed(0.5),
-                );
-                if r.changed() {
-                    s.bitrate_kbps = (mbps * 1000.0).round() as u32;
-                }
-                r
-            },
-        );
-    }
+    super::bitrate::row(ui, s, rows, display);
     rows.preview(Preview::Hdr);
     setting_row(
         ui,
@@ -515,23 +436,6 @@ pub(super) fn draw_video_sections(
         );
         rows.always();
     }
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["lower_bitrate"],
-        "Adaptive bitrate",
-        "Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.",
-        |ui, s| {
-            widgets::choice(
-                ui,
-                "lower-bitrate",
-                &mut s.lower_bitrate,
-                LowerBitrate::ALL,
-                |v| tr(lower_bitrate_name(v)),
-            )
-        },
-    );
     if rows.ios {
         setting_row(
             ui,
@@ -587,79 +491,6 @@ pub(super) fn draw_video_sections(
             },
         );
     }
-    // A TV without PyroWave (`tv::pyrowave_offered`) leaves it off the list, and a PyroWave saved
-    // on another device reads as the Automatic the TV streams with.
-    let tv = rows.tv;
-    let pyrowave = super::tv::pyrowave_offered(tv);
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["codec"],
-        en("Video codec"),
-        en(
-            "Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.",
-        ),
-        |ui, s| {
-            let shown = if !pyrowave && s.codec.is_pyrowave() {
-                tv_codec_name(s.codec)
-            } else {
-                codec_name(s.codec).to_owned()
-            };
-            Combo::from_id_salt("codec")
-                .selected_text(shown)
-                .show_ui(ui, |ui| {
-                    for codec in [
-                        CodecPreference::Auto,
-                        CodecPreference::H264,
-                        CodecPreference::Hevc,
-                        CodecPreference::Av1,
-                    ] {
-                        ui.selectable_value(&mut s.codec, codec, codec_name(codec));
-                    }
-                    // Apple devices decode PyroWave on the processor where the GPU decoder cannot.
-                    let menu_error = if tv
-                        || cfg!(any(
-                            target_os = "macos",
-                            target_os = "ios",
-                            target_os = "tvos"
-                        )) {
-                        None
-                    } else {
-                        gpu_probe(ui)
-                    };
-                    if pyrowave && menu_error.is_none() {
-                        for codec in [CodecPreference::PyroWave, CodecPreference::PyroWave444] {
-                            ui.selectable_value(&mut s.codec, codec, codec_name(codec));
-                        }
-                    }
-                })
-                .response
-        },
-    );
-    rows.when(s.hdr);
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["hdr_format"],
-        "HDR format",
-        "Automatic picks the best HDR format both sides support. Switch to No Dolby Vision or HDR10 only if HDR colors look wrong.",
-        |ui, s| {
-            Combo::from_id_salt("hdr-format")
-                .selected_text(hdr_format_name(s.hdr_format))
-                .show_ui(ui, |ui| {
-                    for choice in HdrFormatChoice::ALL {
-                        // Only the Windows app asks for Dolby Vision.
-                        if choice != HdrFormatChoice::NoDolbyVision || cfg!(windows) {
-                            ui.selectable_value(&mut s.hdr_format, choice, hdr_format_name(choice));
-                        }
-                    }
-                })
-                .response
-        },
-    );
-    rows.always();
     if !ctx.layered {
         rows.action("hdr_calibration");
         let summary = ctx.hdr_calibration_summary.clone();
@@ -716,45 +547,6 @@ pub(super) fn draw_video_sections(
             },
         );
     }
-    // PyroWave's 4:4:4 is a codec of its own.
-    rows.when(!s.codec.is_pyrowave());
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["prefer_yuv444"],
-        "4:4:4 full color",
-        "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.",
-        |ui, s| {
-            let mut on = sharp_color(s);
-            let response =
-                widgets::choice(ui, "sharp-color", &mut on, [false, true], sharp_color_name);
-            if on != sharp_color(s) {
-                s.prefer_yuv444 = on;
-            }
-            response
-        },
-    );
-    rows.when(!s.hdr && !s.codec.is_pyrowave());
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["sdr_10bit"],
-        "10-bit SDR color",
-        "Streams SDR video in 10-bit to reduce color banding in skies and gradients. Requires HEVC or AV1 and PC support.",
-        |ui, s| toggle(ui, &mut s.sdr_10bit),
-    );
-    rows.always();
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["native_decoders"],
-        "Native decoders",
-        "Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.",
-        |ui, s| toggle(ui, &mut s.native_decoders),
-    );
     setting_row(
         ui,
         s,
@@ -827,7 +619,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["adaptive_quality"],
         "Adaptive quality",
-        "Automatically lowers resolution or FPS if the network or device struggles, then restores it when stable. Requires PC support.",
+        "On compatible PCs, lowers the resolution or frame rate when the stream struggles and restores it when stable.",
         |ui, s| {
             Combo::from_id_salt("quality")
                 .selected_text(tr(s.adaptive_quality.label()))
@@ -1221,7 +1013,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["fractional_vsync"],
         "Fractional V-Sync",
-        "Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.",
+        "Shows frames evenly on fixed displays running at two, three or four times the stream rate, such as 60 fps on a 120 Hz screen. This adds a little delay. Other refresh rates and VRR are unaffected.",
         |ui, s| toggle(ui, &mut s.fractional_vsync),
     );
     if s.vsync {
@@ -1516,4 +1308,120 @@ pub(super) fn tv_codec_name(codec: CodecPreference) -> String {
         codec_name(CodecPreference::Auto),
         tr("PyroWave isn’t available on a TV")
     )
+}
+
+/// The format choices at the start of Expert, including on a PC, game or profile.
+pub(super) fn draw_codec_rows(
+    ui: &mut Ui,
+    s: &mut Settings,
+    rows: &mut Rows<'_>,
+    ctx: &SectionsCtx<'_, '_>,
+) {
+    let probe_device = ctx.probe_device;
+    let (gpu_mode, ten_bit, auto_renderer) = (ctx.gpu_mode, ctx.ten_bit, ctx.auto_renderer);
+    let gpu_probe =
+        move |ui: &Ui| run_gpu_probe(ui, probe_device, gpu_mode, ten_bit, auto_renderer);
+    // A TV without PyroWave (`tv::pyrowave_offered`) leaves it off the list, and a PyroWave saved
+    // on another device reads as the Automatic the TV streams with.
+    let tv = rows.tv;
+    let pyrowave = super::tv::pyrowave_offered(tv);
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["codec"],
+        en("Video codec"),
+        en(
+            "Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.",
+        ),
+        |ui, s| {
+            let shown = if !pyrowave && s.codec.is_pyrowave() {
+                tv_codec_name(s.codec)
+            } else {
+                codec_name(s.codec).to_owned()
+            };
+            Combo::from_id_salt("codec")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for codec in [
+                        CodecPreference::Auto,
+                        CodecPreference::H264,
+                        CodecPreference::Hevc,
+                        CodecPreference::Av1,
+                    ] {
+                        ui.selectable_value(&mut s.codec, codec, codec_name(codec));
+                    }
+                    // Apple devices decode PyroWave on the processor where the GPU decoder cannot.
+                    let menu_error = if tv
+                        || cfg!(any(
+                            target_os = "macos",
+                            target_os = "ios",
+                            target_os = "tvos"
+                        )) {
+                        None
+                    } else {
+                        gpu_probe(ui)
+                    };
+                    if pyrowave && menu_error.is_none() {
+                        for codec in [CodecPreference::PyroWave, CodecPreference::PyroWave444] {
+                            ui.selectable_value(&mut s.codec, codec, codec_name(codec));
+                        }
+                    }
+                })
+                .response
+        },
+    );
+    rows.when(s.hdr);
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["hdr_format"],
+        "HDR format",
+        "Automatic picks the best HDR format both sides support. Switch to No Dolby Vision or HDR10 only if HDR colors look wrong.",
+        |ui, s| {
+            Combo::from_id_salt("hdr-format")
+                .selected_text(hdr_format_name(s.hdr_format))
+                .show_ui(ui, |ui| {
+                    for choice in HdrFormatChoice::ALL {
+                        // Only the Windows app asks for Dolby Vision.
+                        if choice != HdrFormatChoice::NoDolbyVision || cfg!(windows) {
+                            ui.selectable_value(&mut s.hdr_format, choice, hdr_format_name(choice));
+                        }
+                    }
+                })
+                .response
+        },
+    );
+    rows.always();
+    // PyroWave's 4:4:4 is a codec of its own.
+    rows.when(!s.codec.is_pyrowave());
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["prefer_yuv444"],
+        "4:4:4 full color",
+        "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.",
+        |ui, s| {
+            let mut on = sharp_color(s);
+            let response =
+                widgets::choice(ui, "sharp-color", &mut on, [false, true], sharp_color_name);
+            if on != sharp_color(s) {
+                s.prefer_yuv444 = on;
+            }
+            response
+        },
+    );
+    rows.when(!s.hdr && !s.codec.is_pyrowave());
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["sdr_10bit"],
+        "10-bit SDR color",
+        "Streams SDR video in 10-bit to reduce color banding in skies and gradients. Requires HEVC or AV1 and PC support.",
+        |ui, s| toggle(ui, &mut s.sdr_10bit),
+    );
+    rows.always();
 }

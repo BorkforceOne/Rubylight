@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from './Button.svelte';
+  import FailureText from './FailureText.svelte';
   // The command palette (Ctrl+K or ⌘K, and Search in the bar): one search over pages, host actions,
   // diagnostics, games, devices and settings, on the console's Dialog. A combobox: the field keeps focus,
   // the arrows move through the results, Enter opens or runs one. Games and devices load each time it
@@ -136,7 +138,7 @@
     if (!alive || id !== latestLoad) return;
     if (nextApps !== null) apps = nextApps;
     if (nextClients !== null) clients = nextClients;
-    loadError = failures.length ? `Couldn't refresh ${failures.join('; ')}` : '';
+    loadError = failures.join('\n');
   }
 
   function typed() {
@@ -233,13 +235,13 @@
     }
     const names = streams.map((stream) => stream.device_name || 'a device').join(', ');
     const ok = await confirm({
-      title: streams.length === 1 ? `Disconnect ${names}?` : `Disconnect ${streams.length} devices?`,
+      title: streams.length === 1 ? `Leave on ${names}?` : `Leave on ${streams.length} devices?`,
       message: `${streams.length === 1 ? 'Every connection from this device ends.' : `${names}: every connection from them ends.`} The running app stays open, and a device can connect again.`,
-      confirm: 'Disconnect',
+      confirm: 'Leave',
     });
     if (!ok) return;
     const failures = (await Promise.allSettled(streams.map((stream) => api.clients.disconnect(stream.uuid)))).filter((result) => result.status === 'rejected');
-    if (failures.length) failed('Disconnecting failed', (failures[0] as PromiseRejectedResult).reason);
+    if (failures.length) failed('Could not leave the stream.', (failures[0] as PromiseRejectedResult).reason);
     await refreshLive();
   }
 
@@ -351,7 +353,10 @@
       {/if}
     </div>
     <div class="results" class:more-below={moreBelow} bind:this={list} onscroll={measureOverflow}>
-      {#if loadError}<p class="load-error" role="alert">{loadError}. Page and action results are still shown.</p>{/if}
+      {#if loadError}<div class="load-error" role="alert">
+        <FailureText title="Couldn’t refresh all search results." detail={loadError} />
+        <Button size="sm" onclick={load}>Retry</Button>
+      </div>{/if}
       {#if entries.length}
         <div id="{id}-results" role="listbox" aria-label="Results">
           {#each groups as group (group.id)}

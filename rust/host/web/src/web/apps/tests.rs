@@ -126,10 +126,12 @@ fn apps_list_says_when_the_stores_last_played_a_game_and_never_stores_it() {
     }
     butterpollo_stream::library::seed(
         &f.host,
-        butterpollo_session::native::Scan::new(["steam:570".into(), "steam:440".into()]).playing([
-            ("steam:570".to_owned(), 1_700_000_000),
-            ("steam:440".to_owned(), 0),
-        ]),
+        butterpollo_session::native::Scan::new(["steam:570".into(), "steam:440".into()])
+            .playing([
+                ("steam:570".to_owned(), 1_700_000_000),
+                ("steam:440".to_owned(), 0),
+            ])
+            .played_for([("steam:570".to_owned(), 217), ("steam:440".to_owned(), 0)]),
     );
     let list = handle(&f.host, "GET", "/api/apps", &json!({})).unwrap();
     let app = |name: &str| {
@@ -142,6 +144,9 @@ fn apps_list_says_when_the_stores_last_played_a_game_and_never_stores_it() {
             .clone()
     };
     assert_eq!(app("Dota 2")["last-played"], json!(1_700_000_000u64));
+    assert_eq!(app("Dota 2")["playtime-minutes"], json!(217));
+    assert!(app("Never played").get("playtime-minutes").is_none());
+    assert!(app("Desktop").get("playtime-minutes").is_none());
     // Never played and no store at all: no time, rather than 0.
     assert!(app("Never played").get("last-played").is_none());
     assert!(app("Desktop").get("last-played").is_none());
@@ -149,6 +154,7 @@ fn apps_list_says_when_the_stores_last_played_a_game_and_never_stores_it() {
     let stored = f.host.apps.read().unwrap();
     let dota = stored.iter().find(|app| app.name == "Dota 2").unwrap();
     assert!(!dota.extra.contains_key("last-played"));
+    assert!(!dota.extra.contains_key("playtime-minutes"));
 }
 
 #[test]
@@ -977,11 +983,10 @@ fn a_quit_confirmation_cannot_end_another_launch_of_the_same_game() {
     let current = launch();
     let expected = current.generation.clone();
     *f.host.current_app.lock().unwrap() = Some(current);
-    let error = handle(
+    let error = super::close(
         &f.host,
-        "POST",
-        "/api/apps/close",
         &json!({"launch": previous}),
+        butterpollo_stream::nvhttp::QuitTarget::capture(&f.host),
     )
     .unwrap_err();
     assert!(matches!(
@@ -998,4 +1003,41 @@ fn a_quit_confirmation_cannot_end_another_launch_of_the_same_game() {
             .generation,
         expected
     );
+}
+
+#[test]
+fn a_quit_requires_the_same_visit_to_the_foreground() {
+    use butterpollo_stream::{nvhttp::QuitTarget, process::RunningApp};
+    let f = Fixture::new();
+    let h = &f.host;
+    let app = h.apps.read().unwrap()[0].clone();
+    let launch = || RunningApp::with_environment(&app, Default::default()).unwrap();
+    *h.current_app.lock().unwrap() = Some(launch());
+    let status = super::super::session::handle(h, "GET", "/api/session/status").unwrap();
+    let mut previous = h.foreground_target(h.current_app.lock().unwrap().as_ref().unwrap());
+    assert_eq!(status["launch"], previous.to_string());
+    assert_eq!(status["generation"], previous.generation);
+    previous.returns += 1;
+    for changed in [
+        json!(previous.to_string()),
+        serde_json::Value::Null,
+        json!(false),
+    ] {
+        let error =
+            super::close(h, &json!({"launch":changed}), QuitTarget::capture(h)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<super::Stale>(),
+            Some(super::Stale::Replaced)
+        ));
+        assert!(h.current_app.lock().unwrap().is_some());
+    }
+    let body = json!({"launch":status["launch"]});
+    super::close(h, &body, QuitTarget::capture(h)).unwrap();
+    assert!(h.current_app.lock().unwrap().is_none());
+
+    // A legacy request queued behind a different launch cannot close it either.
+    let queued = QuitTarget::capture(h);
+    *h.current_app.lock().unwrap() = Some(launch());
+    assert!(super::close(h, &json!({}), queued).is_err());
+    assert!(h.current_app.lock().unwrap().is_some());
 }

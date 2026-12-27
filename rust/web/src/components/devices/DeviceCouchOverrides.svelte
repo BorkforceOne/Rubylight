@@ -34,7 +34,7 @@
     error={openWithUnknown ? `“${draft.couch.couch_menu_open_with}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-couch-open" class="select" bind:value={draft.couch.couch_menu_open_with}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#if openWithUnknown}
         <option value={draft.couch.couch_menu_open_with}>{draft.couch.couch_menu_open_with} (not a choice)</option>
       {/if}
@@ -96,7 +96,7 @@
     error={chordUnknown ? `“${draft.couch.couch_menu_keyboard_chord}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-couch-keys" class="select" bind:value={draft.couch.couch_menu_keyboard_chord}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#if chordUnknown}
         <option value={draft.couch.couch_menu_keyboard_chord}>{draft.couch.couch_menu_keyboard_chord} (not a choice)</option>
       {/if}
@@ -111,7 +111,7 @@
     hint="Size of the couch menu text on this device's stream. Leave empty to use the host setting."
   >
     <select id="{uid}-couch-scale" class="select" bind:value={draft.couch.couch_menu_text_scale}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#each COUCH_TEXT_SCALES as option (option.value)}
         <option value={option.value}>{option.label}</option>
       {/each}

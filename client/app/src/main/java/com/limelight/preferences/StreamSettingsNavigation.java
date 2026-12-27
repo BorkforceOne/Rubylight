@@ -506,6 +506,7 @@ final class StreamSettingsNavigation {
     }
 
     void showSection(String newSection) {
+        newSection = StreamSettings.normalizeSection(newSection);
         if (!java.util.Objects.equals(newSection, activity.section)) unpicked = false;
         activity.section = newSection;
         if (activity.twoPane && !activity.searchQuery.isEmpty()) {

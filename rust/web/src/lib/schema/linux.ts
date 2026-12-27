@@ -91,7 +91,7 @@ function adapt(setting: Setting): Setting {
     case 'virtual_display_mode':
       return {
         ...setting, defaultText: 'One per device when available',
-        details: 'Virtual screens need a compatible compositor or the Rubylight display driver.',
+        details: 'Virtual displays need a compatible compositor or the Rubylight display driver.',
         control: options(setting, (items) => items.map((item) => item.value === '' ? { ...item, label: 'Automatic' } : item)),
       };
     case 'virtual_display_refresh':

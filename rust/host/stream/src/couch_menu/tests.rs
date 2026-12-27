@@ -4,6 +4,44 @@ use butterpollo_input_policy::couch_menu::chord;
 use butterpollo_session::native::{LAUNCH, VIEW};
 
 #[test]
+fn only_an_authorized_game_stream_can_use_the_couch_pause_row() {
+    let f = Fixture::new();
+    let owner = f.client(LAUNCH);
+    let stream = f.session(owner.clone(), Role::Stream);
+    let monitor = f.session(owner.clone(), Role::RemoteMonitor);
+    let mut game = crate::process::RunningApp::with_environment(
+        &butterpollo_session::state::App::desktop(),
+        Default::default(),
+    )
+    .unwrap();
+    game.owner = owner.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(game);
+    assert_eq!(menu_paused(&f.host, &stream, &owner), None);
+    // Turning off pausing must never remove the way back into a paused game.
+    f.host.quick_suspend.set_suspended_for_test("First game");
+    assert_eq!(menu_paused(&f.host, &stream, &owner), Some(true));
+    assert_eq!(menu_paused(&f.host, &monitor, &owner), None);
+    let mut viewer = owner.clone();
+    viewer.perm = VIEW;
+    assert_eq!(menu_paused(&f.host, &stream, &viewer), None);
+    let mut other = owner.clone();
+    other.uuid = "another-device".into();
+    assert_eq!(menu_paused(&f.host, &stream, &other), None);
+    f.host.quick_suspend.clear_suspended_for_test();
+    // A stale row cannot turn a Resume into Pause or exit the game.
+    assert!(
+        act(
+            &f.host,
+            &stream,
+            &Action::Resume,
+            &strings("en", &[]).unwrap()
+        )
+        .is_err()
+    );
+    assert!(f.host.current_app.lock().unwrap().is_some());
+}
+
+#[test]
 fn couch_menu_refuses_input_only_and_tiny_streams() {
     assert_eq!(refusal(Role::Stream, [1920, 1080]), None);
     assert_eq!(refusal(Role::RemoteMonitor, [1280, 720]), None);
@@ -413,9 +451,9 @@ fn couch_menu_strings_are_complete_in_english_and_german() {
             assert_eq!(menu::font::uncovered(&label), None, "{path}");
         }
     }
-    assert_eq!(strings("de", &[]).unwrap().title, "Host-Menü");
-    assert_eq!(strings("fr", &[]).unwrap().title, "Menu de l'hôte");
-    assert_eq!(strings("ja", &[]).unwrap().title, "Host menu");
+    assert_eq!(strings("de", &[]).unwrap().title, "Sofamenü");
+    assert_eq!(strings("fr", &[]).unwrap().title, "Menu canapé");
+    assert_eq!(strings("ja", &[]).unwrap().title, "Couch menu");
 }
 
 #[test]
@@ -438,6 +476,20 @@ fn a_second_screens_menu_disconnects_its_own_stream_not_the_first_screens() {
     .unwrap();
     assert!(second.stopping());
     assert!(!first.stopping());
+}
+
+#[test]
+fn an_old_second_screen_exit_does_not_stop_a_reconnect() {
+    for action in [Action::Disconnect, Action::EndSession] {
+        let f = Fixture::new();
+        let device = f.client(VIEW | LAUNCH);
+        let first = f.session(device.clone(), Role::Stream);
+        let second = f.session(device.clone().second_screen(), Role::Stream);
+        let replacement = f.session(device.second_screen(), Role::Stream);
+        act(&f.host, &second, &action, &strings("en", &[]).unwrap()).unwrap();
+        assert!(second.stopping());
+        assert!(!first.stopping() && !replacement.stopping());
+    }
 }
 
 #[test]
@@ -931,4 +983,38 @@ fn couch_menu_snapshot_cache_invalidates_when_current_app_changes() {
     );
 
     *f.host.current_app.lock().unwrap() = None;
+}
+
+#[test]
+fn a_delayed_couch_exit_cannot_touch_the_game_or_stream_that_came_back() {
+    let f = Fixture::new();
+    let client = f.client(VIEW | LAUNCH);
+    f.host.paired.write().unwrap().clients[0]
+        .extra
+        .insert("host_control".into(), serde_json::json!(true));
+    let old = f.session(client.clone(), Role::Stream);
+    let text = strings("en", &[]).unwrap();
+    // Drawing the confirmation can outlast the stream that navigated to it.
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&old.launch.id);
+    let mut game = crate::process::RunningApp::with_environment(
+        &f.host.apps.read().unwrap()[0],
+        Default::default(),
+    )
+    .unwrap();
+    game.owner = client.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(game);
+    let current = f.session(client, Role::Stream);
+    for action in [Action::Disconnect, Action::EndSession, Action::CloseGame] {
+        act(&f.host, &old, &action, &text).unwrap();
+        assert!(!current.stopping());
+        assert!(f.host.current_app.lock().unwrap().is_some());
+    }
+    act(&f.host, &current, &Action::CloseGame, &text).unwrap();
+    assert!(current.stopping());
+    assert!(f.host.current_app.lock().unwrap().is_none());
 }

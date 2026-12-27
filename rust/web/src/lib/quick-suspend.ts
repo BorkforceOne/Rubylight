@@ -4,7 +4,7 @@
  */
 import type { QuickSuspendStatus } from './api';
 
-/** Home offers Suspend game only when the host says the running game can be paused now. */
+/** Home offers Pause only when the host says the running game can be paused now. */
 export function canSuspend(quick: QuickSuspendStatus | null): boolean {
   return quick?.state === 'ready';
 }

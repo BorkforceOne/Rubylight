@@ -2,7 +2,7 @@
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jlongArray, jstring};
+use jni::sys::{JNI_FALSE, jboolean, jint, jintArray, jlong, jlongArray, jstring};
 use nightjar_policy::continue_here;
 use nightjar_policy::launch::{self, InputOnlyBlocker, InputOnlyMode, Role};
 use nightjar_policy::recovery::{self, StreamRecoveryPolicy};
@@ -262,6 +262,31 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recover
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryVideoRetry(
+    env: JNIEnv,
+    _: JClass,
+    automatic: jboolean,
+    tried: jboolean,
+    solo_video: jboolean,
+    pyrowave: jboolean,
+    width: jint,
+    height: jint,
+    fps: jint,
+) -> jintArray {
+    let picture = recovery::video_retry(
+        automatic != JNI_FALSE,
+        tried != JNI_FALSE,
+        solo_video != JNI_FALSE,
+        pyrowave != JNI_FALSE,
+        [width, height, fps].map(non_neg_u32),
+    );
+    match picture {
+        Some(values) => crate::bridge::new_int_array(&env, &values.map(|v| v as i32)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryIsAttempt(
     _: JNIEnv,
     _: JClass,
@@ -369,6 +394,30 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recover
         recovery_app_id,
         stream_role != JNI_FALSE,
         control_action != JNI_FALSE,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_canPauseAndPlay(
+    mut env: JNIEnv,
+    _: JClass,
+    advertised: jboolean,
+    state: JString,
+    title: JString,
+    guard: JString,
+) -> jboolean {
+    let Some(state) = native_api::string(&mut env, &state)
+        .and_then(|state| serde_json::from_value(serde_json::Value::String(state)).ok())
+    else {
+        return JNI_FALSE;
+    };
+    let title = native_api::string(&mut env, &title).unwrap_or_default();
+    let guard = native_api::string(&mut env, &guard).unwrap_or_default();
+    jbool(nightjar_policy::quick_suspend::can_pause_and_play(
+        advertised != JNI_FALSE,
+        state,
+        &title,
+        &guard,
     ))
 }
 

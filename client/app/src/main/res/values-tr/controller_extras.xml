@@ -64,7 +64,7 @@
     <string name="controller_test_rumble_try_failed">Nightjar bu kumandayı titretmenin bir yolunu bulamadı. Titreşimi kapalı kalıyor.</string>
     <string name="controller_test_rumble_try_not_felt">Bu kumandanın titreşimi kapalı kalıyor. Kumandanın kendi titreşim gücü 0 ise artırıp yeniden dene.</string>
     <string name="controller_test_rumble_forget">Titreşimi yeniden kapat</string>
-    <string name="controller_test_rumble_try_left">Nightjar titreşimini denerken kumandanın bağlantısı kesildi. Kendiliğinden geri gelmezse yeniden bağla. Ardından “Titreşimi dene”yi bir kez daha seç.</string>
+    <string name="controller_test_rumble_try_left">Titreşim testi sırasında oyun kumandasının bağlantısı kesildi.</string>
     <string name="controller_test_rumble_try_not_asked">Android, USB erişimi sorusunu göstermedi; bu erişim olmadan Nightjar titreşimi deneyemez. Kumandayı yeniden bağla, ardından “Titreşimi dene”yi bir kez daha seç.</string>
     <string name="wired_xbox_rumble_title">Bu kumandanın titreşimi</string>
     <string name="wired_xbox_rumble_question">Android bu kumandayı titretemiyor. Belki Nightjar yapabilir. Oyun sırasında denesin mi?\n\nNightjar yayın sırasında kumandayı kendisi yönetir, sonra Android’e geri verir. Kumandanın bağlantısı kısa süreliğine kesilir. Android, USB erişimi isteyebilir. Bunu daha sonra %1$s bölümünden değiştirebilirsin.</string>

@@ -149,6 +149,8 @@ async fn webrtc_co_op_launches_take_seats_and_answer_refusals() -> Result<()> {
             this_pc: false,
             guest_room: false,
             output: None,
+            continue_from: None,
+            pause_and_play: None,
             app_id: id,
             width: 1280,
             height: 720,

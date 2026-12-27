@@ -59,6 +59,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         recovery: None,
         video_shown: false,
         confirm_replace: false,
+        pause_and_play: None,
         display_luminance: None,
         hdr_calibration: None,
         color_lut_store: Default::default(),
@@ -677,6 +678,72 @@ fn a_reconnect_of_a_join_never_joins() {
 }
 
 #[test]
+fn pause_and_play_reads_only_an_eligible_host_and_requires_the_same_offer_at_launch() {
+    use nightjar_core::http::HostCapabilities;
+    use nightjar_core::http::native_api::quick_suspend::{QuickSuspendStatus, SuspendState};
+
+    let mut plan = launch_plan();
+    let no_read = || panic!("ordinary hosts are not asked");
+    assert!(run::pause_offer(&plan, no_read).is_none());
+    let xml =
+        include_str!("../../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml")
+            .replace(
+                "</root>",
+                "<QuickSuspendVersion>1</QuickSuspendVersion></root>",
+            );
+    plan.info.capabilities = HostCapabilities::from_server_info_xml(&xml).unwrap();
+    let native: NativeCapabilities = serde_json::from_str(
+        r#"{
+        "api_version":1,"host":{"name":"PC","version":"8.1.6","unique_id":"uid"},
+        "features":["session.quick_suspend","session.pause_and_play"],
+        "permissions":{"list":true,"view":true,"launch":true,"host_control":false}
+    }"#,
+    )
+    .unwrap();
+    crate::hosts_types::merge_native(&mut plan.info, Some(&native));
+    let status: QuickSuspendStatus = serde_json::from_str(
+        r#"{
+        "state":"ready","reason":"none","app_title":"Running","suspended_count":0,
+        "pause_and_play":"10672b53-d060-48bd-a9e2-72c543257acd"
+    }"#,
+    )
+    .unwrap();
+    let offer = run::pause_offer(&plan, || Some(status.clone())).unwrap();
+    plan.pause_and_play = Some(offer.clone());
+    let mut request = LaunchRequest::default();
+    let mut changed = offer.clone();
+    changed.generation = "fa0b0e47-7b35-4327-aea4-5c0eed13198f".into();
+    assert!(run::check_pause(&plan, &mut request, || Some(changed)).is_err());
+    let mut paused = status.clone();
+    paused.state = SuspendState::Suspended;
+    paused.suspended_count = 1;
+    let restored = run::pause_offer(&plan, || Some(paused.clone())).unwrap();
+    assert!(run::check_pause(&plan, &mut request, || Some(restored.clone())).is_err());
+    assert!(run::check_pause(&plan, &mut request, || None).is_err());
+    assert!(request.pause_and_play.is_none());
+    plan.resume = true;
+    assert!(run::pause_offer(&plan, no_read).is_none());
+    assert!(run::check_pause(&plan, &mut request, || panic!("no resume")).is_err());
+    plan.resume = false;
+    request.confirm_replace = true;
+    assert!(run::check_pause(&plan, &mut request, || panic!("no quit")).is_err());
+    request.confirm_replace = false;
+    run::check_pause(&plan, &mut request, || Some(offer)).unwrap();
+    assert_eq!(request.pause_and_play, status.pause_and_play);
+    assert!(!request.confirm_replace);
+
+    // After the second game quits, a fresh choice can leave the first one paused again.
+    plan.pause_and_play = Some(restored);
+    let mut next = LaunchRequest::default();
+    run::check_pause(&plan, &mut next, || {
+        run::pause_offer(&plan, || Some(paused))
+    })
+    .unwrap();
+    assert_eq!(next.pause_and_play, status.pause_and_play);
+    assert!(!next.confirm_replace);
+}
+
+#[test]
 fn only_the_launch_the_user_answered_confirms_the_replace() {
     use nightjar_core::http::Error;
     let prompt = Error::Status {
@@ -698,12 +765,21 @@ fn only_the_launch_the_user_answered_confirms_the_replace() {
     // A launch that already confirmed is not asked again: the refusal is shown.
     plan.confirm_replace = true;
     assert!(!asks_replace(&plan, AppRole::Stream, &prompt));
-    // A reconnect resumes and never carries the answer.
+    let confirmed = rejoin(plan.clone(), AppRole::Stream).expect("a plan");
+    assert!(confirmed.resume && !confirmed.confirm_replace);
+    plan.confirm_replace = false;
+    plan.pause_and_play = Some(nightjar_policy::quick_suspend::PauseOffer {
+        state: nightjar_core::http::native_api::quick_suspend::SuspendState::Ready,
+        title: "Game".into(),
+        generation: "10672b53-d060-48bd-a9e2-72c543257acd".into(),
+    });
+    assert!(!asks_replace(&plan, AppRole::Stream, &prompt));
+    // A reconnect resumes and never carries either answer.
     let rejoined = rejoin(plan.clone(), AppRole::Stream).expect("a plan");
-    assert!(rejoined.resume && !rejoined.confirm_replace);
+    assert!(rejoined.resume && !rejoined.confirm_replace && rejoined.pause_and_play.is_none());
     assert!(!asks_replace(&rejoined, AppRole::Stream, &prompt));
     let monitor = rejoin(plan, AppRole::RemoteMonitor).expect("a plan");
-    assert!(!monitor.resume && !monitor.confirm_replace);
+    assert!(!monitor.resume && !monitor.confirm_replace && monitor.pause_and_play.is_none());
 }
 
 #[test]
@@ -715,6 +791,35 @@ fn manual_monitor_and_input_only_rejoins_still_require_a_live_server_check() {
         assert!(next.reconnecting);
         assert!(!next.resume);
         assert!(next.recovery.is_none());
+    }
+}
+
+#[test]
+fn conventional_auto_uses_measurements_only_for_a_new_picture_stream() {
+    let mut plan = launch_plan();
+    plan.settings.stream_tips = true;
+    let may = |plan: &LaunchPlan| run::may_use_measured_start(plan, AppRole::Stream, false);
+    assert!(may(&plan));
+    assert!(!run::may_use_measured_start(&plan, AppRole::Stream, true));
+    for role in [AppRole::RemoteMonitor, AppRole::InputOnly] {
+        assert!(!run::may_use_measured_start(&plan, role, false));
+    }
+    for change in [
+        |p: &mut LaunchPlan| p.settings.bitrate_kbps = 20_000,
+        |p: &mut LaunchPlan| {
+            p.settings.lower_bitrate = nightjar_policy::choices::LowerBitrate::Keep
+        },
+        |p: &mut LaunchPlan| p.settings.stream_tips = false,
+        |p: &mut LaunchPlan| p.resume = true,
+        |p: &mut LaunchPlan| p.reconnecting = true,
+        |p: &mut LaunchPlan| p.start_or_resume = true,
+        |p: &mut LaunchPlan| p.resume_bitrate_kbps = Some(8_000),
+        |p: &mut LaunchPlan| p.bitrate_before_manual = Some(9_000),
+        |p: &mut LaunchPlan| p.join = true,
+    ] {
+        let mut other = plan.clone();
+        change(&mut other);
+        assert!(!may(&other));
     }
 }
 
@@ -916,29 +1021,64 @@ fn a_replace_prompt_hands_back_the_plan_to_launch_again() {
         )
         .unwrap();
         *lock(&connecting.shared.replaces) = read.playing_on;
+        *lock(&connecting.shared.pause_offer) = Some(nightjar_policy::quick_suspend::PauseOffer {
+            state: nightjar_core::http::native_api::quick_suspend::SuspendState::Ready,
+            title: "Hades".into(),
+            generation: "10672b53-d060-48bd-a9e2-72c543257acd".into(),
+        });
         sender
             .send(Err(ConnectError {
                 message: "refused".into(),
-                retryable: false,
                 asks_replace,
-                moved_to: None,
-                packed_refused: false,
-                cause: None,
+                ..ConnectError::default()
             }))
             .unwrap();
         match connecting.poll() {
             Err(ConnectFailed::ConfirmReplace { plan, played }) => {
                 assert!(asks_replace);
                 assert_eq!(played.map(|played| played.device).as_deref(), Some("TV"));
+                assert_eq!(plan.pause_and_play.as_ref().unwrap().title, "Hades");
+                assert!(lock(&connecting.shared.pause_offer).is_none());
                 assert!(plan.app.id == 9 && !plan.resume && !plan.confirm_replace);
             }
             Err(ConnectFailed::Message(message)) => {
                 assert!(!asks_replace);
                 assert_eq!(message, "refused");
             }
-            Err(ConnectFailed::Moved { .. } | ConnectFailed::PackedRefused(_)) | Ok(_) => {
+            Err(
+                ConnectFailed::Moved { .. }
+                | ConnectFailed::PackedRefused(_)
+                | ConnectFailed::AppMissing(_),
+            )
+            | Ok(_) => {
                 panic!("the launch failed")
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_missing_game_changes_the_action_on_a_launch_404() {
+    for (reason, missing, guarded) in [
+        ("application not found", true, false),
+        ("application not found", true, true),
+        ("Endpoint not found", false, false),
+        ("Endpoint not found", false, true),
+    ] {
+        let (sender, result) = channel();
+        let mut pending = connecting(result, None);
+        sender
+            .send(Err(ConnectError::host_refused(404, reason, guarded)))
+            .unwrap();
+        let body = match pending.poll() {
+            Err(ConnectFailed::AppMissing(body)) if missing => body,
+            Err(ConnectFailed::Message(body)) if !missing => body,
+            _ => panic!("unexpected action for {reason}"),
+        };
+        if guarded && !missing {
+            assert_eq!(body, pause_unavailable_text());
+        } else {
+            assert!(body.contains(reason) && body.contains("404"));
         }
     }
 }
@@ -987,11 +1127,8 @@ fn a_stream_that_moved_stops_its_recovery_and_says_where_it_went() {
     // The refusal is final: not retried, and it wins over the end of the recovery window.
     let refusal = ConnectError {
         message: String::new(),
-        retryable: false,
-        asks_replace: false,
         moved_to: Some("TV".into()),
-        packed_refused: false,
-        cause: None,
+        ..ConnectError::default()
     };
     assert!(!refusal.retryable);
     let (sender, result) = channel();
@@ -1022,11 +1159,8 @@ fn a_full_chroma_refusal_after_the_launch_hands_back_the_plan_to_start_again() {
         sender
             .send(Err(ConnectError {
                 message: "Could not start the stream".into(),
-                retryable: false,
-                asks_replace: false,
-                moved_to: None,
                 packed_refused,
-                cause: None,
+                ..ConnectError::default()
             }))
             .unwrap();
         match connecting.poll() {
@@ -1042,6 +1176,65 @@ fn a_full_chroma_refusal_after_the_launch_hands_back_the_plan_to_start_again() {
     }
 }
 
+#[test]
+fn recovery_checks_the_bitrate_after_mobile_limits_and_reconnect_cuts() {
+    let mut plan = launch_plan();
+    plan.settings.bitrate_kbps = 40_000;
+    plan.bitrate_limit_kbps = 10_000;
+    assert_eq!(plan.trial_bitrate_kbps(), 10_000);
+    plan.bitrate_limit_kbps = 50_000;
+    assert_eq!(plan.trial_bitrate_kbps(), 40_000);
+    plan.bitrate_limit_kbps = 0;
+    assert_eq!(plan.trial_bitrate_kbps(), 40_000);
+    plan.resume_bitrate_kbps = Some(8_000);
+    assert_eq!(plan.trial_bitrate_kbps(), 8_000);
+    plan.settings.bitrate_kbps = 0;
+    assert_eq!(plan.trial_bitrate_kbps(), 0);
+}
+
+#[test]
+fn confirmed_local_playback_failure_can_only_resume_once_and_never_switches_a_codec() {
+    let (_sender, result) = channel();
+    let mut failed = connecting(result, None);
+    failed.settings.auto_reconnect = true;
+    failed.plan.settings.auto_reconnect = true;
+    failed.plan.settings.width = 0;
+    failed.plan.settings.height = 0;
+    failed.plan.settings.hdr = true;
+    failed.plan.settings.bitrate_kbps = 17_000;
+    failed.plan.settings.prefer_yuv444 = true;
+    failed.plan.settings.native_decoders = true;
+    failed.plan.confirm_replace = true;
+    failed.plan.start_or_resume = true;
+    assert!(failed.failed_video_rejoin(false).is_none());
+    failed
+        .shared
+        .notify(Notice::DecoderFailed("local decoder".into()));
+    assert!(failed.failed_video_rejoin(true).is_none());
+    let resume = failed.failed_video_rejoin(false).expect("a running game");
+    assert!(resume.resume && !resume.start_or_resume && !resume.confirm_replace);
+    assert!(resume.pause_and_play.is_none());
+    let mut retry = resume.recover_video(|_| true).expect("one attempt");
+    assert_eq!((retry.settings.width, retry.settings.height), (1280, 720));
+    assert_eq!(retry.settings.codec, failed.plan.settings.codec);
+    assert_eq!(retry.settings.bitrate_kbps, 17_000);
+    assert!(
+        !retry.settings.hdr && !retry.settings.prefer_yuv444 && !retry.settings.native_decoders
+    );
+    assert!(failed.plan.settings.hdr && failed.plan.settings.native_decoders);
+    let budget = retry.recovery.as_mut().unwrap();
+    assert_eq!(budget.take_video_restored(), Some(true));
+    assert_eq!(budget.take_video_restored(), None);
+    budget.reset_after(90_000);
+    assert!(
+        retry
+            .recover_video(|_| panic!("the trial was already undone"))
+            .is_none()
+    );
+    failed.cancel();
+    assert!(failed.failed_video_rejoin(false).is_none());
+}
+
 /// A launch that fails because no decoder could be set up shows the decoder's reason on the
 /// failed start, not the session's generic failure, which the toast leaving with it used to hide.
 #[test]
@@ -1054,11 +1247,7 @@ fn a_launch_that_failed_on_its_decoder_says_why() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     match failed.poll() {
@@ -1074,11 +1263,7 @@ fn a_launch_that_failed_on_its_decoder_says_why() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     assert!(
@@ -1104,11 +1289,7 @@ fn a_render_device_lost_notice_is_kept_across_connect_poll() {
     sender
         .send(Err(ConnectError {
             message: "Could not start the stream".into(),
-            retryable: false,
-            asks_replace: false,
-            moved_to: None,
-            packed_refused: false,
-            cause: None,
+            ..ConnectError::default()
         }))
         .unwrap();
     assert!(

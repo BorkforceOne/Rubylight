@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -123,6 +124,30 @@ public class WorkViewsTest {
         return state;
     }
 
+    /** A status refresh leaves a folded failure alone. A new failure gets a fresh summary. */
+    @Test
+    public void liveWorkUpdatesKeepTheExplanationOpenOnlyForTheSameFailure() {
+        try (ActivityController<TestScreen> controller =
+                     Robolectric.buildActivity(TestScreen.class).setup().visible()) {
+            WorkHostState state = connectedState();
+            WorkOverviewView overview = new WorkOverviewView(controller.get(), state);
+            View actions = overview.releaseActions();
+            String message = "The transfer stopped.\nCode 204";
+            state.failLocal("files", message);
+            overview.render();
+            assertEquals("The transfer stopped.", overview.statusMessageView().getText().toString());
+            View details = actions.findViewById(R.id.conn_error_details);
+            details.performClick();
+            overview.render();
+            assertSame(details, actions.findViewById(R.id.conn_error_details));
+            assertEquals(message, overview.statusMessageView().getText().toString());
+            state.failLocal("files", "Connect to Work first.");
+            overview.render();
+            assertEquals("Connect to Work first.", overview.statusMessageView().getText().toString());
+            assertNull(actions.findViewById(R.id.conn_error_details));
+        }
+    }
+
     /** While the PC ends Work, no button offers to go on with it or to end it once more. */
     @Test
     public void whileWorkEndsNoButtonOffersToGoOn() {
@@ -140,7 +165,7 @@ public class WorkViewsTest {
             WorkToolbar toolbar = new WorkToolbar(activity, state, () -> { });
             WorkOverviewView overview = new WorkOverviewView(activity, state);
             List<View> buttons = Arrays.asList(toolbar.disconnectButton(), toolbar.endButton(),
-                    toolbar.restartButton(), button(overview, "Disconnect"), overview.endButton());
+                    toolbar.restartButton(), button(overview, "Leave"), overview.endButton());
             for (View button : buttons) assertEquals(View.VISIBLE, button.getVisibility());
 
             wait[0] = true;
@@ -162,7 +187,7 @@ public class WorkViewsTest {
             waiting.remove(0).run();
             overview.render();
             assertEquals("Look again.", state.lastError());
-            assertEquals(View.VISIBLE, button(overview, "Disconnect").getVisibility());
+            assertEquals(View.VISIBLE, button(overview, "Leave").getVisibility());
             assertEquals(View.VISIBLE, overview.endButton().getVisibility());
         }
     }
@@ -187,8 +212,8 @@ public class WorkViewsTest {
                 WorkWindowSwitcher switcher = new WorkWindowSwitcher(activity, state);
                 switcher.show();
                 List<String> strip = texts(switcher);
-                assertTrue(strip.toString(), strip.contains("Display 1 · 1920×1080"));
-                assertTrue(strip.toString(), strip.contains("Display 2 · 1080×1920"));
+                assertTrue(strip.toString(), strip.contains("Display 1 · 1920 × 1080"));
+                assertTrue(strip.toString(), strip.contains("Display 2 · 1080 × 1920"));
             } finally {
                 views.dispose();
             }
@@ -405,12 +430,12 @@ public class WorkViewsTest {
                 }
                 assertTrue("Switching tabs never contacts the host", transport.calls.isEmpty());
 
-                assertTrue(texts(views.overviewView()).contains("Workstation readiness: Active and ready"));
-                assertTrue(texts(views.overviewView()).contains("Controller: Laptop"));
+                assertTrue(texts(views.overviewView()).contains("Work · Active and ready"));
+                assertTrue(texts(views.overviewView()).contains("Device in control · Laptop"));
                 assertTrue(texts(views.overviewView()).contains("Viewers: Tablet"));
                 assertTrue(texts(views.overviewView()).stream()
                         .anyMatch(text -> text.contains("biometric or PIN")));
-                assertEquals("Disconnect", views.overviewView().primaryButton().getText().toString());
+                assertEquals("Leave", views.overviewView().primaryButton().getText().toString());
                 assertEquals("Watch", views.overviewView().watchButton().getText().toString());
 
                 String detached = STATUS_JSON.replace("\"phase\":\"active\"", "\"phase\":\"detached\"");
@@ -455,7 +480,7 @@ public class WorkViewsTest {
                 assertEquals(View.GONE, toolbar.endButton().getVisibility());
                 assertEquals(View.GONE, toolbar.continueButton().getVisibility());
                 assertEquals(View.VISIBLE, toolbar.restartButton().getVisibility());
-                assertEquals("Disconnect", views.overviewView().primaryButton().getText().toString());
+                assertEquals("Leave", views.overviewView().primaryButton().getText().toString());
                 assertEquals(View.VISIBLE, views.overviewView().endButton().getVisibility());
 
                 views.selectTab(WorkSubViews.TAB_APPLICATIONS);
@@ -613,7 +638,7 @@ public class WorkViewsTest {
                 state.applyDisplaysJson(Json.parseObject(DISPLAYS_JSON));
                 List<String> displayTexts = texts(views.displaysList());
                 assertTrue(displayTexts.stream().anyMatch(text -> text.contains("Display 1 (Primary)")));
-                assertTrue(displayTexts.stream().anyMatch(text -> text.contains("1920×1080")));
+                assertTrue(displayTexts.stream().anyMatch(text -> text.contains("1920 × 1080")));
                 assertTrue(displayTexts.stream().anyMatch(text -> text.contains("Portrait")));
                 assertEquals(2, views.displayDraft().size());
 
@@ -624,9 +649,9 @@ public class WorkViewsTest {
                 assertEquals(1080, views.displayDraft().get(0).width);
                 assertEquals(1920, views.displayDraft().get(0).height);
 
-                // Windows 8.0 refuses >1 virtual monitor with a clear message.
+                // Windows 8.0 refuses >1 virtual display with a clear message.
                 click(views.displaysList(), "Apply displays");
-                assertTrue(state.lastError().contains("one virtual monitor"));
+                assertTrue(state.lastError().contains("one virtual display"));
                 assertTrue(transport.calls.isEmpty());
                 views.displayDraft().remove(1);
                 views.selectTab(WorkSubViews.TAB_DISPLAYS);
@@ -654,6 +679,73 @@ public class WorkViewsTest {
                     assertEquals("No external display detected.",
                             views.externalDisplayView().getText().toString());
                 }
+            } finally {
+                views.dispose();
+            }
+        }
+    }
+
+    @Test
+    public void pcAccessSummariesNeverPromoteAPartialGrant() {
+        WorkHostState state = connectedState();
+        assertEquals(R.string.ws_profile_custom, WorkDeviceAccess.level(state.grants()));
+        assertEquals(0, WorkDeviceAccess.level(WorkHostState.Grants.NONE));
+        java.util.Set<String> none = java.util.Collections.emptySet();
+        assertEquals(R.string.ws_access_view, WorkDeviceAccess.level(new WorkHostState.Grants(
+                "viewer", false, false, false, false, false, false, false, false, true, none)));
+        assertEquals(R.string.ws_access_control, WorkDeviceAccess.level(new WorkHostState.Grants(
+                "control", false, true, false, false, false, false, false, false, true, none)));
+        java.util.Set<String> all = new java.util.HashSet<>(Arrays.asList(
+                "playback", "microphone", "webcam", "printer", "usb", "tablet", "security_key"));
+        assertEquals(R.string.ws_access_full, WorkDeviceAccess.level(new WorkHostState.Grants(
+                "control", false, true, true, true, true, true, true, true, true, all)));
+        assertEquals(R.string.ws_profile_custom, WorkDeviceAccess.level(new WorkHostState.Grants(
+                "control", true, true, true, true, true, true, true, true, true, all)));
+        all.remove("security_key");
+        assertEquals(R.string.ws_profile_custom, WorkDeviceAccess.level(new WorkHostState.Grants(
+                "control", false, true, true, true, true, true, true, true, true, all)));
+    }
+
+    @Test
+    public void openingCustomDoesNotEnableSharingAndConsentCannotOutliveTheAttachment() throws Exception {
+        try (ActivityController<TestScreen> controller =
+                     Robolectric.buildActivity(TestScreen.class).setup().visible()) {
+            TestScreen activity = controller.get();
+            WorkHostState state = connectedState();
+            state.setClipboardReadEnabled(false);
+            WorkSubViews views = new WorkSubViews(activity, state);
+            try {
+                activity.setContentView(views);
+                views.selectTab(WorkSubViews.TAB_DEVICES);
+                MaterialSwitch read = views.clipboardReadSwitch();
+                assertFalse(read.isShown());
+                assertTrue(texts(views.devicesPage()).contains("Device access · Custom"));
+                click(views.devicesPage(), "Custom");
+                assertTrue(read.isShown());
+                assertFalse(read.isChecked());
+                assertTrue(transport.calls.isEmpty());
+                read.performClick();
+                assertFalse(state.clipboardReadEnabled());
+                AlertDialog ask = latestDialog();
+                assertTrue(ask.getButton(DialogInterface.BUTTON_NEGATIVE).hasFocus());
+                assertTrue(dialogMessage(ask).contains("Read clipboard"));
+                ask.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+                idle();
+                assertFalse(state.clipboardReadEnabled());
+                read.performClick();
+                latestDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                idle();
+                assertTrue(state.clipboardReadEnabled());
+                read.performClick();
+                assertFalse(state.clipboardReadEnabled());
+                read.performClick();
+                AlertDialog expired = latestDialog();
+                state.applyStatusJson(Json.parseObject(STATUS_JSON.replace("\"phase\":\"active\"", "\"phase\":\"ended\"")));
+                idle();
+                assertFalse(expired.isShowing());
+                expired.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                idle();
+                assertFalse(state.clipboardReadEnabled());
             } finally {
                 views.dispose();
             }
@@ -802,9 +894,9 @@ public class WorkViewsTest {
                             texts.stream().anyMatch(text -> text.equals(mode.label)));
                 }
                 assertTrue(texts.stream().anyMatch(text -> text.contains("Compatibility badge")));
-                assertTrue(texts.stream().anyMatch(text -> text.contains("Workstation stream only")));
-                assertTrue(texts.stream().anyMatch(text -> text.contains("60.000 Hz")));
-                assertTrue(texts.stream().anyMatch(text -> text.contains("45000 kbps")));
+                assertTrue(texts.stream().anyMatch(text -> text.startsWith("Work · Video rate")));
+                assertTrue(texts.stream().anyMatch(text -> text.contains("60.000 fps")));
+                assertTrue(texts.stream().anyMatch(text -> text.contains("45.0 Mbps")));
                 assertTrue(texts.stream().anyMatch(text -> text.contains("120 ms")));
 
                 click(views.performancePage(), "Lossless desktop");
@@ -821,7 +913,7 @@ public class WorkViewsTest {
                 click(views.performancePage(), "Apply custom limits");
                 assertEquals(25, state.customCpuLimitPercent());
 
-                click(views.performancePage(), "Workstation priority");
+                click(views.performancePage(), "Work priority");
                 assertEquals(WorkHostState.ResourceProfile.WORKSTATION_PRIORITY, state.resourceProfile());
                 assertNull(findButton(views.performancePage(), "Apply custom limits"));
                 assertTrue(transport.calls.isEmpty());
@@ -899,7 +991,7 @@ public class WorkViewsTest {
             toolbar.restartButton().performClick();
             AlertDialog restart = latestDialog();
             String restartMessage = dialogMessage(restart);
-            assertTrue(restartMessage.contains("PC itself is not rebooted"));
+            assertTrue(restartMessage.contains("leaves the PC running"));
             assertTrue(restartMessage.contains("App 101"));
             restart.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
             idle();
@@ -916,8 +1008,8 @@ public class WorkViewsTest {
             toolbar.endButton().performClick();
             AlertDialog end = latestDialog();
             String endMessage = dialogMessage(end);
-            assertTrue(endMessage.contains("Unsaved documents and work may be lost"));
-            assertTrue(endMessage.contains("Disconnect"));
+            assertTrue(endMessage.contains("may lose unsaved changes"));
+            assertTrue(endMessage.contains("Leave"));
             assertTrue("Cancel holds focus by default",
                     end.getButton(DialogInterface.BUTTON_NEGATIVE).hasFocus());
             end.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
@@ -971,7 +1063,7 @@ public class WorkViewsTest {
             assertTrue(texts(switcher).stream().anyMatch(text -> text.contains("App 101")));
             assertTrue(texts(switcher).stream().anyMatch(text -> text.contains("Display 2")));
             click(switcher, "App 101 · Running");
-            click(switcher, "Display 2 · 1080×1920");
+            click(switcher, "Display 2 · 1080 × 1920");
             assertEquals(Arrays.asList("app:101", "display:2"), selected);
             assertTrue("Selecting a surface does not start an app by itself", transport.calls.isEmpty());
             switcher.toggle();
@@ -1124,14 +1216,14 @@ public class WorkViewsTest {
             AlertDialog restart = WorkLifecycleDialogs.confirmRestart(activity,
                     Arrays.asList("App 101", "App 303"), confirmed::incrementAndGet);
             String restartMessage = dialogMessage(restart);
-            assertTrue(restartMessage.contains("PC itself is not rebooted"));
+            assertTrue(restartMessage.contains("leaves the PC running"));
             assertTrue(restartMessage.contains("App 101, App 303"));
             restart.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
             idle();
             assertEquals(0, confirmed.get());
 
             AlertDialog end = WorkLifecycleDialogs.confirmEnd(activity, confirmed::incrementAndGet);
-            assertTrue(dialogMessage(end).contains("Unsaved documents and work may be lost"));
+            assertTrue(dialogMessage(end).contains("may lose unsaved changes"));
             idle();
             assertTrue("Cancel is the default", end.getButton(DialogInterface.BUTTON_NEGATIVE).hasFocus());
             end.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
@@ -1321,7 +1413,7 @@ public class WorkViewsTest {
                 assertTrue("Cancelling a retired/suspended transfer stays available",
                         button(views.filesPage(), "Cancel").isEnabled());
                 assertTrue(texts(views.filesPage()).stream()
-                        .anyMatch(t -> t.contains("Workstation control")));
+                        .anyMatch(t -> t.contains("Work control")));
 
                 clipUpload.performClick();
                 accept.performClick();
@@ -1396,7 +1488,7 @@ public class WorkViewsTest {
                 int stagedAfter = workDir.list() == null ? 0 : workDir.list().length;
                 assertEquals("Denied picker result must not create staging", stagedBefore, stagedAfter);
                 assertTrue(texts(views.filesPage()).stream()
-                        .anyMatch(t -> t.contains("Workstation control")));
+                        .anyMatch(t -> t.contains("Work control")));
 
                 // Restoring the fresh controller allows a new explicit picker launch.
                 session.applyStatusJson(Json.parseObject(both));
@@ -1552,7 +1644,7 @@ public class WorkViewsTest {
                         callsBeforeUpload, transport.calls.size());
                 assertTrue(bridge.fileBegins.isEmpty());
                 assertTrue(texts(views.filesPage()).stream()
-                        .anyMatch(t -> t.contains("Workstation control")));
+                        .anyMatch(t -> t.contains("Work control")));
 
                 assertTrue(session.state().shares().isEmpty());
                 assertTrue(session.state().directoryEntries().isEmpty());
@@ -1662,7 +1754,7 @@ public class WorkViewsTest {
                 AlertDialog confirm = latestDialog();
                 String singularMsg = dialogMessage(confirm);
                 assertTrue("Singular viewer copy must be properly pluralized",
-                        singularMsg.contains("1 viewer is currently watching"));
+                        singularMsg.contains("removes 1 viewer."));
                 assertFalse("Must never contain unpluralized viewer(s)",
                         singularMsg.contains("viewer(s)"));
                 confirm.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
@@ -1710,11 +1802,11 @@ public class WorkViewsTest {
                 assertEquals(WorkHostState.PresentationKind.APPS, state.presentationKind());
                 assertEquals(2, state.audienceCount());
 
-                // Now with 2 viewers, pluralized message says "2 viewers are currently watching".
+                // Now with 2 viewers, pluralized message says "removes 2 viewers.".
                 switchBehavior[0] = "fail";
                 click(views.overviewView(), "Full desktop");
                 AlertDialog pluralDialog = latestDialog();
-                assertTrue(dialogMessage(pluralDialog).contains("2 viewers are currently watching"));
+                assertTrue(dialogMessage(pluralDialog).contains("removes 2 viewers."));
                 pluralDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
                 idle();
                 assertEquals(WorkHostState.PresentationKind.APPS, state.presentationKind());
@@ -1861,8 +1953,8 @@ public class WorkViewsTest {
             try {
                 views.selectTab(WorkSubViews.TAB_DEVICES);
                 assertFalse(views.peripheralSwitch("microphone").isEnabled());
-                assertTrue(texts(views.devicesPage()).stream()
-                        .anyMatch(t -> t.contains("not advertised")));
+                click(views.devicesPage(), "Custom");
+                assertTrue(texts(views.devicesPage()).contains(activity.getString(R.string.ws_microphone_unavailable)));
             } finally {
                 views.dispose();
             }
@@ -2174,7 +2266,14 @@ public class WorkViewsTest {
                         new int[]{PackageManager.PERMISSION_GRANTED}));
                 assertFalse(state.isPeripheralClassEnabled("microphone"));
 
-                // Grant enables microphone and updates hint once permission is held.
+                // A stale permission result must not enable anything. Ask again for this attachment.
+                assertTrue(views.onRequestPermissionsResult(
+                        WorkSubViews.REQUEST_MICROPHONE_PERMISSION,
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        new int[]{PackageManager.PERMISSION_GRANTED}));
+                assertFalse(state.isPeripheralClassEnabled("microphone"));
+                mic.performClick();
+                idle();
                 shadowOf(activity.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO);
                 assertTrue(views.onRequestPermissionsResult(
                         WorkSubViews.REQUEST_MICROPHONE_PERMISSION,

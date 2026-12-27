@@ -82,6 +82,22 @@ public class ControllerHostOutputsTest {
     }
 
     @Test
+    public void aFastReturnCannotReplayEffectsQueuedBeforeOrDuringHome() throws Exception {
+        blockInTheFirstRumble();
+        outputs.adaptiveTriggers((short) 1, LEFT, (byte) 1, (byte) 0, new byte[10], null);
+        outputs.haptic(() -> sink.got.add("stale haptic"));
+        outputs.hold(true);
+        outputs.rumble((short) 1, (short) 10, (short) 10);
+        outputs.rumbleTriggers((short) 1, (short) 10, (short) 10);
+        outputs.adaptiveTriggers((short) 1, RIGHT, (byte) 0, (byte) 2, null, new byte[10]);
+        outputs.haptic(() -> sink.got.add("haptic while away"));
+        outputs.hold(false);
+        outputs.haptic(() -> sink.got.add("fresh haptic"));
+        outputs.rumble((short) 1, (short) 25, (short) 50);
+        assertEquals(Arrays.asList("rumble 0 100 100", "stop all", "fresh haptic", "rumble 1 25 50"), release());
+    }
+
+    @Test
     public void aStopWaitingBehindASlowRumbleIsTheNextThingTheMotorGets() throws Exception {
         blockInTheFirstRumble();
         outputs.rumble((short) 0, (short) 200, (short) 200);

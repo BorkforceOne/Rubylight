@@ -3,8 +3,17 @@ import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
 
 const server = await createTestServer({ configFile: false });
-const { toDraft, changes, DISPLAY_OVERRIDE_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
+const { toDraft, changes, validDisplayMode, DISPLAY_OVERRIDE_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
 const client = extra => ({ uuid: 'u', name: 'Phone', perm: 0x071f1f00, enabled: true, connected: false, ...extra });
+
+test('device display modes show readable dimensions and keep the original wire format', () => {
+  const draft = toDraft(client({ display_mode: '2560x1600x59.94' }));
+  assert.equal(draft.display_mode, '2560 × 1600 × 59.94');
+  assert.equal(validDisplayMode(draft.display_mode), true);
+  assert.equal(validDisplayMode('1920 × 1080 × 59.9401'), false);
+  assert.deepEqual(changes(draft, { ...draft, display_mode: '2560x1600x59.94' }), {});
+  assert.deepEqual(changes(draft, { ...draft, display_mode: '1920 × 1080 × 120' }), { display_mode: '1920x1080x120' });
+});
 
 test('a device follows the host rotation and scale until it sets its own', () => {
   const draft = toDraft(client({}));

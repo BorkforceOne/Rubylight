@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Круговое меню по удержанию Start</string>
-    <string name="summary_gamepad_radial_wheel">Удерживайте Start около 0,4 секунды, чтобы открыть 8-секторное меню для Центра управления, мыши, клавиатуры, смены HUD, снимка экрана, сохранения клипа, отключения микрофона и отменяемого отключения. Короткое нажатие передаётся в игру, а при выключении задержки нет.</string>
+    <string name="summary_gamepad_radial_wheel">Удерживайте Start около 0,4 секунды, чтобы открыть ярлыки Центра управления. Отпустите для выполнения выбранного действия. Короткое нажатие по-прежнему передаётся игре.</string>
     <string name="radial_wheel_control_center">Центр\nуправления</string>
     <string name="radial_wheel_mouse">Мышь</string>
     <string name="radial_wheel_keyboard">Клавиатура</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Выкл. микр.</string>
     <string name="radial_wheel_mic_unmute">Вкл.\nмикр.</string>
     <string name="radial_wheel_save_clip">Сохранить клип</string>
-    <string name="radial_wheel_disconnect">Отключиться</string>
+    <string name="radial_wheel_disconnect">Уйти</string>
     <string name="radial_wheel_cancel">Отмена</string>
     <string name="radial_wheel_release_to_run">Отпустите Start</string>
     <string name="radial_wheel_flick_hint">Сдвиньте стик или крестовину</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Подробный</string>
     <string name="hud_style_classic">Классический</string>
     <string name="hud_metrics_heading">Отображаемые метрики</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Время декодирования (мс)</string>
     <string name="hud_metric_bitrate">Битрейт</string>
     <string name="hud_metric_rtt_loss">RTT и потеря кадров</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Недоступно</string>
     <string name="wheel_places_title">Места в круговом меню</string>
     <string name="wheel_places_summary">Выберите, что находится на каждом из восьми мест: действие кругового меню, встроенное сочетание клавиш, например Alt+Tab, плитка Центра управления, сохранённое сочетание клавиш или ничего.</string>
-    <string name="wheel_places_help">Выберите место, а затем то, что оно запускает. «Отключить» и «Закрыть игру» всегда сначала отсчитывают две секунды, чтобы вы ещё могли отменить.</string>
-    <string name="wheel_places_last_way_out">В круговом меню всегда остаётся одно место для Центра управления или «Отключить».</string>
+    <string name="wheel_places_help">Выберите место, а затем то, что оно запускает. «Уйти» и «Закрыть игру» всегда сначала отсчитывают две секунды, чтобы вы ещё могли отменить.</string>
+    <string name="wheel_places_last_way_out">В круговом меню всегда остаётся одно место для Центра управления или «Уйти».</string>
     <string name="wheel_places_windows">Вариант для Windows</string>
     <string name="wheel_places_actions">Действия кругового меню</string>
     <string name="wheel_places_built_in">Встроенные сочетания клавиш</string>

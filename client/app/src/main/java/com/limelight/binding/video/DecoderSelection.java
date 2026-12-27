@@ -251,14 +251,13 @@ final class DecoderSelection {
         int formats = mime.equals("video/avc") ? MoonBridge.VIDEO_FORMAT_H264 :
                 mime.equals("video/hevc") ? MoonBridge.VIDEO_FORMAT_H265 : MoonBridge.VIDEO_FORMAT_AV1_MAIN8;
         for (int profile : profiles) {
+            boolean hdr10 = (hdr || sdr10) && HdrPolicy.isHdr10Profile(mime, profile);
             if (mime.equals("video/avc")) {
                 if (yuv444 && profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444) {
                     formats |= MoonBridge.VIDEO_FORMAT_H264_HIGH8_444;
                 }
             } else if (mime.equals("video/hevc")) {
-                if ((hdr || sdr10) && (profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
-                        profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus) ||
-                        sdr10 && profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10) {
+                if (hdr10 || sdr10 && profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10) {
                     formats |= MoonBridge.VIDEO_FORMAT_H265_MAIN10;
                 }
                 // API 37 adds this 8-bit profile. Older devices never advertise it.
@@ -267,9 +266,7 @@ final class DecoderSelection {
                 }
                 // VIDEO_FORMAT_H265_REXT10_444 is never offered: MediaCodecInfo (API 37) has no
                 // HEVC Main 4:4:4 10 profile a decoder could list, so no device says it decodes it.
-            } else if ((hdr || sdr10) && (profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10 ||
-                    profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus) ||
-                    sdr10 && profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10) {
+            } else if (hdr10 || sdr10 && profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10) {
                 formats |= MoonBridge.VIDEO_FORMAT_AV1_MAIN10;
             }
         }

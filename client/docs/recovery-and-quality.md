@@ -21,7 +21,13 @@ Recovery only resumes the game that was running. It never sends a launch or quit
 
 Continue here doesn't change this: a game only moves when someone presses **Continue here**, never through recovery. A stream that moved to another device doesn't reconnect and doesn't recover. A lost connection doesn't wait for the host first: the recovery asks once the host answers and no longer reports the game as this device's, then shows **Now playing on** that device, with **Continue here** and **OK**. A stream that ends without a recovery, including a stream kept for resuming, asks at once, and so does one whose recovery was expected but refused. A failed read isn't taken for "the game is gone": the recovery tries again. If the move then fails, the open prompt says the game came back and offers to resume it. That Resume asks who plays if another device arrived meanwhile, and it never starts a game that ended. A device that only streamed beside the game reads that the game did not move, with Stream here too. Two devices can't take the stream back and forth by themselves.
 
-A normal end of the stream by the host, protected content, host frame-conversion errors, decoder startup failures and unknown errors do not trigger recovery. When the host ends the stream because the game exited, Nightjar returns to the library without an error. A start that waits for a previous connection to close, or for a PC that never answers the launch, ends with an error instead of waiting forever; the launch waits up to 2 minutes. After recovery stops, the error dialog offers **Reconnect**, which starts a new connection with normal launch behavior, and **Disconnect**.
+A normal end of the stream, protected content, host frame-conversion errors and unknown failures stop automatic recovery. When a game exits normally, Nightjar returns to the library. A launch waits up to two minutes for the PC to respond.
+
+### When video stops
+
+With **Auto-reconnect** on, a confirmed local decoder failure can use one attempt from the same budget to resume the same game with simpler playback. Nightjar can reduce a size or frame rate that follows the display, keeping explicit size, frame rate, bitrate and codec choices. A matching automatic stream tip can be undone first. Nightjar tells you what changed after the connection returns. If the decoder fails again, the stream stops.
+
+Android can also retry without optional video processing after a rendering failure. If the app itself stopped, simpler playback waits for your next start on that PC. A failed **Pause and play** request never grants permission to replace or quit another game.
 
 ### When the network changes
 
@@ -35,12 +41,14 @@ Nightjar for Windows and Linux follows the same rules, checking the route to the
 
 ### Leaving and returning
 
-When the screen locks or Nightjar leaves the foreground, the stream stops; returning resumes the same game. No connection starts while the app is in the background.
+On Android, switching apps during a regular single-screen game can keep the stream connected for up to two minutes without picture-in-picture. Sound, microphone, input and clipboard sync pause. Video still uses data. At a steady 20 Mbps, two minutes of video use about 300 MB before audio and network overhead. To stop sooner, choose **Leave** from the notification.
+
+Screen lock, app PIN protection, split screen, a second display or USB forwarding can require the connection to stop instead. After the grace period the normal return rules apply. Nightjar starts no new connection in the background.
 
 - A return after your own trip away (Home, another app, a task switch, a lock, or unplugging an external display while away) is not a retry: it uses no attempt, starts after one second and has its own minute to connect.
 - A connection lost while away, or a failure while resuming, counts as a retry and uses the budget.
 - Time away does not count toward the 30 seconds that earn a fresh budget, and does not refresh an exhausted one.
-- With **Auto-reconnect** off, leaving the stream ends it.
+- With **Auto-reconnect** off, a stream that has stopped stays stopped.
 
 The microphone's mute state carries over automatic recovery, screen-lock resume, manual **Reconnect** and [video output changes](controls.md#tablet-zoom-and-external-displays) within a session, including a USB controller microphone muted by the host. It does not change the microphone setting and is not kept for a new session.
 
@@ -54,7 +62,7 @@ The microphone's mute state carries over automatic recovery, screen-lock resume,
 | Preserve detail | Lowers frame rate before resolution. |
 | Extend battery life | Reduces work even on a healthy connection, toward at most 60 fps and a 1080-pixel short edge, within the minimums. Further pressure lowers it more. |
 
-During a stream, **Automatic stream quality** on the Control Center's Picture page overrides the mode for that PC; **Use app settings** removes the override. The minimums come from the app settings and apply from the next stream.
+During a stream on Android, open **More → Picture → Adaptive quality** in the Control Center to change the mode for this PC. Choose **Use app settings** to restore the default. The minimums come from the app settings and apply from the next stream.
 
 ### Requirements
 
@@ -64,7 +72,7 @@ The change keeps the negotiated codec, HDR and color mode, and the host's displa
 
 ### How it decides
 
-With a host that supports bitrate changes during a stream, automatic quality first turns on **Lower bitrate when the network is busy**. It reads the encoder's actual bitrate, takes control from the host's own adaptation, and asks for a lower resolution or frame rate only after network trouble persists at a substantially reduced bitrate. Slow decoding and thermal pressure lower quality directly, since a lower bitrate may not reduce those loads.
+On a compatible PC, automatic quality checks the live encoder bitrate and can adjust it before asking for a lower resolution or frame rate. The PC leaves that adjustment to Nightjar. A slow decoder or a hot device can trigger a quality change directly because lowering the bitrate alone may not reduce those loads.
 
 | Rule | Value |
 | --- | --- |
@@ -78,7 +86,7 @@ Missing video, unknown metrics, open menus, background time and picture-in-pictu
 
 ## Lower bitrate when the network is busy
 
-**Lower bitrate when the network is busy** sends one bitrate request per change, through the same path as a manual change; the host's own controller stands down while it is on.
+**Bitrate → Adjust sooner** lets Nightjar respond to missing frames on compatible PCs. Nightjar sends one request per change and the PC leaves the adjustment to Nightjar. **Auto** can use the PC’s controller or offer a [reversible trial](stream-health.md#what-auto-changes) when no controller is active.
 
 - **Cuts must help.** Loss of 3% or more, or the connection's own warning, cuts the bitrate by 20% every 3 seconds. Jitter or queueing alone also cuts, but if two cuts in a row did not lower jitter or queueing by at least 15%, the rate is held instead of cut further. Holding ends after 5 healthy seconds; loss ends it at once. Wi-Fi jitter that does not depend on the bitrate therefore stops above the floor, while loss still cuts to the floor.
 - **Fast recovery.** A rate with no poor sample for 10 seconds is remembered as stable. After trouble, once the link has been healthy for 5 seconds, the rate climbs back toward the stable rate by half the remaining gap (at least 250 kbps) every 3 seconds, so 2 to 50 Mbps takes about 30 seconds. Above the stable rate it probes up by 5% every 15 seconds. If a step brings poor samples back within 10 seconds, the rate returns to the previous one, the stable rate drops halfway between the two, and the next attempt waits for 15 healthy seconds.

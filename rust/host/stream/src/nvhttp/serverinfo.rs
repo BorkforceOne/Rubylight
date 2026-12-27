@@ -449,6 +449,19 @@ pub fn serverinfo_response(
     // Sleep PC (`/power-actions/v1`), for paired HTTPS clients only, as in
     // Vibepollo. Stock Moonlight ignores these.
     if let Some(client) = client {
+        // Only a paired device that sees its own foreground game can
+        // take a Quit confirmation with it. An idle reply advertises the
+        // ability without identifying a game another device is playing.
+        if client.allows(butterpollo_session::state::LAUNCH_APPS) {
+            let target = game
+                .as_ref()
+                .filter(|game| {
+                    current != 0 && current == game.app.id && same_device(&game.owner, &client.uuid)
+                })
+                .map(|game| game_target(h, game).to_string())
+                .unwrap_or_else(|| "none".into());
+            fields.push(("GameQuitTarget", target));
+        }
         fields.extend([
             (
                 "PowerActionVersion",

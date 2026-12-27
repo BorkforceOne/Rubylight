@@ -9,6 +9,8 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import android.net.IpPrefix;
 import android.net.RouteInfo;
 import android.os.Looper;
@@ -24,6 +26,7 @@ import com.limelight.console.HomeShellTest;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.HostStreamProfile;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.StreamLayers;
 import com.limelight.preferences.TipSettings;
 
 import org.json.JSONArray;
@@ -41,6 +44,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.util.Arrays;
 import java.util.Collections;
@@ -108,10 +112,152 @@ public class StreamTipsTest {
     }
 
     @Test
+    public void firstStartUsesAConnectionTestBeforeThereIsAStream() {
+        assertEquals(50_000, TipBook.startKbps(context, PC, "home", 50_000));
+        TipBook.tested(context, PC, "home", 15.0);
+        TipBook.tested(context, PC, "home", Double.NaN);
+        assertEquals(10_000, TipBook.startKbps(context, PC, "home", 50_000));
+        assertEquals(6_000, TipBook.startKbps(context, PC, "home", 6_000));
+        assertEquals(50_000, TipBook.startKbps(context, PC, "away", 50_000));
+        assertEquals(50_000, TipBook.startKbps(context, "other", "home", 50_000));
+        assertEquals(50_000, TipBook.startKbps(context, PC, null, 50_000));
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(TipBook.SETTING, false).commit();
+        assertEquals(50_000, TipBook.startKbps(context, PC, "home", 50_000));
+        TipBook.delete(context);
+        TipBook.tested(context, PC, "home", 25.0);
+        assertFalse(TipBook.file(context).exists());
+    }
+
+    private StreamTips.Shown autoOffer(long end) throws Exception {
+        savePc();
+        TipCalls.Here here = TipSettings.here(context, PC);
+        assertTrue(here.autoBitrate);
+        JSONArray calls = TipCallsTest.contract().getJSONArray("calls");
+        for (int day = 0; day < 4; day++) {
+            long at = end - (3 - day) * 86400L;
+            JSONObject record = calls.getJSONObject(day).getJSONObject("request").getJSONObject("record")
+                    .put("settings", here.settings).put("ended", at).put("lossy", 40);
+            record.getJSONObject("setup").put("bitrate_kbps", 60_000);
+            assertTrue(TipBook.add(context, record, new TipBook.LastPc(PC,
+                    Collections.singletonList("hevc"), false), at));
+        }
+        StreamTips.Shown offer = StreamTips.find(context, end);
+        assertNotNull(offer);
+        assertTrue(offer.tip.automatic);
+        assertNull("only when Home can offer Undo", ownBitrate());
+        return offer;
+    }
+
+    @Test
+    public void freshDefaultsAllowAMeasuredPacingChangeAndUndoRestoresAuto() throws Exception {
+        savePc();
+        long end = StreamTips.now();
+        TipCalls.Here here = TipSettings.here(context, PC);
+        assertTrue(here.autoPacing);
+        JSONObject sample = TipCallsTest.contract().getJSONArray("calls").getJSONObject(0)
+                .getJSONObject("request").getJSONObject("record");
+        for (int day = 0; day < 10; day++) {
+            long at = end - (9 - day) * 86400L;
+            JSONObject record = new JSONObject(sample.toString()).put("settings", here.settings)
+                    .put("ended", at).put("uneven", day < 5 ? 0 : 80).put("lossy", 0);
+            record.remove("room_kbps");
+            record.getJSONObject("setup").put("pacing", day < 5 ? "latency" : "balanced");
+            assertTrue(TipBook.add(context, record, new TipBook.LastPc(PC,
+                    Collections.singletonList("hevc"), false), at));
+        }
+        StreamTips.Shown offer = StreamTips.find(context, end);
+        assertNotNull(offer);
+        assertTrue(offer.tip.automatic);
+        assertEquals("pacing", offer.tip.change.setting);
+        assertTrue(StreamTips.automatic(context, offer, end));
+        assertEquals("latency", HostStreamProfile.load(context, PC).pacing);
+        assertFalse(TipSettings.here(context, PC).autoPacing);
+        StreamTips.Shown redraw = StreamTips.find(context, end);
+        assertNotNull(redraw.undo);
+        assertTrue(StreamTips.undo(context, redraw.undo, end));
+        assertNull(HostStreamProfile.load(context, PC));
+        assertTrue(TipSettings.here(context, PC).autoPacing);
+    }
+
+    @Test
+    public void autoOnHomeMakesOneChangeWithUndoAndRechecksNewerChoices() throws Exception {
+        long end = StreamTips.now();
+        StreamTips.Shown offer = autoOffer(end);
+        HostStreamProfile explicit = new HostStreamProfile();
+        explicit.bitrate = 33_000;
+        explicit.save(context, PC);
+        assertTrue(StreamTips.automatic(context, offer, end));
+        assertEquals(33_000, (int) ownBitrate());
+        HostStreamProfile.reset(context, PC);
+        assertTrue(StreamTips.automatic(context, offer, end));
+        assertEquals(40_000, (int) ownBitrate());
+        StreamTips.Shown redraw = StreamTips.find(context, end);
+        assertNotNull(redraw.undo);
+        assertTrue(StreamTips.undo(context, redraw.undo, end));
+        assertNull(ownBitrate());
+        assertNull(StreamTips.find(context, end));
+    }
+
+    private static boolean undoFailedTrial(Context context, String pc) {
+        PreferenceConfiguration active = TipSettings.forPc(context, pc, null, null);
+        return StreamTips.undoFailedTrial(context, pc, active.layers, active.bitrate);
+    }
+
+    @Test
+    public void aFailedCappedStreamLeavesTheHiddenPcTrialAndItsUndoAlone() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        StreamLayers.Input in = new StreamLayers.Input();
+        in.pcValues = context.getSharedPreferences("HostStreamProfiles", Context.MODE_PRIVATE).getString(PC, null);
+        in.network = StreamLayers.Network.MOBILE;
+        in.mobileLimitKbps = 10_000;
+        StreamLayers.Result capped = StreamLayers.resolve(in);
+        assertEquals(StreamLayers.Source.MOBILE_LIMIT, capped.source(HostStreamProfile.Field.BITRATE));
+        assertEquals(10_000, (int) capped.values.bitrate);
+        assertFalse(StreamTips.undoFailedTrial(context, PC, capped, 10_000));
+        in.mobileLimitKbps = 0;
+        in.gameValues = in.pcValues;
+        assertFalse("the game chose the same rate", StreamTips.undoFailedTrial(context, PC, StreamLayers.resolve(in), 40_000));
+        in.gameValues = null;
+        StreamLayers.Result own = StreamLayers.resolve(in);
+        assertFalse("temporary rate", StreamTips.undoFailedTrial(context, PC, own, 0));
+        assertFalse("different launch bitrate", StreamTips.undoFailedTrial(context, PC, own, 10_000));
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(TipBook.replaced(context).getBoolean("automatic"));
+        assertNotNull(StreamTips.find(context, end).undo);
+        assertTrue(StreamTips.undoFailedTrial(context, PC, own, 40_000));
+        assertNull(ownBitrate());
+    }
+
+    @Test
+    public void onlyAFailedTrialOnTheSamePcCanRestoreTheOldSetting() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        assertFalse(undoFailedTrial(context, "another PC"));
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(undoFailedTrial(context, PC));
+        assertNull(ownBitrate());
+        assertFalse(undoFailedTrial(context, PC));
+        assertNull(StreamTips.find(context, end));
+    }
+
+    @Test
+    public void aFailedTrialNeverOverwritesANewerManualChoice() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        HostStreamProfile explicit = new HostStreamProfile();
+        explicit.bitrate = 33_000;
+        explicit.save(context, PC);
+        assertFalse(undoFailedTrial(context, PC));
+        assertEquals(33_000, (int) ownBitrate());
+    }
+
+    @Test
     public void undoPutsBackNoValueWhereThereWasNone() throws Exception {
         TipCalls.Tip tip = tipOnShow();
         assertEquals(StreamTips.Taken.DONE, StreamTips.take(context, tip, now));
         assertEquals(40_000, (int) ownBitrate());
+        assertFalse("a choice by hand is not an automatic trial", undoFailedTrial(context, PC));
         assertTrue(StreamTips.undo(context, undo(), now));
         assertNull("the PC follows the main settings again", HostStreamProfile.load(context, PC));
         assertNull(TipBook.replaced(context));
@@ -206,6 +352,150 @@ public class StreamTipsTest {
         assertNull(TipBook.lastPc(context));
         assertEquals(StreamTips.Taken.GONE, StreamTips.take(context, tip, now));
         assertFalse(TipBook.file(context).exists());
+    }
+
+    private void disable() {
+        assertTrue(PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean(TipBook.SETTING, false).commit());
+    }
+
+    @Test
+    public void disablingRestoresOnlyThePendingTrialEvenIfItsCardWasClosed() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        TipBook.close(context);
+        HostStreamProfile own = HostStreamProfile.load(context, PC);
+        own.hdr = true;
+        own.save(context, PC);
+        StreamTips.followSetting(context);
+        settle();
+        disable();
+        settle();
+        assertNull(ownBitrate());
+        assertEquals(true, HostStreamProfile.load(context, PC).hdr);
+        assertFalse(TipBook.file(context).exists());
+    }
+
+    @Test
+    public void disablingDoesNotUndoATipAcceptedByHand() throws Exception {
+        assertEquals(StreamTips.Taken.DONE, StreamTips.take(context, tipOnShow(), now));
+        disable();
+        StreamTips.followSetting(context);
+        settle();
+        assertEquals(40_000, (int) ownBitrate());
+        assertFalse(TipBook.file(context).exists());
+    }
+
+    @Test
+    public void aLateStreamWhenDisabledPreservesANewerManualSetting() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        HostStreamProfile own = HostStreamProfile.load(context, PC);
+        own.bitrate = 33_000;
+        own.save(context, PC);
+        disable();
+        assertFalse(TipBook.add(context, new JSONObject(), null, end));
+        assertEquals(33_000, (int) ownBitrate());
+        assertFalse(TipBook.file(context).exists());
+    }
+
+    private Context withFailedProfileWrites() {
+        return new ContextWrapper(context) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                SharedPreferences real = super.getSharedPreferences(name, mode);
+                if (!"HostStreamProfiles".equals(name)) return real;
+                return (SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> {
+                            if (!"edit".equals(method.getName())) return method.invoke(real, args);
+                            return Proxy.newProxyInstance(getClass().getClassLoader(),
+                                    new Class<?>[]{SharedPreferences.Editor.class}, (editor, action, values) ->
+                                            "commit".equals(action.getName()) ? false : editor);
+                        });
+            }
+        };
+    }
+
+    @Test
+    public void aFailedRestoreKeepsTheUndoForTheNextStart() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        disable();
+        TipBook.delete(withFailedProfileWrites());
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(TipBook.file(context).exists());
+        assertNull("hidden while off", StreamTips.find(context, end));
+        StreamTips.followSetting(context);
+        settle();
+        assertNull(ownBitrate());
+        assertFalse(TipBook.file(context).exists());
+    }
+
+    @Test
+    public void aFailedVideoOrUndoWithNoStorageKeepsTheTrialForTheNextStart() throws Exception {
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        Context full = withFailedProfileWrites();
+        assertFalse(undoFailedTrial(full, PC));
+        assertFalse(StreamTips.undo(full, undo(), end));
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(TipBook.replaced(context).getBoolean("automatic"));
+        assertNotNull(StreamTips.find(context, end).undo);
+        assertTrue(undoFailedTrial(context, PC));
+        assertNull(ownBitrate());
+        assertNull(undo());
+    }
+
+    @Test
+    public void aStaleUndoCannotConsumeANewerTrial() throws Exception {
+        TipSettings.Undo stale = TipSettings.prepare(context, PC, new TipCalls.Change("bitrate", 20_000, 30_000));
+        long end = StreamTips.now();
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        assertFalse(StreamTips.undo(context, stale, end));
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(undoFailedTrial(context, PC));
+        assertNull(ownBitrate());
+    }
+
+    private TipCalls.Tip missedAutomaticTip() throws Exception {
+        long end = StreamTips.now() - 4 * 86400L;
+        assertTrue(StreamTips.automatic(context, autoOffer(end), end));
+        TipCalls.Here here = TipSettings.here(context, PC);
+        JSONArray calls = TipCallsTest.contract().getJSONArray("calls");
+        for (int day = 0; day < 4; day++) {
+            now = end + (day + 1) * 86400L;
+            JSONObject record = calls.getJSONObject(day).getJSONObject("request").getJSONObject("record")
+                    .put("settings", here.settings).put("ended", now).put("lossy", 60);
+            record.getJSONObject("setup").put("bitrate_kbps", 40_000);
+            assertTrue(TipBook.add(context, record, null, now));
+        }
+        TipCalls.Tip missed = TipBook.show(context, here, now);
+        assertNotNull(missed);
+        assertTrue(missed.missed);
+        return missed;
+    }
+
+    @Test
+    public void goingBackAfterAMissedPromiseStillWorksAfterAWriteFailure() throws Exception {
+        TipCalls.Tip missed = missedAutomaticTip();
+        assertEquals(StreamTips.Taken.FAILED, StreamTips.take(withFailedProfileWrites(), missed, now));
+        assertEquals(40_000, (int) ownBitrate());
+        assertTrue(TipBook.replaced(context).getBoolean("automatic"));
+        assertNotNull(TipBook.checking(context, now));
+        assertEquals(StreamTips.Taken.DONE, StreamTips.take(context, StreamTips.find(context, now).tip, now));
+        assertNull(ownBitrate());
+        assertNull(undo());
+        assertNull(TipBook.checking(context, now));
+    }
+
+    @Test
+    public void aMissedPromiseCannotReplaceALaterManualEdit() throws Exception {
+        TipCalls.Tip missed = missedAutomaticTip();
+        HostStreamProfile own = HostStreamProfile.load(context, PC);
+        own.bitrate = 33_000;
+        own.save(context, PC);
+        assertEquals(StreamTips.Taken.DONE, StreamTips.take(context, missed, now));
+        assertEquals(33_000, (int) ownBitrate());
+        assertNull(undo());
     }
 
     @Test

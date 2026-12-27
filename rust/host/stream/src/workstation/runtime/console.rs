@@ -536,7 +536,7 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
                 let processes = inv.processes.iter().map(|p| json!({
                     "pid": p.pid, "start_time_ms": p.created_unix_ms,
                     "protected": p.kind != wire::ProcessKind::App,
-                    "name": if p.kind == wire::ProcessKind::App { "Application" } else { "Workstation worker" }
+                    "name": if p.kind == wire::ProcessKind::App { "Application" } else { "Work helper" }
                 })).collect::<Vec<_>>();
                 let peripherals = inv
                     .peripherals
@@ -551,7 +551,7 @@ impl<D: ChildDesktop + Send + 'static> Engine<D> {
                 let repair = live.has_pending_cleanup().then(|| {
                     json!({
                         "id":"retry_cleanup", "label":"Retry cleanup",
-                        "summary":"Restore changes still owned by this workstation."
+                        "summary":"Restore changes still managed by Work."
                     })
                 });
                 return Ok(json!({

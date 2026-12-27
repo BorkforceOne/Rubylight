@@ -77,14 +77,14 @@ test('a pairing request shows its address first and apart from the name it chose
   }
   const banner = await body('PairingBanner', { requests: [{ ...request, address: '192.168.4.30' }] });
   assert.match(banner, /<span class="from[^"]*">Pairing request from 192\.168\.4\.30<\/span>/);
-  assert.match(banner, /<strong class="name[^"]*">Living room TV \(from 192\.168\.4\.20\) wants to pair\.<\/strong>/);
+  assert.match(banner.replace(/<!--.*?-->/g, ''), /<strong class="name[^"]*"><bdi>Living room TV \(from 192\.168\.4\.20\)<\/bdi> wants to connect\.<\/strong>/);
   assert.ok(banner.indexOf('Pairing request from') < banner.indexOf('Living room TV'), banner);
 });
 
 test('a pairing request from the internet asks the owner to expect it', async () => {
   const request = { uniqueid: 'a', name: 'Phone', address: '203.0.113.7', internet: true, age_seconds: 3 };
   const banner = await body('PairingBanner', { requests: [request] });
-  assert.match(banner, /Phone wants to pair from the internet\./);
+  assert.match(banner.replace(/<!--.*?-->/g, ''), /Phone<\/bdi> wants to connect from the internet\./);
   assert.match(banner, /only if you expect this device/);
   assert.match(await body('devices/PendingRequest', { request }), /From the internet: enter its PIN only if you expect this device\./);
   const tunnelled = await body('devices/PendingRequest', { request: { ...request, address: '127.77.3.4' } });
@@ -151,7 +151,7 @@ test('a background switch says what the host says: how games run, or why none ca
     assert.doesNotMatch(off, /Nothing starts/, pc);
     if (offer.open) {
       assert.equal(on, off, pc);
-      assert.match(on, mode === 'coop_helper' ? /The co-op helper runs these games/ : /Workstation runs these games/, pc);
+      assert.match(on, mode === 'coop_helper' ? /The co-op helper runs these games/ : /Work runs these games/, pc);
       continue;
     }
     seen.add(offer.closed);
@@ -179,7 +179,7 @@ test('what a background game in Workstation can’t do stays said', async () => 
   const { offer, mode } = OFFERS.find((one) => one.offer.open && one.mode === 'workstation');
   const text = (await body('BackgroundGameHint', { host: { background_mode: mode, background_start: offer }, on: true })).replace(/\s+/g, ' ');
   for (const limit of ['stereo sound and one controller', 'keyboard, mouse and touch don’t reach the game', 'One device can play at a time',
-    'not while Workstation Mode is in use', 'connected to this PC or used in another stream', 'connecting one later ends it', 'games with anti-cheat stay closed', 'So does everything else']) {
+    'not while Work is in use', 'connected to this PC or used in another stream', 'connecting one later ends it', 'games with anti-cheat stay closed', 'So does everything else']) {
     assert.ok(text.includes(limit), limit);
   }
 });

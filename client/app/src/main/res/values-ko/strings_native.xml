@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">텍스처 필터링 품질</string>
     <string name="native_group_nvidia_anisotropic_filtering">이방성 필터링</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">최소 FPS</string>
-    <string name="native_field_max_fps">최대 FPS</string>
+    <string name="native_field_min_fps">최소 프레임 속도</string>
+    <string name="native_field_max_fps">최대 프레임 속도</string>
     <string name="native_field_fps">프레임 속도</string>
     <string name="native_field_min_resolution">최소 해상도</string>
     <string name="native_field_sharpness">선명도</string>

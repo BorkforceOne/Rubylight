@@ -175,6 +175,113 @@ public class ClipboardSyncTest {
     }
 
     @Test
+    public void anAppSwitchDoesNotSyncEitherClipboardOrCatchUpOnReturn() {
+        sync.connectionStarted(true);
+        sync.pauseForAppSwitch();
+        clipboard.text = "private in another app";
+        sync.focusChanged(true);
+        clipboard.listener.run();
+        sync.fromHost(active -> active.received("hidden"));
+        sync.received("also hidden");
+        assertFalse(sync.sendText("queued diagnostics"));
+        assertTrue(clipboard.written.isEmpty());
+        assertTrue(bridge.sent.isEmpty());
+
+        sync.resumeAfterAppSwitch(false);
+        clipboard.refuse = true;
+        sync.focusChanged(true);
+        clipboard.refuse = false;
+        sync.focusChanged(true);
+        clipboard.listener.run();
+        sync.focusChanged(false);
+        sync.focusChanged(true);
+        assertTrue("a delayed clipboard notice must stay local", bridge.sent.isEmpty());
+        clipboard.text = "new copy";
+        clipboard.listener.run();
+        assertEquals(Collections.singletonList("new copy"), bridge.sent);
+        sync.fromHost(active -> active.received("after return"));
+        assertEquals(Collections.singletonList("after return"), clipboard.written);
+    }
+
+    @Test
+    public void aRejectedWriteFromThePcDoesNotMakeAHiddenCopyPublicLater() {
+        sync.connectionStarted(true);
+        sync.pauseForAppSwitch();
+        clipboard.text = "private in another app";
+        sync.resumeAfterAppSwitch(true);
+        clipboard.failWrite = true;
+        sync.fromHost(active -> active.received("cannot overwrite the clipboard"));
+        assertTrue(clipboard.written.isEmpty());
+        sync.focusChanged(false);
+        sync.focusChanged(true);
+        clipboard.listener.run();
+        assertTrue("the old private clip is still on the device", bridge.sent.isEmpty());
+        clipboard.text = "a genuinely new copy";
+        clipboard.listener.run();
+        assertEquals(Collections.singletonList("a genuinely new copy"), bridge.sent);
+    }
+
+    @Test
+    public void waitingForFocusWhileHiddenCannotPassPrivateTextIntoAStreamStart() {
+        sync.pauseForAppSwitch();
+        sync.connectionStarted(true);
+        sync.focusChanged(true);
+        assertTrue(bridge.started.isEmpty());
+        assertNull(clipboard.listener);
+        clipboard.text = "copied before a delayed stream start";
+        sync.resumeAfterAppSwitch(true);
+        assertEquals(Collections.singletonList(null), bridge.started);
+        clipboard.listener.run();
+        assertTrue(bridge.sent.isEmpty());
+        sync.stop();
+        sync.resumeAfterAppSwitch(true);
+        assertEquals("a stopped stream stays stopped", 1, bridge.started.size());
+        assertNull(clipboard.listener);
+    }
+
+    @Test
+    public void queuedCopiesAndImagesCannotCrossAppSwitchesOrReconnects() {
+        List<Runnable> worker = new ArrayList<>();
+        List<Runnable> ui = new ArrayList<>();
+        ClipboardSync images = new ClipboardSync(context, bridge, clipboard, messages::add,
+                true, null, worker::add, ui::add);
+        images.connectionStarted(true);
+        images.fromHost(active -> active.received("queued before Home"));
+        images.receivedImage(new byte[]{1, 2, 3}, "before Home");
+        worker.remove(0).run();
+        images.pauseForAppSwitch();
+        images.receivedImage(new byte[]{4, 5, 6}, "while hidden");
+        clipboard.clip = ClipboardSync.imageClip(android.net.Uri.parse("content://test/private"), "private");
+        clipboard.text = "private";
+        images.resumeAfterAppSwitch(true);
+        clipboard.listener.run();
+        assertTrue(worker.isEmpty());
+        assertTrue(bridge.sent.isEmpty());
+        ui.forEach(Runnable::run);
+        ui.clear();
+        assertTrue(clipboard.written.isEmpty());
+        assertTrue(clipboard.writtenImages.isEmpty());
+        images.fromHost(active -> active.received("old session"));
+        images.stop();
+        ui.forEach(Runnable::run);
+        assertTrue(clipboard.written.isEmpty());
+        assertTrue(clipboard.writtenImages.isEmpty());
+    }
+
+    @Test
+    public void switchingAppsNeverEnablesAnUnnegotiatedClipboard() {
+        bridge.startResult = MoonBridge.CLIPBOARD_SYNC_NOT_OFFERED;
+        sync.connectionStarted(true);
+        sync.pauseForAppSwitch();
+        sync.resumeAfterAppSwitch(true);
+        sync.fromHost(active -> active.received("unrequested"));
+        assertEquals(1, bridge.started.size());
+        assertNull(clipboard.listener);
+        assertTrue(clipboard.written.isEmpty());
+        assertTrue(bridge.sent.isEmpty());
+    }
+
+    @Test
     public void aRefusedReadIsSaidOnce() {
         sync.connectionStarted(true);
         clipboard.refuse = true;

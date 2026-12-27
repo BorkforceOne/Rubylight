@@ -56,11 +56,23 @@ fn needs_launcher_focus(kind: SDL_EventType, mobile: bool) -> bool {
 impl App {
     /// A retry must keep the original PC, app and resume intent, even if discovery has
     /// changed the current selection. The PC may have disappeared while connecting.
-    fn attempt_failed(&mut self, connecting: &Connecting, body: String) {
+    fn attempt_failed(&mut self, connecting: &Connecting, body: String, failure: ui::Failure) {
+        let plan = connecting.plan();
         if self.split_launch_failed() {
+            // The other side stays on screen, so there is no launcher card to refresh the list.
+            if failure == ui::Failure::AppMissing {
+                self.hosts.load_apps(plan.host_id);
+                self.hosts.refresh_native(plan.host_id, true);
+            }
             return;
         }
-        let plan = connecting.plan();
+        if plan.pause_and_play.is_some() && failure != ui::Failure::AppMissing {
+            // A retry card only remembers an ordinary launch, never this guarded choice.
+            self.failed_launch = None;
+            self.launcher
+                .message(tr("The stream could not start"), body);
+            return;
+        }
         let kind = LaunchKind::of_plan(plan.joined, plan.small_stream_input_only, plan.audio_only);
         // An automatic reconnect doesn't join, so the PC says that no game of this device runs. The
         // game may well run: Reconnect joins it, and finds out.
@@ -80,16 +92,21 @@ impl App {
             notice: None,
             hint: None,
         };
-        self.failed_launch = Some((plan.host_id, plan.app.id, plan.resume, kind));
+        self.failed_launch = (failure != ui::Failure::AppMissing).then_some((
+            plan.host_id,
+            plan.app.id,
+            plan.resume,
+            kind,
+        ));
         self.kept = self.kept.after(plan);
         self.launcher.connection_failed(
             view,
             body,
             Some(ui::settings_line(mode)),
-            if plan.recovery.is_some() {
+            if plan.recovery.is_some() && failure == ui::Failure::Start {
                 ui::Failure::Reconnect
             } else {
-                ui::Failure::Start
+                failure
             },
         );
     }
@@ -1000,7 +1017,7 @@ impl App {
                             "nightjar: the renderer's Direct3D 11 device changed while connecting{why}; the stream ends"
                         );
                         self.push_teardown(stream::reap_session(session));
-                        self.attempt_failed(&connecting, tr("The graphics driver was reset, which ended the stream. Connect again.").to_owned());
+                        self.attempt_failed(&connecting, tr("The graphics driver was reset, which ended the stream. Connect again.").to_owned(), ui::Failure::Start);
                     } else {
                         self.begin_stream(connecting, session, facts);
                         return true;
@@ -1018,8 +1035,31 @@ impl App {
                     self.ui_feedback.resume_after_stream();
                     match failed {
                         ConnectFailed::Message(e) => match gone {
-                            Some(c) => self.attempt_failed(&c, e),
+                            Some(c) => {
+                                // SAFETY: the launcher owns a live window while connecting.
+                                let away = unsafe {
+                                    SDL_GetWindowFlags(self.window)
+                                        & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)
+                                        != 0
+                                };
+                                if let Some(mut plan) = c
+                                    .failed_video_rejoin(away)
+                                    .and_then(|p| self.recover_video(p))
+                                {
+                                    self.refresh_plan(&mut plan);
+                                    let stopping = self.take_stopping();
+                                    self.begin_attempt(plan, stopping);
+                                } else {
+                                    self.attempt_failed(&c, e, ui::Failure::Start);
+                                }
+                            }
                             None => self.launcher.message(tr("The stream could not start"), e),
+                        },
+                        ConnectFailed::AppMissing(message) => match gone {
+                            Some(c) => self.attempt_failed(&c, message, ui::Failure::AppMissing),
+                            None => self
+                                .launcher
+                                .message(tr("The stream could not start"), message),
                         },
                         ConnectFailed::ConfirmReplace { plan, played } => {
                             if !self.open_play_game_running() {
@@ -1047,7 +1087,11 @@ impl App {
             );
             // Before the failure is dealt with: split screen's other side may reconnect at once.
             self.ui_feedback.resume_after_stream();
-            self.attempt_failed(&connecting, stream::connect_timeout_text());
+            self.attempt_failed(
+                &connecting,
+                stream::connect_timeout_text(),
+                ui::Failure::Start,
+            );
             self.attempts.end(connecting);
         }
         answered
@@ -1289,7 +1333,8 @@ impl App {
                     let host = self.network_test.take().unwrap().host;
                     match result {
                         // Its result replaces the running test's dialog, as Android's does.
-                        Ok(network_test::Outcome::Connection(result)) => {
+                        Ok(network_test::Outcome::Connection(result, path)) => {
+                            self.keep_connection_speed(host, &result, path);
                             self.launcher.ask(Dialog::ConnectionTest { host, result })
                         }
                         // A pace confirmed twice is a notice; one past some loss limits says why in a dialog.
@@ -2119,6 +2164,7 @@ impl App {
                     | Command::LaunchUnasked { .. }
                     | Command::LaunchInputOnly { .. }
                     | Command::ConfirmReplace
+                    | Command::PauseAndPlay
             )
         });
         let sounds_enabled = self.launcher.settings.ui_sounds && !launching_stream;
@@ -2260,10 +2306,7 @@ impl App {
             self.launcher.color_lut_renderer_note = if self.launcher.settings.renderer
                 == config::Renderer::OpenGl
             {
-                Some(
-                    tr("3D LUT color calibration requires the GPU renderer. Set Renderer to Automatic or GPU (Vulkan).")
-                        .to_owned(),
-                )
+                Some(tr("3D LUT color calibration needs the GPU renderer.").to_owned())
             } else if kms::active() && !stream::lut::can_apply_lut_on_renderer(&renderer_name) {
                 Some(
                     tr("3D LUT color calibration requires the GPU renderer and is unavailable on KMS video planes.")

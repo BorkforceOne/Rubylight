@@ -63,9 +63,9 @@
 <WorkSection title="Displays and peripherals" meta={summaryMeta}>
   <div class="sections">
     <div class="block">
-      <h3>Workstation display layout</h3>
+      <h3>Work display layout</h3>
       {#if displays.length === 0}
-        <p class="empty">No workstation displays are currently active.</p>
+        <p class="empty">No Work displays are currently active.</p>
       {:else}
         <ul class="items">
           {#each displays as display (display.id)}
@@ -86,9 +86,9 @@
     </div>
 
     <div class="block">
-      <h3>Attached workstation peripherals</h3>
+      <h3>Attached Work peripherals</h3>
       <p class="intro">
-        Peripherals are scoped strictly to the workstation session. Detach ends the live attachment; Revoke also removes the device’s saved permission for that class.
+        Peripherals are scoped strictly to the Work session. Detach ends the live attachment; Revoke also removes the device’s saved permission for that class.
       </p>
       {#if peripherals.length === 0}
         <p class="empty">{linuxHost ? 'No peripherals attached.' : 'No audio, camera, printer, USB, drawing tablet or security key peripherals are currently attached.'}</p>
@@ -102,7 +102,7 @@
                   {#if item.device_name}
                     From <bdi>{item.device_name}</bdi>
                   {:else}
-                    Attached to active controller
+                    Attached to the device in control
                   {/if}
                   · {PERIPHERAL_CLASS_LABELS[item.kind]}
                   {#if item.direction} · {item.direction}{/if}
@@ -142,7 +142,7 @@
 <Dialog
   open={pendingRevoke !== null}
   title={pendingRevoke ? `Revoke ${PERIPHERAL_CLASS_LABELS[pendingRevoke.kind]} access?` : ''}
-  description="Immediately detaches this peripheral class from the workstation and removes the saved permission so it cannot reattach without re-granting."
+  description="Immediately detaches this peripheral class from the private desktop and removes the saved permission so it cannot reattach without re-granting."
   dismissible={busyKey === ''}
   onclose={() => { if (busyKey === '') pendingRevoke = null; }}
 >

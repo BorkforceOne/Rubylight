@@ -1,8 +1,8 @@
 //! Native notification-area UI, owned by its Windows message thread.
 use anyhow::{Context, Result, bail};
-#[cfg(test)]
-use butterpollo_session::tray::Icon;
 use butterpollo_session::tray::NoticeAction;
+#[cfg(test)]
+use butterpollo_session::tray::{Icon, TEST_GAME};
 use std::{
     mem::size_of,
     path::PathBuf,
@@ -305,7 +305,7 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         Action::EnterPin => 'E',
         Action::StopSessions => 'S',
         Action::DisconnectWork => 'D',
-        Action::QuitApp => 'Q',
+        Action::QuitApp(_) => 'Q',
         Action::CheckUpdates => 'C',
         Action::ShowUpdate => 'N',
         Action::ShowProblem => 'L',
@@ -343,7 +343,12 @@ fn confirm_destructive(action: Action) -> bool {
 fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
     let text: String = match action {
         Action::StopSessions => "Stop all streams and restore the displays?".to_owned(),
-        Action::QuitApp => app().quit_question(),
+        Action::QuitApp(game) => {
+            let Some(text) = app().quit_question(game) else {
+                return false;
+            };
+            text
+        }
         Action::Restart => "Restart Rubylight? Running streams will end.".to_owned(),
         Action::Quit => quit_question(crate::process::is_system()),
         _ => return true,
@@ -582,8 +587,8 @@ unsafe extern "system" fn window(
                             Some(NoticeAction::GuestJoin) => {
                                 let _ = (*state).sender.send(Action::Open);
                             }
-                            Some(NoticeAction::QuitApp) => {
-                                let _ = (*state).sender.send(Action::QuitApp);
+                            Some(NoticeAction::QuitApp(game)) => {
+                                let _ = (*state).sender.send(Action::QuitApp(Some(game)));
                             }
                             None => {}
                         }
@@ -859,12 +864,15 @@ mod work_tests {
         assert!(state.set_work(Some(active)));
         assert!(!state.set_work(Some(active)));
         assert_eq!(state.badge_status(), Status::Streaming);
-        assert_eq!(state.tooltip(), "Rubylight — Work: controller, 1 viewer");
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Work: 1 device in control, 1 viewer"
+        );
 
         // Work alone must not make gaming controls or live bitrate available.
         let idle_menu = state.menu(false);
         assert_eq!(
-            find_entry(&idle_menu, Action::QuitApp),
+            find_entry(&idle_menu, Action::QuitApp(None)),
             Some(("No app running", false))
         );
         assert_eq!(
@@ -886,7 +894,7 @@ mod work_tests {
             state
                 .set_app(
                     Icon::Streaming,
-                    Some("Portal 2"),
+                    Some(("Portal 2", TEST_GAME)),
                     Some("Portal 2 on Handheld"),
                 )
                 .0
@@ -898,7 +906,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Portal 2 on Handheld · Work: controller, 1 viewer"
+            "Rubylight — Portal 2 on Handheld · Work: 1 device in control, 1 viewer"
         );
         let both_menu = state.menu(false);
         assert!(
@@ -907,7 +915,7 @@ mod work_tests {
                 .any(|item| matches!(item, Item::Submenu { .. }))
         );
         assert_eq!(
-            find_entry(&both_menu, Action::QuitApp),
+            find_entry(&both_menu, Action::QuitApp(Some(TEST_GAME))),
             Some(("Quit Portal 2", true))
         );
         assert_eq!(
@@ -920,25 +928,36 @@ mod work_tests {
         );
 
         // Gaming paused and launch failure states are never masked by active Work.
-        assert!(!state.set_app(Icon::Paused, Some("Portal 2"), None).0);
+        assert!(
+            !state
+                .set_app(Icon::Paused, Some(("Portal 2", TEST_GAME)), None)
+                .0
+        );
         assert_eq!(state.badge_status(), Status::Attention);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Needs attention: Portal 2 is paused · Work: controller, 1 viewer"
+            "Rubylight — Needs attention: Portal 2 is paused · Work: 1 device in control, 1 viewer"
         );
 
-        assert!(!state.set_app(Icon::Streaming, Some("Portal 2"), None).0);
-        state.set_launch_failed("Portal 2");
+        assert!(
+            !state
+                .set_app(Icon::Streaming, Some(("Portal 2", TEST_GAME)), None)
+                .0
+        );
+        state.set_launch_failed(TEST_GAME);
         assert_eq!(state.badge_status(), Status::Error);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Needs attention: Portal 2 closed right after it started · Work: controller, 1 viewer"
+            "Rubylight — Needs attention: Portal 2 closed right after it started · Work: 1 device in control, 1 viewer"
         );
 
         // Ending the gaming app leaves Work intact and hides gaming controls again.
         assert!(state.set_app(Icon::Idle, None, None).0);
         assert_eq!(state.badge_status(), Status::Streaming);
-        assert_eq!(state.tooltip(), "Rubylight — Work: controller, 1 viewer");
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Work: 1 device in control, 1 viewer"
+        );
 
         // Disconnect in progress disables Disconnect Work while keeping status truthful.
         let stopping = WorkStatus {
@@ -952,7 +971,7 @@ mod work_tests {
         assert_eq!(state.badge_status(), Status::Streaming);
         assert_eq!(
             state.tooltip(),
-            "Rubylight — Work: controller, 1 viewer, disconnecting, further approval at PC"
+            "Rubylight — Work: 1 device in control, 1 viewer, disconnecting, further approval at PC"
         );
         let stopping_menu = state.menu(false);
         assert_eq!(

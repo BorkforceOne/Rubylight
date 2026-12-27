@@ -6,14 +6,19 @@
     <string name="settings_from_main">Ana ayarlardan</string>
     <string name="settings_show_details">Ayrıntıları göster</string>
     <string name="settings_hide_details">Ayrıntıları gizle</string>
-    <string name="settings_essentials">Temel ayarlar</string>
+    <string name="settings_essentials">Hızlı ayarlar</string>
     <string name="settings_customized">Özelleştirilen ayarlar</string>
     <string name="settings_customized_empty">Tüm ayarlar varsayılan değerinde</string>
     <string name="settings_customized_empty_help">Varsayılanından farklı yaptığınız ayarlar burada görünür.</string>
-    <string name="settings_only_changes">Yalnızca burada değiştirdiğiniz ayarlar varsayılanların yerini alır.</string>
-    <string name="settings_overrides">İstisnalar ve profiller</string>
-    <string name="settings_reset_overrides">İstisnaları sıfırla</string>
+    <string name="settings_only_changes">Yalnızca burada değiştirdiğin ayarlar özelleştirilir.</string>
+    <string name="settings_overrides">Özel ayarlar ve profiller</string>
+    <string name="settings_reset_overrides">Varsayılanı kullan</string>
     <string name="game_uses_defaults">Varsayılan ayarları kullanır</string>
-    <string name="game_uses_overrides">Bu oyuna özel ayarlar</string>
+    <string name="game_uses_overrides">Bu oyun için özelleştir</string>
     <string name="game_uses_pc">Bu bilgisayarın ayarlarını kullanır</string>
+    <string name="settings_quick_sound">Ses</string>
+    <string name="settings_quick_controls">Kontroller</string>
+    <string name="bitrate_mode_auto">Otomatik</string>
+    <string name="bitrate_mode_sooner">Daha erken ayarla</string>
+    <string name="bitrate_mode_manual">Elle</string>
 </resources>

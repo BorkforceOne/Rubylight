@@ -319,6 +319,41 @@ fn reconnect_failure_does_not_offer_to_start_another_game_or_quit() {
 }
 
 #[test]
+fn launch_diagnostics_open_on_request_and_reset_on_the_next_failure() {
+    let (mut f, launch) = launching();
+    f.ctx.enable_accesskit();
+    f.connecting = None;
+    let summary = "The PC did not answer.";
+    let technical = "TCP 48010\nUDP 47998";
+    let body = format!("{summary}\n\n{technical}");
+    for _ in 0..2 {
+        f.l.start_failed(launch.clone(), &body, None);
+        f.settle();
+        assert!(shows(&f, summary) && !shows(&f, technical));
+        assert!(focus_shows(&f, "Try again") && !shows(&f, "Test the network"));
+        let access = f.access.as_ref().unwrap();
+        let node = access
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == access.focus)
+            .unwrap();
+        assert_eq!(
+            node.1.description(),
+            Some("The stream could not start. The PC did not answer.")
+        );
+        assert!(f.l.message_shown().unwrap().ends_with(&body));
+        f.press(Key::Tab);
+        assert!(focus_shows(&f, "Details"));
+        f.press(Key::Enter);
+        f.settle();
+        assert!(focus_shows(&f, "Hide details") && shows(&f, technical));
+        assert!(shows(&f, "Test the network"));
+        f.press(Key::Escape);
+        assert!(f.no_dialog());
+    }
+}
+
+#[test]
 fn a_stream_that_ended_with_an_error_offers_the_way_back_to_it() {
     let (mut f, launch) = launching();
     f.connecting = None;
@@ -333,12 +368,12 @@ fn a_stream_that_ended_with_an_error_offers_the_way_back_to_it() {
         "The stream ended",
         "The connection to the PC was lost.",
         "Reconnect",
-        "Stream settings",
-        "Test the network",
+        "Details",
         "Back",
     ] {
         assert!(shows(&f, word), "{word}: {:?}", f.drawn);
     }
+    assert!(!shows(&f, "Stream settings") && !shows(&f, "Test the network"));
     assert!(!shows(&f, "Try again") && !shows(&f, "The stream could not start"));
     assert!(matches!(
         f.frame(tap_key(Key::Enter).to_vec()).as_slice(),
@@ -381,6 +416,40 @@ fn a_new_app_is_chosen_only_on_the_original_pc() {
         );
         let commands = f.frame(tap_key(Key::Enter).to_vec());
         assert!(matches!(commands.as_slice(), [Command::OpenApps(id)] if *id == host));
+    }
+}
+
+#[test]
+fn only_a_missing_game_refreshes_the_original_pcs_loaded_list_and_keeps_details() {
+    for (reason, failure) in [
+        ("application not found", Failure::AppMissing),
+        ("Endpoint not found", Failure::Start),
+    ] {
+        let (mut f, launch) = launching();
+        let host = launch.host_id;
+        f.connecting = None;
+        let body = nightjar_desktop_config::failure_text::refused_text(404, reason);
+        let (summary, detail) = body.split_once("\n\n").unwrap();
+        f.l.connection_failed(launch, body.clone(), None, failure);
+        f.settle();
+        let missing = failure == Failure::AppMissing;
+        assert!(shows(&f, summary) && !shows(&f, detail));
+        assert_eq!(shows(&f, "Choose an app"), missing);
+        assert_eq!(shows(&f, "Try again"), !missing);
+        click_text(&mut f, "Details");
+        f.settle();
+        assert!(shows(&f, detail));
+        if missing {
+            assert!(!shows(&f, "Test the network") && !shows(&f, "Stream settings"));
+            let commands = click_in_dialog(&mut f, "Choose an app");
+            assert!(matches!(commands.as_slice(),
+                [Command::ReadAppsAgain(read), Command::OpenApps(open)] if *read == host && *open == host));
+        } else {
+            assert!(matches!(
+                click_in_dialog(&mut f, "Try again").as_slice(),
+                [Command::RetryLaunch]
+            ));
+        }
     }
 }
 
@@ -441,9 +510,14 @@ fn why_a_stream_ended_outlasts_a_late_notice_and_what_blocks_going_back() {
         f.hosts.list[0].record.server_certificate = None;
         f.settle();
         assert!(shows(&f, "Pair"), "{:?}", f.drawn);
-        // What stands in the way of going back comes under why it ended.
-        let both = shows(&f, why) && shows(&f, "Pair with this PC first");
-        assert_eq!(both, failure == Failure::Stream, "{:?}", f.drawn);
+        assert!(shows(&f, "Pair with this PC first") && !shows(&f, why));
+        // A dropped stream keeps the original diagnosis under the current obstacle.
+        assert_eq!(shows(&f, "Details"), failure == Failure::Stream);
+        if failure == Failure::Stream {
+            click_text(&mut f, "Details");
+            f.settle();
+            assert!(shows(&f, why) && !shows(&f, "Test the network"));
+        }
         // The notice of a controller, say, waits behind the end of a stream.
         f.l.notify(
             "Controller not connected",
@@ -485,6 +559,8 @@ fn stream_settings_opens_the_layer_that_decides() {
         let line = Some(settings_line((1920, 1080, 60, 20_000)));
         f.l.start_failed(launch, "HDR output unavailable", line);
         f.settle();
+        click_text(&mut f, "Details");
+        f.settle();
         let at = f
             .ctx
             .read_response(Id::unique("launch-settings"))
@@ -503,16 +579,19 @@ fn stream_settings_opens_the_layer_that_decides() {
 }
 
 #[test]
-fn a_decoder_blocker_points_to_stream_settings() {
+fn an_unsupported_video_leaves_one_way_back_without_settings_advice() {
     let (mut f, launch) = launching();
     f.connecting = None;
-    f.l.start_failed(launch, "No video decoder on this device can play this stream. Choose another Video codec in Settings, then start the stream again.", None);
+    f.l.start_failed(launch, "This device can’t play this video.", None);
     f.settle();
     assert!(
-        shows(&f, "Stream settings") && !shows(&f, "Test the network") && !shows(&f, "Try again")
+        shows(&f, "Back")
+            && !shows(&f, "Stream settings")
+            && !shows(&f, "Test the network")
+            && !shows(&f, "Try again")
     );
     assert!(f.frame(tap_key(Key::Enter).to_vec()).is_empty());
-    assert_eq!(f.l.screen, Screen::Settings);
+    assert!(f.no_dialog());
 }
 
 #[test]
@@ -526,7 +605,12 @@ fn a_failed_start_on_a_tv_offers_the_network_test() {
         Some(settings_line((1920, 1080, 60, 20_000))),
     );
     f.settle();
-    assert!(shows(&f, "Try again") && shows(&f, "Stream settings"));
+    assert!(shows(&f, "Try again") && !shows(&f, "Stream settings"));
+    f.press(Key::Tab);
+    assert!(focus_shows(&f, "Details"));
+    pad_press(&mut f, Key::Enter);
+    f.settle();
+    assert!(shows(&f, "Stream settings") && shows(&f, "Hide details"));
     let row = f.ctx.read_response(Id::unique("launch-test")).unwrap();
     let commands = f.click_at(row.rect.center(), egui::PointerButton::Primary);
     assert!(matches!(commands[..], [Command::TestConnection]));
@@ -546,6 +630,8 @@ fn a_pending_port_check_is_neither_a_success_nor_a_second_request() {
         unreachable!()
     };
     *test = CardTest::Running(rx);
+    f.settle();
+    click_text(&mut f, "Details");
     f.settle();
     let row = f.ctx.read_response(Id::unique("launch-test")).unwrap();
     let clear =
@@ -599,6 +685,12 @@ fn wheel_scrolling_can_reveal_the_whole_diagnostic_without_moving_focus() {
             .unwrap()
             .has_focus()
     );
+    f.press(Key::Tab);
+    assert!(focus_shows(&f, "Details"));
+    f.press(Key::Enter);
+    f.settle();
+    assert!(focus_shows(&f, "Hide details"));
+    assert!(f.drawn.iter().any(|text| text.len() > 2_000));
     f.frame(vec![egui::Event::PointerMoved(pos2(360.0, 120.0))]);
     f.frame(vec![egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
@@ -639,6 +731,7 @@ fn the_actions_fit_small_windows_and_scroll_to_keyboard_focus() {
     );
     for id in [
         "launch-retry",
+        "launch-details",
         "launch-settings",
         "launch-test",
         "launch-back",
@@ -656,6 +749,10 @@ fn the_actions_fit_small_windows_and_scroll_to_keyboard_focus() {
             "{id}: {:?}",
             response.rect
         );
+        if id == "launch-details" {
+            f.press(Key::Enter);
+            f.settle();
+        }
         f.press(Key::Tab);
     }
 }

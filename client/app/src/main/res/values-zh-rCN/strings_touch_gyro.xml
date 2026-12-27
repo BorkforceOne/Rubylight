@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">陀螺仪灵敏度</string>
     <string name="touch_gyro_accel">陀螺仪加速</string>
     <string name="touch_gyro_forwarded">设备陀螺仪正用于手柄体感输入，已暂停陀螺仪瞄准。</string>
-    <string name="touch_gyro_unavailable">未找到可用的陀螺仪，无法使用陀螺仪瞄准。</string>
+    <string name="touch_gyro_unavailable">此设备没有可用于瞄准的陀螺仪。</string>
 </resources>

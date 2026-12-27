@@ -126,6 +126,9 @@ pub fn record(entry: &Entry, measured: &Measured) -> Option<Record> {
 /// The limit the owner set on a tip, while its promise is checked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Applied {
+    /// Opaque ID of this application. Older saves get one when Home next shows the change.
+    #[serde(default)]
+    pub id: String,
     pub device: String,
     /// When, in Unix seconds.
     pub at: u64,

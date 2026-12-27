@@ -225,7 +225,7 @@
 
   const presetHint = $derived(
     presets.find((preset) => preset.id === draft.stream_preset)?.description ??
-      'Fills in the encoder settings you have not set yourself, for this device’s streams. Leave it on Use the host setting, which follows the preset in Settings, unless this device needs its own.',
+      'Fills in the encoder settings you have not set yourself, for this device’s streams. Leave it on Use default, which follows the preset in Settings, unless this device needs its own.',
   );
   const presetUnknown = $derived(draft.stream_preset !== '' && !presets.some((preset) => preset.id === draft.stream_preset));
   // An invalid display mode or an unknown preset opens its section, as with Custom permissions.
@@ -373,7 +373,7 @@
   </section>
   </details>
 
-  <details class="override" bind:open={displayOpen}><summary>Display overrides {#if modeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
+  <details class="override" bind:open={displayOpen}><summary>Display for this device {#if modeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <DeviceDisplayOverrides {uid} bind:draft {displays} {displaysError} {hostLayout} {modeInvalid} onarrange={applyDisplayArrangement} />
   </section>
@@ -381,7 +381,7 @@
 
   <details class="override" bind:open={streamOpen}><summary>Stream settings {#if cascadeInvalid}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
-    <p class="note">What this device sets for itself. A game’s own setting wins over these; “Inherit” follows the host.</p>
+    <p class="note">A game’s custom setting takes priority. Choose “Use default” to follow the PC.</p>
     {#key cascadeReset}
       <OverrideCascadeCards
         id="{uid}-cascade"
@@ -424,7 +424,7 @@
         error={session.metadata?.audio_error ? `Could not list audio devices: ${session.metadata.audio_error}` : undefined}
       >
         <select id="{uid}-audio-sink" class="select" bind:value={draft.audio_sink}>
-          <option value="">Use the host setting</option>
+          <option value="">Use default</option>
           {#if session.metadata === null}
             <option disabled value="-">Loading audio devices…</option>
           {/if}
@@ -467,7 +467,7 @@
         error={gamepadUnknown ? `“${draft.gamepad}” is not a controller type, so the host ignores it. Choose one.` : undefined}
       >
         <select id="{uid}-gamepad" class="select" bind:value={draft.gamepad}>
-          <option value="">Use the host setting</option>
+          <option value="">Use default</option>
           {#if gamepadUnknown}
             <option value={draft.gamepad}>{draft.gamepad} (not a choice)</option>
           {/if}
@@ -481,7 +481,7 @@
   </details>
 
   {#if !linuxHost || draft.ltr_frames}
-  <details class="override" bind:open={encoderOpen}><summary>Encoder overrides {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
+  <details class="override" bind:open={encoderOpen}><summary>Encoder for this device {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
       <Field
@@ -491,7 +491,7 @@
         error={ltrUnknown ? `“${draft.ltr_frames}” is not a choice. Choose one.` : undefined}
       >
         <select id="{uid}-ltr" class="select" bind:value={draft.ltr_frames}>
-          <option value="">Use the host setting</option>
+          <option value="">Use default</option>
           {#if ltrUnknown}
             <option value={draft.ltr_frames}>{draft.ltr_frames} (not a choice)</option>
           {/if}
@@ -515,7 +515,7 @@
         error={presetUnknown ? `“${draft.stream_preset}” is not a stream preset, so the host ignores it. Choose one.` : undefined}
       >
         <select id="{uid}-preset" class="select" bind:value={draft.stream_preset}>
-          <option value="">Use the host setting</option>
+          <option value="">Use default</option>
           {#if presetUnknown}
             <option value={draft.stream_preset}>{draft.stream_preset} (not a preset)</option>
           {/if}
@@ -526,7 +526,7 @@
       </Field>
     </div>
     <p class="note">
-      Individual device or app settings override this preset. A per-app preset takes priority over this device preset.
+      Custom game and device settings take priority over this preset. A game’s preset comes first.
     </p>
   </section>
   </details>
@@ -545,7 +545,7 @@
   </details>
   {/if}
 
-  <details class="override"><summary>HDR overrides</summary>
+  <details class="override"><summary>HDR for this device</summary>
   <section>
     <div class="form-grid">
       <TristateField
@@ -585,7 +585,7 @@
     />
     <div class="command-lists">
       <CommandList label="Connect" hint="Run on this PC when the device starts streaming." bind:rows={draft.do} />
-      <CommandList label="Disconnect" hint="Run on this PC when its stream ends." bind:rows={draft.undo} />
+      <CommandList label="On leaving" hint="Run on this PC when its stream ends." bind:rows={draft.undo} />
     </div>
     <p class="note">
       Commands can use <code>$(SUNSHINE_CLIENT_NAME)</code>, <code>$(SUNSHINE_CLIENT_WIDTH)</code>,

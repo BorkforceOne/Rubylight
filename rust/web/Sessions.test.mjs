@@ -80,7 +80,7 @@ test('a session shows what it ran: codec, picture, rate and HDR', () => {
   assert.equal(codecName('pyrowave'), 'PyroWave');
   assert.equal(codecName(''), 'Unknown video format');
   // The table gives the size, how it was sent, and the frame rate each their own words.
-  assert.equal(pictureText(entry()), '2560×1440');
+  assert.equal(pictureText(entry()), '2560 × 1440');
   assert.equal(formatText(entry()), 'HEVC');
   assert.equal(formatText(entry({ hdr: true })), 'HEVC, HDR');
   assert.equal(formatText(entry({ codec: '' })), 'Unknown video format');

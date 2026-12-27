@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">Zaawansowane</string>
-    <string name="settings_advanced_summary">Dekodowanie, zgodność i okładki</string>
+    <string name="settings_section_advanced">Eksperckie</string>
+    <string name="settings_advanced_summary">Kodek wideo, dekodowanie i zgodność</string>
     <string name="settings_section_debug">Debugowanie</string>
     <string name="settings_debug_summary">Rozwiązywanie problemów i diagnostyka</string>
     <string name="settings_custom">Niestandardowe</string>

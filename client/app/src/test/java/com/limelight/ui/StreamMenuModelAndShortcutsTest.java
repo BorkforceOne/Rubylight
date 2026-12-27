@@ -265,7 +265,12 @@ public class StreamMenuModelAndShortcutsTest {
         // dock() refuses unknown tile IDs, holding every StreamMenu.Item to protocol/policy/src/stream_menu.rs.
         ControlCenterModel.Dock dock = ControlCenterModel.dock(allOffers, null, Collections.emptyMap(), Collections.emptySet());
         assertTrue(dock.page(ControlCenterModel.POWER).rows.contains("end_host_session"));
-        for (String id : Arrays.asList("disconnect", "quit_game", "close_game")) assertTrue(id + " in footer", dock.footer.contains(id));
+        assertTrue(dock.footer.contains("disconnect"));
+        assertTrue(dock.footer.contains("close_game"));
+        assertFalse("only one Quit game on a native host", dock.footer.contains("quit_game"));
+        allOffers.removeIf(offer -> offer.id.equals("close_game"));
+        dock = ControlCenterModel.dock(allOffers, null, Collections.emptyMap(), Collections.emptySet());
+        assertTrue("classic hosts still offer Quit game", dock.footer.contains("quit_game"));
     }
 
     /** Every line says what it is: a switch or something done at once is a tile with its icon, and a row always leads on. */

@@ -459,7 +459,7 @@
   const cursor = new CursorController(syncCursor);
 
   function defaultBrowserDeviceName(): string {
-    if (typeof navigator === 'undefined') return 'Browser Workstation';
+    if (typeof navigator === 'undefined') return 'Browser Work';
     const ua = navigator.userAgent;
     const browser = /Edg\//.test(ua)
       ? 'Edge'
@@ -477,7 +477,7 @@
         : /Linux/.test(ua)
           ? 'Linux'
           : '';
-    return os ? `${browser} on ${os}` : `${browser} Workstation`;
+    return os ? `${browser} on ${os}` : `${browser} Work`;
   }
 
   function loadTheme(): WorkTheme {
@@ -829,7 +829,7 @@
     receivedClipboardText = text;
     clipboardStatus = '';
     if (activeDrawer !== 'clipboard') clipboardUnread = true;
-    tell('clipboard', 'Text from the workstation is in Clipboard.');
+    tell('clipboard', 'Text from the private desktop is in Clipboard.');
   }
 
   function handleClipboardImageReceived(myId: number, mySignal: AbortSignal, image: WorkClipboardImage) {
@@ -837,7 +837,7 @@
     receivedClipboardImage = image;
     clipboardStatus = '';
     if (activeDrawer !== 'clipboard') clipboardUnread = true;
-    tell('clipboard', 'A picture from the workstation is in Clipboard.');
+    tell('clipboard', 'A picture from the private desktop is in Clipboard.');
   }
 
   function upsertTransfer(record: WorkTransferRecord) {
@@ -1285,7 +1285,7 @@
     } else if (result.rejected) {
       ending = describeWorkEnding(
         'disconnected',
-        result.message || 'The PC refused to end the workstation. This browser is disconnected.',
+        result.message || 'The PC refused to end Work. This browser is disconnected.',
       );
       phase = 'disconnected';
     } else {
@@ -1333,8 +1333,8 @@
       const updated = confirmed.displays.find((d) => d.id === confirmed.displayId);
       activeDrawer = null;
       say(updated
-        ? `The display is now ${updated.width}×${updated.height} at ${updated.scalePercent ?? config.scalePercent}%.`
-        : `The display is now ${config.width}×${config.height} at ${config.scalePercent}%.`);
+        ? `The display is now ${updated.width} × ${updated.height} at ${updated.scalePercent ?? config.scalePercent}%.`
+        : `The display is now ${config.width} × ${config.height} at ${config.scalePercent}%.`);
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal)) return;
       displayError = error instanceof Error ? error.message : String(error);
@@ -1430,12 +1430,12 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard writes are not available in this workstation session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard writes are not available in this Work session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardText(text, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
     clipboardStatus = '';
-    tell('clipboard', 'Sent the text to the workstation.');
+    tell('clipboard', 'Sent the text to the private desktop.');
   }
 
   async function handleSendClipboardImage(mime: string, bytes: Uint8Array): Promise<void> {
@@ -1443,12 +1443,12 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardWrite || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image writes are not available in this workstation session.', 'clipboard-write-denied');
+      throw new SignallingError('Clipboard image writes are not available in this Work session.', 'clipboard-write-denied');
     }
     await activeStream.sendClipboardImage(mime, bytes, { signal: mySignal ?? undefined });
     if (!isAttachmentCurrent(myId, mySignal)) return;
     clipboardStatus = '';
-    tell('clipboard', 'Sent the picture to the workstation.');
+    tell('clipboard', 'Sent the picture to the private desktop.');
   }
 
   async function handleRequestClipboardText(): Promise<void> {
@@ -1456,7 +1456,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard reads are not available in this workstation session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard reads are not available in this Work session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the text…';
     await activeStream.requestClipboardText({ signal: mySignal ?? undefined });
@@ -1467,7 +1467,7 @@
     const mySignal = activeAttachmentSignal;
     const activeStream = stream;
     if (!effectiveCaps?.clipboardRead || !effectiveCaps.clipboardImage || !activeStream || !isAttachmentCurrent(myId, mySignal)) {
-      throw new SignallingError('Clipboard image reads are not available in this workstation session.', 'clipboard-read-denied');
+      throw new SignallingError('Clipboard image reads are not available in this Work session.', 'clipboard-read-denied');
     }
     clipboardStatus = 'Asking for the picture…';
     await activeStream.requestClipboardImage({ signal: mySignal ?? undefined });
@@ -1632,14 +1632,14 @@
         totalBytes: result.totalBytes,
         message:
           result.clipboard === false && result.folder
-            ? `The workstation’s clipboard did not take it. Find it there in ${result.folder}.`
+            ? `The private desktop’s clipboard did not take it. Find it there in ${result.folder}.`
             : undefined,
       });
       tell(
         'files',
         result.clipboard
-          ? `"${neutral(result.name)}" is on the workstation’s clipboard.`
-          : `"${neutral(result.name)}" is saved on the workstation.`,
+          ? `"${neutral(result.name)}" is on the private desktop’s clipboard.`
+          : `"${neutral(result.name)}" is saved on the private desktop.`,
       );
       return true;
     } catch (error) {
@@ -1969,7 +1969,7 @@
     <section
       class="stream-stage"
       bind:this={stage}
-      aria-label="Workstation"
+      aria-label="Work"
       style:--work-bar-space={`${barSpace}px`}
       style:--work-drawer-h={`${activeDrawer ? drawerHeight : 0}px`}
       onpointermove={onStagePointerMove}
@@ -2053,8 +2053,8 @@
         bind:this={surface}
         role="application"
         aria-label={canControl
-          ? `Workstation. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
-          : 'Workstation, view only'}
+          ? `Work. ${INPUT_RELEASE_SHORTCUT_LABEL} gives the keyboard back to this page`
+          : 'Work, view only'}
         tabindex="0"
         style:cursor={cursorCss || undefined}
         onfocus={onSurfaceFocus}
@@ -2212,28 +2212,28 @@
 <Dialog
   instant
   open={confirmDialog === 'restart'}
-  title="Restart the workstation?"
+  title="Restart Work?"
   description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Its apps close, and what is not saved is lost. The PC itself and games on it keep running.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart workstation</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmRestart()}>Restart Work</WorkButton>
   {/snippet}
 </Dialog>
 
 <Dialog
   instant
   open={confirmDialog === 'end'}
-  title="End the workstation?"
-  description={linuxHost ? 'Only files in ~/Documents are kept. Disconnect to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
+  title="End Work?"
+  description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Its apps close, and what is not saved is lost. To keep them running, choose Disconnect instead.'}
   onclose={closeConfirmDialog}
 >
   {@render closingApps()}
   {#snippet actions()}
     <WorkButton onclick={closeConfirmDialog}>Cancel</WorkButton>
-    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End workstation</WorkButton>
+    <WorkButton variant="danger" onclick={() => void handleConfirmEnd()}>End Work</WorkButton>
   {/snippet}
 </Dialog>
 

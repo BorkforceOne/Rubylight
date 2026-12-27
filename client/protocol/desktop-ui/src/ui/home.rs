@@ -13,7 +13,7 @@ pub mod tip;
 pub mod tip_flow;
 #[cfg(test)]
 pub(super) use hero::placed;
-pub(super) use hero::{Follow, Known, MainAction, game_lines, live_running};
+pub(super) use hero::{Follow, Known, MainAction, game_lines, live_running, unix_now};
 use shelves::Heading;
 pub(super) use shelves::cover_width;
 
@@ -607,6 +607,7 @@ impl Launcher {
         let image = Rect::from_min_size(response.rect.min, vec2(width, cover_height(width)));
         let dots = cover_dots(ui, &response, image);
         if response.clicked() {
+            stage::selected(ui.ctx(), item.host, item.app, image);
             self.open(Screen::Game {
                 host: item.host,
                 app: item.app,

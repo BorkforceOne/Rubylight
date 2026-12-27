@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onDestroy, onMount } from 'svelte';
   import Button from '../components/Button.svelte';
   import PageHeader from '../components/PageHeader.svelte';
@@ -148,7 +149,7 @@
   <PageHeader title="Add games" subtitle="Pick from what is installed on this PC.">
     {#snippet actions()}
       <Button icon="refresh" onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>
-      <Button href="/library/new">Add manually</Button>
+      <Button href="/library/new">Choose a program</Button>
     {/snippet}
   </PageHeader>
 
@@ -161,12 +162,15 @@
   </div>
 
   {#if scanning}<p class="scanning muted" role="status"><span class="spinner" aria-hidden="true"></span>Looking for games installed on this PC…</p>{/if}
-  {#if error}<p class="notice danger" role="alert">{error} Scan again to refresh the list.</p>{/if}
+  {#if error}<div class="notice danger" role="alert"><FailureText title="Could not update the game list." detail={error} /></div>{/if}
   {#if results.length}
     <div class="notice result" role="status" tabindex="-1">
       <div>
         <p>{added} {added === 1 ? 'game' : 'games'} added.{existing ? ' ' + existing + ' already in your library.' : ''}</p>
-        {#each failures as result (key(result))}<p class="error">{catalog?.games.find((game) => key(game) === key(result))?.name ?? result.id}: {result.error}</p>{/each}
+        {#each failures as result (key(result))}
+          {@const game = catalog?.games.find((game) => key(game) === key(result))?.name ?? result.id}
+          <div class="error"><FailureText title={`Could not add ${game}.`} detail={result.error ?? undefined} /></div>
+        {/each}
       </div>
       {#if added || existing}<Button size="sm" href="/library">Go to Games</Button>{/if}
     </div>
@@ -251,7 +255,7 @@
         {#each catalog.sources as launcher (launcher.source)}
           <li>
             <strong>{launcher.name}</strong><span class:warn={launcher.state === 'error'}>{sourceState(launcher)}</span>
-            {#each launcher.errors as message}<p class="error">{message}</p>{/each}
+            {#if launcher.errors.length}<div class="error"><FailureText detail={launcher.errors.join('\n')} /></div>{/if}
           </li>
         {/each}
       </ul>

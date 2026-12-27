@@ -168,7 +168,7 @@ fn settings_screenshots() {
                 f.l.settings_view.section = "Streaming";
                 f.l.settings_view.to_top = true;
                 shoot(&mut f, &format!("settings-connection-test-{count}"));
-                f.l.settings_view.section = "Advanced";
+                f.l.settings_view.section = "Expert";
                 f.l.settings_view.to_top = true;
                 shoot(&mut f, &format!("settings-frame-pace-{count}"));
             }

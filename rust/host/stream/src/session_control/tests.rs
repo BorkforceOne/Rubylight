@@ -419,6 +419,46 @@ fn a_launch_that_begins_during_a_teardown_keeps_its_state_when_the_teardown_ends
 }
 
 #[test]
+fn targeted_restore_leaves_same_owner_separate_streams_and_pending_launches_intact() {
+    use crate::session_actions::restore_pc_for;
+    use rubylight_native_api::error::ErrorCode;
+
+    for pending in [false, true] {
+        let setup = Setup::new("");
+        let original = setup.streaming();
+        let h = setup.host();
+        let target = h.foreground_target(h.current_app.lock().unwrap().as_ref().unwrap());
+        let mut next = setup.fixture.launch(setup.client.clone(), Role::Stream);
+        next.isolated = true;
+        let id = next.id.clone();
+        let mut sessions = h.sessions.lock().unwrap();
+        assert!(sessions.queue(next.clone()).unwrap().is_empty());
+        assert!(original.stopping());
+        if !pending {
+            sessions.start(next, Default::default()).unwrap();
+        }
+        drop(sessions);
+        let denied = restore_pc_for(h, &setup.client, &target).unwrap_err();
+        assert_eq!(
+            denied.code(),
+            if pending {
+                ErrorCode::SessionBusy
+            } else {
+                ErrorCode::NoSession
+            }
+        );
+        assert!(setup.game_running());
+        assert_eq!(setup.displays(), 1);
+        let sessions = h.sessions.lock().unwrap();
+        if pending {
+            assert!(sessions.pending.contains_key(&id));
+        } else {
+            assert!(!sessions.active[&id].stopping());
+        }
+    }
+}
+
+#[test]
 fn end_session_ends_only_the_owners_stream_and_display() {
     let setup = Setup::new("");
     let owner_stream = setup.streaming();

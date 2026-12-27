@@ -1,4 +1,4 @@
-//! Quick Suspend on the desktop: the stream menu's Suspend game and Resume game tiles and the line
+//! Quick Suspend on the desktop: the stream menu's Pause and Resume game tiles and the line
 //! the stream shows while the game is paused, over control message 0x554B. The host pauses and
 //! resumes the game's processes and decides who may; Nightjar asks for the state once at the start,
 //! takes the host's answers and pushed changes, and words a refusal in the user's language
@@ -38,9 +38,12 @@ impl QuickSuspend {
         }
     }
 
-    /// The menu's tile: Some(false) offers Suspend game, Some(true) Resume game, None neither
+    /// The menu's tile: Some(false) offers Pause, Some(true) Resume game, None neither
     /// (Quick Suspend off for this game, another device's game, no answer yet).
     pub fn tile(&self) -> Option<bool> {
+        if !self.offered {
+            return None;
+        }
         let name = state_name(self.state?);
         policy::tile(name).map(|_| policy::paused(name))
     }
@@ -58,6 +61,9 @@ impl QuickSuspend {
     /// Takes the host's report and gives the line to show for it, if any. A refusal leaves the
     /// game as it was, so the tile stays; only the device that asked hears why.
     fn answered(&mut self, report: HostState) -> Option<String> {
+        if !self.offered {
+            return None;
+        }
         if report.state == State::Refused {
             let ours = report.request_id != 0 && report.request_id == self.last_id;
             return ours.then(|| {
@@ -80,8 +86,14 @@ impl Streaming {
         }
     }
 
-    /// Suspend game or Resume game, chosen in the stream menu.
+    /// Check the current offer again in case a state update overtook the click.
     pub fn quick_suspend_tile(&mut self, id: &str) {
+        if !matches!(
+            (self.quick_suspend.tile(), id),
+            (Some(false), policy::SUSPEND_TILE) | (Some(true), policy::RESUME_TILE)
+        ) {
+            return;
+        }
         self.send_quick_suspend(if id == policy::RESUME_TILE {
             Op::Resume
         } else {
@@ -178,6 +190,16 @@ mod tests {
                 "{} has no German",
                 words.key
             );
+        }
+    }
+
+    #[test]
+    fn a_state_report_cannot_enable_pause_on_an_unsupported_stream() {
+        let mut quick = QuickSuspend::new(false);
+        for state in [State::Ready, State::Suspended] {
+            assert_eq!(quick.answered(report(0, state, Reason::None)), None);
+            assert_eq!(quick.tile(), None);
+            assert_eq!(quick.banner(), None);
         }
     }
 

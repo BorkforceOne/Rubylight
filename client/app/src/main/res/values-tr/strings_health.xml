@@ -51,12 +51,12 @@
     <string name="doctor_stage_packetize">Paketleme</string>
     <string name="doctor_stage_send">Gönderme</string>
     <string name="doctor_remedy_bitrate">Bit hızını %1$s Mbps’ye düşür (bu yayın)</string>
-    <string name="doctor_remedy_resolution">Çözünürlüğü %1$d×%2$d olarak düşür (bu yayın)</string>
+    <string name="doctor_remedy_resolution">Çözünürlüğü %1$d × %2$d olarak düşür (bu yayın)</string>
     <string name="doctor_undo_bitrate">Geri al: %1$s Mbps’ye dön</string>
-    <string name="doctor_undo_resolution">Geri al: %1$d×%2$d çözünürlüğe dön</string>
+    <string name="doctor_undo_resolution">Geri al: %1$d × %2$d çözünürlüğe dön</string>
     <string name="doctor_host_only">Bu düzeltmeleri yalnızca bu yayını başlatan cihaz uygulayabilir.</string>
-    <string name="doctor_resize_not_sent">Yayın %1$d×%2$d çözünürlüğe geçemedi. Hiçbir şey değiştirilmedi.</string>
-    <string name="doctor_resize_kept">Bilgisayar, %1$d×%2$d yerine yayının boyutunu korudu. Hiçbir şey değiştirilmedi.</string>
+    <string name="doctor_resize_not_sent">Yayın %1$d × %2$d çözünürlüğe geçemedi. Hiçbir şey değiştirilmedi.</string>
+    <string name="doctor_resize_kept">Bilgisayar, %1$d × %2$d yerine yayının boyutunu korudu. Hiçbir şey değiştirilmedi.</string>
     <string name="doctor_host_unread">Bilgisayarın kendi ölçümleri okunamadı: %1$s</string>
     <string name="doctor_advice_wifi">Kablo veya daha az yoğun bir 5 ya da 6 GHz Wi-Fi kanalı kullanın.</string>
     <string name="doctor_advice_scans">Takılmalar yaklaşık %1$s arayla geldi: bu cihazdaki veya bilgisayardaki arka plan Wi-Fi taramaları böyle bir ritme neden olur.</string>

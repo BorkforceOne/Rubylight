@@ -171,7 +171,7 @@ impl Picture {
     }
 
     /// Draws the picture over `rect` at `alpha`, `upright` on a screen that is not wide.
-    fn paint(&self, ui: &Ui, rect: Rect, upright: bool, alpha: f32) {
+    fn paint(&self, ui: &Ui, rect: Rect, upright: bool, alpha: f32, wide: Rect) {
         let painter = ui.painter();
         let soft = |texture: &TextureHandle| {
             let part = fill_uv(texture.size_vec2(), rect.size(), Vec2::splat(0.5));
@@ -208,12 +208,12 @@ impl Picture {
                     soft(under);
                 }
                 let (place, focus) = if upright {
-                    (rect, FOCUS_UPRIGHT)
+                    (wide, FOCUS_UPRIGHT)
                 } else {
-                    let width = (rect.width() * ART_SHARE)
-                        .max(2.0 * rect.height())
-                        .min(rect.width());
-                    (rect.with_min_x(rect.right() - width), FOCUS_WIDE)
+                    let width = (wide.width() * ART_SHARE)
+                        .max(2.0 * wide.height())
+                        .min(wide.width());
+                    (wide.with_min_x(wide.right() - width), FOCUS_WIDE)
                 };
                 let uv = fill_uv(art.size_vec2(), place.size(), focus);
                 let stops: &[(f32, f32)] = if upright {
@@ -221,7 +221,9 @@ impl Picture {
                 } else {
                     &[(0.0, 0.0), (ART_FADE, alpha), (1.0, alpha)]
                 };
-                painter.add(strip(art, place, uv, stops));
+                painter
+                    .with_clip_rect(rect)
+                    .add(strip(art, place, uv, stops));
             }
         }
     }
@@ -385,11 +387,11 @@ impl Fade {
     }
 
     /// Paints the pictures over `rect`: the last one stays under the new until that covers it.
-    pub(super) fn paint(&self, ui: &Ui, rect: Rect, upright: bool) {
+    pub(super) fn paint(&self, ui: &Ui, rect: Rect, upright: bool, wide: Rect) {
         if let Some(was) = &self.was {
-            was.paint(ui, rect, upright, self.leaving());
+            was.paint(ui, rect, upright, self.leaving(), wide);
         }
-        self.now.paint(ui, rect, upright, self.along);
+        self.now.paint(ui, rect, upright, self.along, wide);
     }
 
     /// How strong what it showed before still is.

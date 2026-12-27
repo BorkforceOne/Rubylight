@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">精简</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">%1$s Hz 屏幕</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">丢包 %1$s%%</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">不透明度</string>
     <string name="overlay_compact_waiting">正在等待视频</string>
     <string name="link_notice_lowered">电脑已将码率降至 %1$s Mbps：网络</string>
-    <string name="link_notice_keep">电脑已将码率降至 %1$s Mbps。若要保持你的码率，请打开控制中心并开启“保持我的码率”。</string>
+    <string name="link_notice_keep">电脑已将码率降至 %1$s Mbps。如要保留你的设置，请选择控制中心 › 画质 › 保持我的码率。</string>
     <string name="link_notice_lowered_only">电脑因网络原因已将码率降至 %1$s Mbps。</string>
     <string name="stream_keep_bitrate">保持我的码率</string>
     <string name="stream_keep_bitrate_off">从下一次串流起由电脑决定；本次串流保持其码率。</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">画中画</string>
     <string name="stream_quit_game">退出游戏</string>
     <string name="stream_quit_game_confirm">要退出电脑上的游戏吗？\n未保存的进度将会丢失。</string>
-    <string name="stream_end_session">结束会话</string>
-    <string name="stream_end_session_confirm">要结束电脑上的会话吗？\n电脑会恢复自己的屏幕和声音，游戏仍在电脑上运行。</string>
+    <string name="stream_end_session">离开并恢复电脑</string>
+    <string name="stream_end_session_confirm">离开并恢复电脑？\n电脑会恢复自己的屏幕和声音，游戏仍在电脑上运行。</string>
     <string name="stream_close_game">退出游戏</string>
     <string name="stream_close_game_confirm">要退出电脑上的游戏吗？\n未保存的进度将会丢失。</string>
     <string name="stream_choice_selected">已选择</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">电脑命令</string>
     <string name="stream_tile_diagnostics">诊断</string>
     <string name="stream_tile_session_graphics">会话与图形</string>
-    <string name="stream_tile_suspend_game">暂停游戏</string>
+    <string name="stream_tile_suspend_game">暂停</string>
     <string name="stream_tile_resume_game">继续游戏</string>
     <string name="stream_tile_more">更多</string>
     <string name="stream_tile_return">返回串流</string>
     <string name="stream_tile_add_shortcut">添加快捷键</string>
-    <string name="stream_tile_disconnect">断开连接</string>
-    <string name="stream_tile_end_session">结束会话</string>
+    <string name="stream_tile_disconnect">离开</string>
+    <string name="stream_tile_end_session">离开并恢复电脑</string>
     <string name="stream_tile_close_game">退出游戏</string>
     <string name="stream_tile_quit_game">退出游戏</string>
     <string name="stream_shortcut_key_unsupported">%1$s 不能用于快捷键：点按将其移除。</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">串流与设备诊断</string>
     <string name="diagnostics_copy">复制诊断信息</string>
     <string name="diagnostics_copied">已复制诊断信息</string>
-    <string name="stream_leave_and_quit">断开并退出</string>
-    <string name="stream_leave_and_quit_confirm">此游戏已设为断开连接时退出。未保存的进度将丢失。</string>
+    <string name="stream_leave_and_quit">退出游戏</string>
+    <string name="stream_leave_and_quit_confirm">离开时会退出游戏，未保存的进度将丢失。</string>
     <string name="stream_privacy_curtain">隐私遮罩</string>
     <string name="stream_privacy_curtain_off">关闭</string>
     <string name="stream_privacy_curtain_blank">黑屏</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">已取消下载</string>
     <string name="stream_menu_hint_connecting">游戏中：%1$s</string>
     <string name="stream_no_controller">未连接手柄。大多数游戏都需要手柄：请用数据线连接，或在电视的蓝牙设置中配对。</string>
-    <string name="stream_controller_lost">手柄已断开连接。请检查电量并重新开启，或连接其他手柄。</string>
+    <string name="stream_controller_lost">手柄失去了连接。</string>
     <string name="frame_generation_title">在电脑上生成帧</string>
     <string name="frame_generation_base">游戏帧率</string>
     <string name="frame_generation_half">串流的一半（%1$s fps）</string>

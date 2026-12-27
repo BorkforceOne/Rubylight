@@ -415,6 +415,39 @@ impl Host {
     /// The press: see the module's comment. Changes nothing when refused.
     pub fn continue_here(self: &Shared, caller: &Client) -> Result<(), Refused> {
         let _transition = self.transition()?;
+        self.move_stream(caller)
+    }
+
+    /// The WebRTC launch already holds the launch lock. Only move the one
+    /// foreground stream Home showed, while the same game is still running.
+    pub(crate) fn continue_from_home(
+        self: &Shared,
+        caller: &Client,
+        app_id: u32,
+        from: &butterpollo_session::webrtc::protocol::ContinueFrom,
+    ) -> Result<(), Refused> {
+        if caller.uuid == from.device
+            || !locked(&self.current_app).as_ref().is_some_and(|app| {
+                !app.background && app.id == app_id && app.generation == from.launch
+            })
+        {
+            return Err(Refusal::NoSession.into());
+        }
+        {
+            let sessions = locked(&self.sessions);
+            let streams = sessions.plain_streams();
+            if streams.len() != 1
+                || !streams.contains_key(&from.device)
+                || !sessions.plain_launches().is_empty()
+            {
+                return Err(Refusal::Busy.into());
+            }
+        }
+        self.move_stream(caller)
+    }
+
+    /// Called only under the launch lock.
+    fn move_stream(self: &Shared, caller: &Client) -> Result<(), Refused> {
         let device = caller.uuid.as_str();
         self.settle_move();
         // Two devices pressing at once: the first one wins until its stream runs. The winner

@@ -314,7 +314,7 @@ fn game_info_screenshots() {
     f.settle();
     f.shoot(&dir, "game-facts-desktop");
     f.l.go(Screen::Settings);
-    f.l.settings_view.section = "Advanced";
+    f.l.settings_view.section = "Expert";
     f.l.game_info_keys.steamgriddb = "0123456789abcdef".into();
     f.settle();
     f.shoot(&dir, "settings-advanced-game-info-desktop");

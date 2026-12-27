@@ -41,6 +41,9 @@ public final class NativeCapabilities {
     public static final String AUDIO_PARTY = "audio.party";
     /** GET /session/suspend reads Quick Suspend's state; POST /session/suspend and /session/resume pause and resume the game. */
     public static final String QUICK_SUSPEND = "session.quick_suspend";
+    public static final String PAUSE_AND_PLAY = "session.pause_and_play";
+    public static final String TARGETED_QUIT = "session.targeted_quit";
+    public static final String TARGETED_END = "session.targeted_end";
     /** POST /workstation/workspaces syncs paired Work controller workspaces while this exact current listing is present. */
     public static final String WORKSTATION_WORKSPACES = "workstation.workspaces.v1";
     /** GET /workstation/status and the /workstation/* POST routes answer for this device while this exact current listing is present. */
@@ -110,6 +113,16 @@ public final class NativeCapabilities {
     /** Whether the host forwards USB devices and lets this device do it. */
     public boolean offersUsbForwarding() {
         return usb && has(USB);
+    }
+
+    /** The device may restore the PC for the foreground game it launched. */
+    public boolean offersRestorePc() {
+        return launch && has(TARGETED_END);
+    }
+
+    /** Whether this device may request a guarded launch. A current game offer is needed too. */
+    public boolean offersPauseAndPlay() {
+        return launch && has(QUICK_SUSPEND) && has(PAUSE_AND_PLAY);
     }
 
     /** Whether the host pauses the running game on request and this device may ask: Launch or Host control. */

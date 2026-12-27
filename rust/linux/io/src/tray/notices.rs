@@ -5,7 +5,7 @@ use super::shared::{
     notifications::{NOTICES, launch_failure, show_held},
 };
 use anyhow::{Context, Result};
-use butterpollo_session::tray::{NoticeAction, Post, QueuedNotice};
+use butterpollo_session::tray::{NoticeAction, Post, QueuedNotice, QuitGame};
 use std::{
     collections::HashMap,
     sync::{Mutex, Once, PoisonError, mpsc},
@@ -23,9 +23,11 @@ static UP: Mutex<Option<u32>> = Mutex::new(None);
 static QUESTIONS: Mutex<Vec<(u32, Action, mpsc::Sender<Action>)>> = Mutex::new(vec![]);
 
 /// Keep the detached stream open until the user chooses to end it.
-pub fn launch_error(app: &str, code: u32) {
-    launch_failed(app);
-    if let Err(error) = post_notice(&launch_failure(app, code)) {
+pub fn launch_error(app: &str, code: u32, game: Option<QuitGame>) {
+    if let Some(game) = game {
+        launch_failed(game);
+    }
+    if let Err(error) = post_notice(&launch_failure(app, code, game)) {
         tracing::warn!(%error, "no notification for a launch error");
     }
 }
@@ -56,7 +58,7 @@ pub(super) fn post_notice(notice: &QueuedNotice) -> Result<()> {
     let actions: &[&str] = match notice.action {
         Some(NoticeAction::EnterPin) => &["default", "Enter PIN", "open", "Enter PIN"],
         Some(NoticeAction::GuestJoin) => &["default", "Open", "open", "Open"],
-        Some(NoticeAction::QuitApp) => &["default", "End the stream", "open", "End the stream"],
+        Some(NoticeAction::QuitApp(_)) => &["default", "End the stream", "open", "End the stream"],
         None => &[],
     };
     // One notification at a time, as the tray balloon is: a new one takes the old one's place.
@@ -174,7 +176,7 @@ fn invoked(id: u32, key: &str) {
     let action = match action {
         Some(NoticeAction::EnterPin) => Action::EnterPin,
         Some(NoticeAction::GuestJoin) => Action::Open,
-        Some(NoticeAction::QuitApp) => Action::QuitApp,
+        Some(NoticeAction::QuitApp(game)) => Action::QuitApp(Some(game)),
         None => return,
     };
     if let Some(sender) = super::ACTIONS.lock().unwrap().as_ref() {
@@ -189,7 +191,12 @@ pub(super) fn confirm_then(action: Action, sender: &mpsc::Sender<Action>) {
             "Stop all streams and restore the displays?".to_owned(),
             "Stop streams",
         ),
-        Action::QuitApp => (super::app().quit_question(), "Quit app"),
+        Action::QuitApp(game) => {
+            let Some(text) = super::app().quit_question(game) else {
+                return;
+            };
+            (text, "Quit app")
+        }
         Action::Restart => (
             "Restart Rubylight? Running streams will end.".to_owned(),
             "Restart",

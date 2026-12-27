@@ -31,6 +31,8 @@ pub struct SendQueue {
     paced: VecDeque<Outgoing>,
     /// Wire bytes waiting in `paced`.
     pub(super) paced_wire_bytes: usize,
+    /// This transport has sent primary video through the socket at least once.
+    pub(super) video_sent: bool,
     loss: Loss,
 }
 
@@ -85,6 +87,7 @@ impl SendQueue {
             immediate: VecDeque::new(),
             paced: VecDeque::new(),
             paced_wire_bytes: 0,
+            video_sent: false,
             loss: Loss {
                 permille: 0,
                 state: 0x9e37_79b9_7f4a_7c15,

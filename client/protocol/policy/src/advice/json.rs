@@ -3,9 +3,11 @@
 //!
 //! - `{"do":"add","record":{...}}`: a stream ended.
 //! - `{"do":"show","here":{...}}`: the player looks at Home. `tip` is what to say, or null.
+//! - `{"do":"automatic","id":"..."}`: take the tip on Home, saving an automatic trial.
 //! - `{"do":"answer","id":"...","answer":"accept|dismiss"}`: `done` is false when the tip is
 //!   no longer the one on show; then nothing may be changed.
 //! - `{"do":"undo"}`: `change` is the way back, or null.
+//! - `{"do":"start", ...}`: choose a fresh automatic start on this PC and network.
 //!
 //! Every call carries `book` (the saved text, or null) and `now` in Unix seconds, and every answer
 //! carries the `book` to save.
@@ -27,10 +29,28 @@ struct Call {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum What {
-    Add { record: Box<Record> },
-    Show { here: Here },
-    Answer { id: String, answer: Answer },
+    Add {
+        record: Box<Record>,
+    },
+    Show {
+        here: Here,
+        #[serde(default)]
+        auto: super::Auto,
+    },
+    Automatic {
+        id: String,
+    },
+    Answer {
+        id: String,
+        answer: Answer,
+    },
     Undo,
+    Start {
+        usual: u32,
+        peer: String,
+        network: String,
+        test: Option<super::TestSpeed>,
+    },
 }
 
 /// One side in the details, with the value it stands for.
@@ -48,6 +68,8 @@ struct Tip {
     id: String,
     kind: Kind,
     missed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
     /// The PC it is about, as the record's place named it.
     peer: String,
     template: Template,
@@ -63,8 +85,8 @@ struct Tip {
     change: rubylight_native_api::advice::Change,
 }
 
-impl From<Finding> for Tip {
-    fn from(finding: Finding) -> Self {
+impl Tip {
+    fn new(finding: Finding, auto: super::Auto) -> Self {
         let sentence = finding.sentence();
         let (from, to) = finding.change.values().unzip();
         let mut sides = vec![Line {
@@ -73,6 +95,7 @@ impl From<Finding> for Tip {
         }];
         sides.extend(finding.other.map(|side| Line { value: to, side }));
         Self {
+            automatic: auto.accepts(&finding),
             id: finding.id,
             kind: finding.kind,
             missed: finding.missed,
@@ -105,13 +128,24 @@ pub fn call(request: &str) -> String {
             book.add(*record, now);
             serde_json::json!({})
         }
-        What::Show { here } => {
-            serde_json::json!({"tip": book.show(&here, now).map(Tip::from)})
+        What::Show { here, auto } => {
+            serde_json::json!({"tip": book.show(&here, now).map(|finding| Tip::new(finding, auto))})
         }
+        What::Automatic { id } => serde_json::json!({"done": book.accept_automatic(&id, now)}),
         What::Answer { id, answer } => {
             serde_json::json!({"done": book.answer(&id, answer, now)})
         }
         What::Undo => serde_json::json!({"change": book.undo(now)}),
+        What::Start {
+            usual,
+            peer,
+            network,
+            test,
+        } => {
+            let kbps =
+                super::measured_start(usual, &peer, &network, now, test.as_ref(), book.records());
+            serde_json::json!({"kbps": kbps})
+        }
     };
     // A number no JSON can hold never gets in: the meter and the reader both drop it.
     answer["book"] = serde_json::to_string(&book).unwrap_or_default().into();

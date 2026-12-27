@@ -50,12 +50,33 @@ final class ControllerHostOutputs {
     // The values the posted drain will take; null while none is posted.
     private Map<Short, Waiting> waiting;
     private boolean quit;
+    private boolean held;
+    // A slow device can still be writing a batch when Home is pressed, even through a quick return.
+    private volatile long holdGeneration;
 
     ControllerHostOutputs(Sink sink) {
         this.sink = sink;
     }
 
+    synchronized void hold(boolean held) {
+        if (this.held == held) return;
+        this.held = held;
+        if (held) {
+            holdGeneration++;
+            stopAllRumble();
+        }
+    }
+
+    synchronized void haptic(Runnable event) {
+        if (held) return;
+        long before = holdGeneration;
+        post(() -> {
+            if (before == holdGeneration) event.run();
+        });
+    }
+
     synchronized void rumble(short controllerNumber, short low, short high) {
+        if (held) return;
         Waiting values = of(controllerNumber);
         values.motors = true;
         values.low = low;
@@ -63,6 +84,7 @@ final class ControllerHostOutputs {
     }
 
     synchronized void rumbleTriggers(short controllerNumber, short left, short right) {
+        if (held) return;
         Waiting values = of(controllerNumber);
         values.triggers = true;
         values.leftTrigger = left;
@@ -72,6 +94,7 @@ final class ControllerHostOutputs {
     /** An effect for one trigger leaves the other's waiting one in place. */
     synchronized void adaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft, byte typeRight,
                                        byte[] left, byte[] right) {
+        if (held) return;
         Waiting values = of(controllerNumber);
         if ((eventFlags & LEFT_TRIGGER) != 0) {
             values.typeLeft = typeLeft;
@@ -123,7 +146,8 @@ final class ControllerHostOutputs {
             Map<Short, Waiting> next = new LinkedHashMap<>();
             waiting = next;
             // It takes them once the caller has written them and left the lock.
-            if (start()) handler.post(() -> drain(next));
+            long before = holdGeneration;
+            if (start()) handler.post(() -> drain(next, before));
         }
         Waiting values = waiting.get(controllerNumber);
         if (values == null) {
@@ -145,15 +169,15 @@ final class ControllerHostOutputs {
         return true;
     }
 
-    private void drain(Map<Short, Waiting> taken) {
+    private void drain(Map<Short, Waiting> taken, long before) {
         synchronized (this) {
             if (waiting == taken) waiting = null;
         }
         for (Map.Entry<Short, Waiting> entry : taken.entrySet()) {
             short controllerNumber = entry.getKey();
             Waiting values = entry.getValue();
-            if (values.motors) run(() -> sink.rumble(controllerNumber, values.low, values.high));
-            if (values.triggers) {
+            if (values.motors && before == holdGeneration) run(() -> sink.rumble(controllerNumber, values.low, values.high));
+            if (values.triggers && before == holdGeneration) {
                 run(() -> sink.rumbleTriggers(controllerNumber, values.leftTrigger, values.rightTrigger));
             }
         }
@@ -161,7 +185,7 @@ final class ControllerHostOutputs {
         for (Map.Entry<Short, Waiting> entry : taken.entrySet()) {
             short controllerNumber = entry.getKey();
             Waiting values = entry.getValue();
-            if (values.effectFlags != 0) {
+            if (values.effectFlags != 0 && before == holdGeneration) {
                 run(() -> sink.adaptiveTriggers(controllerNumber, values.effectFlags, values.typeLeft,
                         values.typeRight, values.effectLeft, values.effectRight));
             }

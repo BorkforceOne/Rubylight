@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import { refreshMetadata, session } from '../lib/session.svelte';
@@ -220,12 +221,12 @@
   async function disconnect(client: Client) {
     if (acting) return;
     const ok = await confirm({
-      title: `Disconnect ${client.name}?`,
+      title: `Leave on ${client.name}?`,
       message: 'Its stream ends now. The device stays paired and can connect again.',
-      confirm: 'Disconnect',
+      confirm: 'Leave',
     });
     if (ok) {
-      await run(`disconnect:${client.uuid}`, () => api.clients.disconnect(client.uuid), 'Disconnecting failed');
+      await run(`disconnect:${client.uuid}`, () => api.clients.disconnect(client.uuid), 'Could not leave the stream.');
     }
   }
 
@@ -327,7 +328,7 @@
 
   {#if loadError}
     <div class="load-error notice danger" role="alert">
-      <span>{clients ? 'Could not refresh the list' : 'Could not load devices'}: {loadError}</span>
+      <FailureText title={clients ? 'Could not refresh the list.' : 'Could not load devices.'} detail={loadError} />
       <Button size="sm" onclick={load}>Retry</Button>
     </div>
   {/if}
@@ -390,7 +391,7 @@
               {/if}
               {#if client.connected}
                 <Button size="sm" disabled={acting} busy={busy === `disconnect:${client.uuid}`} onclick={() => disconnect(client)}>
-                  Disconnect<span class="visually-hidden"> {client.name}</span>
+                  Leave<span class="visually-hidden"> on {client.name}</span>
                 </Button>
               {/if}
 
@@ -415,13 +416,13 @@
     </ul>
     <p class="work-link">
       <Icon name="lock" size={16} />
-      <span>Work access is separate. <a href="/workstations#device-access" use:link>Review Device access in Workstations</a></span>
+      <span>Work access is separate. <a href="/workstations#device-access" use:link>Review device access in Work</a></span>
     </p>
   {/if}
 </Panel>
 
 {#if usbError || showUsb(clients, usbDevices)}
-  <UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} />
+  <UsbDevices devices={usbDevices} error={usbError} busy={usbBusy} ondetach={detachUsb} onretry={loadUsb} />
 {/if}
 
 <style>

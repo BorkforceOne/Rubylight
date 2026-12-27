@@ -385,6 +385,37 @@ public class SettingsHideTest {
     }
 
     @Test
+    public void automaticallyNegotiatedControlsLeaveTheListButRemainReachable() {
+        String hevc = PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING;
+        try (ActivityController<StreamSettings> controller = start()) {
+            StreamSettings screen = controller.get();
+            screen.hasAv1Decoder = screen.hasMediaTekDecoder = true;
+            for (String section : new String[] {"display", "advanced"}) {
+                List<String> rows = visible(open(screen, section));
+                for (String key : SettingRules.AUTOMATIC_ROWS) assertFalse(key, rows.contains(key));
+            }
+            StreamSettings.SettingsFragment expert = open(screen, "advanced");
+            String title = expert.findPreference(hevc).getTitle().toString();
+            Preference found = result(search(screen, title), hevc);
+            assertNotNull(found);
+            found.getOnPreferenceClickListener().onPreferenceClick(found);
+            settle(screen);
+            assertTrue(visible((StreamSettings.SettingsFragment) shown(screen)).contains(hevc));
+            SharedPreferences.Editor editor = prefs().edit();
+            PreferenceConfiguration.writeHevcLowLatencyMode(editor, PreferenceConfiguration.HEVC_LOW_LATENCY_OFF);
+            assertTrue(editor.putBoolean(SettingRules.PHASE_LOCK, false).commit());
+        }
+        try (ActivityController<StreamSettings> controller = start()) {
+            StreamSettings screen = controller.get();
+            assertTrue(visible(open(screen, "advanced")).contains(hevc));
+            assertTrue(visible(open(screen, "display")).contains(SettingRules.PHASE_LOCK));
+            prefs().edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
+            settle(screen);
+            assertTrue(visible(open(screen, "display")).contains(SettingRules.FRACTIONAL_VSYNC));
+        }
+    }
+
+    @Test
     public void aRowSetBackToItsDefaultStaysForThisVisit() {
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();
@@ -436,9 +467,9 @@ public class SettingsHideTest {
         Object[][] rows = {
                 {"video", "adaptive_quality_min_resolution", NOTHING},
                 {"video", "adaptive_quality_min_fps", NOTHING},
-                {"display", SettingRules.FRACTIONAL_VSYNC, set("frame_pacing", "ultra")},
+                {"display", SettingRules.FRACTIONAL_VSYNC, set("frame_pacing", "ultra").andThen(off(SettingRules.FRACTIONAL_VSYNC))},
                 {"video", PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING, off("checkbox_enable_hdr")},
-                {"display", SettingRules.PHASE_LOCK, set("upscaling_mode", "fsr1")},
+                {"display", SettingRules.PHASE_LOCK, set("upscaling_mode", "fsr1").andThen(off(SettingRules.PHASE_LOCK))},
                 {"advanced", PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING, NOTHING},
                 {"audio", "checkbox_mute_on_focus_loss", on("checkbox_mute_audio")}};
         try (ActivityController<StreamSettings> controller = start()) {
@@ -500,7 +531,7 @@ public class SettingsHideTest {
         SimpleProfileTest.hdrDisplay(context());
         // Section, row, what makes it act, a changed value.
         Object[][] rows = {
-                {"video", HdrFormatChoice.PREF_KEY, on("checkbox_enable_hdr"), off("checkbox_enable_hdr"),
+                {"advanced", HdrFormatChoice.PREF_KEY, on("checkbox_enable_hdr"), off("checkbox_enable_hdr"),
                         set(HdrFormatChoice.PREF_KEY, "hdr10")},
                 {"input", "checkbox_onscreen_own_player",
                         on("checkbox_show_onscreen_controls").andThen(off("checkbox_only_show_L3R3")),
@@ -637,8 +668,22 @@ public class SettingsHideTest {
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment fragment = open(screen, "advanced");
+            List<String> rows = visible(fragment);
+            assertFalse(rows.contains(SettingRules.IGDB_SECRET));
+            assertFalse(rows.contains(SettingRules.IGDB_ID));
+            assertFalse(rows.contains(SettingRules.STEAMGRIDDB));
+            StreamSettings.SettingsFragment generic = search(screen, "game info");
+            assertNull(result(generic, SettingRules.IGDB_ID));
+            assertNull(result(generic, SettingRules.STEAMGRIDDB));
+            assertNotNull(result(search(screen, "steamgriddb"), SettingRules.STEAMGRIDDB));
+            Preference found = result(search(screen, "IGDB"), SettingRules.IGDB_ID);
+            assertNotNull(found);
+            found.getOnPreferenceClickListener().onPreferenceClick(found);
+            settle(screen);
+            fragment = (StreamSettings.SettingsFragment) shown(screen);
+            assertTrue(visible(fragment).contains(SettingRules.IGDB_ID));
             assertFalse(visible(fragment).contains(SettingRules.IGDB_SECRET));
-            Preference id = fragment.findPreference("game_info_igdb_client_id");
+            Preference id = fragment.findPreference(SettingRules.IGDB_ID);
             id.getOnPreferenceClickListener().onPreferenceClick(id);
             androidx.appcompat.app.AlertDialog dialog =
                     (androidx.appcompat.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();

@@ -103,7 +103,7 @@ the other mode is up.
 
 ## Work
 
-Open **Workstations** in the console to give a paired Nightjar device its own offline
+Open **Work** in the console to give a paired Nightjar device its own offline
 desktop. The person at the PC can keep using the normal desktop. Pairing for games
 gives the device no access to Work.
 
@@ -114,13 +114,13 @@ gives the device no access to Work.
    using absolute paths, for example `/usr/bin/xterm`, without arguments.
    Individual application windows can be viewed separately. Linux input goes
    only to the whole private desktop.
-3. Grant access per device. Enable sound, microphone, terminal, clipboard and file
-   access only as needed. In Nightjar choose **Work**, connect and open an app.
+3. In **Device access**, select **Edit access**. Choose **View**, **Control**,
+   **Full access** or **Custom**, then **Save access**. In Nightjar choose **Work**, connect and open an app.
    Work uses a separate TCP port, normally `55421`. A browser guest needs an
    invitation. To allow control, approve the visit on the PC with **F8** on a
    physical keyboard. This requires SDL 3 and access to that keyboard.
-4. Save files in `~/Documents` inside Work. Disconnect to leave apps running.
-   **End** closes them. Only Documents survives the desktop closing or Rubylight
+4. Save files in `~/Documents` inside Work. Choose **Leave** to keep apps running.
+   **End Work** closes them. Only Documents survives the desktop closing or Rubylight
    stopping. It lives in `Work Documents` in the host's settings directory.
 
 Locking the PC disconnects devices from Work, and the apps keep running. A

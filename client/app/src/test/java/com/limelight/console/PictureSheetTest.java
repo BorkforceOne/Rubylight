@@ -249,6 +249,9 @@ public class PictureSheetTest {
             assertTrue("as it is now", marked(card(R.string.picture_automatic)));
             assertNotNull("whose picture, and for whom", find("Hades · " + app.getString(R.string.picture_only_here)));
             assertNotNull(card(R.string.picture_from_device));
+            assertNull(find(R.string.picture_no_key));
+            assertNull(find(R.string.picture_add_key));
+            find("SteamGridDB").performClick();
             assertNotNull(find(R.string.picture_no_key));
 
             find(R.string.picture_add_key).performClick();

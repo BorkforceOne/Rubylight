@@ -1017,7 +1017,7 @@ pub fn firewall_remove(rule: &str) {
     );
 }
 
-pub fn shortcut(link: &Path, target: &Path, description: &str) -> Result<()> {
+pub fn shortcut(link: &Path, target: &Path, description: &str, arguments: &str) -> Result<()> {
     use windows::Win32::System::Com::*;
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent)?;
@@ -1028,6 +1028,9 @@ pub fn shortcut(link: &Path, target: &Path, description: &str) -> Result<()> {
         let result = (|| -> Result<()> {
             let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             shell.SetPath(&HSTRING::from(target.as_os_str()))?;
+            if !arguments.is_empty() {
+                shell.SetArguments(&HSTRING::from(arguments))?;
+            }
             if let Some(directory) = target.parent() {
                 shell.SetWorkingDirectory(&HSTRING::from(directory.as_os_str()))?;
             }

@@ -114,7 +114,7 @@ fn a_launch_error_does_not_wait_for_windows_to_show_it() {
     *SHOWN.lock().unwrap() = Some(0x7fff_fff0);
     let (done, returned) = std::sync::mpsc::channel();
     let caller = std::thread::spawn(move || {
-        launch_error("Game", 1);
+        launch_error("Game", 1, Some(TEST_GAME));
         let _ = done.send(());
     });
     let in_time = returned.recv_timeout(Duration::from_secs(10)).is_ok();
@@ -131,7 +131,7 @@ fn fixed_menu_items_carry_mnemonics_and_app_names_escape() {
         "&Open Rubylight"
     );
     assert_eq!(
-        with_mnemonic("Quit Tom & Jerry", Action::QuitApp),
+        with_mnemonic("Quit Tom & Jerry", Action::QuitApp(Some(TEST_GAME))),
         "&Quit Tom && Jerry"
     );
     assert_eq!(
@@ -156,7 +156,7 @@ fn fixed_menu_items_carry_mnemonics_and_app_names_escape() {
     };
     let items = status::menu_with_work(
         Status::Streaming,
-        Some("Portal 2"),
+        Some(("Portal 2", TEST_GAME)),
         false,
         Some(status::LiveBitrate {
             current_kbps: 50_000,
@@ -224,7 +224,11 @@ fn a_newer_release_is_named_in_the_menu_and_at_rest_in_the_tooltip() {
         "Rubylight — Ready · version 9.9.9 is available"
     );
     // While something streams the tooltip says only that; the menu still names it.
-    state.set_app(Icon::Streaming, Some("Game"), Some("Streaming Game"));
+    state.set_app(
+        Icon::Streaming,
+        Some(("Game", TEST_GAME)),
+        Some("Streaming Game"),
+    );
     assert_eq!(state.tooltip(), "Rubylight — Streaming Game");
     assert_eq!(updates(&state), named);
     state.set_app(Icon::Idle, None, None);
@@ -265,7 +269,11 @@ fn a_problem_takes_the_place_of_ready_and_leads_to_its_page() {
     state.set_update(None);
 
     // What runs keeps its badge, its tooltip and the first line.
-    state.set_app(Icon::Streaming, Some("Game"), Some("Streaming Game"));
+    state.set_app(
+        Icon::Streaming,
+        Some(("Game", TEST_GAME)),
+        Some("Streaming Game"),
+    );
     assert_eq!(state.badge_status(), Status::Streaming);
     assert_eq!(state.tooltip(), "Rubylight — Streaming Game");
     let items = state.menu(false);

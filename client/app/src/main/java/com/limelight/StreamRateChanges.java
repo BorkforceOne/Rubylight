@@ -202,6 +202,10 @@ final class StreamRateChanges {
         return automatic != null;
     }
 
+    boolean menuBusy() {
+        return manualOutstanding > 0;
+    }
+
     boolean hasRoomBeforeQualityReduction() {
         return automatic != null && automatic.hasRoomBeforeQualityReduction();
     }

@@ -15,8 +15,8 @@ use crate::{
     detect::{self, UNINSTALL},
     host_service,
     install::{
-        FIREWALL_RULE, LEGACY_FIREWALL_RULE, OWN_PROCESSES, legacy_start_menu_link, profile,
-        start_menu_link,
+        FIREWALL_RULE, LEGACY_FIREWALL_RULE, OWN_PROCESSES, legacy_start_menu_link,
+        password_reset_link, profile, start_menu_link,
     },
     log::line,
     payload, system,
@@ -313,6 +313,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
 
     progress.set("Removing files…");
     let _ = std::fs::remove_file(start_menu_link());
+    let _ = std::fs::remove_file(password_reset_link());
     let _ = std::fs::remove_file(legacy_start_menu_link());
     // Earlier installers' entry, with Apollo's icon (install sweeps it too).
     let _ = std::fs::remove_file(

@@ -550,3 +550,70 @@ fn another_start_ends_the_join_the_device_waits_for() {
         assert_eq!(join.join().unwrap(), Err(Refusal::Unanswered));
     });
 }
+
+#[test]
+fn continue_from_home_only_moves_the_single_stream_and_launch_shown() {
+    use butterpollo_session::webrtc::protocol::ContinueFrom;
+    let f = crate::state::test_support::Fixture::new();
+    let mut first = f.client(u32::MAX);
+    first.uuid = "phone".into();
+    let mut caller = first.clone();
+    caller.uuid = "browser".into();
+    let app = serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
+    let mut running = crate::process::launch(&f.host, &app, &Default::default()).unwrap();
+    running.owner = first.uuid.clone();
+    let app_id = running.id;
+    let shown = ContinueFrom {
+        device: first.uuid.clone(),
+        launch: running.generation.clone(),
+    };
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let stream = f.session(first.clone(), Role::Stream);
+    let _turn = f.host.transition().unwrap();
+    let press = |id, from: &ContinueFrom| f.host.continue_from_home(&caller, id, from);
+    assert!(
+        press(
+            app_id,
+            &ContinueFrom {
+                launch: "restarted".into(),
+                ..shown.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(press(app_id.wrapping_add(1), &shown).is_err());
+    assert!(
+        press(
+            app_id,
+            &ContinueFrom {
+                device: "tv".into(),
+                ..shown.clone()
+            }
+        )
+        .is_err()
+    );
+    let mut third = first.clone();
+    third.uuid = "other".into();
+    let additional = f.session(third, Role::Stream);
+    assert!(press(app_id, &shown).is_err());
+    assert!(!additional.stopping());
+    f.host
+        .sessions
+        .lock()
+        .unwrap()
+        .active
+        .remove(&additional.launch.id);
+    assert!(!stream.stopping());
+    assert!(!f.host.claim_live());
+    let monitor = f.session(first, Role::RemoteMonitor);
+    press(app_id, &shown).unwrap();
+    assert!(stream.stopping());
+    assert!(!monitor.stopping());
+    assert!(f.host.claimed_by(&caller.uuid));
+    f.host.launch_failed(&caller.uuid);
+    assert!(!f.host.claim_live());
+    assert_eq!(
+        f.host.current_app.lock().unwrap().as_ref().unwrap().owner,
+        shown.device
+    );
+}

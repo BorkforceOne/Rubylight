@@ -19,7 +19,7 @@
     <string name="key_cap_del">Del</string>
     <string name="stream_hotkey_unsupported">Desteklenmeyen tuş: %1$s</string>
     <string name="stream_hotkey_repeated">Tekrarlanan tuş: %1$s</string>
-    <string name="stream_hotkey_action_quit">Bağlantıyı kes</string>
+    <string name="stream_hotkey_action_quit">Ayrıl</string>
     <string name="stream_hotkey_action_capture">Girişi bırakma veya yakalama</string>
     <string name="stream_hotkey_action_overlay">Performans katmanı</string>
     <string name="stream_hotkey_action_stream_menu">Kontrol Merkezi</string>

@@ -587,18 +587,15 @@ def generate_settings_md_body(cat, root=ROOT):
                 choices += f"; buttons {display_value(key, key_step)}"
             if node.get(SEEKBAR + "presets"):
                 choices += "; presets " + ", ".join(display_value(key, item) for item in array(node.get(SEEKBAR + "presets")))
-        elif "SwitchPreference" in node.tag or "CheckboxPreference" in node.tag or "ConsoleModePreference" in node.tag:
+        elif "SwitchPreference" in node.tag or "CheckboxPreference" in node.tag:
             choices = "On; Off"
         if key == "list_resolution":
             default = "This screen's native resolution; follows the screen used for each stream"
         elif key == "list_fps":
-            default = f"Screen maximum (rounded, {bounds[1]}–{bounds[2]} FPS)"
+            default = f"Screen maximum (rounded, {bounds[1]}–{bounds[2]} fps)"
         elif key == "seekbar_bitrate_kbps":
-            default = (
-                "Calculated for the native resolution and screen maximum FPS; with PyroWave, PyroWave's own "
-                "(about 400 Mbps at 1080p60, at most 900 Mbps or 90% of a known wired link, never below its minimum); "
-                "follows changes until bitrate is chosen explicitly"
-            )
+            default = "Auto"
+            choices = "Auto, Adjust sooner or Manual. Manual range " + choices
         elif key == "checkbox_small_icon_mode":
             threshold = cat["android"]["small_icon_min_sw_dp"]
             default = f"On below {threshold} dp smallest screen width; Off on TVs and larger screens"
@@ -620,13 +617,12 @@ def generate_settings_md_body(cat, root=ROOT):
         elif key == "checkbox_enable_perf_overlay":
             default = array("@array/overlay_choice_names")[0]
             choices = "; ".join(array("@array/overlay_choice_names"))
-        elif key == "simple_hdr":
-            default = "Off on a fresh install"
-            choices = "; ".join(array("@array/simple_hdr_names"))
-        elif key in ("simple_smoothness", "simple_picture"):
-            names = {"simple_smoothness": "simple_smoothness_names", "simple_picture": "simple_picture_names"}[key]
-            default = array("@array/" + names)[0]
-            choices = "; ".join(array("@array/" + names))
+        elif key == "checkbox_enable_hdr":
+            default = "On with a compatible screen and decoder"
+        elif key in ("simple_smoothness", "simple_picture", "simple_hdr"):
+            names = array("@array/" + key + "_names")
+            default = names[0]
+            choices = "; ".join(names)
         elif key.startswith("more_"):
             default = "Closed"
         else:

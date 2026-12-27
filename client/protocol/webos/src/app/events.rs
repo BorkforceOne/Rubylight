@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use nightjar_core::control::ClientMessage;
 use nightjar_core::http::NativeLibrary;
+use nightjar_core::http::bitrate_trial::TrialError;
 use nightjar_desktop_config::config::ClassicApps;
 use nightjar_desktop_config::strings::{notice_shown, tr, trf};
 use nightjar_desktop_ui::console::{Source, opens_on_home};
 use nightjar_desktop_ui::hosts_model::{Apps, Art, merge_native};
 use nightjar_desktop_ui::ui::doctor_card::copy;
 use nightjar_desktop_ui::ui::{Command, Dialog, Failure, Screen};
+use nightjar_policy::health::TrialRefused;
 use nightjar_policy::http::AppRole;
 
 use crate::decoder_limit::{LARGE_PICTURE_KBPS, Mode, Refused, beyond_documented, refuse};
@@ -30,14 +32,7 @@ impl<'a> App<'a> {
         while let Ok(event) = self.rx.try_recv() {
             self.on_event(event);
         }
-        if let Some(message) = self
-            .running
-            .as_ref()
-            .map(|r| r.media.take_error())
-            .filter(|m| !m.is_empty())
-        {
-            self.end_stream(false, Some(message));
-        }
+        self.finish_media_failure();
         if self
             .overlay
             .toast
@@ -62,7 +57,11 @@ impl<'a> App<'a> {
         self.repeat_navigation();
         if self.running.is_some() {
             self.pads.keep_rumbling(self.sdl, Instant::now());
+            let previous = self.overlay.sample;
             self.update_stats();
+            if previous != self.overlay.sample {
+                self.smooth_network_loss();
+            }
         }
         if self.overlay.rates.unanswered(Instant::now()) {
             self.overlay.bitrate_busy = false;
@@ -534,6 +533,15 @@ impl<'a> App<'a> {
                 self.overlay.rates.offered = running
                     .media
                     .offers(rubylight_protocol::rate_change::RATE_CHANGE_MESSAGE_TYPE);
+                if running.auto_rate
+                    && running
+                        .media
+                        .offers(rubylight_protocol::control::LINK_NOTICE_MESSAGE_TYPE)
+                {
+                    let _ = running.session.send(ClientMessage::LinkNoticeRequest(
+                        rubylight_protocol::control::LinkNoticeRequest { enabled: true },
+                    ));
+                }
                 if self.overlay.rates.offered {
                     let query = self.overlay.rates.query();
                     let _ = running.session.send(ClientMessage::RateChange(query));
@@ -563,6 +571,12 @@ impl<'a> App<'a> {
                     self.overlay.curtain = Some(curtain);
                 }
                 let mut running = *running;
+                let recovered = running.recovery.as_mut().and_then(|b| b.take_video_restored())
+                    .map(|restored| if restored {
+                        tr("Nightjar undid the last automatic change after video stopped.").to_owned()
+                    } else {
+                        tr("Video stopped, so Nightjar reconnected with simpler picture settings.").to_owned()
+                    });
                 let notice = running.notice.clone();
                 let steam_account_kept = running.steam_account_kept.take();
                 self.running = Some(running);
@@ -576,7 +590,7 @@ impl<'a> App<'a> {
                     self.overlay.toast = Some((hint, Instant::now()));
                 }
                 // Whose saves the game opens comes before everything else.
-                if let Some(text) = steam_account_kept.or(notice) {
+                if let Some(text) = steam_account_kept.or(recovered).or(notice) {
                     self.overlay.toast = Some((text, Instant::now()));
                 }
                 self.dirty = true;
@@ -585,7 +599,11 @@ impl<'a> App<'a> {
                     self.on_event(pending);
                 }
             }
-            Event::ConfirmReplace { session_id, played } => {
+            Event::ConfirmReplace {
+                session_id,
+                played,
+                pause,
+            } => {
                 if self.is_connecting_session(session_id)
                     && let Some(connecting) = self.connecting.take()
                 {
@@ -600,11 +618,14 @@ impl<'a> App<'a> {
                             None,
                         ),
                     };
-                    self.pending_replace = Some(connecting.launch);
+                    let can_pause = pause.is_some();
+                    let running = pause.as_ref().map_or(running, |p| p.title().to_owned());
+                    self.pending_replace = Some((connecting.launch, pause));
                     self.launcher.ask(Dialog::ConfirmReplace {
                         app: connecting.view.app,
                         running,
                         played_on,
+                        can_pause,
                     });
                     self.dirty = true;
                 }
@@ -612,17 +633,37 @@ impl<'a> App<'a> {
             Event::StreamFailed {
                 session_id,
                 message,
+                failure,
             } => {
                 if self.is_connecting_session(session_id)
                     && let Some(connecting) = self.connecting.take()
                 {
                     self.restore_pads();
-                    self.failed = Some(connecting.launch);
+                    let missing = matches!(failure, stream::StartFailure::AppMissing);
+                    if connecting.guarded && !missing {
+                        self.failed = None;
+                        self.launcher
+                            .message(tr("The stream could not start"), message);
+                        self.dirty = true;
+                        return;
+                    }
+                    self.failed = match failure {
+                        stream::StartFailure::AppMissing => None,
+                        stream::StartFailure::Video(picture) => {
+                            if self.retry_local_video(connecting.launch, picture) {
+                                return;
+                            }
+                            Some(connecting.launch.again())
+                        }
+                        stream::StartFailure::Other => Some(connecting.launch),
+                    };
                     self.launcher.connection_failed(
                         connecting.view,
                         message,
                         Some(connecting.mode),
-                        if connecting.recovering {
+                        if missing {
+                            Failure::AppMissing
+                        } else if connecting.recovering {
                             Failure::Reconnect
                         } else {
                             Failure::Start
@@ -657,7 +698,9 @@ impl<'a> App<'a> {
                 code,
                 reason,
             } => {
-                if self.is_running_session(session_id) {
+                if self.is_running_session(session_id)
+                    && (code == 0 || !self.finish_media_failure())
+                {
                     self.stream_dropped(code, reason);
                 }
             }
@@ -861,6 +904,50 @@ impl<'a> App<'a> {
                 self.overlay.bitrate_busy = false;
                 self.bitrate_answered(result, false);
             }
+            Event::LinkNotice { session_id, notice } => {
+                if self.is_running_session(session_id)
+                    && notice.limited()
+                    && self.running.as_ref().is_some_and(|stream| stream.auto_rate)
+                {
+                    self.note_reduction(notice.ceiling_kbps, notice.current_kbps);
+                }
+            }
+            Event::HealthTrial {
+                session_id,
+                outcome,
+            } => {
+                if !self.is_running_session(session_id) {
+                    return;
+                }
+                self.overlay.bitrate_busy = false;
+                match outcome.result {
+                    Ok(applied) => {
+                        self.overlay
+                            .auto_trial
+                            .applied(outcome.undo, outcome.live_kbps, applied);
+                        self.overlay.bitrate_kbps = applied;
+                        if outcome.undo {
+                            self.toast(trf("PC applied {} Mbps", &[&copy::mbps(applied)]));
+                        } else {
+                            self.note_reduction(outcome.live_kbps, applied);
+                        }
+                    }
+                    Err(TrialError::Refused(TrialRefused::Replaced)) if outcome.undo => {
+                        self.overlay.auto_trial.clear();
+                        self.toast(tr("The PC’s bitrate has changed since the trial. Undo was cancelled to preserve that change.").to_owned());
+                    }
+                    Err(error) => {
+                        logf!("automatic bitrate trial: {error:?}");
+                        if outcome.undo {
+                            // The PC may answer next time. Keep the trial for another attempt.
+                            self.bitrate_answered(
+                                Err(tr("the PC did not answer").to_owned()),
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
             Event::RateChange { session_id, result } => {
                 if !self.is_running_session(session_id) {
                     return;
@@ -882,6 +969,49 @@ impl<'a> App<'a> {
                     self.dirty = true;
                 }
             }
+        }
+    }
+
+    fn smooth_network_loss(&mut self) {
+        let Some(running) = &self.running else { return };
+        // Modern PCs send their own link reductions. Only a host without that controller
+        // gets the doctor's one reversible step, and only while a solo Auto stream is moving.
+        if running.auto_rate
+            && running.runtime_bitrate
+            && !self.background
+            && !self.overlay.open
+            && !self.overlay.tried
+            && !self.overlay.bitrate_by_hand
+            && !self.overlay.stalled
+            && !self.overlay.doctor.applying()
+            && !self.overlay.bitrate_busy
+            && self.overlay.doctor_undo_kbps.is_none()
+            && self.overlay.doctor.owner()
+            && self.overlay.doctor.undo().is_none()
+            && !running
+                .media
+                .offers(rubylight_protocol::control::LINK_NOTICE_MESSAGE_TYPE)
+            && self
+                .overlay
+                .health
+                .sustained_loss(self.overlay.started.elapsed().as_millis() as u64)
+        {
+            self.health_trial(false);
+        }
+    }
+
+    fn note_reduction(&mut self, before: u32, applied: u32) {
+        if applied > 0
+            && applied < before
+            && !self.overlay.bitrate_by_hand
+            && !self.overlay.reduction_announced
+            && !self.stream_shows.overlay
+        {
+            self.overlay.reduction_announced = true;
+            self.toast(trf(
+                "Lowered the bitrate to {} Mbps for smoother play.",
+                &[&copy::mbps(applied)],
+            ));
         }
     }
 
@@ -1014,7 +1144,11 @@ impl<'a> App<'a> {
         };
         self.overlay.health.add(&sample);
         if self.launcher.settings.stream_tips {
-            super::tips::tick(&mut self.overlay.tips, running, &sample);
+            let large_kbps = self
+                .overlay
+                .large
+                .tick(stats.video.large_frame_bytes, stats.video.large_frame_us);
+            super::tips::tick(&mut self.overlay.tips, running, &sample, large_kbps);
         }
         let queue_ms = sample.queue_ms.unwrap_or(0.0);
         let submit_avg_ms = summary.as_ref().map(|t| t.submit_avg_ms);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from './FailureText.svelte';
   import type { Snippet } from 'svelte';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -134,7 +135,7 @@
           <p class="muted state">Loading…</p>
         {:else if error}
           <div class="notice danger error-row" role="alert">
-            <span>Listing the folder failed: {error}</span>
+            <FailureText title="Listing the folder failed." detail={error} />
             <Button size="sm" icon="refresh" disabled={loading} onclick={() => void load(lastPath, true)}>Retry</Button>
           </div>
         {:else if listing && listing.entries.length === 0}

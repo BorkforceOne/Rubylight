@@ -896,23 +896,23 @@ pub(crate) fn list_line_with_day(
     now: u64,
     local_day: fn(u64) -> i64,
 ) -> String {
-    let when = played.map(|at| {
-        if at == 0 {
-            tr("Not played yet").to_owned()
-        } else {
-            let days = (local_day(now) - local_day(at)).max(0);
-            match days {
-                0 => tr("Played today").to_owned(),
-                1 => tr("Played yesterday").to_owned(),
-                n => trf("Played {} days ago", &[&n.to_string()]),
-            }
-        }
-    });
+    let when = played.map(|at| played_when(at, now, local_day));
     match (entry.store_name(), when) {
         (Some(s), Some(w)) => format!("{s} · {w}"),
         (Some(s), None) => s.to_owned(),
         (None, Some(w)) => w,
         (None, None) => String::new(),
+    }
+}
+
+pub(crate) fn played_when(at: u64, now: u64, local_day: fn(u64) -> i64) -> String {
+    if at == 0 {
+        return tr("Not played yet").to_owned();
+    }
+    match (local_day(now) - local_day(at)).max(0) {
+        0 => tr("Played today").to_owned(),
+        1 => tr("Played yesterday").to_owned(),
+        n => trf("Played {} days ago", &[&n.to_string()]),
     }
 }
 

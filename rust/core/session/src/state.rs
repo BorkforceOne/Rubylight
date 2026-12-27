@@ -18,7 +18,7 @@ pub mod recovery;
 
 pub use client::Client;
 pub(crate) use private::create_for;
-pub use profile::{App, Credentials, PrepCommand, ProfileFiles};
+pub use profile::{App, Credentials, CredentialsChanged, PrepCommand, ProfileFiles};
 
 // Shared with the Windows service, which compiles the file itself and writes with it.
 #[allow(
@@ -627,7 +627,9 @@ impl PairedState {
     }
     fn write(&self, path: &Path) -> Result<()> {
         let mut d = self.document.clone();
-        // The credentials CLI can replace these while the host is running.
+        // A running host and the recovery launcher may both replace this
+        // file. Keep the latest sign-in through the entire paired-state save.
+        let _guard = Credentials::lock(path)?;
         let latest = load_json(path, json!({}))?;
         for key in ["username", "password", "salt"] {
             if let Some(value) = latest.get(key) {
@@ -709,18 +711,17 @@ impl PairedState {
     /// The grants a device paired now with `perm` gets besides its permission
     /// bits: one that may launch apps may also join co-op sessions
     /// (`coop_join`), which the owner can take away on the device's page. The
-    /// first device with a certificate may also approve new devices, decided by
-    /// being first and not by `perm`: a later device the console gives everything
-    /// does not get it. A browser has no certificate and can't approve, so one
-    /// paired earlier leaves the grant for the first device that can use it,
-    /// unless `chosen` ([`pairing_access`]) says view only. Devices already paired
-    /// are never touched, so one from before this grant existed reads as off.
+    /// first paired device may approve new devices if it uses a certificate.
+    /// A browser counts as a paired device even though it cannot use the grant.
+    /// Granting it to a phone paired later would silently widen Play games.
+    /// Existing devices keep the grants their owners have already approved.
     pub fn paired_device_extra(&self, perm: u32, chosen: Option<u32>) -> BTreeMap<String, Value> {
         let mut extra = BTreeMap::new();
         if perm & LAUNCH_APPS != 0 {
             extra.insert(crate::nucleus::coop::DEVICE_KEY.into(), Value::Bool(true));
         }
-        if self.clients.iter().all(|c| c.cert.trim().is_empty())
+        if self.new_device_permission() == FIRST_DEVICE_PERMISSION
+            && perm == FIRST_DEVICE_PERMISSION
             && chosen != Some(LATER_DEVICE_PERMISSION)
         {
             extra.insert(PAIRING_APPROVE_KEY.into(), Value::Bool(true));

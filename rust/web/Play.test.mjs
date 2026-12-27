@@ -227,7 +227,7 @@ test('the page opens on Connecting with its picture ready and no Experimental la
   assert.match(body, /id="play-video"/);
   assert.doesNotMatch(body, /experiment/i);
   const sources = PLAY_FILES.map((file) => readFileSync(new URL(file, import.meta.url), 'utf8')).join('\n');
-  for (const text of ['Pair with your PC', 'Back to game', 'Disconnect', 'Quit game', 'Can’t play right now']) assert.ok(sources.includes(text), text);
+  for (const text of ['Pair with your PC', 'Back to game', 'Leave', 'Quit game', 'Can’t play right now']) assert.ok(sources.includes(text), text);
 });
 
 test('the play build is its own: base /play/, its own entry, nothing of the console imported', () => {
@@ -351,7 +351,7 @@ test('the capsule’s numbers come from two looks at the browser’s own count',
   assert.match(body, /HEVC · 1080p60/);
   assert.equal((body.match(/–/g) ?? []).length, 3, 'FPS, Mbps and RTT wait for the browser');
   body = render(StatsCapsule, { props: { stats: second.stats, codec: 'HEVC · 1080p60' } }).body;
-  for (const shown of ['>60<', '>20.0<', '>4<', 'HEVC 1080p']) assert.ok(body.includes(shown), shown);
+  for (const shown of ['>60<', '>20.0<', '>4<', 'HEVC 1920 × 1080']) assert.ok(body.includes(shown), shown);
   assert.match(readFileSync(new URL('./src/play/PlayStatsCapsule.svelte', import.meta.url), 'utf8'), /font-variant-numeric: tabular-nums/);
 });
 
@@ -365,7 +365,7 @@ test('the dock holds every stream control, each one reachable by remote, and one
   const controls = body.match(/<button class="control[^"]*"[^>]*>/g) ?? [];
   assert.equal(controls.length, 6);
   assert.ok(controls.every((control) => control.includes('data-nav')), 'a remote reaches every control');
-  for (const label of ['Back to game', 'Full screen', 'Sound', 'Stats', 'Disconnect', 'Quit game']) assert.ok(body.includes(`>${label}<`), label);
+  for (const label of ['Back to game', 'Full screen', 'Sound', 'Stats', 'Leave', 'Quit game']) assert.ok(body.includes(`>${label}<`), label);
   assert.equal((body.match(/class="control[^"]*danger/g) ?? []).length, 1);
   assert.match(body, /class="control[^"]*danger[^>]*>(?:(?!<\/button>)[\s\S])*Quit game/);
   // Full screen, Sound and Stats say their state, in words and to a screen reader.
@@ -424,8 +424,8 @@ test('the pairing card shows the PIN a digit to a cell, and a spent PIN offers a
   assert.match(body, /Waiting for the PC…/);
   assert.match(body, /LG TV/);
   assert.doesNotMatch(body, /New PIN/);
-  body = render(PairCard, { props: { pin: '0427', name: 'LG TV', error: 'The PIN ran out before the PC confirmed it.', onretry() {} } }).body;
-  assert.match(body, /role="alert"[^>]*>The PIN ran out/);
+  body = render(PairCard, { props: { pin: '0427', name: 'LG TV', error: 'The PIN ran out before the PC confirmed it.', detail: 'pairing-expired', onretry() {} } }).body;
+  assert.match(body, /role="alert"[\s\S]*The PIN ran out[\s\S]*<details(?![^>]*open)[\s\S]*pairing-expired/);
   assert.match(body, /<button class="action[^"]*" data-nav[^>]*>New PIN/);
   assert.doesNotMatch(body, /Waiting for the PC/);
 });
@@ -504,7 +504,7 @@ test('a locked mouse keeps a cursor for game menus, and Play exits pointer lock 
   const openMenu = page.slice(page.indexOf('async function openMenu()'), page.indexOf('function closeMenu()'));
   assert.match(openMenu, /exitPointerLock\(\);[\s\S]*?stream\?\.releaseAll\(\);[\s\S]*?surfaceInput\.resetButtons\(\);/);
 
-  // Disconnect, quit, ended, blurred, Ctrl+Alt+Shift+Z, and destroy all exit pointer lock.
+  // Leave, quit, ended, blurred, Ctrl+Alt+Shift+Z, and destroy all exit pointer lock.
   const disconnect = page.slice(page.indexOf('function disconnect()'), page.indexOf('async function quit()'));
   assert.match(disconnect, /exitPointerLock\(\);/);
   const quit = page.slice(page.indexOf('async function quit()'), page.indexOf('function focusFirst()'));

@@ -19,6 +19,7 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.TestHosts;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.ui.StreamMenuModel.LiveBitrate;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -190,12 +191,15 @@ public class GameRateChangeTest {
             throw new AssertionError("the bitrate request never finished");
         }
 
-        // The bitrate dialog's Keep my bitrate.
-        static com.google.android.material.materialswitch.MaterialSwitch keepSwitch(AlertDialog dialog) {
-            List<View> found = new ArrayList<>();
-            collectSwitches(dialog.getWindow().getDecorView(), found);
-            assertEquals(1, found.size());
-            return (com.google.android.material.materialswitch.MaterialSwitch) found.get(0);
+        // A mode in the actual Control Center, in the same card as the one live slider.
+        View mode(LiveBitrate mode) {
+            if (!game.menuActions.streamMenuOpen()) game.showStreamMenu();
+            com.limelight.ui.StreamMenu menu = ReflectionHelpers.getField(game.menuActions, "streamMenuSheet");
+            assertNotNull(menu.reveal(com.limelight.ui.StreamMenu.Item.RATE_CHANGE));
+            View choice = menu.sheet().getWindow().getDecorView().findViewWithTag(mode);
+            assertNotNull("live bitrate choice " + mode, choice);
+            assertEquals(View.VISIBLE, choice.getVisibility());
+            return choice;
         }
 
         private static void collectSwitches(View view, List<View> found) {
@@ -224,6 +228,9 @@ public class GameRateChangeTest {
         AlertDialog dialog = h.openDialog();
         List<EditText> fields = Harness.fields(dialog);
         assertEquals(2, fields.size());
+        List<View> switches = new ArrayList<>();
+        Harness.collectSwitches(dialog.getWindow().getDecorView(), switches);
+        assertTrue("the precise dialog never duplicates the live choices", switches.isEmpty());
         assertEquals("50", fields.get(0).getText().toString());
         assertEquals("60", fields.get(1).getText().toString());
         fields.get(0).setText("30,5");
@@ -233,6 +240,23 @@ public class GameRateChangeTest {
         assertEquals(30_500, h.sent.get(0)[1]);
         assertEquals(90_000, h.sent.get(0)[2]);
         assertFalse(dialog.isShowing());
+    }
+
+    @Test
+    public void frameRateStaysEditableWhileTheBitrateIsAutomatic() {
+        h.prefs.rateChangeBitrate = true;
+        h.startStream(h.recording());
+        AlertDialog dialog = h.openDialog();
+        List<EditText> fields = Harness.fields(dialog);
+        assertFalse(fields.get(0).isEnabled());
+        assertTrue(fields.get(1).isEnabled());
+        fields.get(0).setText("22");
+        fields.get(1).setText("90");
+        Harness.send(dialog);
+        assertEquals(1, h.sent.size());
+        assertEquals(0, h.sent.get(0)[1]);
+        assertEquals(90_000, h.sent.get(0)[2]);
+        assertTrue(h.game.adaptation.isRateChangeBitrateOn());
     }
 
     @Test
@@ -644,12 +668,12 @@ public class GameRateChangeTest {
         h.game.adaptation.noteLinkLowered(status);
         assertNull("not again", ShadowToast.getLatestToast());
 
-        // A PC that took them: the stream menu's switch.
+        // A PC that took them offers Keep my bitrate in the Quality editor.
         h.startStream(h.recording());
         h.game.linkLoweredTold = false;
         h.game.adaptation.noteLinkLowered(status);
         told = ShadowToast.getTextOfLatestToast();
-        assertTrue(told, told.contains("18 Mbps") && told.contains("Control Center") && told.contains("Keep my bitrate"));
+        assertTrue(told, told.contains("18 Mbps") && told.contains("Control Center › Quality › Keep my bitrate"));
         // Not while the PC keeps this stream's bitrate.
         ShadowToast.reset();
         h.game.linkLoweredTold = false;
@@ -723,11 +747,14 @@ public class GameRateChangeTest {
     public void turningItOnFromTheMenuExplainsItAsTheSettingDoes() {
         h.prefs.rateChangeBitrate = true;
         h.startStream(h.recording());
-        ReflectionHelpers.callInstanceMethod(h.game.adaptation, "toggleAdaptiveBitrateFromMenu");
+        h.game.adaptation.chooseLiveBitrate(LiveBitrate.MANUAL);
         assertFalse((boolean) ReflectionHelpers.callInstanceMethod(h.game.adaptation, "isRateChangeBitrateOn"));
-        ReflectionHelpers.callInstanceMethod(h.game.adaptation, "toggleAdaptiveBitrateFromMenu");
+        h.game.adaptation.chooseLiveBitrate(LiveBitrate.AUTO);
         assertTrue((boolean) ReflectionHelpers.callInstanceMethod(h.game.adaptation, "isRateChangeBitrateOn"));
-        assertEquals(h.game.getString(R.string.summary_rate_change_bitrate), ShadowToast.getTextOfLatestToast());
+        String explanation = ShadowToast.getTextOfLatestToast();
+        assertEquals(h.game.getString(R.string.summary_rate_change_bitrate), explanation);
+        assertTrue(explanation, explanation.contains(h.game.getString(R.string.bitrate_mode_auto)));
+        assertFalse(explanation, explanation.contains("Adaptive bitrate"));
         h.runUntilAutomaticAsks();
         assertFalse(h.sent.isEmpty());
     }

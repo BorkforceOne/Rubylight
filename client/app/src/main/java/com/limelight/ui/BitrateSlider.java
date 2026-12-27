@@ -165,6 +165,11 @@ public final class BitrateSlider {
         bar.setPosition(progress(kbps, pyrowave));
     }
 
+    /** A previous answer must not move a newer step still under the player's finger or D-pad. */
+    static boolean editing(StepSlider bar) {
+        return bar.positionChangeListener() instanceof Settle settle && (settle.pending || settle.tracking);
+    }
+
     /** Ends a slider at this device's limit for mobile data; 0 leaves it as it is. */
     public static void limit(StepSlider bar, int limitKbps) {
         if (limitKbps <= 0) return;

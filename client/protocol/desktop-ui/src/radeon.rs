@@ -238,8 +238,8 @@ fn plain_field(words: &str) -> bool {
 
 fn field_title(field: &str) -> Option<&'static str> {
     Some(match field {
-        "min_fps" => en("Minimum FPS"),
-        "max_fps" => en("Maximum FPS"),
+        "min_fps" => en("Minimum fps"),
+        "max_fps" => en("Maximum fps"),
         "fps" => en("Frame rate"),
         "min_resolution" => en("Minimum resolution"),
         "sharpness" => en("Sharpness"),

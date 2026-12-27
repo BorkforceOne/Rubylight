@@ -81,6 +81,9 @@ pub struct State {
     pub tab: Module,
     /// The control that had the focus on a module's page.
     focus: Option<Id>,
+    /// The short first page and More each remember their own opener.
+    primary: bool,
+    other_focus: Option<Id>,
     open: bool,
     /// Focus was on the modules last frame: moving along them turns the page at once.
     on_tabs: bool,
@@ -100,6 +103,8 @@ impl Default for State {
         Self {
             tab: Module::Quick,
             focus: None,
+            primary: false,
+            other_focus: None,
             open: false,
             on_tabs: false,
             step: None,
@@ -124,6 +129,22 @@ impl State {
         self.open
     }
 
+    /// Keep a separate size and scroll position for each page and input density.
+    fn page_id(&self, sub_page: bool, close: bool) -> Id {
+        close_id().with((self.tab.key(), sub_page, self.primary, close))
+    }
+
+    /// The first page has the same side switch and footer as More, without the module rail.
+    pub fn set_primary(&mut self, ctx: &Context, primary: bool) {
+        if self.primary != primary {
+            self.primary = primary;
+            self.on_tabs = false;
+            self.horiz_from = None;
+            std::mem::swap(&mut self.focus, &mut self.other_focus);
+            self.restore_focus(ctx);
+        }
+    }
+
     /// A bumper (`LB`/`RB`) or trigger (`LT`/`RT`) steps to the next (`forward`) or previous module.
     pub fn request_step(&mut self, forward: bool) {
         self.step = Some(forward);
@@ -136,11 +157,10 @@ impl State {
 
     /// Shows `module` (a hotkey, a guest who joins) and clears stale focus from the one left behind.
     pub fn select(&mut self, ctx: &Context, module: Module) {
-        if self.tab != module {
-            self.tab = module;
-            self.focus = None;
-            surrender(ctx);
-        }
+        // An explicit shortcut starts at its action even if More last showed this module.
+        self.tab = module;
+        self.focus = None;
+        surrender(ctx);
     }
 
     /// A sub-page opened by a card was left: restore focus to that card.
@@ -218,18 +238,24 @@ fn close_id() -> Id {
     Id::unique("control-center-close")
 }
 
-/// How high a [`close`](set_close) dock is for the page shown; None for a roomy one.
+/// The current page's height, also used to hit-test the video beside the dock.
 fn close_height(ctx: &Context) -> Option<f32> {
-    let height = || ctx.data(|d| d.get_temp(close_id().with("height")));
-    is_close(ctx).then(|| height().unwrap_or(CLOSE_HEIGHT))
+    ctx.data(|d| d.get_temp(close_id().with("height")))
 }
 
-/// The dock is as high from now on as the page `of` needed when it was drawn last. A page that is new
-/// takes over the last one's height for a frame.
-fn close_for_page(ctx: &Context, of: Id) {
-    if let Some(needed) = ctx.data(|d| d.get_temp::<f32>(of)) {
-        ctx.data_mut(|d| d.insert_temp(close_id().with("height"), needed));
-    }
+/// Fit the dock around the short first page even on a TV or a touch screen. Only a
+/// [`close`](set_close) dock also shrinks the targets and fits each page inside More.
+fn close_for_page(ctx: &Context, of: Id, fit: bool) {
+    ctx.data_mut(|d| {
+        let height = close_id().with("height");
+        if fit {
+            // A new page takes over the last one's height for its first frame.
+            let needed = d.get_temp::<f32>(of).or_else(|| d.get_temp(height));
+            d.insert_temp(height, needed.unwrap_or(CLOSE_HEIGHT));
+        } else {
+            d.remove::<f32>(height);
+        }
+    });
 }
 
 /// The panel in `area`, and its content, clear of the edges and of what the device keeps there.
@@ -344,7 +370,7 @@ fn duo_geometry(
 pub struct Frame<'a> {
     /// The game, or the sub-page a card opened.
     pub title: &'a str,
-    /// Live compact telemetry (`FPS · ms · codec/HDR`), or where the sub-page belongs.
+    /// Live compact telemetry (`fps · ms · codec/HDR`), or where the sub-page belongs.
     pub line: &'a str,
     /// Optional live health indicator dot color (`[r, g, b]`) beside the telemetry line.
     pub telemetry_dot: Option<[u8; 3]>,
@@ -433,7 +459,7 @@ fn scrim_around(screen: Rect, side: Rect) -> Vec<Rect> {
 
 /// The game with the keys that step through the modules at its right, and the line of facts under it.
 /// Answers where it ends.
-fn header(ui: &mut Ui, g: &Geometry, frame: &Frame<'_>) -> f32 {
+fn header(ui: &mut Ui, g: &Geometry, frame: &Frame<'_>, rail: bool) -> f32 {
     /// Between the two triggers, and between them and the title.
     const HINT_GAP: f32 = 8.0;
     const DOT: f32 = 3.5;
@@ -442,7 +468,7 @@ fn header(ui: &mut Ui, g: &Geometry, frame: &Frame<'_>) -> f32 {
     let title_h = if g.compact { 26.0 } else { 28.0 };
     let middle = rect.top() + title_h / 2.0;
     let hint: Vec<Vec<Piece>> = match frame.input {
-        _ if frame.sub_page => Vec::new(),
+        _ if !rail => Vec::new(),
         InputSource::Pad(style) => {
             let (left, right) = triggers(style);
             vec![vec![Piece::Pill(left)], vec![Piece::Pill(right)]]
@@ -930,8 +956,11 @@ pub fn show(
         state.on_tabs = false;
     }
     let active_tab = state.tab;
-    let this_page = close_id().with((active_tab.key(), frame.sub_page));
-    close_for_page(ctx, this_page);
+    let rail = !frame.sub_page && !state.primary;
+    let close = is_close(ctx);
+    let fit = close || (state.primary && !frame.sub_page);
+    let this_page = state.page_id(frame.sub_page, close);
+    close_for_page(ctx, this_page, fit);
     let g = placed(ctx);
     // High contrast lets nothing of the video through, not even while the panel comes in.
     let opened = if high_contrast() {
@@ -997,7 +1026,7 @@ pub fn show(
             let arrival = transition::Arrival::start(ui, opened, slide);
             paint_panel(ui, g.panel.with_max_y(foot));
 
-            let mut header_bottom = header(ui, &g, frame);
+            let mut header_bottom = header(ui, &g, frame, rail);
             let sides_rect = frame.sides.map(|_| {
                 let rect = Rect::from_min_size(
                     pos2(g.content.left(), header_bottom + super::space::M),
@@ -1010,12 +1039,7 @@ pub fn show(
                 pos2(g.content.left(), header_bottom + super::space::M),
                 vec2(g.content.width(), track_height(modules.len(), g.compact)),
             );
-            let page_top = super::space::M
-                + if frame.sub_page {
-                    header_bottom
-                } else {
-                    track.bottom()
-                };
+            let page_top = super::space::M + if rail { track.bottom() } else { header_bottom };
             let footer_id = Id::unique("control-center-footer-height");
             // Until it has been drawn once: two rows of buttons.
             let two_rows = 2.0 * crate::menu_style::row_height(ui) + crate::menu_style::TILE_GAP;
@@ -1075,7 +1099,7 @@ pub fn show(
                         ..egui::style::ScrollStyle::thin()
                     };
                     let list = egui::ScrollArea::vertical()
-                        .id_salt(("control-center-page", active_tab.key(), frame.sub_page))
+                        .id_salt(("control-center-page", this_page))
                         // At high zoom even egui's 64-point minimum can cross into the footer.
                         .min_scrolled_height(0.0)
                         .auto_shrink(false)
@@ -1130,7 +1154,7 @@ pub fn show(
                 ctx.data_mut(|d| d.insert_temp(footer_id, used));
                 ctx.request_repaint();
             }
-            if let Some(page) = page_height.filter(|_| is_close(ctx)) {
+            if let Some(page) = page_height.filter(|_| fit) {
                 // Up to the page, the page with the footer at its end or under it, and the margin.
                 let page = if pinned {
                     page
@@ -1147,7 +1171,7 @@ pub fn show(
                     ctx.request_repaint();
                 }
             }
-            if !frame.sub_page {
+            if rail {
                 // Keep Left/Right inside the page cards from jumping diagonally up into the modules
                 // (nightjar#256: on 960x540 TV viewports, a module scores closer than the next card).
                 let allow_focus = state.on_tabs || !horiz_key;

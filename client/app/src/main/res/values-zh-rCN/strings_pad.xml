@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">手柄按键</string>
     <string name="pad_edit_auto_hide_desktop">在桌面串流时自动隐藏</string>
     <string name="pad_haptic_title">触觉反馈</string>
-    <string name="pad_haptic_inherit">默认</string>
+    <string name="pad_haptic_inherit">使用默认设置</string>
     <string name="pad_haptic_off">关闭</string>
     <string name="pad_haptic_light">轻</string>
     <string name="pad_haptic_medium">中</string>

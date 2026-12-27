@@ -6,6 +6,8 @@
 
 use std::ffi::c_void;
 
+#[cfg(target_os = "ios")]
+pub mod launcher;
 pub mod monitor;
 
 /// Live iOS/iPadOS display capabilities and safe-area geometry in logical points / physical pixels.

@@ -70,6 +70,9 @@ static WHEEL_UNIT_GEOM: LazyLock<[SectorUnitGeom; SECTOR_COUNT]> = LazyLock::new
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WheelToggles {
     pub controller_mouse_active: bool,
+    pub controller_mouse_available: bool,
+    pub screenshot_available: bool,
+    pub disconnect_quits: bool,
     pub virtual_keyboard_visible: bool,
     pub stats_overlay_visible: bool,
     pub dvr_available: bool,
@@ -111,7 +114,9 @@ pub fn shown<'a>(
             icon: Some(sector_icon(sector)),
             active: sector_active(sector, toggles),
             available: sector_available(sector, toggles),
-            leaving: sector.requires_countdown().then(|| tr(en("Disconnecting"))),
+            leaving: sector
+                .requires_countdown()
+                .then(|| sector_label(sector, toggles)),
             rows: 1,
         },
         Seat::Tile(id) => {
@@ -297,7 +302,7 @@ pub fn sector_label(sector: Sector, toggles: WheelToggles) -> &'static str {
         Sector::ControlCenter => tr(en("Control Center")),
         Sector::ControllerMouse => tr(en("Mouse")),
         Sector::VirtualKeyboard => tr(en("Keyboard")),
-        Sector::StatsOverlay => tr(en("Stats")),
+        Sector::StatsOverlay => tr(en("Overlay")),
         Sector::Screenshot => tr(en("Screenshot")),
         Sector::SaveClip => tr(en("Save clip")),
         Sector::MicMute => {
@@ -307,7 +312,8 @@ pub fn sector_label(sector: Sector, toggles: WheelToggles) -> &'static str {
                 tr(en("Mute mic"))
             }
         }
-        Sector::Disconnect => tr(en("Disconnect")),
+        Sector::Disconnect if toggles.disconnect_quits => tr(en("Quit game")),
+        Sector::Disconnect => tr(en("Leave")),
     }
 }
 
@@ -339,6 +345,9 @@ pub const fn sector_active(sector: Sector, toggles: WheelToggles) -> bool {
 /// Whether `sector` is currently available on this stream (e.g. `SaveClip` requires Stream DVR).
 pub const fn sector_available(sector: Sector, toggles: WheelToggles) -> bool {
     match sector {
+        Sector::ControllerMouse => toggles.controller_mouse_available,
+        Sector::Screenshot => toggles.screenshot_available,
+        Sector::MicMute => toggles.mic_available,
         Sector::SaveClip => toggles.dvr_available,
         _ => true,
     }
@@ -762,7 +771,7 @@ pub fn draw(ctx: &Context, view: &View<'_>) -> Action {
                     ui,
                     chosen
                         .and_then(|shown| shown.leaving)
-                        .unwrap_or_else(|| tr(en("Disconnecting"))),
+                        .unwrap_or_else(|| tr(en("Leave"))),
                     semibold(sub_size),
                     pal.hub_title_ink,
                     hub_text_w,
@@ -866,7 +875,7 @@ pub fn draw(ctx: &Context, view: &View<'_>) -> Action {
                             / 1000.0
                     );
                     let leaving = chosen.and_then(|shown| shown.leaving);
-                    let leaving = leaving.unwrap_or_else(|| tr(en("Disconnecting")));
+                    let leaving = leaving.unwrap_or_else(|| tr(en("Leave")));
                     format!("{leaving}, {secs}")
                 } else if let Some(shown) = chosen {
                     shown.label.to_owned()
@@ -1144,6 +1153,25 @@ mod tests {
 
     /// The usual eight look as before: the same words, icons and dots, on one line each.
     #[test]
+    fn a_quit_on_leave_countdown_names_the_game_and_unavailable_actions_are_dimmed() {
+        let toggles = WheelToggles {
+            disconnect_quits: true,
+            ..WheelToggles::default()
+        };
+        let exit = shown(Seat::Action(Sector::Disconnect), toggles, |_| true);
+        assert_eq!(exit.label, tr("Quit game"));
+        assert_eq!(exit.leaving, Some(exit.label));
+        for sector in [
+            Sector::ControllerMouse,
+            Sector::Screenshot,
+            Sector::SaveClip,
+            Sector::MicMute,
+        ] {
+            assert!(!sector_available(sector, toggles));
+        }
+    }
+
+    #[test]
     fn the_usual_places_show_the_wheels_own_actions() {
         crate::theme::own_palette();
         let toggles = WheelToggles {
@@ -1240,6 +1268,9 @@ mod tests {
                 now_ms: 1_650,
                 places: usual(WheelToggles {
                     controller_mouse_active: false,
+                    controller_mouse_available: true,
+                    screenshot_available: true,
+                    disconnect_quits: false,
                     virtual_keyboard_visible: false,
                     stats_overlay_visible: true,
                     dvr_available: true,

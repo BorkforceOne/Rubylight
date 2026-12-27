@@ -322,6 +322,7 @@ mod tests {
             join: false,
             joined: false,
             confirm_replace: false,
+            pause_and_play: None,
             network: crate::network::Network::default(),
             host_link_mbps: 0,
             pace: None,

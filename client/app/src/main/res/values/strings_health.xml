@@ -51,12 +51,12 @@
     <string name="doctor_stage_packetize">Packetizing</string>
     <string name="doctor_stage_send">Sending</string>
     <string name="doctor_remedy_bitrate">Lower bitrate to %1$s Mbps (this stream)</string>
-    <string name="doctor_remedy_resolution">Lower resolution to %1$d×%2$d (this stream)</string>
+    <string name="doctor_remedy_resolution">Lower resolution to %1$d × %2$d (this stream)</string>
     <string name="doctor_undo_bitrate">Undo: back to %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Undo: back to %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Undo: back to %1$d × %2$d</string>
     <string name="doctor_host_only">Host device only: the device that started this stream can apply these fixes.</string>
-    <string name="doctor_resize_not_sent">The stream could not change to %1$d×%2$d. Nothing was changed.</string>
-    <string name="doctor_resize_kept">The PC kept the stream’s size instead of %1$d×%2$d. Nothing was changed.</string>
+    <string name="doctor_resize_not_sent">The stream could not change to %1$d × %2$d. Nothing was changed.</string>
+    <string name="doctor_resize_kept">The PC kept the stream’s size instead of %1$d × %2$d. Nothing was changed.</string>
     <string name="doctor_host_unread">The PC’s own measurements could not be read: %1$s</string>
     <string name="doctor_advice_wifi">Use a cable, or a less busy 5 or 6 GHz Wi-Fi channel.</string>
     <string name="doctor_advice_scans">Stalls came about every %1$s: background Wi-Fi scans on this device or the PC cause a rhythm like this.</string>

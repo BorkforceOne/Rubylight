@@ -62,12 +62,12 @@
 
 <WorkSection title="Idle policy" meta={dirty ? 'Unsaved change' : idlePolicySummary(saved)} attention={dirty}>
   <p class="intro">
-    Choose what happens after the last device disconnects or stays idle. By default, workstation applications and layout stay preserved indefinitely.
+    Choose what happens after the last device disconnects or stays idle. By default, Work applications and layout stay preserved indefinitely.
   </p>
 
   <form class="idle-form" onsubmit={handleSubmit}>
     <Choices
-      legend="Workstation idle behavior"
+      legend="Work idle behavior"
       hideLegend
       choices={IDLE_MODE_OPTIONS.map((option) => ({ ...option, tag: option.recommended ? 'Default' : undefined }))}
       value={draft.mode}
@@ -78,7 +78,7 @@
     {#if draft.mode !== 'preserve'}
       <div class="row">
         <label for={timeoutId}>
-          {draft.mode === 'auto_detach' ? 'Detach idle attachments after (minutes)' : 'End detached workstation after (minutes)'}
+          {draft.mode === 'auto_detach' ? 'Detach idle attachments after (minutes)' : 'End detached Work after (minutes)'}
         </label>
         <input
           id={timeoutId}
@@ -99,7 +99,7 @@
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
         <p id="{lockId}-hint" class="lock-hint">
-          Disconnects devices from the workstation when someone locks this PC. An automatic lock after
+          Disconnects devices from the private desktop when someone locks this PC. An automatic lock after
           idle time disconnects nobody.
         </p>
       </div>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Vòng tròn nhanh khi giữ Start</string>
-    <string name="summary_gamepad_radial_wheel">Giữ Start khoảng 0,4 giây để mở vòng tròn nhanh 8 vùng cho Trung tâm điều khiển, chuột, bàn phím, chuyển HUD, chụp màn hình, lưu clip, tắt tiếng mic và ngắt kết nối có thể hủy. Nhấn ngắn Start vẫn gửi tới game, không thêm độ trễ khi tắt.</string>
+    <string name="summary_gamepad_radial_wheel">Giữ Start khoảng 0,4 giây để mở phím tắt của Trung tâm điều khiển. Thả ra để chạy thao tác đã chọn. Nhấn nhanh vẫn gửi lệnh đến trò chơi.</string>
     <string name="radial_wheel_control_center">Trung tâm\nđiều khiển</string>
     <string name="radial_wheel_mouse">Chuột</string>
     <string name="radial_wheel_keyboard">Bàn phím</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Tắt micrô</string>
     <string name="radial_wheel_mic_unmute">Bật\nmicrô</string>
     <string name="radial_wheel_save_clip">Lưu clip</string>
-    <string name="radial_wheel_disconnect">Ngắt kết nối</string>
+    <string name="radial_wheel_disconnect">Rời đi</string>
     <string name="radial_wheel_cancel">Hủy</string>
     <string name="radial_wheel_release_to_run">Thả Start để chạy</string>
     <string name="radial_wheel_flick_hint">Gạt cần analog hoặc D-pad</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Chi tiết</string>
     <string name="hud_style_classic">Cổ điển</string>
     <string name="hud_metrics_heading">Chỉ số hiển thị</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Thời gian giải mã (ms)</string>
     <string name="hud_metric_bitrate">Tốc độ bit</string>
     <string name="hud_metric_rtt_loss">RTT &amp; mất khung hình</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Không khả dụng</string>
     <string name="wheel_places_title">Các vị trí trên vòng tròn</string>
     <string name="wheel_places_summary">Chọn nội dung cho từng vị trí trong tám vị trí: một thao tác của vòng tròn, một phím tắt có sẵn như Alt+Tab, một ô của Trung tâm điều khiển, một phím tắt đã lưu hoặc không có gì.</string>
-    <string name="wheel_places_help">Chọn một vị trí, rồi chọn việc nó thực hiện. Ngắt kết nối và Thoát trò chơi luôn đếm ngược hai giây trước, để bạn vẫn có thể hủy.</string>
-    <string name="wheel_places_last_way_out">Vòng tròn luôn giữ một vị trí cho Trung tâm điều khiển hoặc Ngắt kết nối.</string>
+    <string name="wheel_places_help">Chọn một vị trí, rồi chọn việc nó thực hiện. Rời đi và Thoát trò chơi luôn đếm ngược hai giây trước, để bạn vẫn có thể hủy.</string>
+    <string name="wheel_places_last_way_out">Vòng tròn luôn giữ một vị trí cho Trung tâm điều khiển hoặc Rời đi.</string>
     <string name="wheel_places_windows">Gợi ý cho Windows</string>
     <string name="wheel_places_actions">Thao tác của vòng tròn</string>
     <string name="wheel_places_built_in">Phím tắt có sẵn</string>

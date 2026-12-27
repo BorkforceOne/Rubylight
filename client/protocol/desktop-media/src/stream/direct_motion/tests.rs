@@ -751,6 +751,67 @@ mod pad_jitter_tests {
 }
 
 #[test]
+fn idle_discovery_survives_a_present_and_runs_once_under_the_poll_barrier() {
+    let poller = Poller {
+        state: Arc::default(),
+        thread: None,
+    };
+    poller.discover();
+    poller.discover();
+    poller.set(true);
+    poller.set(false);
+    assert!(lock(&poller.state.0).discover);
+    let barrier = PollBarrier::new();
+    let mut scans = 0;
+    poll_loop(
+        &poller.state,
+        &AtomicU64::new(0),
+        &barrier,
+        || {
+            assert_eq!(lock(&barrier.state).in_update, 1);
+            scans += 1;
+            None
+        },
+        |_| {
+            let mut state = lock(&poller.state.0);
+            assert!(!state.polling && !state.discover);
+            state.quit = true;
+        },
+    );
+    assert_eq!(scans, 1);
+}
+
+#[test]
+fn idle_discovery_respects_usb_suspension_and_shutdown() {
+    for quit in [false, true] {
+        let state = (
+            Mutex::new(PollState {
+                discover: true,
+                quit,
+                ..Default::default()
+            }),
+            Condvar::new(),
+        );
+        let barrier = PollBarrier::new();
+        if !quit {
+            barrier.begin_suspend();
+        }
+        poll_loop(
+            &state,
+            &AtomicU64::new(0),
+            &barrier,
+            || panic!("controller scan during teardown"),
+            |_| {
+                assert!(!quit);
+                let mut state = lock(&state.0);
+                assert!(!state.discover);
+                state.quit = true;
+            },
+        );
+    }
+}
+
+#[test]
 fn poll_barrier_waits_for_inflight_update_and_blocks_reentry() {
     use std::sync::mpsc;
     use std::time::Duration;
@@ -758,7 +819,7 @@ fn poll_barrier_waits_for_inflight_update_and_blocks_reentry() {
     let state = Arc::new((
         Mutex::new(PollState {
             polling: true,
-            quit: false,
+            ..Default::default()
         }),
         Condvar::new(),
     ));

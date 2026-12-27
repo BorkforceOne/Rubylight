@@ -127,7 +127,7 @@ test('/play size/rate helpers derive 720p-4K & 30-120 fps options and persist to
   ];
 
   const sizes = playPicture.sizeOptionsFor(options, 'hevc');
-  assert.deepEqual(sizes.map((s) => s.label), ['720p', '1080p', '1440p', '4K']);
+  assert.deepEqual(sizes.map((s) => s.label), ['1280 × 720', '1920 × 1080', '2560 × 1440', '3840 × 2160']);
   assert.deepEqual(sizes.map((s) => s.id), ['1280x720', '1920x1080', '2560x1440', '3840x2160']);
 
   const rates1080 = playPicture.rateOptionsFor(options, { codec: 'hevc', width: 1920, height: 1080, fps: 60 });
@@ -191,10 +191,10 @@ test('/play size/rate helpers derive 720p-4K & 30-120 fps options and persist to
   }).body;
   assert.match(dockHtml, /aria-label="Resolution"/);
   assert.match(dockHtml, /aria-label="Frame rate"/);
-  assert.match(dockHtml, />720p</);
-  assert.match(dockHtml, />1080p</);
-  assert.match(dockHtml, />1440p</);
-  assert.match(dockHtml, />4K</);
+  assert.match(dockHtml, />1280 × 720</);
+  assert.match(dockHtml, />1920 × 1080</);
+  assert.match(dockHtml, />2560 × 1440</);
+  assert.match(dockHtml, />3840 × 2160</);
   assert.match(dockHtml, />30 fps</);
   assert.match(dockHtml, />120 fps</);
   assert.match(dockHtml, /type="range"[^>]*data-nav[^>]*aria-label="Stream volume"/);
@@ -508,7 +508,7 @@ test('1-click Copy diagnostics formats metrics cleanly with ZERO IDs, tokens, or
   });
   assert.equal(
     full,
-    'Rubylight stream diagnostics | Stream: HEVC 1920×1080 @ 60 fps | FPS: 60 | Bitrate: 18.4 Mbps | RTT: 4 ms | Loss: 0.2% | Decode: 3.1 ms | Dropped: 0',
+    'Rubylight stream diagnostics | Stream: HEVC 1920 × 1080 @ 60 fps | fps: 60 | Bitrate: 18.4 Mbps | RTT: 4 ms | Loss: 0.2% | Decode: 3.1 ms | Dropped: 0',
   );
   assert.doesNotMatch(full, /token|secret|clientId|sessionId|192\.168|http/i);
 
@@ -521,7 +521,7 @@ test('1-click Copy diagnostics formats metrics cleanly with ZERO IDs, tokens, or
   });
   assert.equal(
     sparse,
-    'Rubylight stream diagnostics | Stream: H.264 1280×720 @ 30 fps | FPS: – | Bitrate: – Mbps | RTT: – ms',
+    'Rubylight stream diagnostics | Stream: H.264 1280 × 720 @ 30 fps | fps: – | Bitrate: – Mbps | RTT: – ms',
   );
 
   const capsuleHtml = render(PlayStatsCapsule, {

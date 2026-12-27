@@ -281,7 +281,8 @@ public class PairingCinemaSheetTest {
     public void aFailureStandsWhereThePinStoodInTheDangerColourWithTryAgain() {
         try (var controller = Robolectric.buildActivity(MotionTest.Screen.class).setup().visible()) {
             int[] retried = {0};
-            AlertDialog dialog = PairingCinemaSheet.showFailure(controller.get(), "Pair with PC", "The PIN was wrong.", () -> retried[0]++);
+            String explanation = "The PIN was wrong. The PC refused the code.\nCode 403";
+            AlertDialog dialog = PairingCinemaSheet.showFailure(controller.get(), "Pair with PC", explanation, () -> retried[0]++);
             idle();
             assertTrue(dialog.isShowing());
             assertEquals(Gravity.BOTTOM, dialog.getWindow().getAttributes().gravity & Gravity.VERTICAL_GRAVITY_MASK);
@@ -290,7 +291,15 @@ public class PairingCinemaSheetTest {
             assertEquals(MaterialColors.getColor(reason, androidx.appcompat.R.attr.colorError), reason.getCurrentTextColor());
             assertNotEquals(MaterialColors.getColor(reason, com.google.android.material.R.attr.colorOnSurface), reason.getCurrentTextColor());
             assertEquals(controller.get().getString(R.string.pair_try_again), dialog.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
-            assertEquals(View.VISIBLE, dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getVisibility());
+            assertNotEquals(View.VISIBLE, dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getVisibility());
+            assertNotEquals(View.VISIBLE, dialog.getButton(AlertDialog.BUTTON_NEUTRAL).getVisibility());
+            View details = dialog.findViewById(R.id.conn_error_details);
+            assertTrue(details.isFocusable());
+            details.performClick();
+            assertEquals(explanation, reason.getText().toString());
+            details.performClick();
+            assertEquals("The PIN was wrong.", reason.getText().toString());
+            assertEquals(0, retried[0]);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             idle();
             assertEquals(1, retried[0]);

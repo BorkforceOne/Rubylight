@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">Avanzado</string>
-    <string name="settings_advanced_summary">Decodificación, compatibilidad y carátulas</string>
+    <string name="settings_section_advanced">Experto</string>
+    <string name="settings_advanced_summary">Códec de vídeo, decodificación y compatibilidad</string>
     <string name="settings_section_debug">Depuración</string>
     <string name="settings_debug_summary">Diagnóstico y solución de problemas</string>
     <string name="settings_custom">Personalizado</string>

@@ -34,6 +34,8 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct Dvr {
     last_id: u32,
+    /// Only ids confirmed by this stream. No titles or wall clocks are needed to identify them.
+    saved: Vec<String>,
     /// The latest state, asked at the start and pushed by the host on every change.
     state: Option<HostState>,
     /// The request waiting on its answer, and when it went.
@@ -69,7 +71,29 @@ impl Dvr {
     /// Takes a clip result; the toast it shows.
     pub fn clip(&mut self, clip: &ClipResult) -> String {
         let op = self.answered(clip.request_id);
+        if clip.outcome == rubylight_protocol::stream_dvr::Outcome::Saved
+            && nightjar_core::http::native_api::dvr::valid_clip_id(&clip.clip_id)
+            && !self.saved.contains(&clip.clip_id)
+        {
+            if self.saved.len() == 12 {
+                self.saved.remove(0);
+            }
+            self.saved.push(clip.clip_id.clone());
+        }
         result_text(clip, op == Some(Op::StopRecord))
+    }
+
+    /// Saving a replay can overlap the recording. The host reports Recording in that case.
+    fn finishing(&self) -> usize {
+        let pending = self
+            .pending
+            .filter(|(_, _, at)| at.elapsed() < ANSWER)
+            .map(|(_, op, _)| op);
+        let state = self.state.map(|s| s.state);
+        let recording = state == Some(State::Recording)
+            || matches!(pending, Some(Op::StartRecord | Op::StopRecord));
+        let replay = state == Some(State::Saving) || pending == Some(Op::SaveClip);
+        usize::from(recording) + usize::from(replay)
     }
 
     /// A request that could not be sent frees its entry; the toast says so.
@@ -166,6 +190,13 @@ fn buffered(secs: u16) -> String {
 }
 
 impl Streaming {
+    /// Confirmed saves and the number of clips that may still be finishing on the PC.
+    pub fn recent_clips(&self) -> Option<(&[String], usize)> {
+        let dvr = self.dvr.as_ref()?;
+        let finishing = dvr.finishing();
+        (finishing > 0 || !dvr.saved.is_empty()).then_some((&dvr.saved, finishing))
+    }
+
     /// Asks the host for its DVR state once the stream runs.
     pub(super) fn dvr_start(&mut self) {
         if self.dvr.is_some() {

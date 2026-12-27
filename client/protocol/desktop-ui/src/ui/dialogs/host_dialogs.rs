@@ -2,7 +2,38 @@
 
 use super::*;
 
+#[cfg(any(target_os = "ios", test))]
+fn touch_menu(
+    target: u64,
+    title: &str,
+    rows: &[MenuRow],
+    show: crate::platform_hooks::GameSheet,
+) -> Option<MenuOutcome> {
+    // A row that becomes unavailable while UIKit dismisses its sheet must never run
+    // the action now at the same index. Leave more complex rows to the common menu.
+    if rows
+        .iter()
+        .any(|row| row.blocked.is_some() || row.submenu.is_some())
+    {
+        return None;
+    }
+    let labels: Vec<_> = rows
+        .iter()
+        .map(|row| (tr(row.label), row.destructive))
+        .collect();
+    let identity = egui::util::hash((target, title, &labels));
+    match show(identity, title, &labels, tr("Cancel"))? {
+        MenuOutcome::Chosen(i) if i >= rows.len() => Some(MenuOutcome::Dismissed),
+        outcome => Some(outcome),
+    }
+}
+
 impl Launcher {
+    #[cfg(any(target_os = "ios", test))]
+    pub fn uses_touch_menus(&self) -> bool {
+        self.ios && self.input_source == crate::input_source::InputSource::None
+    }
+
     pub(super) fn draw_host_dialog(
         &mut self,
         ctx: &egui::Context,
@@ -245,16 +276,36 @@ impl Launcher {
                                 }),
                             GameTarget::Library { .. } => None,
                         };
-                        let (outcome, took) = popover(
-                            ctx,
-                            "game-menu",
-                            self.menu_anchor,
-                            &title,
-                            None,
-                            &rows,
-                            None,
-                            PopoverOptions::first(focus_first, target),
-                        );
+                        #[cfg(any(target_os = "ios", test))]
+                        let native = if self.uses_touch_menus() {
+                            touch_menu(
+                                egui::util::hash((game, running_target(host), target)),
+                                &title,
+                                &rows,
+                                crate::platform_hooks::hooks().game_sheet,
+                            )
+                        } else {
+                            None
+                        };
+                        #[cfg(not(any(target_os = "ios", test)))]
+                        let native = None;
+                        let (outcome, took) = if let Some(result) = native {
+                            if result == MenuOutcome::Open {
+                                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                            }
+                            (result, true)
+                        } else {
+                            popover(
+                                ctx,
+                                "game-menu",
+                                self.menu_anchor,
+                                &title,
+                                None,
+                                &rows,
+                                None,
+                                PopoverOptions::first(focus_first, target),
+                            )
+                        };
                         focused = took;
                         match outcome {
                             MenuOutcome::Chosen(n) => {
@@ -885,5 +936,33 @@ impl Launcher {
         }
         flow.focused |= focused;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_sheet_keeps_quit_destructive_and_rejects_stale_choices() {
+        let mut rows = vec![
+            GameAction::Play.row(false, false),
+            GameAction::End.row(false, false),
+        ];
+        let choice = touch_menu(1, "Game", &rows, |_, title, labels, cancel| {
+            assert_eq!(title, "Game");
+            assert_eq!(labels, &[(tr("Play"), false), (tr("Quit game"), true)]);
+            assert_eq!(cancel, tr("Cancel"));
+            Some(MenuOutcome::Chosen(1))
+        });
+        assert_eq!(choice, Some(MenuOutcome::Chosen(1)));
+        rows.pop();
+        let stale = touch_menu(1, "Game", &rows, |_, _, _, _| Some(MenuOutcome::Chosen(1)));
+        assert_eq!(stale, Some(MenuOutcome::Dismissed));
+        rows[0].blocked = Some("offline");
+        assert_eq!(
+            touch_menu(1, "Game", &rows, |_, _, _, _| unreachable!()),
+            None
+        );
     }
 }

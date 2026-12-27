@@ -233,9 +233,13 @@ impl<'a> App<'a> {
     }
 
     fn quit_app(&mut self, host: u64) {
-        if let Some(uuid) = self.uuid_of(host) {
+        if let Some(uuid) = self.uuid_of(host)
+            && let Some(info) = self.model.get(host).and_then(|pc| pc.info.as_ref())
+        {
+            self.hosts.quit_app(&uuid, info);
             self.toast(tr("Closing the game on the PC…").to_owned());
-            self.hosts.quit_app(&uuid);
+        } else {
+            self.running_app_changed();
         }
     }
 
@@ -301,8 +305,19 @@ impl<'a> App<'a> {
                 },
             ),
             Command::ControlAction { host, app } => self.control_action(host, app),
+            Command::PauseAndPlay => {
+                if let Some((spec, Some(pause))) = self.pending_replace.take() {
+                    self.launch_with(
+                        spec.host,
+                        spec.app,
+                        LaunchIntent::default(),
+                        None,
+                        Some(pause),
+                    );
+                }
+            }
             Command::ConfirmReplace => {
-                if let Some(mut spec) = self.pending_replace.take() {
+                if let Some((mut spec, _)) = self.pending_replace.take() {
                     spec.intent.confirm_replace = true;
                     spec.intent.ask_first = false;
                     self.launch(spec.host, spec.app, spec.intent);
@@ -467,6 +482,13 @@ impl<'a> App<'a> {
             }
             Command::CancelWake => self.waking.end(),
             Command::Refresh(host) | Command::ReadAppsAgain(host) => {
+                // A missing game's old entry must not stay playable during the new read.
+                if matches!(command, Command::ReadAppsAgain(_))
+                    && let Some(pc) = self.model.get_mut(host)
+                {
+                    pc.apps = Apps::Loading;
+                    pc.native.full_at = None;
+                }
                 if let Some(uuid) = self.uuid_of(host) {
                     self.hosts.refresh(&uuid);
                 }
@@ -506,7 +528,18 @@ impl<'a> App<'a> {
                 self.save_settings();
                 self.pads.configure(&self.launcher.settings);
                 self.pads_view = self.pads.view();
-                self.tip_due.now = true;
+                if self.launcher.settings.stream_tips {
+                    self.tip_due.now = true;
+                } else {
+                    self.launcher.tip = None;
+                    let records = self.model.list.iter_mut().map(|host| &mut host.record);
+                    if let Err(error) = self
+                        .hosts
+                        .save_and_reload(|| self.store.disable_tips(records))
+                    {
+                        self.save_failed("stream tips", &error);
+                    }
+                }
             }
             Command::Tip(action) => self.tip_action(action),
             Command::ControllerSettings => {
@@ -650,6 +683,7 @@ impl<'a> App<'a> {
             | Command::SetSignIn(_)
             | Command::SetGameInfoKeys(_)
             | Command::WantFacts(_)
+            | Command::StoreFacts { .. }
             | Command::PinPassed
             | Command::PinCancelled => {}
             // No browser to open a page in: its address, to open elsewhere.
@@ -926,7 +960,7 @@ impl<'a> App<'a> {
     }
 
     pub(super) fn launch(&mut self, host: u64, app_id: i32, intent: LaunchIntent) {
-        self.launch_with(host, app_id, intent, None);
+        self.launch_with(host, app_id, intent, None, None);
     }
 
     /// [`Self::launch`], or with `recovery` the automatic way back into a stream that dropped.
@@ -936,6 +970,7 @@ impl<'a> App<'a> {
         app_id: i32,
         intent: LaunchIntent,
         recovery: Option<Recovery>,
+        pause: Option<Box<stream::PauseStart>>,
     ) {
         if self.connecting.is_some() || self.running.is_some() {
             return;
@@ -977,8 +1012,12 @@ impl<'a> App<'a> {
         let saved_kbps = options.bitrate_kbps;
         if let Some(recovery) = &recovery {
             recovery.keep_bitrate(&mut options);
+            if recovery.backoff.video_tried() {
+                options.simplify_picture(&settings);
+            }
         }
-        self.tip_due.temporary_bitrate = options.bitrate_kbps != saved_kbps;
+        self.tip_due.temporary_settings =
+            options.bitrate_kbps != saved_kbps || options.hides_picture_choice(&settings);
         let recovering = recovery.is_some();
         // Chosen on another device: the TV has no PyroWave decoder, and says so (below).
         let pyrowave = settings.codec.is_pyrowave();
@@ -1042,19 +1081,30 @@ impl<'a> App<'a> {
                 intent,
             },
             recovering,
+            guarded: pause.is_some(),
             wants_controller,
             mode: settings_line((width, height, fps, bitrate_kbps)),
             pending_events: Vec::new(),
         });
+        let auto_rate = settings.bitrate_kbps == 0
+            && !settings.lower_bitrate.keeps()
+            && !pyrowave
+            && !recovering
+            && !intent.join_running
+            && app.role(false) == AppRole::Stream;
         let request = stream::Request {
             session_id,
             uuid: uuid.clone(),
+            auto_rate,
+            measured: (auto_rate && self.launcher.settings.stream_tips)
+                .then(|| (self.store.dir().to_owned(), h.record.server_id().to_owned())),
             address: endpoint.address,
             http_port: endpoint.port,
             app,
             options,
             gamepad_mask: self.pads.launch_mask(),
             intent,
+            pause,
             names_other_device,
             recovery: recovery.map(|r| r.backoff),
         };
@@ -1123,7 +1173,7 @@ fn older_limit() -> Option<crate::decoder_limit::Limit> {
 /// What a dropped stream takes along into its automatic reconnect.
 pub(super) struct Recovery {
     pub(super) backoff: Backoff,
-    /// The bitrate the stream had, which the player may have changed in it.
+    /// The bitrate the stream had, or zero to use the setting that Undo just restored.
     pub(super) bitrate_kbps: u32,
     pub(super) bitrate_automatic: bool,
 }
@@ -1132,6 +1182,9 @@ impl Recovery {
     /// The stream comes back with the bitrate it had, and with who chose it: the limit of an older
     /// TV ([`StreamOptions::limit_to_legacy`]) looks at both once more when it connects.
     pub(super) fn keep_bitrate(&self, options: &mut StreamOptions) {
+        if self.bitrate_kbps == 0 {
+            return;
+        }
         options.bitrate_kbps = self.bitrate_kbps;
         options.bitrate_automatic = self.bitrate_automatic;
     }

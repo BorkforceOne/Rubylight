@@ -14,6 +14,7 @@
 //!
 //! Lock order: the session mutex is outermost. Nothing calls into it while
 //! holding `sessions`, `current_app` or `app_display`.
+use crate::nvhttp::QuitTarget;
 use crate::state::{Host, app_identity};
 use butterpollo_session::{
     native::{self, SessionSnapshot},
@@ -21,7 +22,7 @@ use butterpollo_session::{
     session_state::{Facts, Journal, Machine, Outcome, Plan, Refusal},
     state::App,
 };
-use rubylight_native_api::session::{SessionApp, State};
+use rubylight_native_api::session::{GameTarget, SessionApp, State};
 #[cfg(test)]
 use std::sync::mpsc;
 use std::{
@@ -30,6 +31,13 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError},
     time::Duration,
 };
+
+/// A legacy request is bound when it arrives. A new client can also
+/// name the precise launch it had on screen when the player confirmed.
+pub(crate) enum CloseGame<'a> {
+    Received(&'a QuitTarget),
+    Confirmed(&'a GameTarget),
+}
 
 /// The session journal in the profile directory. It exists only while a
 /// session does, so one found at startup means the host stopped mid-session.
@@ -515,14 +523,19 @@ impl Host {
         // and stop the app it streamed, so later launches are not blocked
         // forever. The session machine settles when the wedged teardown's
         // guard eventually drops; a launch can take over meanwhile.
-        // `RunningApp` carries no launch id (its generation is a fresh uuid
-        // per app launch), so a reaped session cannot be matched to the
-        // app by id. What can be checked, immediately before stopping, is
-        // that the app is still the one that was running when the reap
-        // happened and that no live session (a launch that took over while
+        // The registry excludes streams retired with a previous game. Also
+        // check immediately before stopping that this is the game that was
+        // running when the reap happened, has not been parked and restored
+        // in between, and that no live session (a launch that took over while
         // the teardown was wedged) claims it: stopping either would kill a
         // new launch's game. The reaped ids are logged either way.
-        let before = locked(&self.current_app).as_ref().map(app_identity);
+        let (before, returns) = {
+            let current = locked(&self.current_app);
+            (
+                current.as_ref().map(app_identity),
+                self.quick_suspend.returns(),
+            )
+        };
         let stuck =
             locked(&self.sessions).reap_stuck_teardown(TEARDOWN_MAX_AGE, std::time::Instant::now());
         if !stuck.is_empty() {
@@ -533,7 +546,7 @@ impl Host {
             let sessions = stuck.join(",");
             if let Err(error) = std::thread::Builder::new()
                 .name("wedged-teardown-reap".into())
-                .spawn(move || h.stop_reaped_teardown(stuck, before))
+                .spawn(move || h.stop_reaped_teardown(stuck, before, returns))
             {
                 tracing::error!(
                     %error,
@@ -568,7 +581,12 @@ impl Host {
     /// Finish reaping a wedged stream teardown under `launch_transition` so a
     /// concurrent `/launch` or `/resume` that replaced or claimed the running
     /// app is never torn down beneath it.
-    fn stop_reaped_teardown(&self, stuck: Vec<String>, before: Option<crate::state::AppIdentity>) {
+    fn stop_reaped_teardown(
+        &self,
+        stuck: Vec<String>,
+        before: Option<crate::state::AppIdentity>,
+        returns: u64,
+    ) {
         let _transition = locked(&self.launch_transition);
         if self.stop.load(std::sync::atomic::Ordering::Acquire) {
             return;
@@ -590,7 +608,7 @@ impl Host {
                     || sessions.pending.values().any(|p| p.live())
             }
         };
-        if before != now_app {
+        if before != now_app || self.quick_suspend.returns() != returns {
             tracing::warn!(
                 sessions = %stuck.join(","),
                 "wedged stream teardown reaped, but the running app changed before it could be stopped; leaving the new app alone"
@@ -614,6 +632,14 @@ impl Host {
     /// does nothing.
     pub fn disconnect_session(&self, caller: Option<&str>) -> Result<Outcome, Refusal> {
         let _transition = self.transition()?;
+        self.disconnect_session_locked(caller)
+    }
+
+    /// The caller holds the launch transition through any second-screen cleanup.
+    pub(crate) fn disconnect_session_locked(
+        &self,
+        caller: Option<&str>,
+    ) -> Result<Outcome, Refusal> {
         let owner = self.with_session(|machine, _, _| {
             owned_by(machine, caller)?;
             Ok::<_, Refusal>(match machine.plan_disconnect()? {
@@ -636,6 +662,67 @@ impl Host {
     /// runs.
     pub fn end_session(&self, caller: Option<&str>) -> Result<Outcome, Refusal> {
         let _transition = self.transition()?;
+        self.end_session_locked(caller)
+    }
+
+    /// The caller holds the launch transition through any second-screen cleanup.
+    pub(crate) fn end_session_locked(&self, caller: Option<&str>) -> Result<Outcome, Refusal> {
+        self.end_session_with(caller, |owner| {
+            let canceled = locked(&self.sessions).stop_role(Role::Stream, Some(owner));
+            drop(canceled);
+        })
+    }
+
+    /// The caller holds the launch transition. A separate game can take over
+    /// the device's stream without changing the PC's foreground game.
+    pub(crate) fn restore_pc_locked(
+        &self,
+        caller: &str,
+        target: &GameTarget,
+    ) -> Result<Outcome, Refusal> {
+        self.settle_move();
+        self.confirmed_game(caller, target)?;
+        if self.claimed_by_other(caller) {
+            return Err(Refusal::Busy);
+        }
+        let stream = {
+            let sessions = locked(&self.sessions);
+            if sessions
+                .pending
+                .values()
+                .any(|p| p.role == Role::Stream && p.client.uuid == caller)
+            {
+                return Err(Refusal::Busy);
+            }
+            let mut active = sessions.active.values().filter(|s| {
+                !s.stopping() && s.launch.role == Role::Stream && s.launch.client.uuid == caller
+            });
+            let stream = active.next();
+            if active.next().is_some()
+                || stream.is_some_and(|s| {
+                    !s.launch.plain_stream()
+                        || s.launch.guest().is_some()
+                        || s.launch.is_guest_room()
+                })
+            {
+                return Err(Refusal::NoSession);
+            }
+            stream.cloned()
+        };
+        // A background launch can run without the transition lock. Stop
+        // only the stream we checked, never a later occupant of this slot.
+        self.end_session_with(Some(caller), move |_| {
+            if let Some(stream) = stream {
+                stream.stop();
+            }
+        })
+    }
+
+    fn end_session_with(
+        &self,
+        caller: Option<&str>,
+        stop: impl FnOnce(&str),
+    ) -> Result<Outcome, Refusal> {
         let Some((teardown, owner)) = self.begin_teardown(None, |machine, _| {
             owned_by(machine, caller)?;
             machine.plan_end()
@@ -644,8 +731,7 @@ impl Host {
             return Ok(Outcome::Unchanged);
         };
         self.moves.end_back_window();
-        let canceled = locked(&self.sessions).stop_role(Role::Stream, Some(&owner));
-        drop(canceled);
+        stop(&owner);
         // Releasing a display restores Windows: never under a lock.
         let display = locked(&self.app_display).remove(&owner);
         drop(display);
@@ -673,7 +759,61 @@ impl Host {
     /// session it closes a game End session left running. `caller` owns the
     /// teardown of a game nobody owns.
     pub fn close_game(&self, caller: &str) -> Result<Outcome, Refusal> {
+        let target = QuitTarget::capture(self).ok_or(Refusal::Busy)?;
+        self.close_game_for(caller, CloseGame::Received(&target))
+    }
+
+    /// The launch and this visit to the foreground. Read while holding current_app.
+    pub fn foreground_target(&self, running: &crate::process::RunningApp) -> GameTarget {
+        GameTarget {
+            app_id: self.app_id_now(running.id),
+            generation: running.generation.clone(),
+            returns: self.quick_suspend.returns(),
+            separate: false,
+        }
+    }
+
+    /// Convert a device's confirmed game to the private identity checked again
+    /// at teardown. Call under the launch transition, before stopping streams.
+    pub(crate) fn quit_identity(&self, target: &GameTarget) -> Option<crate::state::AppIdentity> {
+        if target.separate {
+            return None;
+        }
+        let identity = locked(&self.current_app).as_ref().map(app_identity)?;
+        (identity.2 == target.generation
+            && self.quick_suspend.returns() == target.returns
+            && self.app_id_now(identity.0) == target.app_id)
+            .then_some(identity)
+    }
+
+    /// Called only under the launch transition, for a confirmed Quit or restore.
+    fn confirmed_game(
+        &self,
+        caller: &str,
+        target: &GameTarget,
+    ) -> Result<crate::state::AppIdentity, Refusal> {
+        let identity = self.quit_identity(target).ok_or(Refusal::NoSession)?;
+        if !identity.1.is_empty() && !crate::nvhttp::same_device(&identity.1, caller) {
+            return Err(Refusal::NotOwner);
+        }
+        Ok(identity)
+    }
+
+    pub(crate) fn close_game_for(
+        &self,
+        caller: &str,
+        request: CloseGame<'_>,
+    ) -> Result<Outcome, Refusal> {
         let _transition = self.transition()?;
+        let expected = match request {
+            CloseGame::Received(target) => {
+                if !target.matches(self) {
+                    return Ok(Outcome::Unchanged);
+                }
+                None
+            }
+            CloseGame::Confirmed(target) => Some(self.confirmed_game(caller, target)?),
+        };
         // The game is on its way to the device that pressed Continue here.
         self.settle_move();
         if self.claimed_by_other(caller) {
@@ -689,7 +829,14 @@ impl Host {
         let canceled = locked(&self.sessions).stop_host_streams();
         drop(canceled);
         // Waits for the app to exit; the nested teardown joins this one.
-        self.stop_app(crate::state::AppStop::CloseGame(caller));
+        let reason = crate::state::AppStop::CloseGame(caller);
+        if let Some(expected) = expected {
+            if !self.stop_app_if(reason, Some(expected)) {
+                return Err(Refusal::NoSession);
+            }
+        } else {
+            self.stop_app(reason);
+        }
         self.wait_for_streams(None);
         drop(teardown);
         Ok(Outcome::Done)
@@ -751,8 +898,21 @@ impl Host {
     /// the launch has let go of `launch_transition`. False, after at most a short look, when
     /// no such launch runs: the caller goes on as it always did.
     pub(crate) fn stop_launch(&self, device_may: impl Fn(&str) -> bool) -> bool {
+        self.stop_launch_at(None, device_may)
+    }
+
+    pub(crate) fn stop_launch_at(
+        &self,
+        target: Option<&QuitTarget>,
+        device_may: impl Fn(&str) -> bool,
+    ) -> bool {
+        // An action on a live stream cannot be meant for a pending launch.
+        if target.and_then(QuitTarget::stream_id).is_some() {
+            return false;
+        }
         let started = std::time::Instant::now();
-        let game = self.stop_isolated_start(&device_may);
+        // Scoped requests dispatch their isolated launch directly by UUID.
+        let game = target.is_none() && self.stop_isolated_start(&device_may);
         let mut stopped = false;
         loop {
             if !matches!(
@@ -763,6 +923,7 @@ impl Host {
             }
             if !stopped
                 && let Some((device, cancel)) = locked(&self.launch_cancel).as_ref()
+                && target.is_none_or(|target| target.preparing(cancel))
                 && device_may(device.as_str())
             {
                 if let Err(error) = cancel.cancel() {
@@ -795,7 +956,7 @@ impl Host {
             sessions
                 .active
                 .values()
-                .filter(|s| s.launch.role == Role::Stream)
+                .filter(|s| s.launch.role == Role::Stream && s.stopping())
                 .filter(|s| owner.is_none_or(|owner| s.launch.client.uuid == owner))
                 .map(|s| s.launch.id.clone())
                 .chain(sessions.teardown.keys().cloned())

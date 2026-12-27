@@ -27,6 +27,8 @@ pub(in crate::ui) struct PlayState {
     /// Its entry in the PC's app list, which is what starts a stream.
     pub classic: Option<nightjar_policy::http::App>,
     pub resumes: bool,
+    /// The other device to ask about. A press still checks with the PC before offering a move.
+    pub other_device: Option<String>,
     /// The other game that playing this one would close.
     pub other_running: Option<String>,
     pub can_play: bool,
@@ -36,7 +38,9 @@ impl PlayState {
     /// Whether Play is on: the PC can start it, and its app list has the entry or may yet.
     pub(in crate::ui) fn could_play(&self, host: &Host) -> bool {
         self.detail.can_start
-            && (self.classic.is_some() || matches!(host.apps, Apps::NotLoaded | Apps::Loading))
+            && (self.classic.is_some()
+                || self.other_device.is_none()
+                    && matches!(host.apps, Apps::NotLoaded | Apps::Loading))
     }
 
     /// Why the PC's app list stops a game that could start, once the list has had its say.
@@ -111,6 +115,35 @@ impl PlayWake {
             Self::Awake(_) => WakeStep::TooLate,
         }
     }
+}
+
+/// The same question appears in the launcher and beside a playing split screen.
+pub fn replacement_text(
+    app: &str,
+    running: &str,
+    played_on: Option<&str>,
+    can_pause: bool,
+) -> (String, String) {
+    if can_pause {
+        let title = trf("Pause {} and play {}?", &[&running, &app]);
+        let warning = tr("Pausing keeps your place. Quitting may lose unsaved progress.");
+        let body = match played_on {
+            Some(device) => format!(
+                "{} {warning}",
+                trf("This ends the stream on {}.", &[&device])
+            ),
+            None => warning.to_owned(),
+        };
+        return (title, body);
+    }
+    let body = match played_on {
+        Some(device) => trf(
+            "{} is playing on {}. That stream ends, and unsaved progress is lost.",
+            &[&running, &device],
+        ),
+        None => tr("Unsaved progress in the running game is lost.").to_owned(),
+    };
+    (trf("Quit {} and start {}?", &[&running, &app]), body)
 }
 
 /// The question before `app` starts where Nightjar has to quit what the PC runs first: a PC that
@@ -241,8 +274,25 @@ impl Launcher {
             detail.state = GameState::Idle;
             detail.can_start &= detail.installed;
         }
+        let other_device = if online
+            && access
+            && host.paired()
+            && host.running_app().is_none()
+            && detail.installed
+            && host.native.error.is_none()
+        {
+            helpers::other_player(host, game, classic.as_ref())
+        } else {
+            None
+        };
+        if other_device.is_some() {
+            // This device can ask to move the game. It does not own it or get a new way to quit it.
+            detail.can_start = true;
+            detail.other_running = None;
+            detail.end = EndAction::None;
+        }
         let resumes = detail.resumes() || classic_running;
-        let other_running = if resumes {
+        let other_running = if resumes || other_device.is_some() {
             None
         } else {
             detail.other_running.clone().or_else(|| {
@@ -258,6 +308,7 @@ impl Launcher {
             detail,
             classic,
             resumes,
+            other_device,
             other_running,
             can_play,
         }
@@ -292,7 +343,9 @@ impl Launcher {
             return;
         };
         self.pending_play = None;
-        if state.resumes {
+        if state.resumes || state.other_device.is_some() {
+            // Continue here goes through the normal live selection check and PIN. If the other
+            // game has gone away in the meantime, only a resume was requested, never a new launch.
             commands.push(Command::Launch {
                 host: host.id,
                 app: app.id,

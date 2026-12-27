@@ -31,7 +31,7 @@
     <string name="stream_tip_undo">Hoàn tác</string>
     <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">Mẹo stream</string>
-    <string name="summary_stream_tips">Sau vài lần stream, Nightjar gợi ý thiết lập cho kết quả tốt hơn trên thiết bị này, kèm số liệu. Ứng dụng chỉ đo trên thiết bị này và không tự thay đổi gì. Tắt mục này sẽ xóa các số đo.</string>
+    <string name="summary_stream_tips">Nightjar có thể áp dụng mẹo cho các thiết lập ở chế độ Tự động và hiện nút Hoàn tác trên Trang chủ. Bạn quyết định có áp dụng các mẹo khác hay không. Kết quả đo chỉ được lưu trên thiết bị này và sẽ bị xóa khi bạn tắt tính năng này.</string>
     <string name="stream_tip_router">Bộ định tuyến Wi-Fi của bạn cứ %1$s giây lại rời kênh để dò các kênh khác, và hình ảnh bị khựng mỗi lần như vậy.</string>
     <string name="stream_tip_router_hint">Đặt kênh Wi-Fi cố định trong cài đặt bộ định tuyến có thể khắc phục việc này.</string>
     <string name="stream_tip_seen">Đã thấy trong số lần stream: %1$s/%2$s</string>

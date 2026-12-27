@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Boutons de manette</string>
     <string name="pad_edit_auto_hide_desktop">Masquer automatiquement sur les sessions Bureau</string>
     <string name="pad_haptic_title">Haptique</string>
-    <string name="pad_haptic_inherit">Par défaut</string>
+    <string name="pad_haptic_inherit">Utiliser la valeur par défaut</string>
     <string name="pad_haptic_off">Désactivé</string>
     <string name="pad_haptic_light">Léger</string>
     <string name="pad_haptic_medium">Moyen</string>

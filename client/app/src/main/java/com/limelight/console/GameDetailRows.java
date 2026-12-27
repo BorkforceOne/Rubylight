@@ -6,6 +6,9 @@ import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.view.ViewCompat;
+
+import com.google.android.material.button.MaterialButton;
 import com.limelight.R;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.preferences.AppQuitOnLeave;
@@ -24,6 +27,7 @@ import java.util.function.Consumer;
  */
 final class GameDetailRows {
     private final GameDetailActivity activity;
+    private final MaterialButton expand;
     private final LinearLayout column;
     private final RowGroup group;
     private final View settings, controller, profile, quitOnLeave, link, hide;
@@ -39,6 +43,8 @@ final class GameDetailRows {
         this.column = column;
         RowPage page = new RowPage(column);
         group = page.surface();
+        expand = column.findViewById(R.id.detail_stream_controls);
+        expand.setOnClickListener(v -> showControls(group.getVisibility() != View.VISIBLE));
         settings = name(page.action(group, text(R.string.console_detail_profile), "", page.open(group), () -> { }), R.id.detail_profile);
         controller = name(page.action(group, text(R.string.settings_section_controller), "", page.open(group), () -> { }), R.id.detail_controller);
         profile = name(page.action(group, text(R.string.detail_active_profile), "", page.open(group), chooseProfile), R.id.detail_profile_choose);
@@ -61,9 +67,16 @@ final class GameDetailRows {
         return activity.getString(R.string.settings_joined, first, second);
     }
 
+    private void showControls(boolean open) {
+        group.setVisibility(open ? View.VISIBLE : View.GONE);
+        expand.setIconResource(open ? R.drawable.ic_glass_up : R.drawable.ic_glass_down);
+        ViewCompat.setStateDescription(expand, text(open ? R.string.ws_state_expanded : R.string.ws_state_collapsed));
+    }
+
     /** The game or its PC is not known: nothing here has a target. */
     void clear() {
         game = null;
+        showControls(false);
         show(settings, false);
         // A press that was already on its way finds no game to set up.
         settings.setOnClickListener(null);
@@ -79,7 +92,13 @@ final class GameDetailRows {
 
     /** No heading over an empty surface while no row is offered. */
     private void showColumn() {
-        column.setVisibility(first().getVisibility() == View.VISIBLE ? View.VISIBLE : View.INVISIBLE);
+        // The clips above the button belong to the game, even if it has no settings.
+        column.setVisibility(game == null ? View.INVISIBLE : View.VISIBLE);
+        boolean offered = settings.getVisibility() == View.VISIBLE || profile.getVisibility() == View.VISIBLE
+                || quitOnLeave.getVisibility() == View.VISIBLE || link.getVisibility() == View.VISIBLE
+                || hide.getVisibility() == View.VISIBLE;
+        show(expand, offered);
+        if (!offered) showControls(false);
     }
 
     private static void show(View row, boolean shown) {
@@ -185,14 +204,11 @@ final class GameDetailRows {
 
     /** The row a remote reaches first from the stage. */
     View first() {
-        for (View row : new View[] {settings, profile, quitOnLeave, link}) {
-            if (row.getVisibility() == View.VISIBLE) return row;
-        }
-        return hide;
+        return expand;
     }
 
     /** Whether a press on {@code view} leads further, which a hint can name; a switch says itself what it does. */
     boolean opens(View view) {
-        return view == settings || view == controller || view == profile;
+        return view == expand || view == settings || view == controller || view == profile;
     }
 }

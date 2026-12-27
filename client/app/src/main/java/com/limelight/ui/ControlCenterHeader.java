@@ -23,7 +23,6 @@ final class ControlCenterHeader {
     final TextView heading, subtitle;
     final MaterialButton back;
     private final TextView hintBack, hintForward;
-    private boolean onPage;
 
     ControlCenterHeader(Context context, CharSequence title, Runnable onBack) {
         Resources res = context.getResources();
@@ -58,9 +57,13 @@ final class ControlCenterHeader {
         subtitle.setMaxLines(1);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         subtitle.setVisibility(View.GONE);
+        // The trigger hints share the title row. Leave the line of facts the full width beside Back.
+        LinearLayout titleRow = new LinearLayout(context);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(heading, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout words = new LinearLayout(context);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(heading);
+        words.addView(titleRow);
         words.addView(subtitle);
         view.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
@@ -72,21 +75,19 @@ final class ControlCenterHeader {
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.setMarginStart(Math.round(8 * density));
             hint.setVisibility(View.GONE);
-            view.addView(hint, params);
+            titleRow.addView(hint, params);
         }
     }
 
-    /** A page a level down has the way back in front of its name, and nothing to step through. */
+    /** A page a level down has the way back in front of its name. */
     void setOnPage(boolean onPage) {
-        this.onPage = onPage;
         back.setVisibility(onPage ? View.VISIBLE : View.GONE);
     }
 
     /** The triggers' names while they step through more than one module; the one at an end of the way is faint. */
     void showTriggers(boolean shown, boolean canGoBack, boolean canGoForward) {
-        boolean hints = shown && !onPage;
-        hintBack.setVisibility(hints ? View.VISIBLE : View.GONE);
-        hintForward.setVisibility(hints ? View.VISIBLE : View.GONE);
+        hintBack.setVisibility(shown ? View.VISIBLE : View.GONE);
+        hintForward.setVisibility(shown ? View.VISIBLE : View.GONE);
         hintBack.setAlpha(canGoBack ? 1f : .45f);
         hintForward.setAlpha(canGoForward ? 1f : .45f);
     }

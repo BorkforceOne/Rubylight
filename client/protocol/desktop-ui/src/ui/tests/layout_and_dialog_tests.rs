@@ -1520,7 +1520,12 @@ fn connection_test_judges_configured_stream_mode_bitrate() {
 }
 
 /// One clip on the PC; deletions are counted.
-struct OneClip(std::sync::Mutex<Vec<String>>);
+#[derive(Default)]
+struct OneClip {
+    deleted: std::sync::Mutex<Vec<String>>,
+    lists: std::sync::atomic::AtomicUsize,
+    finished: std::sync::Mutex<Option<rubylight_native_api::dvr::ClipSummary>>,
+}
 
 impl DvrClipSource for OneClip {
     fn list(
@@ -1529,22 +1534,25 @@ impl DvrClipSource for OneClip {
         _cursor: Option<&str>,
     ) -> Result<rubylight_native_api::dvr::ClipList, String> {
         use rubylight_native_api::dvr::{ClipKind, ClipList, ClipSummary};
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        let mut clips: Vec<_> = self.finished.lock().unwrap().clone().into_iter().collect();
+        clips.push(ClipSummary {
+            id: "clip-001".into(),
+            app_title: "Racing Game".into(),
+            created_unix_ms: 1_764_158_400_000,
+            duration_ms: 30_000,
+            width: 1920,
+            height: 1080,
+            fps: 60.0,
+            codec: "hevc".into(),
+            hdr: false,
+            container: "mp4".into(),
+            size_bytes: 42_000_000,
+            kind: ClipKind::Replay,
+            recovered: false,
+        });
         Ok(ClipList {
-            clips: vec![ClipSummary {
-                id: "clip-1".into(),
-                app_title: "Racing Game".into(),
-                created_unix_ms: 1_764_158_400_000,
-                duration_ms: 30_000,
-                width: 1920,
-                height: 1080,
-                fps: 60.0,
-                codec: "hevc".into(),
-                hdr: false,
-                container: "mp4".into(),
-                size_bytes: 42_000_000,
-                kind: ClipKind::Replay,
-                recovered: false,
-            }],
+            clips,
             next_cursor: None,
             quota_used_bytes: 42_000_000,
             quota_limit_bytes: 20_000_000_000,
@@ -1559,7 +1567,7 @@ impl DvrClipSource for OneClip {
         Ok((dest.to_path_buf(), 42_000_000))
     }
     fn delete(&self, id: &str) -> Result<(), String> {
-        self.0.lock().unwrap().push(id.to_owned());
+        self.deleted.lock().unwrap().push(id.to_owned());
         Ok(())
     }
     fn cancel(&self) {}
@@ -1580,7 +1588,7 @@ fn clips_page() -> (Frames, u64, Arc<OneClip>) {
     caps.capabilities.permissions.host_control = true;
     native_lands(&mut f.hosts, id, caps);
     f.l.open(Screen::HostDetails(id));
-    let clips = Arc::new(OneClip(Default::default()));
+    let clips = Arc::new(OneClip::default());
     f.l.dvr_clips.open(
         id,
         clips.clone(),
@@ -1601,6 +1609,252 @@ fn settle_until(f: &mut Frames, text: &str) {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     panic!("{text} in {:?}", f.drawn);
+}
+
+#[test]
+fn returning_to_home_shares_one_confirmed_clip_only_after_a_press() {
+    for ios in [true, false] {
+        let (mut f, id, source) = clips_page();
+        f.l.ios = ios;
+        f.l.go(Screen::Home);
+        f.l.remember_clips(
+            id,
+            &f.hosts.list[0].record,
+            "Racing Game",
+            &["clip-001".into()],
+            None,
+        );
+        assert!(
+            f.frame(Vec::new())
+                .iter()
+                .any(|c| matches!(c, Command::DvrClips(pc) if *pc == id))
+        );
+        f.l.dvr_clips
+            .open(id, source, Ok("clips".into()), Arc::new(|| {}));
+        settle_until(&mut f, "New clips");
+        assert!(shows(&f, "Share"));
+        assert!(!f.l.dvr_clips.downloading());
+        assert!(f.l.dvr_clips.state_for(id).unwrap().saved.is_none());
+        let mut commands = click_text(&mut f, "Share");
+        for _ in 0..200 {
+            commands.extend(f.settle());
+            if !f.l.dvr_clips.downloading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        commands.extend(f.settle());
+        let shares: Vec<_> = commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::ShareFile(path) => Some(path.as_path()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shares.len(), 1);
+        assert!(shares[0].ends_with("Racing Game-clip-001.mp4"));
+        click_text(&mut f, "Close");
+        f.settle();
+        assert!(!shows(&f, "New clips"));
+    }
+}
+
+fn returning_during_save(ios: bool, confirmed: &[String]) -> (Frames, u64, Arc<OneClip>) {
+    let (mut f, id, _) = clips_page();
+    f.l.ios = ios;
+    f.l.go(Screen::Home);
+    f.l.remember_clips(
+        id,
+        &f.hosts.list[0].record,
+        "Racing Game",
+        confirmed,
+        Some((std::time::Duration::from_secs(60), 1)),
+    );
+    assert!(
+        f.frame(Vec::new())
+            .iter()
+            .any(|c| matches!(c, Command::DvrClips(pc) if *pc == id))
+    );
+    let source = Arc::new(OneClip::default());
+    f.l.dvr_clips
+        .open(id, source.clone(), Ok("clips".into()), Arc::new(|| {}));
+    for _ in 0..200 {
+        let _ = f.l.dvr_clips.poll(Some(id));
+        if !f.l.dvr_clips.state_for(id).unwrap().loading {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!f.l.dvr_clips.state_for(id).unwrap().loading);
+    f.time += 1.5;
+    f.settle();
+    assert!(!shows(&f, "New clips"));
+    assert_eq!(source.lists.load(Ordering::SeqCst), 1);
+    (f, id, source)
+}
+
+#[test]
+fn returning_during_a_recording_shows_one_prompt_including_the_final_clip() {
+    for ios in [true, false] {
+        let (mut f, id, source) = returning_during_save(ios, &["clip-001".into()]);
+        let mut final_clip = f.l.dvr_clips.state_for(id).unwrap().clips[0].clone();
+        final_clip.id = "clip-002".into();
+        final_clip.kind = rubylight_native_api::dvr::ClipKind::Manual;
+        final_clip.created_unix_ms = home::unix_now() * 1000 + 3000;
+        *source.finished.lock().unwrap() = Some(final_clip);
+        f.time += 3.0;
+        settle_until(&mut f, "New clips");
+        assert!(matches!(&f.l.dialog, Dialog::NewClips { ids, .. }
+            if ids == &["clip-002", "clip-001"]));
+        assert!(!f.l.dvr_clips.downloading());
+        click_text(&mut f, "Close");
+        f.time += 20.0;
+        assert!(
+            !f.settle()
+                .iter()
+                .any(|c| matches!(c, Command::DvrClips(_) | Command::ShareFile(_)))
+        );
+        assert!(!shows(&f, "New clips"));
+        assert_eq!(source.lists.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn a_finishing_clip_checks_once_more_or_stops_when_the_selected_pc_changes() {
+    for change in ["none", "pairing", "page"] {
+        let (mut f, id, source) = returning_during_save(false, &[]);
+        match change {
+            "pairing" => f.hosts.list[0].record.server_certificate = Some("new-pairing".into()),
+            "page" => f.l.go(Screen::Apps(id + 1)),
+            _ => {}
+        }
+        f.time += 3.0;
+        for _ in 0..200 {
+            assert!(
+                !f.settle()
+                    .iter()
+                    .any(|c| matches!(c, Command::DvrClips(_) | Command::ShareFile(_)))
+            );
+            if f.l.returned_clips.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(f.l.returned_clips.is_none());
+        f.time += 20.0;
+        f.settle();
+        assert!(!shows(&f, "New clips"));
+        assert_eq!(
+            source.lists.load(Ordering::SeqCst),
+            if change == "none" { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn returning_to_a_replaced_or_unpaired_pc_cannot_fetch_or_offer_clips() {
+    for replaced in [true, false] {
+        let (mut f, id, _) = clips_page();
+        f.l.go(Screen::Home);
+        f.l.remember_clips(
+            id,
+            &f.hosts.list[0].record,
+            "Racing Game",
+            &["clip-001".into()],
+            None,
+        );
+        if replaced {
+            f.hosts.list[0].record.unique_id = "another-pc".into();
+        } else {
+            f.hosts.list[0].record.server_certificate = None;
+        }
+        assert!(
+            !f.settle()
+                .iter()
+                .any(|c| matches!(c, Command::DvrClips(_) | Command::ShareFile(_)))
+        );
+        assert!(f.l.returned_clips.is_none());
+        assert!(!shows(&f, "New clips"));
+    }
+}
+
+#[test]
+fn closing_new_clips_or_losing_pairing_cancels_an_undelivered_share() {
+    for close in [true, false] {
+        let (mut f, id, _) = clips_page();
+        f.l.ask(Dialog::NewClips {
+            host: id,
+            uid: "uid".into(),
+            certificate: "pem".into(),
+            ids: vec!["clip-001".into()],
+        });
+        f.l.dvr_clips.share_clip(id, "clip-001");
+        assert!(f.l.dvr_clips.downloading());
+        if close {
+            f.l.close_dialog();
+        } else {
+            f.hosts.list[0].record.server_certificate = None;
+        }
+        for _ in 0..200 {
+            assert!(
+                !f.settle()
+                    .iter()
+                    .any(|c| matches!(c, Command::ShareFile(_)))
+            );
+            if !f.l.dvr_clips.downloading() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!f.l.dvr_clips.downloading());
+        assert!(f.l.dvr_clips.take_share(id).is_none());
+    }
+}
+
+#[test]
+fn game_clips_are_scoped_to_the_pcs_current_game_title() {
+    use crate::hosts::tests::{info_lands, native_caps, native_lands};
+    let mut f = home_with_games(2);
+    let pc = &mut f.hosts.list[0];
+    let id = pc.id;
+    Arc::make_mut(pc.native.library.as_mut().unwrap()).games[0].title = "Racing Game".into();
+    let xml = r#"<root status_code="200"><hostname>Desk</hostname><uniqueid>Desk</uniqueid>
+        <HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus>
+        <currentgame>0</currentgame><state>SUNSHINE_SERVER_FREE</state>
+        <RustHostVersion>3.0.0</RustHostVersion><NativeApiVersion>1</NativeApiVersion>
+        <StreamDvrVersion>1</StreamDvrVersion><Permission>4294967295</Permission></root>"#;
+    info_lands(
+        &mut f.hosts,
+        id,
+        nightjar_policy::http::ServerInfo::parse(xml, 47989).unwrap(),
+    );
+    native_lands(
+        &mut f.hosts,
+        id,
+        native_caps(&["stream.dvr", "stream.dvr.download"], false),
+    );
+    f.l.go(Screen::Game {
+        host: id,
+        app: 1000,
+    });
+    assert!(
+        f.settle()
+            .iter()
+            .any(|c| matches!(c, Command::DvrClips(pc) if *pc == id))
+    );
+    f.l.dvr_clips.open(
+        id,
+        Arc::new(OneClip::default()),
+        Ok("clips".into()),
+        Arc::new(|| {}),
+    );
+    settle_until(&mut f, "Share");
+    f.l.go(Screen::Game {
+        host: id,
+        app: 1001,
+    });
+    f.settle();
+    assert!(!shows(&f, "Share"), "a different game on the same PC");
 }
 
 /// A path is no use to a player: the saved clip's folder opens from there, where the device has a
@@ -1650,7 +1904,7 @@ fn a_saved_clip_can_be_shared_on_an_iphone_only() {
             let commands = click_text(&mut f, "Share");
             assert!(
                 matches!(&commands[..], [Command::ShareFile(path)]
-                    if path.ends_with("Racing Game-clip-1.mp4")),
+                    if path.ends_with("Racing Game-clip-001.mp4")),
                 "the saved file"
             );
         }
@@ -1676,7 +1930,7 @@ fn every_transfer_keeps_an_iphones_screen_on() {
     f.l.dvr_clips.save_clip(id, &clip);
     expect(&mut f, true, "a clip");
     for _ in 0..200 {
-        f.l.dvr_clips.poll(Some(id));
+        let _ = f.l.dvr_clips.poll(Some(id));
         if !f.l.dvr_clips.downloading() {
             break;
         }
@@ -1735,7 +1989,7 @@ fn a_second_press_on_delete_does_not_lose_the_clip() {
     assert!(shows(&f, "Confirm delete") && focus_shows(&f, "Cancel"));
     f.press(Key::Enter);
     assert!(!shows(&f, "Confirm delete") && focus_shows(&f, "Delete"));
-    assert!(clips.0.lock().unwrap().is_empty());
+    assert!(clips.deleted.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -1763,10 +2017,10 @@ fn a_double_click_on_delete_only_asks() {
     f.settle();
     f.click_at(yes, egui::PointerButton::Primary);
     for _ in 0..200 {
-        if !clips.0.lock().unwrap().is_empty() {
+        if !clips.deleted.lock().unwrap().is_empty() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert_eq!(*clips.0.lock().unwrap(), ["clip-1"], "deleted once");
+    assert_eq!(*clips.deleted.lock().unwrap(), ["clip-001"], "deleted once");
 }

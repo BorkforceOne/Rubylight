@@ -86,8 +86,10 @@ final class KishiFrameHapticsSink implements UsbWaveformSink, UsbRumbleSink {
     private volatile Consumer<Boolean> playbackListener;
     private volatile Runnable failureListener;
 
+    private volatile long playingUntilNs;
+    private volatile int playbackGeneration;
+
     // Only on the worker.
-    private long playingUntilNs;
     private boolean vibrating;
     private int sent;
     private int answered;
@@ -158,6 +160,18 @@ final class KishiFrameHapticsSink implements UsbWaveformSink, UsbRumbleSink {
     /** A motor's 0 to 65535 as a frame's strength. The least a game asks for is still felt. */
     private static int strength(int motor) {
         return motor == 0 ? 0 : Math.max(1, (motor * FULL_STRENGTH + 0x7FFF) / 0xFFFF);
+    }
+
+    @Override
+    public void discardPlayback() {
+        synchronized (lock) {
+            count = leftMotor = rightMotor = 0;
+            playingUntilNs = 0;
+            playbackGeneration++;
+            haveSequence = testRequested = false;
+            testCancelled = true;
+            lock.notifyAll();
+        }
     }
 
     @Override
@@ -268,7 +282,9 @@ final class KishiFrameHapticsSink implements UsbWaveformSink, UsbRumbleSink {
             while (!stopped && failures < FAILURES_TO_STOP) {
                 byte[] frame = null;
                 boolean test;
+                int generation;
                 synchronized (lock) {
+                    generation = playbackGeneration;
                     test = testRequested;
                     testRequested = false;
                     if (!test) {
@@ -285,6 +301,10 @@ final class KishiFrameHapticsSink implements UsbWaveformSink, UsbRumbleSink {
                 if (test) {
                     runTest();
                 } else if (frame != null) {
+                    if (generation != playbackGeneration) {
+                        frame = KishiFrames.report(FRAME_MS, 0, 0, HEAVY_FREQUENCY);
+                        vibrating = false;
+                    }
                     nextNs = Math.max(System.nanoTime(), nextNs) + TimeUnit.MILLISECONDS.toNanos(FRAME_MS);
                     send(frame);
                     readAnswersUntil(nextNs);

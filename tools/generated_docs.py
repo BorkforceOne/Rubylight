@@ -751,6 +751,7 @@ def render_web_tiers(cat, _existing):
         '',
         f'export const ALWAYS_ON: readonly string[] = {ts_val(web["always_on"])};',
         f'export const DIAGNOSTICS: readonly string[] = {ts_val(web["diagnostics"])};',
+        f'export const AUTOMATIC_KEYS: ReadonlySet<string> = new Set({ts_val(web["automatic_keys"])});',
         f'export const DEBUG_GROUP = {ts_str(web["debug_group"])};',
         f'export const ORIGIN_CATEGORY: Readonly<Record<string, Setting[\'category\']>> = {ts_val(web["origin_category"])};',
         '',
@@ -910,6 +911,7 @@ TAB_LABELS = {
     'sound': 'Sound & controls',
     'games': 'Games',
     'network': 'Network',
+    'expert': 'Expert',
     'advanced': 'Advanced',
 }
 
@@ -917,7 +919,9 @@ TAB_LABELS = {
 def _topic_tab(category):
     if category == 'general':
         return 'pc'
-    if category in ('video', 'encoders', 'frame-limiting', 'display', 'hdr'):
+    if category == 'encoders':
+        return 'expert'
+    if category in ('video', 'frame-limiting', 'display', 'hdr'):
         return 'picture'
     if category in ('audio', 'input'):
         return 'sound'

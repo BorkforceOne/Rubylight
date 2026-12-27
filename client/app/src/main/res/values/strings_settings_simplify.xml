@@ -2,7 +2,7 @@
 <resources>
     <string name="fps_show_supported">Show supported frame rates only</string>
     <string name="title_adaptive_quality_setting">Adaptive quality</string>
-    <string name="summary_adaptive_quality_setting">Automatically lowers resolution or FPS if the network or device struggles, then restores it when stable. Requires PC support.</string>
+    <string name="summary_adaptive_quality_setting">Lower the resolution or frame rate when the network or device struggles, then restore it when the connection improves. Requires PC support.</string>
     <string name="settings_category_compatibility">Compatibility</string>
     <string name="theme_high_contrast_note">High contrast keeps the app black</string>
     <string name="title_performance_overlay">Performance overlay</string>

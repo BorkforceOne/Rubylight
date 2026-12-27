@@ -203,8 +203,7 @@ public class GameRecoveryMoveTest {
             assertFalse(ReflectionHelpers.<Boolean>getField(game, "recoveryHandoffInProgress"));
             assertTrue(ReflectionHelpers.<Boolean>getField(game, "recoveryCancelledOnPause"));
             game.onResume();
-            assertEquals(game.getString(R.string.stream_recovery_paused),
-                    game.streamMenu.<android.widget.TextView>findViewById(R.id.conn_error_message).getText().toString());
+            assertRecoveryMessage(game.streamMenu, game.getString(R.string.stream_recovery_paused));
             // Its Reconnect stands in for the press it replaced, which could not start a closed game.
             game.streamMenu.findViewById(R.id.conn_retry).performClick();
             awaitOnUi(() -> game.isFinishing());
@@ -241,8 +240,7 @@ public class GameRecoveryMoveTest {
             assertFalse(ReflectionHelpers.<Boolean>getField(game, "recoveryHandoffInProgress"));
             assertTrue(ReflectionHelpers.<Boolean>getField(game, "recoveryCancelledOnPause"));
             game.onResume();
-            assertEquals(game.getString(R.string.stream_recovery_paused),
-                    game.streamMenu.<android.widget.TextView>findViewById(R.id.conn_error_message).getText().toString());
+            assertRecoveryMessage(game.streamMenu, game.getString(R.string.stream_recovery_paused));
             game.streamMenu.findViewById(R.id.conn_retry).performClick();
             awaitOnUi(() -> game.isFinishing());
             assertResumesOnly(org.robolectric.Shadows.shadowOf(game).getNextStartedActivity());

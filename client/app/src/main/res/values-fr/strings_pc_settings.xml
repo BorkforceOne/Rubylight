@@ -21,7 +21,7 @@
     <string name="pc_settings_shortcut_summary">Ouvre la bibliothèque de ce PC</string>
     <string name="connection_test_ms">%1$s ms</string>
     <string name="connection_test_percent">%1$s %%</string>
-    <string name="connection_test_speed">Vitesse %1$.1f Mbit/s</string>
+    <string name="connection_test_speed">Vitesse %1$.1f Mbps</string>
     <string name="connection_test_speed_needs_pairing">Vitesse non mesurée : associez d’abord ce PC</string>
     <string name="connection_test_speed_no_answer">Vitesse non mesurée : le PC n’a pas répondu</string>
     <string name="connection_test_speed_unsupported">Vitesse non mesurée : ce PC n’a pas de test de vitesse</string>

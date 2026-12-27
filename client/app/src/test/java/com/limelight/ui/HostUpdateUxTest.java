@@ -129,7 +129,7 @@ public class HostUpdateUxTest {
                 if (item == StreamMenu.Item.UPDATE_HOST) updateClicked.set(true);
             });
 
-            MaterialButton banner = menu.row(StreamMenu.Item.UPDATE_HOST);
+            MaterialButton banner = menu.reveal(StreamMenu.Item.UPDATE_HOST);
             assertNotNull("Quick tab must render one-tap host update banner", banner);
             assertTrue(banner.getText().toString().contains("7.0.1"));
             assertTrue(banner.performClick());

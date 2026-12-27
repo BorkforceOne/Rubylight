@@ -2,6 +2,8 @@
 //! save/reload operations.
 
 use super::*;
+use butterpollo_session::state::{CredentialsChanged, load_json, write_json};
+use std::path::Path;
 use std::sync::LazyLock;
 
 const REFRESH_ROTATION_GRACE: Duration = Duration::from_secs(15);
@@ -46,6 +48,39 @@ pub(crate) fn is_transient_sharing_error(err: &anyhow::Error) -> bool {
                     || io_err.kind() == std::io::ErrorKind::WouldBlock
             })
     })
+}
+
+/// Called with the credentials file locked, including when a separate
+/// launcher replaces the account. Preserve the latest pairing document.
+pub(super) fn write_credentials(
+    path: &Path,
+    paired: bool,
+    credentials: &Credentials,
+) -> Result<()> {
+    let default = if paired {
+        json!({"root":{"uniqueid": uuid::Uuid::new_v4().to_string(), "named_devices":[]}})
+    } else {
+        json!({})
+    };
+    let mut document = load_json(path, default)?;
+    let target = document
+        .as_object_mut()
+        .context("credentials file must be a JSON object")?;
+    if let Value::Object(values) = serde_json::to_value(credentials)? {
+        target.extend(values);
+    }
+    write_json(path, &document)
+}
+
+pub(super) fn clear_sign_ins(aliases: &mut Value) {
+    if !aliases.is_object() {
+        *aliases = json!({});
+    }
+    if !aliases["root"].is_object() {
+        aliases["root"] = json!({});
+    }
+    aliases["root"]["session_tokens"] = json!([]);
+    aliases["root"]["api_tokens"] = json!([]);
 }
 
 impl Host {
@@ -355,32 +390,57 @@ impl Host {
         // already holds does not rewrite it (and does not churn its stamp).
         let on_disk = butterpollo_session::state::load_json(&self.aliases_path, Value::Null).ok();
         if on_disk.as_ref() != Some(&next) {
-            butterpollo_session::state::write_json(&self.aliases_path, &next)?;
+            self.save_aliases(&next)?;
         }
         *aliases = next;
         crate::host_warnings::network_covers(&self.warnings, apps);
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_credentials(&self, credentials: &Credentials) -> Result<()> {
+        let current = self.credentials.read().unwrap().clone();
+        self.commit_credentials(current.as_ref(), credentials, false)
+    }
+
+    pub fn change_credentials(
+        &self,
+        previous: Option<&Credentials>,
+        new: &Credentials,
+    ) -> Result<()> {
+        self.commit_credentials(previous, new, true)
+    }
+
+    /// Upgrading a verified legacy hash keeps the same password and sessions.
+    pub fn rehash_credentials(&self, previous: &Credentials, new: &Credentials) -> Result<()> {
+        self.commit_credentials(Some(previous), new, false)
+    }
+
+    fn commit_credentials(
+        &self,
+        previous: Option<&Credentials>,
+        new: &Credentials,
+        revoke: bool,
+    ) -> Result<()> {
+        // All the work that depends on the old account occurs under one lock
+        // order. The file lock also excludes recovery in another process.
+        let mut sessions = self.web_sessions.lock().unwrap();
         let mut paired = self.paired.write().unwrap();
-        // When credentials live in `sunshine_state.json`, flush through `PairedState::save`
-        // first while holding `self.paired.write()`. That acquires `PairedState`'s `SaveOrder`
-        // lock and advances `written` past every previously-taken `PairedSnapshot`, guaranteeing
-        // no concurrent snapshot save can later overwrite our new credentials with stale ones.
-        if self.credentials_path == self.paired_path {
-            paired.save(&self.paired_path)?;
+        let mut aliases = self.aliases.lock().unwrap();
+        if self.credentials.read().unwrap().as_ref() != previous {
+            return Err(CredentialsChanged.into());
         }
-        let mut document =
-            butterpollo_session::state::load_json(&self.credentials_path, json!({}))?;
-        let values = serde_json::to_value(credentials)?;
-        for (key, value) in values.as_object().unwrap() {
-            document[key] = value.clone();
-            if self.credentials_path == self.paired_path {
-                paired.document[key] = value.clone();
-            }
+        let _guard = Credentials::lock_if_current(&self.credentials_path, previous)?;
+        if revoke {
+            self.write_revocations(&mut aliases)?;
+            sessions.clear();
         }
-        butterpollo_session::state::write_json(&self.credentials_path, &document)?;
+        let shared = self.credentials_path == self.paired_path;
+        write_credentials(&self.credentials_path, shared, new)?;
+        if shared && let Value::Object(values) = serde_json::to_value(new)? {
+            paired.document.as_object_mut().unwrap().extend(values);
+        }
+        *self.credentials.write().unwrap() = Some(new.clone());
         *self.credentials_stamp.lock().unwrap() = file_stamp(&self.credentials_path);
         CREDENTIALS_RELOAD_AT
             .lock()
@@ -420,10 +480,19 @@ impl Host {
         if *self.credentials_stamp.lock().unwrap() == file_stamp(&self.credentials_path) {
             return;
         }
-        // The password change's order: sessions, paired state, sign-in.
+        // Keep the password change's lock order. No other aliases writer may
+        // copy old sessions back after we have installed the new account.
         let mut sessions = self.web_sessions.lock().unwrap();
+        let mut paired = self.paired.write().unwrap();
+        let mut aliases = self.aliases.lock().unwrap();
+        let _guard = match Credentials::lock(&self.credentials_path) {
+            Ok(guard) => guard,
+            Err(error) => {
+                tracing::warn!(%error, "the console sign-in could not be locked for reload");
+                return;
+            }
+        };
         {
-            let mut paired = self.paired.write().unwrap();
             let mut seen = self.credentials_stamp.lock().unwrap();
             let current = file_stamp(&self.credentials_path);
             if *seen == current {
@@ -467,14 +536,9 @@ impl Host {
                 "the console sign-in was changed outside the console; browsers sign in again"
             );
         }
-        if let Err(error) = self.revoke_sign_ins() {
+        if let Err(error) = self.write_revocations(&mut aliases) {
             tracing::warn!(error = %format!("{error:#}"), "browser sessions and API tokens could not be cleared on disk; revoking in memory");
-            let mut aliases = self.aliases.lock().unwrap();
-            if !aliases["root"].is_object() {
-                aliases["root"] = json!({});
-            }
-            aliases["root"]["session_tokens"] = json!([]);
-            aliases["root"]["api_tokens"] = json!([]);
+            clear_sign_ins(&mut aliases);
         }
         sessions.clear();
         self.rotated_web_sessions.lock().unwrap().clear();
@@ -483,6 +547,27 @@ impl Host {
 
     pub fn save_web_sessions(&self, sessions: &HashMap<String, WebSession>) -> Result<()> {
         let mut aliases = self.aliases.lock().unwrap();
+        let _guard = self.lock_current_account()?;
+        self.write_web_sessions(&mut aliases, sessions)
+    }
+
+    fn lock_current_account(&self) -> Result<std::fs::File> {
+        let account = self.credentials.read().unwrap().clone();
+        Credentials::lock_if_current(&self.credentials_path, account.as_ref())
+    }
+
+    /// Call with `aliases` held. Even non-authentication updates write the
+    /// session and API token lists, which recovery may have just revoked.
+    pub fn save_aliases(&self, next: &Value) -> Result<()> {
+        let _guard = self.lock_current_account()?;
+        write_json(&self.aliases_path, next)
+    }
+
+    fn write_web_sessions(
+        &self,
+        aliases: &mut Value,
+        sessions: &HashMap<String, WebSession>,
+    ) -> Result<()> {
         let mut document = aliases.clone();
         if !document["root"].is_object() {
             document["root"] = json!({});
@@ -555,12 +640,13 @@ impl Host {
     /// username, so it would otherwise outlive the password it was made with.
     pub fn revoke_sign_ins(&self) -> Result<()> {
         let mut aliases = self.aliases.lock().unwrap();
+        let _guard = self.lock_current_account()?;
+        self.write_revocations(&mut aliases)
+    }
+
+    fn write_revocations(&self, aliases: &mut Value) -> Result<()> {
         let mut document = aliases.clone();
-        if !document["root"].is_object() {
-            document["root"] = json!({});
-        }
-        document["root"]["session_tokens"] = json!([]);
-        document["root"]["api_tokens"] = json!([]);
+        clear_sign_ins(&mut document);
         butterpollo_session::state::write_json(&self.aliases_path, &document)?;
         *aliases = document;
         self.rotated_web_sessions.lock().unwrap().clear();
@@ -568,6 +654,7 @@ impl Host {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new_web_session(
         &self,
         username: String,
@@ -576,6 +663,26 @@ impl Host {
         remote_address: String,
         previous: Option<WebSession>,
     ) -> Result<(String, String, String, u64)> {
+        let grant = previous
+            .map(web_sessions::Grant::Refresh)
+            .unwrap_or(web_sessions::Grant::Fixture(username));
+        self.issue_web_session(grant, remember_me, user_agent, remote_address)
+    }
+
+    pub fn issue_web_session(
+        &self,
+        grant: web_sessions::Grant,
+        remember_me: bool,
+        user_agent: String,
+        remote_address: String,
+    ) -> Result<(String, String, String, u64)> {
+        use web_sessions::Grant;
+        let (username, verified, previous) = match grant {
+            Grant::Login(account) => (account.username.clone(), Some(account), None),
+            Grant::Refresh(session) => (session.username.clone(), None, Some(session)),
+            #[cfg(any(test, feature = "test-support"))]
+            Grant::Fixture(username) => (username, None, None),
+        };
         let ttl = self
             .config
             .read()
@@ -610,6 +717,13 @@ impl Host {
             hex::encode(butterpollo_crypto::crypto::random::<12>()).into(),
         );
         let mut sessions = self.web_sessions.lock().unwrap();
+        // A reset may have completed after password verification. Check both
+        // the live account and disk, even on a refresh within rotation grace.
+        if verified.is_some() && self.credentials.read().unwrap().as_ref() != verified.as_ref() {
+            return Err(CredentialsChanged.into());
+        }
+        let mut aliases = self.aliases.lock().unwrap();
+        let _guard = self.lock_current_account()?;
         let live = previous.as_ref().map(|previous| {
             sessions
                 .values()
@@ -674,7 +788,7 @@ impl Host {
                 extra,
             },
         );
-        self.save_web_sessions(&next)?;
+        self.write_web_sessions(&mut aliases, &next)?;
         *sessions = next;
         if let Some(prev) = previous.as_ref() {
             let rotated_at = Instant::now();

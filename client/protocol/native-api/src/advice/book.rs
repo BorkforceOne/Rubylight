@@ -41,6 +41,9 @@ pub enum Answer {
 struct Settled {
     peer: String,
     change: Change,
+    /// An automatic change the player undid stays off in that place even after the cooldown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<Place>,
     /// The player left `change.from` through advice, so nothing may lead back to it.
     #[serde(default)]
     left: bool,
@@ -62,6 +65,8 @@ struct Offer {
 struct Trial {
     finding: Finding,
     started: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
     /// Judged: the promise did not come true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     missed: Option<Missed>,
@@ -200,6 +205,11 @@ impl Book {
         Some((&trial.finding.place, trial.finding.change))
     }
 
+    /// Only changes made automatically may be unwound after a failed stream.
+    pub fn automatic_trial(&self) -> bool {
+        self.trial.as_ref().is_some_and(|trial| trial.automatic)
+    }
+
     /// The streams since the change that ran with it, and otherwise as before.
     fn since(&self, trial: &Trial) -> Vec<&Record> {
         let Finding {
@@ -256,6 +266,7 @@ impl Book {
     fn settle(&mut self, peer: &str, change: Change, left: bool, now: u64) {
         self.settled.push(Settled {
             peer: peer.to_owned(),
+            place: None,
             change,
             left,
             until: Some(now + SETTLED_DAYS * DAY),
@@ -267,6 +278,7 @@ impl Book {
     fn dismiss(&mut self, peer: &str, change: Change, now: u64) {
         self.settled.push(Settled {
             peer: peer.to_owned(),
+            place: None,
             change,
             left: false,
             until: None,
@@ -276,7 +288,12 @@ impl Book {
 
     fn blocked(&self, finding: &Finding, now: u64) -> bool {
         self.settled.iter().any(|settled| {
-            settled.stands(now) && settled.covers(&finding.place.peer, finding.change)
+            settled.stands(now)
+                && settled
+                    .place
+                    .as_ref()
+                    .is_none_or(|place| place.matches(&finding.place))
+                && settled.covers(&finding.place.peer, finding.change)
         })
     }
 
@@ -388,6 +405,7 @@ impl Book {
                 self.trial = Some(Trial {
                     finding,
                     started: now,
+                    automatic: false,
                     missed: None,
                 });
             }
@@ -396,12 +414,40 @@ impl Book {
         true
     }
 
+    /// The client has checked that the target setting is still automatic and Home can offer Undo.
+    pub fn accept_automatic(&mut self, id: &str, now: u64) -> bool {
+        if self
+            .offer
+            .as_ref()
+            .is_none_or(|o| o.finding.missed || o.finding.change == Change::Router)
+            || !self.answer(id, Answer::Accept, now)
+        {
+            return false;
+        }
+        let Some(trial) = self.trial.as_mut() else {
+            return false;
+        };
+        trial.automatic = true;
+        true
+    }
+
     /// The player takes the last accepted change back before it was judged. Returns the way back.
     pub fn undo(&mut self, now: u64) -> Option<Change> {
         let trial = self.trial.take()?;
         let back = trial.finding.change.back();
         self.offer = None;
-        self.settle(&trial.finding.place.peer, back, true, now);
+        if trial.automatic {
+            self.settled.push(Settled {
+                peer: trial.finding.place.peer.clone(),
+                place: Some(trial.finding.place),
+                change: trial.finding.change,
+                left: false,
+                until: None,
+            });
+            self.quiet_until = now + QUIET_DAYS * DAY;
+        } else {
+            self.settle(&trial.finding.place.peer, back, true, now);
+        }
         Some(back)
     }
 

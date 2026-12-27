@@ -21,6 +21,9 @@ import android.widget.FrameLayout;
 import com.limelight.R;
 import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nativeapi.NativeApiFixtures;
+import com.limelight.nativeapi.NativeSession;
+import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.jni.Json;
 import com.limelight.nvstream.http.ComputerDetails;
 
 import org.junit.After;
@@ -75,7 +78,9 @@ public class LibraryCardsTest {
                 new HashSet<>(Collections.singletonList("tower")));
     }
 
+    private String device;
     private final ConsoleHomeAdapter.Listener listener = new ConsoleHomeAdapter.Listener() {
+        @Override public String playingOn(HomeModel.GameCard card) { return device; }
         @Override public void onGame(HomeModel.GameCard card) { games.add(card.title); }
         @Override public void onGameMenu(HomeModel.GameCard card) { }
         @Override public void onGameToggleFavourite(HomeModel.GameCard card) { }
@@ -187,6 +192,29 @@ public class LibraryCardsTest {
         HomeModel.GameCard portal = named(model(), "Portal");
         assertEquals(context.getString(R.string.console_running_on, "Tower"), status(portal));
         assertEquals("Steam", facts(portal));
+    }
+
+    @Test
+    public void aMovableSessionShowsTheNamedDeviceAndContinueHereTogether() throws Exception {
+        tower(Collections.emptyList(), NativeApiFixtures.game("t-1", 1, "Portal", "steam:1", true));
+        HomeModel.GameCard portal = named(model(), "Portal");
+        NvApp game = new NvApp("Portal", 1, false);
+        Json.Obj remote = Json.obj().put("owner", "other_device").put("state", "streaming")
+                .put("playing_on", Json.obj().put("device", "Phone").put("app", Json.obj().put("app_id", 1)));
+        NativeSession reading = NativeSession.parse(remote);
+        device = HomeHero.playingOn(game, reading, true);
+        assertEquals("Phone", device);
+        GameStage stage = stage(portal);
+        assertEquals(context.getString(R.string.home_playing_on, "Phone"),
+                ((android.widget.TextView) stage.findViewById(R.id.stage_status)).getText().toString());
+        assertEquals(context.getString(R.string.continue_here_action), stage.play().getText().toString());
+        assertNull(HomeHero.playingOn(new NvApp("Other", 2, false), reading, true));
+        assertNull(HomeHero.playingOn(game, reading, false));
+        assertNull(HomeHero.playingOn(game, NativeSession.parse(remote.put("state", "suspended")), true));
+        remote.put("state", "streaming");
+        assertNull(HomeHero.playingOn(game, NativeSession.parse(remote.put("owner", "you")), true));
+        remote.put("owner", "other_device");
+        assertNull(HomeHero.playingOn(game, NativeSession.parse(remote.put("playing_on", Json.obj())), true));
     }
 
     @Test

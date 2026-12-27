@@ -122,7 +122,7 @@ impl Registry {
                 let holder = entry.holders.get_mut(slot).ok_or_else(|| {
                     Refusal::unavailable(format!("the session has no slot {slot}"))
                 })?;
-                *holder = Some(request.launch.into());
+                *holder = Some(super::PlayerLaunch::new(id, &request));
                 tracing::info!(session = id, ?kind, slot, client = %client.name, title = %app.name, "Co-op helper: a player joined");
                 Ok(Seat { session: id, slot })
             }
@@ -274,12 +274,13 @@ impl Registry {
                         .clone()
                         .map(|routes| routes as butterpollo_win_io::nucleus::session::Instances),
                 };
+                let first = super::PlayerLaunch::new(id, &request);
                 let instance: Arc<dyn Instance> = pc
                     .start(&start, policy, request.warnings)
                     .map_err(|error| refused(format!("{error:#}")))?
                     .into();
                 let mut holders = vec![None; players];
-                holders[0] = Some(request.launch.into());
+                holders[0] = Some(first);
                 self.lock().sessions.insert(
                     id,
                     Entry {

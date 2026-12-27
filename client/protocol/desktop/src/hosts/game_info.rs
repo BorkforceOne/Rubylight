@@ -171,17 +171,19 @@ impl Hosts {
             .name("nightjar-game-info".into())
             .spawn(move || {
                 for game in games {
-                    if let Some(record) = worker.record(&game, false) {
-                        if events.send(Event::GameInfo(Box::new(record))).is_err() {
-                            return;
-                        }
-                        waker();
+                    let Some(record) = worker.record(&game, false) else {
+                        continue;
+                    };
+                    if events.send(Event::GameInfo(Box::new(record))).is_err() {
+                        return;
                     }
+                    waker();
                 }
             });
         if started.is_ok() {
             self.facts_worker = Some(sender);
         }
+        self.store_lookup = StoreLookup::Ready;
         self.game_info = Some(info);
     }
 
@@ -202,7 +204,7 @@ impl Hosts {
         info.set_keys(keys);
         Arc::make_mut(&mut self.facts_asked).clear();
         if !info.keys().info() {
-            Arc::make_mut(&mut self.facts).clear();
+            Arc::make_mut(&mut self.facts).retain(|_, f| f.steam_id.is_some());
         }
         for host in &mut self.list {
             Arc::make_mut(&mut host.art).retain(|_, art| !matches!(art, Art::Missing));
@@ -242,17 +244,65 @@ impl Hosts {
         }
     }
 
+    /// Opening a page checks only the local cache. One explicit press queues at most one GET.
+    pub(crate) fn store_lookup(&mut self, id: u32, fetch: bool) {
+        if id == 0 || matches!(self.store_lookup, StoreLookup::Pending(_)) {
+            return;
+        }
+        // A store request should not wait behind IGDB retries for the entire library.
+        // Pending limits these short-lived workers to one at a time.
+        let Some(info) = self.game_info.clone() else {
+            return;
+        };
+        self.store_lookup = if self.spawn("nightjar-game-store", move || {
+            Some(Event::StoreFacts {
+                id,
+                fetch,
+                facts: info.store_facts(id, fetch).map(Box::new),
+            })
+        }) {
+            StoreLookup::Pending(id)
+        } else {
+            StoreLookup::Unavailable
+        };
+    }
+
+    pub(super) fn store_facts_landed(
+        &mut self,
+        id: u32,
+        fetch: bool,
+        facts: Option<Box<nightjar_policy::game_info::cache::Facts>>,
+    ) {
+        if self.store_lookup != StoreLookup::Pending(id) {
+            return;
+        }
+        self.store_lookup = StoreLookup::Ready;
+        let key = nightjar_policy::game_info::names::key("", Some(id.into()));
+        Arc::make_mut(&mut self.facts_asked).insert(key.clone());
+        if let Some(facts) = facts.filter(|f| f.steam_id == Some(id)) {
+            Arc::make_mut(&mut self.facts).insert(key, *facts);
+        } else if fetch {
+            self.store_lookup = StoreLookup::Failed(id);
+        }
+    }
+
     /// Takes in a record a worker finished.
     pub(super) fn game_info_landed(&mut self, record: Record) {
         let retry = record.info == nightjar_policy::game_info::cache::Outcome::Failed;
         let key = record.key;
+        // A late background answer must not undo an opt-out or the player's store choice.
+        if !self.facts_offered() || self.facts.get(&key).is_some_and(|f| f.steam_id.is_some()) {
+            return;
+        }
         match record.facts.filter(|f| !f.is_empty()) {
             Some(facts) => {
                 Arc::make_mut(&mut self.facts).insert(key, facts);
             }
             None => {
                 Arc::make_mut(&mut self.facts).remove(&key);
-                if retry {
+                // Keep the store button usable on a failed account, without asking IGDB
+                // again every frame. Changing the account clears the request history.
+                if retry && nightjar_policy::game_info::names::steam_id(Some(&key)).is_none() {
                     Arc::make_mut(&mut self.facts_asked).remove(&key);
                 }
             }

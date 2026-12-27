@@ -15,17 +15,17 @@ const { render } = await server.ssrLoadModule('svelte/server');
 const settings = new Map(schema.settings.map((setting) => [setting.key, setting]));
 const source = (name) => readFile(new URL(`./src/${name}`, import.meta.url), 'utf8');
 
-test('All settings has six tabs, named as people look for them', () => {
+test('All settings has seven tabs, named as people look for them', () => {
   assert.deepEqual(settingGroups.map((tab) => [tab.id, tab.label]), [
     ['pc', 'This PC'], ['picture', 'Picture'], ['sound', 'Sound & controls'],
-    ['games', 'Games'], ['network', 'Network'], ['advanced', 'Advanced'],
+    ['games', 'Games'], ['network', 'Network'], ['expert', 'Expert'], ['advanced', 'Advanced'],
   ]);
   for (const tab of settingGroups) assert.doesNotMatch(`${tab.label} ${tab.description}`, /\bhost\b|Experimental/i, tab.id);
 });
 
 test('older tab and topic addresses open the tab that now holds their settings', () => {
   const expected = {
-    general: 'pc', video: 'picture', encoders: 'picture', 'frame-limiting': 'picture', display: 'picture', hdr: 'picture',
+    general: 'pc', video: 'picture', encoders: 'expert', 'frame-limiting': 'picture', display: 'picture', hdr: 'picture',
     audio: 'sound', input: 'sound', library: 'games', commands: 'games', network: 'network', advanced: 'advanced',
   };
   for (const [legacy, tab] of Object.entries(expected)) {
@@ -48,8 +48,11 @@ test('every setting lands in one tab, under a group that tab orders or folds', (
   for (const setting of schema.settings.filter((item) => item.group === 'Frame pacing' || item.category === 'video')) {
     assert.equal(settingsGroup(setting.category), 'picture', setting.key);
   }
+  for (const setting of schema.settings.filter(item => ['Capture', 'Codecs', 'Encoder', 'AMD AMF', 'NVIDIA NVENC'].includes(item.group))) {
+    assert.equal(settingsGroup(setting.category), 'expert', setting.key);
+  }
   // Folded groups come after the open ones, Debug switches last.
-  assert.ok(groupRank('picture', 'Remote monitors') < groupRank('picture', 'AMD AMF'));
+  assert.ok(groupRank('expert', 'Encoder') < groupRank('expert', 'AMD AMF'));
   assert.ok(groupRank('advanced', 'Console') < groupRank('advanced', DEBUG_GROUP));
 });
 
@@ -58,7 +61,7 @@ test('the groups most people leave alone fold in place, open when customized', a
   assert.deepEqual([...FOLDED_GROUPS].sort(), [
     'After a stream', 'Audio devices', 'Battle.net options', 'Bitrate and network', 'Capture', 'Clipboard',
     'Codecs', 'Commands around every app', 'Commands from devices', 'Controllers', 'Couch menu',
-    'Covers', 'EA app options', 'Encoder', 'Epic Games options', 'File transfer', 'Frame limiter', 'Frame pacing',
+    'Covers', 'EA app options', 'Epic Games options', 'File transfer', 'Frame limiter', 'Frame pacing',
     'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
     'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite',
     'Privacy', 'ROM folders', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
@@ -178,13 +181,22 @@ test('the home’s stored fixed resolution renders as its own selected option', 
   assert.equal(home.label, 'Stream resolution');
 });
 
-test('settings written as JSON say so and fold under their own name', () => {
-  for (const key of ['keybindings']) {
-    const setting = settings.get(key);
-    assert.equal(setting.control.kind, 'json', key);
-    assert.match(setting.label, /\(JSON\)$/, key);
-    assert.ok(TRAILING_GROUPS.has(setting.group), key);
-    assert.equal(setting.label.replace(' (JSON)', ''), setting.group, key);
+test('key remapping edits named keys while preserving imported Windows key pairs', async () => {
+  const setting = settings.get('keybindings');
+  const { readKeyPairs } = await server.ssrLoadModule('/src/components/settings/keybindings.ts');
+  assert.equal(setting.label, 'Key remapping');
+  assert.ok(TRAILING_GROUPS.has(setting.group));
+  const html = render(SettingControl, { props: {
+    setting, id: setting.key, value: ['0x10', '0xA0', 65, 4660], onchange: () => {},
+  } }).body;
+  assert.doesNotMatch(html, /textarea|JSON/);
+  assert.match(html, /Shift.*Left Shift/s);
+  assert.match(html, /0x1234/);
+  assert.equal((html.match(/<select/g) ?? []).length, 2);
+  assert.deepEqual(readKeyPairs('[0x10, "0xa2", 16, 160, 65, 0x1234]'), [[16, 160], [65, 4660]]);
+  assert.deepEqual(readKeyPairs(null), []);
+  for (const bad of [[1], [1, -1], [null, 2], [1.5, 0], [1, 65536], [true, 2], {}, '[4,]', 'no']) {
+    assert.equal(readKeyPairs(bad), null);
   }
 });
 

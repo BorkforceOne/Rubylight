@@ -108,6 +108,7 @@ public class ControlCenterTest {
         StreamMenu menu = new StreamMenu(activity, () -> state, chosen::add, null,
                 new SavedShortcuts().add("Snip", "WIN+SHIFT+S"), session);
         menu.show();
+        menu.row(MORE).performClick();
         settle();
         return menu;
     }
@@ -992,6 +993,7 @@ public class ControlCenterTest {
                 Collections.singletonList("reconnect"));
         // Dock constructed directly proves step and hotkey never touch JNI.
         ControlCenterModel.Dock dock = new ControlCenterModel.Dock(
+                quick.cards,
                 Arrays.asList(quick, audio, pc),
                 Collections.singletonList("disconnect"),
                 Collections.singletonMap("y", "mute"));

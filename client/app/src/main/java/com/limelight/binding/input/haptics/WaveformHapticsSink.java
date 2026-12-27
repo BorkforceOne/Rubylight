@@ -11,6 +11,9 @@ public interface WaveformHapticsSink {
 
     void offer(int sequence, byte[] pcm);
 
+    /** Discard pending samples and stop test pulses while keeping the USB route open. */
+    void discardPlayback();
+
     boolean isPlaybackActive();
 
     void setOnPlaybackChanged(Consumer<Boolean> listener);

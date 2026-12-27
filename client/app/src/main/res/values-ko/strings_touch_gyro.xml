@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">자이로 감도</string>
     <string name="touch_gyro_accel">자이로 가속</string>
     <string name="touch_gyro_forwarded">기기의 자이로가 컨트롤러 모션에 사용 중이어서 자이로 조준을 일시 중지했습니다.</string>
-    <string name="touch_gyro_unavailable">작동하는 자이로 센서가 없어 자이로 조준을 사용할 수 없습니다.</string>
+    <string name="touch_gyro_unavailable">이 기기에는 조준에 사용할 수 있는 자이로스코프가 없습니다.</string>
 </resources>

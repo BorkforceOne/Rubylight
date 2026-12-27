@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   /**
    * The browser desktop before and after the picture: the one-time code, the wait for a yes at the
    * PC, and why the desktop is gone. One column of words beside the stone, like sign in.
@@ -97,14 +98,14 @@
 <AuthLayout art nested>
   {#if phase === 'auth'}
     <header>
-      <h1>Open your workstation</h1>
+      <h1>Open Work</h1>
       <p>Paste the one-time code you got from the PC’s owner.</p>
     </header>
 
     {#if error}
       <div class="notice danger" role="alert">
         <Icon name="alert" size={18} />
-        <span>{error}</span>
+        <FailureText title="This PC could not start Work." detail={error} />
       </div>
     {/if}
 

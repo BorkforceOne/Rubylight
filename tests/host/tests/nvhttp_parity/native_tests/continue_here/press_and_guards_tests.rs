@@ -402,6 +402,8 @@ async fn a_failed_launch_ends_the_press_at_once() {
             this_pc: false,
             guest_room: false,
             output: None,
+            continue_from: None,
+            pause_and_play: None,
             app_id: 999_999,
             width: 1280,
             height: 720,

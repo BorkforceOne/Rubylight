@@ -290,6 +290,16 @@ impl RunningApp {
         );
         Ok(owned)
     }
+    pub(super) fn can_keep_paused(&self) -> bool {
+        self.has_game_process()
+            && !self.background
+            && self.settings_swap.is_none()
+            && self.deferred.is_none()
+            && self.lossless.is_none()
+            && !self.adopted
+            && !self.terminate_on_pause
+    }
+
     pub(crate) fn has_game_process(&self) -> bool {
         self.steam.is_some()
             || self.playnite.is_some()

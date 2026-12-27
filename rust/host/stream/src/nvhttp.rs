@@ -75,19 +75,19 @@ pub use launch_steps::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_steps::{
-    build_launch, build_launch_session, launch_response, resolve_launch_app,
+    build_launch, build_launch_session, launch_response, resolve_launch_app, started,
     validate_background_launch, validate_launch_client, validate_launch_request,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::pairing_id;
 use pairing::*;
 use probe::*;
-pub(crate) use quit::release_parked_pads;
 use quit::*;
 pub use quit::{
-    StopStreams, quit_nucleus_stream, same_device, stop_streams, stop_streams_for,
+    QuitTarget, StopStreams, quit_nucleus_stream, same_device, stop_streams, stop_streams_for,
     terminate_refused,
 };
+pub(crate) use quit::{quit_nucleus_stream_at, quit_separate, release_parked_pads};
 pub use serverinfo::ServerInfoCache;
 #[cfg(any(test, feature = "test-support"))]
 pub use serverinfo::serverinfo_response;
@@ -417,8 +417,10 @@ pub fn router_with(h: Shared, https: bool, extra: Option<Router<Shared>>) -> Rou
         let r = r
             .route("/applist", get(applist))
             .route("/launch", get(launch))
+            .route("/launch-paused", get(launch))
             .route("/resume", get(resume))
             .route("/cancel", get(cancel))
+            .route("/cancel-game", get(cancel_game))
             .route("/appasset", get(appasset))
             .route("/bitrate", get(bitrate))
             .route("/api/abr/capabilities", get(abr))

@@ -500,11 +500,8 @@ pub fn chosen(current: &Current, capabilities: &Capabilities) -> Option<Choices>
         (None, None, None) => recommended(capabilities),
         _ => return None,
     };
-    // The HDR row shows what the stream does, not what a choice was meant to do. A fresh install
-    // stores nothing (Android) or Auto (desktop), and the HDR switch it never set leaves the stream
-    // in SDR, so the row reads Off until the player chooses Auto or turns HDR on in the Video
-    // settings. A stream that asks for HDR reads Auto. On a chain that cannot show HDR at all both
-    // choices stream the same SDR picture, so the stored choice stands there.
+    // Older Android settings and desktop can have the HDR switch off even when the profile
+    // defaults to Auto. Use the actual switch where HDR is possible and the stored choice elsewhere.
     let shown = Choices {
         hdr: shown_hdr(stored.hdr, capabilities, current),
         ..stored

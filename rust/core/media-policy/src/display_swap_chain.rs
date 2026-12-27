@@ -111,10 +111,10 @@ impl CopyPriority {
         match self {
             Self::Normal | Self::Highest => None,
             Self::Lowered(Lowered::CardReset) => Some(
-                "The graphics card was reset while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+                "The graphics card was reset, so Rubylight will copy pictures at normal priority until it restarts.",
             ),
             Self::Lowered(Lowered::EncoderStopped) => Some(
-                "The encoder stopped answering while the virtual display's picture was copied at the highest GPU priority, so it is copied at normal priority until Rubylight restarts. If this happens again, turn off High GPU priority for capture.",
+                "The encoder stopped answering, so pictures are copied at normal priority until Rubylight restarts.",
             ),
         }
     }
@@ -156,16 +156,16 @@ impl Trouble {
     pub fn warning(self) -> &'static str {
         match self {
             Self::NoPicture => {
-                "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
+                "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts."
             }
             Self::CopyTimeout => {
-                "With D3D12 the virtual display's picture stopped arriving, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
+                "The virtual display stopped sending pictures with D3D12, so it uses D3D11 until Rubylight restarts."
             }
             Self::DeviceLost => {
-                "The graphics card was reset twice while the virtual display used D3D12, so the display uses D3D11 until Rubylight restarts. If this happens again, set D3D12 for virtual displays to Off."
+                "The graphics card was reset twice with D3D12, so the virtual display uses D3D11 until Rubylight restarts."
             }
             Self::SlowCopies => {
-                "This graphics card copies the virtual display's picture too slowly with D3D12, so the display uses D3D11 until Rubylight restarts. To keep it that way, set D3D12 for virtual displays to Off."
+                "This graphics card copies the picture too slowly with D3D12, so the virtual display uses D3D11 until Rubylight restarts."
             }
         }
     }

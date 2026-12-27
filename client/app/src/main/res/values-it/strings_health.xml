@@ -51,12 +51,12 @@
     <string name="doctor_stage_packetize">Pacchettizzazione</string>
     <string name="doctor_stage_send">Invio</string>
     <string name="doctor_remedy_bitrate">Riduci il bitrate a %1$s Mbps (questo stream)</string>
-    <string name="doctor_remedy_resolution">Riduci la risoluzione a %1$d×%2$d (questo stream)</string>
+    <string name="doctor_remedy_resolution">Riduci la risoluzione a %1$d × %2$d (questo stream)</string>
     <string name="doctor_undo_bitrate">Annulla: torna a %1$s Mbps</string>
-    <string name="doctor_undo_resolution">Annulla: torna a %1$d×%2$d</string>
+    <string name="doctor_undo_resolution">Annulla: torna a %1$d × %2$d</string>
     <string name="doctor_host_only">Solo dispositivo host: il dispositivo che ha avviato questo stream può applicare queste correzioni.</string>
-    <string name="doctor_resize_not_sent">Lo stream non è riuscito a passare a %1$d×%2$d. Non è stato modificato nulla.</string>
-    <string name="doctor_resize_kept">Il PC ha mantenuto la dimensione dello stream invece di %1$d×%2$d. Non è stato modificato nulla.</string>
+    <string name="doctor_resize_not_sent">Lo stream non è riuscito a passare a %1$d × %2$d. Non è stato modificato nulla.</string>
+    <string name="doctor_resize_kept">Il PC ha mantenuto la dimensione dello stream invece di %1$d × %2$d. Non è stato modificato nulla.</string>
     <string name="doctor_host_unread">Non è stato possibile leggere le misurazioni del PC: %1$s</string>
     <string name="doctor_advice_wifi">Usa un cavo o un canale Wi-Fi a 5 o 6 GHz meno affollato.</string>
     <string name="doctor_advice_scans">Gli scatti si ripetevano circa ogni %1$s: le ricerche Wi-Fi in background su questo dispositivo o sul PC causano un ritmo simile.</string>

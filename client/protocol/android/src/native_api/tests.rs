@@ -194,8 +194,16 @@ impl Host for Fake {
         self.note("session");
         Fake::session(self)
     }
-    fn session_action(&self, action: ActionId) -> Result<Session, Error> {
-        self.note(&format!("action {action:?}"));
+    fn session_action(
+        &self,
+        action: ActionId,
+        target: Option<&GameTarget>,
+    ) -> Result<Session, Error> {
+        if let Some(target) = target {
+            self.note(&format!("action {action:?} {target}"));
+        } else {
+            self.note(&format!("action {action:?}"));
+        }
         Fake::session(self)
     }
     fn stream_move(&self) -> Result<StreamMove, Error> {
@@ -553,6 +561,41 @@ fn session_actions_map_by_name_and_resume_is_refused() {
     }
     // Nothing reached the host for the refused ones.
     assert_eq!(fake.calls.lock().unwrap().len(), calls);
+}
+
+#[test]
+fn close_game_target_never_dispatches_a_legacy_request_on_invalid_input() {
+    let fake = Fake::default();
+    let value = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.2";
+    for input in [
+        "",
+        "close_game",
+        "separate",
+        &format!("{value}&target=other"),
+        &format!("0{value}"),
+    ] {
+        for op in ["close_game_target", "restore_pc_target"] {
+            let reply = parse(&execute(&fake, op, input));
+            assert_eq!(reply["error"]["kind"], "invalid_argument");
+        }
+    }
+    let separate = "42.30e6ba23-1050-46c1-8c28-994183afe3e0.stream";
+    let invalid = parse(&execute(&fake, "restore_pc_target", separate));
+    assert_eq!(invalid["error"]["kind"], "invalid_argument");
+    let restored = parse(&execute(&fake, "restore_pc_target", value));
+    assert_eq!(restored["ok"]["revision"], 4);
+    for target in [value, separate] {
+        let reply = parse(&execute(&fake, "close_game_target", target));
+        assert_eq!(reply["ok"]["revision"], 4);
+    }
+    assert_eq!(
+        *fake.calls.lock().unwrap(),
+        [
+            format!("action End {value}"),
+            format!("action CloseGame {value}"),
+            format!("action CloseGame {separate}")
+        ]
+    );
 }
 
 #[test]

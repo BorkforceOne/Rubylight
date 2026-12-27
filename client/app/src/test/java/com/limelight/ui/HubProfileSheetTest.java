@@ -96,7 +96,7 @@ public class HubProfileSheetTest {
             Activity activity = controller.get();
             // A game's settings for this device and for every device are two entries. A game the list doesn't have keeps its number, and
             // so does a setting Nightjar doesn't have the PC's name.
-            sync(HOST_UUID, overrides(1042, "dd_hdr_option max_bitrate", 1042, "hevc_mode av1_mode", 77, "gamepad", 1043, "capture", 0, "stream_preset"));
+            sync(HOST_UUID, overrides(1042, "dd_hdr_option max_bitrate bitrate_adaptation", 1042, "hevc_mode av1_mode", 77, "gamepad", 1043, "capture", 0, "stream_preset"));
             assertTrue(HubProfileSheet.hasContent(activity, HOST_UUID));
 
             ActionSheet sheet = HubProfileSheet.buildSheet(activity, pc());

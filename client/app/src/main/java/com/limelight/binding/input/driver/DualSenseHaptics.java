@@ -29,6 +29,7 @@ final class DualSenseHaptics implements AutoCloseable {
     private final Thread worker;
     private volatile boolean stopped;
     private volatile boolean playbackActive;
+    private volatile int playbackGeneration;
     private volatile boolean testing;
     private volatile boolean testCancelRequested;
     private volatile Runnable testStateListener;
@@ -128,10 +129,21 @@ final class DualSenseHaptics implements AutoCloseable {
                 buf[off + 2] = (byte) (r & 0xFF);
                 buf[off + 3] = (byte) ((r >>> 8) & 0xFF);
             }
-            queue.offerTest(buf, System.nanoTime());
+            synchronized (queue) {
+                if (testCancelRequested) break;
+                queue.offerTest(buf, System.nanoTime());
+            }
             Thread.sleep(5);
         }
         return sampleIndex;
+    }
+
+    void discardPlayback() {
+        testCancelRequested = true;
+        queue.clear();
+        speaker.clear();
+        headphones.clear();
+        playbackGeneration++;
     }
 
     void offer(int sequence, byte[] pcm) {
@@ -189,6 +201,7 @@ final class DualSenseHaptics implements AutoCloseable {
         byte[] game = new byte[DualSenseHapticsQueue.USB_BYTES];
         try {
             while (!stopped) {
+                int generation = playbackGeneration;
                 long now = System.nanoTime();
                 boolean nextActive = queue.render(samples, now);
                 if (active != nextActive) {
@@ -209,6 +222,7 @@ final class DualSenseHaptics implements AutoCloseable {
                 }
                 // The kernel schedules 1 ms packets. Keep at most 8 ms submitted, with a
                 // bounded wait for completion; never pace or send USB data on the network thread.
+                if (generation != playbackGeneration) java.util.Arrays.fill(samples, (byte) 0);
                 if (!audio.write(samples)) {
                     LimeLog.warning("DualSense waveform output failed; reconnect the controller to retry");
                     break;

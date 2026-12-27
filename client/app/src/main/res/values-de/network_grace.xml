@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_network_grace">Zeitlimit bei Netzausfall</string>
-    <string name="summary_network_grace">Wartezeit bei einem Netzausfall, bevor der Stream beendet wird. Erhöhen, wenn kurze Aussetzer trennen; das PC-Zeitlimit muss übereinstimmen.</string>
+    <string name="summary_network_grace">Wie lange Nightjar bei einem Netzausfall weiter versucht, dich zu verbinden. Der PC muss dieselbe Wartezeit zulassen.</string>
     <string name="network_grace_off">Aus (10 Sekunden)</string>
     <string name="network_grace_15">15 Sekunden</string>
     <string name="network_grace_20">20 Sekunden</string>

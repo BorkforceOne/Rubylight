@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   /**
    * Setup card rendered inside the MCP Computer Use settings section when enabled.
    * Offers a 1-click JSON config snippet (strictly no --dev flags or secrets),
@@ -166,7 +167,7 @@
       Save your changes (and restart Rubylight if prompted) so the local MCP bridge starts listening.
     </p>
   {:else if loadError}
-    <p class="hint warn" role="status">Could not check live bridge status: {loadError}</p>
+    <div class="hint warn" role="status"><FailureText title="Could not check live bridge status." detail={loadError} /></div>
   {/if}
 
   <div class="snippet-box">
@@ -241,7 +242,7 @@
         Refresh
       </Button>
       <Button size="sm" variant="ghost" href="/workstations" icon="external">
-        Workstations
+        Work
       </Button>
     </div>
   </div>

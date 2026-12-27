@@ -753,6 +753,15 @@ pub(crate) fn register_hooks() {
         },
         local_day,
         copy_text: sdl::copy_text,
+        #[cfg(target_os = "ios")]
+        game_sheet: |id, title, labels, cancel| {
+            use crate::ios_bridge::launcher::{Menu, game_sheet};
+            Some(match game_sheet(id, title, labels, cancel)? {
+                Menu::Open => crate::ui::MenuOutcome::Open,
+                Menu::Dismissed => crate::ui::MenuOutcome::Dismissed,
+                Menu::Chosen(n) => crate::ui::MenuOutcome::Chosen(n),
+            })
+        },
         reduces_motion: font_loader::os_reduces_motion,
         conn_test_start: conn_test::start,
         pin_store: Some(pin_clock::open_store),
@@ -942,6 +951,10 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     // context on X11 as well (Wayland's always is), as moonlight-qt forces it.
     #[cfg(target_os = "linux")]
     sdl::set_hint(SDL_HINT_VIDEO_FORCE_EGL, c"1");
+    // Cocoa otherwise marks a built-in trackpad's fingers as synthetic mouse touches,
+    // which SDL drops. Indirect touches still leave the launcher's ordinary mouse alone.
+    #[cfg(target_os = "macos")]
+    sdl::set_hint(SDL_HINT_TRACKPAD_IS_TOUCH_ONLY, c"1");
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
         sdl::set_hint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, c"2");

@@ -691,6 +691,10 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
         self.captured = on;
+        #[cfg(target_os = "macos")]
+        if !on || !self.focused {
+            self.release_trackpad();
+        }
         if !on {
             *self.direct_motion.stick() = None;
         }
@@ -1542,6 +1546,19 @@ impl Streaming {
         lock(&self.shared.host_client).clone()
     }
 
+    /// A guest may leave but has no game to quit on the PC.
+    pub fn can_quit_game(&self) -> bool {
+        let target = lock(&self.shared.game_target);
+        !target.0 || target.1.is_some()
+    }
+
+    /// Only an older PC without targeted Quit uses an unscoped request.
+    pub fn quit_target(
+        &self,
+    ) -> Result<Option<nightjar_core::http::native_api::session::GameTarget>, HttpError> {
+        self.shared.quit_target()
+    }
+
     /// Marks the stream to quit the remote app on leave and exit cleanly.
     pub fn quit_app_and_leave(&mut self) {
         self.quit_on_leave = true;
@@ -1549,7 +1566,7 @@ impl Streaming {
     }
 
     /// The stream menu's header on its first page: the game's name over the stream's mode
-    /// (`1440p · 144 FPS · HEVC HDR`, nightjar_policy::stream_menu::mode_line), the PC's name while
+    /// (`2560 × 1440 · 144 fps · HEVC HDR`, nightjar_policy::stream_menu::mode_line), the PC's name while
     /// the mode is not known. A remote monitor or input session keeps the menu's title.
     pub fn menu_header(&self) -> (String, String) {
         let place = format!("{} · {}", self.facts.app_name, self.facts.host_name);

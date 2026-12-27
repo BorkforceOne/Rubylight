@@ -23,7 +23,7 @@ use crate::network::Network;
 use crate::strings::{en, tr, trf};
 
 pub enum Outcome {
-    Connection(Connection),
+    Connection(Connection, Option<(String, Network)>),
     Pace(PaceCalibration, pace::Measurement),
 }
 
@@ -71,23 +71,21 @@ impl Test {
                         let _ = tx.send(Event::Progress(stage.to_owned()));
                         waker();
                     };
-                    let port = || {
-                        network
-                            .toward(crate::network::toward(&address))
-                            .wired_link_mbps()
-                    };
-                    let before = port();
+                    let route = || network.toward(crate::network::toward(&address));
+                    let before = route();
                     let path = |mbps| {
-                        let port_mbps = tested_port(before, port());
+                        let port_mbps = tested_port(before.wired_link_mbps(), route().wired_link_mbps());
                         PATH_SPEED.learned(&address, port_mbps, mbps, Instant::now());
                     };
-                    return Ok(Outcome::Connection(connection(
+                    let result = connection(
                         &worker,
                         measures_speed,
                         || stop.load(Ordering::Acquire),
                         progress,
                         path,
-                    )));
+                    );
+                    let stable = (before == route()).then_some((address, before));
+                    return Ok(Outcome::Connection(result, stable));
                 }
                 // Calibrate for the interface that reaches this PC, which is what the stream will use.
                 let network = network.toward(crate::network::toward(&address));

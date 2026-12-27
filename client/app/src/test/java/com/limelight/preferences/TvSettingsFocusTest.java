@@ -152,7 +152,7 @@ public class TvSettingsFocusTest {
             visited.add(keyAt(list, list.getSelectedItemPosition()));
         }
         // Debug only on request (Show debug settings).
-        assertEquals(Arrays.asList("essentials", "customized", "simple", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
+        assertEquals(Arrays.asList("essentials", "customized", "controller", "input", "audio", "app", "more_sections", "stream_presets", "stream_profiles", "video", "display",
                 "streaming", "advanced"), visited);
         for (int i = list.getCount() - 2; i >= 0; i--) {
             press(screen, KeyEvent.KEYCODE_DPAD_UP);
@@ -173,7 +173,7 @@ public class TvSettingsFocusTest {
         StreamSettings.rememberRail(RuntimeEnvironment.getApplication(), false);
         StreamSettings screen = open();
         ListView list = sections(screen);
-        assertEquals(8, list.getCount());
+        assertEquals(7, list.getCount());
         assertEquals("essentials", keyAt(list, list.getSelectedItemPosition()));
         goToRow(screen, "app");
         press(screen, KeyEvent.KEYCODE_DPAD_DOWN);
@@ -185,7 +185,7 @@ public class TvSettingsFocusTest {
 
         press(screen, KeyEvent.KEYCODE_DPAD_CENTER);
         // The presets, Profiles and four sections; Debug only on request.
-        assertEquals(14, list.getCount());
+        assertEquals(13, list.getCount());
         assertTrue("focus stays in the rail", list.hasFocus());
         assertEquals("and on the row that was pressed", StreamSettings.RAIL_MORE_KEY, keyAt(list, list.getSelectedItemPosition()));
         press(screen, KeyEvent.KEYCODE_DPAD_DOWN);
@@ -214,7 +214,7 @@ public class TvSettingsFocusTest {
         press(screen, KeyEvent.KEYCODE_DPAD_CENTER);
         ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
         settle(screen);
-        assertEquals(8, list.getCount());
+        assertEquals(7, list.getCount());
         assertEquals("essentials", shownSection(screen));
         assertTrue("focus stays in the rail", list.hasFocus());
         assertEquals(StreamSettings.RAIL_MORE_KEY, keyAt(list, list.getSelectedItemPosition()));
@@ -612,7 +612,6 @@ public class TvSettingsFocusTest {
         PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().putBoolean(SettingRules.SHOW_DEBUG, true).commit();
         StreamSettings screen = open();
         List<String> sections = new ArrayList<>(StreamSettings.SECTIONS.keySet());
-        sections.add(0, "essentials");
         for (String section : sections) {
             goToRow(screen, section);
             // The pane follows the selected row after its pause.
@@ -658,7 +657,7 @@ public class TvSettingsFocusTest {
             String state = changed ? "first entry changed" : "nothing changed";
             // On unless the user turns it off.
             PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                    .putBoolean("checkbox_fractional_vsync", !changed).commit();
+                    .putBoolean(SettingRules.SHOW_DEBUG, true).putBoolean("checkbox_fractional_vsync", !changed).commit();
             StreamSettings screen = open();
             goToRow(screen, "display");
             ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);

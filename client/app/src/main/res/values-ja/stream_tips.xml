@@ -31,7 +31,7 @@
     <string name="stream_tip_undo">元に戻す</string>
     <string name="stream_tip_mbps">%1$s Mbps</string>
     <string name="title_stream_tips">ストリームのヒント</string>
-    <string name="summary_stream_tips">数回ストリームすると、このデバイスでより良い結果になる設定を数値とともに提案します。測定はこのデバイス内だけで行い、自動では何も変更しません。オフにすると測定値は削除されます。</string>
+    <string name="summary_stream_tips">Nightjar は「自動」の設定にヒントを適用し、ホームに「元に戻す」を表示できます。他のヒントを適用するかは自分で選べます。測定値はこのデバイスにのみ保存され、この機能をオフにすると削除されます。</string>
     <string name="stream_tip_router">Wi-Fi ルーターが %1$s 秒ごとに自分のチャンネルを離れてほかのチャンネルを調べており、そのたびに映像が一瞬止まります。</string>
     <string name="stream_tip_router_hint">ルーターの設定で Wi-Fi チャンネルを固定すると、止まらなくなることがあります。</string>
     <string name="stream_tip_seen">確認されたストリーム: %2$s 回中 %1$s 回</string>

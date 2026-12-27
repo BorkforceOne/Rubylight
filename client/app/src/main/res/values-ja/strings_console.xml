@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">PC 一覧へ</string>
     <string name="console_detail_profile">ストリーム設定</string>
     <string name="console_detail_replaces">%1$s が実行中です。このゲームを開始すると終了します。</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">最近プレイしたゲーム</string>
     <string name="console_row_other">その他のアプリ</string>
@@ -73,4 +73,12 @@
     <string name="game_update_now">今すぐ更新</string>
     <string name="game_update_asked">%1$s に %2$s の更新を依頼しました</string>
     <string name="game_update_failed">%1$s を更新できませんでした</string>
+    <string name="game_pause_play">一時停止してプレイ</string>
+    <string name="home_playing_on">%1$s でプレイ中</string>
+    <string name="game_pause_play_message">%1$s を一時停止して %2$s を起動しますか？ 後から %1$s に戻れます。</string>
+    <string name="game_new_clips">新しいクリップ</string>
+    <string name="game_share">共有</string>
+    <string name="game_info_steam_get">Steam からゲーム情報を取得</string>
+    <string name="game_info_steam_disclosure">ゲームの ID が Steam に送信されます。</string>
+    <string name="game_info_steam_unavailable">このゲームの詳細を Steam から取得できませんでした。</string>
 </resources>

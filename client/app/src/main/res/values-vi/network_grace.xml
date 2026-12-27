@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_network_grace">Thời gian chờ khi rớt mạng</string>
-    <string name="summary_network_grace">Thời gian chờ khi mất mạng trước khi kết thúc luồng. Tăng lên nếu rớt mạng ngắn làm bạn bị ngắt; thời gian chờ trên PC phải khớp.</string>
+    <string name="summary_network_grace">Thời gian tiếp tục thử kết nối lại khi mất mạng. PC phải cho phép cùng thời gian chờ.</string>
     <string name="network_grace_off">Tắt (10 giây)</string>
     <string name="network_grace_15">15 giây</string>
     <string name="network_grace_20">20 giây</string>

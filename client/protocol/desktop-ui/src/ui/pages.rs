@@ -12,7 +12,7 @@ impl Launcher {
         pads: &crate::pads_view::PadsView,
         commands: &mut Vec<Command>,
     ) {
-        use super::controller_remaps::{Remaps, axis_rows, button_rows};
+        use super::controller_remaps::Remaps;
         use crate::gamepad_types::{
             BUTTON_MAP, BUTTON_NAMES, CONNECT_AS, GYRO_AXIS_NAMES, MAX_GYRO_SPEED,
             MAX_TRIGGER_DEADZONE, MIN_GYRO_SPEED, Mapping,
@@ -29,7 +29,7 @@ impl Launcher {
         let own = match self.controller_scope {
             ControllerScope::Main => None,
             ControllerScope::Pc(_) => Some(en("For this PC")),
-            ControllerScope::Game(_) => Some(en("For this game")),
+            ControllerScope::Game(_) => Some(en("Custom for this game")),
         };
         let selected = if self.controller_key.is_empty() {
             tr("Choose a controller")
@@ -134,6 +134,7 @@ impl Launcher {
         if let Some(more) = more
             && self.row_menu(ui, &more, &acts).is_some()
         {
+            self.controller_editor.cancel();
             if own.is_some() {
                 self.edit_maps.remove(&self.controller_key);
             } else {
@@ -146,18 +147,7 @@ impl Launcher {
         ui.add_space(space::S);
         // Rows whose label says it all: the list beside each names what it is set to.
         const NO_HINT: &str = "";
-        let connected = pads.pads.iter().any(|p| p.key == self.controller_key);
-        let finds_paddles = |ui: &mut Ui| {
-            if connected {
-                ui.label(
-                    RichText::new(tr(
-                        "Press a back paddle, Share or the touchpad on the controller to jump to its row.",
-                    ))
-                    .font(regular(text::LABEL))
-                    .color(*ON_SURFACE_VARIANT),
-                );
-            }
-        };
+        let pad = pads.pads.iter().find(|p| p.key == self.controller_key);
         let mut found = None;
         // In a PC's or game's remaps, what the controller plays with there; the lists change `layer`.
         let mut layer = self
@@ -185,6 +175,7 @@ impl Launcher {
                     let mut on = testing;
                     let response = toggle(ui, &mut on);
                     if on && !testing {
+                        self.controller_editor.cancel();
                         self.controller_test.start();
                     } else if testing && !on {
                         self.controller_test.finish();
@@ -259,6 +250,16 @@ impl Launcher {
             if own.is_some() {
                 return;
             }
+            if !testing {
+                found = self.controller_editor.show(
+                    ui,
+                    &mut Remaps::Main(mapping),
+                    pad,
+                    &self.controller_key,
+                    find,
+                );
+                ui.add_space(space::M);
+            }
             let selected = CONNECT_AS
                 .iter()
                 .find(|(kind, _)| *kind == mapping.connect_as)
@@ -326,8 +327,6 @@ impl Launcher {
                     )
                 },
             );
-            section(ui, "Axes");
-            axis_rows(ui, &mut Remaps::Main(mapping));
             section(ui, "Motion");
             const SOURCES: [&str; 3] = ["X", "Y", "Z"];
             let source_text = |source: i8| {
@@ -379,11 +378,10 @@ impl Launcher {
                     |field| field.suffix("%"),
                 )
             });
-            section(ui, "Buttons");
-            finds_paddles(ui);
-            found = button_rows(ui, &mut Remaps::Main(mapping), find);
         });
-        if let Some(own) = own {
+        if let Some(own) = own
+            && !testing
+        {
             // The layers under this one.
             let mut under = self.edit_layers();
             let pc = match self.controller_scope {
@@ -404,11 +402,9 @@ impl Launcher {
                 own,
             };
             column(ui, SETTINGS_W, |ui| {
-                section(ui, "Buttons");
-                finds_paddles(ui);
-                found = button_rows(ui, &mut remaps, find);
-                section(ui, "Axes");
-                axis_rows(ui, &mut remaps);
+                found =
+                    self.controller_editor
+                        .show(ui, &mut remaps, pad, &self.controller_key, find);
                 ui.add_space(space::S);
                 ui.label(
                     RichText::new(tr(

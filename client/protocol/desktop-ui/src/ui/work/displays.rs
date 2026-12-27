@@ -107,12 +107,7 @@ fn show_layout(
         }
     }
     if !multi_display {
-        rows::note_row(
-            ui,
-            tr(
-                "This workstation host supports one primary virtual display at origin (0, 0). Multi-monitor layouts are not available on this host yet.",
-            ),
-        );
+        rows::note_row(ui, tr("This PC supports one virtual display in Work."));
     }
     crate::ui::widgets::flush_group_run(ui.ctx());
     ui.add_space(space::L);
@@ -320,7 +315,7 @@ fn show_arrangement(ui: &mut Ui, displays: &[WorkDisplayEntry]) {
         clipped.text(
             pos2(tile.center().x, tile.center().y + 8.0),
             Align2::CENTER_CENTER,
-            format!("{} × {}", d.width, d.height),
+            trf("{} × {}", &[&d.width, &d.height]),
             regular(text::CAPTION),
             *ON_SURFACE_VARIANT,
         );
@@ -341,7 +336,7 @@ fn show_switcher(
     let supported = work.capabilities.desktop_presentation;
     let enabled = work.grants.can_control() && supported;
     for (index, display) in work.displays.iter().enumerate() {
-        let size = format!("{} × {}", display.width, display.height);
+        let size = trf("{} × {}", &[&display.width, &display.height]);
         let used = rows::choice_row(
             ui,
             Id::unique(("work-displays-switch", display.id)),

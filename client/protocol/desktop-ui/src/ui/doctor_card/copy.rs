@@ -206,7 +206,7 @@ pub fn remedy(remedy: &Remedy) -> String {
         ),
         Remedy::WifiKeepAwake => tr("Keep Wi-Fi awake (this stream)").to_owned(),
         Remedy::ResolutionStepdown { width, height, .. } => trf(
-            "Lower resolution to {}×{} (this stream)",
+            "Lower resolution to {} × {} (this stream)",
             &[&width, &height],
         ),
     }

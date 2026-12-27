@@ -643,6 +643,21 @@ pub struct OpenPlay {
 }
 
 impl OpenPlay {
+    /// UIKit can deliver the widget's page request after startup has chosen a game.
+    /// Once the countdown has completed, leave the launch and its guard alone.
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn cancel_unarmed(&mut self, dialog: &mut Dialog) {
+        let Some(run) = self.run.take_if(|run| !run.armed()) else {
+            return;
+        };
+        if matches!(run.phase, Phase::Counting { .. })
+            && matches!(dialog, Dialog::OpenPlay { game, pc, .. }
+                if *game == run.target.game.title && *pc == run.target.pc)
+        {
+            *dialog = Dialog::None;
+        }
+    }
+
     pub fn new(
         run: Option<Run>,
         notice: Option<(String, String)>,

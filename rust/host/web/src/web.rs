@@ -375,6 +375,11 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
+    let close_target = if method == Method::POST && path == "/api/apps/close" {
+        butterpollo_stream::nvhttp::QuitTarget::capture(&h)
+    } else {
+        None
+    };
     if path == workstations::PATH {
         return workstations::handle(h, method, body).await;
     }
@@ -648,8 +653,8 @@ pub(crate) async fn api(
             | ("POST", "/api/apps/delete")
             | ("POST", "/api/apps/hdr-display")
             | ("POST", "/api/apps/reorder")
-            | ("POST", "/api/apps/close")
             | ("POST", "/api/apps/launch") => apps::handle(&h, method.as_str(), path, &data)?,
+            ("POST", "/api/apps/close") => apps::close(&h, &data, close_target)?,
             ("GET", "/api/clients/list") => {
                 let compact = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
                     .any(|(key, value)| key == "compact" && value == "1");

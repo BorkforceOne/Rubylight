@@ -66,6 +66,7 @@ final class SplitScreen {
         for (String key : side.getExtras().keySet()) {
             if (ofTheStartBefore(key)) own.removeExtra(key);
         }
+        GameRecovery.consumePauseAndPlay(own);
         return own.putExtra(Game.EXTRA_JOIN_RUNNING, true).putExtra(EXTRA_OPEN_SETUP, true);
     }
 

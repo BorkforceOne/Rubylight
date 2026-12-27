@@ -144,6 +144,38 @@ pub fn automatic_bitrate_start(encoder_kbps: u32, resume_kbps: Option<u32>) -> u
         .unwrap_or(encoder_kbps)
 }
 
+/// One new playback pipeline after a confirmed *local* video failure, within the normal
+/// reconnect budget. The caller must positively identify a decoder or renderer failure:
+/// Android and the core assign the same negative numbers to different failures.
+/// Only display-following dimensions/rates are passed in. Zero leaves a fixed value alone.
+/// Keep the aspect ratio and use even dimensions for ordinary 4:2:0 video.
+pub fn video_retry(
+    auto_reconnect: bool,
+    tried: bool,
+    solo_video: bool,
+    pyrowave: bool,
+    [width, height, fps]: [u32; 3],
+) -> Option<[u32; 3]> {
+    if !auto_reconnect || tried || !solo_video || pyrowave {
+        return None;
+    }
+    let mut picture = [0, 0, if fps > 60 { 60 } else { 0 }];
+    if width >= 64 && height >= 64 {
+        let long = u64::from(width.max(height));
+        let short = u64::from(width.min(height));
+        let scale = (long * 720).max(short * 1280);
+        if scale > 1280 * 720 {
+            let shrink = |side: u32| ((u64::from(side) * 1280 * 720 / scale) as u32) & !1;
+            let (w, h) = (shrink(width), shrink(height));
+            if w.min(h) >= 64 {
+                picture[0] = w;
+                picture[1] = h;
+            }
+        }
+    }
+    Some(picture)
+}
+
 /// Whether video started: this connection showed a picture, or an earlier one of its automatic
 /// reconnect chain did.
 pub fn video_started(decoder_received_video: bool, chain_video_shown: bool) -> bool {
@@ -439,6 +471,15 @@ pub struct Backoff {
     started_at_ms: Option<u64>,
     /// The next attempt starts without its delay (a network came back); it still spends one.
     now: bool,
+    /// Renewing the network budget does not give a flapping decoder another attempt.
+    video: Option<VideoRecovery>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VideoRecovery {
+    Simpler,
+    Restored,
+    Reported,
 }
 
 impl Backoff {
@@ -449,8 +490,33 @@ impl Backoff {
 
     pub fn reset_after(&mut self, connected_ms: u64) {
         if connected_ms >= STABLE_MS {
-            *self = Self::default();
+            *self = Self {
+                video: self.video,
+                ..Self::default()
+            };
         }
+    }
+
+    pub fn video_tried(&self) -> bool {
+        self.video.is_some()
+    }
+
+    pub fn note_video_retry(&mut self, restored: bool) {
+        self.video = Some(if restored {
+            VideoRecovery::Restored
+        } else {
+            VideoRecovery::Simpler
+        });
+    }
+
+    /// Tell the player once, and only on a successful connection.
+    pub fn take_video_restored(&mut self) -> Option<bool> {
+        let change = self.video?;
+        if change == VideoRecovery::Reported {
+            return None;
+        }
+        self.video = Some(VideoRecovery::Reported);
+        Some(change == VideoRecovery::Restored)
     }
 
     pub fn remaining(&self, now_ms: u64) -> u64 {
@@ -650,6 +716,39 @@ mod session_switch_tests {
             !transport_termination(SESSION_SWITCH),
             "the host said why: not a lost connection"
         );
+    }
+}
+
+#[cfg(test)]
+mod video_retry_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_first_local_failure_on_a_solo_video_stream_can_try_again() {
+        for flags in 0u8..16 {
+            assert_eq!(
+                video_retry(
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                    flags & 4 != 0,
+                    flags & 8 != 0,
+                    [0; 3]
+                ),
+                (flags == 5).then_some([0; 3])
+            );
+        }
+    }
+
+    #[test]
+    fn only_display_following_values_step_down_and_the_picture_does_not_stretch() {
+        let safer = |picture| video_retry(true, false, true, false, picture).unwrap();
+        assert_eq!(safer([1920, 1080, 120]), [1280, 720, 60]);
+        assert_eq!(safer([1600, 2560, 60]), [720, 1152, 0]);
+        assert_eq!(safer([3440, 1440, 0]), [1280, 534, 0]);
+        assert_eq!(safer([0, 0, 90]), [0, 0, 60]);
+        assert_eq!(safer([1024, 576, 30]), [0; 3]);
+        assert_eq!(safer([0, 0, 0]), [0; 3]);
+        assert_eq!(safer([64, u32::MAX, 0]), [0; 3]);
     }
 }
 

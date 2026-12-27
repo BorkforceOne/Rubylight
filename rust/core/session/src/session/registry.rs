@@ -4,7 +4,7 @@ use super::{Launch, Role, Session, Transport};
 use anyhow::{Result, bail};
 use butterpollo_media_policy::rtsp::Negotiated;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     sync::{Arc, Condvar},
     time::{Duration, Instant},
@@ -17,6 +17,9 @@ pub struct Sessions<P = (), A = ()> {
     /// Since when each stream told to stop has been seen in `active`: its thread has not begun
     /// its teardown yet ([`Sessions::reap_stuck_teardown`]).
     stopping: BTreeMap<String, Instant>,
+    /// A stream from a game that already ended may still be releasing resources.
+    /// Forget a stuck teardown as usual, but never let it end the next game.
+    retired: BTreeSet<String>,
     /// Told when a launch is queued or a stream starts ([`Sessions::with_waker`]).
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
     idle_watch: Option<Arc<()>>,
@@ -40,6 +43,7 @@ impl<P, A> Default for Sessions<P, A> {
             active: BTreeMap::new(),
             teardown: BTreeMap::new(),
             stopping: BTreeMap::new(),
+            retired: BTreeSet::new(),
             waker: None,
             idle_watch: None,
             freed: Default::default(),
@@ -179,14 +183,31 @@ impl<P, A> Sessions<P, A> {
         self.wake();
         Ok(s)
     }
+    /// Called after taking the foreground game, before restoring a paused
+    /// game or starting its successor. Include threads that have yet to enter
+    /// teardown. Their registry entries still protect the resources they own.
+    pub fn retire_game(&mut self) {
+        self.retired = self
+            .active
+            .keys()
+            .chain(self.teardown.keys())
+            .cloned()
+            .collect();
+    }
     pub fn begin_teardown(&mut self, session: &Session<P, A>) {
-        self.active.remove(&session.launch.id);
+        // An already reaped stopping thread can finally get this far. Hold
+        // its leases again, but it no longer has a game it can close. Keep
+        // this marker only until end_teardown, even for a second timeout.
+        if self.active.remove(&session.launch.id).is_none() {
+            self.retired.insert(session.launch.id.clone());
+        }
         self.teardown
             .insert(session.launch.id.clone(), Instant::now());
     }
     /// The stream let go of everything it owned.
     pub fn end_teardown(&mut self, id: &str) {
         self.teardown.remove(id);
+        self.retired.remove(id);
         self.freed.notify_all();
     }
     /// For who waits, with the sessions' lock, until a stream is gone from both `active` and
@@ -194,7 +215,8 @@ impl<P, A> Sessions<P, A> {
     pub fn freed(&self) -> Arc<Condvar> {
         self.freed.clone()
     }
-    /// Forget teardowns older than `max_age` and return their session ids. A stream told to stop
+    /// Forget teardowns older than `max_age` and return only those of the current game.
+    /// A stream told to stop
     /// whose thread does not get as far as its teardown, stuck in a driver call, is forgotten too,
     /// `max_age` after this first saw it stopping, but not returned: its game stays open, for its
     /// device could not come back to it until now.
@@ -222,6 +244,11 @@ impl<P, A> Sessions<P, A> {
                 .collect()
         };
         let stuck = older(&self.teardown);
+        let current = stuck
+            .iter()
+            .filter(|id| !self.retired.contains(*id))
+            .cloned()
+            .collect();
         for id in stuck.iter().chain(&older(&self.stopping)) {
             self.active.remove(id);
             self.end_teardown(id);
@@ -231,7 +258,7 @@ impl<P, A> Sessions<P, A> {
                 "stream teardown exceeded its bound; forgetting it so later launches are not blocked forever"
             );
         }
-        stuck
+        current
     }
     pub fn fail_start(&mut self, session: &Session<P, A>, reason: impl Into<String>) {
         session.fail(reason);
@@ -428,12 +455,13 @@ impl<P, A> Sessions<P, A> {
         }
         canceled
     }
-    /// Stop `client`'s stream of a game in its own Windows session.
+    /// Stop one co-op or isolated launch without affecting a later reconnect.
     #[must_use = "drop canceled launches after releasing the sessions lock"]
-    pub fn stop_isolated(&mut self, client: &str) -> Vec<Launch<P, A>> {
-        let canceled = self.remove_pending(|l| l.isolated && l.client.uuid == client);
+    pub fn stop_separate(&mut self, client: &str, id: &str) -> Vec<Launch<P, A>> {
+        let mine = |l: &Launch<P, A>| l.runs_apart() && l.id == id && l.client.uuid == client;
+        let canceled = self.remove_pending(mine);
         for s in self.active.values() {
-            if s.launch.isolated && s.launch.client.uuid == client {
+            if mine(&s.launch) {
                 s.stop();
             }
         }
@@ -590,11 +618,13 @@ mod tests {
         let monitor = sessions.start(monitor, Negotiated::default()).unwrap();
         let desktop = sessions.start(desktop, Negotiated::default()).unwrap();
 
-        assert!(sessions.stop_isolated("phone").is_empty());
+        assert!(sessions.stop_separate("phone", "game").is_empty());
         assert!(!desktop.stopping() && !game.stopping());
-        assert!(sessions.stop_isolated("tablet").is_empty());
+        assert!(sessions.stop_separate("tablet", "old").is_empty());
+        assert!(!game.stopping());
+        assert!(sessions.stop_separate("tablet", "game").is_empty());
         assert!(game.stopping() && !monitor.stopping() && !desktop.stopping());
-        let canceled = sessions.stop_isolated("tv");
+        let canceled = sessions.stop_separate("tv", "waiting");
         assert_eq!(canceled.len(), 1);
         assert_eq!(canceled[0].id, waiting.id);
     }

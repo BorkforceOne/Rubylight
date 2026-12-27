@@ -139,8 +139,11 @@ pub(super) fn draw_override_notice(
     if keys.is_empty() {
         return y;
     }
-    let title = tr("Overridden on PC for this game");
-    let detail = trf("PC override precedence applies ({}).", &[&keys.join(", ")]);
+    let title = tr("Custom for this game");
+    let detail = trf(
+        "The PC chooses these settings for this game ({}).",
+        &[&keys.join(", ")],
+    );
     let line1 = ui
         .painter()
         .layout(title.to_owned(), semibold(text::LABEL), *WARN, width);

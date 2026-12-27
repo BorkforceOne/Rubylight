@@ -7,6 +7,7 @@
    * The rows only write the first layer, through `onset`; the page saves it with the rest of
    * its form. Resolution is override-cascade.ts, the keys are the catalog's overridable ones.
    */
+  import { showField } from '../../lib/stream-units';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
@@ -95,20 +96,20 @@
     if (text !== undefined && !rangeError(setting, text)) delete typing[setting.key];
   }
 
-  /** What applies while this layer says nothing: "Inherit: 10%", "Inherit: 10% (This game)". */
+  /** What applies while this layer says nothing: "Use default · 10%", "Use default · 10% (This game)". */
   function inherit(setting: Setting): string {
     if (!below.length) return 'Not set';
     const next = resolve(setting, below);
     const text = next.unknown ? '' : shown(setting, next.value);
-    if (!text || text === 'Not set') return 'Inherit';
-    return `Inherit: ${text}${next.layer.id === 'host' ? '' : ` (${next.layer.name})`}`;
+    if (!text || text === 'Not set') return 'Use default';
+    return `Use default · ${text}${next.layer.id === 'host' ? '' : ` (${next.layer.name})`}`;
   }
 </script>
 
 <div class="cascade">
   {#if hostError}
-    <Banner tone="warn" title="The host’s settings could not be read">
-      Inherited values are not shown. Overrides can still be set. {hostError}
+    <Banner tone="warn" title="The PC’s default settings are unavailable.">
+      <details><summary>Details</summary>{hostError}</details>
       {#snippet actions()}
         {#if onretry}<Button size="sm" icon="refresh" onclick={onretry}>Try again</Button>{/if}
       {/snippet}
@@ -184,7 +185,7 @@
                   {#if control.kind === 'text' && control.presets}
                     <datalist id="{field}-presets">
                       {#each control.presets as preset (preset.value)}
-                        <option value={preset.value}>{preset.label}</option>
+                        <option value={showField(setting.key, String(preset.value))}>{preset.label}</option>
                       {/each}
                     </datalist>
                   {/if}
@@ -196,7 +197,7 @@
                   delete typing[setting.key];
                   onset(setting.key, undefined);
                 }}>
-                  Reset to inherited
+                  Use default
                 </button>
               {/if}
             </div>

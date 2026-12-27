@@ -1,7 +1,23 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 172] = [
+pub(super) const SOURCES: [(&str, &str); 177] = [
+    (
+        "ui/settings/bitrate.rs",
+        include_str!("../../../../desktop-ui/src/ui/settings/bitrate.rs"),
+    ),
+    (
+        "ui/game_clips.rs",
+        include_str!("../../../../desktop-ui/src/ui/game_clips.rs"),
+    ),
+    (
+        "ui/dialogs/error_details.rs",
+        include_str!("../../../../desktop-ui/src/ui/dialogs/error_details.rs"),
+    ),
+    (
+        "ui/launch_curtain.rs",
+        include_str!("../../../../desktop-ui/src/ui/launch_curtain.rs"),
+    ),
     ("strings.rs", include_str!("../../strings.rs")),
     ("app_types.rs", include_str!("../../app_types.rs")),
     ("clips.rs", include_str!("../../clips.rs")),
@@ -391,6 +407,10 @@ pub(super) const SOURCES: [(&str, &str); 172] = [
         include_str!("../../../../desktop-ui/src/stream_overlay_widgets.rs"),
     ),
     (
+        "stream_overlay_widgets/live_bitrate.rs",
+        include_str!("../../../../desktop-ui/src/stream_overlay_widgets/live_bitrate.rs"),
+    ),
+    (
         "console.rs",
         include_str!("../../../../desktop-ui/src/console.rs"),
     ),
@@ -657,7 +677,27 @@ pub(super) const SOURCES: [(&str, &str); 172] = [
 ];
 
 /// Read for its marked texts and its toasts only: the stream code keeps its own overlay lines.
-pub(super) const MARKED_ONLY: [(&str, &str); 77] = [
+pub(super) const MARKED_ONLY: [(&str, &str); 82] = [
+    (
+        "stream/adaptation.rs",
+        include_str!("../../../../desktop-media/src/stream/adaptation.rs"),
+    ),
+    (
+        "app/launcher/helpers.rs",
+        include_str!("../../../../desktop/src/app/launcher/helpers.rs"),
+    ),
+    (
+        "stream/pause.rs",
+        include_str!("../../../../webos/src/stream/pause.rs"),
+    ),
+    (
+        "ui/demo/driver.rs",
+        include_str!("../../../../desktop-ui/src/ui/demo/driver.rs"),
+    ),
+    (
+        "ui/stream_hud/shots.rs",
+        include_str!("../../../../desktop-ui/src/ui/stream_hud/shots.rs"),
+    ),
     (
         "stream/overlay.rs",
         include_str!("../../../../desktop-media/src/stream/overlay.rs"),

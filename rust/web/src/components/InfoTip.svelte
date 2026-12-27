@@ -38,11 +38,17 @@
 
   $effect(() => {
     if (!open) return;
-    // A fixed popover would part from its label: scrolling or resizing closes it.
-    window.addEventListener('scroll', close, { capture: true, passive: true });
+    // The opening click may already have scrolled the button into view.
+    // Ignore a queued scroll if the button is still where we placed the tip.
+    const anchor = button?.getBoundingClientRect();
+    const moved = () => {
+      const next = button?.getBoundingClientRect();
+      if (next?.top !== anchor?.top || next?.left !== anchor?.left) close();
+    };
+    window.addEventListener('scroll', moved, { capture: true, passive: true });
     window.addEventListener('resize', close);
     return () => {
-      window.removeEventListener('scroll', close, { capture: true });
+      window.removeEventListener('scroll', moved, { capture: true });
       window.removeEventListener('resize', close);
     };
   });

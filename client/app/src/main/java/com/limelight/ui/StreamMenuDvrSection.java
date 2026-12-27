@@ -62,6 +62,7 @@ public final class StreamMenuDvrSection {
     private final Consumer<CharSequence> toast;
     private final LongSupplier clock;
     private int lastId;
+    private int confirmedClips;
     private boolean known;
     private int state, reason, bufferedSecs, recordingSecs;
     private int pendingId, pendingOp;
@@ -113,6 +114,15 @@ public final class StreamMenuDvrSection {
     /** A recording runs on the host. */
     boolean recording() {
         return known && state == RECORDING;
+    }
+
+    /** Only an active recording or unfinished request can add another clip as the stream closes. */
+    public int expectedAtStop() {
+        int pending = clock.getAsLong() - pendingAt < ANSWER_MS ? pendingOp : 0;
+        // A replay save can run beside the recording. Acknowledging either must not hide the other.
+        int finishing = recording() || pending == OP_START || pending == OP_STOP ? 1 : 0;
+        if ((known && state == SAVING) || pending == OP_SAVE) finishing++;
+        return finishing == 0 ? 0 : confirmedClips + finishing;
     }
 
     /** Whether Stream DVR is actively armed, recording, or saving on the host (can accept Save Clip). */
@@ -207,6 +217,7 @@ public final class StreamMenuDvrSection {
 
     /** The host's result for a saved clip or a stopped recording; shows it as a toast. UI thread. */
     public void onClip(int requestId, int outcome, int reason, int durationSecs, long fileBytes) {
+        if (outcome == SAVED) confirmedClips++;
         int op = requestId != 0 && requestId == pendingId ? pendingOp : 0;
         if (op != 0) pendingOp = 0;
         toast.accept(clipText(context, op, outcome, reason, durationSecs, fileBytes));

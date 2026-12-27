@@ -487,7 +487,7 @@ final class GameTouchInput {
         if (game.inputCaptureProvider == null) {
             return;
         }
-        grab = grab && game.conn != null && game.conn.canSendInput();
+        grab = grab && !game.background.held() && game.conn != null && game.conn.canSendInput();
         // Grab/ungrab the mouse cursor
         if (grab) {
             game.inputCaptureProvider.enableCapture();

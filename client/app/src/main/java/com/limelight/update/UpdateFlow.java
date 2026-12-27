@@ -11,6 +11,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.ui.GlassForm;
+import com.limelight.ui.FailureMessage;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.limelight.BuildConfig;
@@ -398,13 +399,12 @@ public final class UpdateFlow {
             Toast.makeText(activity.getApplicationContext(), message, Toast.LENGTH_LONG).show();
             return;
         }
-        NavigationDialogBuilder builder = new NavigationDialogBuilder(activity);
-        builder.setTitle(R.string.update_error_title).setMessage(message);
+        NavigationDialogBuilder builder = FailureMessage.dialog(activity, activity.getString(message));
+        builder.setTitle(R.string.update_error_title);
         if (retry == null) {
             builder.setPositiveButton(android.R.string.ok, null);
         } else {
-            builder.setPositiveButton(R.string.pair_try_again, (dialog, which) -> startUpdate(activity, retry))
-                    .setNegativeButton(android.R.string.cancel, null);
+            builder.setPositiveButton(R.string.pair_try_again, (dialog, which) -> startUpdate(activity, retry));
         }
         UiHelper.showDialog(activity, builder.create());
     }

@@ -73,6 +73,15 @@ impl Timeline {
         self.add(name, Instant::now(), None);
     }
 
+    /// The host finishes this launch only once a first picture has left
+    /// the video sender. Starting a worker or accepting PLAY is not enough.
+    pub fn first_picture_sent(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .finished
+    }
+
     /// The first picture is out: the milliseconds since the start, and the steps in the order
     /// they began, as `name=at+took` or `name=at`, in milliseconds. `None` when it was before.
     pub fn finish(&self) -> Option<(u64, String)> {
@@ -127,7 +136,9 @@ mod tests {
     fn a_launch_is_reported_once_and_takes_nothing_after_it() {
         let timeline = Timeline::default();
         assert_eq!(timeline.step("reply", || 7), 7);
+        assert!(!timeline.first_picture_sent());
         assert!(timeline.finish().is_some());
+        assert!(timeline.first_picture_sent());
         // A stream runs for hours after its first picture.
         timeline.mark("teardown");
         assert!(timeline.finish().is_none());

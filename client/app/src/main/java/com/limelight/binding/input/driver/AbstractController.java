@@ -208,6 +208,11 @@ public abstract class AbstractController {
 
     public abstract void rumbleTriggers(short leftTrigger, short rightTrigger);
 
+    public static final int AUDIO_CONTROL = DualSenseAudioPacket.CONTROL;
+
+    /** Drop buffered sound and effects without releasing the device or changing its microphone negotiation. */
+    public void discardGameOutput() {}
+
     public void controllerHaptics(int sequence, byte[] pcm) {}
     public void controllerAudio(int kind, byte[] payload) {}
     public void bindAudio(com.limelight.nvstream.NvConnection connection, int number) {}

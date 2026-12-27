@@ -1,10 +1,11 @@
 <script lang="ts">
+  import FailureText from '../components/FailureText.svelte';
   import { onMount } from 'svelte';
   import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Skeleton from '../components/Skeleton.svelte';
-  import { runningName } from '../components/library/app';
+  import { pauseOffer, runningName, type PauseOffer } from '../components/library/app';
   import AppEditor from '../components/library/AppEditor.svelte';
   import LibraryGrid from '../components/library/LibraryGrid.svelte';
   import LauncherSources from '../components/library/LauncherSources.svelte';
@@ -22,7 +23,8 @@
   let status = $state<SessionStatus | null>(null);
   const running = $derived(runningName(status));
   // Only a game that runs changes what can be done here; the covers need no instructions.
-  const guidance = $derived(running ? `Quit ${running} to start another game.` : undefined);
+  let offer = $state<PauseOffer | null>(null);
+  const guidance = $derived(offer ? `Pause ${offer.game} to play another game.` : running ? `Quit ${running} to start another game.` : undefined);
   let reordering = $state(false);
   let latestLoad = 0;
 
@@ -51,11 +53,21 @@
     }
   }
 
+  let statusRequest = 0;
   async function refreshStatus() {
+    const id = ++statusRequest;
     try {
-      status = await fetchSessionStatus();
+      const current = await fetchSessionStatus();
+      if (id !== statusRequest) return;
+      status = current;
+      if (!current.appRunning || current.activeSessions || offer?.generation !== current.launch) offer = null;
+      if (current.appRunning && !current.activeSessions && current.launch) {
+        const quick = await api.sessions.suspendStatus();
+        if (id === statusRequest) offer = pauseOffer(current, quick);
+      }
     } catch {
-      // The Running badge keeps its last state.
+      // The Running badge keeps its last state. An offer always needs a fresh read.
+      if (id === statusRequest) offer = null;
     }
   }
 
@@ -113,8 +125,6 @@
 
 {#snippet addApp()}
   <Button variant="primary" icon="plus" href="/library/import">Add games</Button>
-  <!-- On a phone this waits on the Add games page. -->
-  <span class="wide"><Button href="/library/new">Add manually</Button></span>
 {/snippet}
 
 {#if editing === null}
@@ -122,7 +132,7 @@
 
   {#if loadError}
     <div class="notice danger load-error" role="alert">
-      <span>{apps ? 'Could not refresh the library' : 'Could not load the library'}: {loadError}</span>
+      <FailureText title={apps ? 'Could not refresh the library.' : 'Could not load the library.'} detail={loadError} />
       <Button size="sm" onclick={load}>Retry</Button>
     </div>
   {/if}
@@ -145,12 +155,11 @@
         <p>Installed games from the launchers below appear here automatically. You can also choose games to add, or add any program.</p>
         <div class="empty-actions">
           <Button variant="primary" icon="plus" href="/library/import">Add games</Button>
-          <Button href="/library/new">Add manually</Button>
         </div>
       </EmptyState>
     </section>
   {:else}
-    <LibraryGrid {apps} {status} {reordering} onreorder={reorder} onstatus={refreshStatus} onremoved={load} />
+    <LibraryGrid {apps} {status} {offer} {reordering} onreorder={reorder} onstatus={refreshStatus} onremoved={load} />
   {/if}
   <div class="origins"><LauncherSources {removed} onsynced={load} /></div>
 {:else}
@@ -168,6 +177,7 @@
     {:else if current}
       <AppEditor
         app={current}
+        {offer}
         onconflict={reload}
         {position}
         {status}
@@ -180,7 +190,7 @@
     {:else if apps === null}
       {#if loadError}
         <div class="notice danger load-error" role="alert">
-          <span>Could not load the app: {loadError}</span>
+          <FailureText title="Could not load the app." detail={loadError} />
           <Button size="sm" onclick={load}>Retry</Button>
         </div>
       {:else}
@@ -203,14 +213,6 @@
   /* A part of its own, further from the covers than their rows are from each other. */
   .origins {
     margin-block-start: var(--space-5);
-  }
-  .wide {
-    display: contents;
-  }
-  @media (max-width: 600px) {
-    .wide {
-      display: none;
-    }
   }
   .empty-library {
     border-radius: var(--radius-lg);

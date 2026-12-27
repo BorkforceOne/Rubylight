@@ -25,7 +25,7 @@
     <string name="console_empty_open_hosts">PC로 이동</string>
     <string name="console_detail_profile">스트림 설정</string>
     <string name="console_detail_replaces">%1$s이(가) 실행 중입니다. 이 게임을 시작하면 종료됩니다.</string>
-    <string name="console_profile_values">%1$d × %2$d, %3$d FPS, %4$s Mbps</string>
+    <string name="console_profile_values">%1$d × %2$d, %3$d fps, %4$s Mbps</string>
     <!-- tv-redesign-4 -->
     <string name="console_row_recent">최근 플레이</string>
     <string name="console_row_other">기타 앱</string>
@@ -73,4 +73,12 @@
     <string name="game_update_now">지금 업데이트</string>
     <string name="game_update_asked">%1$s에 %2$s 업데이트를 요청했습니다</string>
     <string name="game_update_failed">%1$s을(를) 업데이트할 수 없습니다</string>
+    <string name="game_pause_play">일시 정지하고 플레이</string>
+    <string name="home_playing_on">%1$s에서 플레이 중</string>
+    <string name="game_pause_play_message">%1$s 게임을 일시 정지하고 %2$s 게임을 시작할까요? 나중에 %1$s 게임으로 돌아갈 수 있습니다.</string>
+    <string name="game_new_clips">새 클립</string>
+    <string name="game_share">공유</string>
+    <string name="game_info_steam_get">Steam에서 게임 정보 가져오기</string>
+    <string name="game_info_steam_disclosure">게임 ID가 Steam에 전송됩니다.</string>
+    <string name="game_info_steam_unavailable">Steam에서 이 게임의 세부 정보를 가져올 수 없습니다.</string>
 </resources>

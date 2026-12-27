@@ -74,6 +74,24 @@ fn a_reconnect_keeps_who_chose_the_bitrate() {
 }
 
 #[test]
+fn a_video_retry_uses_the_restored_setting_instead_of_the_failed_trial_rate() {
+    use super::command::Recovery;
+    use crate::settings::{StreamOptions, tv_display};
+
+    let display = tv_display(Some((1920, 1080)), Some(60), Some(4));
+    let mut options = StreamOptions::from_settings(&Settings::default(), display, false);
+    let rate = options.bitrate_kbps;
+    let retry = Recovery {
+        backoff: Default::default(),
+        bitrate_kbps: 0,
+        bitrate_automatic: false,
+    };
+    retry.keep_bitrate(&mut options);
+    assert!(options.bitrate_automatic);
+    assert_eq!(options.bitrate_kbps, rate);
+}
+
+#[test]
 fn wake_command_applies_the_active_profile_and_the_selected_pcs_override() {
     use super::command::wake_allowed;
     use super::{Display, Launcher, UiHosts};
@@ -531,6 +549,7 @@ fn early_stream_events_carry_session_id_for_buffering() {
         Event::ConfirmReplace {
             session_id: 7,
             played: None,
+            pause: None,
         }
         .stream_session_id(),
         None
@@ -547,6 +566,7 @@ fn early_stream_events_carry_session_id_for_buffering() {
         Event::StreamFailed {
             session_id: 7,
             message: "nope".into(),
+            failure: crate::stream::StartFailure::Other,
         }
         .stream_session_id(),
         None
@@ -841,6 +861,50 @@ fn pc_that_moves_streams(features: &str) -> super::UiHost {
         app(9, AppControl::Resume),
     ]));
     host
+}
+
+#[test]
+fn video_failure_can_only_rejoin_the_same_solo_game() {
+    use super::command::app_to_launch;
+    let host = pc_that_moves_streams("");
+    let mut game = app_to_launch(&host, 7, false).unwrap();
+    game.uuid = "game".into();
+    let mut launch = LaunchSpec {
+        host: 1,
+        app: 7,
+        intent: LaunchIntent {
+            confirm_replace: true,
+            continue_here: true,
+            ..Default::default()
+        },
+    };
+    let failed = crate::stream::FailedPicture {
+        pc_uuid: "pc".into(),
+        game_uuid: game.uuid.clone(),
+        bitrate_kbps: 8_000,
+        bitrate_automatic: true,
+    };
+    let retry = |launch: LaunchSpec, game, pc| launch.video_rejoin(Some(pc), game, &failed);
+    assert_eq!(
+        retry(launch, &game, "pc").unwrap().intent,
+        LaunchIntent {
+            resume_only: true,
+            ..Default::default()
+        }
+    );
+    assert!(retry(launch, &game, "other pc").is_none());
+    launch.intent.join_running = true;
+    assert!(retry(launch, &game, "pc").is_none());
+    launch.intent.join_running = false;
+    launch.intent.control_tile = true;
+    assert!(retry(launch, &game, "pc").is_none());
+    launch.intent.control_tile = false;
+    let mut changed = game.clone();
+    changed.uuid = "another game".into();
+    assert!(retry(launch, &changed, "pc").is_none());
+    let mut tile = game.clone();
+    tile.control = nightjar_policy::http::AppControl::Resume;
+    assert!(retry(launch, &tile, "pc").is_none());
 }
 
 #[test]

@@ -339,7 +339,7 @@ public class HomeSetupCardTest {
         }
     }
 
-    /** HDR is what the stream starts with: the switch, which a fresh install leaves off, whatever the screen can show. */
+    /** Auto uses SDR without a compatible decoder. The card follows the same effective switch as the stream. */
     @Test
     public void hdrIsTheSwitchTheStreamStartsWith() {
         ComputerDetails tower = nativeHost("tower", "Tower", true);

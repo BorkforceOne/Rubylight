@@ -6,14 +6,19 @@
     <string name="settings_from_main">Từ cài đặt chính</string>
     <string name="settings_show_details">Hiện chi tiết</string>
     <string name="settings_hide_details">Ẩn chi tiết</string>
-    <string name="settings_essentials">Thiết yếu</string>
+    <string name="settings_essentials">Cài đặt nhanh</string>
     <string name="settings_customized">Cài đặt tùy chỉnh</string>
     <string name="settings_customized_empty">Mọi cài đặt đều ở mặc định</string>
     <string name="settings_customized_empty_help">Các cài đặt bạn đổi khác mặc định sẽ hiện ở đây.</string>
-    <string name="settings_only_changes">Chỉ những cài đặt bạn thay đổi ở đây mới ghi đè giá trị mặc định.</string>
-    <string name="settings_overrides">Cài đặt riêng và hồ sơ</string>
-    <string name="settings_reset_overrides">Đặt lại ngoại lệ</string>
+    <string name="settings_only_changes">Chỉ những cài đặt bạn thay đổi ở đây mới được tùy chỉnh.</string>
+    <string name="settings_overrides">Cài đặt tùy chỉnh và hồ sơ</string>
+    <string name="settings_reset_overrides">Dùng mặc định</string>
     <string name="game_uses_defaults">Dùng cài đặt mặc định</string>
-    <string name="game_uses_overrides">Tùy chỉnh riêng cho trò chơi này</string>
+    <string name="game_uses_overrides">Tùy chỉnh cho trò chơi này</string>
     <string name="game_uses_pc">Dùng cài đặt của PC này</string>
+    <string name="settings_quick_sound">Âm thanh</string>
+    <string name="settings_quick_controls">Điều khiển</string>
+    <string name="bitrate_mode_auto">Tự động</string>
+    <string name="bitrate_mode_sooner">Điều chỉnh sớm hơn</string>
+    <string name="bitrate_mode_manual">Thủ công</string>
 </resources>

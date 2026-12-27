@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   // The invite dialog's "On the internet" (docs/browser-guests.md): what the router did with the
   // guest ports, the public address, and plainly what works instead when nothing reaches the PC.
   import Badge from '../Badge.svelte';
@@ -26,7 +27,7 @@
       {/each}
       {#if reach.error}
         <dt>Port forwarding</dt>
-        <dd class="muted">{reach.error}</dd>
+        <dd><FailureText detail={reach.error} /></dd>
       {/if}
       <dt>Public address</dt>
       <dd>{reach.publicIpv4 ?? (reach.routerIpv4 ? `${reach.routerIpv4} (not public)` : 'Not known')}</dd>

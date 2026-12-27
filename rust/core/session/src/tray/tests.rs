@@ -21,7 +21,7 @@ fn launch_error() -> QueuedNotice {
     QueuedNotice {
         title: "Launch Error".into(),
         text: "Game".into(),
-        action: Some(QuitApp),
+        action: Some(QuitApp(TEST_GAME)),
         request: None,
     }
 }
@@ -41,7 +41,7 @@ fn a_click_on_a_pairing_notice_never_quits_the_app() {
     assert_eq!(notices.post(&request("Tablet"), now), Post::Held);
     let read = now + Duration::from_secs(1);
     let (action, held) = notices.clicked(read);
-    assert_eq!(action, Some(QuitApp));
+    assert_eq!(action, Some(QuitApp(TEST_GAME)));
     assert_eq!(texts(&held), ["TV", "Tablet"]);
     for notice in &held {
         assert_eq!(notices.post(notice, read), Post::Show);
@@ -63,7 +63,7 @@ fn a_click_right_after_a_launch_error_was_on_the_toast_before_it() {
     assert_eq!(notices.clicked(soon), (None, Vec::new()));
     // The launch error itself is still there to answer, with what waits for it.
     let (action, held) = notices.clicked(now + QUIT_CLICKABLE_AFTER);
-    assert_eq!(action, Some(QuitApp));
+    assert_eq!(action, Some(QuitApp(TEST_GAME)));
     assert_eq!(texts(&held), ["Approved", "TV"]);
 }
 
@@ -123,7 +123,7 @@ fn nothing_is_lost_while_a_launch_error_waits_and_requests_go_up_last() {
     notices.post(&launch_error(), later);
     notices.post(&request("TV"), later);
     notices.post(&request("TV"), later);
-    assert_eq!(texts(&notices.app_changed()), ["TV"]);
+    assert_eq!(texts(&notices.app_changed(None)), ["TV"]);
     assert_eq!(notices.clicked(later), (None, Vec::new()));
 }
 
@@ -185,7 +185,7 @@ fn a_request_that_timed_out_was_seen_and_does_not_come_back() {
     notices.post(&launch_error(), start + Duration::from_secs(20));
     assert_eq!(
         notices.clicked(start + Duration::from_secs(21)),
-        (Some(QuitApp), Vec::new())
+        (Some(QuitApp(TEST_GAME)), Vec::new())
     );
 }
 
@@ -214,12 +214,31 @@ fn a_changed_app_takes_only_the_quit_away() {
     let later = now + Duration::from_secs(1);
     let mut notices = Notices::new();
     notices.post(&request("TV"), now);
-    assert_eq!(notices.app_changed(), Vec::new());
+    assert_eq!(notices.app_changed(None), Vec::new());
     assert_eq!(notices.clicked(later), (Some(EnterPin), Vec::new()));
 
     notices.post(&launch_error(), now);
-    notices.app_changed();
+    notices.app_changed(None);
     assert_eq!(notices.clicked(later), (None, Vec::new()));
+}
+
+#[test]
+fn a_launch_notice_is_bound_to_the_game_that_failed() {
+    let mut notices = Notices::new();
+    let now = Instant::now();
+    let later = now + Duration::from_secs(1);
+    notices.post(&launch_error(), now);
+    // The first icon update for the same launch may follow its notification.
+    notices.app_changed(Some(TEST_GAME));
+    let (click, _) = notices.clicked(later);
+    assert_eq!(click, Some(QuitApp(TEST_GAME)));
+
+    notices.post(&launch_error(), later);
+    notices.app_changed(Some(QuitGame {
+        returns: 1,
+        ..TEST_GAME
+    }));
+    assert_eq!(notices.clicked(later + Duration::from_secs(1)).0, None);
 }
 
 #[test]
@@ -290,7 +309,7 @@ fn notices_are_due_a_tick_only_when_a_launch_errors_hold_ends() {
 
 fn status(app: Option<&str>, streaming: bool) -> Status {
     Status {
-        app: app.map(str::to_owned),
+        app: app.map(|name| (name.to_owned(), TEST_GAME)),
         streaming,
         active: streaming,
     }
@@ -312,7 +331,7 @@ fn launch_connect_pause_resume_and_stop() {
     assert_eq!(tray.summary().as_deref(), Some("Desktop is paused"));
     assert_eq!(tray.update(status(Some("Desktop"), true)), Some(None));
     assert_eq!(tray.icon(), Icon::Streaming);
-    assert_eq!(tray.app(), Some("Desktop"));
+    assert_eq!(tray.app(), Some(("Desktop", TEST_GAME)));
     assert_eq!(tray.update(status(None, false)), Some(None));
     assert_eq!(tray.icon(), Icon::Idle);
     assert_eq!(tray.app(), None);

@@ -8,7 +8,7 @@ import { settings as display } from './schema/display';
 import { settings as library } from './schema/library';
 import { settings as extensions } from './schema/extensions';
 import { ALWAYS_ON, DIAGNOSTICS, TRAILING_GROUPS, DEBUG_GROUP, asDebugSwitch, asDiagnostic } from './schema/main';
-import { GAMES_PAGE_KEY_SET, tierOf } from './schema/tiers';
+import { AUTOMATIC_KEYS, GAMES_PAGE_KEY_SET, tierOf } from './schema/tiers';
 import { linuxHost } from './platform';
 import { linuxSettings } from './schema/linux';
 
@@ -41,6 +41,7 @@ const basicKeys = new Set([
   'sleep_after_idle_minutes',
   'stream_preset',
   'max_bitrate',
+  'bitrate_adaptation',
   'frame_limiter_enable',
   'frame_limiter_fps_limit',
   'output_name',
@@ -93,8 +94,8 @@ export const schema: Schema = {
     .map(setting => ({ ...setting, advanced: !basicKeys.has(setting.key) })),
 };
 
-/** The settings tabs after Essentials, in order. */
-export type TabId = 'pc' | 'picture' | 'sound' | 'games' | 'network' | 'advanced';
+/** The settings tabs after Quick settings, in order. */
+export type TabId = 'pc' | 'picture' | 'sound' | 'games' | 'network' | 'expert' | 'advanced';
 
 export interface SettingsTab {
   id: TabId;
@@ -108,6 +109,7 @@ export const settingGroups: SettingsTab[] = [
   { id: 'sound', label: 'Sound & controls', description: 'Sound, microphone, keyboard, mouse and controllers' },
   { id: 'games', label: 'Games', description: 'Game sources, app behavior and commands' },
   { id: 'network', label: 'Network', description: 'Discovery, encryption and sharing with devices' },
+  { id: 'expert', label: 'Expert', description: 'Encoder, capture and codecs' },
   { id: 'advanced', label: 'Advanced', description: 'Sign-in, logs, compatibility and custom keys' },
 ];
 
@@ -122,7 +124,8 @@ export function settingsGroup(id: string): TabId {
   if (TAB_IDS.has(id)) return id as TabId;
   switch (id) {
     case 'general': return 'pc';
-    case 'video': case 'encoders': case 'frame-limiting': case 'display': case 'hdr': return 'picture';
+    case 'encoders': return 'expert';
+    case 'video': case 'frame-limiting': case 'display': case 'hdr': return 'picture';
     case 'audio': case 'input': return 'sound';
     case 'library': case 'commands': return 'games';
     case 'network': return 'network';
@@ -152,8 +155,8 @@ export function categoriesOf(setting: { category: CategoryId }): { id: string; l
 const GROUP_ORDER: Record<TabId, readonly string[]> = {
   pc: ['Name and language', 'Updates', 'Sleep and wake', 'Privacy', 'Tray', 'Hardware metrics', 'Stream tips'],
   picture: [
-    'Preset', 'Streamed display', 'Resolution and refresh rate', 'HDR', 'RTX HDR', 'Codecs', 'Bitrate and network',
-    'Frame pacing', 'Frame limiter', 'Encoder', 'RTX Video enhancement', 'Capture', 'After a stream',
+    'Preset', 'Streamed display', 'Resolution and refresh rate', 'HDR', 'RTX HDR', 'Bitrate and network',
+    'Frame pacing', 'Frame limiter', 'RTX Video enhancement', 'After a stream',
     'Remote monitors', 'Stream DVR and clips',
   ],
   sound: [
@@ -166,6 +169,7 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
     'Covers', 'Play together', 'Lossless Scaling', 'Commands around every app', 'Commands from devices',
   ],
   network: ['Pairing', 'Discovery and internet', 'Streams', 'WebRTC', 'File transfer', 'Shared folders', 'Clipboard'],
+  expert: ['Encoder', 'Capture', 'Codecs', 'AMD AMF', 'NVIDIA NVENC'],
   advanced: ['Logging', 'AI troubleshooting', 'MCP computer use'],
 };
 
@@ -210,7 +214,7 @@ export function placeOf(setting: Setting): { tab: TabId; group: string } {
   }
 }
 
-/** Where a setting is, as one line: "Picture › AMD AMF". */
+/** Where a setting is, as one line: "Expert › AMD AMF". */
 export function placeText(setting: Setting): string {
   const place = placeOf(setting);
   return [tabLabel(place.tab), place.group].filter(Boolean).join(' › ');
@@ -233,6 +237,8 @@ export interface LayoutInput {
   changed: (setting: Setting) => boolean;
   /** Whether the current choices make a setting apply; the ones that do not stay out of the page. */
   visible?: (setting: Setting) => boolean;
+  /** A direct link can open an automatic setting without changing it. */
+  requested?: string;
   /** Launcher groups to list in full (opened by a link to the group or to one of its settings). */
   revealed?: ReadonlySet<string>;
 }
@@ -249,14 +255,16 @@ function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) 
 }
 
 /**
- * What a tab shows. A topic tab shows every setting of its topic, and any
- * Debug switch or launcher option of its topic that has been changed, so
+ * Automatic choices, debug switches and launcher options stay out of topic
+ * tabs until explicitly requested or changed. The same schema supports search, so
  * nothing a user changed is hidden. Advanced shows its own settings and the
  * Debug switches. `settings` are the described ones without those edited
  * inside another row (partOf).
  */
 export function tabLayout(tab: TabId, settings: readonly Setting[], input: LayoutInput): TabLayout {
-  const visible = input.visible ?? (() => true);
+  const visible = (setting: Setting) =>
+    (input.visible?.(setting) ?? true) &&
+    (!AUTOMATIC_KEYS.has(setting.key) || setting.key === input.requested || input.changed(setting));
   const revealed = input.revealed ?? new Set<string>();
   if (tab === 'advanced') {
     const own = settings.filter((setting) => {
@@ -290,6 +298,11 @@ export function tabLayout(tab: TabId, settings: readonly Setting[], input: Layou
  * the link says.
  */
 export function movedAnchor(tab: TabId, anchor: string): { tab: TabId; anchor: string } | null {
+  // Keep bookmarked groups from both generations of the Picture tab.
+  if (tab === 'picture' || tab === 'advanced') {
+    const group = tab === 'advanced' ? anchor.replace(/^picture-/, '') : anchor;
+    if (GROUP_ORDER.expert.some((name) => groupAnchor(name) === group)) return { tab: 'expert', anchor: group };
+  }
   if (tab === 'advanced') {
     const home = schema.settings.find((setting) => {
       const tier = tierOf(setting.key);

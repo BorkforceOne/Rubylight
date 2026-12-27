@@ -15,7 +15,7 @@ const tiers = await server.ssrLoadModule('/src/lib/schema/tiers.ts');
 const { askedFor, differsFromDefault } = await server.ssrLoadModule('/src/components/settings/values.ts');
 const { results, settingHref, settingLink } = await server.ssrLoadModule('/src/lib/quick-switch.ts');
 const { ALWAYS_ON, DIAGNOSTICS, MAIN_KEYS, DEBUG_GROUP, FOLDED_GROUPS, TRAILING_GROUPS } = main;
-const { GAMES_PAGE_KEYS, tierOf } = tiers;
+const { AUTOMATIC_KEYS, GAMES_PAGE_KEYS, tierOf } = tiers;
 
 const byKey = new Map(schema.settings.map((setting) => [setting.key, setting]));
 const topics = settingGroups.filter((tab) => tab.id !== 'advanced').map((tab) => tab.id);
@@ -79,16 +79,16 @@ test('an everyday setting depends only on settings shown with it', () => {
   }
 });
 
-test('every setting but the Debug switches and launcher options shows in its topic tab, unchanged; Advanced has no Expert section', () => {
+test('topic tabs omit unmodified automatic choices, debug switches and launcher options', () => {
   for (const tab of topics) {
     const layout = layoutOf(tab);
-    const expected = schema.settings.filter((setting) => !setting.partOf && topicTab(setting) === tab && ['home', 'everyday'].includes(tierOf(setting.key)));
+    const expected = schema.settings.filter((setting) => !setting.partOf && topicTab(setting) === tab && !AUTOMATIC_KEYS.has(setting.key) && ['home', 'everyday'].includes(tierOf(setting.key)));
     assert.deepEqual(keysOf(layout.groups).sort(), expected.map((setting) => setting.key).sort(), tab);
     assert.deepEqual(Object.keys(layout).sort(), ['gameSources', 'groups'], tab);
   }
-  // Former expert settings sit in their own group with the others.
+  // Expert stays a separate tab, not another layer inside Advanced.
   const picture = layoutOf('picture');
-  assert.ok(picture.groups.find((group) => group.name === 'AMD AMF').settings.some((setting) => setting.key === 'amd_quality'));
+  assert.ok(layoutOf('expert').groups.find((group) => group.name === 'AMD AMF').settings.some((setting) => setting.key === 'amd_quality'));
   assert.ok(picture.groups.find((group) => group.name === 'Bitrate and network').settings.some((setting) => setting.key === 'bitrate_adaptation'));
   assert.ok(layoutOf('pc').groups.find((group) => group.name === 'Tray').settings.some((setting) => setting.key === 'hide_tray_controls'));
   const advanced = layoutOf('advanced');
@@ -99,8 +99,25 @@ test('every setting but the Debug switches and launcher options shows in its top
   assert.deepEqual(keysOf(advanced.groups.filter((group) => group.name === DEBUG_GROUP)), []);
 });
 
+test('automatic choices keep their search links and every customized or pending value', () => {
+  for (const key of ['keyboard_mode', 'minimum_fps_target', 'amd_av1_tiles', 'nvenc_split_encode']) assert.ok(AUTOMATIC_KEYS.has(key), key);
+  for (const key of AUTOMATIC_KEYS) {
+    const setting = byKey.get(key);
+    assert.ok(setting && !setting.partOf, key);
+    assert.equal(tierOf(key), 'everyday', key);
+    const listed = (input) => keysOf(layoutOf(topicTab(setting), input).groups).includes(key);
+    assert.equal(listed({}), false, key);
+    assert.equal(listed({ requested: key }), true, key);
+    assert.equal(listed({ changed: (row) => row.key === key }), true, key);
+    assert.equal(listed({ requested: key, visible: () => false }), false, key);
+  }
+  for (const key of ['stream_preset', 'bitrate_adaptation', 'capture', 'encoder', 'hevc_mode', 'av1_mode']) {
+    assert.equal(AUTOMATIC_KEYS.has(key), false, key);
+  }
+});
+
 test('a setting its choices hide stays out of the tab even when changed', () => {
-  const layout = layoutOf('picture', { changed: (setting) => setting.key === 'amd_quality', visible: (setting) => setting.key !== 'amd_quality' });
+  const layout = layoutOf('expert', { changed: (setting) => setting.key === 'amd_quality', visible: (setting) => setting.key !== 'amd_quality' });
   assert.ok(!keysOf(layout.groups).includes('amd_quality'));
 });
 
@@ -128,20 +145,22 @@ function byKeyCount(group) {
 
 test('a setting is found where it shows: links, older anchors and the quick switcher', () => {
   const amf = byKey.get('amd_quality');
-  assert.deepEqual(placeOf(amf), { tab: 'picture', group: 'AMD AMF' });
-  assert.equal(placeText(amf), 'Picture › AMD AMF');
-  assert.equal(settingHref(amf), '/settings/picture?setting=amd_quality');
-  assert.equal(settingLink('amd_quality'), '/settings/picture?setting=amd_quality');
+  assert.deepEqual(placeOf(amf), { tab: 'expert', group: 'AMD AMF' });
+  assert.equal(placeText(amf), 'Expert › AMD AMF');
+  assert.equal(settingHref(amf), '/settings/expert?setting=amd_quality');
+  assert.equal(settingLink('amd_quality'), '/settings/expert?setting=amd_quality');
   assert.equal(settingHref(byKey.get('stream_preset')), '/settings/picture?setting=stream_preset');
   assert.equal(settingHref(byKey.get('steam_enabled')), '/settings/games?setting=steam_enabled');
   assert.equal(placeText(byKey.get('stream_preset')), 'Picture › Preset');
   const found = results(amf.label, { apps: [], clients: [] }).find((group) => group.id === 'settings');
   const entry = found.entries.find((candidate) => candidate.id === 'setting:amd_quality');
-  assert.match(entry.detail ?? '', /^Picture › AMD AMF$/);
-  assert.match(entry.href, /^\/settings\/picture\?setting=/);
-  // Anchors of the former Expert section lead back to the topic group; a group of Debug switches leads to them.
-  assert.equal(movedAnchor('picture', 'amd-amf'), null);
-  assert.deepEqual(movedAnchor('advanced', 'picture-amd-amf'), { tab: 'picture', anchor: 'amd-amf' });
+  assert.match(entry.detail ?? '', /^Expert › AMD AMF$/);
+  assert.match(entry.href, /^\/settings\/expert\?setting=/);
+  for (const anchor of ['amd-amf', 'nvidia-nvenc', 'encoder', 'codecs', 'capture']) {
+    assert.deepEqual(movedAnchor('picture', anchor), { tab: 'expert', anchor });
+    assert.deepEqual(movedAnchor('advanced', 'picture-' + anchor), { tab: 'expert', anchor });
+    assert.equal(movedAnchor('expert', anchor), null);
+  }
   assert.deepEqual(movedAnchor('advanced', 'this-pc-updates'), { tab: 'pc', anchor: 'updates' });
   assert.deepEqual(movedAnchor('advanced', 'advanced-logging'), { tab: 'advanced', anchor: 'logging' });
   assert.equal(movedAnchor('advanced', 'logging'), null);
@@ -164,7 +183,8 @@ test('every setting is in a topic tab or in Advanced, exactly where its tier say
   for (const setting of schema.settings.filter((item) => !item.partOf)) {
     const tier = tierOf(setting.key);
     const tabs = shown.get(setting.key) ?? [];
-    if (tier === 'games-page') assert.deepEqual(tabs, [], `${setting.key} stays on the Games page until asked for`);
+    if (AUTOMATIC_KEYS.has(setting.key)) assert.deepEqual(tabs, [], setting.key);
+    else if (tier === 'games-page') assert.deepEqual(tabs, [], `${setting.key} stays on the Games page until asked for`);
     else assert.deepEqual(tabs, [placeOf(setting).tab], setting.key);
   }
 });

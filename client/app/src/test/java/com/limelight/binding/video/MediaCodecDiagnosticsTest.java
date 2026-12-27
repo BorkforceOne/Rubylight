@@ -245,7 +245,7 @@ public class MediaCodecDiagnosticsTest {
             renderer.telemetry.thermalMonitor = new ThermalMonitor(activity.get());
             renderer.latencyHandler = new android.os.Handler(android.os.Looper.getMainLooper());
             try {
-                // Simulate >68 s of streaming at 60 FPS (>4096 completed frames) while live CSV is off.
+                // Simulate >68 s of streaming at 60 fps (>4096 completed frames) while live CSV is off.
                 renderer.frameLatencyStats.setLiveCsvCaptureEnabled(false);
                 for (int i = 0; i < 5000; i++) {
                     long base = (i + 1L) * 16_000_000L;
@@ -336,13 +336,13 @@ public class MediaCodecDiagnosticsTest {
 
     @Test
     public void audioDiagnosticsLineFormatsOpusPcmAndBitstreams() {
-        assertEquals("Audio: Opus · 128 kbps · stereo · 48 kHz · 16-bit",
+        assertEquals("Audio: Opus · 0.128 Mbps · stereo · 48 kHz · 16-bit",
                 MediaCodecOverlayReport.formatAudioDiagnosticsLine(
                         com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_OPUS, 128, 2, 48_000, 16));
-        assertEquals("Audio: PCM · 1536 kbps · 5.1 · 48 kHz · 16-bit",
+        assertEquals("Audio: PCM · 1.536 Mbps · 5.1 · 48 kHz · 16-bit",
                 MediaCodecOverlayReport.formatAudioDiagnosticsLine(
                         com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_PCM, 1536, 6, 48_000, 16));
-        assertEquals("Audio: E-AC-3 · 640 kbps · 5.1 · 48 kHz",
+        assertEquals("Audio: E-AC-3 · 0.64 Mbps · 5.1 · 48 kHz",
                 MediaCodecOverlayReport.formatAudioDiagnosticsLine(
                         com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_EAC3, 640, 6, 48_000, 0));
         assertEquals(null, MediaCodecOverlayReport.formatAudioDiagnosticsLine(0, 0, 0, 0, 0));

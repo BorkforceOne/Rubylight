@@ -44,7 +44,9 @@ public class SeekBarPreferenceSliderTest {
         List<String> keys = new ArrayList<>();
         try (XmlResourceParser parser = context.getResources().getXml(R.xml.preferences)) {
             for (int event = parser.getEventType(); event != XmlPullParser.END_DOCUMENT; event = parser.next()) {
-                if (event != XmlPullParser.START_TAG || !parser.getName().equals(SeekBarPreference.class.getName())) {
+                if (event != XmlPullParser.START_TAG ||
+                        !(parser.getName().equals(SeekBarPreference.class.getName()) ||
+                                parser.getName().equals(BitrateSeekBarPreference.class.getName()))) {
                     continue;
                 }
                 AttributeSet attrs = Xml.asAttributeSet(parser);

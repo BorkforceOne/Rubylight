@@ -117,6 +117,7 @@ final class GameStreamLoops {
                     " ms; the stream goes on from " + game.streamStartBitrateKbps + " kbps");
             game.adaptation.streamBitrateKnown(game.rateChanges, 0);
         }
+        if (!expired.isEmpty()) game.menuActions.refreshBitrate();
         game.adaptation.scheduleRateChangeExpiry();
     }
 
@@ -251,7 +252,7 @@ final class GameStreamLoops {
                 game.usbDriverBinder = binder;
                 binder.setListener(game.controllerHandler);
                 binder.setStateListener(game);
-                binder.pauseRumble(game.isInPictureInPictureMode());
+                binder.pauseRumble(game.isInPictureInPictureMode() || game.background.held());
                 if (game.xboxRumbleQuestion.allowed()) binder.takeForRumble(game.xboxRumbleQuestion);
                 binder.start();
             }

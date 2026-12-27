@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_advanced">Дополнительно</string>
-    <string name="settings_advanced_summary">Декодирование, совместимость и обложки</string>
+    <string name="settings_section_advanced">Для экспертов</string>
+    <string name="settings_advanced_summary">Видеокодек, декодирование и совместимость</string>
     <string name="settings_section_debug">Отладка</string>
     <string name="settings_debug_summary">Устранение неполадок и диагностика</string>
     <string name="settings_custom">Свой вариант</string>

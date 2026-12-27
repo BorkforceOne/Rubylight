@@ -157,17 +157,17 @@ public class ScopedStreamSettingsTest {
         capture("phone", null);
         assertEquals(-1, position("sharpness"));
         assertEquals(-1, position("reset"));
-        assertEquals("60 FPS", value("refresh"));
+        assertEquals("60 fps", value("refresh"));
         String spoken = row("refresh").getContentDescription().toString();
         assertTrue(spoken, spoken.contains(screen.getString(R.string.settings_section_video)));
         assertTrue(spoken, spoken.contains(screen.getString(R.string.settings_from_main)));
         AlertDialog rates = editor("refresh");
         assertEquals(0, rates.getListView().getCheckedItemPosition());
         capture("phone-fps", rates);
-        assertEquals("30 FPS", rates.getListView().getItemAtPosition(1));
+        assertEquals("30 fps", rates.getListView().getItemAtPosition(1));
         choose(rates, 1);
         capture("phone-draft", null);
-        assertTrue(value("refresh").contains("30 FPS"));
+        assertTrue(value("refresh").contains("30 fps"));
         assertTrue(value("refresh").contains(screen.getString(R.string.settings_custom)));
         assertTrue(position("reset") >= 0);
         assertNull(HostStreamProfile.load(app, PC));
@@ -176,7 +176,7 @@ public class ScopedStreamSettingsTest {
         choose(rates, 0);
         assertEquals(View.GONE, screen.findViewById(R.id.host_profile_save).getVisibility());
         choose(editor("refresh"), 2);
-        assertTrue(value("refresh").contains("60 FPS"));
+        assertTrue(value("refresh").contains("60 fps"));
         assertTrue(value("refresh").contains(screen.getString(R.string.settings_custom)));
         assertTrue(screen.findViewById(R.id.host_profile_save).performClick());
         assertEquals(Integer.valueOf(6000), HostStreamProfile.load(app, PC).refreshRateX100);
@@ -459,7 +459,7 @@ public class ScopedStreamSettingsTest {
         AlertDialog choices = editor("refresh");
         capture("fold-large-fps", choices);
         assertTrue(choices.getListView().getItemAtPosition(0).toString().contains(screen.getString(R.string.layers_from_pc)));
-        choose(choices, "59.94 FPS");
+        choose(choices, "59.94 fps");
         capture("fold-large-draft", null);
         assertTrue(value("refresh").contains(screen.getString(R.string.settings_custom)));
         assertTrue(screen.findViewById(R.id.host_profile_save).isShown());

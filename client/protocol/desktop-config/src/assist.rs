@@ -62,7 +62,7 @@ const ALL_PACINGS: &[(&str, &str)] = &[
     ("Ultra", en("Ultra low latency")),
     ("Latency", en("Low latency")),
     ("Balanced", en("Balanced")),
-    ("CapFps", en("Balanced with FPS limit")),
+    ("CapFps", en("Balanced with a frame rate limit")),
     ("Smoothness", en("Smoothest video (more delay)")),
 ];
 

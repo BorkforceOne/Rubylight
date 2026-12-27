@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Thu gọn</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">màn hình %1$s Hz</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">Mất %1$s%%</string>
@@ -11,7 +11,7 @@
     <string name="overlay_opacity_section">Độ mờ đục</string>
     <string name="overlay_compact_waiting">Đang chờ video</string>
     <string name="link_notice_lowered">PC đã giảm tốc độ bit xuống %1$s Mbps do mạng</string>
-    <string name="link_notice_keep">PC đã giảm tốc độ bit xuống %1$s Mbps. Để giữ tốc độ bit của bạn, hãy mở Trung tâm điều khiển và bật “Giữ tốc độ bit của tôi”.</string>
+    <string name="link_notice_keep">PC đã giảm tốc độ bit xuống %1$s Mbps. Để giữ mức bạn đã chọn, hãy chọn Trung tâm điều khiển › Chất lượng › Giữ tốc độ bit của tôi.</string>
     <string name="link_notice_lowered_only">PC đã giảm tốc độ bit xuống %1$s Mbps do mạng.</string>
     <string name="stream_keep_bitrate">Giữ tốc độ bit của tôi</string>
     <string name="stream_keep_bitrate_off">Từ stream sau, PC quyết định; stream này giữ tốc độ bit của nó.</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">Hình trong hình</string>
     <string name="stream_quit_game">Thoát trò chơi</string>
     <string name="stream_quit_game_confirm">Thoát trò chơi trên PC?\nTiến trình chưa lưu sẽ bị mất.</string>
-    <string name="stream_end_session">Kết thúc phiên</string>
-    <string name="stream_end_session_confirm">Kết thúc phiên trên PC?\nPC lấy lại màn hình và âm thanh. Trò chơi vẫn tiếp tục chạy trên đó.</string>
+    <string name="stream_end_session">Rời đi và khôi phục PC</string>
+    <string name="stream_end_session_confirm">Rời đi và khôi phục PC?\nPC lấy lại màn hình và âm thanh. Trò chơi vẫn tiếp tục chạy trên đó.</string>
     <string name="stream_close_game">Thoát trò chơi</string>
     <string name="stream_close_game_confirm">Thoát trò chơi trên PC?\nTiến trình chưa lưu sẽ bị mất.</string>
     <string name="stream_choice_selected">Đã chọn</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">Lệnh PC</string>
     <string name="stream_tile_diagnostics">Chẩn đoán</string>
     <string name="stream_tile_session_graphics">Phiên và đồ họa</string>
-    <string name="stream_tile_suspend_game">Tạm dừng trò chơi</string>
+    <string name="stream_tile_suspend_game">Tạm dừng</string>
     <string name="stream_tile_resume_game">Tiếp tục trò chơi</string>
     <string name="stream_tile_more">Thêm</string>
     <string name="stream_tile_return">Quay lại stream</string>
     <string name="stream_tile_add_shortcut">Thêm phím tắt</string>
-    <string name="stream_tile_disconnect">Ngắt kết nối</string>
-    <string name="stream_tile_end_session">Kết thúc phiên</string>
+    <string name="stream_tile_disconnect">Rời đi</string>
+    <string name="stream_tile_end_session">Rời đi và khôi phục PC</string>
     <string name="stream_tile_close_game">Thoát trò chơi</string>
     <string name="stream_tile_quit_game">Thoát trò chơi</string>
     <string name="stream_shortcut_key_unsupported">%1$s không thể dùng trong phím tắt: nhấn vào để bỏ ra.</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">Chẩn đoán stream &amp; thiết bị</string>
     <string name="diagnostics_copy">Sao chép chẩn đoán</string>
     <string name="diagnostics_copied">Đã sao chép chẩn đoán</string>
-    <string name="stream_leave_and_quit">Rời stream và thoát trò chơi</string>
-    <string name="stream_leave_and_quit_confirm">Trò chơi này được đặt để thoát khi ngắt kết nối. Tiến trình chưa lưu sẽ bị mất.</string>
+    <string name="stream_leave_and_quit">Thoát trò chơi</string>
+    <string name="stream_leave_and_quit_confirm">Trò chơi sẽ đóng khi bạn rời đi. Tiến trình chưa lưu sẽ bị mất.</string>
     <string name="stream_privacy_curtain">Màn che riêng tư</string>
     <string name="stream_privacy_curtain_off">Tắt</string>
     <string name="stream_privacy_curtain_blank">Màn hình đen</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">Đã hủy tải xuống</string>
     <string name="stream_menu_hint_connecting">Trong trò chơi: %1$s</string>
     <string name="stream_no_controller">Chưa kết nối tay cầm nào. Hầu hết trò chơi cần tay cầm: hãy cắm vào hoặc ghép đôi trong cài đặt Bluetooth của TV.</string>
-    <string name="stream_controller_lost">Tay cầm đã ngắt kết nối. Hãy kiểm tra pin rồi bật lại, hoặc kết nối tay cầm khác.</string>
+    <string name="stream_controller_lost">Tay cầm của bạn đã mất kết nối.</string>
     <string name="frame_generation_title">Tạo khung hình trên PC</string>
     <string name="frame_generation_base">Tốc độ khung hình của trò chơi</string>
     <string name="frame_generation_half">Một nửa luồng (%1$s fps)</string>

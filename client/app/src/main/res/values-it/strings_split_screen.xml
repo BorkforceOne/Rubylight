@@ -14,7 +14,7 @@
     <string name="split_screen_side_by_side">Affiancati</string>
     <string name="split_screen_top_bottom">Sopra e sotto</string>
     <string name="split_screen_layout_help">Affiancati divide lo schermo a metà in verticale; sopra e sotto lo divide in orizzontale.</string>
-    <string name="split_screen_resolution_own">Quella dello schermo (%1$d×%2$d)</string>
+    <string name="split_screen_resolution_own">Quella dello schermo (%1$d × %2$d)</string>
     <string name="split_screen_resolution_help">Quella dell’intero schermo: ogni lato ne trasmette metà.</string>
     <string name="split_screen_share">Ripartizione del bitrate</string>
     <string name="split_screen_pick_pc">Scegli un PC</string>
@@ -35,5 +35,4 @@
     <string name="split_screen_keyboard_mouse">Tastiera e mouse</string>
     <string name="split_screen_to_side_by_side">Passa ad affiancati</string>
     <string name="split_screen_to_top_bottom">Passa a sopra e sotto</string>
-    <string name="split_screen_end_side">Termina questo lato</string>
 </resources>

@@ -95,6 +95,9 @@ public final class HostCapabilities {
         HOST_UPDATE(0),
         PAIRING_APPROVE(0),
         QUICK_SUSPEND(0),
+        PAUSE_AND_PLAY(0),
+        TARGETED_QUIT(0),
+        TARGETED_END(0),
         STREAM_DVR(0),
         AWAY_WAKE_RELAY(0),
         STREAM_DOCTOR_V2(0),
@@ -220,6 +223,7 @@ public final class HostCapabilities {
     private final String json;
     private final Family family;
     private final String hostVersion;
+    private final GameQuitTarget gameQuitTarget;
     private final int nativeApiVersion;
     private final int internetPlayVersion;
     private final int hdrFormats;
@@ -235,6 +239,7 @@ public final class HostCapabilities {
         this.json = null;
         this.family = Family.UNKNOWN;
         this.hostVersion = null;
+        this.gameQuitTarget = GameQuitTarget.LEGACY;
         this.nativeApiVersion = -1;
         this.internetPlayVersion = Integer.MIN_VALUE;
         this.hdrFormats = 0;
@@ -253,6 +258,7 @@ public final class HostCapabilities {
 
     private HostCapabilities(Json.Obj snap) {
         this.json = snap.isNull("json") ? null : snap.getString("json");
+        this.gameQuitTarget = GameQuitTarget.read(snap);
         this.family = Family.valueOf(snap.getString("family"));
         this.hostVersion = snap.isNull("host_version") ? null : snap.getString("host_version");
         this.nativeApiVersion = snap.getInt("native_api_version");
@@ -315,6 +321,7 @@ public final class HostCapabilities {
     public Family family() { return family; }
     public boolean isRubylight() { return family == Family.RUBYLIGHT; }
     public String hostVersion() { return hostVersion; }
+    public GameQuitTarget gameQuitTarget() { return gameQuitTarget; }
     public int nativeApiVersion() { return nativeApiVersion; }
     /** Play over the internet on the PC: 0 while it is off there, -1 without it, {@code Integer.MIN_VALUE} unknown. */
     public int internetPlayVersion() { return internetPlayVersion; }

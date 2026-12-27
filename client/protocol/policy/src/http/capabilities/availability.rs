@@ -414,15 +414,31 @@ impl Evidence {
             ),
             // Serverinfo first: a host with the setting off lists neither, and says so before
             // its native capabilities are read.
-            Feature::QuickSuspend => {
+            Feature::QuickSuspend | Feature::PauseAndPlay => {
                 let version = self.serverinfo_version_known(
                     self.quick_suspend_version,
                     i32::from(rubylight_protocol::quick_suspend::SERVERINFO_VERSION),
                 );
                 if version.is_supported() {
-                    self.native_feature(self.quick_suspend_offered, None)
+                    let offered = match feature {
+                        Feature::PauseAndPlay => self.pause_and_play_offered,
+                        _ => self.quick_suspend_offered,
+                    };
+                    self.native_feature(offered, None)
                 } else {
                     version
+                }
+            }
+            Feature::TargetedQuit | Feature::TargetedEnd => {
+                if self.paired && self.game_quit_target.is_some() {
+                    let offered = if feature == Feature::TargetedEnd {
+                        self.targeted_end_offered
+                    } else {
+                        self.targeted_quit_offered
+                    };
+                    self.native_feature(offered, None)
+                } else {
+                    Availability::NEVER
                 }
             }
             // Both: serverinfo says the host keeps clips, the native API that this device may.

@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Tasa de bits adaptable</string>
     <string name="lower_bitrate_pc">Predeterminado del PC</string>
-    <string name="lower_bitrate_lost">Agresivo</string>
-    <string name="lower_bitrate_keep">Desactivado (tasa fija)</string>
-    <string name="summary_lower_bitrate">Desactivado (tasa fija) puede congelarse en redes débiles. Predeterminado del PC baja la tasa al perder paquetes; Agresivo la baja antes para evitar tirones.</string>
+    <string name="lower_bitrate_keep">Tasa de bits fija</string>
     <string name="title_back_button">Botón Atrás</string>
     <string name="back_button_back">Atrás</string>
     <string name="back_button_menu">Centro de control</string>

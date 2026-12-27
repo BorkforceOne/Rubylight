@@ -1,4 +1,5 @@
 use super::*;
+use crate::iphone::take_widget_link;
 
 #[test]
 fn a_pairing_link_or_a_frontend_is_not_the_player_opening_nightjar() {
@@ -900,6 +901,97 @@ fn recent() -> Recent {
 
 fn known(unique: &str) -> Option<(u64, String)> {
     (unique == "uid").then(|| (1, "Desk".to_owned()))
+}
+
+#[test]
+fn cold_widget_launch_stops_last_or_chosen_while_the_pin_still_holds_the_link() {
+    let (store, dir) = store("widget");
+    let chosen = target().game;
+    store
+        .save_open_play(&crate::config::OpenPlayState {
+            game: Some(chosen.clone()),
+            armed: false,
+        })
+        .unwrap();
+    for (open_on_start, url) in [
+        (OpenOnStart::Last, "rubylight://nightjar/pcs"),
+        (OpenOnStart::Chosen, "rubylight://nightjar/games"),
+    ] {
+        let settings = Settings {
+            open_on_start,
+            ..Settings::default()
+        };
+        let (run, notice) = at_start(&store, &settings, &[recent()], true, known);
+        let mut play = OpenPlay::new(run, notice, None);
+        let locked = Seen {
+            pin_screen: true,
+            ..ready()
+        };
+        assert_eq!(
+            play.run.as_mut().unwrap().next(&locked, Instant::now()),
+            Step::Wait
+        );
+        let links = crate::link_channel::Inbox::default();
+        let mut dialog = Dialog::None;
+        assert!(take_widget_link(url, false, &links, &mut play, &mut dialog));
+        assert!(play.run.is_none() && matches!(dialog, Dialog::None));
+        assert_eq!(links.take().as_deref(), Some(url));
+        assert!(!store.open_play().armed);
+        assert_eq!(store.open_play().game.as_ref(), Some(&chosen));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_late_widget_link_closes_only_its_pending_countdown_before_launcher_readiness() {
+    let url = "rubylight://nightjar/continue";
+    for (game, pc, closes) in [
+        ("Dota 2", "Desk", true),
+        ("Dota 2", "Other PC", false),
+        ("Other game", "Desk", false),
+    ] {
+        let mut run = Run::new(target());
+        assert_eq!(run.next(&ready(), Instant::now()), Step::Count(3));
+        let mut play = OpenPlay::new(Some(run), None, None);
+        let links = crate::link_channel::Inbox::default();
+        let mut dialog = Dialog::OpenPlay {
+            game: game.into(),
+            pc: pc.into(),
+            left: 3,
+        };
+        assert!(take_widget_link(url, false, &links, &mut play, &mut dialog));
+        assert!(play.run.is_none());
+        assert_eq!(matches!(dialog, Dialog::None), closes);
+        assert_eq!(links.take().as_deref(), Some(url));
+    }
+}
+
+#[test]
+fn widget_delivery_preserves_active_streams_armed_starts_and_unrelated_links() {
+    let url = "rubylight://nightjar/games";
+    let links = crate::link_channel::Inbox::default();
+    let mut play = OpenPlay::new(Some(Run::new(target())), None, None);
+    let mut dialog = Dialog::None;
+    assert!(!take_widget_link(
+        "rubylight://nightjar/games?extra",
+        false,
+        &links,
+        &mut play,
+        &mut dialog
+    ));
+    assert!(play.run.as_ref().is_some_and(Run::holding));
+    play.run = Some(begun(Instant::now()));
+    dialog = Dialog::OpenPlay {
+        game: target().game.title,
+        pc: target().pc,
+        left: 0,
+    };
+    assert!(take_widget_link(url, true, &links, &mut play, &mut dialog));
+    assert!(links.take().is_none());
+    assert!(take_widget_link(url, false, &links, &mut play, &mut dialog));
+    assert_eq!(links.take().as_deref(), Some(url));
+    assert!(play.run.as_ref().is_some_and(Run::armed));
+    assert!(matches!(dialog, Dialog::OpenPlay { left: 0, .. }));
 }
 
 #[test]

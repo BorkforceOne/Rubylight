@@ -13,7 +13,8 @@
   import { copyText } from '../../lib/clipboard';
   import { confirm, failed } from '../../lib/feedback.svelte';
   import { duration, ms } from '../../lib/format';
-  import { link } from '../../lib/router.svelte';
+  import { homeMove, requestMove } from '../../lib/webrtc/home-move';
+  import { navigate, link } from '../../lib/router.svelte';
 
   interface Props {
     /** The streams to devices, the first one leading. Never empty. */
@@ -22,12 +23,14 @@
     game?: { name: string; app?: App | null } | null;
     /** The running app, for Quit game; without it the stage offers no quit. */
     status?: SessionStatus | null;
-    /** Quick Suspend's state: Suspend game shows when the host can pause the game now. */
+    /** Quick Suspend's state: Pause shows when the host can pause the game now. */
     quick?: QuickSuspendStatus | null;
     /** Live physical monitor privacy curtain snapshot when the host supports it. */
     curtain?: PrivacyCurtainStatus | null;
     /** The last poll went unanswered: the figures stay, marked as old. */
     stale?: boolean;
+    /** A signed-in browser can connect, with no restart or pairing. */
+    browserReady?: boolean;
     /** The region's name. */
     label?: string;
     /** uuid of the device being disconnected. */
@@ -36,12 +39,19 @@
     /** After the game was quit. */
     onchange?: () => void;
   }
-  let { streams, game = null, status = null, quick = null, curtain = null, stale = false, label = 'Live stream', disconnecting = null, ondisconnect, onchange }: Props = $props();
+  let { streams, game = null, status = null, quick = null, curtain = null, stale = false, browserReady = false, label = 'Live stream', disconnecting = null, ondisconnect, onchange }: Props = $props();
 
   const lead = $derived(leadStream(streams) as StreamSession);
   const health = $derived(worstHealth(streams));
   const measured = $derived(lead.performance.sample_frames > 0);
   const single = $derived(streams.length === 1 ? lead : null);
+  const move = $derived(browserReady && !stale ? homeMove(single, status, game?.app) : null);
+
+  function continueHere() {
+    if (!move) return;
+    requestMove(move);
+    navigate('/stream', { cover: move.app?.uuid });
+  }
   let rows = $state<HTMLElement>();
   const detailsId = $props.id();
   let detailsOpen = $state(false);
@@ -139,9 +149,9 @@
         <span class="figure"><b class="num">{Math.round(lead.performance.fps)}</b> fps</span>
         <span class="figure rate"><span class="visually-hidden">Bitrate </span><b class="num">{lead.performance.bitrate_mbps.toFixed(1)}</b> Mbps</span>
         {#if network}
-          <span class="figure" title={network.label}><span class="visually-hidden">{network.label} </span><b class="num">{network.now}</b> {network.unit}</span>
+          <span class="figure timing"><span>{network.label}</span> <span><b class="num">{network.now}</b> {network.unit}</span></span>
         {:else}
-          <span class="figure" title="Host processing"><span class="visually-hidden">Host processing </span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span>
+          <span class="figure timing"><span>Host processing</span> <span><b class="num">{shortMs(lead.performance.host_processing_mean_ms)}</b> ms</span></span>
         {/if}
       {:else}
         <span>Still picture</span>
@@ -157,8 +167,12 @@
 <section class="stage" aria-label={label}>
   <ArtStage {game} footer={figures}>
     <p class="device">
-      {lead.state === 'STOPPING' ? 'Disconnecting from' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
+      {lead.state === 'STOPPING' ? 'Leaving' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
       <strong>{device}</strong>{#if otherCount}{' '}and {otherCount} more{/if}
+      {#if move}
+        <span aria-hidden="true">·</span>
+        <button type="button" class="continue" onclick={continueHere}>Continue here</button>
+      {/if}
     </p>
     <h2>{name}</h2>
     <p class="format">{facts.join(' · ')}</p>
@@ -173,7 +187,7 @@
       <div class="deck" role="group" aria-label="Session actions">
         {#if single}
           <Button busy={disconnecting === single.uuid} disabled={single.state === 'STOPPING'} onclick={() => ondisconnect(single)}>
-            Disconnect<span class="visually-hidden"> {single.device_name}</span>
+            Leave<span class="visually-hidden"> on {single.device_name}</span>
           </Button>
         {/if}
         {#if status?.appRunning}
@@ -296,6 +310,18 @@
     color: var(--ink-2);
     font-size: var(--text-md);
   }
+  .continue {
+    color: var(--accent-text);
+    background: none;
+    border: 0;
+    padding: var(--space-2) 0;
+    margin-block: calc(-1 * var(--space-2));
+    font: inherit;
+    font-weight: var(--weight-semibold);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    cursor: pointer;
+  }
   .device strong {
     color: var(--ink);
     font-weight: var(--weight-semibold);
@@ -340,6 +366,8 @@
   .attention .dot { background: var(--warn); }
   .action .dot { background: var(--danger); }
   .figure { white-space: nowrap; }
+  .timing { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); white-space: normal; }
+  .timing > :last-child { white-space: nowrap; }
   .figure b {
     color: var(--ink);
     font-size: var(--text-xl);
@@ -404,10 +432,11 @@
   /* On a phone the figures fill the row and the health takes the one above, beside the arrow. */
   @container (max-width: 560px) {
     .quality { position: relative; align-items: start; }
-    .values { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; width: 100%; gap: var(--space-3) var(--space-2); }
+    .values { display: grid; grid-template-columns: repeat(2, auto); justify-content: space-between; width: 100%; gap: var(--space-3) var(--space-2); }
     .health { grid-column: 1 / -1; min-height: var(--space-5); }
     .toggle { position: absolute; inset-block-start: 0; inset-inline-end: 0; min-height: var(--space-5); }
     .figure { font-size: var(--text-xs); }
+    .timing { grid-column: 1 / -1; }
     .figure b { font-size: var(--text-lg); }
   }
   @media (max-width: 600px) {

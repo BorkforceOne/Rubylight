@@ -160,7 +160,7 @@ pub fn pyrowave_minimum_notice(kbps: u32, w: u32, h: u32, fps: u32) -> Option<St
     let minimum = nightjar_policy::pyrowave::minimum_kbps(w, h, fps);
     (kbps < minimum).then(|| {
         trf(
-            "Below the level where the project's test scenes kept detail for PyroWave: {} Mbps or more at {}x{}, {} fps. Text and textures may lose detail; raise the bitrate or use HEVC or AV1.",
+            "PyroWave may lose fine detail below {} Mbps at {} × {} and {} fps.",
             &[&minimum.div_ceil(1000), &w, &h, &fps],
         )
     })

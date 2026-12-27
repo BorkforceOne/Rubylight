@@ -297,6 +297,13 @@
         <item name="android:windowDisablePreview">true</item>
     </style>
 
+    <!-- Both TV stream windows have their own bounds. The second leaves the first visible. -->
+    <style name="SplitTvStreamTheme" parent="StreamTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <!-- Split screen's screen over both sides: nothing of its own, so the two streams show through it (SplitOverlay). -->
     <style name="SplitOverlayTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
         <item name="android:windowAnimationStyle">@null</item>

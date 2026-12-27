@@ -511,6 +511,35 @@ async fn a_console_stream_socket_outlives_a_token_refresh_but_not_a_sign_out() {
 }
 
 #[tokio::test]
+async fn local_password_recovery_ends_an_idle_console_stream_without_an_http_request() {
+    let f = Fixture::new();
+    configure(&f, json!({"webrtc_server": true}));
+    let account = Credentials::new("admin".into(), "old-password").unwrap();
+    f.host.save_credentials(&account).unwrap();
+    let address = serve(
+        &f,
+        Console::default().checking_every(Duration::from_millis(50)),
+    )
+    .await;
+    let mut ws = open(address, &sign_in(&f)).await;
+    assert!(quiet(&mut ws).await);
+
+    // Same username. Only the on-disk password changes, exactly as with
+    // the standalone launcher. No request or explicit host reload follows.
+    butterpollo_stream::state::Host::reset_credentials_in_profile(
+        &f.host.directory,
+        Some(&account),
+        "admin".into(),
+        "new-password",
+    )
+    .unwrap();
+    ws.closed().await;
+    assert_eq!(ws.close_reason.as_deref(), Some("signed out"));
+    assert!(f.host.web_sessions.lock().unwrap().is_empty());
+    assert_eq!(console_devices(&f).len(), 1);
+}
+
+#[tokio::test]
 async fn a_console_stream_socket_ends_when_the_webrtc_server_is_turned_off() {
     let f = Fixture::new();
     configure(&f, json!({"webrtc_server": true}));

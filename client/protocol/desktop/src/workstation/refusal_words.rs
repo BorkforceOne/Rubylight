@@ -6,25 +6,19 @@ use nightjar_desktop_config::strings::en;
 pub fn refusal_words(code: &str) -> Option<&'static str> {
     Some(match code {
         "not_allowed" => en("This device's Work grant does not allow that action."),
-        "confirm_restart" => en(
-            "Confirm that you want to restart the workstation. Its apps will stop and start again.",
-        ),
-        "confirm_end" => {
-            en("Confirm that you want to end the workstation. Unsaved work may be lost.")
-        }
-        "changed" => {
-            en("The workstation changed since this device last read its status. Refresh and retry.")
-        }
-        "blocked" => en("The workstation is blocked until its isolation is re-verified."),
-        "already_attached" => en("This device already holds a workstation attachment."),
-        "other_controls" => en("Another device controls the workstation."),
-        "not_running" => en("No workstation is running on this PC."),
-        "handoff_controller_only" => en("Only the controller can hand off control."),
-        "no_other_controller" => en("No other device controls the workstation."),
-        "not_attached" => en("This device holds no workstation attachment."),
-        "end_controller_only" => en("Only the controller can end or restart the workstation."),
+        "confirm_restart" => en("Restart Work and reopen its apps?"),
+        "confirm_end" => en("End Work and risk losing unsaved changes?"),
+        "changed" => en("Work changed on the PC since the last refresh."),
+        "blocked" => en("Work is waiting for the PC to repeat its safety checks."),
+        "already_attached" => en("This device is already connected to Work."),
+        "other_controls" => en("Another device controls Work."),
+        "not_running" => en("Work isn’t running on this PC."),
+        "handoff_controller_only" => en("Only the device in control can hand over Work."),
+        "no_other_controller" => en("No other device controls Work."),
+        "not_attached" => en("This device isn’t connected to Work."),
+        "end_controller_only" => en("Only the device in control can end or restart Work."),
         "presentation_controller_only" => {
-            en("Only the controller can change the workstation presentation.")
+            en("Only the device in control can change how Work is displayed.")
         }
         "no_window_start" => en(
             "Work didn't start, because its program opened no window that can be shown. Try again.",
@@ -33,9 +27,7 @@ pub fn refusal_words(code: &str) -> Option<&'static str> {
             "Work is still running on the PC, but none of its windows can be shown right now. Try again in a moment.",
         ),
         "desktop_unavailable" => en("Full desktop presentation is not available on this host."),
-        "viewers_changed" => en(
-            "The active viewer list changed before switching to the full desktop. Refresh and retry.",
-        ),
+        "viewers_changed" => en("The viewers changed before the desktop switch."),
         "confirm_viewers" => en(
             "Confirm whether to disconnect or reauthorize active viewers before sharing the full desktop.",
         ),

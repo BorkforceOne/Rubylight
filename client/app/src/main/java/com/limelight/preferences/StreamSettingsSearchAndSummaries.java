@@ -150,7 +150,8 @@ final class StreamSettingsSearchAndSummaries {
             String heading = java.util.Objects.toString(heading(fragment, entry.getKey()), "");
             for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
-                if (fragment.hidden.contains(key) || key.startsWith(StreamSettings.MORE_PREFIX)) continue;
+                if (key.startsWith(StreamSettings.MORE_PREFIX)) continue;
+                if (fragment.hidden.contains(key) && !query.words.contains(SettingRules.provider(key))) continue;
                 String text = java.util.Objects.toString(pref.getSummary(), "") + "\n" + heading + "\n"
                         + java.util.Objects.toString(fragment.descriptions.get(key), "") + SettingsPreviews.keywords(pref);
                 List<String> phrases = SettingsSearch.phrases(key);
@@ -303,10 +304,6 @@ final class StreamSettingsSearchAndSummaries {
                 value = fragment.getResources().getStringArray(R.array.mouse_mode_names)[MouseModeChoice.read(activity, prefs)];
             } else if (com.limelight.console.OpenPlay.SETTING.equals(pref.getKey())) {
                 value = startScreenName(activity, StartScreenChoice.read(prefs));
-            } else if (pref instanceof ConsoleModePreference) {
-                // The switch follows the start screen the row above it sets, without writing.
-                ((ConsoleModePreference) pref).followStored();
-                continue;
             } else if (StreamSettings.HOST_DISPLAY_KEY.equals(pref.getKey())) {
                 value = DisplayArrangementChoice.names(activity, true)[DisplayArrangementChoice.readMain(prefs)];
             } else if (StreamSettings.PACE_CALIBRATION_KEY.equals(pref.getKey())) {
@@ -321,10 +318,6 @@ final class StreamSettingsSearchAndSummaries {
                 if (prefs.getBoolean(AppTheme.HIGH_CONTRAST, false)) {
                     value = value + "\n" + fragment.getString(R.string.theme_high_contrast_note);
                 }
-            } else if (StreamSettings.AUTOMATIC_BITRATE_KEY.equals(pref.getKey())) {
-                // Off once the slider is moved; profiles and presets write the flag without this view.
-                setCheckedIfChanged((SwitchPreference) pref, !PreferenceConfiguration.isBitrateUserSet(prefs));
-                continue;
             } else if (SettingRules.TAGGED_SWITCHES.contains(pref.getKey())) {
                 // A switch has no value line; where it does nothing with the other settings it says why.
                 setSummaryIfChanged(pref, SettingRules.unusedReason(activity, pref.getKey(), prefs));

@@ -80,7 +80,7 @@ async function fixture(t, initial = {}, metadata = {}) {
   return { page, writes };
 }
 
-// A category shows every setting it has; only the long groups (FOLDED_GROUPS) fold.
+// Wait for the loaded settings. Long groups can be folded and automatic choices can be hidden.
 async function showAdvanced(page) {
   await page.locator('[data-setting]').first().waitFor();
 }
@@ -103,8 +103,8 @@ async function save(page) {
 test('direct driver push can be selected, saved, reloaded and reset to Automatic', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings/pc');
-  await page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name: 'Picture' }).click();
-  await page.waitForURL(base + '/settings/picture');
+  await page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name: 'Expert' }).click();
+  await page.waitForURL(base + '/settings/expert');
   await showAdvanced(page);
   await openGroup(page, 'Capture');
   const row = setting(page, 'capture');
@@ -242,17 +242,92 @@ test('an incomplete number cannot silently reset a setting and undo restores its
 test('JSON errors remain recoverable when an advanced setting is no longer on screen', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings/picture');
-  await search(page, 'keybindings');
-  const input = setting(page, 'keybindings').getByRole('textbox');
+  await search(page, 'playnite_exclude_games');
+  const input = setting(page, 'playnite_exclude_games').getByRole('textbox');
   await input.fill('[broken');
   await page.getByRole('link', { name: /^This PC/ }).click();
   await page.getByRole('button', { name: 'Review errors', exact: true }).click();
   assert.equal(await input.inputValue(), '[broken');
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
-  await input.fill('[16, 160]');
+  await input.fill('["demo"]');
   assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await save(page);
-  assert.deepEqual(writes, [{ keybindings: [16, 160] }]);
+  assert.deepEqual(writes, [{ playnite_exclude_games: ["demo"] }]);
+});
+
+test('key remapping adds, replaces and removes named keys without changing other mappings', async t => {
+  const { page, writes } = await fixture(t, { keybindings: ['0x41', '0x1234'] });
+  await page.goto(base + '/settings');
+  await search(page, 'keybindings');
+  const editor = setting(page, 'keybindings');
+  const from = editor.getByRole('combobox', { name: 'From' });
+  const to = editor.getByRole('combobox', { name: 'To' });
+  await from.selectOption({ label: 'Shift' });
+  assert(await editor.getByRole('button', { name: 'Add mapping' }).isDisabled());
+  await to.selectOption({ label: 'Left Shift' });
+  await editor.getByRole('button', { name: 'Add mapping' }).click();
+  await editor.getByRole('button', { name: 'Edit Shift', exact: true }).click();
+  await to.selectOption({ label: 'Right Shift' });
+  await editor.getByRole('button', { name: 'Replace mapping' }).click();
+  await save(page);
+  assert.deepEqual(writes, [{ keybindings: [65, 4660, 16, 161] }]);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await editor.getByRole('button', { name: 'Remove A', exact: true }).click();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await save(page);
+  assert.deepEqual(writes[1], { keybindings: [16, 161] });
+});
+
+test('bitrate fields use Mbps and keep integer kilobits on the wire', async t => {
+  const { page, writes } = await fixture(t, { max_bitrate: 40000, packet_pacing: '78007' });
+  await page.goto(base + '/settings/picture');
+  const cap = setting(page, 'max_bitrate');
+  await cap.getByText('Mbps', { exact: true }).waitFor();
+  const entry = cap.getByRole('spinbutton');
+  assert.equal(await entry.inputValue(), '40');
+  await entry.fill('11.0001');
+  assert.equal(await entry.getAttribute('aria-invalid'), 'true');
+  await entry.fill('12.001');
+  const pacing = setting(page, 'packet_pacing').getByRole('textbox');
+  assert.equal(await pacing.inputValue(), '78.007');
+  await pacing.fill('');
+  await pacing.pressSequentially('18.025');
+  assert.equal(await pacing.inputValue(), '18.025');
+  await save(page);
+  assert.deepEqual(writes, [{ max_bitrate: 12001, packet_pacing: '18025' }]);
+  await page.reload();
+  await entry.waitFor();
+  assert.equal(await entry.inputValue(), '12.001');
+  assert.equal(await pacing.inputValue(), '18.025');
+});
+
+test('automatic choices appear on request and stay visible while pending or saved', async t => {
+  const { page, writes } = await fixture(t);
+  const key = 'minimum_fps_target';
+  const row = setting(page, key);
+  const input = row.getByRole('spinbutton');
+  await page.goto(base + '/settings/picture');
+  await openGroup(page, 'Frame pacing');
+  await setting(page, 'phase_lock').waitFor();
+  assert.equal(await row.count(), 0);
+  await search(page, key);
+  await input.fill('16.5');
+  await search(page, '');
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '16.5');
+  await save(page);
+  assert.deepEqual(writes, [{ minimum_fps_target: 16.5 }]);
+  await page.reload();
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '16.5');
+  await row.getByRole('button', { name: /^Reset/ }).click();
+  await save(page);
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(writes[1], { minimum_fps_target: null });
+  await page.goto(base + '/settings/picture?setting=' + key);
+  await input.waitFor();
+  await page.waitForFunction(() => document.activeElement.closest('[data-setting]')?.dataset.setting === 'minimum_fps_target');
+  assert.equal(writes.length, 2);
 });
 
 test('search finds menu choices and category context, and explains hidden dependencies', async t => {
@@ -290,9 +365,7 @@ test('rows show the default only when it differs, and config keys only on reques
   assert.equal(await page.locator('[data-setting] code').count(), 0);
   assert.equal(await page.getByText('Leave blank to use the default.').count(), 0);
   assert.equal(await fec.locator('[title="Config key: fec_percentage"]').count(), 1);
-  await openGroup(page, 'Codecs');
   await openGroup(page, 'Frame pacing');
-  assert.match(await setting(page, 'hevc_mode').innerText(), /Applies after a restart/);
   assert.doesNotMatch(await setting(page, 'frame_pacing').innerText(), /Applies after a restart/);
   // An empty number field uses the default, and says so.
   const input = fec.getByRole('spinbutton');
@@ -312,6 +385,9 @@ test('rows show the default only when it differs, and config keys only on reques
   await setting(page, 'fec_percentage').locator('code', { hasText: 'fec_percentage' }).waitFor();
   assert.equal(await page.getByRole('switch', { name: 'Show config keys', exact: true }).isChecked(), true);
   await page.getByRole('switch', { name: 'Show config keys', exact: true }).uncheck();
+  await page.goto(base + '/settings/picture#codecs');
+  await page.waitForURL(base + '/settings/expert#codecs');
+  assert.match(await setting(page, 'hevc_mode').innerText(), /Applies after a restart/);
   assert.equal(await page.locator('[data-setting] code').count(), 0);
 });
 
@@ -336,8 +412,8 @@ test('controls share a right-hand column on wide screens and stack under the tex
   await page.goto(base + '/settings/picture');
   await showAdvanced(page);
   const box = (row, locator) => setting(page, row).locator(locator).first().boundingBox();
-  const label = await box('capture', 'label');
-  const select = await box('capture', 'select');
+  const label = await box('bitrate_adaptation', 'label');
+  const select = await box('bitrate_adaptation', 'select');
   const number = await box('fec_percentage', 'input');
   const toggle = await box('phase_lock', '.switch');
   assert(select.x > label.x + 300, 'the select sits to the right of its label');
@@ -346,8 +422,8 @@ test('controls share a right-hand column on wide screens and stack under the tex
   assert(Math.abs(toggle.x + toggle.width - (select.x + select.width)) <= 1, 'switches are right-aligned in the column');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.shell.compact').waitFor();
-  const narrowLabel = await box('capture', 'label');
-  const narrowSelect = await box('capture', 'select');
+  const narrowLabel = await box('bitrate_adaptation', 'label');
+  const narrowSelect = await box('bitrate_adaptation', 'select');
   assert(narrowSelect.y > narrowLabel.y + narrowLabel.height, 'the select moves under its label');
   const switchLabel = await box('phase_lock', 'label');
   const narrowToggle = await box('phase_lock', '.switch');
@@ -392,7 +468,7 @@ test('a malformed fixed resolution blocks saving and an empty one warns', async 
   assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await input.fill('2560*1440');
   assert.equal(await input.getAttribute('aria-invalid'), 'true');
-  await resolution.getByText('Enter WIDTHxHEIGHT, for example 2560x1440.', { exact: true }).waitFor();
+  await resolution.getByText('Enter a resolution such as 2560 × 1440.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
   await input.fill('2560x1440');
   assert.equal(await row.getByText(/Required/).count(), 0);
@@ -403,7 +479,7 @@ test('a malformed fixed resolution blocks saving and an empty one warns', async 
 test("with Automatic, the encoder settings of this PC's GPU are shown", async t => {
   const gpu = (name, vendor) => ({ name, vendor, dedicated_memory: 0, luid: [1, 0], pnp_id: null });
   const { page } = await fixture(t, {}, { gpus: [gpu('NVIDIA GeForce RTX 4090', 0x10de)] });
-  await page.goto(base + '/settings/picture');
+  await page.goto(base + '/settings/expert');
   // NVIDIA NVENC is a folded group: closed until opened.
   await fold(page, 'NVIDIA NVENC').locator(':scope > summary').click();
   const preset = setting(page, 'nvenc_preset');
@@ -412,7 +488,7 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   assert.equal(await setting(page, 'amd_quality').count(), 0);
   assert.equal(await setting(page, 'qsv_preset').count(), 0);
   assert.equal(await setting(page, 'sw_preset').count(), 0);
-  await openGroup(page, /^Encoder\b/);
+  await page.getByRole('heading', { name: 'Encoder', exact: true }).waitFor();
   await setting(page, 'encoder').waitFor();
   assert.deepEqual(await setting(page, 'encoder').getByRole('combobox').locator('option').allInnerTexts(),
     ['Automatic', 'AMD AMF', 'NVIDIA NVENC', 'Intel Quick Sync', 'PyroWave (auto for other codecs)']);
@@ -443,7 +519,7 @@ for (const [encoder, group, edits] of [
   test(group + ' controls save and reload with the selected rate control', async t => {
     const { page, writes } = await fixture(t, { encoder });
     const input = (key, value) => setting(page, key).getByRole(typeof value === 'string' ? 'combobox' : 'spinbutton');
-    await page.goto(base + '/settings/picture');
+    await page.goto(base + '/settings/expert');
     await showAdvanced(page);
     await openGroup(page, group);
     for (const [key, value] of Object.entries(edits)) {
@@ -498,16 +574,18 @@ test('editing a dependency does not hide unsaved child settings and review keeps
 });
 
 
-test('Essentials and six tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
+test('Quick settings and seven tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
   const { page, writes } = await fixture(t, { fec_percentage: 30, amd_quality: 'quality', custom_setting: 'keep' });
   await page.goto(base + '/settings/video');
   await page.waitForURL(base + '/settings/picture');
   const groups = page.getByRole('navigation', { name: 'Settings tabs' });
-  assert.deepEqual((await groups.getByRole('link').allInnerTexts()).map(text => text.trim()), ['Essentials', 'This PC', 'Picture', 'Sound & controls', 'Games', 'Network', 'Advanced']);
+  assert.deepEqual((await groups.getByRole('link').allInnerTexts()).map(text => text.trim()), ['Quick settings', 'This PC', 'Picture', 'Sound & controls', 'Games', 'Network', 'Expert', 'Advanced']);
   // A customized folded group opens by itself; the others stay folded.
+  await groups.getByRole('link', { name: 'Expert', exact: true }).click();
   const amf = fold(page, 'AMD AMF');
   assert.equal(await amf.evaluate(node => node.open), true);
   assert.match(await amf.locator(':scope > summary').innerText(), /1 customized/);
+  await groups.getByRole('link', { name: 'Picture', exact: true }).click();
   assert.equal(await fold(page, 'Frame pacing').evaluate(node => node.open), false);
   // No second fold: every other setting is on the page.
   assert.equal(await page.locator('main details.advanced').count(), 0);
@@ -522,7 +600,7 @@ test('Essentials and six tabs show every setting, fold the long groups, and keep
   assert.equal(await page.locator('input[readonly]').inputValue(), 'custom_setting');
   // Older addresses, from bookmarks, docs and other pages, open the tab that now holds them under its own address.
   for (const [legacy, tab, label] of [['general', 'pc', 'This PC'], ['video', 'picture', 'Picture'], ['display', 'picture', 'Picture'],
-    ['hdr', 'picture', 'Picture'], ['encoders', 'picture', 'Picture'], ['frame-limiting', 'picture', 'Picture'], ['audio', 'sound', 'Sound & controls'],
+    ['hdr', 'picture', 'Picture'], ['encoders', 'expert', 'Expert'], ['frame-limiting', 'picture', 'Picture'], ['audio', 'sound', 'Sound & controls'],
     ['input', 'sound', 'Sound & controls'], ['library', 'games', 'Games'], ['commands', 'games', 'Games']]) {
     await page.goto(base + '/settings/' + legacy);
     await page.waitForURL(base + '/settings/' + tab);
@@ -617,9 +695,9 @@ test('long tabs list their sections in a bar that stays at the top and follows t
   await page.waitForFunction(() => document.querySelector('nav.contents a[aria-current="location"]')?.textContent.trim() === 'HDR');
   assert.ok(Math.abs((await bar.boundingBox()).y) <= 1, 'the bar sticks to the top');
   // A folded section opens when its link is followed.
-  assert.equal(await fold(page, 'Capture').evaluate(node => node.open), false);
-  await bar.getByRole('link', { name: 'Capture', exact: true }).click();
-  assert.equal(await fold(page, 'Capture').evaluate(node => node.open), true);
+  assert.equal(await fold(page, 'Frame pacing').evaluate(node => node.open), false);
+  await bar.getByRole('link', { name: 'Frame pacing', exact: true }).click();
+  assert.equal(await fold(page, 'Frame pacing').evaluate(node => node.open), true);
   // On a phone the section picker sits under the console’s own header.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => scrollTo(0, 2000));
@@ -654,7 +732,7 @@ async function settingsProof(page, name) {
   }
 }
 
-test('topic navigation stays a single row, supports keyboard scrolling and returns to Essentials', async t => {
+test('topic navigation stays a single row, supports keyboard scrolling and returns to Quick settings', async t => {
   const { page, writes } = await fixture(t);
   await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
   await page.goto(base + '/settings/picture');
@@ -674,14 +752,14 @@ test('topic navigation stays a single row, supports keyboard scrolling and retur
   await page.setViewportSize({ width: 820, height: 900 });
   await page.getByLabel('Settings tab', { exact: true }).waitFor();
   await settingsProof(page, 'shell-picture-light-820');
-  const capture = bar.getByRole('link', { name: 'Capture', exact: true });
+  const capture = bar.getByRole('link', { name: 'Frame pacing', exact: true });
   await capture.focus();
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => document.querySelector('#capture').open);
+  await page.waitForFunction(() => document.querySelector('#frame-pacing').open);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await page.getByLabel('Settings tab', { exact: true }).selectOption({ label: 'Essentials' });
+  await page.getByLabel('Settings tab', { exact: true }).selectOption({ label: 'Quick settings' });
   await page.waitForURL(base + '/settings');
-  await setting(page, 'sunshine_name').waitFor();
+  await setting(page, 'stream_preset').waitFor();
   // The search shows the setting itself, ready to edit, and leaves the address alone.
   await search(page, 'phase_lock');
   await setting(page, 'phase_lock').getByRole('switch').press('Space');
@@ -725,11 +803,17 @@ test('narrow Settings reviews saved values across topics without echoing private
   assert.deepEqual(writes, [{ sunshine_name: 'Office', stream_audio: false }]);
 });
 
-test('Essentials lists few settings, leads to the game and device editors and works by touch', async t => {
+test('Quick settings lists few settings, leads to the game and device editors and works by touch', async t => {
   const { page, writes } = await fixture(t, { sunshine_name: 'Wohnzimmer-Streamingrechner', enable_pairing: false });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(base + '/settings');
-  await setting(page, 'sunshine_name').waitFor();
+  await setting(page, 'stream_preset').waitFor();
+  for (const name of ['Smoothness', 'Picture', 'Sound', 'Controls']) {
+    await page.getByRole('heading', { name, exact: true, level: 3 }).waitFor();
+  }
+  assert.equal(await setting(page, 'sunshine_name').count(), 0);
+  assert.equal(await setting(page, 'enable_pairing').count(), 0);
+  assert.equal(await setting(page, 'bitrate_adaptation').getByRole('combobox').inputValue(), 'on');
   const main = page.locator('main');
   assert.match(await main.innerText(), /For every stream from this PC\. A game or a device can have its own\./);
   const own = page.locator('section.panel', { has: page.getByRole('heading', { name: 'For one game or device' }) });
@@ -762,16 +846,22 @@ test('one save sends only the changed essentials, leaving manual encoder tuning 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/settings');
   await setting(page, 'stream_preset').getByRole('combobox').selectOption('lowest_latency');
-  await setting(page, 'enable_pairing').getByRole('switch').check();
+  await setting(page, 'controller').getByRole('switch').check();
   await page.getByText('2 unsaved changes', { exact: true }).waitFor();
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction(() => {
+    // The bar reserves its measured height after the first frame. Scroll to
+    // the actual bottom even if the height changed while the bar appeared.
+    scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+    const bottom = Array.from(document.querySelectorAll('main section.panel')).at(-1).getBoundingClientRect().bottom;
+    return bottom <= document.querySelector('.save-bar').getBoundingClientRect().top;
+  });
   const last = await page.locator('main section.panel').last().boundingBox();
   const bar = await page.locator('.save-bar').boundingBox();
   const dock = await page.getByRole('navigation', { name: 'Tabs' }).boundingBox();
   assert(last.y + last.height <= bar.y, 'the last panel scrolls clear of Save');
   assert(bar.y + bar.height <= dock.y + 1 && dock.y + dock.height <= 844, 'Save sits above the tab bar');
   await save(page);
-  assert.deepEqual(writes, [{ stream_preset: 'lowest_latency', enable_pairing: true }]);
+  assert.deepEqual(writes, [{ stream_preset: 'lowest_latency', controller: true }]);
 });
 
 test('an older address opens the update settings, and the review keeps their control editable', async t => {
@@ -783,7 +873,7 @@ test('an older address opens the update settings, and the review keeps their con
   const first = await update.inputValue();
   const next = (await update.locator('option').evaluateAll(opts => opts.map(opt => opt.value))).find(value => value !== first);
   await update.selectOption(next);
-  await page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name: 'Essentials' }).click();
+  await page.getByRole('navigation', { name: 'Settings tabs' }).getByRole('link', { name: 'Quick settings' }).click();
   await update.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: 'Review changes' }).click();
   await update.waitFor();
@@ -804,6 +894,7 @@ test('search finds the parent of a compound field and a phone can open any secti
   await setting(page, 'dd_resolution_option').getByRole('combobox').waitFor();
   await page.goto(base + '/settings/picture?setting=dd_manual_resolution');
   await page.waitForFunction(() => document.activeElement.closest('[data-setting]')?.dataset.setting === 'dd_resolution_option');
+  await page.getByLabel('Settings tab', { exact: true }).selectOption('expert');
   const jump = page.getByRole('combobox', { name: 'Jump to section' });
   await jump.selectOption('Capture');
   await setting(page, 'capture').getByRole('combobox').waitFor();
@@ -815,7 +906,7 @@ test('search finds the parent of a compound field and a phone can open any secti
 test('search results keep their places while a switch in them turns another setting off', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings');
-  await setting(page, 'sunshine_name').waitFor();
+  await setting(page, 'stream_preset').waitFor();
   await search(page, 'controller');
   await setting(page, 'gamepad').waitFor();
   const order = () => page.locator('main [data-setting]').evaluateAll(rows => rows.map(row => row.dataset.setting));

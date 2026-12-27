@@ -913,6 +913,7 @@ fn polish_screenshots() {
         for (menu, name) in [
             (demo::DemoMenu::Grid, "stream-menu"),
             (demo::DemoMenu::More, "stream-menu-more"),
+            (demo::DemoMenu::Quality, "stream-menu-quality"),
         ] {
             f.l.demo_menu = Some(menu);
             shoot(&mut f, name);

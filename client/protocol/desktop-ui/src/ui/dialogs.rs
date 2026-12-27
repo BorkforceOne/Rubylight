@@ -335,7 +335,7 @@ pub fn enter_option(host: &Host, quick_resume: bool) -> HostOption {
 }
 
 /// Which game a game menu is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GameTarget {
     /// A game of a PC's native library (Home, All games): `app` is its library id.
     /// `favourite` when opened on the Favourites row, where Delete takes the star off.
@@ -385,6 +385,7 @@ impl GameAction {
             Self::Library => (Icon::Grid, en("Open library")),
             Self::OpenOnStart => (Icon::Play, en("Open this when Nightjar starts")),
             Self::StopOpenOnStart => (Icon::Stop, en("Stop opening this when Nightjar starts")),
+            Self::CopyLink if cfg!(target_os = "ios") => (Icon::Link, en("Share")),
             Self::CopyLink => (Icon::Link, en("Copy link")),
             Self::Picture => (Icon::Picture, en("Choose picture")),
         };
@@ -545,6 +546,9 @@ impl Launcher {
     /// Closes the dialog. Those opened from a PC's card or a page's row give focus back to it, the
     /// rest to the screen's first item.
     pub(super) fn close_dialog(&mut self) {
+        if let Dialog::NewClips { host, .. } = self.dialog {
+            self.dvr_clips.forget_share(host);
+        }
         if matches!(self.dialog, Dialog::HostOptions { .. })
             && let Some(opener) = self.host_menu_page.opener()
         {
@@ -1054,6 +1058,7 @@ impl Launcher {
 }
 
 mod backup_dialogs;
+pub(super) mod error_details;
 mod host_dialogs;
 mod menus;
 mod pair_dialogs;

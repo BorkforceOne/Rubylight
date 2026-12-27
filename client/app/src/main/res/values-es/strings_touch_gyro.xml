@@ -8,5 +8,5 @@
     <string name="touch_gyro_sensitivity">Sensibilidad del giroscopio</string>
     <string name="touch_gyro_accel">Aceleración del giroscopio</string>
     <string name="touch_gyro_forwarded">Apuntado en pausa. El mando ya usa el giroscopio del dispositivo para detectar movimiento.</string>
-    <string name="touch_gyro_unavailable">No se puede apuntar con el giroscopio. No se encontró ninguno que funcione.</string>
+    <string name="touch_gyro_unavailable">Este dispositivo no tiene un giroscopio operativo para apuntar.</string>
 </resources>

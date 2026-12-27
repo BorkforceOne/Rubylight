@@ -451,41 +451,36 @@ fn a_one_time_code_never_gives_more_than_it_offered() {
 }
 
 #[test]
-fn a_browser_paired_first_leaves_approving_to_the_first_device_that_can() {
+fn a_browser_paired_first_does_not_pass_pairing_approval_to_the_next_device() {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = PairedState::load(&dir.path().join("state.json")).unwrap();
-    let mut browser = phone("Browser");
-    browser.cert = String::new();
-    state.clients.push(browser);
-    // The browser took the first device's permissions, not the grant.
-    let perm = state.paired_device_permission(None);
-    assert_eq!(perm, LATER_DEVICE_PERMISSION);
-    assert_eq!(
-        state
-            .paired_device_extra(perm, None)
-            .get(PAIRING_APPROVE_KEY),
-        Some(&json!(true))
-    );
+    let path = dir.path().join("state.json");
+    let mut state = PairedState::load(&path).unwrap();
+    state
+        .add_webrtc(&path, console_client(1, "admin"), 32)
+        .unwrap();
     let play = Some(PLAY_DEVICE_PERMISSION);
-    assert!(
-        state
-            .paired_device_extra(PLAY_DEVICE_PERMISSION, play)
-            .contains_key(PAIRING_APPROVE_KEY)
-    );
-    // Watch only, chosen by the owner, stays watch only.
-    let view = Some(LATER_DEVICE_PERMISSION);
-    assert!(
-        !state
-            .paired_device_extra(LATER_DEVICE_PERMISSION, view)
-            .contains_key(PAIRING_APPROVE_KEY)
-    );
-    // Only the first with a certificate gets it, whatever it was given.
-    state.clients.push(phone("Phone"));
-    assert!(
-        !state
-            .paired_device_extra(FIRST_DEVICE_PERMISSION, None)
-            .contains_key(PAIRING_APPROVE_KEY)
-    );
+    // Opening the console itself leaves the first pairing available.
+    let first = state.offer(play);
+    assert!(first.approve);
+    state
+        .add_webrtc(&path, webrtc_client(2, "Browser"), 32)
+        .unwrap();
+    let state = PairedState::load(&path).unwrap();
+    for access in ["", "view", "play", "all"] {
+        let chosen = pairing_access(access).unwrap();
+        let code = state.offer(chosen);
+        assert!(!code.approve, "{access}");
+        // A direct PIN, a new link and even a code issued before the browser paired.
+        for offer in [None, Some(code), Some(first)] {
+            let (perm, extra) = state.paired_device_rights(chosen, offer);
+            assert_eq!(perm, chosen.unwrap_or(LATER_DEVICE_PERMISSION), "{access}");
+            assert!(!extra.contains_key(PAIRING_APPROVE_KEY), "{access}");
+            assert_eq!(
+                extra.contains_key(crate::nucleus::coop::DEVICE_KEY),
+                perm & LAUNCH_APPS != 0
+            );
+        }
+    }
 }
 
 #[test]

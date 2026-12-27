@@ -420,6 +420,21 @@ public class DualSenseController extends AbstractController {
     }
 
     @Override
+    public void discardGameOutput() {
+        DualSenseHaptics playback = haptics;
+        if (playback != null) playback.discardPlayback();
+        synchronized (outputLock) {
+            if (stopped || !triggersReported) return;
+            // Both triggers off, as in DualSenseReport.Output.reset(), leaving audio controls and lights intact.
+            triggerTypeLeft = triggerTypeRight = 0x05;
+            java.util.Arrays.fill(triggerLeft, (byte) 0);
+            java.util.Arrays.fill(triggerRight, (byte) 0);
+            triggerSides = DualSenseReport.LEFT_TRIGGER | DualSenseReport.RIGHT_TRIGGER;
+            outputLock.notifyAll();
+        }
+    }
+
+    @Override
     public void controllerHaptics(int sequence, byte[] pcm) {
         DualSenseHaptics playback = haptics;
         if (!stopped && playback != null && playback.isReady()) {

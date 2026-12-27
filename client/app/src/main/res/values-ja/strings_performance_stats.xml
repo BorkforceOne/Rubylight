@@ -4,7 +4,7 @@
     <string name="perf_overlay_pyrowave_submit">CPU 送信時間: %1$s ms</string>
     <string name="latency_pyrowave_completed_decode">デコード完了まで</string>
     <string name="stats_waiting">ストリームの統計情報を待っています…</string>
-    <string name="stats_frame_rates">FPS: 表示 %1$s · 受信 %2$s</string>
+    <string name="stats_frame_rates">フレームレート · 表示 %1$s fps · 受信 %2$s fps</string>
     <string name="stats_network">ネットワーク: %1$s ms ±%2$s · 損失 %3$s%%</string>
     <string name="stats_host">ホスト: %1$s ms</string>
     <string name="stats_client">デコード: %1$s ms · 表示待ち: %2$s ms</string>

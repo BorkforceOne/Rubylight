@@ -69,6 +69,8 @@ public final class NightjarSessionJni {
             boolean hasConnectionErrorMessage,
             int errorCode);
 
+    public static final int LAUNCH_APP_MISSING = 5;
+
     public static native int classifyLaunchFailure(
             boolean isLocal, int code, String trimmedReason);
 

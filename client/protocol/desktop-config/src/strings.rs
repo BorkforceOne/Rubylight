@@ -15,8 +15,8 @@
 
 use std::collections::HashMap;
 use std::fmt::{Display, Write};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use crate::config::Language;
 
@@ -52,13 +52,38 @@ const LANGS: [(Lang, &str, &str, &str); 15] = [
     (Lang::Ja, "ja", "日本語", include_str!("strings/ja.jsonl")),
     (Lang::Ko, "ko", "한국어", include_str!("strings/ko.jsonl")),
     (Lang::Pl, "pl", "Polski", include_str!("strings/pl.jsonl")),
-    (Lang::PtBr, "pt", "Português (Brasil)", include_str!("strings/pt_br.jsonl")),
+    (
+        Lang::PtBr,
+        "pt",
+        "Português (Brasil)",
+        include_str!("strings/pt_br.jsonl"),
+    ),
     (Lang::Ru, "ru", "Русский", include_str!("strings/ru.jsonl")),
     (Lang::Tr, "tr", "Türkçe", include_str!("strings/tr.jsonl")),
-    (Lang::Uk, "uk", "Українська", include_str!("strings/uk.jsonl")),
-    (Lang::Vi, "vi", "Tiếng Việt", include_str!("strings/vi.jsonl")),
-    (Lang::ZhHans, "zh-hans", "简体中文", include_str!("strings/zh_hans.jsonl")),
-    (Lang::ZhHant, "zh-hant", "繁體中文", include_str!("strings/zh_hant.jsonl")),
+    (
+        Lang::Uk,
+        "uk",
+        "Українська",
+        include_str!("strings/uk.jsonl"),
+    ),
+    (
+        Lang::Vi,
+        "vi",
+        "Tiếng Việt",
+        include_str!("strings/vi.jsonl"),
+    ),
+    (
+        Lang::ZhHans,
+        "zh-hans",
+        "简体中文",
+        include_str!("strings/zh_hans.jsonl"),
+    ),
+    (
+        Lang::ZhHant,
+        "zh-hant",
+        "繁體中文",
+        include_str!("strings/zh_hant.jsonl"),
+    ),
 ];
 
 fn parse_table(raw: &str) -> Vec<(String, String)> {
@@ -76,8 +101,11 @@ fn parse_table(raw: &str) -> Vec<(String, String)> {
 }
 
 fn entries_slice(lang: Lang) -> &'static [(String, String)] {
-    static ENTRIES: [OnceLock<Vec<(String, String)>>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
-    ENTRIES[lang.index()].get_or_init(|| parse_table(LANGS[lang.index()].3)).as_slice()
+    static ENTRIES: [OnceLock<Vec<(String, String)>>; LANGS.len()] =
+        [const { OnceLock::new() }; LANGS.len()];
+    ENTRIES[lang.index()]
+        .get_or_init(|| parse_table(LANGS[lang.index()].3))
+        .as_slice()
 }
 
 impl Lang {
@@ -115,7 +143,10 @@ impl Lang {
     /// Whether numbers take a decimal comma ("1,5 ms"). English, Japanese, Korean and Chinese
     /// write a point.
     pub fn decimal_comma(self) -> bool {
-        !matches!(self, Lang::En | Lang::Ja | Lang::Ko | Lang::ZhHans | Lang::ZhHant)
+        !matches!(
+            self,
+            Lang::En | Lang::Ja | Lang::Ko | Lang::ZhHans | Lang::ZhHant
+        )
     }
 
     /// Every language, in the settings' order.
@@ -130,7 +161,9 @@ impl Lang {
 
     /// Its entries: `(english, translated)`.
     fn entries(self) -> impl Iterator<Item = (&'static str, &'static str)> {
-        entries_slice(self).iter().map(|(en, tr)| (en.as_str(), tr.as_str()))
+        entries_slice(self)
+            .iter()
+            .map(|(en, tr)| (en.as_str(), tr.as_str()))
     }
 }
 
@@ -148,7 +181,9 @@ pub fn current() -> Lang {
     if let Some(lang) = TEST_LANG.with(std::cell::Cell::get) {
         return lang;
     }
-    LANGS.get(usize::from(CURRENT.load(Ordering::Relaxed))).map_or(Lang::En, |l| l.0)
+    LANGS
+        .get(usize::from(CURRENT.load(Ordering::Relaxed)))
+        .map_or(Lang::En, |l| l.0)
 }
 
 pub fn set(lang: Lang) {
@@ -168,7 +203,8 @@ pub fn from_code(code: &str) -> Option<Lang> {
     if language == "zh" {
         // A script ("zh-Hans-HK") says it; else the region does.
         let rest: Vec<&str> = parts.collect();
-        let traditional = rest.contains(&"hant") || (!rest.contains(&"hans") && rest.iter().any(|p| matches!(*p, "tw" | "hk" | "mo")));
+        let traditional = rest.contains(&"hant")
+            || (!rest.contains(&"hans") && rest.iter().any(|p| matches!(*p, "tw" | "hk" | "mo")));
         let code = if traditional { "zh-hant" } else { "zh-hans" };
         return LANGS.iter().find(|l| l.1 == code).map(|l| l.0);
     }
@@ -178,7 +214,12 @@ pub fn from_code(code: &str) -> Option<Lang> {
 /// What the Language setting means on this system: Auto picks the first of the system's
 /// preferred languages that Nightjar has.
 pub fn resolve(setting: Language, system: &[String]) -> Lang {
-    chosen(setting).unwrap_or_else(|| system.iter().find_map(|code| from_code(code)).unwrap_or(Lang::En))
+    chosen(setting).unwrap_or_else(|| {
+        system
+            .iter()
+            .find_map(|code| from_code(code))
+            .unwrap_or(Lang::En)
+    })
 }
 
 /// The language a setting names, or None for System default.
@@ -204,7 +245,8 @@ pub fn chosen(setting: Language) -> Option<Lang> {
 }
 
 fn lookup(lang: Lang) -> &'static HashMap<&'static str, &'static str> {
-    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
+    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; LANGS.len()] =
+        [const { OnceLock::new() }; LANGS.len()];
     TABLES[lang.index()].get_or_init(|| lang.entries().collect())
 }
 
@@ -218,18 +260,33 @@ pub fn translate(lang: Lang, text: &str) -> &str {
 
 /// The first-run line of an identity file that cannot be read; `main.rs` adds the error in
 /// parentheses.
-pub const PAIRING_KEY_UNREADABLE: &str = en("This device’s pairing key cannot be read. Restore or remove identity.json, then start Nightjar again.");
+pub const PAIRING_KEY_UNREADABLE: &str = en(
+    "This device’s pairing key cannot be read. Restore or remove identity.json, then start Nightjar again.",
+);
 
 /// How long a notice shows: four seconds, and longer the more there is to read, up to twelve.
 /// A Chinese, Japanese or Korean character says about as much as two letters.
 pub fn notice_shown(text: &str) -> std::time::Duration {
-    let letters: u64 = text.chars().map(|c| if c >= '\u{2e80}' { 2 } else { 1 }).sum();
+    let letters: u64 = text
+        .chars()
+        .map(|c| if c >= '\u{2e80}' { 2 } else { 1 })
+        .sum();
     std::time::Duration::from_millis((letters * 70).clamp(4_000, 12_000))
 }
 
 /// `text` in the language in use.
 pub fn tr(text: &str) -> &str {
     translate(current(), text)
+}
+
+/// A bitrate in the player's language: 12.5 Mbps, in German 12,5 Mbit/s.
+pub fn megabits(kbps: u32) -> String {
+    let number = (f64::from(kbps) / 1000.0).to_string();
+    if current().decimal_comma() {
+        trf("{} Mbps", &[&number.replace('.', ",")])
+    } else {
+        trf("{} Mbps", &[&number])
+    }
 }
 
 /// Marks a literal that is translated where it is used (`tr(value)`).

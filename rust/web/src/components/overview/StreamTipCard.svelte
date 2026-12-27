@@ -24,6 +24,7 @@
   let heading = $state<HTMLElement>();
   let mounted = false;
   let latest = 0;
+  let attempted = '';
 
   /** The host counts a tip as shown, so it is asked only while someone can see it. */
   async function load() {
@@ -31,7 +32,14 @@
     const id = ++latest;
     try {
       const next = await marked(() => api.streamTip.get());
-      if (mounted && id === latest) loaded = next;
+      if (!mounted || id !== latest || document.visibilityState !== 'visible') return;
+      loaded = next;
+      // Only a signed-in, visible Home can make the change and show Undo.
+      // A stale offer or a failed write must never start a retry loop.
+      if (next.tip?.automatic && !next.tip.missed && next.tip.id !== attempted) {
+        attempted = next.tip.id;
+        await act('auto');
+      }
     } catch {
       // No tip is nothing to report: a host that cannot be reached is named above.
     }
@@ -41,14 +49,15 @@
     latest++;
     busy = what;
     try {
-      if (what === 'undo' || what === 'done') loaded = await api.streamTip[what]();
-      else if (tip) loaded = await api.streamTip.answer(tip.id, what);
+      if (what === 'undo' || what === 'done') {
+        if (applied?.id) loaded = await api.streamTip[what](applied.id);
+      } else if (tip) loaded = await api.streamTip.answer(tip.id, what);
       why = false;
       // The pressed button is gone: keep the keyboard's place on the card.
-      heading?.focus();
+      if (what !== 'auto') heading?.focus();
       busy = null;
     } catch (failure) {
-      failed(what === 'undo' ? 'The change could not be undone' : 'The answer could not be saved', failure);
+      if (what !== 'auto') failed(what === 'undo' ? 'The change could not be undone' : 'The answer could not be saved', failure);
       busy = null;
       // The host knows what still stands.
       void load();
@@ -67,11 +76,11 @@
   });
 </script>
 
-{#if tip || applied}
+{#if (tip || applied) && busy !== 'auto'}
   <section class="tip" aria-labelledby="stream-tip-title">
     <h2 id="stream-tip-title" tabindex="-1" bind:this={heading}>Stream tip</h2>
     <p role="status">
-      {#if tip}{tipText(tip)}{:else if applied}{mbps(applied.kbps)} is set for {applied.device} from the next stream.{/if}
+      {#if tip}{tipText(tip)}{:else if applied?.automatic}Auto lowered the bitrate to {mbps(applied.kbps)} for {applied.device} to reduce stutter.{:else if applied}{mbps(applied.kbps)} is set for {applied.device} from the next stream.{/if}
     </p>
     <div class="actions">
       {#if tip}
@@ -81,8 +90,8 @@
         {/each}
         <Button variant="ghost" expanded={why} controls={why ? 'stream-tip-why' : undefined} onclick={() => (why = !why)}>Why?</Button>
       {:else}
-        <Button variant="primary" busy={busy === 'done'} disabled={Boolean(busy)} onclick={() => act('done')}>OK</Button>
-        <Button busy={busy === 'undo'} disabled={Boolean(busy)} onclick={() => act('undo')}>Undo</Button>
+        <Button variant="primary" busy={busy === 'done'} disabled={Boolean(busy) || !applied?.id} onclick={() => act('done')}>OK</Button>
+        <Button busy={busy === 'undo'} disabled={Boolean(busy) || !applied?.id} onclick={() => act('undo')}>Undo</Button>
       {/if}
     </div>
     {#if tip && why}

@@ -194,7 +194,7 @@ public final class PictureSheet {
             String uniqueId = screen.uniqueId();
             loaders = uniqueId == null ? null : new CoverLoaders(activity, uniqueId, LibraryActivity.COVER_WIDTH_DP);
             addOwnChoices();
-            sheet.addSection("SteamGridDB");
+            if (search.ready()) sheet.addSection("SteamGridDB");
             gameRow = sheet.addPageAction(R.drawable.ic_glass_search, "");
             gameRow.setOnClickListener(v -> sheet.showActionPage(gameRow,
                     activity.getString(game == null ? R.string.picture_search_first : R.string.picture_search), this::fillSearch));
@@ -310,8 +310,11 @@ public final class PictureSheet {
             needsKey = !search.ready();
             showGame(null);
             if (needsKey) {
-                note(R.string.picture_no_key, false);
-                addKeyRow(R.string.picture_add_key);
+                clearCovers();
+                sheet.addAction(covers, R.drawable.ic_glass_search, "SteamGridDB").setOnClickListener(v -> {
+                    note(R.string.picture_no_key, false);
+                    addKeyRow(R.string.picture_add_key);
+                });
                 return;
             }
             note(R.string.picture_searching, false);

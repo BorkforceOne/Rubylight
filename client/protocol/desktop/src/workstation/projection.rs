@@ -517,26 +517,18 @@ pub fn apply_error(work: &mut WorkHostState, error: &str) {
 
 pub fn default_refusal_message(reason: RefusalReason) -> &'static str {
     match reason {
-        RefusalReason::NotActive => en("No workstation is active on this PC."),
-        RefusalReason::AlreadyAttached => {
-            en("This device already holds that workstation attachment.")
-        }
-        RefusalReason::StaleAttachment => {
-            en("Your workstation attachment expired. Refresh and reattach.")
-        }
+        RefusalReason::NotActive => en("Work isn’t active on this PC."),
+        RefusalReason::AlreadyAttached => en("This device is already connected to Work."),
+        RefusalReason::StaleAttachment => en("Your connection to Work expired."),
         RefusalReason::NotPermitted => en("This device's Work grant does not allow that action."),
-        RefusalReason::WanNotGranted => {
-            en("Workstation access over the internet is not granted for this device.")
-        }
+        RefusalReason::WanNotGranted => en("This device can’t use Work over the internet."),
         RefusalReason::RevisionConflict => {
-            en("The workstation state changed before your request arrived. Refresh and try again.")
+            en("Work changed on the PC before your request arrived.")
         }
         RefusalReason::ConfirmRequired => en("Explicit confirmation is required for this action."),
-        RefusalReason::ApprovalRequired => {
-            en("Local approval on the PC is required before this device can attach.")
-        }
-        RefusalReason::InvalidRequest => en("The host rejected the workstation request."),
-        RefusalReason::Unknown => en("The host refused the workstation request."),
+        RefusalReason::ApprovalRequired => en("Approve this device on the PC to connect."),
+        RefusalReason::InvalidRequest => en("The PC declined this Work request."),
+        RefusalReason::Unknown => en("The PC declined this Work request."),
     }
 }
 
@@ -1173,7 +1165,7 @@ mod tests {
         );
         assert_eq!(
             projected.status_notice.as_deref(),
-            Some("No workstation is running on this PC.")
+            Some("Work isn’t running on this PC.")
         );
         apply_refusal(
             &mut projected,

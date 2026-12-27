@@ -2,7 +2,7 @@
 //! badge colour (mirroring `rust/web/src/styles/tokens.css`), the badge
 //! composited onto the brand icon as pure RGBA, the menu's header line and the
 //! status-first menu. Each platform handles its own icon and window events.
-use super::{Action, Icon};
+use super::{Action, Icon, QuitGame};
 
 /// `--brand`, the ruby of the Rubylight mark.
 pub const BRAND: [u8; 3] = [0xc4, 0x12, 0x42];
@@ -236,7 +236,7 @@ pub const fn badge_status(status: Status, work: Option<WorkStatus>) -> Status {
 pub fn work_header(work: WorkStatus) -> String {
     let mut parts = Vec::new();
     if work.controller {
-        parts.push("controller".to_owned());
+        parts.push("1 device in control".to_owned());
     }
     match work.viewers {
         0 => {}
@@ -437,7 +437,7 @@ pub fn bitrate_submenu(live: LiveBitrate) -> Item {
 
 /// The status-first menu. `hide_controls` leaves out what changes the host
 /// or ends a stream, as before.
-pub fn menu(status: Status, app: Option<&str>, hide_controls: bool) -> Vec<Item> {
+pub fn menu(status: Status, app: Option<(&str, QuitGame)>, hide_controls: bool) -> Vec<Item> {
     menu_with_bitrate(status, app, hide_controls, None)
 }
 
@@ -445,7 +445,7 @@ pub fn menu(status: Status, app: Option<&str>, hide_controls: bool) -> Vec<Item>
 /// Has zero extra items when idle or when `hide_controls` is enabled.
 pub fn menu_with_bitrate(
     status: Status,
-    app: Option<&str>,
+    app: Option<(&str, QuitGame)>,
     hide_controls: bool,
     bitrate: Option<LiveBitrate>,
 ) -> Vec<Item> {
@@ -457,11 +457,12 @@ pub fn menu_with_bitrate(
 /// When `work` is `None`, the menu matches [`menu_with_bitrate`] exactly.
 pub fn menu_with_work(
     status: Status,
-    app: Option<&str>,
+    app: Option<(&str, QuitGame)>,
     hide_controls: bool,
     bitrate: Option<LiveBitrate>,
     work: Option<WorkStatus>,
 ) -> Vec<Item> {
+    let (app, game) = app.unzip();
     let mut items = Vec::new();
     match work {
         None => items.push(Item::Header(header(status, app))),
@@ -488,7 +489,7 @@ pub fn menu_with_work(
         // destructive app quit away from the stream stop under it.
         items.extend([
             Item::Entry {
-                action: Action::QuitApp,
+                action: Action::QuitApp(game),
                 label: match app {
                     Some(app) => format!("Quit {app}"),
                     None => "No app running".to_owned(),
@@ -572,7 +573,10 @@ mod tests;
 
 #[cfg(test)]
 mod work_tests {
+    use super::super::TEST_GAME;
     use super::*;
+
+    const PORTAL: Option<(&str, QuitGame)> = Some(("Portal 2", TEST_GAME));
 
     fn entries(items: &[Item]) -> Vec<(Action, &str, bool)> {
         items
@@ -618,7 +622,7 @@ mod work_tests {
                 controller: true,
                 ..Default::default()
             }),
-            "Work: controller"
+            "Work: 1 device in control"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -626,7 +630,7 @@ mod work_tests {
                 viewers: 1,
                 ..Default::default()
             }),
-            "Work: controller, 1 viewer"
+            "Work: 1 device in control, 1 viewer"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -634,7 +638,7 @@ mod work_tests {
                 viewers: 3,
                 ..Default::default()
             }),
-            "Work: controller, 3 viewers"
+            "Work: 1 device in control, 3 viewers"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -657,7 +661,7 @@ mod work_tests {
                 pending: true,
                 ..Default::default()
             }),
-            "Work: controller, 1 viewer, request pending"
+            "Work: 1 device in control, 1 viewer, request pending"
         );
         assert_eq!(
             work_header(WorkStatus {
@@ -677,7 +681,7 @@ mod work_tests {
         });
         assert_eq!(
             stopping,
-            "Work: controller, 2 viewers, disconnecting, further approval at PC"
+            "Work: 1 device in control, 2 viewers, disconnecting, further approval at PC"
         );
         assert!(!stopping.contains("request pending"));
         assert!(!stopping.contains(WORK_DISCONNECT_SHORTCUT));
@@ -709,7 +713,7 @@ mod work_tests {
         });
         for status in Status::ALL {
             assert_eq!(badge_status(status, None), status);
-            for app in [None, Some("Portal 2")] {
+            for app in [None, PORTAL] {
                 for hide_controls in [false, true] {
                     for rate in [None, bitrate] {
                         assert_eq!(
@@ -741,7 +745,7 @@ mod work_tests {
 
         let items = menu_with_work(Status::Idle, None, false, bitrate, Some(with_shortcut));
         assert_clean_separators(&items);
-        assert_eq!(headers(&items), ["Work: controller, 1 viewer"]);
+        assert_eq!(headers(&items), ["Work: 1 device in control, 1 viewer"]);
         assert!(
             !items
                 .iter()
@@ -749,7 +753,7 @@ mod work_tests {
         );
 
         let list = entries(&items);
-        assert!(list.contains(&(Action::QuitApp, "No app running", false)));
+        assert!(list.contains(&(Action::QuitApp(None), "No app running", false)));
         assert!(list.contains(&(
             Action::StopSessions,
             "Stop streams and restore displays",
@@ -822,7 +826,7 @@ mod work_tests {
         assert_clean_separators(&items);
         assert_eq!(
             headers(&items),
-            ["Work: controller, 1 viewer, disconnecting, further approval at PC"]
+            ["Work: 1 device in control, 1 viewer, disconnecting, further approval at PC"]
         );
         assert!(entries(&items).contains(&(
             Action::DisconnectWork,
@@ -861,13 +865,7 @@ mod work_tests {
             ceiling_kbps: 100_000,
         });
 
-        let streaming = menu_with_work(
-            Status::Streaming,
-            Some("Portal 2"),
-            false,
-            bitrate,
-            Some(work),
-        );
+        let streaming = menu_with_work(Status::Streaming, PORTAL, false, bitrate, Some(work));
         assert_clean_separators(&streaming);
         assert_eq!(
             badge_status(Status::Streaming, Some(work)),
@@ -877,7 +875,7 @@ mod work_tests {
             headers(&streaming),
             [
                 "Streaming Portal 2",
-                "Work: controller, 2 viewers, further approval at PC",
+                "Work: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
         assert!(
@@ -886,7 +884,7 @@ mod work_tests {
                 .any(|item| matches!(item, Item::Submenu { .. }))
         );
         let list = entries(&streaming);
-        assert!(list.contains(&(Action::QuitApp, "Quit Portal 2", true)));
+        assert!(list.contains(&(Action::QuitApp(Some(TEST_GAME)), "Quit Portal 2", true)));
         assert!(list.contains(&(
             Action::StopSessions,
             "Stop streams and restore displays",
@@ -902,13 +900,13 @@ mod work_tests {
             badge_status(Status::Attention, Some(work)),
             Status::Attention
         );
-        let paused = menu_with_work(Status::Attention, Some("Portal 2"), false, None, Some(work));
+        let paused = menu_with_work(Status::Attention, PORTAL, false, None, Some(work));
         assert_clean_separators(&paused);
         assert_eq!(
             headers(&paused),
             [
                 "Needs attention: Portal 2 is paused",
-                "Work: controller, 2 viewers, further approval at PC",
+                "Work: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
         assert!(entries(&paused).contains(&(
@@ -923,13 +921,13 @@ mod work_tests {
         )));
 
         assert_eq!(badge_status(Status::Error, Some(work)), Status::Error);
-        let error = menu_with_work(Status::Error, Some("Portal 2"), false, None, Some(work));
+        let error = menu_with_work(Status::Error, PORTAL, false, None, Some(work));
         assert_clean_separators(&error);
         assert_eq!(
             headers(&error),
             [
                 "Needs attention: Portal 2 closed right after it started",
-                "Work: controller, 2 viewers, further approval at PC",
+                "Work: 1 device in control, 2 viewers, further approval at PC",
             ]
         );
     }
@@ -952,7 +950,7 @@ mod work_tests {
         assert_clean_separators(&work_only);
         assert_eq!(
             headers(&work_only),
-            ["Work: controller, 1 viewer, further approval at PC"]
+            ["Work: 1 device in control, 1 viewer, further approval at PC"]
         );
         assert_eq!(
             entries(&work_only),
@@ -964,19 +962,13 @@ mod work_tests {
             ]
         );
 
-        let both = menu_with_work(
-            Status::Streaming,
-            Some("Portal 2"),
-            true,
-            bitrate,
-            Some(work),
-        );
+        let both = menu_with_work(Status::Streaming, PORTAL, true, bitrate, Some(work));
         assert_clean_separators(&both);
         assert_eq!(
             headers(&both),
             [
                 "Streaming Portal 2",
-                "Work: controller, 1 viewer, further approval at PC",
+                "Work: 1 device in control, 1 viewer, further approval at PC",
             ]
         );
         assert!(!both.iter().any(|item| matches!(item, Item::Submenu { .. })));

@@ -883,6 +883,7 @@ fn the_quit_on_leave_switch_sends_the_choice() {
         app: 1000,
     });
     f.settle();
+    click_text(&mut f, "Stream settings");
     let bounds = f
         .access
         .as_ref()

@@ -1,7 +1,15 @@
 use super::*;
 
 fn test_dock(a: &Available, saved: usize) -> Dock {
-    dock(a, saved, &model::Buttons::new(), &Gates::default())
+    dock(
+        a,
+        saved,
+        &model::Buttons::new(),
+        &Gates {
+            quick_suspend: a.suspend.is_some(),
+            ..Gates::default()
+        },
+    )
 }
 
 fn dock_tile_id(d: &Dock, module: Module, index: usize) -> Option<&'static str> {
@@ -33,7 +41,7 @@ fn a_button_runs_a_way_out_or_a_tile_the_user_gave_it() {
     );
     assert_eq!(dock_button_leave(&menu, Hotkey::Rb), None);
     assert_eq!(menu.hotkey(Hotkey::Rb), None);
-    assert_eq!(Page::ConfirmDisconnect.title(), tr("Disconnect"));
+    assert_eq!(Page::ConfirmDisconnect.title(), tr("Leave"));
 }
 
 #[test]
@@ -293,7 +301,7 @@ fn the_desktop_names_each_tile_as_the_model_and_android_do() {
         .collect();
     named.push((model::ADD, en("Add shortcut")));
     named.push((model::CLOSE, en("Return to stream")));
-    named.push(("disconnect", en("Disconnect")));
+    named.push(("disconnect", en("Leave")));
     named
         .extend([HostExit::CloseGame, HostExit::QuitApp].map(|exit| (exit_id(exit), exit.label())));
     let (english, german) = (
@@ -600,11 +608,7 @@ fn the_ways_out_sit_side_by_side_across_the_panel() {
             .map(|(_, r)| *r)
             .unwrap_or_else(|| panic!("{name} in {nodes:#?}"))
     };
-    let (ret, disconnect, close) = (
-        find("Return to stream"),
-        find("Disconnect"),
-        find("Quit game"),
-    );
+    let (ret, disconnect, close) = (find("Return to stream"), find("Leave"), find("Quit game"));
     assert!(
         ret.bottom() <= disconnect.top() + 1.0,
         "Return to stream sits above Disconnect"
@@ -624,17 +628,17 @@ fn the_ways_out_sit_side_by_side_across_the_panel() {
     assert!(
         !nodes
             .iter()
-            .any(|(label, _)| label.starts_with("End session")),
+            .any(|(label, _)| label.starts_with("Leave and restore PC")),
         "End session is under Power"
     );
     let spoken = nodes
         .iter()
-        .find(|(label, _)| label.starts_with("Disconnect"))
+        .find(|(label, _)| label.starts_with("Leave"))
         .unwrap()
         .0
         .clone();
     assert!(
-        spoken.starts_with("Disconnect, "),
+        spoken.starts_with("Leave, "),
         "Disconnect's keys are read out: {spoken}"
     );
 }
@@ -665,9 +669,9 @@ fn quitting_on_disconnect_shows_one_clear_exit_and_cancel_owns_initial_focus() {
             .0;
         }
         let count = |text: &str| nodes.iter().filter(|(s, _)| s.starts_with(text)).count();
-        assert_eq!(count("Leave and quit"), 1);
+        assert_eq!(count("Quit game"), 1);
         assert_eq!(count("Return to stream"), 1);
-        assert_eq!(count("Disconnect") + count("Quit game"), 0);
+        assert_eq!(count("Leave"), 0);
     }
     for quitting in [true, false] {
         let mut focus = None;

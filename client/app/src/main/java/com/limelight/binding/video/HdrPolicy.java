@@ -1,5 +1,6 @@
 package com.limelight.binding.video;
 
+import android.media.MediaCodecInfo.CodecProfileLevel;
 import android.media.MediaFormat;
 import android.os.Build;
 import android.view.Display;
@@ -143,6 +144,15 @@ public final class HdrPolicy {
     /** Whether the screen reports HDR10+. */
     public static boolean hasHdr10Plus(int[] types) {
         return (displayTypesMask(types) & NightjarPolicyJni.DISPLAY_HDR_HDR10_PLUS) != 0;
+    }
+
+    /** Plain Main10 can decode 10-bit SDR. Only the explicit HDR profiles qualify for HDR Auto and negotiation. */
+    public static boolean isHdr10Profile(String mime, int profile) {
+        if ("video/hevc".equals(mime)) {
+            return profile == CodecProfileLevel.HEVCProfileMain10HDR10 || profile == CodecProfileLevel.HEVCProfileMain10HDR10Plus;
+        }
+        return "video/av01".equals(mime) &&
+                (profile == CodecProfileLevel.AV1ProfileMain10HDR10 || profile == CodecProfileLevel.AV1ProfileMain10HDR10Plus);
     }
 
     public static boolean hasHdr10(int[] types) {

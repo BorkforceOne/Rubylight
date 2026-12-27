@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Tốc độ bit thích ứng</string>
     <string name="lower_bitrate_pc">Mặc định của PC</string>
-    <string name="lower_bitrate_lost">Tích cực</string>
-    <string name="lower_bitrate_keep">Tắt (tốc độ bit cố định)</string>
-    <string name="summary_lower_bitrate">Tắt (tốc độ bit cố định) có thể làm hình đứng khi mạng yếu. Mặc định của PC giảm tốc độ bit khi mất gói; Tích cực giảm sớm hơn để tránh giật.</string>
+    <string name="lower_bitrate_keep">Tốc độ bit cố định</string>
     <string name="title_back_button">Nút Back</string>
     <string name="back_button_back">Quay lại</string>
     <string name="back_button_menu">Trung tâm điều khiển</string>

@@ -34,7 +34,7 @@
         </div>
         <div class="detail muted">
           {#if session.role === 'remote_monitor'}
-            <span class="num">{session.width}×{session.height} at {session.fps} fps</span>
+            <span class="num">{session.width} × {session.height} at {session.fps} fps</span>
           {/if}
           <span>Connected for <span class="num">{duration(session.uptime_seconds)}</span></span>
         </div>
@@ -45,7 +45,7 @@
             disabled={session.state === 'STOPPING'}
             onclick={() => ondisconnect(session)}
           >
-            Disconnect<span class="visually-hidden"> {session.device_name || 'Unnamed device'}</span>
+            Leave<span class="visually-hidden"> on {session.device_name || 'Unnamed device'}</span>
           </Button>
         </div>
       </li>

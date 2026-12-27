@@ -33,7 +33,7 @@ function baseStatus(overrides = {}) {
     enabled: false,
     background_mode: 'workstation',
     setup_state: 'unconfigured',
-    setup_message: 'Complete the checks below, add approved apps, and enable Workstation Mode.',
+    setup_message: 'Complete the checks below, add approved apps, and enable Work.',
     capabilities: {
       security_key: true,
       wheel_input: true,
@@ -201,7 +201,7 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
         status.enabled = body.provisioning.enabled;
         status.setup_state = body.provisioning.enabled ? 'ready' : 'unconfigured';
         status.setup_message = body.provisioning.enabled
-          ? 'Workstation Mode is ready.'
+          ? 'Work is ready.'
           : 'Draft saved.';
         if (body.provisioning.enabled) {
           status.checks = status.checks.map((c) => ({ ...c, state: 'pass', repair: undefined }));
@@ -280,14 +280,16 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
   );
 
   // Step 4: Port collision warning in 47984..=48010 disables Enable; reset to 55421 clears it.
-  const portInput = setupSection.getByLabel('Dedicated Workstation TCP port');
+  const portInput = setupSection.getByLabel('Dedicated Work TCP port');
+  assert.equal(await portInput.isVisible(), false);
+  await setupSection.locator('summary', { hasText: 'Connection details' }).click();
   await portInput.fill('47991');
   await setupSection.getByRole('alert').filter({ hasText: /collides with Rubylight’s game streaming ports \(47984–48010\)/ }).waitFor();
-  const enableBtn = setupSection.getByRole('button', { name: 'Enable & verify Workstation Mode' });
+  const enableBtn = setupSection.getByRole('button', { name: 'Enable & verify Work' });
   assert.equal(await enableBtn.isDisabled(), true);
 
   // Full workstation desktop radio is disabled when capabilities.desktop_presentation is false.
-  const desktopRadio = setupSection.getByRole('radio', { name: /Full workstation desktop/ });
+  const desktopRadio = setupSection.getByRole('radio', { name: /Full desktop/ });
   assert.equal(await desktopRadio.isDisabled(), true);
 
   await setupSection.getByRole('button', { name: 'Use 55421' }).click();
@@ -295,13 +297,13 @@ test('Guided Workstation Setup walks through checks, repair confirmation, PathPi
 
   // Dirty-state navigation guard blocks accidental navigation before save.
   await homeLink(page).click();
-  await dialog.getByText('Discard unsaved workstation changes?').waitFor();
+  await dialog.getByText('Discard unsaved Work changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // Enable & verify Workstation Mode sends exact save_setup contract payload.
   assert.equal(await enableBtn.isDisabled(), false);
   await enableBtn.click();
-  await main.getByRole('heading', { name: 'Workstation Mode is ready' }).waitFor();
+  await main.getByRole('heading', { name: 'Work is ready' }).waitFor();
 
   const saveReq = requests.find((r) => r.action === 'save_setup');
   assert.ok(saveReq);
@@ -353,7 +355,7 @@ test('Checks that wait for Work say so until it is turned on, and a start that f
   await setup.getByText('1 of 1 passed', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
-  await setup.getByRole('button', { name: 'Enable & verify Workstation Mode' }).click();
+  await setup.getByRole('button', { name: 'Enable & verify Work' }).click();
   await row('Display and input isolation').getByText('Blocked', { exact: true }).waitFor();
   await row('Display and input isolation').getByText(reason).waitFor();
   await row('Clipboard privacy').getByText('Not confirmed yet', { exact: true }).waitFor();
@@ -365,7 +367,7 @@ test('Guided Setup surfaces server 400 errors inline, confirms Turn off on activ
   const status = baseStatus({
     enabled: true,
     setup_state: 'ready',
-    setup_message: 'Workstation Mode is active.',
+    setup_message: 'Work is active.',
     provisioning: {
       enabled: true,
       port: 55421,
@@ -404,7 +406,7 @@ test('Guided Setup surfaces server 400 errors inline, confirms Turn off on activ
       }
       if (body.action === 'save_setup' && rejectNextSave) {
         rejectNextSave = false;
-        return { status: 400, json: { error: 'workstation port 55422 conflicts with a host port' } };
+        return { status: 400, json: { error: 'Work port 55422 conflicts with a host port' } };
       }
       if (body.action === 'save_setup') {
         status.provisioning = body.provisioning;
@@ -419,7 +421,7 @@ test('Guided Setup surfaces server 400 errors inline, confirms Turn off on activ
 
   await page.goto(`${base}/workstations`);
   const main = page.getByRole('main');
-  await main.getByRole('heading', { name: 'Active workstation session' }).waitFor();
+  await main.getByRole('heading', { name: 'Active Work session' }).waitFor();
 
   // Expand setup panel on ready host.
   await main.locator('#workstation-setup').getByRole('button', { name: 'Edit setup' }).click();
@@ -429,9 +431,10 @@ test('Guided Setup surfaces server 400 errors inline, confirms Turn off on activ
   await main.locator('.full-path-preview').filter({ hasText: 'C:\\Users\\Alex\\Projects' }).waitFor();
 
   // Trigger server 400 validation error and confirm it renders inline on the port field.
-  await main.getByLabel('Dedicated Workstation TCP port').fill('55422');
+  await main.locator('summary', { hasText: 'Connection details' }).click();
+  await main.getByLabel('Dedicated Work TCP port').fill('55422');
   await main.getByRole('button', { name: 'Save changes' }).click();
-  await main.getByText('Could not save Workstation setup').waitFor();
+  await main.getByText('Could not save Work setup').waitFor();
 
   // Zero horizontal overflow and zero backdrop-filter blur on 390px phone viewport.
   const layout = await page.evaluate(() => ({
@@ -441,18 +444,18 @@ test('Guided Setup surfaces server 400 errors inline, confirms Turn off on activ
     ),
   }));
   assert.equal(layout.overflow, false, 'no horizontal overflow at 390px');
-  assert.equal(layout.blur, false, 'no backdrop-filter blur in Console Workstations');
+  assert.equal(layout.blur, false, 'no backdrop-filter blur in Console Work');
 
   // H11: Turn off Workstation Mode with active session truthfully requires ending the active session first,
   // and once ended, submits the SAVED policy (port 55421, NOT the unsaved dirty port 55422!).
-  await main.getByRole('button', { name: 'Turn off Workstation Mode' }).click();
+  await main.getByRole('button', { name: 'Turn off Work' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('End active workstation session first').waitFor();
-  await dialog.getByRole('button', { name: 'End active workstation session' }).click();
+  await dialog.getByText('End active Work session first').waitFor();
+  await dialog.getByRole('button', { name: 'End active Work session' }).click();
   // Once session ends, dialog switches cleanly to discarding dirty edits & turning off.
-  await dialog.getByText('Turn off Workstation Mode?').waitFor();
+  await dialog.getByText('Turn off Work?').waitFor();
   await dialog.getByRole('button', { name: 'Discard edits & turn off' }).click();
-  await main.getByRole('heading', { name: 'Set up Workstation Mode' }).waitFor();
+  await main.getByRole('heading', { name: 'Set up Work' }).waitFor();
   const turnOffReq = savedRequests.filter((r) => r.action === 'save_setup').pop();
   assert.equal(turnOffReq.provisioning.enabled, false);
   assert.equal(turnOffReq.provisioning.port, 55421, 'Turn off must submit saved port 55421, never dirty draft port 55422');
@@ -463,7 +466,7 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
   const status = baseStatus({
     enabled: false,
     setup_state: 'checking',
-    setup_message: 'Verifying Workstation isolation…',
+    setup_message: 'Verifying Work isolation…',
     checks: [
       { id: 'windows', state: 'pass', title: 'Windows Pro/Enterprise', detail: 'Windows 11 Pro.' },
       {
@@ -508,7 +511,7 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
         pollCount += 1;
         if (pollCount >= 2) {
           status.setup_state = 'ready';
-          status.setup_message = 'Workstation Mode is ready.';
+          status.setup_message = 'Work is ready.';
           status.checks = [
             { id: 'windows', state: 'pass', title: 'Windows Pro/Enterprise', detail: 'Windows 11 Pro.' },
             { id: 'audio', state: 'pending', title: 'Audio isolation', detail: 'Microphone input is off in 8.0.' },
@@ -535,12 +538,12 @@ test('Wave 19B-Fix Console Workstations: H10 unsupported mic honesty, M2 checkin
   const appNameComposer = setupSection.locator('.composer').first().getByLabel('Display name');
   await appNameComposer.fill('Unsaved Draft App');
   // Wait for M2 automatic poll to transition setup_state checking -> ready (1500ms).
-  await main.getByRole('heading', { name: 'Workstation Mode is ready' }).waitFor({ timeout: 6000 });
+  await main.getByRole('heading', { name: 'Work is ready' }).waitFor({ timeout: 6000 });
   assert.equal(await appNameComposer.inputValue(), 'Unsaved Draft App', 'M2+M3: background poll must preserve dirty composer input');
 
   // Navigation guard fires for partially entered composer input!
   await homeLink(page).click();
-  await dialog.getByText('Discard unsaved workstation changes?').waitFor();
+  await dialog.getByText('Discard unsaved Work changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // H10: Saved microphone: true while capabilities.microphone === false is surfaced honestly with one-click Turn off.
@@ -557,7 +560,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   const status = baseStatus({
     enabled: false,
     setup_state: 'checking',
-    setup_message: 'Checking Workstation isolation…',
+    setup_message: 'Checking Work isolation…',
     provisioning_revision: 7,
     host_base_port: 49000,
     reserved_ports: [3389, 26760, 50000],
@@ -588,7 +591,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
         // Poll #3 succeeds with ready AND advances server provisioning_revision from 7 -> 8!
         if (getCount >= 3) {
           status.setup_state = 'ready';
-          status.setup_message = 'Workstation Mode is ready.';
+          status.setup_message = 'Work is ready.';
           status.provisioning_revision = 8;
           status.provisioning = {
             ...status.provisioning,
@@ -603,7 +606,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
       saveRequests.push(body);
       if (body.action === 'save_setup') {
         if (body.expected_revision !== status.provisioning_revision) {
-          return { status: 409, json: { error: 'Workstation setup changed in another session.' } };
+          return { status: 409, json: { error: 'Work setup changed in another session.' } };
         }
         status.provisioning = body.provisioning;
         status.provisioning_revision += 1;
@@ -619,17 +622,19 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   await setupSection.waitFor();
 
   // M3: Typing an invalid port ("abc" and "99999") shows Unsaved changes AND triggers navigation guard!
-  const portInput = setupSection.getByLabel('Dedicated Workstation TCP port');
+  const portInput = setupSection.getByLabel('Dedicated Work TCP port');
+  assert.equal(await portInput.isVisible(), false);
+  await setupSection.locator('summary', { hasText: 'Connection details' }).click();
   await portInput.fill('abc');
   await setupSection.getByText('Unsaved changes').waitFor();
   await homeLink(page).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByText('Discard unsaved workstation changes?').waitFor();
+  await dialog.getByText('Discard unsaved Work changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   await portInput.fill('99999');
   await homeLink(page).click();
-  await dialog.getByText('Discard unsaved workstation changes?').waitFor();
+  await dialog.getByText('Discard unsaved Work changes?').waitFor();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // M1: Custom reserved port 26760 from GET /api/workstations triggers inline collision error!
@@ -658,8 +663,8 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   await setupSection.locator('ol.item-list li').nth(1).getByRole('button', { name: 'Remove' }).click();
 
   // M2: Wait for transitional poll #2 (HTTP 500) -> retry banner appears -> poll #3 (HTTP 200 ready, rev 8) recovers!
-  await main.getByText(/Could not refresh Workstation status/i).waitFor({ timeout: 5000 });
-  await main.getByRole('heading', { name: 'Workstation Mode is ready' }).waitFor({ timeout: 8000 });
+  await main.getByText(/Work could not update./i).waitFor({ timeout: 5000 });
+  await main.getByRole('heading', { name: 'Work is ready' }).waitFor({ timeout: 8000 });
 
   // H12: Save MUST submit expected_revision: 7 (captured before rev-8 background refresh!), triggering 409 Conflict!
   await setupSection.getByRole('button', { name: 'Save draft' }).click();
@@ -669,7 +674,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
 
   // H12 remount test: refresh latest (discards dirty draft), navigate away to Home and back to /workstations
   // (remounting SetupPanel!), then add a new application and assert it allocates ID >= 3 (never reuses removed ID 2)!
-  await main.getByRole('button', { name: 'Refresh latest settings' }).click();
+  await main.getByRole('button', { name: 'Discard edits and reload' }).click();
   await setupSection.waitFor();
   await homeLink(page).click();
   await page.waitForFunction(() => location.pathname === '/');
@@ -682,7 +687,7 @@ test('Wave 19B-Fix2 H12, M2, M3, L2: rev-7 dirty edit submits expected_revision 
   await remountAppComposer.getByLabel('Executable path (.exe)').fill('C:\\Tools\\after.exe');
   await remountAppComposer.getByRole('button', { name: 'Add application' }).click();
   await remountedSetup.getByRole('button', { name: 'Save draft' }).click();
-  await page.getByText('Saved Workstation setup changes.').waitFor();
+  await page.getByText('Saved Work setup changes.').waitFor();
 
   assert.equal(saveRequests.length, 2);
   const addedApp = saveRequests[1].provisioning.applications.find((a) => a.name === 'AfterRemount');
@@ -693,7 +698,7 @@ test('F3-6: Workstations allows emergency takeover_agent while stale and refresh
   const status = baseStatus({
     enabled: true,
     setup_state: 'ready',
-    setup_message: 'Workstation Mode is ready.',
+    setup_message: 'Work is ready.',
     provisioning: {
       enabled: true,
       port: 55421,
@@ -727,7 +732,7 @@ test('F3-6: Workstations allows emergency takeover_agent while stale and refresh
       const body = req.postDataJSON();
       if (body.op === 'profile') {
         // Trigger 409 conflict so page enters stale = true!
-        return { status: 409, json: { error: 'Workstation access settings changed in another session.' } };
+        return { status: 409, json: { error: 'Work access settings changed in another session.' } };
       }
       if (body.action === 'takeover_agent') {
         takeoverAttempts += 1;

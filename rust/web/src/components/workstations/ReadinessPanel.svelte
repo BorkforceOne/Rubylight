@@ -96,17 +96,17 @@
 
   const heading = $derived.by(() => {
     if (stale) return 'Work status is out of date';
-    if (setupState === 'checking') return 'Checking Workstation isolation…';
-    if (setupState === 'starting') return 'Starting Workstation Mode…';
-    if (setupState === 'repairing') return 'Applying Workstation repair…';
+    if (setupState === 'checking') return 'Checking Work isolation…';
+    if (setupState === 'starting') return 'Starting Work…';
+    if (setupState === 'repairing') return 'Applying Work repair…';
     if (setupState === 'needs_sign_out') return 'Sign out and back in to finish setup';
     if (setupState === 'needs_restart') return 'Restart Windows to finish setup';
-    if (setupState === 'blocked') return 'Workstation setup needs attention';
+    if (setupState === 'blocked') return 'Work setup needs attention';
     if (setupState === 'ready' || (!linuxHost && enabled)) {
       if (!checks.length || first) return 'Review this PC’s checks';
-      return 'Workstation Mode is ready';
+      return 'Work is ready';
     }
-    return 'Set up Workstation Mode';
+    return 'Set up Work';
   });
 
   const leadBody = $derived.by(() => {
@@ -116,24 +116,24 @@
       return 'Rubylight is verifying session, display, input, audio and clipboard isolation on this PC.';
     }
     if (setupState === 'starting') {
-      return 'Rubylight is starting the Workstation listener and preparing isolated sessions on this PC.';
+      return 'Rubylight is starting the Work listener and preparing isolated sessions on this PC.';
     }
     if (setupState === 'repairing') {
-      return 'Rubylight is applying the requested Workstation repair and re-verifying PC readiness.';
+      return 'Rubylight is applying the requested Work repair and re-verifying PC readiness.';
     }
     if (setupState === 'needs_sign_out') {
       return 'Save your open work, sign out of Windows and sign in again with your password, not a PIN, face or fingerprint. Then come back here.';
     }
     if (setupState === 'needs_restart') {
-      return 'Applied Workstation changes require a Windows restart before isolated sessions can start.';
+      return 'Applied Work changes require a Windows restart before isolated sessions can start.';
     }
     if (setupState === 'blocked') {
-      return 'Resolve the blocked PC checks below, then save your approved apps and enable Workstation Mode.';
+      return 'Resolve the blocked PC checks below, then save your approved apps and enable Work.';
     }
     if (setupState === 'ready' || (!linuxHost && enabled)) {
-      if (!checks.length) return 'Rubylight reported no PC checks. Refresh after startup to check again.';
+      if (!checks.length) return 'PC checks will appear when Rubylight finishes starting.';
       if (linuxHost) return first ? 'Review this PC’s checks' : 'Review device access for a private desktop.';
-      if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows workstation yet.';
+      if (first) return 'Rubylight hasn’t verified all the checks for an isolated Windows desktop yet.';
       return 'Windows apps run in an isolated session beside local games. Choose which paired devices may view or control it.';
     }
     if (linuxHost) return 'Review device access for a private desktop.';

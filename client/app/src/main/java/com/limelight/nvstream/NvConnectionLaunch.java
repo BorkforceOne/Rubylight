@@ -21,6 +21,7 @@ import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.nvstream.jni.NightjarSessionJni;
+import com.limelight.tips.TipBook;
 
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -212,6 +213,10 @@ final class NvConnectionLaunch {
             String text = context.getString(R.string.startup_permission_denied);
             return new LaunchFailure(R.string.startup_permission_denied, kind == 2 ? text + "\n\n" + reason : text);
         }
+        if (kind == NightjarSessionJni.LAUNCH_APP_MISSING) {
+            return new LaunchFailure(R.string.startup_app_missing,
+                    context.getString(R.string.startup_app_missing) + "\n\n" + reason + " (" + e.getErrorCode() + ")");
+        }
         if (kind == 3) return new LaunchFailure(R.string.startup_host_message,
                 context.getString(R.string.startup_host_message, reason, e.getErrorCode()));
         return new LaunchFailure(R.string.startup_host_error, context.getString(R.string.startup_host_error, e.getErrorCode()));
@@ -226,6 +231,16 @@ final class NvConnectionLaunch {
                 && !app.isSmallStreamInputOnly()
                 && (context.negotiatedVideoFormats & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) == 0
                 && context.hostCaps.has(HostCapabilities.Feature.BANDWIDTH_PROBE);
+    }
+
+    static boolean usesMeasuredStart(ConnectionContext context) {
+        StreamConfiguration config = context.streamConfig;
+        NvApp app = config.getApp();
+        return config.measuredStart && config.isAutomaticBitrate() && !config.probesFirstBitrate()
+                && !config.isAutomaticReconnect() && !config.isResumeOnly() && !config.isJoinRunning()
+                && app.getControl() == NvApp.Control.NONE && app.getRole() == NvApp.Role.STREAM
+                && !app.isSmallStreamInputOnly() && !app.isMicOnly()
+                && (context.negotiatedVideoFormats & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) == 0;
     }
 
     static int firstBitrateKbps(
@@ -334,6 +349,8 @@ final class NvConnectionLaunch {
     private static NightjarSessionJni.HostCallback buildHostCallback(
             NvConnection conn, NvHTTP h, ConnectionContext context, AtomicReference<Throwable> rawError) {
         NvApp app = context.streamConfig.getApp();
+        // Replacement and terminate ask about the pre-launch game, even if a later poll names a new one.
+        HostCapabilities shown = context.hostCaps;
         return new NightjarSessionJni.HostCallback() {
             @Override public String serverInfo(boolean fast) {
                 try {
@@ -358,6 +375,11 @@ final class NvConnectionLaunch {
                 try {
                     if (conn != null && "launch".equals(verb) && !confirmReplace) {
                         context.startBitrateKbps = firstBitrateKbps(context, true, h::probeLinkMbps);
+                        if (usesMeasuredStart(context)) {
+                            String network = TipBook.network(conn.appContext, context.serverAddress.address);
+                            context.startBitrateKbps = TipBook.startKbps(conn.appContext,
+                                    context.streamConfig.hostKey, network, context.startBitrateKbps);
+                        }
                         if (conn.stopRequested) return "{\"error\":{\"kind\":\"cancelled\",\"message\":\"stopped\"}}";
                     }
                     boolean started;
@@ -379,7 +401,7 @@ final class NvConnectionLaunch {
             @Override public String quitApp() {
                 rawError.set(null);
                 try {
-                    return "{\"ok\":" + h.quitApp() + "}";
+                    return "{\"ok\":" + h.quitApp(shown.gameQuitTarget().checked()) + "}";
                 } catch (Throwable t) {
                     rawError.set(t);
                     return errorEnvelope(t);
@@ -387,6 +409,8 @@ final class NvConnectionLaunch {
             }
 
             @Override public int confirmReplace(boolean terminateOnly) {
+                // A refusal of Pause and play is final. No follow-up press can authorize a replacement.
+                if (context.streamConfig.getPauseAndPlay() != null) return 3;
                 LaunchConfirmation confirmation = new LaunchConfirmation(
                         app.getControl() == NvApp.Control.TERMINATE || terminateOnly,
                         LaunchConfirmation.nowMs());
@@ -496,14 +520,19 @@ final class NvConnectionLaunch {
 
     static boolean launchApp(NvHTTP http, ConnectionContext context, String verb)
             throws IOException, XmlPullParserException {
+        return launchApp(null, http, context, verb);
+    }
+
+    private static boolean launchApp(NvConnection conn, NvHTTP http, ConnectionContext context, String verb)
+            throws IOException, XmlPullParserException {
         AtomicReference<Throwable> rawError = new AtomicReference<>();
         boolean originalConfirm = context.confirmReplace;
         try {
             String target = targetJson(context.streamConfig.getApp());
             String opts = optsJson(context);
             String reply = NightjarSessionJni.launchAppConfirming(
-                    target, opts, verb, buildHostCallback(null, http, context, rawError));
-            return handleLaunchReply(null, http, context, reply, rawError);
+                    target, opts, verb, buildHostCallback(conn, http, context, rawError));
+            return handleLaunchReply(conn, http, context, reply, rawError);
         } finally {
             context.confirmReplace = originalConfirm;
         }
@@ -527,6 +556,19 @@ final class NvConnectionLaunch {
     static boolean launchOrResume(NvConnection conn, NvHTTP h, ConnectionContext context,
             ComputerDetails details, NvApp app, String serverInfo)
             throws XmlPullParserException, IOException {
+        if (context.streamConfig.getPauseAndPlay() != null) {
+            // Bypass both ordinary routes: a stale guard must never resume or quit the other game.
+            if (!details.caps.has(HostCapabilities.Feature.PAUSE_AND_PLAY) || !details.hasRunningGame()
+                    || app.matchesRunningApp(details.runningGameId, details.runningGameUuid)
+                    || app.getControl() != NvApp.Control.NONE || app.getRole() != NvApp.Role.STREAM
+                    || app.isSmallStreamInputOnly() || context.streamConfig.isJoinRunning()
+                    || context.streamConfig.isResumeOnly() || context.streamConfig.isAutomaticReconnect()
+                    || context.streamConfig.isNeverReplace()) {
+                conn.reportStartupFailure(R.string.library_replace_changed);
+                return false;
+            }
+            return launchApp(conn, h, context, "launch");
+        }
         context.gameRunningMessage = conn.appContext.getString(R.string.open_play_game_running, details.name);
         if (!context.streamConfig.isJoinRunning()
                 && !NvConnection.launchesBesideRunningGame(app)

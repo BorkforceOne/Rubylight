@@ -58,8 +58,8 @@
     <string name="native_group_nvidia_texture_filtering">Qualità del filtro delle texture</string>
     <string name="native_group_nvidia_anisotropic_filtering">Filtro anisotropico</string>
     <string name="native_group_nvidia_smooth_motion">Smooth Motion</string>
-    <string name="native_field_min_fps">FPS minimi</string>
-    <string name="native_field_max_fps">FPS massimi</string>
+    <string name="native_field_min_fps">Frequenza fotogrammi minima</string>
+    <string name="native_field_max_fps">Frequenza fotogrammi massima</string>
     <string name="native_field_fps">Frequenza dei fotogrammi</string>
     <string name="native_field_min_resolution">Risoluzione minima</string>
     <string name="native_field_sharpness">Nitidezza</string>

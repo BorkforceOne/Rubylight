@@ -30,6 +30,7 @@ import com.limelight.nativeapi.NativeSession;
 import com.limelight.nvstream.av.audio.AudioRenderer;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.GameQuitTarget;
 import com.limelight.nvstream.http.HardwareMetrics;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.HostHttpResponseException;
@@ -75,7 +76,7 @@ public class NvConnection {
     final ConnectionContext context;
 
     NativeApiTransport nativeApiTransport = new JniNativeApiTransport();
-    volatile boolean nativeHostControl, nativeCouchMenu, nativeUsbForwarding;
+    volatile boolean nativeHostControl, nativeRestorePc, nativeCouchMenu, nativeUsbForwarding;
     volatile boolean nativeImageClipboard, nativeSessionGuests, nativeNightMode, nativeHeadphoneSurround;
     volatile boolean nativeQuickSuspend;
 
@@ -117,6 +118,7 @@ public class NvConnection {
     boolean controllerLeftMuted;
     // Guarded by this.
     private int microphoneMutes;
+    private boolean microphoneLockedAway;
     MicrophoneCapture microphone;
     volatile MicRoute.InputMode micInputMode = MicRoute.InputMode.AUTO;
     volatile boolean micAllowBluetooth;
@@ -706,9 +708,13 @@ public class NvConnection {
     public boolean takeMicrophoneFailure() { return micFailed.getAndSet(false); }
     public synchronized MicrophoneStatus getMicrophoneStatus() { return NvConnectionAudio.getMicrophoneStatus(this); }
 
+    /** A USB controller can send its own mute-button presses even while the activity has no focus. */
+    public synchronized void blockMicrophoneUnmute(boolean away) { microphoneLockedAway = away; }
+
     public void setMicrophoneMuted(boolean muted) {
         boolean changed;
         synchronized (this) {
+            if (!muted && microphoneLockedAway) return;
             changed = micMuted != muted;
             micMuted = muted;
             if (changed && muted) microphoneMutes++;
@@ -804,8 +810,10 @@ public class NvConnection {
     public void quitApp() throws IOException, XmlPullParserException { NvConnectionActions.quitApp(this); }
     public NativeSession nativeSessionAction(NativeSession.ActionId action) throws IOException, XmlPullParserException { return NvConnectionActions.nativeSessionAction(this, action); }
     public boolean hasNativeSessionActions() { return hostDetails.caps.has(HostCapabilities.Feature.NATIVE_API); }
+    public GameQuitTarget gameQuitTarget() { return context.gameQuitTarget; }
     public void closeGame() throws IOException, XmlPullParserException { NvConnectionActions.closeGame(this); }
     public boolean hasNativeHostControl() { return nativeHostControl; }
+    public boolean offersRestorePc() { return nativeRestorePc; }
     public boolean hasNativeCouchMenu() { return nativeCouchMenu; }
 
     public boolean offersHostAudio(String id) {

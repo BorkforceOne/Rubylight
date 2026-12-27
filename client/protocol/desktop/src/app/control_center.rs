@@ -13,6 +13,14 @@ use nightjar_policy::stream_menu::Hotkey;
 use stream_menu::{Leave, Page};
 
 mod pages;
+pub(crate) use pages::run_action;
+
+/// Only streams with an actual picture and a place to save it offer a screenshot.
+pub(crate) fn screenshot_available(s: &Streaming) -> bool {
+    s.facts.role != nightjar_core::http::AppRole::InputOnly
+        && !s.audio_only()
+        && nightjar_desktop_ui::device::HAS_FILES
+}
 
 /// Drawer navigation lives for one stream. Only a confirmation opened from a sub-page
 /// needs to keep another page alive (for example a partly written shortcut).
@@ -20,6 +28,7 @@ mod pages;
 pub(crate) struct Navigation {
     pub(crate) center: center::State,
     pub(crate) page: Page,
+    pub(crate) more: bool,
     focus: Option<egui::Id>,
     before_exit: Option<Box<Page>>,
     hotkey: Option<Hotkey>,
@@ -30,7 +39,7 @@ pub(crate) struct Navigation {
 impl Navigation {
     fn title(&self, disconnect_quits: bool) -> &'static str {
         if self.page == Page::ConfirmDisconnect && disconnect_quits {
-            tr("Leave and quit")
+            tr("Quit game")
         } else {
             self.page.title()
         }
@@ -38,6 +47,7 @@ impl Navigation {
 
     pub(crate) fn closed(&mut self) {
         self.page = Page::Grid;
+        self.more = false;
         self.before_exit = None;
         self.focus = None;
         self.hotkey = None;
@@ -59,6 +69,7 @@ impl Navigation {
             && !covered
             && self.page == Page::Grid
         {
+            self.more = true;
             self.center.request_step(forward);
             return true;
         }
@@ -83,6 +94,17 @@ impl Navigation {
         self.page = next;
     }
 
+    /// A shortcut can open a particular module without first visiting More.
+    pub(crate) fn select(
+        &mut self,
+        ctx: &egui::Context,
+        module: nightjar_policy::control_center::Module,
+    ) {
+        self.more = true;
+        self.center.set_primary(ctx, false);
+        self.center.select(ctx, module);
+    }
+
     pub(crate) fn back_from_page(
         &mut self,
         ctx: &egui::Context,
@@ -90,6 +112,9 @@ impl Navigation {
     ) {
         if let Some(previous) = self.before_exit.take() {
             self.change(ctx, *previous);
+        } else if self.page == Page::Grid && self.more {
+            self.more = false;
+            self.center.set_primary(ctx, true);
         } else if let Some(next) = back(&self.page, pending_command) {
             self.change(ctx, next);
         }
@@ -183,14 +208,7 @@ pub(crate) fn wheel_tile(
     offers: &[nightjar_policy::stream_menu::Offer],
     id: &str,
 ) -> Option<&'static str> {
-    let offered = |id: &str| offers.iter().any(|offer| offer.id == id);
-    let id = match id {
-        "quit_game" if !offered("quit_game") => "close_game",
-        id => id,
-    };
-    nightjar_policy::stream_menu::tile(id)
-        .map(|tile| tile.id)
-        .filter(|id| offered(id))
+    nightjar_policy::stream_menu::offered_choice(offers, id)
 }
 
 /// What this stream offers the Control Center now.
@@ -251,7 +269,7 @@ fn available_now(
             .map(|[_, record]| record.op == rubylight_protocol::stream_dvr::Op::StopRecord),
         party_audio: s.party_audio_available(),
         color_lut: s.color_lut_toggle_available().map(|(_, enabled)| enabled),
-        exits: page_hosts::game_exits(s, overlay.hints),
+        exits: page_hosts::game_exits(s, &overlay.session_snapshot),
     }
 }
 
@@ -282,6 +300,7 @@ fn dock_now(
     let gates = Gates {
         stream_dvr: available.dvr.is_some(),
         party_audio: available.party_audio,
+        quick_suspend: s.facts.quick_suspend,
         ..Gates::default()
     };
     let mut offers = stream_menu::offers(&available);
@@ -560,7 +579,7 @@ pub(crate) fn show(
         None => {}
     }
     if let Some(module) = select {
-        overlay.menu.center.select(ctx, module);
+        overlay.menu.select(ctx, module);
     }
     if was_party_audio && (!s.menu_visible || overlay.menu.page != stream_menu::Page::PartyAudio) {
         s.flush_party_audio();
@@ -577,8 +596,11 @@ pub(crate) fn end_game(
     overlay: &mut StreamOverlay,
     exit: session_page::HostExit,
 ) {
+    if !page_hosts::game_exits(s, &overlay.session_snapshot).contains(&exit) {
+        return;
+    }
     if s.session_page_available() {
-        overlay.pending_exit = Some(exit);
+        overlay.pending_exit = Some(page_hosts::PendingExit::new(&s.shared, exit));
         overlay.session_page_requested = true;
     } else {
         s.quit_app_and_leave();
@@ -620,15 +642,36 @@ fn drawer(
     );
     let pressed = menu.hotkey.take().filter(|_| on_module);
     let button = pressed.and_then(|key| stream_menu::dock_button_leave(dock, key));
+    // Both a queued shortcut and an open question can outlive the permission for that exit.
+    let permits = |exit| {
+        let id = stream_menu::exit_id(exit);
+        dock.footer.contains(&id) || dock.pages.iter().any(|page| page.rows.contains(&id))
+    };
+    if on_module
+        && ctx.input(|i| {
+            i.events.iter().any(|event| matches!(
+        event,
+        egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. } if modifiers.ctrl
+    ))
+        })
+    {
+        menu.more = true;
+    }
     if let Some((module, index)) = pressed.and_then(|key| dock.hotkey(key)) {
-        menu.center.select(ctx, module);
-        if let Some(nightjar_policy::stream_menu::Cell::Tile { id, .. }) =
-            dock.page(module).and_then(|page| page.cards.get(index))
+        let cell = dock.page(module).and_then(|page| page.cards.get(index));
+        if menu.more || cell.is_some_and(|cell| !dock.primary.contains(cell)) {
+            menu.more = true;
+            menu.center.set_primary(ctx, false);
+            menu.center.select(ctx, module);
+        }
+        if let Some(nightjar_policy::stream_menu::Cell::Tile { id, .. }) = cell
             && *id != stream_menu::SLIDER
         {
             ctx.memory_mut(|m| m.request_focus(stream_menu::card_id(id)));
         }
     }
+    let primary = !menu.more;
+    menu.center.set_primary(ctx, primary);
     let back = glyphs::spoken(&frame.input.back(swap));
     let back = (!back.is_empty()).then_some(back.as_str());
     let mut next = None;
@@ -643,17 +686,26 @@ fn drawer(
             gui::follow_focus(ui, &mut menu.focus);
             let focus_first = ctx.memory(|m| m.focused().is_none());
             let answer = match page {
-                Page::Confirm(exit) => stream_menu::confirm(ui, *exit, focus_first)
-                    .map(|yes| (yes, Leave::Exit(*exit))),
+                Page::Confirm(exit) => {
+                    if permits(*exit) {
+                        stream_menu::confirm(ui, *exit, focus_first)
+                            .map(|yes| (yes, Leave::Exit(*exit)))
+                    } else {
+                        Some((false, Leave::Exit(*exit)))
+                    }
+                }
                 Page::ConfirmDisconnect => {
                     stream_menu::confirm_disconnect(ui, disconnect_quits, focus_first)
                         .map(|yes| (yes, Leave::Disconnect))
                 }
                 _ => {
+                    let back_from_more =
+                        on_module && !primary && menu_style::back(ui, tr("Back"), back).clicked();
                     next = body(
                         ui,
                         pages::Input {
                             dock,
+                            primary,
                             tab,
                             page,
                             pressed,
@@ -661,6 +713,9 @@ fn drawer(
                             back,
                         },
                     );
+                    if back_from_more {
+                        next = Some(Page::Grid);
+                    }
                     None
                 }
             };
@@ -678,7 +733,7 @@ fn drawer(
                 stream_menu::dock_footer_with_policy(
                     ui,
                     dock,
-                    back.filter(|_| on_module),
+                    back.filter(|_| on_module && primary),
                     disconnect_quits,
                 )
             };
@@ -696,7 +751,16 @@ fn drawer(
         None => {}
     }
     if let Some(mut next) = next {
-        if question {
+        if let Page::Confirm(exit) = &next
+            && !permits(*exit)
+        {
+            return None;
+        }
+        if on_module && next == Page::Grid {
+            // More and its Back button are the only links between the two grid levels.
+            menu.more = !menu.more;
+            menu.center.set_primary(ctx, !menu.more);
+        } else if question {
             if let Some(previous) = menu.before_exit.take()
                 && confirmed.is_none()
             {

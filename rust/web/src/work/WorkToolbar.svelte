@@ -231,7 +231,7 @@
   class:narrow
   role="toolbar"
   tabindex="-1"
-  aria-label="Workstation controls"
+  aria-label="Work controls"
   data-generation={generation}
   bind:this={bar}
   bind:offsetHeight={height}
@@ -263,7 +263,7 @@
         <WorkTool
           icon="monitor"
           name="Display"
-          fact={`${display.width}×${display.height}${display.scalePercent ? ` · ${percent(display.scalePercent)}` : ''}`}
+          fact={`${display.width} × ${display.height}${display.scalePercent ? ` · ${percent(display.scalePercent)}` : ''}`}
           pressed={controls.displayOpen === true}
           onclick={() => pick(controls.ontoggledisplay!)}
         />
@@ -332,7 +332,7 @@
       <WorkTool icon="fullscreen" name="Full screen" pressed={controls.fullscreen === true} onclick={() => pick(controls.ontogglefullscreen)} />
     {/if}
     <WorkTool icon="menu" name="More" expanded={menuOpen} controls={menuId} edge={narrow ? 'end' : undefined} onclick={() => setMenuOpen(!menuOpen)} />
-    <WorkTool icon="signout" name="Disconnect" fact="Your apps keep running" edge="end" onclick={() => pick(ondisconnect)} />
+    <WorkTool icon="signout" name="Leave" fact="Your apps keep running" edge="end" onclick={() => pick(ondisconnect)} />
   </div>
 
   {#if can.handoff && !controller}

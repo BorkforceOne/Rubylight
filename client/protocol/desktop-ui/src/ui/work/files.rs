@@ -83,7 +83,7 @@ fn show_offers(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkIntent>)
     let can_send = controller && grants.can_clipboard_write() && grants.can_files_write();
     let can_accept = controller && grants.can_clipboard_read() && grants.can_files_read();
     if !controller {
-        rows::note_row(ui, tr("Take control of the workstation to transfer files."));
+        rows::note_row(ui, tr("Take control of Work to transfer files."));
     } else if !grants.can_files_read() && !grants.can_files_write() {
         rows::note_row(
             ui,
@@ -136,7 +136,7 @@ fn show_offers(ui: &mut Ui, work: &WorkHostState, intents: &mut Vec<WorkIntent>)
 
 fn show_offer(ui: &mut Ui, offer: &WorkFileOffer, can_accept: bool, intents: &mut Vec<WorkIntent>) {
     let source = if offer.source_label.is_empty() {
-        tr("Workstation clipboard")
+        tr("Work clipboard")
     } else {
         tr(&offer.source_label)
     };

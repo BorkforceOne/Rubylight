@@ -27,7 +27,7 @@
   }
 </script>
 
-<Banner tone="warn" title="Game suspended" live>
+<Banner tone="warn" title="Game paused" live>
   {suspendedCopy(quick)}
   {#snippet actions()}
     <Button variant="primary" icon="play" busy={resuming || quick.state === 'resuming'} onclick={resume}>Resume game</Button>

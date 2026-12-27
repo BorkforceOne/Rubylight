@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_compact">Компактний</string>
-    <string name="overlay_compact_fps">%1$s FPS</string>
+    <string name="overlay_compact_fps">%1$s fps</string>
     <string name="overlay_compact_screen_hz">екран %1$s Гц</string>
     <string name="overlay_compact_rtt">RTT %1$s мс</string>
     <string name="overlay_compact_loss">Втрати %1$s%%</string>
@@ -10,9 +10,9 @@
     <string name="overlay_micro_loss">%1$s%%</string>
     <string name="overlay_opacity_section">Непрозорість</string>
     <string name="overlay_compact_waiting">Очікування відео</string>
-    <string name="link_notice_lowered">ПК знизив бітрейт до %1$s Мбіт/с: мережа</string>
-    <string name="link_notice_keep">ПК знизив бітрейт до %1$s Мбіт/с. Щоб зберегти свій бітрейт, відкрийте Центр керування й увімкніть «Зберігати мій бітрейт».</string>
-    <string name="link_notice_lowered_only">ПК знизив бітрейт до %1$s Мбіт/с через мережу.</string>
+    <string name="link_notice_lowered">ПК знизив бітрейт до %1$s Mbps: мережа</string>
+    <string name="link_notice_keep">ПК знизив бітрейт до %1$s Mbps. Щоб зберегти вибране значення, відкрийте Центр керування › Якість › Зберігати мій бітрейт.</string>
+    <string name="link_notice_lowered_only">ПК знизив бітрейт до %1$s Mbps через мережу.</string>
     <string name="stream_keep_bitrate">Зберігати мій бітрейт</string>
     <string name="stream_keep_bitrate_off">З наступної трансляції вирішує ПК; ця трансляція зберігає свій бітрейт.</string>
     <string name="overlay_health_good">Трансляція в нормі</string>
@@ -30,8 +30,8 @@
     <string name="stream_picture_in_picture">Картинка в картинці</string>
     <string name="stream_quit_game">Закрити гру</string>
     <string name="stream_quit_game_confirm">Закрити гру на ПК?\nНезбережений прогрес буде втрачено.</string>
-    <string name="stream_end_session">Завершити сеанс</string>
-    <string name="stream_end_session_confirm">Завершити сеанс на ПК?\nПК поверне собі екран і звук. Гра продовжить працювати на ньому.</string>
+    <string name="stream_end_session">Вийти й відновити ПК</string>
+    <string name="stream_end_session_confirm">Вийти й відновити ПК?\nПК поверне собі екран і звук. Гра продовжить працювати на ньому.</string>
     <string name="stream_close_game">Закрити гру</string>
     <string name="stream_close_game_confirm">Закрити гру на ПК?\nНезбережений прогрес буде втрачено.</string>
     <string name="stream_choice_selected">Вибрано</string>
@@ -84,13 +84,13 @@
     <string name="stream_tile_pc_commands">Команди ПК</string>
     <string name="stream_tile_diagnostics">Діагностика</string>
     <string name="stream_tile_session_graphics">Сеанс і графіка</string>
-    <string name="stream_tile_suspend_game">Призупинити гру</string>
+    <string name="stream_tile_suspend_game">Пауза</string>
     <string name="stream_tile_resume_game">Продовжити гру</string>
     <string name="stream_tile_more">Більше</string>
     <string name="stream_tile_return">Повернутися до трансляції</string>
     <string name="stream_tile_add_shortcut">Додати комбінацію</string>
-    <string name="stream_tile_disconnect">Відключитися</string>
-    <string name="stream_tile_end_session">Завершити сеанс</string>
+    <string name="stream_tile_disconnect">Вийти</string>
+    <string name="stream_tile_end_session">Вийти й відновити ПК</string>
     <string name="stream_tile_close_game">Закрити гру</string>
     <string name="stream_tile_quit_game">Закрити гру</string>
     <string name="stream_shortcut_key_unsupported">%1$s не можна використати в комбінації: торкніться, щоб прибрати.</string>
@@ -99,8 +99,8 @@
     <string name="stream_diagnostics">Діагностика трансляції та пристрою</string>
     <string name="diagnostics_copy">Копіювати діагностику</string>
     <string name="diagnostics_copied">Діагностику скопійовано</string>
-    <string name="stream_leave_and_quit">Вийти з гри</string>
-    <string name="stream_leave_and_quit_confirm">Цю гру буде закрито після відключення. Незбережений прогрес буде втрачено.</string>
+    <string name="stream_leave_and_quit">Закрити гру</string>
+    <string name="stream_leave_and_quit_confirm">Після виходу гра закриється. Незбережений прогрес буде втрачено.</string>
     <string name="stream_privacy_curtain">Шторка приватності</string>
     <string name="stream_privacy_curtain_off">Вимкнено</string>
     <string name="stream_privacy_curtain_blank">Чорний</string>
@@ -152,7 +152,7 @@
     <string name="dvr_clips_download_cancelled">Завантаження скасовано</string>
     <string name="stream_menu_hint_connecting">У грі: %1$s</string>
     <string name="stream_no_controller">Контролер не під’єднано. Для більшості ігор він потрібен: під’єднайте його кабелем або створіть пару в налаштуваннях Bluetooth телевізора.</string>
-    <string name="stream_controller_lost">Контролер від’єднався. Перевірте заряд і ввімкніть його знову або під’єднайте інший.</string>
+    <string name="stream_controller_lost">Зв’язок із геймпадом перервався.</string>
     <string name="frame_generation_title">Генерація кадрів на ПК</string>
     <string name="frame_generation_base">Частота кадрів гри</string>
     <string name="frame_generation_half">Половина потоку (%1$s fps)</string>

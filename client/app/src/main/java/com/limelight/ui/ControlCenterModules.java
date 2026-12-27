@@ -1,5 +1,5 @@
 /**
- * The modules at the head of the Control Center ({@link ControlCenterDock}): up to nine names, four to a row, on one surface, the
+ * The modules at the head of the Control Center ({@link ControlCenterDock}): up to nine names on one surface, the
  * chosen one on the neutral selected fill. A window too low for two rows has them in one that scrolls. A tap or a swipe chooses, and
  * so do the triggers and the D-pad's left and right; down and OK go on into the page. The D-pad has one stop here, the chosen module.
  */
@@ -79,7 +79,7 @@ final class ControlCenterModules {
         return surface;
     }
 
-    /** Rows of four where the window has the height for them, else one that scrolls. */
+    /** A grid where the window has the height for it, else one row that scrolls. */
     void setOneRow(boolean oneRow) {
         if (grid.oneRow == oneRow) return;
         grid.oneRow = oneRow;
@@ -292,6 +292,7 @@ final class ControlCenterModules {
             for (int i = 0; i < getChildCount(); i++) {
                 int column = i % columns;
                 wide[column] = Math.max(wide[column], (int) Math.ceil(name(i) * scale) + 2 * side);
+                if (columns > COLUMNS) wide[column] = Math.max(wide[column], cellHeight);
             }
             int free = room - gap * (columns - 1);
             int even = free / columns;
@@ -335,6 +336,14 @@ final class ControlCenterModules {
             } else {
                 int[] found = null;
                 for (columns = Math.min(COLUMNS, count); columns >= 1; columns--) {
+                    // Five names fit together on many TVs. Keep their full type and tap targets,
+                    // otherwise balance them three and two instead of leaving Power on its own.
+                    if (columns == COLUMNS && count == COLUMNS + 1) {
+                        found = fit(count, room, 1f);
+                        if (found == null) continue;
+                        columns = count;
+                        break;
+                    }
                     for (float scale = 1f; found == null && textSize * scale >= least - .01f; scale -= .02f) {
                         found = fit(columns, room, scale);
                         if (found != null) size = textSize * scale;
@@ -357,7 +366,15 @@ final class ControlCenterModules {
             boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
             int x = 0;
             for (int i = 0; i < getChildCount(); i++) {
-                if (i % columns == 0) x = oneRow ? pad : 0;
+                if (i % columns == 0) {
+                    x = oneRow ? pad : 0;
+                    int remaining = getChildCount() - i;
+                    if (!oneRow && remaining < columns) {
+                        int used = gap * (remaining - 1);
+                        for (int c = 0; c < remaining; c++) used += widths[c];
+                        x = (right - left - used) / 2;
+                    }
+                }
                 View cell = getChildAt(i);
                 int y = i / columns * (high + gap);
                 int at = rtl ? right - left - x - cell.getMeasuredWidth() : x;

@@ -110,6 +110,8 @@ public enum StreamPreset {
                 // Wi-Fi / Away's two thirds is a fixed size, so it doesn't follow the screen.
                 .putBoolean(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING, this != WIFI_AWAY)
                 .putString(PreferenceConfiguration.FPS_PREF_STRING, fps)
+                .remove(TipSettings.AUTO_FPS)
+                .remove(TipSettings.AUTO_PACING)
                 .putInt(PreferenceConfiguration.BITRATE_PREF_STRING,
                         PreferenceConfiguration.getShownDefaultBitrate(preferences, resolution, fps, null))
                 .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false)

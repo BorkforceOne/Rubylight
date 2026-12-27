@@ -111,6 +111,69 @@ fn without_keys_nothing_is_asked_and_nothing_is_kept() {
 }
 
 #[test]
+fn opening_a_game_never_asks_steam_and_a_press_gets_only_that_id() {
+    struct Store;
+    impl Http for Store {
+        fn send(&self, _: &Request) -> Answer {
+            panic!("no keyed requests")
+        }
+        fn store(&self, id: u32) -> Option<Vec<u8>> {
+            assert_eq!(id, 7);
+            Some(
+                br#"{"7":{"success":true,"data":{"steam_appid":7,"short_description":"Clouds."}}}"#
+                    .to_vec(),
+            )
+        }
+    }
+    let root = dir("store");
+    let info = GameInfo::new(&root, Keys::default(), Box::new(Store));
+    assert!(info.store_facts(0, true).is_none());
+    assert!(info.store_facts(8, false).is_none());
+    assert_eq!(
+        info.store_facts(7, true).unwrap().summary.as_deref(),
+        Some("Clouds.")
+    );
+    let offline = GameInfo::new(
+        &root,
+        Keys::default(),
+        Box::new(fixture(|_| panic!("offline"))),
+    );
+    assert_eq!(offline.store_facts(7, false).unwrap().steam_id, Some(7));
+    offline.set_keys(keys());
+    let game = game_of("Local title", Some("steam:7"), None);
+    let cached = offline.record(&game, false).unwrap();
+    assert_eq!(cached.key, "steam:7");
+    assert_eq!(cached.facts.unwrap().steam_id, Some(7));
+    assert!(
+        offline.kept("steam:7").is_none(),
+        "IGDB's record is separate"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_store_lookup_accepts_no_redirect_or_oversized_reply() {
+    use crate::update_net::{Response, Transport, Url};
+    use nightjar_policy::game_info::steam_store::LIMIT;
+    struct Server(u16, usize);
+    impl Transport for Server {
+        fn get(&self, url: &Url, api: bool) -> Result<Response, String> {
+            assert!(!api && url.secure && url.host == "store.steampowered.com");
+            assert!(url.path.starts_with("/api/appdetails?appids=7&"));
+            Ok(Response {
+                status: self.0,
+                location: Some("https://elsewhere.invalid/".into()),
+                length: None,
+                body: Box::new(std::io::Cursor::new(vec![b'x'; self.1])),
+            })
+        }
+    }
+    assert!(store_response(&Server(302, 2), 7).is_none());
+    assert!(store_response(&Server(200, LIMIT + 1), 7).is_none());
+    assert_eq!(store_response(&Server(200, 2), 7), Some(b"xx".to_vec()));
+}
+
+#[test]
 fn a_cover_and_facts_are_looked_up_once_and_then_read_from_disk() {
     let root = dir("cover");
     let expected = tiny_png();

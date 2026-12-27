@@ -127,7 +127,12 @@ fn closing_the_game_from_the_console_waits_for_a_launch_in_progress() {
     let launching = f.host.launch_transition.lock().unwrap();
     let host = f.host.clone();
     let close = std::thread::spawn(move || {
-        apps::handle(&host, "POST", "/api/apps/close", &json!({})).unwrap();
+        apps::close(
+            &host,
+            &json!({}),
+            butterpollo_stream::nvhttp::QuitTarget::capture(&host),
+        )
+        .unwrap();
     });
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(

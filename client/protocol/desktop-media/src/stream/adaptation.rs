@@ -1,6 +1,7 @@
 //! Stream mode reconfiguration, adaptive bitrate, rate changes, and stream doctor controls.
 
 use super::*;
+use nightjar_policy::stream_menu::{BitrateEditor, LiveBitrate};
 
 impl Streaming {
     pub fn quality_mode(&self) -> QualityMode {
@@ -352,6 +353,7 @@ impl Streaming {
             return;
         };
         let answer = rates.result(result, self.started.elapsed().as_millis() as u64);
+        let before = self.bitrate_kbps;
         if answer.took_bitrate {
             self.client_took_bitrate = true;
         }
@@ -394,6 +396,12 @@ impl Streaming {
         }
         if let Some(toast) = answer.toast {
             self.show_toast(toast);
+        } else if answer.took_bitrate
+            && answer.by_hand.is_none()
+            && self.client_hint_active()
+            && let Some(kbps) = answer.bitrate_kbps
+        {
+            self.note_smoother_rate(before, kbps);
         }
     }
 
@@ -421,16 +429,73 @@ impl Streaming {
         rate_change::keep_switch(self.rate_change.as_ref(), self.adaptive_bitrate)
     }
 
+    /// The actual controller, including a client hint waiting for the PC's first answer.
+    pub fn live_bitrate(&self) -> BitrateEditor {
+        let can_auto = self.facts.role == AppRole::Stream
+            && ((self.facts.runtime_bitrate && self.plan.info.encoder_bitrate_supported)
+                || self
+                    .rate_change
+                    .as_ref()
+                    .is_some_and(|rates| rates.hint_available()));
+        BitrateEditor::new(
+            can_auto,
+            self.adaptive_bitrate || self.client_hint_active(),
+            self.bitrate_kept(),
+        )
+    }
+
+    /// Switch controllers deliberately. A late slider step must not become the next
+    /// controller's starting rate, or travel with a later frame-rate-only request.
+    pub fn choose_live_bitrate(&mut self, mode: LiveBitrate) {
+        let editor = self.live_bitrate();
+        if mode == editor.selected || !editor.choices().any(|choice| mode == choice) {
+            return;
+        }
+        if let Some(rates) = &mut self.rate_change {
+            rates.discard_slider_step();
+        } else if self.facts.bitrate_kbps > 0 {
+            self.bitrate_kbps = self.facts.bitrate_kbps as u32;
+        }
+        if mode == LiveBitrate::Keep {
+            self.set_bitrate_kept(mode);
+            return;
+        }
+        let auto = mode == LiveBitrate::Auto;
+        if auto && (self.bitrate_busy || self.rate_change.as_ref().is_some_and(|r| r.menu_busy())) {
+            return;
+        }
+        if editor.selected == LiveBitrate::Keep
+            || (editor.keep && self.settings.lower_bitrate.keeps())
+        {
+            self.set_bitrate_kept(mode);
+        }
+        let hint = auto
+            && self
+                .rate_change
+                .as_ref()
+                .is_some_and(|r| r.hint_available());
+        if let Some(rates) = &mut self.rate_change {
+            rates.release();
+            rates.set_hint_enabled(hint, self.started.elapsed().as_millis() as u64);
+        }
+        if hint {
+            self.forget_manual_bitrate();
+            self.doctor.trial.clear();
+        }
+        self.enable_adaptive_bitrate(auto && !hint);
+    }
+
     /// Keep my bitrate turned on or off in the stream menu. On sends the bitrate the player last
     /// chose in this stream, else the stream's own, as one bitrate change (nothing when the PC
     /// already keeps it) and stops this device's own lowering. Off sends nothing: the PC has no
     /// message that takes the bitrate back, so the stream keeps it and the notice says the choice
     /// applies from the next stream. Either is kept as Lower bitrate's choice in the main
     /// settings, as the overlay's switch is (`take_keep_change`).
-    pub fn set_bitrate_kept(&mut self, keep: bool) {
+    fn set_bitrate_kept(&mut self, mode: LiveBitrate) {
         if self.rate_change.is_none() {
             return;
         }
+        let keep = mode == LiveBitrate::Keep;
         let now = self.started.elapsed().as_millis() as u64;
         if keep {
             let request = self
@@ -447,10 +512,12 @@ impl Streaming {
             if let Some(rates) = &mut self.rate_change {
                 rates.release();
             }
-            eprintln!(
-                "nightjar: keep my bitrate turned off in the stream menu: The PC decides from the next stream; this stream keeps its bitrate"
-            );
-            self.show_toast(tr(MSG_PC_DECIDES_NEXT_STREAM));
+            if mode == LiveBitrate::Manual {
+                eprintln!(
+                    "nightjar: keep my bitrate turned off in the stream menu: The PC decides from the next stream; this stream keeps its bitrate"
+                );
+                self.show_toast(tr(MSG_PC_DECIDES_NEXT_STREAM));
+            }
         }
         rate_change::store_keep(&mut self.settings, keep);
         // A reconnect starts from the plan: it sends the takeover again on the PC's new session.
@@ -671,6 +738,49 @@ impl Streaming {
     /// Runs the step `offer` names if the doctor still offers it: lowers the host's live encoder
     /// bitrate by a fifth, or goes back to the bitrate before the trial.
     pub fn health_trial(&mut self, offer: TrialOffer) {
+        self.run_health_trial(offer, false);
+    }
+
+    /// A legacy PC can expose a live encoder rate but have no controller. Reuse the doctor's
+    /// reversible step only in that gap. The PC's 0x5538, Foundation and client controllers each
+    /// already have a feedback loop, so none may be displaced, even while still starting up.
+    pub(super) fn smooth_network_loss(&mut self) {
+        if self.settings.bitrate_kbps == 0
+            && self.facts.runtime_bitrate
+            && !self.facts.link_notice
+            && !self.client_took_bitrate
+            && !self.plan.joined
+            && !self.plan.start_or_resume
+            && !self.plan.reconnecting
+            && self.host_abr.is_none()
+            && self.pending_mode.is_none()
+            && !self.doctor_v2.applying
+            && self.quality_takes_bitrate()
+            && !self.automatic_bitrate()
+        {
+            self.run_health_trial(TrialOffer::Try, true);
+        }
+    }
+
+    /// Announce only a confirmed reduction, once, and only when the overlay isn't showing it.
+    pub(super) fn note_smoother_rate(&mut self, previous: u32, applied: u32) {
+        if applied > 0
+            && applied < previous
+            && !self.link_lowered_told
+            && !self.overlay_visible
+            && !self
+                .bitrate_kept()
+                .unwrap_or_else(|| self.settings.lower_bitrate.keeps())
+        {
+            self.link_lowered_told = true;
+            self.show_toast(trf(
+                "Lowered the bitrate to {} Mbps for smoother play.",
+                &[&doctor::number(f64::from(applied) / 1000., 1)],
+            ));
+        }
+    }
+
+    fn run_health_trial(&mut self, offer: TrialOffer, automatic: bool) {
         let report = self
             .doctor
             .report(self.started.elapsed().as_millis() as u64);
@@ -682,19 +792,11 @@ impl Streaming {
             .expect("connected HTTP client");
         let shared = self.shared.clone();
         let trial = self.doctor.trial;
+        self.doctor.tried = true;
         self.bitrate_busy = true;
         std::thread::spawn(move || {
-            let live = || {
-                let info = client.server_info_https().map_err(|e| e.to_string())?;
-                if !info.capabilities.has(Feature::RuntimeBitrate) {
-                    return Err("The PC does not allow bitrate changes.".to_owned());
-                }
-                Ok(info.encoder_bitrate_kbps)
-            };
-            let outcome = doctor::run_trial(trial, offer == TrialOffer::Undo, live, |kbps| {
-                client.set_bitrate(kbps).map_err(|e| e.to_string())
-            });
-            shared.notify(Notice::HealthTrial(outcome));
+            let outcome = client.bitrate_trial(trial, offer == TrialOffer::Undo);
+            shared.notify(Notice::HealthTrial(outcome, automatic));
         });
     }
 
@@ -869,7 +971,7 @@ mod tests {
         assert_eq!(slider, 15_000);
     }
 
-    /// Disabling adaptive bitrate (including from `set_bitrate_kept(true)`) must succeed even
+    /// Disabling adaptive bitrate (including from Keep my bitrate) must succeed even
     /// while a start request is still in flight (`bitrate_busy == true`).
     #[test]
     fn disabling_abr_for_keep_bitrate_proceeds_while_bitrate_busy() {
@@ -887,7 +989,7 @@ mod tests {
         let mut host_abr_start: Option<host_abr::AbrStart> = None;
         let bitrate_busy = true;
 
-        // `set_bitrate_kept(true)` path while `bitrate_busy == true`.
+        // The Keep path while `bitrate_busy == true`.
         let request = rates.keep_now(1_000);
         assert!(request.is_some(), "keep_now sends takeover request");
         assert!(bitrate_busy, "in-flight ABR start must not block disabling");

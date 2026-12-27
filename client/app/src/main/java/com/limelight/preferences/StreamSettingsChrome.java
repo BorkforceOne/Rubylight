@@ -306,6 +306,9 @@ final class StreamSettingsChrome {
                 .remove(FoldedChoice.MOMENTUM.switchKey)
                 .remove(FoldedChoice.RETIRED_ACCELERATION_V1)
                 .remove(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING)
+                .remove(TipSettings.AUTO_FPS)
+                .remove(TipSettings.AUTO_PACING)
+                .remove(TipSettings.AUTO_HDR)
                 .remove(PreferenceConfiguration.BITRATE_PREF_OLD_STRING)
                 .remove(PreferenceConfiguration.PREFS_VERSION_PREF_STRING)
                 .remove(SimpleProfile.VRR_OPT_IN)
@@ -371,7 +374,7 @@ final class StreamSettingsChrome {
             if (preference instanceof PresetPreference) continue;
             if (preference instanceof PreferenceCategory) {
                 preference.setLayoutResource(headingLayout(preference.getTitle(), false));
-            } else if (preference instanceof SeekBarPreference) {
+            } else if (preference instanceof SeekBarPreference && !(preference instanceof BitrateSeekBarPreference)) {
                 preference.setLayoutResource(R.layout.settings_preference_slider);
             } else if (preference instanceof FoldPreference) {
                 preference.setLayoutResource(R.layout.settings_host_fold);

@@ -2,6 +2,112 @@
 
 use super::*;
 
+/// A library record alone gives a useful page. Looking at it, even several times, can only read
+/// the cache. Only the button asks the store for this specific numeric id.
+#[test]
+fn game_info_uses_the_pc_first_and_never_asks_steam_until_pressed() {
+    use crate::hosts_model::StoreLookup;
+    let mut f = home_with_games(2);
+    let pc = &mut f.hosts.list[0];
+    pc.apps = Apps::Loaded(Arc::new(vec![nightjar_policy::http::App {
+        uuid: "install-1".into(),
+        ..game(1001)
+    }]));
+    let game = &mut Arc::make_mut(pc.native.library.as_mut().unwrap()).games[1];
+    game.playtime_minutes = Some(120);
+    game.last_played = Some(home::unix_now());
+    game.collections = vec!["Family favourites".into()];
+    f.hosts.store_lookup = StoreLookup::Ready;
+    f.l.go(Screen::Game {
+        host: pc.id,
+        app: 1001,
+    });
+    let commands = f.settle();
+    assert!(commands.iter().any(|c| matches!(
+        c,
+        Command::StoreFacts {
+            id: 1,
+            fetch: false
+        }
+    )));
+    assert!(!commands.iter().any(|c| matches!(
+        c,
+        Command::StoreFacts { fetch: true, .. } | Command::WantFacts(_)
+    )));
+    for words in [
+        "Played today",
+        "Family favourites",
+        "Get game info from Steam",
+        "This sends the game’s ID to Steam.",
+    ] {
+        assert!(shows(&f, words), "{words} in {:?}", f.drawn);
+    }
+    assert!(
+        f.drawn.iter().any(|s| s.contains("2 h played")),
+        "{:?}",
+        f.drawn
+    );
+    let key = facts_key(&f, "Game 01");
+    Arc::make_mut(&mut f.hosts.facts_asked).insert(key.clone());
+    f.settle();
+    assert!(matches!(
+        click_text(&mut f, "Get game info from Steam").as_slice(),
+        [Command::StoreFacts { id: 1, fetch: true }]
+    ));
+    f.hosts.store_lookup = StoreLookup::Failed(1);
+    let failed = f.settle();
+    assert!(
+        failed
+            .iter()
+            .all(|c| !matches!(c, Command::StoreFacts { .. }))
+    );
+    assert!(shows(&f, "Steam couldn’t load this game’s info."));
+    // A configured but unavailable account must not take away the one-press fallback.
+    struct Account;
+    impl crate::hosts::FactsSource for Account {
+        fn offers_facts(&self) -> bool {
+            true
+        }
+        fn cached(&self, _: &str) -> Option<nightjar_policy::game_info::cache::Facts> {
+            None
+        }
+    }
+    f.hosts.set_facts_source(Some(Arc::new(Account)));
+    f.hosts.store_lookup = StoreLookup::Ready;
+    f.settle();
+    assert!(shows(&f, "Get game info from Steam"));
+    f.hosts.put_facts(&key, game_facts(&["Racing"], &[], 0));
+    assert!(
+        !f.settle()
+            .iter()
+            .any(|c| matches!(c, Command::StoreFacts { .. }))
+    );
+    assert!(matches!(
+        click_text(&mut f, "Get game info from Steam").as_slice(),
+        [Command::StoreFacts { id: 1, fetch: true }]
+    ));
+    let mut facts = game_facts(&["Racing"], &[], 0);
+    facts.steam_id = Some(1);
+    facts.summary = Some("Into the trees.".into());
+    f.hosts.put_facts(&key, facts);
+    f.settle();
+    assert!(shows(&f, "Into the trees.") && !shows(&f, "IGDB.com"));
+    assert!(!shows(&f, "Get game info from Steam"));
+}
+
+#[test]
+fn a_game_without_a_known_store_id_never_offers_a_title_search() {
+    let mut f = game_page_with_profiles(&[]);
+    f.hosts.store_lookup = crate::hosts_model::StoreLookup::Ready;
+    let commands = f.settle();
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, Command::StoreFacts { .. }))
+    );
+    assert!(!shows(&f, "Get game info from Steam"));
+}
+
 /// A PC's one action says what the screen and the line say, and does it.
 #[test]
 fn a_pc_offers_the_one_action_its_state_calls_for() {

@@ -9,6 +9,7 @@
   import BrandMark from '../components/BrandMark.svelte';
   import PlayDock from './PlayDock.svelte';
   import { errorMessage as errorText } from '../lib/errors';
+  import FailureText from '../components/FailureText.svelte';
   import PlayErrorCard from './PlayErrorCard.svelte';
   import PlayGlyphBar from './PlayGlyphBar.svelte';
   import PlayLaunchCurtain from './PlayLaunchCurtain.svelte';
@@ -67,7 +68,8 @@
 
   let phase = $state<Phase>('connecting');
   let message = $state('');
-  let notice = $state('');
+  let detail = $state<string>();
+  let notice = $state<{ title: string; detail?: string }>();
   let pin = $state('');
   let pairError = $state('');
   let loading = $state(false);
@@ -105,7 +107,8 @@
   /** The picture is drawn with WebGPU, where the browser can (docs/webrtc.md, "Sharper picture"). */
   let sharper = $state(savedSharper());
   let canSharper = $state(false);
-  let sharperNotice = $state('');
+  let pictureNotice = $state('');
+  let autoStartKbps = $state<number | undefined>();
   let canvas = $state<HTMLCanvasElement>();
   /** What the PC lets this device do now, and what it did when the stream started: the host keeps that for the whole stream. */
   let access = $state.raw(UNKNOWN_ACCESS);
@@ -123,7 +126,7 @@
   let screen = $state<HTMLElement>();
   let page = $state<HTMLElement>();
   let menuBox = $state<HTMLElement>();
-  let stream: PlayStream | null = null;
+  let stream = $state.raw<PlayStream | null>(null);
   let cancelPairing: (() => void) | null = null;
   /** The pairing or start in progress: a late answer to an earlier one is ignored. */
   let attempt: object | null = null;
@@ -216,14 +219,14 @@
   const codecs = $derived(CODECS.filter((c) => options.some((o) => o.codec === c.id)));
   const sizeOptions = $derived(sizeOptionsFor(options, choice?.codec));
   const rateOptions = $derived(rateOptionsFor(options, choice));
-  const bitrateOptions = $derived(bitrateOptionsFor(bitratesKbps, options, choice));
+  const bitrateOptions = $derived(bitrateOptionsFor(bitratesKbps, options, choice, autoStartKbps));
   /** A saved bitrate this PC no longer offers counts as automatic. */
   const activeBitrate = $derived(bitrateOptions.some((item) => item.kbps === bitrate) ? bitrate : 0);
   const activeSizeId = $derived(choice ? sizeId(choice.width, choice.height) : '');
-  const picture = $derived(choice ? `${codecName(choice.codec)} · ${choice.height}p${choice.fps}` : '');
+  const picture = $derived(choice ? `${codecName(choice.codec)} · ${choice.width} × ${choice.height} · ${choice.fps} fps` : '');
   const recommendedChoice = $derived(defaultChoice(options, preferredCodecs));
   const recommendedPicture = $derived(
-    recommendedChoice ? `${codecName(recommendedChoice.codec)} · ${recommendedChoice.height}p${recommendedChoice.fps}` : '',
+    recommendedChoice ? `${codecName(recommendedChoice.codec)} · ${recommendedChoice.width} × ${recommendedChoice.height} · ${recommendedChoice.fps} fps` : '',
   );
   const isRecommended = $derived(!hasSavedChoice && activeBitrate === 0 && choicesEqual(choice, recommendedChoice));
   /** What a press does on the screen that shows, for the glyph bar; null where nothing can be pressed. */
@@ -265,11 +268,11 @@
     } catch (error) {
       if (error instanceof SignallingError && error.code === 'authentication-failed') {
         forgetCredentials();
-        notice = 'This device is no longer paired with the PC.';
+        notice = { title: 'This device is no longer paired with the PC.' };
         return pair();
       }
       if (error instanceof SignallingError && error.code === 'client-disabled') {
-        return failed(new Error('This device is switched off on the PC. In the Rubylight console, under Devices, turn on Allow this device to connect.'));
+        return failed(error, 'This device is switched off on the PC.');
       }
       return failed(error);
     }
@@ -290,7 +293,7 @@
       try {
         saveCredentials(credentials);
       } catch (error) {
-        notice = errorText(error);
+        notice = { title: 'This browser could not save the pairing.', detail: errorText(error) };
       }
       await ready(paired);
     } catch (error) {
@@ -298,6 +301,7 @@
       cancelPairing = null;
       const code = error instanceof SignallingError ? error.code : '';
       if (error instanceof RefusedError) return failed(error);
+      detail = errorText(error);
       pairError =
         code === 'incorrect-pin'
           ? 'The PIN entered on the PC did not match.'
@@ -306,8 +310,8 @@
             : code === 'pairing-cancelled'
               ? 'The PC turned the request down.'
               : code === 'pairing-sealed'
-                ? 'The PC’s encrypted pairing reply could not be opened. Try a new PIN.'
-                : errorText(error);
+                ? 'This browser could not read the PC’s reply.'
+                : 'This PC could not pair with the browser.';
       console.error('Pairing failed:', error);
       await tick();
       focusFirst();
@@ -315,10 +319,10 @@
   }
 
   /** Says why the page cannot play; a refused socket asks the page's own address why. */
-  async function failed(error: unknown) {
+  async function failed(error: unknown, title = 'This browser could not start the stream.') {
     if (gone) return;
     console.error('Rubylight:', error);
-    let text = errorText(error);
+    let text = title;
     if (error instanceof RefusedError) {
       const answer = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then(
         (response) => response.status,
@@ -328,9 +332,9 @@
         answer === 403
           ? 'This PC lets browsers play on its local network and Tailscale only.'
           : answer === 404
-            ? 'Playing in the browser is off on this PC. In the Rubylight console, turn on WebRTC server under Settings → Network.'
+            ? 'Playing in the browser is off on this PC.'
             : answer === 0
-              ? 'The PC does not answer. Check that Rubylight is running.'
+              ? 'The PC does not answer.'
               : 'The PC refused this page’s connection.';
     }
     libraryRun++;
@@ -340,6 +344,7 @@
     stream?.close();
     stream = null;
     message = text;
+    detail = errorText(error);
     phase = 'error';
     await tick();
     focusFirst();
@@ -353,11 +358,16 @@
     stream = opened;
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
+    opened.onautobitrate = (kbps) => {
+      if (stream !== opened || gone) return;
+      autoStartKbps = kbps;
+      pictureNotice = `Auto started at ${kbps / 1000} Mbps based on this connection.`;
+    };
     access = opened.access;
     opened.onaccess = (now) => {
       if (stream !== opened) return;
       access = now;
-      if (notice === HOW_TO_PLAY) notice = '';
+      if (notice?.detail === HOW_TO_PLAY) notice = undefined;
     };
     opened.oncursor = (data) => cursor.apply(data);
     opened.flipsFaces = (id) => nintendoLayout && padFamily(id) === 'nintendo';
@@ -374,7 +384,7 @@
     hasSavedChoice = savedChoice() !== null;
     choice = null;
     pictures(opened);
-    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends. Update it or try another browser.'));
+    if (!choice) return failed(new Error('This browser cannot play any picture the PC sends.'), 'This browser cannot play any picture the PC sends.');
     await library();
   }
 
@@ -409,8 +419,8 @@
       apps = recentFirst(list, loadRecent());
       const running = refused && inTheWay(refused.error, list, refused.app);
       if (refused && running) {
-        notice = '';
-        replacing = { app: refused.app, running };
+        notice = undefined;
+        replacing = { app: list.find(item => item.id === refused.app.id) ?? refused.app, running };
       }
     } catch (error) {
       if (gone || stream !== from || libraryRun !== run) return;
@@ -524,14 +534,26 @@
     await renegotiate();
   }
 
-  async function start(app: AppEntry, fullscreen = true, gesture = false, quits?: string) {
+  function selectGame(app: AppEntry, gesture = false) {
+    const running = apps.find(item => item.running && item.id !== app.id);
+    if (running && app.pauseAndPlay && stream?.capabilities.extensions?.pauseAndPlay) {
+      replacing = { app, running };
+      void tick().then(focusFirst);
+    } else {
+      void start(app, true, gesture);
+    }
+  }
+
+  async function start(app: AppEntry, fullscreen = true, gesture = false, quits?: AppEntry, pauseAndPlay?: string) {
     if (!stream || !choice || !video || !access.launch) return;
     streamAccess = access;
     if (!access.mouse) pointerLockPref = false;
     libraryRun++;
     const current = (attempt = {});
+    autoStartKbps = undefined;
+    pictureNotice = '';
     replacing = null;
-    notice = '';
+    notice = undefined;
     status = 'Starting…';
     menu = false;
     backKey = false;
@@ -563,14 +585,16 @@
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
     try {
-      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), { quits });
+      await stream.start(app.id, { ...choice, bitrateKbps: activeBitrate || undefined }, video, (text) => (status = text || 'Starting…'), { quits, pauseAndPlay });
     } catch (error) {
       if (gone || attempt !== current || phase !== 'starting') return;
       console.error('The stream did not start:', error);
       leaveFullscreen();
       if (stream?.closed) return failed(error);
-      notice = error instanceof SignallingError && sourceText(error.message) === MAY_NOT_START ? HOW_TO_PLAY : `${app.title} did not start: ${errorText(error)}`;
-      return library({ app, error });
+      notice = error instanceof SignallingError && sourceText(error.message) === MAY_NOT_START
+        ? { title: 'This device may not start games.', detail: HOW_TO_PLAY }
+        : { title: `${app.title} did not start.`, detail: errorText(error) };
+      return library(pauseAndPlay ? undefined : { app, error });
     }
     if (attempt !== current) return;
     phase = 'stream';
@@ -621,7 +645,7 @@
 
   function toggleSharper() {
     sharper = !sharper;
-    sharperNotice = '';
+    pictureNotice = '';
     saveSharper(sharper);
   }
 
@@ -740,8 +764,8 @@
     keyHold.update(false, performance.now());
     syncLoop();
     leaveFullscreen();
-    if (closed && /another tab/i.test(from.closeReason)) return failed(new Error(reason));
-    notice = reason;
+    if (closed && /another tab/i.test(from.closeReason)) return failed(new Error(reason), 'Another tab took over the stream.');
+    notice = reason ? { title: 'The stream ended.', detail: reason } : undefined;
     // A closed socket signs in again: a device unpaired on the PC pairs anew.
     if (closed) void connect();
     else void library();
@@ -821,7 +845,7 @@
     try {
       await from.quit();
     } catch (error) {
-      if (!gone && stream === from) notice = errorText(error);
+      if (!gone && stream === from) notice = { title: 'This PC could not quit the game.', detail: errorText(error) };
     } finally {
       quitting = false;
     }
@@ -944,13 +968,13 @@
     return sharpen(video, canvas, { width: choice.width, height: choice.height }, (why) => {
       // For this visit only: another day the card may have less to do.
       sharper = false;
-      sharperNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
+      pictureNotice = why === 'slow' ? 'Sharper picture is off: this device is too slow for it.' : 'Sharper picture is off: this browser could not draw it.';
     });
   });
   // The notice stays six seconds from when it can be seen.
   $effect(() => {
-    if (!sharperNotice || menu || showAutoplayBanner || phase !== 'stream') return;
-    const timer = setTimeout(() => (sharperNotice = ''), 6000);
+    if (!pictureNotice || menu || showAutoplayBanner || phase !== 'stream') return;
+    const timer = setTimeout(() => (pictureNotice = ''), 6000);
     return () => clearTimeout(timer);
   });
 
@@ -1132,7 +1156,7 @@
       <span class="host">{host || 'Rubylight'}</span>
       {#if phase === 'library' && choice}
         {#if codecs.length > 1}
-          <button class="chip" data-nav onclick={nextPicture} aria-label="Picture: {codecName(choice.codec)}, {choice.height}p, {choice.fps} fps. Press for the next codec.">
+          <button class="chip" data-nav onclick={nextPicture} aria-label="Picture: {codecName(choice.codec)}, {choice.width} × {choice.height}, {choice.fps} fps. Press for the next codec.">
             <span class="chip-label" aria-hidden="true">Picture</span>{picture}
           </button>
         {:else}
@@ -1140,20 +1164,24 @@
         {/if}
       {/if}
     </header>
-    {#if notice && (phase === 'library' || phase === 'pair')}<p class="notice" role="alert">{notice}</p>{/if}
+    {#if notice && (phase === 'library' || phase === 'pair')}<div class="notice" role="alert"><FailureText {...notice} /></div>{/if}
   {/if}
 
   <section class="screen" class:centred={phase !== 'library' || replacing !== null} bind:this={screen} hidden={live}>
     {#if phase === 'connecting'}
       <p class="connecting" role="status"><span class="pulse" aria-hidden="true"></span>Connecting…</p>
     {:else if phase === 'pair'}
-      <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
+      <PlayPairCard {pin} {name} error={pairError} {detail} onretry={pair} />
     {:else if phase === 'library' && replacing}
-      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning} onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running.id)} />
+      <PlayReplaceCard next={replacing.app.title} running={replacing.running.title} onkeep={keepRunning}
+        onpause={replacing.app.pauseAndPlay && stream?.capabilities.extensions?.pauseAndPlay
+          ? (gesture) => replacing?.app.pauseAndPlay && start(replacing.app, true, gesture, undefined, replacing.app.pauseAndPlay)
+          : undefined}
+        onreplace={(gesture) => replacing && start(replacing.app, true, gesture, replacing.running)} />
     {:else if phase === 'library'}
-      <PlayLibrary oncovers={requestCovers} {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={(app, gesture) => start(app, true, gesture)} />
+      <PlayLibrary oncovers={requestCovers} {apps} {covers} {loading} locked={access.launch ? '' : HOW_TO_PLAY} onstart={selectGame} />
     {:else if phase === 'error'}
-      <PlayErrorCard {message} onretry={connect} />
+      <PlayErrorCard {message} {detail} onretry={connect} />
     {/if}
   </section>
   {#if !live && footHints && hintContext}
@@ -1204,8 +1232,8 @@
       <!-- Nothing but the game shows once the first seconds have passed. -->
       {#if showAutoplayBanner}
         <p class="sound" role="status">Sound is off. Press a key or click to hear it.</p>
-      {:else if sharperNotice}
-        <p class="sound" role="status">{sharperNotice}</p>
+      {:else if pictureNotice}
+        <p class="sound" role="status">{pictureNotice}</p>
       {:else if pointerLockNotice}
         <p class="sound" role="status">{pointerLockNotice}</p>
       {:else if pointerLockPref && !pointerLocked && source === 'mouse'}

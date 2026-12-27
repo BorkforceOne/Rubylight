@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showField } from '../../lib/stream-units';
   import { linuxHost } from '../../lib/platform';
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
@@ -65,7 +66,7 @@
   }
 </script>
 
-<p class="note">“Use the host setting” follows the value in Settings.</p>
+<p class="note">“Use default” follows the value in Settings.</p>
 {#if displays?.length}
   <DisplayTopologyCanvas
     {displays}
@@ -83,7 +84,7 @@
     error={displaysError || undefined}
   >
     <select id="{uid}-display" class="select" bind:value={draft.output_name_override}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#if displays === null}
         <option disabled value="-">Loading displays…</option>
       {/if}
@@ -95,8 +96,8 @@
   <Field
     label="Display mode"
     id="{uid}-display-mode"
-    hint="Custom resolution and refresh rate (WIDTHxHEIGHTxREFRESH, such as 2560x1600x120). The stream keeps the device's requested size and frame rate; leave empty to match the device."
-    error={modeInvalid ? 'Enter width × height × refresh rate, such as 1920x1080x59.94.' : undefined}
+    hint="For a custom display mode, enter width × height × refresh rate. Leave empty to match the device."
+    error={modeInvalid ? 'Enter width × height × refresh rate, such as 1920 × 1080 × 59.94.' : undefined}
   >
     <input
       id="{uid}-display-mode"
@@ -113,7 +114,7 @@
     hint="Choose whether this device gets its own virtual display, shares one across devices, or streams a physical monitor."
   >
     <select id="{uid}-mode" class="select" bind:value={draft.virtual_display_mode}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#each VIRTUAL_DISPLAY_MODES as mode (mode.value)}
         <option value={mode.value}>{mode.label}</option>
       {/each}
@@ -126,7 +127,7 @@
       bind:value={draft.virtual_display_layout}
       onchange={() => (draft.virtual_display_layout_set_by_user = true)}
     >
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#each VIRTUAL_DISPLAY_LAYOUTS as layout (layout.value)}
         <option value={layout.value}>{layout.label}</option>
       {/each}
@@ -146,7 +147,7 @@
     error={unknownDisplay('dd_rotation_option') ? `“${draft.display.dd_rotation_option}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-rotation" class="select" bind:value={draft.display.dd_rotation_option}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#if unknownDisplay('dd_rotation_option')}
         <option value={draft.display.dd_rotation_option}>{draft.display.dd_rotation_option} (not a choice)</option>
       {/if}
@@ -163,7 +164,7 @@
       error={unknownDisplay('dd_manual_rotation') ? `${draft.display.dd_manual_rotation} is not an angle the host takes. Choose one.` : undefined}
     >
       <select id="{uid}-angle" class="select" bind:value={draft.display.dd_manual_rotation}>
-        <option value="">Use the host setting</option>
+        <option value="">Use default</option>
         {#if unknownDisplay('dd_manual_rotation')}
           <option value={draft.display.dd_manual_rotation}>{draft.display.dd_manual_rotation} (not an angle)</option>
         {/if}
@@ -180,7 +181,7 @@
     error={unknownDisplay('dd_virtual_display_scale') ? `${draft.display.dd_virtual_display_scale} is not a scale the host takes. Choose one.` : undefined}
   >
     <select id="{uid}-scale" class="select" bind:value={draft.display.dd_virtual_display_scale}>
-      <option value="">Use the host setting</option>
+      <option value="">Use default</option>
       {#if unknownDisplay('dd_virtual_display_scale')}
         <option value={draft.display.dd_virtual_display_scale}>{draft.display.dd_virtual_display_scale} (not a scale)</option>
       {/if}
@@ -197,7 +198,7 @@
 />
 <Toggle
   label="Remember display resolution and scale"
-  hint={linuxHost ? 'Remember changes to this device’s virtual display for future streams.' : `Saves resolution and scaling changes you make in Windows on this device's virtual display for future streams. An explicit Display mode above or host scaling override takes precedence.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${draft.remembered_resolution}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
+  hint={linuxHost ? 'Remember changes to this device’s virtual display for future streams.' : `Saves resolution and scaling changes you make in Windows on this device's virtual display for future streams. Custom display modes and scaling on the PC take priority.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${showField('display_mode', draft.remembered_resolution)}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
   bind:checked={draft.remember_display_mode}
 />
 

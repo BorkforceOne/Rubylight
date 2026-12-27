@@ -4,11 +4,10 @@ import java.util.ArrayList;
 
 import android.app.Activity;
 import androidx.appcompat.app.AlertDialog;
+import com.limelight.ui.FailureMessage;
 import com.limelight.ui.NavigationDialogBuilder;
 import android.content.DialogInterface;
 import android.widget.Button;
-
-import com.limelight.R;
 
 /**
  * Activity-scoped alert dialog helper tracking open error dialogs so they can be dismissed
@@ -19,14 +18,16 @@ public class Dialog implements Runnable {
     private final String message;
     private final Activity activity;
     private final Runnable runOnDismiss;
+    private final boolean information;
 
     private AlertDialog alert;
     private boolean dismissed;
 
     private static final ArrayList<Dialog> rundownDialogs = new ArrayList<>();
 
-    private Dialog(Activity activity, String title, String message, Runnable runOnDismiss)
+    private Dialog(Activity activity, String title, String message, Runnable runOnDismiss, boolean information)
     {
+        this.information = information;
         this.activity = activity;
         this.title = title;
         this.message = message;
@@ -58,19 +59,27 @@ public class Dialog implements Runnable {
 
     public static void displayDialog(final Activity activity, String title, String message, final boolean endAfterDismiss)
     {
-        activity.runOnUiThread(new Dialog(activity, title, message, new Runnable() {
+        displayDialog(activity, title, message, new Runnable() {
             @Override
             public void run() {
                 if (endAfterDismiss) {
                     activity.finish();
                 }
             }
-        }));
+        });
+    }
+
+    public static void displayInformation(Activity activity, String title, String message) {
+        displayInformation(activity, title, message, () -> {});
+    }
+
+    public static void displayInformation(Activity activity, String title, String message, Runnable runOnDismiss) {
+        activity.runOnUiThread(new Dialog(activity, title, message, runOnDismiss, true));
     }
 
     public static void displayDialog(Activity activity, String title, String message, Runnable runOnDismiss)
     {
-        activity.runOnUiThread(new Dialog(activity, title, message, runOnDismiss));
+        activity.runOnUiThread(new Dialog(activity, title, message, runOnDismiss, false));
     }
 
     @Override
@@ -83,18 +92,18 @@ public class Dialog implements Runnable {
             return;
         }
 
-        alert = new NavigationDialogBuilder(activity)
-                .setTitle(title)
-                .setMessage(message)
+        NavigationDialogBuilder builder = information ? new NavigationDialogBuilder(activity)
+                : FailureMessage.dialog(activity, message);
+        if (information) builder.setMessage(message);
+        alert = builder.setTitle(title)
                 .setCancelable(true)
-                .setOnCancelListener(dialog -> complete(false))
-                .setPositiveButton(android.R.string.ok, (dialog, which) -> complete(false))
-                .setNeutralButton(R.string.help, (dialog, which) -> complete(true))
+                .setOnCancelListener(dialog -> complete())
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> complete())
                 .create();
         // Whatever dismisses the dialog — a button, Back, or the framework itself — takes this Dialog out of
         // rundownDialogs, which holds its Activity. complete() sets dismissed before dismiss(), so the callback
         // a button's own dismiss() runs finds it already done.
-        alert.setOnDismissListener(dialog -> complete(false));
+        alert.setOnDismissListener(dialog -> complete());
         alert.setCanceledOnTouchOutside(false);
         alert.setOnShowListener(new DialogInterface.OnShowListener(){
 
@@ -113,7 +122,7 @@ public class Dialog implements Runnable {
         }
     }
 
-    private void complete(boolean help) {
+    private void complete() {
         synchronized (rundownDialogs) {
             if (dismissed) return;
             dismissed = true;
@@ -122,7 +131,6 @@ public class Dialog implements Runnable {
         // Idempotent, and already dismissed when the framework closed it; isShowing() keeps it to one call.
         if (alert.isShowing()) alert.dismiss();
         runOnDismiss.run();
-        if (help) HelpLauncher.showHelp(activity);
     }
 
 }

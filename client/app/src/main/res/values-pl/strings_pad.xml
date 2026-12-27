@@ -127,7 +127,7 @@
     <string name="pad_picker_gamepad">Przyciski gamepada</string>
     <string name="pad_edit_auto_hide_desktop">Ukrywaj automatycznie podczas strumienia pulpitu</string>
     <string name="pad_haptic_title">Haptyka</string>
-    <string name="pad_haptic_inherit">Domyślna</string>
+    <string name="pad_haptic_inherit">Użyj ustawień domyślnych</string>
     <string name="pad_haptic_off">Wył.</string>
     <string name="pad_haptic_light">Lekka</string>
     <string name="pad_haptic_medium">Średnia</string>

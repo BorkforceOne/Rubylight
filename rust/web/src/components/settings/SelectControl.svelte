@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FailureText from '../FailureText.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Option, Setting } from '../../lib/settings-types';
   import { session } from '../../lib/session.svelte';
@@ -142,16 +143,16 @@
 
   const hostError = $derived.by(() => {
     const meta = session.metadata;
-    if (!meta) return '';
+    if (!meta) return null;
     if (control.kind === 'display') {
-      return meta.capture_status?.error ? `Could not list displays: ${meta.capture_status.error}` : '';
+      return meta.capture_status?.error ? { title: 'Could not list displays.', detail: meta.capture_status.error } : null;
     }
     if (control.kind === 'adapter' && inventory.ambiguous.size) {
-      return 'Graphics cards that share a device ID cannot be selected separately. Choose Automatic.';
+      return { title: 'Graphics cards that share a device ID cannot be selected separately. Choose Automatic.' };
     }
-    if (control.kind === 'adapter') return meta.gpu_error ? `Could not list graphics cards: ${meta.gpu_error}` : '';
-    if (control.kind === 'audio') return meta.audio_error ? `Could not list audio devices: ${meta.audio_error}` : '';
-    return '';
+    if (control.kind === 'adapter') return meta.gpu_error ? { title: 'Could not list graphics cards.', detail: meta.gpu_error } : null;
+    if (control.kind === 'audio') return meta.audio_error ? { title: 'Could not list audio devices.', detail: meta.audio_error } : null;
+    return null;
   });
 
   /** A choice in the menu. A card that shares its name with another is kept by device ID, the rest by name. */
@@ -183,7 +184,7 @@
     <option disabled value={'\u0000loading'}>Loading…</option>
   {/if}
 </select>
-{#if hostError}<p class="note" id="{id}-host">{hostError}</p>{/if}
+{#if hostError}<div class="note" id="{id}-host"><FailureText {...hostError} /></div>{/if}
 
 <style>
   .note {

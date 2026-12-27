@@ -112,7 +112,7 @@
 <section class="session-panel" aria-labelledby="active-session-title">
   <header class="session-head">
     <div>
-      <h2 id="active-session-title">Active workstation session</h2>
+      <h2 id="active-session-title">Active Work session</h2>
       <p class="meta">
         <strong>{presentation}</strong>{#if started?.iso}{' · Started '}<time datetime={started.iso}>{started.label}</time>{/if}
       </p>
@@ -121,7 +121,7 @@
   </header>
 
   {#if session.phase === 'blocked' && session.block_reason}
-    <Banner tone="danger" title="Workstation delivery blocked">
+    <Banner tone="danger" title="Work delivery blocked">
       {session.block_reason}
     </Banner>
   {/if}
@@ -146,17 +146,17 @@
       {#if session.controller}
         <div class="who">
           <h3><bdi>{session.controller.name}</bdi></h3>
-          <p>{@render path('Controller', session.controller.path)}{#if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
-          <p class="hint">Disconnecting leaves workstation apps running in the background.</p>
+          <p>{@render path('In control', session.controller.path)}{#if session.controller.connected_at_ms}{` · Attached ${formatActivityTime(session.controller.connected_at_ms).label}`}{/if}</p>
+          <p class="hint">Your apps stay open when this device leaves.</p>
         </div>
         <div class="acts">
           <Button size="sm" disabled={locked} busy={busyAction === 'disconnect_controller'} onclick={() => void ondisconnectcontroller()}>
-            Disconnect controller
+            Remove device
           </Button>
         </div>
       {:else}
         <p class="hint">
-          No remote controller is attached. Workstation applications remain running until a controller resumes or you end the workstation.
+          No device is in control. Your apps stay open until you end Work.
         </p>
       {/if}
     </li>
@@ -181,7 +181,7 @@
   {#if telemetryRows.length > 0}
     <details class="telemetry">
       <summary>
-        <span class="summary-label">Workstation telemetry</span>
+        <span class="summary-label">Work telemetry</span>
         <span class="summary-meta">
           {#if session.telemetry?.throttled}
             Throttled · {session.telemetry.throttle_reason || 'Contention detected'}
@@ -193,7 +193,7 @@
       <div class="telemetry-body">
         {#if session.telemetry?.throttled}
           <p class="throttle-note">
-            Adaptive scaling active: {session.telemetry.throttle_reason || 'Scaling back workstation capture to protect local responsiveness.'}
+            Adaptive scaling active: {session.telemetry.throttle_reason || 'Scaling back Work capture to protect local responsiveness.'}
           </p>
         {/if}
         <dl class="metric-grid">
@@ -229,7 +229,7 @@
       busy={busyAction === 'restart_session'}
       onclick={() => (confirmKind = 'restart')}
     >
-      Restart workstation
+      Restart Work
     </Button>
     <Button
       size="sm"
@@ -238,7 +238,7 @@
       busy={busyAction === 'end_session'}
       onclick={() => (confirmKind = 'end')}
     >
-      End workstation
+      End Work
     </Button>
   </footer>
 </section>
@@ -246,7 +246,7 @@
 <Dialog
   open={confirmKind === 'emergency'}
   title="Emergency disconnect everyone from Work?"
-  description="Cuts off all remote controllers, viewers, input and forwarded peripherals immediately. Running workstation apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts."
+  description="Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts."
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -260,35 +260,35 @@
 
 <Dialog
   open={confirmKind === 'restart'}
-  title="Restart workstation session?"
-  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Restarts only the workstation session and its worker. This never reboots this PC or interrupts local games on the physical desktop.'}
+  title="Restart Work session?"
+  description={linuxHost ? 'Only files in ~/Documents are kept. The PC itself keeps running.' : 'Restarts only the Work session and its worker. This never reboots this PC or interrupts local games on the physical desktop.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
   <div class="dialog-body">
     {#if session.affected_apps.length > 0}
-      <p class="dialog-note">The following applications inside the workstation will stop:</p>
+      <p class="dialog-note">The following applications inside the private desktop will stop:</p>
       <ul class="affected-list">
         {#each session.affected_apps as app, index (`${index}-${app}`)}
           <li>{app}</li>
         {/each}
       </ul>
     {:else}
-      <p class="dialog-note">Any applications currently open inside the workstation will stop. Save open documents before restarting.</p>
+      <p class="dialog-note">Any applications currently open inside the private desktop will stop. Save open documents before restarting.</p>
     {/if}
   </div>
   {#snippet actions()}
     <Button variant="secondary" disabled={busy} onclick={() => (confirmKind = null)}>Cancel</Button>
     <Button variant="primary" busy={busyAction === 'restart_session'} onclick={() => void runConfirmed()}>
-      Restart workstation
+      Restart Work
     </Button>
   {/snippet}
 </Dialog>
 
 <Dialog
   open={confirmKind === 'end'}
-  title="End workstation session?"
-  description={linuxHost ? 'Only files in ~/Documents are kept. Disconnect to keep apps running.' : 'Signs out the workstation session and closes every application running inside it. Any unsaved documents in the workstation will be lost.'}
+  title="End Work session?"
+  description={linuxHost ? 'Only files in ~/Documents are kept. Choose Leave to keep apps running.' : 'Signs out the Work session and closes every application running inside it. Any unsaved documents in the private desktop will be lost.'}
   dismissible={!busy}
   onclose={() => { if (!busy) confirmKind = null; }}
 >
@@ -301,12 +301,12 @@
         {/each}
       </ul>
     {/if}
-    <p class="dialog-note">If you want work to keep running in the background, choose Disconnect controller instead.</p>
+    <p class="dialog-note">Choose Remove device to keep your apps running.</p>
   </div>
   {#snippet actions()}
     <Button variant="secondary" disabled={busy} onclick={() => (confirmKind = null)}>Cancel</Button>
     <Button variant="danger" busy={busyAction === 'end_session'} onclick={() => void runConfirmed()}>
-      End workstation
+      End Work
     </Button>
   {/snippet}
 </Dialog>

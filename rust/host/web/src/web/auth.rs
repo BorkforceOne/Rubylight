@@ -8,7 +8,8 @@ use axum::{
 };
 use base64::Engine;
 use butterpollo_crypto::{auth, crypto};
-use butterpollo_session::state::Credentials;
+use butterpollo_session::state::{Credentials, CredentialsChanged};
+use butterpollo_stream::web_sessions::Grant;
 use butterpollo_stream::{network, state::Shared, tls::Connection, web_sessions};
 use cache::SIGN_INS;
 #[cfg(test)]
@@ -47,17 +48,18 @@ static SIGN_IN_VERIFY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()
 
 /// Replace `stored`, just verified with `password`, by a current PBKDF2
 /// hash. Blocking: run it on the blocking pool.
-fn rehash_if_needed(h: &Shared, stored: &Credentials, password: &str) {
+fn rehash_if_needed(h: &Shared, stored: Credentials, password: &str) -> Credentials {
     match Credentials::new(stored.username.clone(), password) {
-        Ok(upgraded) => match h.save_credentials(&upgraded) {
+        Ok(upgraded) => match h.rehash_credentials(&stored, &upgraded) {
             Ok(()) => {
-                *h.credentials.write().unwrap() = Some(upgraded);
-                BASIC_CACHE.lock().unwrap().forget(stored);
+                BASIC_CACHE.lock().unwrap().forget(&stored);
+                return upgraded;
             }
             Err(error) => tracing::warn!(%error, "could not save upgraded password hash"),
         },
         Err(error) => tracing::warn!(%error, "could not upgrade password hash"),
     }
+    stored
 }
 
 /// Check `user`/`pass` against the stored credentials on the blocking pool,
@@ -66,14 +68,19 @@ fn rehash_if_needed(h: &Shared, stored: &Credentials, password: &str) {
 /// guesses still count sequentially against [`SIGN_INS`] without holding the
 /// mutex across `.await`, while matching valid requests coalesce onto
 /// [`BASIC_CACHE`].
-async fn sign_in(h: &Shared, peer: std::net::IpAddr, user: &str, pass: &str) -> bool {
+async fn sign_in(
+    h: &Shared,
+    peer: std::net::IpAddr,
+    user: &str,
+    pass: &str,
+) -> Option<Credentials> {
     if !SIGN_INS.lock().unwrap().allowed(peer, Instant::now()) {
-        return false;
+        return None;
     }
     let _verify = SIGN_IN_VERIFY.lock().await;
     let now = Instant::now();
     if !SIGN_INS.lock().unwrap().allowed(peer, now) {
-        return false;
+        return None;
     }
     let initial = h.credentials.read().unwrap().clone();
     let mut stored = match initial {
@@ -84,7 +91,7 @@ async fn sign_in(h: &Shared, peer: std::net::IpAddr, user: &str, pass: &str) -> 
             let reloaded = h.credentials.read().unwrap().clone();
             let Some(stored) = reloaded else {
                 SIGN_INS.lock().unwrap().failed(peer, now);
-                return false;
+                return None;
             };
             stored
         }
@@ -92,7 +99,7 @@ async fn sign_in(h: &Shared, peer: std::net::IpAddr, user: &str, pass: &str) -> 
     let mut key = BasicCache::key(&stored, user, pass);
     if !stored.needs_rehash() && BASIC_CACHE.lock().unwrap().hit(&key, now) {
         SIGN_INS.lock().unwrap().succeeded(peer);
-        return true;
+        return Some(stored);
     }
     let (user, pass) = (user.to_owned(), pass.to_owned());
     let mut verified = tokio::task::spawn_blocking({
@@ -129,19 +136,21 @@ async fn sign_in(h: &Shared, peer: std::net::IpAddr, user: &str, pass: &str) -> 
     }
     if !verified {
         SIGN_INS.lock().unwrap().failed(peer, Instant::now());
-        return false;
+        return None;
     }
     SIGN_INS.lock().unwrap().succeeded(peer);
     if stored.needs_rehash() {
         let h = h.clone();
-        let _ = tokio::task::spawn_blocking(move || rehash_if_needed(&h, &stored, &pass)).await;
+        stored = tokio::task::spawn_blocking(move || rehash_if_needed(&h, stored, &pass))
+            .await
+            .ok()?;
     } else {
         BASIC_CACHE
             .lock()
             .unwrap()
             .insert(key, &stored, Instant::now());
     }
-    true
+    Some(stored)
 }
 
 /// Persists the live browser session map after a `last_seen` update while holding
@@ -240,7 +249,7 @@ pub(crate) async fn authenticated(
             sign_ins.succeeded(peer);
             return true;
         }
-        return sign_in(h, peer, user, pass).await;
+        return sign_in(h, peer, user, pass).await.is_some();
     }
     false
 }
@@ -593,20 +602,11 @@ pub(super) fn public_origin_allowed(h: &Shared, headers: &HeaderMap, origin: &st
 
 async fn issue_session(
     h: &Shared,
-    username: String,
+    grant: Grant,
     remember_me: bool,
     headers: &HeaderMap,
     connection: &Connection,
-    previous: Option<web_sessions::WebSession>,
 ) -> (Response, Option<String>) {
-    let username = h
-        .credentials
-        .read()
-        .unwrap()
-        .as_ref()
-        .filter(|c| c.username.eq_ignore_ascii_case(&username))
-        .map(|c| c.username.clone())
-        .unwrap_or(username);
     let ttl = h
         .config
         .read()
@@ -623,13 +623,24 @@ async fn issue_session(
     let peer_ip = connection.peer.ip().to_string();
     let host = h.clone();
     let created = tokio::task::spawn_blocking(move || {
-        host.new_web_session(username, remember_me, user_agent, peer_ip, previous)
+        host.issue_web_session(grant, remember_me, user_agent, peer_ip)
     })
     .await
     .unwrap_or_else(|e| Err(e.into()));
     let (access, refresh, csrf, refresh_ttl) = match created {
         Ok(tokens) => tokens,
         Err(e) => {
+            if e.is::<CredentialsChanged>() {
+                let host = h.clone();
+                let _ = tokio::task::spawn_blocking(move || host.reload_credentials()).await;
+                return (
+                    error(
+                        StatusCode::UNAUTHORIZED,
+                        "credentials changed; please sign in again",
+                    ),
+                    None,
+                );
+            }
             if e.is::<web_sessions::Rotated>() {
                 return (
                     error(StatusCode::UNAUTHORIZED, "refresh token expired"),
@@ -670,19 +681,6 @@ async fn issue_session(
     (r, Some(csrf))
 }
 
-async fn issued(
-    h: &Shared,
-    username: String,
-    remember_me: bool,
-    headers: &HeaderMap,
-    connection: &Connection,
-    previous: Option<web_sessions::WebSession>,
-) -> Response {
-    issue_session(h, username, remember_me, headers, connection, previous)
-        .await
-        .0
-}
-
 async fn refresh_browser_with_csrf(
     h: &Shared,
     headers: &HeaderMap,
@@ -690,17 +688,8 @@ async fn refresh_browser_with_csrf(
 ) -> Option<(Response, Option<String>)> {
     let token = cookie(headers, "__Host-apollo_refresh")?;
     let previous = h.find_refresh_session(&token)?;
-    Some(
-        issue_session(
-            h,
-            previous.username.clone(),
-            previous.remember_me,
-            headers,
-            connection,
-            Some(previous),
-        )
-        .await,
-    )
+    let remember = previous.remember_me;
+    Some(issue_session(h, Grant::Refresh(previous), remember, headers, connection).await)
 }
 
 pub(crate) async fn refresh_browser(
@@ -733,8 +722,8 @@ pub(super) async fn status(h: &Shared, headers: &HeaderMap, connection: &Connect
         return result;
     }
     let mut status = json!({"authenticated":authenticated,"credentials_configured":configured,"login_required":configured&&!authenticated,"status":true});
-    // The sign-in page on this PC shows how to set a new sign-in: an
-    // administrator runs this program with --creds.
+    // The sign-in page on this PC uses the local program to pick its recovery
+    // instructions. It grants no access to the Windows administrator dialog.
     if configured
         && !authenticated
         && butterpollo_stream::network::browser_on_this_pc(
@@ -769,12 +758,14 @@ pub(super) async fn login(
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let username = text("username");
     let password = text("password");
-    if sign_in(h, connection.peer.ip(), username, password).await {
+    if let Some(account) = sign_in(h, connection.peer.ip(), username, password).await {
         let remember = data.get("remember_me").is_some_and(|v| {
             v.as_bool()
                 .unwrap_or_else(|| matches!(v.as_str(), Some("true" | "1" | "on")))
         });
-        return issued(h, username.into(), remember, headers, connection, None).await;
+        return issue_session(h, Grant::Login(account), remember, headers, connection)
+            .await
+            .0;
     }
     error(StatusCode::UNAUTHORIZED, "invalid username or password")
 }
@@ -813,15 +804,10 @@ pub(super) async fn refresh(
     }
     match previous {
         Some(s) => {
-            issued(
-                h,
-                s.username.clone(),
-                s.remember_me,
-                headers,
-                connection,
-                Some(s),
-            )
-            .await
+            let remember = s.remember_me;
+            issue_session(h, Grant::Refresh(s), remember, headers, connection)
+                .await
+                .0
         }
         None => error(StatusCode::UNAUTHORIZED, "refresh token expired"),
     }
@@ -968,19 +954,9 @@ fn save_new_password(
     if new_password != confirm_password {
         anyhow::bail!("password confirmation does not match");
     }
-    if h.credentials.read().unwrap().as_ref() != previous {
-        anyhow::bail!("credentials changed; please try again");
-    }
     let c = Credentials::new(new_username, new_password)?;
-    // Invalidate durable sessions and API tokens before changing
-    // the password. A failed credential write may require another
-    // login; it cannot resurrect what the previous password let in.
-    let mut sessions = h.web_sessions.lock().unwrap();
-    h.revoke_sign_ins()?;
+    h.change_credentials(previous, &c)?;
     super::tokens::bump_generation();
-    sessions.clear();
-    h.save_credentials(&c)?;
-    *h.credentials.write().unwrap() = Some(c);
     if let Some(previous) = previous {
         BASIC_CACHE.lock().unwrap().forget(previous);
     }
@@ -1079,6 +1055,138 @@ mod tests {
             .flatten()
             .filter_map(|row| row["hash"].as_str().map(str::to_owned))
             .collect()
+    }
+
+    #[test]
+    fn simultaneous_password_changes_commit_once_and_keep_paired_devices() {
+        use butterpollo_session::state::load_json;
+        use butterpollo_stream::state::Host;
+        use std::sync::Barrier;
+
+        for (first_dialog, second_dialog) in [(false, false), (false, true), (true, true)] {
+            let f = Fixture::new();
+            let h = &f.host;
+            let account = Credentials::new("admin".into(), "old-password").unwrap();
+            h.save_credentials(&account).unwrap();
+            f.client(u32::MAX);
+            let paired = || load_json(&h.paired_path, Value::Null).unwrap()["root"].clone();
+            let before = paired();
+            let snapshot = h.paired.read().unwrap().snapshot();
+            // Both callers legitimately observed the same account. Neither
+            // may re-authorize itself against the winning password.
+            let ready = Barrier::new(2);
+            let change = |dialog: bool, password: &str| {
+                ready.wait();
+                if dialog {
+                    Host::reset_credentials_in_profile(
+                        &h.directory,
+                        Some(&account),
+                        "admin".into(),
+                        password,
+                    )
+                } else {
+                    save_new_password(h, Some(&account), "admin".into(), password, password)
+                        .map(|_| ())
+                }
+            };
+            let (left, right) = std::thread::scope(|scope| {
+                let left = scope.spawn(|| change(first_dialog, "first-password"));
+                let right = change(second_dialog, "second-password");
+                (left.join().unwrap(), right)
+            });
+            let (winner, rejected) = match (left, right) {
+                (Ok(()), Err(error)) => ("first-password", error),
+                (Err(error), Ok(())) => ("second-password", error),
+                other => panic!("expected exactly one successful password change: {other:?}"),
+            };
+            assert!(rejected.is::<CredentialsChanged>());
+            assert_eq!(paired(), before);
+            // A previously taken pairing snapshot also keeps the winner.
+            snapshot.save(&h.paired_path).unwrap();
+            assert_eq!(paired(), before);
+            let saved = Credentials::load(&h.credentials_path).unwrap().unwrap();
+            assert!(saved.verifies("admin", winner));
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_after_password_verification_cannot_issue_or_refresh_a_session() {
+        let f = Fixture::new();
+        let h = &f.host;
+        let account = Credentials::new("admin".into(), "old-password").unwrap();
+        h.save_credentials(&account).unwrap();
+        let connection = f.connection(true);
+        let (_, refresh, _, _) = h
+            .new_web_session(
+                "admin".into(),
+                true,
+                "browser".into(),
+                "127.0.0.1".into(),
+                None,
+            )
+            .unwrap();
+        let old = h.find_refresh_session(&refresh).unwrap();
+        h.issue_web_session(
+            Grant::Refresh(old.clone()),
+            true,
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+
+        let verified = sign_in(h, connection.peer.ip(), "admin", "old-password")
+            .await
+            .unwrap();
+        // The launcher commits while the browser is between verifying the
+        // password and issuing cookies. No HTTP request reloads the account.
+        butterpollo_stream::state::Host::reset_credentials_in_profile(
+            &h.directory,
+            Some(&account),
+            "admin".into(),
+            "new-password",
+        )
+        .unwrap();
+        // A pending hash upgrade or metadata save must not restore either
+        // the old credential or the sessions copied before recovery.
+        let upgraded = Credentials::new("admin".into(), "old-password").unwrap();
+        assert!(
+            h.rehash_credentials(&account, &upgraded)
+                .unwrap_err()
+                .is::<CredentialsChanged>()
+        );
+        assert!(
+            h.save_aliases(&h.aliases.lock().unwrap())
+                .unwrap_err()
+                .is::<CredentialsChanged>()
+        );
+        assert!(saved_session_hashes(&f).is_empty());
+        let retry = h.issue_web_session(Grant::Refresh(old), true, String::new(), String::new());
+        assert!(retry.unwrap_err().is::<CredentialsChanged>());
+        let (response, csrf) = issue_session(
+            h,
+            Grant::Login(verified),
+            true,
+            &HeaderMap::new(),
+            &connection,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+        assert!(csrf.is_none());
+        // A second old login finishing after the live host has reloaded
+        // must fail even though memory and disk now agree with each other.
+        let late = h.issue_web_session(Grant::Login(account), true, String::new(), String::new());
+        assert!(late.unwrap_err().is::<CredentialsChanged>());
+        assert!(h.web_sessions.lock().unwrap().is_empty());
+        assert!(saved_session_hashes(&f).is_empty());
+        assert!(
+            h.credentials
+                .read()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .verifies("admin", "new-password")
+        );
     }
 
     #[tokio::test]

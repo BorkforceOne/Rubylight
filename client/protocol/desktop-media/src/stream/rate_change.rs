@@ -89,6 +89,8 @@ pub struct RateChange {
     /// The next request's serial when the bitrate was last set another way ([`Self::bitrate_set`]).
     set_before: u32,
     hint: Option<client_hint::Bitrate>,
+    /// The controller used at launch can be selected again after Manual or Keep.
+    hint_available: bool,
     last_tick_ms: Option<u64>,
     /// "Never: keep my bitrate" is chosen and the takeover has not been sent yet.
     keep_pending: bool,
@@ -142,6 +144,7 @@ impl RateChange {
             bitrate_serial: 0,
             set_before: 0,
             hint: hint.then(|| client_hint::Bitrate::new(bitrate_kbps, limit_kbps, now_ms)),
+            hint_available: hint,
             last_tick_ms: None,
             keep_pending: false,
             kept: false,
@@ -177,10 +180,28 @@ impl RateChange {
         self.keep_pending = true;
     }
 
-    /// A reconnect after the player chose a bitrate in the menu: Keep my bitrate keeps that one,
-    /// which came from this PC's own answers, whatever the query answers.
-    pub fn chosen_before(&mut self, kbps: u32) {
-        self.chosen_kbps = Some(kbps);
+    /// A new session starts with the saved controller unless the player already set a
+    /// bitrate in this stream. In that case Auto stays available but waits to be chosen.
+    pub(super) fn for_session(
+        kbps: u32,
+        fps_millihz: u32,
+        lower: LowerBitrate,
+        limit_kbps: u32,
+        manual: bool,
+        resume_kbps: Option<u32>,
+    ) -> Self {
+        let mut rates = Self::new(kbps, fps_millihz, lower.client_hints(), limit_kbps, 0);
+        if manual {
+            rates.hint = None;
+            // This number came from the PC's previous answer, already in its own units.
+            rates.chosen_kbps = Some(kbps);
+        }
+        if manual || lower.keeps() {
+            rates.keep_bitrate();
+        } else if let Some(cut) = resume_kbps {
+            rates.resume_hint(cut);
+        }
+        rates
     }
 
     /// The query (bitrate and rate 0), at the stream's start before anything that sets a
@@ -343,6 +364,27 @@ impl RateChange {
     /// The client-hint controller steers this stream's bitrate.
     pub fn hint_active(&self) -> bool {
         self.hint.as_ref().is_some_and(|hint| !hint.stopped())
+    }
+
+    pub(super) fn hint_available(&self) -> bool {
+        self.hint_available
+    }
+
+    /// A live change of controller leaves the negotiated bitrate, cap, codec floor
+    /// and frame rate intact. The launch query still gates the first sample.
+    pub(super) fn set_hint_enabled(&mut self, enabled: bool, now_ms: u64) {
+        self.hint = (enabled && self.hint_available).then(|| {
+            let mut hint = client_hint::Bitrate::new(self.bitrate_kbps, self.limit_kbps, now_ms);
+            hint.set_floor_kbps(self.floor_kbps);
+            hint
+        });
+        self.last_tick_ms = None;
+    }
+
+    /// A new mode superseded a slider step that hadn't been sent yet. In particular
+    /// a subsequent frame-rate change must not send that step along with it.
+    pub(super) fn discard_slider_step(&mut self) {
+        self.menu_kbps = self.unanswered_kbps().unwrap_or(self.bitrate_kbps);
     }
 
     /// The controller can still lower the bitrate before Automatic quality reduces the stream size.
@@ -727,13 +769,6 @@ pub fn own_lowering_at_start(
     )
 }
 
-/// Whether a stream sends the takeover once its video runs: Never is chosen, or a reconnect starts
-/// at a bitrate the player chose (the PC's new session would lower it again) with no controller of
-/// this device steering.
-pub fn takeover_at_start(keep_bitrate: bool, player_chose_bitrate: bool, hint: bool) -> bool {
-    keep_bitrate || (player_chose_bitrate && !hint)
-}
-
 /// What the stream menu's Keep my bitrate shows; `None` hides it, on a PC that did not take this
 /// stream's rate changes. Off while this device's busy-network controller steers the bitrate.
 pub fn keep_switch(rates: Option<&RateChange>, adaptive_bitrate: bool) -> Option<bool> {
@@ -774,14 +809,14 @@ fn reason_text(reason: Reason) -> &'static str {
 
 /// The toast for a menu request's result: what became of each value asked for.
 fn menu_text(result: &RateChangeResult) -> String {
-    let kbps = result.bitrate_kbps;
+    let mbps = f64::from(result.bitrate_kbps) / 1000.0;
     let fps = fps_text(result.fps_millihz);
     let bitrate = match result.bitrate.status {
         Status::Unchanged => None,
-        Status::Applied => Some(trf("Bitrate set to {} kbps.", &[&kbps])),
+        Status::Applied => Some(trf("Bitrate set to {} Mbps.", &[&mbps])),
         Status::Clamped => Some(trf(
-            "Bitrate limited to {} kbps: {}.",
-            &[&kbps, &reason_text(result.bitrate.reason)],
+            "Bitrate limited to {} Mbps: {}.",
+            &[&mbps, &reason_text(result.bitrate.reason)],
         )),
         Status::Refused => Some(trf(
             "Bitrate not changed: {}.",

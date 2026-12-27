@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Get started](README.md#get-started) · [Configuration](configuration.md) · [Troubleshooting](troubleshooting.md)
 
-Install Rubylight on the Windows PC that runs your games. Install a Moonlight-compatible client on the device you play from. Start with **Desktop** at 1080p60 in SDR to check the picture, sound and controls before turning on HDR or higher frame rates.
+Install Rubylight on the Windows PC that runs your games. Install a Moonlight-compatible client on the device you play from. Start with **Desktop** to check the picture, sound and controls before opening a game.
 
 [Before you start](#before-you-start) · [Install](#install-or-run-portable) · [Coming from another host](#coming-from-another-host) · [Open the console](#open-the-console) · [Pair a device](#pair-a-device-and-start-desktop) · [Stream formats](#choose-your-stream-format) · [Displays and updates](#virtual-displays-and-updates) · [Import a profile](#bring-an-existing-profile) · [Upgrading](#upgrading)
 
@@ -10,7 +10,7 @@ Install Rubylight on the Windows PC that runs your games. Install a Moonlight-co
 
 | Requirement | Details |
 | --- | --- |
-| **Host PC** | Windows 10 or 11 x64 (Windows Pro, Education, or Enterprise for [Workstation Mode](workstation-mode.md)) with a hardware video encoder and its graphics driver. Choose **AMD Radeon** with AMF or **NVIDIA** with NVENC; [Intel Quick Sync](quick-sync.md) codec detection is also available for Intel GPUs. The stream formats on offer depend on the GPU's encoder: AV1 needs a VCN 4.0 or 5.0 engine on Radeon (RX 7000 and RX 9000 series, Radeon 780M and 890M), and the RX 6300, 6400 and 6500 have no video encoder. On a hybrid PC, Automatic keeps AMD or NVIDIA preferred; choose the Intel adapter under **Settings → Picture → Encoder → Graphics card** to use Quick Sync. |
+| **Host PC** | Windows 10 or 11 x64 (Windows Pro, Education, or Enterprise for [Work](workstation-mode.md)) with a hardware video encoder and its graphics driver. Choose **AMD Radeon** with AMF or **NVIDIA** with NVENC; [Intel Quick Sync](quick-sync.md) codec detection is also available for Intel GPUs. The stream formats on offer depend on the GPU's encoder: AV1 needs a VCN 4.0 or 5.0 engine on Radeon (RX 7000 and RX 9000 series, Radeon 780M and 890M), and the RX 6300, 6400 and 6500 have no video encoder. On a hybrid PC, Automatic keeps AMD or NVIDIA preferred; choose the Intel adapter under **Settings → Expert → Encoder → Graphics card** to use Quick Sync. |
 | **Client** | [Nightjar](https://github.com/RamazanKara/nightjar), Moonlight or another Sunshine-compatible client on the device you play from. |
 | **Network** | Both devices on the same local network for the first pairing and stream. Close any other streaming host that uses the default ports, or [install alongside it](#keep-another-host-and-install-alongside). |
 | **A display to stream** | An active monitor, or the virtual display the installer sets up (Windows 11 23H2 or later). The portable package streams a monitor unless the drivers are installed separately. |
@@ -101,44 +101,40 @@ Choose **Keep … and install alongside** in setup, or run `rubylight-setup-<ver
 
 The launcher opens **https://localhost:47990** on the host PC; a custom base port moves the console with it. The console's certificate covers `localhost`, `127.0.0.1` and `::1`, and setup adds its issuer, **Rubylight local console**, to Windows' trusted roots, so browsers on the host PC open it without a warning. That root can vouch only for the loopback names, and its private key is deleted once it has signed the certificate. From another device, by the host's network address, the browser shows a certificate warning; check that the address is your own host's before you continue.
 
-The first time, the page says **Set up Rubylight**: choose a username and a password of at least 8 characters, then select **Create account**. The first account must be created on the host PC. After an import from Apollo, Vibepollo or Sunshine, sign in with that host's console name and password. To set a new sign-in, run the host program with `--creds` from an administrator PowerShell on the host PC (the sign-in page shows the full path):
+On the host PC, **Set up Rubylight** starts with the username `admin`. Keep it or type another name. Choose a password of at least 8 characters and select **Create account**. The minimum applies even if the console is available only on this PC. After importing settings, use the console username and password from the previous host. A host upgraded from Butterpollo keeps its original install folder.
 
-```powershell
-& "C:\Program Files\Rubylight\butterpollo.exe" --creds NAME PASSWORD
-```
+**Forgot password?** On the Windows PC, open the Start menu and choose **Reset Rubylight password**. For a portable copy, sign in to Windows as the administrator who runs that copy and hold Shift while opening **Start Rubylight.exe** in its folder.
 
-Use a password of at least 8 characters. This minimum applies even when console access is limited to this PC (`origin_web_ui_allowed = pc`), so widening console access to the local network or internet later cannot leave a weak password in place. Browsers that are signed in must sign in again. A host upgraded from Butterpollo keeps its original install folder.
+Approve the Windows User Account Control (UAC) prompt. Check the username, type the new password twice and select **Reset password**. Sign in again. The reset signs out all browsers and revokes all API tokens. Devices stay paired.
 
-You land on **Home**. Until the first device pairs it shows a QR code, **Use PIN** and **Connection help**, so you can go straight to [pairing](#pair-a-device-and-start-desktop). After that it shows what is streaming, your games and anything that needs attention.
+On **Home**, scan the QR code with Nightjar or choose **Use PIN** for [pairing](#pair-a-device-and-start-desktop). An incoming request replaces the QR code. Once a device pairs, Home shows what is streaming, your games and anything that needs attention.
 
 **PC details** on Home shows the PC's address and checks its encoder, display, audio, capture and wake settings. A failed check also appears on Home by itself. An active monitor and encoder are enough for a desktop stream.
 
-The defaults suit a first stream, so you can skip the settings for now. **Settings** opens on **Essentials**, where two of them decide what your monitors do:
+The defaults suit a first stream. Two choices under **Settings → Quick settings → Picture** decide what your monitors do.
 
-- **Virtual display.** On Windows 11 23H2 and later, **Automatic (per device)** gives each device its own virtual screen in its own resolution. To stream a monitor instead, choose **Off (use physical monitor)**; earlier Windows versions always do that.
+- **Virtual display.** On Windows 11 23H2 and later, **Automatic (per device)** gives each device its own virtual display in its own resolution. To stream a monitor instead, choose **Off (use physical monitor)**; earlier Windows versions always do that.
 - **Monitors while streaming.** With a virtual display, **Turn off** (the default) switches the PC's monitors off during a stream and back on afterwards. **Stay on** leaves them on.
 
 A fixed resolution or refresh rate is under **Settings → Picture → Resolution and refresh rate**. A changed setting applies once you select **Save changes**.
 
-Leave **Settings → Picture → Capture → Capture method** on **Automatic**. It uses direct driver push on Rubylight's virtual displays and Windows Graphics Capture on other displays, and falls back to Desktop Duplication where needed. A capture method imported from another host is kept as it was.
+Leave **Settings → Expert → Capture → Capture method** on **Automatic**. It uses direct driver push on Rubylight's virtual displays and Windows Graphics Capture on other displays, and falls back to Desktop Duplication where needed. A capture method imported from another host is kept as it was.
 
 ## Pair a device and start Desktop
 
-1. In the console, open **Devices** and select **Pair a device**. A QR code appears. (Before the first device is paired, **Home** shows the same.)
-2. If this isn't your first device, **Pairing access** says what it may do; **Play games** suits most devices.
-3. Open the client on a device on the same network and pair it:
+1. On the PC, choose **Devices → Pair a device**. Before your first device pairs you can also start on **Home**. Keep the PC and device on the same network.
+2. If you have paired a device before, expand **Pairing access** to check what the next one may do. **Play games** suits most devices.
+3. Start pairing in Nightjar or Moonlight.
    - **Nightjar:** tap **Add PC**, then **Scan QR code**, and scan the code. Nightjar on Windows, Linux and macOS pastes the pairing link instead (**Copy pairing link** in the console), and a phone that shows the console can use **Open in Nightjar**.
-   - **Moonlight** lists the host; select it, or add it by the PC's address if it is not listed. Moonlight shows a four-digit PIN. The console switches to **Use PIN** and names the device: enter the PIN there and select **Approve**.
+   - **Moonlight** lists the PC. Select it or add its address. A request such as **Bedroom TV wants to connect** replaces the QR code in the console. Check the name, enter the four-digit PIN shown in Moonlight and choose **Approve** or **Pair device**.
 
    The console then shows the device as **Paired just now**, and it appears under **Paired devices**. The QR code and the pairing link work once, for three minutes; **Show a new code** makes another. A code keeps the access it was made with: another choice makes a new code, and a code that gives more than the new choice stops working. A device you already paired can also approve a new one, if it has **Approve new devices**: it enters the PIN the new device shows.
-4. Set the client to **1920×1080 at 60 FPS** with HDR off. Use H.264, or HEVC if the device decodes it in hardware.
+4. Leave Nightjar on **Auto** for the first stream. If you choose a format yourself, try **1920 × 1080 at 60 fps** with H.264, or HEVC if the device decodes it in hardware.
 5. Launch **Desktop** on the device. Check that windows move smoothly, sound plays and input reaches the PC.
 
-![Pairing on the Devices page, with a field for the PIN of a waiting TV and a sample QR code for Nightjar.](media/showcase/console-devices.webp)
+**Home** in the console now shows the device, the stream's format and its health. Select **Stream details** for graphs and timing. Try a higher resolution or frame rate if the stream runs smoothly. With Nightjar, try [Frame Warp](frame-warp.md) to see camera turns on the device's next screen refresh.
 
-**Home** in the console now shows the device, the stream's format and its health. Select **Stream details** for graphs and timing. Try a higher resolution or frame rate, then enable HDR if the client and streamed display support it. With Nightjar, try [Frame Warp](frame-warp.md) to see camera turns on the device's next screen refresh.
-
-**Desktop** shares the current Windows session, including windows visible on that display. To stream isolated Windows apps while someone else uses the PC (Windows Pro, Education, or Enterprise), open **Workstations** in the console and follow the guided setup — see the [Workstation Mode guide](workstation-mode.md). **Workstations** manages [separate access settings](everyday-use.md#workstations); every device starts with no Work access.
+**Desktop** shares the current Windows session, including windows visible on that display. For a private desktop on Windows Pro, Education or Enterprise, open **Work** and follow the [Work setup guide](workstation-mode.md). Every device needs [separate access](everyday-use.md#work).
 
 If the client does not find the host, see [discovery and pairing](troubleshooting.md#moonlight-cannot-find-or-pair-with-the-pc). If Desktop shows a black picture, see [capture and displays](troubleshooting.md#black-picture-no-display-or-wgc-fails). If pairing works but launching is refused, open **Devices**, select **Settings** beside the device, and check that **Allow this device to connect** is on and that **This device can** is set to **Play games** or **Everything**.
 
@@ -155,11 +151,11 @@ If the client does not find the host, see [discovery and pairing](troubleshootin
 
 H.264, HEVC and AV1 use the standard Moonlight stream; which of them you get depends on the host's encoder and the client's decoder. PyroWave is a separate wavelet codec that needs far more bandwidth, and its client can test the connection before streaming.
 
-PyroWave's recommended rates, from desktop and game test scenes on AMD, are **277 Mbps at 720p60, 399 Mbps at 1080p60 and 1593 Mbps at 4K60**. The stream card warns below those rates, and more strongly below **139, 187 and 747 Mbps**, where loss becomes severe. Leave headroom for packet overhead and recovery data: 4K60 needs more than gigabit Ethernet. Use HEVC or AV1 when the client or network cannot carry the rate ([Capture and video](configuration.md#capture-and-video)).
+PyroWave's recommended rates, from desktop and game test scenes on AMD, are **277 Mbps at 1280 × 720, 399 Mbps at 1920 × 1080 and 1593 Mbps at 3840 × 2160, all at 60 fps**. The stream card warns below those rates, and more strongly below **139, 187 and 747 Mbps**, where loss becomes severe. Leave headroom for packet overhead and recovery data: 4K60 needs more than gigabit Ethernet. Use HEVC or AV1 when the client or network cannot carry the rate ([Capture and video](configuration.md#capture-and-video)).
 
 **Full-resolution colour (YUV 4:4:4).** Moonlight's **YUV 4:4:4** option needs an encoder that produces 4:4:4. On an NVIDIA GPU whose encoder reports it, the host streams 4:4:4 in H.264 and HEVC (not AV1); the checks under **PC details** on **Home** list the modes it offers. AMD's hardware encoders produce 4:2:0 only, so on a Radeon Moonlight streams 4:2:0 and warns that the host does not support YUV 4:4:4. There, use PyroWave, or Nightjar, which receives 4:4:4 packed into an ordinary HEVC or AV1 picture (**Sharper colored text** in Nightjar, which picks the sharpest way the PC and the device both support). Nightjar for Windows decodes HEVC 4:4:4 in hardware on GPUs whose decoder supports it.
 
-**HDR.** Turn on HDR in the client and make sure the **streamed display** supports HDR in Windows. Under **Settings → Picture → HDR**, **Windows HDR mode** on **Match stream**, the default, is the right starting point. Forcing display HDR does not turn an SDR stream into HDR. Turn on the game's own HDR mode where it has one. Devices that ask for them also get Dolby Vision (HEVC and AV1), HDR10+ scene data or HLG on the same stream; other devices get HDR10. The stream card shows the codec and an **HDR** badge; check the picture on the client's own screen as well ([HDR troubleshooting](troubleshooting.md#hdr-looks-washed-out-too-bright-or-different-between-clients)).
+**HDR.** On compatible Android devices, a new Nightjar install starts with **HDR** set to **Auto**. Updates keep your previous choice. HDR needs support from both the device and the streamed display in Windows. Under **Settings → Picture → HDR**, **Windows HDR mode** on **Match stream**, the default, is the right starting point. Forcing display HDR does not turn an SDR stream into HDR. Turn on the game's own HDR mode where it has one. Devices that ask for them also get Dolby Vision (HEVC and AV1), HDR10+ scene data or HLG on the same stream; other devices get HDR10. The stream card shows the codec and an **HDR** badge; check the picture on the client's own screen as well ([HDR troubleshooting](troubleshooting.md#hdr-looks-washed-out-too-bright-or-different-between-clients)).
 
 ## Virtual displays and updates
 
@@ -190,7 +186,7 @@ If you play on the host PC itself, install between gaming sessions. **Install wh
 - **Back up the profile.** Copy the whole profile folder from the table above, or the previous host's `config` folder: `sunshine.conf`, `apps.json`, covers, both identity files in `credentials`, `sunshine_state.json`, `sunshine_credentials.json` if present, `vibeshine_state.json`, and any files named by custom paths in the configuration. Keep the backup private: it holds credentials and device certificates.
 - **Install.** Run the new installer, or use **Install when idle** or **Install now** under **Settings → This PC → Updates**. Settings, unknown configuration keys, paired devices, credentials, apps, device and display settings and saved session data stay in the profile; active streams do not survive the restart. Both virtual drivers are updated with it, unless you left one out at installation or turned its device off in Device Manager.
 - **Settings from other hosts.** The AMD encoder name `amdvce_experimental` selects AMF. The controller types `x360` and `ds4` from Sunshine, Apollo and Vibepollo load as the virtual Xbox One and DualShock 4 pads; ViGEmBus is used only when you choose **Xbox 360 (ViGEmBus)**.
-- **NVIDIA cards after Rubylight 3.0 to 3.2.1.** If one of those releases changed your encoder setting from NVENC to AMD AMF, set **Settings → Picture → Encoder → Video encoder** back to **Automatic** to stream from the NVIDIA card, and set the NVENC settings again.
+- **NVIDIA cards after Rubylight 3.0 to 3.2.1.** If one of those releases changed your encoder setting from NVENC to AMD AMF, set **Settings → Expert → Encoder → Video encoder** back to **Automatic** to stream from the NVIDIA card, and set the NVENC settings again.
 - **Portable.** Close the portable host and extract the new archive into a separate folder. The launcher reuses `%LOCALAPPDATA%\ButterpolloRust\config` by default; copy an adjacent `config` folder next to the new executable, or keep passing the same `--config-dir`. Keep the old archive and the backup until the new version works, and do not open an older version against a newer profile.
 - **From Butterpollo.** Rubylight was called Butterpollo up to 2.0.0-rc.29, and releases up to 2.0.1 also carried a `butterpollo-setup-<version>.exe`. Upgrading renames what Windows shows (the Start menu, Apps, the service's display name and the firewall rule) and keeps everything else: the install folder, the `ApolloService` service (`RubylightService` only [alongside another host](#keep-another-host-and-install-alongside)), the profile folders and file names such as `butterpollo.exe`. The launcher is **Start Rubylight.exe**, which replaces **Start Butterpollo.exe**.
 - **Another host's profile.** If setup cannot tell which profile to import, or Rubylight already has settings next to another host's profile, settle that before removing either host. Imports keep recognised files and unknown fields; old logs and oversized or linked optional files can be skipped, so keep the original backup.

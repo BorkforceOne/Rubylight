@@ -4,7 +4,15 @@ import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 
+import com.limelight.nvstream.ConnectionContext;
+import com.limelight.nvstream.ConnectionStartup;
 import com.limelight.nvstream.StreamConfiguration;
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.NvHTTP;
+import com.limelight.nvstream.http.PairingManager;
+import com.limelight.nvstream.http.TestHosts;
+import com.limelight.preferences.AppQuitOnLeave;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.LaunchSource;
 
@@ -149,19 +157,55 @@ public class GameOpenPlayLeaveTest {
     /** Home's start has no UUID, only what the library calls the game, and the PC may have renumbered it since. */
     @Test
     public void aGameSetToQuitIsKnownByItsStableIdWhenHomeStartedIt() {
-        com.limelight.preferences.AppQuitOnLeave.setEnabled(context, "tower", "t-portal", 99, true);
+        AppQuitOnLeave.setEnabled(context, "tower", "t-portal", 99, true);
         try {
             Game game = stream(LaunchSource.CONSOLE_PLAY);
             game.getIntent().putExtra(Game.EXTRA_PC_UUID, "tower");
             game.connected = true;
             for (String stableId : new String[] {"t-portal", "t-zelda"}) {
-                game.app = new com.limelight.nvstream.http.NvApp("Portal", 11, false);
+                game.app = new NvApp("Portal", 11, false);
                 game.app.setStableId(stableId);
                 assertEquals(stableId, stableId.equals("t-portal"),
                         ReflectionHelpers.<Boolean>callInstanceMethod(game.menuActions, "quitsOnLeave"));
             }
         } finally {
-            com.limelight.preferences.AppQuitOnLeave.forget(context, "tower");
+            AppQuitOnLeave.forget(context, "tower");
+        }
+    }
+
+    @Test
+    public void quitOnLeaveUsesOnlyTheSeparateLaunchOrFallsBackToPlainLeave() throws Exception {
+        AppQuitOnLeave.setEnabled(context, "tower", "", 73, true);
+        try {
+            for (String target : new String[] {"73.73234ea1-70ad-4b79-b664-bdc2bd42bdf1.stream", null}) {
+                Game game = stream(LaunchSource.CONSOLE_PLAY);
+                game.getIntent().putExtra(Game.EXTRA_PC_UUID, "tower");
+                game.app = new NvApp("Game", 73, false);
+                game.connected = true;
+                var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+                game.conn = new GameRecoveryTestSupport.MuteConnection() {
+                    @Override public void announceDisconnect() { calls.add("disconnect"); }
+                };
+                ConnectionContext active = ReflectionHelpers.getField(game.conn, "context");
+                active.gameQuitTarget = TestHosts.separateGame(target);
+                ReflectionHelpers.setField(game.conn, "http", new NvHTTP(active.serverAddress, 47984, "test",
+                        null, ConnectionStartup.crypto()) {
+                    @Override public ComputerDetails getComputerDetails(boolean likelyOnline) {
+                        ComputerDetails details = new ComputerDetails();
+                        details.pairState = PairingManager.PairState.PAIRED;
+                        return details;
+                    }
+                    @Override public boolean quitApp(String scope) { return calls.add("quit:" + scope); }
+                    @Override public boolean quitApp() { return calls.add("unscoped"); }
+                });
+                assertEquals(target != null, game.menuActions.quitsOnLeave());
+                game.menuActions.leaveStream();
+                GameRecoveryTestSupport.awaitHostAction(game);
+                assertEquals(java.util.List.of(target == null ? "disconnect" : "quit:" + target), calls);
+                assertTrue(game.isFinishing());
+            }
+        } finally {
+            AppQuitOnLeave.forget(context, "tower");
         }
     }
 

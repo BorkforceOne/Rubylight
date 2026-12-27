@@ -43,20 +43,20 @@ const en = {
 
   center: {
     title: ['The menu slides in.', 'The game stays.'],
-    lead: 'One combination on the controller, and the Control Center opens over the running game. It has the same eight sections on your phone, your TV and your computer. With a second PC, a computer and many Android phones and tablets add a ninth: split screen.',
+    lead: 'Open the Control Center over your game. On Android and computers, you can bring up the keyboard, adjust quality or pause a supported game. Choose “More” for the rest.',
     /** What each area of the menu is good for, in the order of center/app.ts. */
     sections: [
       'Mouse, overlay, shortcuts',
       'Bitrate, magnifier, and a check-up for the stream',
       'Volume, microphone, balance of game and voices',
       'Save the last moments, or record',
-      'Clipboard, files, the PC’s own commands',
+      'Clipboard, files and the Couch menu',
       'PC keyboard, USB devices, settings',
       'Who’s playing, and what they may do',
-      'Pause the game, or end the session',
-      'A second PC’s game beside this one',
+      'Pause the game or reconnect',
+      'Games from two paired PCs, including on Android TV',
     ],
-    ways: '“Disconnect” leaves the game running on the PC, “Quit game” closes it. Both are at the bottom of every section.',
+    ways: '“Leave” keeps the game running on the PC. “Pause” holds it where you are. “Quit game” closes it.',
     mine: 'On this device, you open it like this. Click the keys:',
     every: 'How it opens on every device',
     openings: [
@@ -88,7 +88,7 @@ const en = {
 
   screen: {
     title: 'It adapts to your screen.',
-    lead: 'Nightjar starts with the resolution and refresh rate of the screen it runs on, and checks beforehand what the device can play. There’s nothing to look up.',
+    lead: 'Nightjar checks what your screen and device can show. When it has a connection measurement, Auto uses it to choose the starting bitrate.',
     more: 'With Rubylight, Apollo or Vibepollo on Windows 11, the PC even makes a display in exactly this size, ultrawide included.',
     yours: 'The screen you’re reading this on',
     size: 'pixels',
@@ -96,7 +96,7 @@ const en = {
     range: 'dynamic range',
     high: 'HDR',
     standard: 'SDR',
-    start: 'Nightjar would start with about {mbps} Mbps here.',
+    start: 'About {mbps} Mbps before adjusting for the connection.',
     kept: 'Your browser tells this page, and it goes no further.',
     examples: 'For example',
   },
@@ -198,7 +198,7 @@ const en = {
     title: 'Bring a friend in with a link.',
     lead: 'You just keep playing. Your friend sees the same picture, hears the same sound and has their own controller.',
     steps: [
-      ['You create a link', 'During the game, in the Control Center under “Guests”.'],
+      ['You create a link', 'During the game, choose “More” and then “Guests” in the Control Center.'],
       ['They open it in Nightjar', 'No PIN, no open port on your router.'],
       ['You let them in', 'Nightjar asks you first.'],
     ],
@@ -294,19 +294,19 @@ const de: typeof en = {
 
   center: {
     title: ['Das Menü kommt dazu.', 'Das Spiel bleibt.'],
-    lead: 'Eine Tastenkombination auf dem Controller, und das Kontrollzentrum öffnet sich über dem laufenden Spiel. Es hat überall dieselben acht Bereiche, auf dem Handy, am Fernseher und am Computer. Mit einem zweiten PC kommt am Computer und auf vielen Android-Handys und -Tablets ein neunter dazu: der geteilte Bildschirm.',
+    lead: 'Öffne das Kontrollzentrum direkt über dem Spiel. Auf Android und am Computer kannst du die Tastatur einblenden, die Qualität anpassen oder ein unterstütztes Spiel pausieren. Alles Weitere findest du unter „Mehr“.',
     sections: [
       'Maus, Overlay, Tastenkürzel',
       'Bitrate, Lupe und ein Check für deinen Stream',
       'Lautstärke, Mikrofon, Spiel und Stimmen abmischen',
       'Die letzten Momente sichern oder aufnehmen',
-      'Zwischenablage, Dateien, Befehle des PCs',
+      'Zwischenablage, Dateien und Sofamenü',
       'PC-Tastatur, USB-Geräte, Einstellungen',
       'Wer mitspielt und was er darf',
-      'Spiel pausieren oder Sitzung beenden',
-      'Das Spiel eines zweiten PCs daneben',
+      'Spiel pausieren oder neu verbinden',
+      'Spiele von zwei gekoppelten PCs, auch auf Android TV',
     ],
-    ways: '„Trennen“ lässt das Spiel auf dem PC weiterlaufen, „Spiel beenden“ schließt es. Beides steht in jedem Bereich ganz unten.',
+    ways: '„Verlassen“ lässt das Spiel auf dem PC weiterlaufen. „Pausieren“ hält es an dieser Stelle an. „Spiel beenden“ schließt es.',
     mine: 'Auf diesem Gerät öffnest du es so. Klick auf die Tasten:',
     every: 'So öffnest du es auf jedem Gerät',
     openings: [
@@ -338,7 +338,7 @@ const de: typeof en = {
 
   screen: {
     title: 'Es richtet sich nach deinem Bildschirm.',
-    lead: 'Nightjar startet mit der Auflösung und Bildwiederholrate des Bildschirms, auf dem es läuft, und prüft vorher, was das Gerät abspielen kann. Da gibt es nichts nachzuschlagen.',
+    lead: 'Nightjar prüft, was dein Bildschirm und dein Gerät darstellen können. Liegt ein Messwert für die Verbindung vor, berücksichtigt „Auto“ ihn bei der Wahl der Startbitrate.',
     more: 'Mit Rubylight, Apollo oder Vibepollo unter Windows 11 legt der PC sogar ein Display in genau dieser Größe an, auch in Ultrabreit.',
     yours: 'Der Bildschirm, auf dem du das hier liest',
     size: 'Pixel',
@@ -346,7 +346,7 @@ const de: typeof en = {
     range: 'Dynamikumfang',
     high: 'HDR',
     standard: 'SDR',
-    start: 'Nightjar würde hier mit etwa {mbps} Mbit/s starten.',
+    start: 'Etwa {mbps} Mbps vor der Anpassung an die Verbindung.',
     kept: 'Das verrät dein Browser dieser Seite, und dabei bleibt es.',
     examples: 'Zum Beispiel',
   },
@@ -451,7 +451,7 @@ const de: typeof en = {
     title: 'Hol jemanden mit einem Link dazu.',
     lead: 'Du spielst einfach weiter. Dein Gast sieht dasselbe Bild, hört denselben Ton und hat seinen eigenen Controller.',
     steps: [
-      ['Du erstellst einen Link', 'Mitten im Spiel, im Kontrollzentrum unter „Gäste“.'],
+      ['Du erstellst einen Link', 'Wähl während des Spiels im Kontrollzentrum „Mehr“ und dann „Gäste“.'],
       ['Dein Gast öffnet ihn in Nightjar', 'Ohne PIN und ohne offenen Port am Router.'],
       ['Du lässt ihn rein', 'Nightjar fragt dich vorher.'],
     ],

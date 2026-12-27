@@ -74,9 +74,9 @@ impl Refusal {
     pub const fn text(self) -> &'static str {
         match self {
             Self::NotReady => {
-                "Background games need Workstation Mode. Turn it on under Workstations in Rubylight’s console and finish its setup."
+                "To play games in the background, finish setting up Work in Rubylight’s console."
             }
-            Self::WorkOpen => "Workstation Mode is in use on this PC. End it, then start the game.",
+            Self::WorkOpen => "End the active Work session on this PC before starting the game.",
             Self::OtherPlayer => {
                 "Another device is playing a background game on this PC. Only one can run at a time."
             }
@@ -85,10 +85,10 @@ impl Refusal {
             }
             Self::Closing => "The last background game is still closing. Try again in a moment.",
             Self::NoExecutable => {
-                "Rubylight could not verify the game’s own .exe. If it runs without a launcher, add its .exe under Games → Add games → Add manually."
+                "Rubylight could not verify the game’s own .exe. If it runs without a launcher, add its .exe under Games → Add games → Choose a program."
             }
             Self::Launcher => {
-                "Background games cannot start a launcher. Under Games → Add games → Add manually, choose the game’s own .exe."
+                "Background games cannot start a launcher. Under Games → Add games → Choose a program, select the game’s own .exe."
             }
             Self::Options => {
                 "This library entry starts its game with extra options, which background games don’t support yet."
@@ -107,17 +107,17 @@ impl Refusal {
                 "Background games have stereo sound. Set the sound of this device to stereo, then start the game again."
             }
             Self::Session => {
-                "Windows could not open a separate session for the game. Sign in at the PC, then check Workstations in Rubylight’s console."
+                "Windows could not open a separate session for the game. Sign in at the PC, then check Work in Rubylight’s console."
             }
             Self::Worker(reason) => reason.text(),
             Self::Picture => {
-                "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Workstations in Rubylight’s console."
+                "Rubylight could not confirm a separate picture for the game, so it stayed closed. Check Work in Rubylight’s console."
             }
             Self::Encoder => {
                 "The PC’s graphics card could not start another stream. End a stream or recording there, then try again."
             }
             Self::Sound => {
-                "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Workstations in Rubylight’s console."
+                "Rubylight could not confirm that only you hear the game, so it stayed closed. Check the virtual speakers under Work in Rubylight’s console."
             }
             Self::NoPrivatePad => {
                 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed."

@@ -1434,6 +1434,7 @@ pub(super) fn launch_plan(settings: config::Settings) -> LaunchPlan {
         recovery: None,
         video_shown: false,
         confirm_replace: false,
+        pause_and_play: None,
         display_luminance: None,
         hdr_calibration: None,
         color_lut_store: Default::default(),

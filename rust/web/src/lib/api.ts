@@ -442,7 +442,8 @@ export const api = {
     reorder: (order: string[]) => post<Ok>('/api/apps/reorder', { order }),
     /** Has a game that offers HDR only on a real HDR display play on this PC's, or not any more. */
     hdrDisplay: (uuid: string, action: 'play' | 'undo' | 'hdr10' | 'windows') => post<Ok>('/api/apps/hdr-display', { uuid, action }),
-    launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
+    launch: (uuid: string, generation?: string) =>
+      post<Ok>('/api/apps/launch', generation === undefined ? { uuid } : { uuid, pause_and_play: generation }, SLOW_TIMEOUT_MS),
     /** With the `launch` of a session status, the host refuses with 409 when another game runs by now. */
     close: (launch?: string | null) => post<Ok>('/api/apps/close', { launch: launch ?? '' }, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,
@@ -548,9 +549,9 @@ export const api = {
   streamTip: {
     get: () => get<StreamTipState>('/api/advice'),
     answer: (id: string, answer: StreamTipAnswer) => post<StreamTipState>('/api/advice/answer', { id, answer }, ACTION_TIMEOUT_MS),
-    undo: () => post<StreamTipState>('/api/advice/undo', {}, ACTION_TIMEOUT_MS),
+    undo: (id: string) => post<StreamTipState>('/api/advice/undo', { id }, ACTION_TIMEOUT_MS),
     /** Puts the card with Undo away; the change stays. */
-    done: () => post<StreamTipState>('/api/advice/answer', { answer: 'done' }, ACTION_TIMEOUT_MS),
+    done: (id: string) => post<StreamTipState>('/api/advice/answer', { id, answer: 'done' }, ACTION_TIMEOUT_MS),
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),

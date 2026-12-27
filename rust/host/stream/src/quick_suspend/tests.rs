@@ -38,7 +38,7 @@ fn off_by_default_nothing_is_offered_or_paused() {
         (refused.state, refused.reason),
         (State::Refused, Reason::DisabledForApp)
     );
-    assert!(refused.message.unwrap().contains("Quick Suspend is off"));
+    assert!(refused.message.unwrap().contains("Pause games is off"));
     // Nothing was written: the journal exists only around a suspend.
     assert!(!journal::path(&f.host.directory).exists());
     assert!(!f.host.quick_suspend.suspended());
@@ -150,6 +150,7 @@ fn devices_read_the_same_state_on_the_wire_and_from_the_native_api() {
         name: "hollow_knight.exe".into(),
     });
     let suspended = suspended_status(&Suspended {
+        complete: true,
         journal,
         count: 1,
         by: "Phone".into(),
@@ -194,6 +195,7 @@ fn a_process_that_stays_suspended_stays_in_the_journal_and_blocks_a_new_suspend(
         name: "arena.exe".into(),
     });
     *f.host.quick_suspend.lock() = Some(Suspended {
+        complete: true,
         journal: paused.clone(),
         count: 1,
         by: "Phone".into(),
@@ -225,6 +227,7 @@ fn a_process_that_stays_suspended_stays_in_the_journal_and_blocks_a_new_suspend(
     assert!(!journal::path(&f.host.directory).exists());
     // A resume that works clears the journal at once.
     *f.host.quick_suspend.lock() = Some(Suspended {
+        complete: true,
         journal: paused,
         count: 1,
         by: "Phone".into(),
@@ -480,6 +483,7 @@ fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
         name: "arena.exe".into(),
     });
     *slot = Some(Suspended {
+        complete: true,
         journal: paused,
         count: 1,
         by: owner.name.clone(),

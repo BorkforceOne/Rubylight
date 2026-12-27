@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_gamepad_radial_wheel">Roda radial ao segurar Start</string>
-    <string name="summary_gamepad_radial_wheel">Segure Start por cerca de 0,4 segundo para abrir a roda. Você pode abrir a Central de controle, alternar o modo mouse, abrir o teclado de PC, alterar a sobreposição de desempenho, fazer uma captura de tela, salvar um clipe, silenciar o microfone ou desconectar com a chance de cancelar. Um toque curto continua indo para o jogo, sem atraso extra quando a roda está desativada.</string>
+    <string name="summary_gamepad_radial_wheel">Segure Iniciar por cerca de 0,4 segundo para ver os atalhos da Central de controle. Solte para executar a ação escolhida. Um toque rápido ainda vai para o jogo.</string>
     <string name="radial_wheel_control_center">Central de\ncontrole</string>
     <string name="radial_wheel_mouse">Mouse</string>
     <string name="radial_wheel_keyboard">Teclado</string>
@@ -9,7 +9,7 @@
     <string name="radial_wheel_mic_mute">Silenciar</string>
     <string name="radial_wheel_mic_unmute">Ativar\nmic</string>
     <string name="radial_wheel_save_clip">Salvar clipe</string>
-    <string name="radial_wheel_disconnect">Desconectar</string>
+    <string name="radial_wheel_disconnect">Sair</string>
     <string name="radial_wheel_cancel">Cancelar</string>
     <string name="radial_wheel_release_to_run">Solte Start</string>
     <string name="radial_wheel_flick_hint">Mova o analógico ou o direcional</string>
@@ -22,7 +22,7 @@
     <string name="hud_style_detailed">Detalhado</string>
     <string name="hud_style_classic">Clássico</string>
     <string name="hud_metrics_heading">Métricas visíveis</string>
-    <string name="hud_metric_fps">FPS</string>
+    <string name="hud_metric_fps">fps</string>
     <string name="hud_metric_decode">Tempo de decodificação (ms)</string>
     <string name="hud_metric_bitrate">Taxa de bits</string>
     <string name="hud_metric_rtt_loss">RTT e perda de quadros</string>
@@ -49,8 +49,8 @@
     <string name="radial_wheel_unavailable">Indisponível</string>
     <string name="wheel_places_title">Posições da roda</string>
     <string name="wheel_places_summary">Escolha o que fica em cada uma das oito posições: uma ação da roda, um atalho integrado como Alt+Tab, um bloco da Central de controle, um atalho salvo ou nada.</string>
-    <string name="wheel_places_help">Selecione uma posição e escolha o que ela executa. Desconectar e Encerrar jogo sempre fazem antes uma contagem de dois segundos, para você ainda poder cancelar.</string>
-    <string name="wheel_places_last_way_out">A roda sempre mantém uma posição para a Central de controle ou Desconectar.</string>
+    <string name="wheel_places_help">Selecione uma posição e escolha o que ela executa. Sair e Encerrar jogo sempre fazem antes uma contagem de dois segundos, para você ainda poder cancelar.</string>
+    <string name="wheel_places_last_way_out">A roda sempre mantém uma posição para a Central de controle ou Sair.</string>
     <string name="wheel_places_windows">Sugestão para Windows</string>
     <string name="wheel_places_actions">Ações da roda</string>
     <string name="wheel_places_built_in">Atalhos integrados</string>
