@@ -112,6 +112,9 @@ struct StreamCfg {
     /// The game renders this many frames a second, fewer than the stream's `fps`, and the host
     /// sends no repeats: each picture still gets one stream frame's share of the bitrate.
     source_fps: Option<u32>,
+    /// How much of a stream frame's share each picture of such a game gets, percent: up to 200
+    /// (`stream_policy::BitrateShare`).
+    raise_pct: u32,
     /// The client's route is Wi-Fi (`clientWireless`): route pacing keeps twice the bitrate.
     wireless: bool,
     /// `link_rate_adaptation` (on by default).
@@ -139,6 +142,7 @@ impl Default for StreamCfg {
             height: 1080,
             fps: 60,
             source_fps: None,
+            raise_pct: 100,
             wireless: false,
             link_rate: true,
             congestion: false,
@@ -296,7 +300,16 @@ impl Cc {
         (video(floor), video(ceiling))
     }
 
-    fn tick(&mut self, now_us: u64, rtt: Duration, period: Duration, source: Option<f64>) {
+    fn tick(
+        &mut self,
+        now_us: u64,
+        rtt: Duration,
+        period: Duration,
+        source: Option<f64>,
+        applied_kbps: u32,
+    ) {
+        self.cc
+            .set_applied(now_us, self.budget.video_bps(applied_kbps, FEC, period));
         let decision = self.cc.tick(now_us, rtt, FEC as u32, source);
         let (budget, floor, ceiling) = (self.budget, self.floor_kbps, self.ceiling_kbps);
         self.wanted = decision.video_bps.map(|bps| {
@@ -387,7 +400,7 @@ fn simulate(sc: &Scenario) -> Trace {
             let idr = std::mem::take(&mut keyframe_due);
             let repair = !idr && std::mem::take(&mut repair_due);
             let budget = |kbps: u32| u64::from(kbps) * 125 * period.as_micros() as u64 / 1_000_000;
-            let allowance = budget(encoder_kbps);
+            let allowance = budget(encoder_kbps) * u64::from(sc.stream.raise_pct) / 100;
             let need = budget(phase.need_kbps);
             let jitter = sc.stream.size_jitter_pct;
             let scale = 100 + rng.below(u64::from(2 * jitter) + 1) - u64::from(jitter);
@@ -580,7 +593,7 @@ fn simulate(sc: &Scenario) -> Trace {
             }
             let mut wanted = limited.unwrap_or(requested);
             if let Some(c) = cc.as_mut() {
-                c.tick(now_us, rtt, period, busy.source_share());
+                c.tick(now_us, rtt, period, busy.source_share(), encoder_kbps);
                 if let Some(change) = c.cc.take_change() {
                     if matches!(
                         change.kind,

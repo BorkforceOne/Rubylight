@@ -116,9 +116,13 @@ impl Congestion {
         match self.state {
             RateState::Hold => {}
             RateState::Increase => {
-                let limit = acked
-                    .filter(|_| self.source.is_none())
-                    .map(|a| APP_LIMITED * a as f64 + 10_000.);
+                let limit = if self.source.is_some() {
+                    self.applied
+                        .back()
+                        .map(|&(_, bps)| APP_LIMITED * bps as f64)
+                } else {
+                    acked.map(|a| APP_LIMITED * a as f64 + 10_000.)
+                };
                 if limit.is_some_and(|limit| self.delay_bps >= limit) {
                     return;
                 }
@@ -146,8 +150,9 @@ impl Congestion {
                     .is_none_or(|at| now_us.saturating_sub(at) >= rtt_us);
                 if let (true, Some(acked)) = (due, acked) {
                     let from = self.target_bps();
-                    // A source with this share of the frames sends that share of the rate.
-                    let aimed = DECREASE_FACTOR * acked as f64 / self.source.unwrap_or(1.);
+                    // A source that sends this share of its bitrate needs that much more of it.
+                    let share = self.source_share().unwrap_or(1.);
+                    let aimed = DECREASE_FACTOR * acked as f64 / share;
                     if aimed < self.delay_bps {
                         self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
                         self.delay_bps = self.delay_bps.max(self.min_bps as f64);

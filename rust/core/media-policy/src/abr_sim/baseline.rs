@@ -141,5 +141,12 @@ mod tests {
         assert!(delay.queue_p95_ms * 2 < on.queue_p95_ms, "{on:?} {delay:?}");
         assert!(delay.lost_10min < on.lost_10min, "{on:?} {delay:?}");
         assert!(delay.mean_kbps * 20 > on.mean_kbps * 17, "{on:?} {delay:?}");
+        // A game at half the stream's rate that sends the whole bitrate is no exception.
+        let raised = by_name("raised_wall_congestion");
+        assert!(raised.cuts >= 1, "{raised:?}");
+        assert!(
+            raised.queue_p95_ms * 2 < on.queue_p95_ms * 3,
+            "{on:?} {raised:?}"
+        );
     }
 }

@@ -266,6 +266,7 @@ impl Control {
         let period = crate::reconfigure::Mode::of(stream).period();
         let (min, max) = Self::bounds(&budget, floor, ceiling, 20, period);
         let mut cc = Congestion::new(min, max);
+        cc.set_constant_fill(budget.pyrowave_records.is_some());
         cc.set_frame_period(period);
         Self {
             cc: Some(cc),
@@ -460,8 +461,8 @@ impl Control {
         true
     }
 
-    /// Runs the rate control; `source` is [`Congestion::tick`]'s. Returns the pace to apply,
-    /// bps (`None`: the host's own).
+    /// Runs the rate control; `source` is [`Congestion::tick`]'s, `applied_kbps` the bitrate the
+    /// encoder runs at. Returns the pace to apply, bps (`None`: the host's own).
     /// Before the client's first valid report it applies nothing at all: no
     /// limit (`wanted` stays `None`, so [`Self::combine`] follows only the
     /// link-rate controller) and no pace, whatever mode armed it.
@@ -472,6 +473,7 @@ impl Control {
         fec: usize,
         period: Duration,
         source: Option<f64>,
+        applied_kbps: u32,
     ) -> Option<u64> {
         if !self.feedback_seen {
             self.wanted = None;
@@ -483,6 +485,7 @@ impl Control {
         let (min, max) = Self::bounds(budget, self.floor_kbps, self.ceiling_kbps, fec, period);
         cc.set_bounds(min, max);
         cc.set_frame_period(period);
+        cc.set_applied(now_us, budget.video_bps(applied_kbps, fec, period));
         let decision = cc.tick(now_us, rtt, fec.min(u32::MAX as usize) as u32, source);
         let (ceiling, floor) = (self.ceiling_kbps, self.floor_kbps);
         self.wanted = decision.video_bps.map(|bps| {

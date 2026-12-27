@@ -30,6 +30,7 @@ pub(super) fn all() -> Vec<Scenario> {
         light_stalls_congestion(),
         wifi_wall(),
         wifi_wall_congestion(),
+        raised_wall_congestion(),
     ]
 }
 
@@ -413,5 +414,16 @@ fn wifi_wall_congestion() -> Scenario {
     sc.name = "wifi_wall_congestion";
     sc.stream.congestion = true;
     sc.stream.feedback_ms = 5;
+    sc
+}
+
+/// The same narrow link under a 60 fps game on a 120 fps stream whose pictures get twice a
+/// stream frame's bits: it sends its whole bitrate, and the link carries less.
+fn raised_wall_congestion() -> Scenario {
+    let mut sc = wifi_wall_congestion();
+    sc.name = "raised_wall_congestion";
+    sc.stream.fps = 120;
+    sc.stream.source_fps = Some(60);
+    sc.stream.raise_pct = 200;
     sc
 }

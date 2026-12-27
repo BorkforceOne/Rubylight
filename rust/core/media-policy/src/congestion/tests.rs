@@ -89,7 +89,8 @@ struct Source {
     /// It renders only every `every`-th frame of the stream: each still gets one stream frame's
     /// share of the target.
     every: u64,
-    /// How much of that share a frame fills.
+    /// How much of that share a frame fills: over 100 for a game whose pictures get the bits it
+    /// leaves unused.
     fill_percent: u64,
 }
 
@@ -164,6 +165,7 @@ fn run_source(
             // Its frames are full unless the picture needs less than the target.
             let full = decision.video_bps.unwrap_or(max_bps) <= source.content_bps;
             let share = full.then_some(1. / source.every as f64);
+            cc.set_applied(now, decision.video_bps.unwrap_or(max_bps));
             decision = cc.tick(now, Duration::from_millis(10), 20, share);
             targets.push((now, decision.video_bps.unwrap_or(max_bps)));
             next_tick += 20_000;
@@ -357,6 +359,19 @@ fn report(
     source: Option<f64>,
     lost: impl Fn(u64) -> bool,
 ) {
+    let applied = cc.target_bps();
+    report_at(cc, now, packets, source, applied, lost);
+}
+
+/// The same while the encoder runs at `applied`, whatever the controller's target.
+fn report_at(
+    cc: &mut Congestion,
+    now: &mut u64,
+    packets: u64,
+    source: Option<f64>,
+    applied: u64,
+    lost: impl Fn(u64) -> bool,
+) {
     let packets: Vec<_> = (0..packets)
         .map(|i| PacketResult {
             sent_us: *now + i * 400,
@@ -372,6 +387,7 @@ fn report(
         skipped: 0,
     };
     cc.on_feedback(*now, feedback, 20 + 2 * packets.len());
+    cc.set_applied(*now, applied);
     cc.tick(*now, Duration::from_millis(10), 0, source);
 }
 
@@ -431,10 +447,11 @@ fn separate_bursts_in_a_light_picture_never_cut() {
 fn a_held_cut_is_forgotten_when_the_picture_gets_busy() {
     let mut cc = Congestion::new(2_000_000, 40_000_000);
     let mut now = 0;
-    for tick in 0..30 {
+    // Long enough for several holds: the growth since the last one does not hide them.
+    for tick in 0..45 {
         report(&mut cc, &mut now, 20, None, |i| tick >= 20 && i % 3 == 0);
     }
-    assert!(cc.counters().loss_held >= 1, "{:?}", cc.counters());
+    assert!(cc.counters().loss_held >= 3, "{:?}", cc.counters());
     // A game at half the stream's rate: 20 Mbps, then a burst of loss.
     for _ in 0..25 {
         report(&mut cc, &mut now, 89, Some(0.5), |_| false);
@@ -444,6 +461,57 @@ fn a_held_cut_is_forgotten_when_the_picture_gets_busy() {
         report(&mut cc, &mut now, 89, Some(0.5), |_| true);
     }
     assert!(cc.target_bps() > 34_000_000, "{}", cc.target_bps());
+}
+
+/// While link-rate control holds the bitrate down, this controller's target stays in reach of it:
+/// the next cut then lowers what is sent at once.
+#[test]
+fn the_target_does_not_run_ahead_of_a_bitrate_something_else_holds() {
+    let mut cc = Congestion::new(2_000_000, 100_000_000);
+    cc.delay_bps = 10_000_000.;
+    let mut now = 0;
+    for _ in 0..700 {
+        report_at(&mut cc, &mut now, 89, Some(1.), 20_000_000, |_| false);
+    }
+    let target = cc.target_bps();
+    assert!((28_000_000..=30_000_000).contains(&target), "{target}");
+}
+
+/// PyroWave fills the same share at any bitrate, so that share is what a cut has to allow for.
+/// H.26x frames get fuller as the bitrate drops and are read as full.
+#[test]
+fn a_constant_fill_counts_towards_the_source_share() {
+    let max = 80_000_000;
+    let sparse = Source {
+        fill_percent: 58,
+        ..FULL
+    };
+    for (constant, expected) in [(false, 1.), (true, 0.58)] {
+        let mut cc = Congestion::new(2_000_000, max);
+        cc.set_constant_fill(constant);
+        run_source(&mut cc, &mut Link::new(300e6), 0, 2_000_000, max, sparse);
+        let share = cc.source_share().expect("busy");
+        assert!((share - expected).abs() < 0.05, "{constant}: {share}");
+    }
+}
+
+/// A game at half the stream's rate whose pictures get twice the bits sends its whole bitrate:
+/// a link that carries less brings the rate down to it as for any other stream.
+#[test]
+fn a_slow_source_that_sends_the_whole_bitrate_is_cut_to_the_link() {
+    let max = 40_000_000;
+    let mut cc = Congestion::new(2_000_000, max);
+    let mut link = Link::new(25e6);
+    let raised = Source {
+        every: 2,
+        fill_percent: 200,
+        ..FULL
+    };
+    run_source(&mut cc, &mut link, 0, 5_000_000, max, raised);
+    assert!(cc.counters().overuse_cuts >= 1, "{:?}", cc.counters());
+    let settled = run_source(&mut cc, &mut link, 5_000_000, 10_000_000, max, raised);
+    let mean = mean_after(&settled.targets, 5_000_000);
+    assert!((15e6..26e6).contains(&mean), "{mean} {:?}", cc.counters());
 }
 
 /// A PyroWave game fills about 58 % of its frame budget whatever the bitrate: after a cut the
@@ -707,7 +775,7 @@ fn the_ceiling_converts_back_to_the_requested_bitrate() {
     let mut c = Control::new(&stream, true, 0, false);
     let period = crate::reconfigure::Mode::of(&stream).period();
     // No feedback: no limit and no pace.
-    assert_eq!(c.tick(0, Duration::ZERO, 20, period, None), None);
+    assert_eq!(c.tick(0, Duration::ZERO, 20, period, None, 20_000), None);
     assert_eq!(c.wanted(), None);
     let budget = crate::adaptive_bitrate::WireBudget::of(&stream);
     let (_, max) = Control::bounds(&budget, FLOOR_KBPS, 20_000, 20, period);
@@ -732,7 +800,14 @@ fn an_armed_controller_applies_nothing_until_feedback_arrives() {
     assert!(!c.feedback_seen());
     assert_eq!(c.snapshot(0)["feedback_seen"], false);
     assert_eq!(
-        c.tick(1_000_000, Duration::from_millis(10), 20, period, None),
+        c.tick(
+            1_000_000,
+            Duration::from_millis(10),
+            20,
+            period,
+            None,
+            20_000
+        ),
         None
     );
     assert_eq!(c.wanted(), None);
@@ -760,7 +835,14 @@ fn an_armed_controller_applies_nothing_until_feedback_arrives() {
     assert!(!c.on_report(&ledger, 20_000, &[1, 2, 3]));
     assert!(!c.feedback_seen());
     assert_eq!(
-        c.tick(2_000_000, Duration::from_millis(10), 20, period, None),
+        c.tick(
+            2_000_000,
+            Duration::from_millis(10),
+            20,
+            period,
+            None,
+            20_000
+        ),
         None
     );
     assert_eq!(c.wanted(), None);
@@ -1378,6 +1460,14 @@ fn bottleneck_pacing_expires_when_clean_and_clears_on_stale_feedback() {
         "still paced for the old link: {:?}",
         clean.last.pace_bps
     );
+    // On a link no probe can fill, the estimate expires while the rate is still limited ...
+    let mut fast = Congestion::new(2_000_000, max);
+    let mut wide = Link::new(20e6);
+    run(&mut fast, &mut wide, 0, 10, max);
+    wide.bps = 4e9;
+    let expired = run(&mut fast, &mut wide, 10_000_000, 6, max);
+    assert!(expired.last.video_bps.is_some());
+    assert_eq!(expired.last.pace_bps, None);
     // ... and once the rate is back at the request nothing is paced at all.
     let restored = run(&mut cc, &mut link, 16_000_000, 34, max);
     assert_eq!(restored.last, Decision::default());

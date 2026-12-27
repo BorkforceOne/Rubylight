@@ -37,11 +37,11 @@
 //!
 //! The rate starts at the requested one, so a link that carries the stream never sees it change.
 //!
-//! **Slower sources.** The encoder budgets each frame at the stream's rate, so a 60 fps game on
-//! a 120 fps stream sends half its bitrate and can never send more. While its frames are full,
-//! what the client received is read against the share of the frames it sends
-//! ([`Congestion::tick`]'s `source`): a cut lands where the link carries what it sends, and the
-//! rate grows back to the request.
+//! **Slower sources.** Each picture gets one stream period's bits, up to twice that when the
+//! game leaves some unused (`stream_policy::BitrateShare`), so a 60 fps game on a 120 fps stream
+//! sends between half its bitrate and all of it. While its frames are full, what the client
+//! received is read against the share of the bitrate it sends (`source_share`): a
+//! cut lands where the link carries what it sends, and the rate grows back to the request.
 //!
 //! **Pacing.** A group the sender put out faster than it arrived ([`BOTTLENECK_RATIO`]) shows
 //! the bottleneck's rate. Once [`PACE_SAMPLES`] such groups came within [`PACE_WINDOW_US`] and
@@ -93,13 +93,17 @@ const FORGET_CAPACITY: f64 = 1.15;
 /// "Near" the capacity: the stream sends this share of it. An encoder fills 80 to 90 % of its
 /// rate, so the rate itself is then within a tenth of the capacity.
 const NEAR_CAPACITY: f64 = 0.75;
-/// A light picture's rate grows only while the client receives at least this share of it, plus
-/// 10 kbps: it sends little, and a rate far above what is sent proves nothing. The frames of a
-/// busy source follow the rate, filled or not (a PyroWave game fills 58 % of its budget).
+/// The rate grows to at most this many times what is in use: what the client receives (plus
+/// 10 kbps) for a light picture, which sends little whatever the rate, or the bitrate the encoder
+/// runs at for a busy source, which link-rate control may hold far below this controller's. A
+/// busy source is not held to what it sends: a PyroWave game fills 58 % of its budget at any rate.
 const APP_LIMITED: f64 = 1.5;
 /// The least share of the stream's frames a source is taken to send: a film at 24 fps on the
 /// fastest stream (480 fps) sends 0.05.
 const MIN_SOURCE_SHARE: f64 = 0.04;
+/// How long the applied rates are kept: the received window, a report's delay and a slow round
+/// trip.
+const APPLIED_KEPT_US: u64 = 2_000_000;
 /// The window the received rate is measured over.
 pub const ACKED_WINDOW_US: u64 = 500_000;
 /// Every packet of a window waited at least this long in a queue: the queue stands, and the
@@ -127,8 +131,8 @@ pub const LOSS_MIN_PACKETS: u64 = 100;
 /// The least time between two loss cuts (plus a round trip).
 pub const LOSS_CUT_GAP_US: u64 = 300_000;
 /// How long a held loss cut counts as made: while the picture stays light, the next one starts
-/// from where it would have left the rate, grown back meanwhile as a made cut is, so loss that
-/// goes on ends in a cut that lowers what is sent.
+/// from where it would have left the rate plus [`MULTIPLICATIVE_INCREASE`] a second since. Loss
+/// that goes on ends in a cut that lowers what is sent, bursts far apart do not.
 pub const LOSS_HELD_US: u64 = 10_000_000;
 /// Without feedback for this long the controller lets go: the rate returns to the request.
 pub const STALE_US: u64 = 500_000;
@@ -305,6 +309,10 @@ pub struct Congestion {
     overuse_since: Option<u64>,
     /// [`Congestion::tick`]'s `source`.
     source: Option<f64>,
+    /// The wire rate the encoder's bitrate allowed, by time ([`Congestion::set_applied`]).
+    applied: VecDeque<(u64, u64)>,
+    /// See [`Congestion::set_constant_fill`].
+    constant_fill: bool,
     last_loss_cut: Option<u64>,
     /// The last held loss cut: when, and the rate it would have left.
     held_loss: Option<(u64, f64)>,
@@ -356,6 +364,8 @@ impl Congestion {
             last_decrease: None,
             overuse_since: None,
             source: None,
+            applied: VecDeque::new(),
+            constant_fill: false,
             last_loss_cut: None,
             held_loss: None,
             loss_fence_us: None,
@@ -660,6 +670,51 @@ impl Congestion {
         let spans = last.arrival.saturating_sub(oldest.arrival) >= window_us / 2;
         let falling = last.least_queue.saturating_add(QUEUE_FALLING_US) < oldest.least_queue;
         if spans && !falling { least } else { 0 }
+    }
+
+    /// The video wire rate of the bitrate the encoder runs at now, whoever set it. Call before
+    /// each [`Self::tick`].
+    pub fn set_applied(&mut self, now_us: u64, bps: u64) {
+        self.applied.push_back((now_us, bps));
+        while self
+            .applied
+            .front()
+            .is_some_and(|(at, _)| at.saturating_add(APPLIED_KEPT_US) < now_us)
+        {
+            self.applied.pop_front();
+        }
+    }
+
+    /// The encoder fills the same share of its bitrate at any bitrate, as PyroWave does. Others
+    /// fill more of a lower one.
+    pub fn set_constant_fill(&mut self, constant: bool) {
+        self.constant_fill = constant;
+    }
+
+    /// The share of its bitrate a busy source sends: what the reports of [`ACKED_WINDOW_US`]
+    /// say it sent over what the bitrate allowed while it did, so a cut moves both. At least the
+    /// share of the stream's frames it renders, unless the fill is constant: frames that are not
+    /// quite full get fuller as the bitrate drops.
+    fn source_share(&self) -> Option<f64> {
+        let frames = self.source?;
+        let measured = || {
+            let sent_in = self.acked.front()?.last_send..=self.acked.back()?.last_send;
+            let (ticks, allowed) = self
+                .applied
+                .iter()
+                .filter(|(at, _)| sent_in.contains(at))
+                .fold((0u32, 0f64), |(ticks, sum), (_, bps)| {
+                    (ticks + 1, sum + *bps as f64)
+                });
+            let sent = self.sent_bps()? as f64;
+            (allowed > 0.).then(|| sent * f64::from(ticks) / allowed)
+        };
+        let least = if self.constant_fill {
+            MIN_SOURCE_SHARE
+        } else {
+            frames
+        };
+        Some(measured().map_or(frames, |share: f64| share.clamp(least, 1.)))
     }
 
     /// Whether the host sent far less than it may although its source is not a slow game: a
