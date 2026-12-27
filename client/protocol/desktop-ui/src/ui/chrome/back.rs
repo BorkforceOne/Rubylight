@@ -53,6 +53,53 @@ impl Launcher {
         self.back_takes_a_line(&ctx)
     }
 
+    /// A finger moved in from the window's left edge goes back, as everywhere on an iPhone or iPad. `covered`
+    /// says that something over the page has the touches.
+    pub(in crate::ui) fn swipe_back(&mut self, ctx: &egui::Context, covered: bool) {
+        const EDGE: f32 = 24.0;
+        const FAR: f32 = 60.0;
+        let section = self.section_over_list();
+        let leads_back = section || self.has_back(ctx);
+        if !self.ios || covered || !matches!(self.dialog, Dialog::None) || !leads_back {
+            self.edge_finger = None;
+            return;
+        }
+        let edge = ctx.content_rect().left() + EDGE;
+        let touches: Vec<_> = ctx.input(|i| {
+            let touch = |event: &egui::Event| match event {
+                egui::Event::Touch { id, phase, pos, .. } => Some((*id, *phase, *pos)),
+                _ => None,
+            };
+            i.events.iter().filter_map(touch).collect()
+        });
+        for (id, phase, pos) in touches {
+            if phase == egui::TouchPhase::Start {
+                // A second finger makes it something else.
+                let alone = self.edge_finger.is_none();
+                self.edge_finger = (alone && pos.x <= edge).then_some((id, pos));
+                continue;
+            }
+            let Some((_, from)) = self.edge_finger.filter(|(finger, _)| *finger == id) else {
+                continue;
+            };
+            let moved = pos - from;
+            match phase {
+                egui::TouchPhase::End => {
+                    self.edge_finger = None;
+                    // A settings section normally goes to its list. A link goes back to its source.
+                    if moved.x >= FAR
+                        && moved.x > 2.0 * moved.y.abs()
+                        && (!section || !self.escape_search())
+                    {
+                        self.back_pressed = true;
+                    }
+                }
+                egui::TouchPhase::Cancel => self.edge_finger = None,
+                _ => {}
+            }
+        }
+    }
+
     /// Whether this page has its way back on a line of its own under the bar.
     pub(in crate::ui) fn back_takes_a_line(&self, ctx: &egui::Context) -> bool {
         !self.tv
