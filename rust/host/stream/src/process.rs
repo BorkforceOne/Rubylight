@@ -57,6 +57,40 @@ fn imported_action(app: &App) -> Result<Option<butterpollo_session::library::Lau
         .map_err(Into::into)
 }
 
+/// Only claim the dedicated Steam installation, never a library root or a
+/// shared games folder passed along with a numeric Steam ID.
+fn numeric_steam_folder(app: &App, folder: &str) -> bool {
+    if !app.extra.contains_key("steam-install-dir")
+        || !Path::new(folder).is_absolute()
+        || butterpollo_session::network_path::refused(folder).is_some()
+        || folder
+            .split(['/', '\\'])
+            .any(|part| matches!(part, "." | ".."))
+    {
+        return false;
+    }
+    let key = |path: &str| {
+        let mut path = path.trim_end_matches(['/', '\\']).replace('\\', "/");
+        if cfg!(windows) {
+            path.make_ascii_lowercase();
+        }
+        path
+    };
+    let path = key(folder);
+    let Some((common, game)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let Some(library) = common.strip_suffix("/steamapps/common") else {
+        return false;
+    };
+    !game.trim().is_empty()
+        && !library.is_empty()
+        && app
+            .extra
+            .get("steam-library-path")
+            .is_none_or(|saved| saved.as_str().is_some_and(|root| key(root) == library))
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn steam_launch(app: &App) -> Result<bool> {
     Ok(butterpollo_win_io::process::steam_command(
@@ -606,16 +640,17 @@ impl RunningApp {
             .or_else(|| app.extra.get("launcher-install-dir"))
             .and_then(serde_json::Value::as_str)
             .filter(|folder| !folder.trim().is_empty())
-            .filter(|_| {
+            .filter(|folder| {
                 // A saved Steam ID may be a JSON number. The command only asks the
                 // client to start the game, so its job alone cannot close the game.
                 imported.is_some()
                     || (!app.cmd.trim().is_empty()
                         && app.extra.get("steam-id").is_some_and(|id| {
                             id.is_string()
-                                || id
+                                || (id
                                     .as_u64()
                                     .is_some_and(|id| (1..=u64::from(u32::MAX)).contains(&id))
+                                    && numeric_steam_folder(app, folder))
                         }))
             });
         #[cfg(target_os = "linux")]

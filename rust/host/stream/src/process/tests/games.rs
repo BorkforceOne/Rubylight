@@ -23,6 +23,7 @@ impl Folder {
     /// A program that runs for half a minute, copied here as `name`.
     fn program(&self, name: &str) -> PathBuf {
         let program = self.path.join(name);
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         #[cfg(windows)]
         {
             let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -131,8 +132,9 @@ fn quitting_closes_a_store_game_that_appeared_since_the_last_look() {
 #[test]
 fn quitting_a_numeric_steam_id_closes_only_the_new_game_after_the_command_exits() {
     let mut folder = Folder::new();
-    let program = folder.program("game.exe");
-    let launcher = folder.program("steam.exe");
+    let program = folder.program("steamapps/common/Sample/game.exe");
+    let launcher = folder.program("steamapps/common/Sample/steam.exe");
+    let beside = folder.program("steamapps/common/Sibling/game.exe");
     let old = folder.start(&program);
     let path = butterpollo_win_io::process::image_path(old).unwrap();
     let (own, _) = path.rsplit_once(['/', '\\']).unwrap();
@@ -152,11 +154,55 @@ fn quitting_a_numeric_steam_id_closes_only_the_new_game_after_the_command_exits(
         .wait(Duration::from_secs(5))
         .unwrap();
     let steam = folder.start(&launcher);
+    let sibling = folder.start(&beside);
     let game = folder.start(&program);
     running.stop();
     assert!(folder.ends_within(game, Duration::from_secs(5)));
     assert!(!folder.ends_within(old, Duration::ZERO));
     assert!(!folder.ends_within(steam, Duration::ZERO));
+    assert!(!folder.ends_within(sibling, Duration::ZERO));
+}
+
+#[test]
+fn numeric_steam_tracking_requires_one_game_in_the_saved_library() {
+    let root = std::env::temp_dir();
+    let game = root.join("steamapps/common/Sample");
+    let mut app = App::desktop();
+    app.extra
+        .insert("steam-install-dir".into(), serde_json::json!(game));
+    app.extra
+        .insert("steam-library-path".into(), serde_json::json!(root));
+    assert!(numeric_steam_folder(&app, game.to_str().unwrap()));
+    for path in [
+        root.ancestors().last().unwrap().to_owned(),
+        root.join("Games"),
+        root.join("steamapps/common"),
+        root.join("steamapps/common/.."),
+        root.join("Other/steamapps/common/Sample"),
+        game.join("bin"),
+    ] {
+        assert!(
+            !numeric_steam_folder(&app, path.to_str().unwrap()),
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn quitting_a_numeric_steam_id_never_owns_the_common_folder() {
+    let mut folder = Folder::new();
+    let beside = folder.program("steamapps/common/Sibling/game.exe");
+    let app: App = serde_json::from_value(serde_json::json!({
+        "name": "Game", "cmd": "exit 0", "steam-id": 570,
+        "steam-install-dir": folder.path.join("steamapps/common"),
+        "elevated": butterpollo_win_io::process::user_environment().is_err()
+    }))
+    .unwrap();
+    let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
+    running.exit_timeout = Duration::ZERO;
+    let sibling = folder.start(&beside);
+    running.stop();
+    assert!(!folder.ends_within(sibling, Duration::from_millis(300)));
 }
 
 /// A ROM is installed in its emulator's folder, where other programs may live too.
