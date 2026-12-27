@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -118,6 +119,14 @@ public class KeyWalkTest {
             width = Math.round(window.screenWidthDp * density);
             height = Math.round(window.screenHeightDp * density);
             settle(screen);
+            // Advancing the main looper can run Home's settle timer before its real library worker
+            // has finished even the first read. Wait for the queued reads, then apply their UI posts.
+            if (screen instanceof DemoConsoleHome && screen.findViewById(R.id.console_loading).isShown()
+                    && screen.<RecyclerView>findViewById(R.id.console_list).getAdapter().getItemCount() == 0) {
+                ExecutorService worker = ReflectionHelpers.getField(screen, "worker");
+                worker.submit(() -> { }).get(5, TimeUnit.SECONDS);
+                settle(screen);
+            }
             // A page that still loads has nothing to stand on yet.
             for (int i = 0; i < 40 && empty(stop(screen)); i++) {
                 Thread.sleep(25);
