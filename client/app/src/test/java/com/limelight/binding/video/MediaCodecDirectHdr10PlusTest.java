@@ -282,6 +282,12 @@ public class MediaCodecDirectHdr10PlusTest {
             assertEquals(2, FakeCodec.parameters.size());
             assertArrayEquals(HDR10_PLUS_T35_B,
                     FakeCodec.parameters.get(1).getByteArray(MediaCodec.PARAMETER_KEY_HDR10_PLUS_INFO));
+
+            // The PC stops measuring: frames without metadata are static HDR10.
+            byte[] slice = java.util.Arrays.copyOfRange(auB, auB.length - 6, auB.length);
+            MediaCodecHdrControl.noteDirectHdr10Plus(renderer, null, slice, slice.length);
+            assertEquals(2, FakeCodec.parameters.size());
+            assertFalse(MediaCodecHdrControl.directPassesHdr10Plus(renderer));
         }
     }
 
