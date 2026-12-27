@@ -63,7 +63,11 @@ fn listed(app: &App) -> anyhow::Result<Value> {
 
 pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     // A library another program changed on disk is what the console lists and changes.
-    h.reload_apps();
+    if method == "POST" && matches!(path, "/api/apps" | "/api/apps/delete" | "/api/apps/reorder") {
+        h.reload_apps_for_edit();
+    } else {
+        h.reload_apps();
+    }
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     Ok(match (method, path) {
         ("GET", "/api/apps") => {

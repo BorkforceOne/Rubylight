@@ -29,6 +29,20 @@ impl super::Host {
         Ok(())
     }
 
+    /// Recheck a failed read before an explicit edit. Fixing a single byte can
+    /// leave both file size and modification time unchanged. Polls still skip
+    /// the damaged file, and the save guard stays in force until a read succeeds.
+    pub fn reload_apps_for_edit(&self) {
+        {
+            let _apps = self.apps.write().unwrap();
+            let mut stamp = self.apps_stamp.lock().unwrap();
+            if stamp.is_some() && self.apps_reload_failed_for(*stamp).is_some() {
+                *stamp = None;
+            }
+        }
+        self.reload_apps();
+    }
+
     /// Changes the library's app `uuid` with `change` and saves the library, as one save in the
     /// console does. The app stays its sync's: a sync writes only its own fields.
     pub fn change_app<T>(
@@ -36,8 +50,7 @@ impl super::Host {
         uuid: &str,
         change: impl FnOnce(&mut App) -> Result<T>,
     ) -> Result<T> {
-        // The save builds on what another program wrote to the library since.
-        self.reload_apps();
+        self.reload_apps_for_edit();
         let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
         let mut next = apps.clone();
         let app = next

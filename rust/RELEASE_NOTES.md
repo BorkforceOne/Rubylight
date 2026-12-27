@@ -48,6 +48,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 **Library, input and settings**
 
 - Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.
+- After you fixed a typo in `apps.json`, the console could still reject a save if the file size and timestamp stayed the same. Saving now checks the file again and preserves unreadable edits.
 - A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.
 - Quick swipes could make the pointer jump in Steam Input’s trackball mode. The virtual Steam Controller now sends reports on a 4 ms timer. A button or touch change normally waits for the next tick. Several changes at once can take longer because each goes out on a separate tick. On Windows, install the updated gamepad driver.
 - A keyboard or mouse could stop responding after a driver update. Rubylight checks again if Windows adds devices while it reads the list.

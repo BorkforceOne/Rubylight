@@ -863,12 +863,21 @@ fn a_library_file_that_cannot_be_read_is_never_saved_over() {
             .iter()
             .any(|a| a["uuid"] == "first" && a["cmd"] == "")
     );
-    // Corrected, the next save builds on it.
-    std::fs::write(
-        &f.host.apps_path,
-        br#"{"apps":[{"name":"First","uuid":"first"},{"name":"By hand","uuid":"hand"}]}"#,
-    )
-    .unwrap();
+    // A one-byte correction can keep both the size and the filesystem timestamp.
+    let stamp = std::fs::metadata(&f.host.apps_path)
+        .unwrap()
+        .modified()
+        .unwrap();
+    let repaired =
+        br#"{"apps":[{"name":"First","uuid":"first"},{"name":"By hand","uuid":"hand"}]}"#;
+    assert_eq!(edited.len(), repaired.len());
+    std::fs::write(&f.host.apps_path, repaired).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&f.host.apps_path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
     post(
         "/api/apps",
         json!({"name": "First", "uuid": "first", "cmd": "a.exe"}),
