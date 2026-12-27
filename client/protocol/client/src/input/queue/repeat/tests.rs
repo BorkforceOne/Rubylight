@@ -760,7 +760,6 @@ fn touch_pen_and_haptics_keep_their_messages() {
     for channel in [
         channel::KEYBOARD,
         channel::MOUSE,
-        channel::UTF8,
         0x10,
         0x1F,
         0x20,

@@ -609,7 +609,7 @@ fn entry_channel(entry: &Entry) -> u8 {
             channel::MOUSE
         }
         Entry::Motion { number, .. } => channel::SENSOR_BASE + *number,
-        Entry::Text(_) => channel::UTF8,
+        Entry::Text(_) => channel::KEYBOARD,
     }
 }
 
