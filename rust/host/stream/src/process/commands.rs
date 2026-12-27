@@ -269,7 +269,11 @@ pub fn exit_timeout(app: &App, config: &butterpollo_config::config::Config) -> D
     let seconds = app
         .extra
         .get("exit-timeout")
-        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_str()?.trim().parse().ok())
+        })
         .unwrap_or_else(|| config.integer("exit_timeout", 10).max(0) as u64);
     if seconds > 300 {
         tracing::warn!(app = %app.name, seconds, "exit timeout above 300 s; the app gets 300 s to close");

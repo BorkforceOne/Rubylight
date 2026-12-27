@@ -123,13 +123,36 @@ async fn close_game_needs_host_control_and_ends_the_game() {
 
 #[tokio::test]
 async fn targeted_quit_checks_host_control_and_the_same_running_game() {
+    use butterpollo_win_io::process::{creation_time, suspend::alive};
     let s = Setup::new();
+    // Closing a session is not proof that the program it started has exited.
+    {
+        let mut apps = s.host().apps.write().unwrap();
+        let app = &mut apps[0];
+        app.name = "Quit fixture".into();
+        app.extra.insert("exit-timeout".into(), json!("0"));
+        #[cfg(windows)]
+        {
+            let root = std::env::var("SystemRoot").unwrap();
+            app.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            app.cmd = "exec sleep 30".into();
+        }
+    }
     let _stream = s.streaming();
-    let (id, generation) = {
+    let (id, generation, pid) = {
         let game = s.host().current_app.lock().unwrap();
         let game = game.as_ref().unwrap();
-        (game.id, game.generation.clone())
+        (
+            game.id,
+            game.generation.clone(),
+            game.child.as_ref().unwrap().pid,
+        )
     };
+    let started = creation_time(pid);
+    assert_ne!(started, 0);
     let path = format!("{PREFIX}/session/quit-game");
     let call = |body: String| {
         send(
@@ -156,10 +179,18 @@ async fn targeted_quit_checks_host_control_and_the_same_running_game() {
     call(body(1)).await.assert_error(409, "no_session");
     assert_eq!(s.state(), SessionState::Streaming);
     assert!(s.game_running());
+    assert!(alive(pid, started), "a rejected quit stopped the game");
     let closed = call(body(0)).await.session();
     assert_eq!(closed.state, SessionState::Idle);
     assert!(!closed.game_running);
     assert_eq!(s.displays(), 0);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while alive(pid, started) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Quit reported success but the game kept running");
     call(body(0)).await.assert_error(409, "no_session");
 }
 

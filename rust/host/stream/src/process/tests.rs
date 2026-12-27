@@ -128,6 +128,20 @@ fn an_apps_exit_timeout_overrides_the_hosts_and_the_hosts_overrides_ten_seconds(
         Duration::ZERO,
         "0 ends the app at once"
     );
+    for (saved, expected) in [
+        ("0", 0),
+        (" 12 ", 12),
+        ("900", 300),
+        ("-1", 5),
+        ("", 5),
+        ("2s", 5),
+    ] {
+        assert_eq!(
+            exit_timeout(&app(serde_json::json!({"exit-timeout": saved})), &host),
+            Duration::from_secs(expected),
+            "legacy per-game timeout {saved:?}"
+        );
+    }
     assert_eq!(
         exit_timeout(&plain, &Config::parse("exit_timeout = 900\n").unwrap()),
         Duration::from_secs(300)
