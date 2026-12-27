@@ -7,6 +7,11 @@
 #include "pyrowave_diagnostics.h"
 #include "pyrowave_frame_gen.h"
 
+// Optional extension in SDK patch 0008. Old prebuilts keep the public 1.0 path.
+extern "C" pyrowave_result pyrowave_decoder_decode_renderer_slot(
+    pyrowave_decoder, unsigned, const pyrowave_gpu_sync_operation *,
+    const pyrowave_gpu_buffers *) __attribute__((weak));
+
 namespace pyrowave_renderer {
 
 class Renderer {
@@ -412,6 +417,7 @@ private:
     std::mutex decodeQueueMutex;
     std::mutex renderQueueMutex;
     bool fragmentPath = false;
+    bool reuseFragmentViews = false;
     PresentationDiagnostics presentationDiagnostics;
     PacingDiagnostics pacingDiagnostics;
     uint64_t lastSizeCheckUs = 0;

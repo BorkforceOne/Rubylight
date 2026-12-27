@@ -3,6 +3,7 @@
 // PyroWave Vulkan instance/device creation, decoder setup, Y/Cb/Cr planes and teardown.
 
 #include "pyrowave_renderer_internal.h"
+#include <cstdlib>
 
 namespace pyrowave_renderer {
 
@@ -386,6 +387,14 @@ bool Renderer::createDecoder() {
         LOGE("pyrowave_decoder_create failed: %d", result);
         return false;
     }
+    // Slots never change planes during a decoder lifetime. Teardown retires
+    // both SDK objects before destroying the images, including on HDR changes.
+    static_assert(MAX_SLOTS <= 6);
+    reuseFragmentViews = fragmentPath && pyrowave_decoder_decode_renderer_slot &&
+                         !std::getenv("NIGHTJAR_PYROWAVE_DISABLE_VIEW_CACHE");
+    if (fragmentPath && !reuseFragmentViews)
+        LOGI("Wrapping fragment views per frame (%s)", pyrowave_decoder_decode_renderer_slot ?
+             "disabled by environment" : "SDK lacks renderer slot support");
     return true;
 }
 

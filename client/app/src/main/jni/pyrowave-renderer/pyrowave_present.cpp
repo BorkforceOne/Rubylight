@@ -218,7 +218,9 @@ bool Renderer::decodeFrame(int index, int64_t ptsUs, int64_t hostPresentationTim
     pyrowave_result result;
     {
         SubmissionDiagnostics::Stage timing(submissionDiagnostics, SubmissionDiagnostics::SDK);
-        result = pyrowave_decoder_decode_gpu_buffer(decoder, nullptr, &release, &buffers);
+        result = reuseFragmentViews ?
+            pyrowave_decoder_decode_renderer_slot(decoder, unsigned(index), &release, &buffers) :
+            pyrowave_decoder_decode_gpu_buffer(decoder, nullptr, &release, &buffers);
     }
     if (result != PYROWAVE_SUCCESS) {
         LOGE("pyrowave_decoder_decode_gpu_buffer failed: %d", result);
