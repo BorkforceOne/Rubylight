@@ -3,6 +3,15 @@
 use super::mouse_mode::{self, CursorMode};
 use super::*;
 
+/// Whether a session's controller input and feedback go to the PC.
+pub(super) fn sends_controllers_to_host(
+    audio_only: bool,
+    settings: &Settings,
+    role: AppRole,
+) -> bool {
+    !audio_only && sends_controllers(settings, role)
+}
+
 impl Streaming {
     /// The route toward the PC went away: a frozen picture is never silent. The notice stays
     /// until a network returns; `away`: the window is minimized or hidden.
@@ -254,10 +263,10 @@ impl Streaming {
             && self.settings.controller_audio
     }
 
-    /// Whether this session tells the host about controllers: not with Controllers off, and never
-    /// from a view-only remote monitor.
+    /// Whether this session tells the host about controllers: not with Controllers off, never
+    /// from a view-only remote monitor, and never in an audio-only stream.
     pub fn sends_controllers(&self) -> bool {
-        sends_controllers(&self.settings, self.facts.role)
+        sends_controllers_to_host(self.audio_only(), &self.settings, self.facts.role)
     }
 
     /// The notice that Controllers is Off while `connected` controllers are on this device: once a
@@ -351,25 +360,27 @@ impl Streaming {
                 }
             }
         }
-        for pad in &mut pads.pads {
-            // The gamepad number the PC knows the controller as (player 1 for each with One
-            // player), and none for a controller this host has no slot for.
-            let Some(sent_as) = pad.slot() else {
-                continue;
-            };
-            let sent_as = u16::from(sent_as);
-            let Some(audio) = &mut pad.audio else {
-                continue;
-            };
-            while let Some(packet) = audio.microphone_packet(sent_as) {
-                if let Err(error) = self
-                    .session
-                    .send(ClientMessage::ControllerMicrophone(packet))
-                {
-                    self.shared.notify(Notice::MicrophoneFailed(format!(
-                        "Controller microphone forwarding stopped: {error}"
-                    )));
-                    break;
+        if self.sends_controllers() {
+            for pad in &mut pads.pads {
+                // The gamepad number the PC knows the controller as (player 1 for each with One
+                // player), and none for a controller this host has no slot for.
+                let Some(sent_as) = pad.slot() else {
+                    continue;
+                };
+                let sent_as = u16::from(sent_as);
+                let Some(audio) = &mut pad.audio else {
+                    continue;
+                };
+                while let Some(packet) = audio.microphone_packet(sent_as) {
+                    if let Err(error) = self
+                        .session
+                        .send(ClientMessage::ControllerMicrophone(packet))
+                    {
+                        self.shared.notify(Notice::MicrophoneFailed(format!(
+                            "Controller microphone forwarding stopped: {error}"
+                        )));
+                        break;
+                    }
                 }
             }
         }
@@ -429,7 +440,9 @@ impl Streaming {
     /// go, unless they play on in the background.
     pub fn controllers_lost(&mut self, pads: &mut Gamepads) {
         self.guide_menu = false;
-        if !self.settings.background_controllers {
+        if self.audio_only() {
+            pads.clear_local_chords(self.curtain_down());
+        } else if !self.settings.background_controllers {
             pads.stop_rumble();
             self.session.input(|q| pads.release(q));
         } else {
@@ -1522,7 +1535,7 @@ impl Streaming {
         self.text_field.apply(window, self.menu_visible);
         self.raise_all_keys_with_pad_mask(pads.active_mask());
         // Split screen: these controllers played on under a menu the other side's drove.
-        if !self.split_pads_play() {
+        if !self.split_pads_play() && !self.audio_only() {
             self.session.input(|q| pads.release(q));
         }
         // The launch curtain's buttons keep the pointer until it lifts (`follow_curtain`), and

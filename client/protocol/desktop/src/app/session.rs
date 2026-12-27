@@ -269,7 +269,8 @@ impl App {
         }
         streaming.watch_microphone_busy(self.waker.clone());
         self.pads.prepare_audio(
-            settings.controllers
+            !streaming.audio_only()
+                && settings.controllers
                 && settings.controller_audio
                 && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor,
         );
@@ -289,7 +290,8 @@ impl App {
         ) {
             streaming.enable_adaptive_bitrate(true);
         }
-        if settings.controllers
+        if !streaming.audio_only()
+            && settings.controllers
             && streaming.facts.role != nightjar_core::http::AppRole::RemoteMonitor
         {
             self.pads.set_limit(streaming.facts.controller_limit);
@@ -2893,7 +2895,9 @@ impl App {
         if visible {
             self.pads.stop_rumble();
             streaming.raise_all_keys();
-            streaming.session.input(|q| self.pads.release(q));
+            if !streaming.audio_only() {
+                streaming.session.input(|q| self.pads.release(q));
+            }
             streaming.pause_deck_imu(&mut self.pads);
             streaming.set_radial_wheel_open(self.window, true);
         } else {

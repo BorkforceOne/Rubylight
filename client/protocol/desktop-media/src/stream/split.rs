@@ -385,7 +385,9 @@ impl Streaming {
         match pads {
             Some(pads) => {
                 self.raise_all_keys_with_pad_mask(pads.active_mask());
-                self.session.input(|q| pads.release(q));
+                if !self.audio_only() {
+                    self.session.input(|q| pads.release(q));
+                }
             }
             None => self.raise_all_keys(),
         }

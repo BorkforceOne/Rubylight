@@ -630,10 +630,12 @@ pub(crate) fn connect(
             settings.mute_audio,
         ),
         haptics_pcm: !cfg!(any(target_os = "ios", target_os = "tvos"))
+            && plan.audio_only.is_none()
             && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
         ps_speaker_pcm: !cfg!(any(target_os = "ios", target_os = "tvos"))
+            && plan.audio_only.is_none()
             && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
