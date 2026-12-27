@@ -12,6 +12,11 @@ const XBOX: (u16, u16) = (0x045e, 0x0b12);
 
 /// A virtual gamepad SDL reports with `vid:pid` and no path (so no busid).
 unsafe fn virtual_pad((vid, pid): (u16, u16)) -> SDL_JoystickID {
+    // SAFETY: the caller holds the SDL test lock.
+    unsafe { virtual_pad_with_buttons((vid, pid), SDL_GAMEPAD_BUTTON_COUNT.0 as u16) }
+}
+
+unsafe fn virtual_pad_with_buttons((vid, pid): (u16, u16), count: u16) -> SDL_JoystickID {
     // SAFETY: the caller holds the SDL test lock; the descriptor outlives the attach.
     unsafe {
         let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
@@ -20,8 +25,8 @@ unsafe fn virtual_pad((vid, pid): (u16, u16)) -> SDL_JoystickID {
         desc.vendor_id = vid;
         desc.product_id = pid;
         desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
-        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
-        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.nbuttons = count;
+        desc.button_mask = (1u32 << count) - 1;
         desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
         desc.name = c"Nightjar arbitration pad".as_ptr();
         let id = SDL_AttachVirtualJoystick(&desc);
@@ -1420,6 +1425,70 @@ fn steam_virtual_gamepad_guid_matches_even_when_usb_id_rewritten() {
         assert!(pads.pads[0].is_steam_virtual());
         pads.close_all();
         SDL_DetachVirtualJoystick(pad_id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
+#[test]
+fn steam_input_sc26_identity_reaches_automatic_without_inventing_native_controls() {
+    use nightjar_core::input::packets::{capability, magic};
+    use nightjar_policy::sc26_hid::{SC26_PUCK_PRODUCT_ID, VALVE_VENDOR_ID};
+    use rubylight_protocol::controller_identity::ControllerIdentity;
+
+    let arrival = |pads: &mut Gamepads, identity| {
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            feature_flags: 0x03,
+            ..Default::default()
+        });
+        queue.set_controller_identity(identity);
+        pads.announce_all(&mut queue);
+        let mut out = Vec::new();
+        queue.poll(std::time::Instant::now(), false, &mut out);
+        let mut sent = None;
+        for packet in out {
+            let data = packet.data;
+            if let Ok(id) = ControllerIdentity::decode(&data) {
+                sent = Some((id.vendor, id.product));
+            }
+            if data[4..8] == magic::CONTROLLER_ARRIVAL.to_le_bytes() {
+                assert_eq!(sent, identity.then_some(pads.pads[0].usb_id));
+                let caps = u16::from_le_bytes(data[10..12].try_into().unwrap());
+                let buttons = u32::from_le_bytes(data[12..16].try_into().unwrap());
+                return (data[9], caps, buttons);
+            }
+        }
+        panic!("no controller arrival");
+    };
+
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this thread, with the virtual pad detached before teardown.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        // Xbox layout through D-pad Right, without Share, paddles or touchpad click.
+        let id = virtual_pad_with_buttons(XBOX, SDL_GAMEPAD_BUTTON_MISC1.0 as u16);
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let pad = &mut pads.pads[0];
+        pad.steam_virtual = true;
+        pad.name = "Steam Controller".into();
+        let plain = arrival(&mut pads, true);
+        assert_ne!(plain.0, CTYPE_STEAM, "a name alone cannot identify the pad");
+        assert_eq!(plain.1, capability::ANALOG_TRIGGERS);
+        assert_eq!(plain.2 & (button::PADDLE1 | button::TOUCHPAD), 0);
+
+        // Steam's virtualgamepadinfo.txt can give SDL the real ID, but no extra inputs.
+        pads.pads[0].usb_id = (VALVE_VENDOR_ID, SC26_PUCK_PRODUCT_ID);
+        let launch = pads.launch_controllers(&Default::default(), &Default::default());
+        assert_eq!(launch.split(':').nth(1), Some("1"), "no ID at launch");
+        assert_eq!(arrival(&mut pads, false), plain);
+        assert_eq!(arrival(&mut pads, true), (CTYPE_STEAM, plain.1, plain.2));
+        pads.pads[0].mapping.connect_as = CTYPE_XBOX;
+        assert_eq!(arrival(&mut pads, true).0, CTYPE_XBOX);
+        pads.forced_ctype = CTYPE_PS;
+        assert_eq!(arrival(&mut pads, true).0, CTYPE_PS);
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }

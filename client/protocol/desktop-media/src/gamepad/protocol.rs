@@ -1468,6 +1468,16 @@ fn announce(
         return;
     }
     let (mut kind, supported, mut caps) = describe_with(pad, &pad.mapping, swap, forced_ctype);
+    // Steam Input can supply the physical ID behind an Xbox layout. Only the live arrival
+    // carries that ID: without it a Steam arrival can be mistaken for a Deck. Keep exactly
+    // the buttons and sensors SDL reported, even when the host recognizes the controller.
+    if queue.controller_identity()
+        && pad.is_steam_virtual()
+        && nightjar_policy::sc26_hid::is_sc26(pad.usb_id.0, pad.usb_id.1)
+        && pad.mapping.effective_connect_as(forced_ctype) == CTYPE_UNKNOWN
+    {
+        kind = CTYPE_STEAM;
+    }
     if !motion {
         caps &= !(capability::ACCEL | capability::GYRO);
     }

@@ -146,11 +146,21 @@ For a GameSir G8+ MFi, green **Xbox mode** uses direct USB input and rumble (kee
 
 Other controllers with GameSir's vendor number (`3537`) and the same kind of second USB interface, such as the Lenovo Legion G9 models, get no rumble commands until you ask for them. Connect the controller, open **Controller test**, choose **Try rumble** and allow Android's USB access request. Both motors run for half a second, then Nightjar asks whether you felt it. After **Yes**, controllers of that model also rumble in streams on this device. **Turn rumble off again** on the same page takes it back. After **No**, nothing changes. However the try ends, the text above the buttons says how: Android didn't ask for USB access, the controller disconnected, or Nightjar found no way to make it vibrate. A controller that comes back within three seconds is tried on by itself. Android may then ask for USB access a second time. Nightjar stops the motors when you leave the page or a stream ends, and the controller stops them itself after a quarter of a second without a new command.
 
-Nightjar 7.0 also includes direct HID support for the physical **Steam Controller (2026)** over USB (`28de:1302`) and its wireless puck (`28de:1304`) on both Android and desktop, forwarding dual capacitive trackpads, back grips, stick touch, gyro/accelerometer, firmware attributes, and host haptics and settings (`0x5504`, `0x5505`), while yielding cleanly when the controller or puck is forwarded over USB.
+#### Steam Controller (2026)
+
+Nightjar can read a **Steam Controller (2026)** directly over USB (`28de:1302`) and its wireless puck (`28de:1304`) on both Android and desktop, forwarding dual capacitive trackpads, back grips, stick touch, gyro/accelerometer, firmware attributes, and host haptics and settings (`0x5504`, `0x5505`), while yielding cleanly when the controller or puck is forwarded over USB.
 
 Nightjar reserves the controller's mouse and keyboard mode, gyro mode, Steam watchdog, wireless report format and trackpad click pressures on every connection. It forwards other settings from the PC. After a reset, Nightjar restores gamepad mode and the requested gyro mode. It refreshes gamepad mode every second and keeps the gyro on while the PC requests motion. Android filters duplicate mouse and keyboard events when Nightjar drives all attached controllers of that model.
 
 On desktop, Nightjar waits for the first state report before assigning a player number. A wireless puck can also announce a controller directly. After three seconds without a state report, Nightjar releases held controls and frees the player number. The next report reconnects the controller. On Android this timeout applies to the wireless puck.
+
+**SteamOS Game Mode.** When launched by Steam or under Gamescope, Nightjar normally leaves the controller to Steam Input to avoid double presses. The log says `through Steam Input` for a virtual gamepad. Steam can give it the physical controller's name and hardware ID while sending only an Xbox layout. Even if Rubylight picks a Steam Controller on the PC, it can only use the inputs Nightjar receives.
+
+To try native controls, quit Nightjar and open it in Desktop Mode with Steam closed. To request direct access even under Steam or Gamescope, launch the Flatpak once with `flatpak run --env=NIGHTJAR_SC26_HID=1 io.github.ramazankara.nightjar`. In a Steam shortcut, put `--env=NIGHTJAR_SC26_HID=1` just after `run` and before the app ID. Leave **Controllers** on and USB forwarding off for this controller. The option requires an accessible, supported device and grants no permissions.
+
+If Steam Input is also active, presses can register twice or reach the game while a Steam menu is open. Other Steam virtual gamepads can disappear from Nightjar while the direct controller is active. Remove the option and restart to undo it.
+
+In **Settings → Controller → Test controller**, press L4, R4, L5 and R5 without assigning them to other buttons. A directly connected puck appears as **Steam Controller (Wireless Puck)** in the controller list. The desktop test shows button presses, sticks and triggers. Check both trackpads and the gyro in a streamed game with **Motion controls** on and a game or Steam Input layout on the PC that uses them.
 
 On Linux, direct Steam Controller (2026) access needs read/write permission on the controller's `/dev/hidraw*` nodes (USB `28de:1302`, Bluetooth LE `28de:1303`, and wireless puck `28de:1304`). The `.deb` and `.rpm` packages install `/usr/lib/udev/rules.d/70-nightjar-steam-controller.rules` with `TAG+="uaccess"` for desktop sessions and `GROUP="input"`, `MODE="0660"` for headless `--kms` setups without a logind seat (add your user to the `input` group and log back in, then replug the controller). For the AppImage, tarball, or Flatpak (which cannot install host udev rules), save the rule to `/etc/udev/rules.d/70-nightjar-steam-controller.rules`:
 
@@ -161,6 +171,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", MODE="0660
 ```
 
 Then run `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change` (or replug the controller or puck). Without access, Nightjar shows a notice naming the `/dev/hidraw*` device instead of silently leaving the controller in lizard mode.
+
+#### GameSir G7 Pro 8K
 
 Nightjar for Linux and macOS also reads the **GameSir G7 Pro 8K** in its HID mode (`3537:10b8`), with gyro, back buttons and share button. On Linux this needs the same permission. The `.deb` and `.rpm` packages bring the rule along. For the AppImage, tarball or Flatpak, add this line to the same file and run the command above:
 
