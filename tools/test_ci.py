@@ -31,12 +31,14 @@ class Filters(unittest.TestCase):
         self.assertFalse(ci.glob_regex('wip/**').match('main'))
 
     def test_workflow_inventory_matches_the_push_triggers_and_names(self):
-        workflows = {}
+        workflows, tags_only = {}, {}
         for path in (ci.ROOT / '.github/workflows').glob('*.yml'):
             data = yaml.safe_load(path.read_text(encoding='utf-8'))
             if 'push' in data[True]:
-                workflows[path.name] = data['name']
+                (workflows if 'branches' in data[True]['push'] else tags_only)[path.name] = data['name']
         self.assertEqual(workflows, {v: ci.WORKFLOW_NAMES[k] for k, v in ci.WORKFLOWS.items()})
+        # A branch never starts these, so there is no run of theirs to watch.
+        self.assertEqual(tags_only, {'linux-gamescope.yml': 'Optional Linux Gamescope'})
         self.assertEqual(ci.CHECKS.keys(), ci.WORKFLOWS.keys())
         self.assertNotIn('mirror', ci.DISPATCH)
         self.assertEqual(ci.DISPATCH_ALL, ['host', 'android', 'macos', 'ios', 'webos', 'windows', 'tools'])
