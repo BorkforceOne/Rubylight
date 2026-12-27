@@ -206,6 +206,7 @@ final class ControllerRumbleRouter {
             if (kind == 1) {
                 for (ControllerHandler.InputDeviceContext deviceContext : handler.inputDeviceContexts.values()) {
                     deviceContext.cancelMotors();
+                    deviceContext.vibratorThrottle.reset();
                 }
                 for (UsbRumbleSink sink : handler.companionRumbleSinks.values()) {
                     sink.rumble((short) 0, (short) 0);
@@ -1100,6 +1101,95 @@ final class ControllerRumbleRouter {
         }
     }
 
+    private static short effectiveLeftTrigger(ControllerHandler.InputDeviceContext deviceContext) {
+        return deviceContext.leftTriggerMotor;
+    }
+
+    private static short effectiveRightTrigger(ControllerHandler.InputDeviceContext deviceContext) {
+        return deviceContext.rightTriggerMotor;
+    }
+
+    private static boolean hasInputVibrator(ControllerHandler.InputDeviceContext deviceContext) {
+        return (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null)
+                || deviceContext.vibrator != null;
+    }
+
+    /** Sends one vibration call to the pad's own InputDevice vibrator(s). */
+    private boolean driveInputDeviceVibrator(ControllerHandler.InputDeviceContext deviceContext,
+                                             short low, short high, short leftTrigger, short rightTrigger) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
+            if (deviceContext.quadVibrators) {
+                rumbleQuadVibrators(deviceContext.vibratorManager, low, high, leftTrigger, rightTrigger);
+            } else {
+                rumbleDualVibrators(deviceContext.vibratorManager, low, high);
+            }
+            return true;
+        }
+        if (handler.sceManager.rumble(deviceContext.inputDevice, feel(low), feel(high))) {
+            return true;
+        }
+        if (deviceContext.vibrator != null) {
+            rumbleSingleVibrator(deviceContext.vibrator, low, high);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * On TCL Android 14 TVs every InputDevice vibration can hit the InputReader race. Coalesce and pace
+     * them on the outputs thread; every other device keeps the immediate path.
+     */
+    private void requestInputDeviceVibrator(ControllerHandler.InputDeviceContext deviceContext,
+                                            short low, short high, short leftTrigger, short rightTrigger,
+                                            boolean triggersMatter) {
+        long now = SystemClock.uptimeMillis();
+        deviceContext.vibratorThrottle.offer(low, high, leftTrigger, rightTrigger, triggersMatter);
+        if (deviceContext.vibratorThrottle.readyAt(now) < 0) {
+            return;
+        }
+        armInputDeviceVibrator(deviceContext, now);
+    }
+
+    private void armInputDeviceVibrator(ControllerHandler.InputDeviceContext deviceContext, long now) {
+        if (deviceContext.vibratorFlushArmed) {
+            return;
+        }
+        long wait = deviceContext.vibratorThrottle.readyAt(now);
+        if (wait < 0) {
+            return;
+        }
+        deviceContext.vibratorFlushArmed = true;
+        handler.hostOutputs.postDelayed(() -> flushInputDeviceVibrator(deviceContext), wait);
+    }
+
+    // Runs on the outputs thread.
+    private void flushInputDeviceVibrator(ControllerHandler.InputDeviceContext deviceContext) {
+        synchronized (handler.rumbleLock) {
+            deviceContext.vibratorFlushArmed = false;
+            if (deviceContext.destroyed || handler.stopped) {
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            long wait = deviceContext.vibratorThrottle.readyAt(now);
+            if (wait < 0) {
+                return;
+            }
+            if (wait > 0) {
+                armInputDeviceVibrator(deviceContext, now);
+                return;
+            }
+            short low = deviceContext.vibratorThrottle.pendingLow();
+            short high = deviceContext.vibratorThrottle.pendingHigh();
+            short leftTrigger = deviceContext.vibratorThrottle.pendingLeft();
+            short rightTrigger = deviceContext.vibratorThrottle.pendingRight();
+            deviceContext.vibratorThrottle.markSent(now);
+            driveInputDeviceVibrator(deviceContext, low, high, leftTrigger, rightTrigger);
+            if (handler.stopped) {
+                deviceContext.cancelMotors();
+            }
+        }
+    }
+
     private void applyDirectMotorsToInputDevice(
             ControllerHandler.InputDeviceContext deviceContext, short low, short high) {
         UsbRumbleSink companion = deviceContext.assignedControllerNumber
@@ -1112,17 +1202,13 @@ final class ControllerRumbleRouter {
             }
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
-            if (deviceContext.quadVibrators) {
-                rumbleQuadVibrators(deviceContext.vibratorManager,
-                        low, high, deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor);
-            } else {
-                rumbleDualVibrators(deviceContext.vibratorManager, low, high);
-            }
-        } else if (handler.sceManager.rumble(deviceContext.inputDevice, feel(low), feel(high))) {
-            // Driven via SHIELD Controller Extensions.
-        } else if (deviceContext.vibrator != null) {
-            rumbleSingleVibrator(deviceContext.vibrator, low, high);
+        short leftTrigger = effectiveLeftTrigger(deviceContext);
+        short rightTrigger = effectiveRightTrigger(deviceContext);
+        if (handler.throttleInputRumble && hasInputVibrator(deviceContext)) {
+            requestInputDeviceVibrator(deviceContext, low, high, leftTrigger, rightTrigger,
+                    deviceContext.quadVibrators);
+        } else {
+            driveInputDeviceVibrator(deviceContext, low, high, leftTrigger, rightTrigger);
         }
         if (handler.stopped) {
             deviceContext.cancelMotors();
@@ -1140,27 +1226,16 @@ final class ControllerRumbleRouter {
             }
             return true;
         }
-        boolean applied = false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && deviceContext.vibratorManager != null) {
-            if (deviceContext.quadVibrators) {
-                rumbleQuadVibrators(deviceContext.vibratorManager,
-                        deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
-                        deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor);
-            }
-            else {
-                rumbleDualVibrators(deviceContext.vibratorManager,
-                        deviceContext.lowFreqMotor, deviceContext.highFreqMotor);
-            }
+        short leftTrigger = effectiveLeftTrigger(deviceContext);
+        short rightTrigger = effectiveRightTrigger(deviceContext);
+        boolean applied;
+        if (handler.throttleInputRumble && hasInputVibrator(deviceContext)) {
+            requestInputDeviceVibrator(deviceContext, deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
+                    leftTrigger, rightTrigger, deviceContext.quadVibrators);
             applied = true;
-        }
-        else if (handler.sceManager.rumble(deviceContext.inputDevice,
-                feel(deviceContext.lowFreqMotor), feel(deviceContext.highFreqMotor))) {
-            applied = true;
-        }
-        else if (deviceContext.vibrator != null) {
-            rumbleSingleVibrator(deviceContext.vibrator,
-                    deviceContext.lowFreqMotor, deviceContext.highFreqMotor);
-            applied = true;
+        } else {
+            applied = driveInputDeviceVibrator(deviceContext, deviceContext.lowFreqMotor,
+                    deviceContext.highFreqMotor, leftTrigger, rightTrigger);
         }
         if (handler.stopped) deviceContext.cancelMotors();
         return applied;
@@ -1203,9 +1278,16 @@ final class ControllerRumbleRouter {
                     if (!active) continue;
 
                     if (deviceContext.quadVibrators) {
-                        rumbleQuadVibrators(deviceContext.vibratorManager,
-                                deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
-                                deviceContext.leftTriggerMotor, deviceContext.rightTriggerMotor);
+                        short effectiveLeft = effectiveLeftTrigger(deviceContext);
+                        short effectiveRight = effectiveRightTrigger(deviceContext);
+                        if (handler.throttleInputRumble && hasInputVibrator(deviceContext)) {
+                            requestInputDeviceVibrator(deviceContext,
+                                    deviceContext.lowFreqMotor, deviceContext.highFreqMotor,
+                                    effectiveLeft, effectiveRight, true);
+                        } else {
+                            driveInputDeviceVibrator(deviceContext, deviceContext.lowFreqMotor,
+                                    deviceContext.highFreqMotor, effectiveLeft, effectiveRight);
+                        }
                         if (handler.stopped) deviceContext.cancelMotors();
                     }
                 }

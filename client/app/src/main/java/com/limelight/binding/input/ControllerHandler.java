@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.hardware.SensorManager;
 import android.hardware.input.InputManager;
 import android.hardware.lights.LightsManager;
@@ -209,6 +210,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final InputDeviceContext handheldContext;
     final boolean rumbleAllowed;
     final RumblePolicy.Feel rumbleFeel;
+    /** TCL's Android 14 firmware aborts in InputReader when InputDevice vibration comes too often. */
+    final boolean throttleInputRumble;
     short currentControllers, initialControllers;
 
     PresenceListener presenceListener;
@@ -259,6 +262,12 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.deviceFallbackSlot = (short) (onscreenOwnPlayerSession ? 1 : 0);
         this.rumbleAllowed = RumblePolicy.allows(prefConfig.disableRumble);
         this.rumbleFeel = RumblePolicy.Feel.fromKey(prefConfig.rumbleFeel);
+        PackageManager packageManager = activityContext.getPackageManager();
+        this.throttleInputRumble = InputRumbleThrottle.throttlesTvRumble(
+                Build.VERSION.SDK_INT,
+                packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+                        || packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK),
+                Build.MANUFACTURER, Build.BRAND);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             this.deviceVibratorManager = (VibratorManager) activityContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -1107,6 +1116,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public Vibrator vibrator;
         public boolean quadVibrators, hasRgbLed, triggersIdleNegative, leftTriggerAxisUsed, rightTriggerAxisUsed, hatXAxisUsed, hatYAxisUsed;
         public short lowFreqMotor, highFreqMotor, leftTriggerMotor, rightTriggerMotor, gyroReportRateHz, accelReportRateHz;
+        final InputRumbleThrottle vibratorThrottle = new InputRumbleThrottle();
+        boolean vibratorFlushArmed;
         public SensorManager sensorManager;
         public SensorManager gyroSensorManager;
         SensorManager gyroListenerManager;
@@ -1124,7 +1135,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public boolean hasSelect, hasMode, hasPaddles, hasShare, needsClickpadEmulation, hasHardwareDpadKeys;
         public long lastLbUpTime = 0, lastRbUpTime = 0, startDownTime = 0;
         JoyConMapping.DeviceState joyCon;
-        boolean destroyed;
+        volatile boolean destroyed;
 
         public final Runnable batteryStateUpdateRunnable = new Runnable() {
             @Override public void run() { lifecycle.runBatteryStateUpdate(InputDeviceContext.this, this); }
