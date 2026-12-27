@@ -319,6 +319,31 @@ fn fullscreen_returns_to_the_menu_after_a_game_and_can_launch_another() {
 }
 
 #[test]
+fn fullscreen_relaunch_during_exit_grace_uses_the_new_action() {
+    let mut state = LaunchState {
+        fullscreen: true,
+        ..Default::default()
+    };
+    let start = |folder: &str, exe: &str| Message::Status {
+        name: "gameStarted".into(),
+        id: "same".into(),
+        install_dir: folder.into(),
+        exe: exe.into(),
+    };
+    state.status("", start("", "C:/Games/First.exe"));
+    state.tracked_audio.insert(7, 42);
+    state.tracked_audio_ready = true;
+    state.status("", start("", ""));
+    assert_eq!(state.exe, "C:/Games/First.exe", "partial replay");
+    state.status("", status("gameStopped", "same"));
+    state.status("", start("D:/Emulator", ""));
+    assert_eq!(state.process_folder(), "D:/Emulator");
+    assert!(state.exe.is_empty());
+    assert!(state.tracked_audio.is_empty());
+    assert!(!state.tracked_audio_ready);
+}
+
+#[test]
 fn a_started_game_and_the_returning_menu_ask_for_focus() {
     let mut state = LaunchState {
         fullscreen: true,

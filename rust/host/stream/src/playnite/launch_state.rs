@@ -169,7 +169,7 @@ impl LaunchState {
             });
         match name.as_str() {
             "gameStarted" if ours || (self.fullscreen && !game.is_empty()) => {
-                if !game.eq_ignore_ascii_case(&self.game_id) {
+                if self.stopped || !game.eq_ignore_ascii_case(&self.game_id) {
                     self.saw_process = false;
                     self.install_dir.clear();
                     self.exe.clear();
@@ -278,7 +278,7 @@ impl LaunchState {
             &self.install_dir
         }
     }
-    pub(super) fn direct_game(&self) -> bool {
+    fn direct_game(&self) -> bool {
         let path = Path::new(&self.exe);
         path.is_absolute()
             && path

@@ -466,7 +466,6 @@ fn run(
         .watch
         .take();
     let mut poll_cache: HashMap<(u32, u64), bool> = HashMap::new();
-    let mut poll_cache_game = (String::new(), String::new(), String::new());
     // The connection stays open for the stream: Playnite keeps the
     // stream's environment for the game until it closes.
     while !stop.load(Ordering::Acquire) {
@@ -498,7 +497,7 @@ fn run(
                 );
             }
         }
-        let (should_check, check_game, install_dir, exe, game_id) = {
+        let (should_check, check_game, install_dir, exe, reset) = {
             let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.start_timeout(requested.elapsed()) {
                 tracing::warn!(
@@ -518,16 +517,14 @@ fn run(
                 check_game,
                 guard.process_folder().to_owned(),
                 guard.exe.clone(),
-                guard.game_id.clone(),
+                needs_initial_audio,
             )
         };
         let scanned = if should_check {
-            if poll_cache_game.0 != install_dir
-                || poll_cache_game.1 != exe
-                || poll_cache_game.2 != game_id
-            {
+            // The state invalidates its audio snapshot whenever the game or its
+            // launch hints change, including a restart during the exit grace.
+            if reset {
                 poll_cache.clear();
-                poll_cache_game = (install_dir.clone(), exe.clone(), game_id);
                 direct.tracked.clear();
             }
             checked = Instant::now();
