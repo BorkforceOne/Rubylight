@@ -243,6 +243,14 @@ On 2026-12-27 Rubylight adapted Punktfunk (Copyright © 2026 unom - Enrico Bühl
 - `rust/codec-patches/pyrowave/0007-encoder-slot-views.patch` adapts 0010 and 0023 in `pyrowave_c.cpp` for Windows D3D11 imports.
 - `client/app/src/main/jni/pyrowave-renderer/patches/0008-renderer-fragment-views.patch` adapts 0012 for renderer-owned views in `pyrowave_c.cpp`, `renderer_slot.hpp` and `pyrowave_c_test.cpp`. The renderer integration is in `pyrowave_device.cpp`, `pyrowave_present.cpp` and `pyrowave_renderer_internal.h`.
 
+## PyroWave allocation and completion fixes
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted the following [PyroWave](https://github.com/Themaister/pyrowave) changes, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
+
+- `client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch` adapts [KafuuChino657's PR 39](https://github.com/Themaister/pyrowave/pull/39) in `pyrowave_decoder.cpp`.
+- `rust/codec-patches/pyrowave/0008-encoder-quant-scratch.patch` adapts [gleb64's PR 37](https://github.com/Themaister/pyrowave/pull/37) in `pyrowave_encoder.cpp` to count rounded wavelet blocks.
+- `rust/codec-patches/pyrowave/0009-check-encoder-completion.patch` and `client/app/src/main/jni/pyrowave-renderer/patches/0010-check-decoder-completion.patch` adapt [karsyboy's 4c614063](https://github.com/karsyboy/pyrowave/commit/4c614063) in `pyrowave_c.cpp` for submitted work and failed scaler calls.
+
 ## Nightjar's Android PyroWave renderer from artemis-android-pyrowave
 
 Nightjar's Android PyroWave renderer is adapted from [joemossjr16/artemis-android-pyrowave](https://github.com/joemossjr16/artemis-android-pyrowave) at commit `387d3a5c` (GPL-3.0): `client/app/src/main/jni/pyrowave-renderer/pyrowave_device.cpp`, `pyrowave_hdr_timing.cpp`, `pyrowave_pipeline.cpp`, `pyrowave_present.cpp`, `pyrowave_probe.cpp`, `pyrowave_renderer.cpp` and `pyrowave_warp.cpp`, `pyrowave_renderer_internal.h` and `pyrowave_vulkan.h` in the same folder, and `PyroWaveDecoderRenderer.java` (`client/app/src/main/java/com/limelight/binding/video/PyroWaveDecoderRenderer.java`). The shipped notice is in `client/app/src/main/assets/pyrowave_notices.txt`.

@@ -1,0 +1,83 @@
+Check completion before CPU readback and drain already queued scaler work.
+Adapted 2026-12-27 for RamazanKara/Rubylight from karsyboy's PyroWave
+4c614063 (MIT), Copyright (c) 2025 Hans-Kristian Arntzen. A failed
+wait returns PYROWAVE_ERROR_GENERIC, leaving completion unknown.
+
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -1253,2 +1253,12 @@
+ 
++// A caller-owned command buffer has no SDK fence. In the submitted case
++// Granite's wait() can return after reporting a hang or a lost device.
++static bool encode_complete(Fence &fence)
++{
++	if (!fence)
++		return true;
++	fence->wait();
++	return fence->wait_timeout(0);
++}
++
+ pyrowave_result
+@@ -1431,7 +1441,17 @@
+ 
+-	ViewBuffers buffers = {};
+-	for (int i = 0; i < 3; i++)
+-		buffers.planes[i] = &encoder->scaler_planes[i]->get_view();
+-	buffers.range_scale = encoder->ycbcr_scaling_factor;
+-	return pyrowave_encoder_encode_gpu_inner(encoder, nullptr, release, buffers, rate_control);
++	ViewBuffers buffers = {};
++	for (int i = 0; i < 3; i++)
++		buffers.planes[i] = &encoder->scaler_planes[i]->get_view();
++	buffers.range_scale = encoder->ycbcr_scaling_factor;
++	auto result = pyrowave_encoder_encode_gpu_inner(encoder, nullptr, release, buffers, rate_control);
++	if (result != PYROWAVE_SUCCESS && !encoder->pyro_device->cmd)
++	{
++		// The scaler already queued reads from the source. Retire them now
++		// rather than submitting them with a later, unrelated frame.
++		Fence drain;
++		device->submit_empty(encoder->pyro_device->queue_type, &drain, nullptr);
++		if (!drain || !encode_complete(drain))
++			return PYROWAVE_ERROR_GENERIC;
++	}
++	return result;
+ }
+@@ -1636,5 +1656,5 @@
+ 
+-	auto &context = encoder->contexts[encoder->context];
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	auto &context = encoder->contexts[encoder->context];
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1667,4 +1687,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1688,4 +1708,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1713,4 +1733,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1748,4 +1768,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+--
+Rubylight

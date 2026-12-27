@@ -7,17 +7,17 @@ deadline as the Linux GPU conversion path. No new public API.
 diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
 --- a/pyrowave_c.cpp
 +++ b/pyrowave_c.cpp
-@@ -14,2 +14,4 @@
+@@ -18,2 +18,4 @@
  #include "thread_id.hpp"
 +#include <cstdio>
 +#include <cstdlib>
  
-@@ -1551,2 +1553,18 @@
- 
-+// GPU imports record into the host command buffer and have no SDK fence.
-+// CPU uploads submit through Granite. Never read a previous frame on failure.
-+static bool encode_complete(Fence &fence)
-+{
+@@ -1257,6 +1259,12 @@
+ {
+-	if (!fence)
+-		return true;
+-	fence->wait();
+-	return fence->wait_timeout(0);
 +	if (!fence)
 +		return true;
 +	static const uint64_t timeout = []() -> uint64_t {
@@ -28,45 +28,6 @@ diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
 +	}();
 +	// Granite returns false for both a timeout and a Vulkan error.
 +	return fence->wait_timeout(timeout);
-+}
-+
- pyrowave_result
-@@ -1557,5 +1575,5 @@
- 
--	auto &context = encoder->contexts[encoder->context];
--	if (context.queued_fence)
--		context.queued_fence->wait();
-+	auto &context = encoder->contexts[encoder->context];
-+	if (!encode_complete(context.queued_fence))
-+		return PYROWAVE_ERROR_GENERIC;
- 
-@@ -1588,4 +1606,4 @@
- 
--	if (context.queued_fence)
--		context.queued_fence->wait();
-+	if (!encode_complete(context.queued_fence))
-+		return PYROWAVE_ERROR_GENERIC;
- 
-@@ -1609,4 +1627,4 @@
- 
--	if (context.queued_fence)
--		context.queued_fence->wait();
-+	if (!encode_complete(context.queued_fence))
-+		return PYROWAVE_ERROR_GENERIC;
- 
-@@ -1634,4 +1652,4 @@
- 
--	if (context.queued_fence)
--		context.queued_fence->wait();
-+	if (!encode_complete(context.queued_fence))
-+		return PYROWAVE_ERROR_GENERIC;
- 
-@@ -1669,4 +1687,4 @@
- 
--	if (context.queued_fence)
--		context.queued_fence->wait();
-+	if (!encode_complete(context.queued_fence))
-+		return PYROWAVE_ERROR_GENERIC;
- 
+ }
 --
 Rubylight

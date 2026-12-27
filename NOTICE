@@ -121,6 +121,16 @@ Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
   Android opts in through pyrowave_device.cpp, pyrowave_present.cpp and
   pyrowave_renderer_internal.h in the same renderer.
 
+On 2026-12-27 RamazanKara/Rubylight adapted the following changes to
+PyroWave, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
+- client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch
+  adapts PR 39 by KafuuChino657 in pyrowave_decoder.cpp.
+- rust/codec-patches/pyrowave/0008-encoder-quant-scratch.patch adapts
+  PR 37 by gleb64 in pyrowave_encoder.cpp.
+- rust/codec-patches/pyrowave/0009-check-encoder-completion.patch and
+  client/app/src/main/jni/pyrowave-renderer/patches/0010-check-decoder-completion.patch
+  adapt karsyboy's 4c614063 in pyrowave_c.cpp.
+
 PyroWave protocol
 -----------------
 The PyroWave Moonlight protocol and clients are joemossjr16's work
