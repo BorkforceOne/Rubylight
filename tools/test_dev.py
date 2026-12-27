@@ -966,6 +966,25 @@ class EnvironmentAndNextest(unittest.TestCase):
         period_s = int(ci_timeout['period'].rstrip('s'))
         self.assertGreaterEqual(period_s * ci_timeout['terminate-after'], 180)
 
+    def test_local_and_slow_filters_partition_existing_tests(self):
+        profiles = dev.tomllib.loads((ROOT / dev.NEXTEST_CONFIG).read_text(encoding='utf-8'))['profile']
+        slow = profiles['slow']['default-filter']
+        self.assertEqual(profiles['local']['default-filter'].split(), ['not', '(', *slow.split(), ')'])
+        # Nextest silently accepts stale test names. Check just the named modules,
+        # without compiling either workspace or scanning the whole source tree.
+        roots = ('client/protocol/desktop-media/src', 'client/protocol/desktop-ui/src',
+                 'client/protocol/client/tests/control_loopback', 'client/protocol/client/tests/golden_media',
+                 'rust/core/media-policy/src', 'rust/core/session/src')
+        for item in slow.split('|'):
+            with self.subTest(selector=item):
+                match = re.fullmatch(r'test\(=([\w:]+)::(\w+)\)', item.strip())
+                self.assertIsNotNone(match)
+                module, name = match.groups()
+                paths = [ROOT / root / (module.replace('::', '/') + '.rs') for root in roots]
+                definition = re.compile(rf'\bfn\s+{name}\s*\(')
+                self.assertTrue(any(definition.search(path.read_text(encoding='utf-8'))
+                                    for path in paths if path.is_file()), f'No Rust test found for {item.strip()}')
+
 
 class Execution(unittest.TestCase):
     def test_failed_client_tests_do_not_start_clippy(self):
@@ -1654,6 +1673,8 @@ class HandRunCargo(unittest.TestCase):
         self.assertEqual(next(c for c in hw_local if c.name == 'tools-py').items, ['test_hw.py'])
         test_only, _ = dev.plan(['tools/test_i18n.py'], ROOT, local=True, platform='linux')
         self.assertEqual(next(c for c in test_only if c.name == 'tools-py').items, ['test_i18n.py'])
+        nextest, _ = dev.plan([dev.NEXTEST_CONFIG], ROOT, local=True, platform='linux')
+        self.assertEqual(next(c for c in nextest if c.name == 'tools-py').items, ['test_dev.py'])
 
         # Shared plumbing under tools/ runs the full suite even in --local mode.
         for plumbing in ('tools/dev.py', 'tools/build_lock.py', 'tools/release_prep.py', 'tools/requirements-test.txt'):

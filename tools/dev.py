@@ -598,6 +598,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if _is_i18n_input(path):
             i18n = True
             hit = True
+        if path == NEXTEST_CONFIG:
+            tools = True
+            tools_paths.append('tools/test_dev.py')
+            hit = True
         if path.startswith('tools/'):
             tools = True
             tools_paths.append(path)
