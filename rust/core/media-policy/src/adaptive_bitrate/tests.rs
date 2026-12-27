@@ -96,6 +96,25 @@ fn wire_budget_accounts_for_passthrough_audio_codecs() {
 }
 
 #[test]
+fn wire_budget_accounts_for_hires_pcm_audio() {
+    use rubylight_protocol::audio_ext::{CODEC_PCM, PCM_BITS_24};
+
+    let budget_for = |channels, rate_hz, bits| {
+        WireBudget::of(&Negotiated {
+            audio_codec: CODEC_PCM,
+            audio_channels: channels,
+            audio_pcm_rate_hz: rate_hz,
+            audio_pcm_bits: bits,
+            ..Default::default()
+        })
+        .audio_bps
+    };
+    // Hi-Res PCM reserves its negotiated rate and depth, not 48 kHz s16le.
+    assert_eq!(budget_for(2, 96_000, PCM_BITS_24), 4_608 * 1500 + 500_000);
+    assert_eq!(budget_for(12, 96_000, PCM_BITS_24), 27_648 * 1500 + 500_000);
+}
+
+#[test]
 fn wire_budget_encoder_kbps_crosses_the_four_block_fec_off_cliff() {
     let stream = Negotiated {
         codec: 1,
