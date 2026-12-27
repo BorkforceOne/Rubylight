@@ -783,14 +783,14 @@ impl Launcher {
         }
         match &self.dialog {
             Dialog::None => match self.screen {
-                // The end of the line: Escape or B asks to close Nightjar.
-                Screen::Home => self.ask(Dialog::ConfirmExit),
+                // The end of the line: Escape or B leaves Nightjar.
+                Screen::Home => self.leave_app(),
                 Screen::Hosts => {
                     if !self.trail.is_empty() || self.root() == Screen::Home {
                         let root = self.root();
                         self.pop(root);
                     } else {
-                        self.ask(Dialog::ConfirmExit);
+                        self.leave_app();
                     }
                 }
                 Screen::Apps(_)
@@ -850,6 +850,24 @@ impl Launcher {
             }
             _ => self.close_dialog(),
         }
+    }
+
+    /// tvOS handles the remote and the controller's B itself. A remapped Back still asks
+    /// before closing Nightjar because tvOS cannot send that button to the Home Screen.
+    fn leave_app(&mut self) {
+        if !self.back_goes_home || self.settings.swap_face_buttons {
+            self.ask(Dialog::ConfirmExit);
+        }
+    }
+
+    /// Whether Back has nowhere left to go in Nightjar.
+    pub(super) fn on_first_page(&self) -> bool {
+        let first = match self.screen {
+            Screen::Home => true,
+            Screen::Hosts => self.trail.is_empty() && self.root() != Screen::Home,
+            _ => false,
+        };
+        first && !(self.lets_bar_slide() && self.page_scrolled >= 1.0)
     }
 
     /// On a TV, Back on games that have scrolled brings them back to their top, with the focus on Games in
