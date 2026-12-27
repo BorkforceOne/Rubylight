@@ -1734,6 +1734,7 @@ class HandRunCargo(unittest.TestCase):
         self.assertEqual(list(dev._unittest_batches(targets, 4)),
                          [*targets[:2], *([t] for t in targets[2:])])
 
+    @mock.patch.dict(os.environ, RUBYLIGHT_SERIAL_PYTEST='0')
     def test_test_suite_cli_runs_discovered_unittest_directory(self):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
@@ -1757,6 +1758,7 @@ class HandRunCargo(unittest.TestCase):
             self.assertEqual(code2, 1, out2.getvalue())
             self.assertIn('boom', out2.getvalue())
 
+    @mock.patch.dict(os.environ, RUBYLIGHT_SERIAL_PYTEST='0')
     def test_grouped_suite_reports_failure_in_second_class_and_runs_both(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         suite = root / 'mini'
