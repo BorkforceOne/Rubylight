@@ -2,20 +2,34 @@
  * retry the same intra picture locally if the child disappears. */
 #define _GNU_SOURCE
 #include "worker_wire.h"
+#include "convert.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <time.h>
+
+/* Compiling its shaders without a cache takes seconds on a slow processor, not this long. */
+#define RL_READY_SECONDS 30
 
 struct rl_worker {
 	pid_t pid;
 	int sock, ready;
+	struct timespec started;
 	struct rl_output *output;
 	struct rl_reply reply;
 };
+
+static void *reap(void *pid)
+{
+	while (waitpid((pid_t)(intptr_t)pid, NULL, 0) < 0 && errno == EINTR) {}
+	return NULL;
+}
 
 void rl_worker_close(struct rl_worker *w)
 {
@@ -24,8 +38,10 @@ void rl_worker_close(struct rl_worker *w)
 	if (w->pid > 0) {
 		/* Do not signal a reaped child if the application has a SIGCHLD handler. */
 		if (waitpid(w->pid, NULL, WNOHANG) == 0) {
+			pthread_t thread;
 			kill(w->pid, SIGKILL);
-			while (waitpid(w->pid, NULL, 0) < 0 && errno == EINTR) {}
+			/* A child stuck in the graphics driver dies only once the driver lets go of it. */
+			if (!pthread_create(&thread, NULL, reap, (void *)(intptr_t)w->pid)) pthread_detach(thread);
 		}
 	}
 	if (w->output != MAP_FAILED) munmap(w->output, sizeof(*w->output));
@@ -50,6 +66,7 @@ struct rl_worker *rl_worker_start(const struct rl_settings *s, const char *node)
 	if (!w) return fallback(NULL, "No memory for the GPU worker");
 	w->sock = -1;
 	w->output = MAP_FAILED;
+	clock_gettime(CLOCK_MONOTONIC, &w->started);
 	int pair[2];
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair))
 		return fallback(w, "Cannot create GPU worker socket");
@@ -93,13 +110,24 @@ int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, si
 	if (!w->ready) {
 		char ready;
 		ssize_t n = recv(w->sock, &ready, 1, MSG_DONTWAIT);
-		if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+		if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+			struct timespec now;
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			if (now.tv_sec - w->started.tv_sec > RL_READY_SECONDS)
+				*worker = fallback(w, "GPU worker did not become ready");
+			return 0;
+		}
 		if (n != 1 || ready != 1) {
 			*worker = fallback(w, "GPU worker could not obtain HIGH or open PyroWave");
 			return 0;
 		}
 		w->ready = 1;
 	}
+	/* The compositor may still be drawing it: that wait is not the worker's, whose answer has a short limit. */
+	struct pollfd drawn = { image->fds[0], POLLIN, 0 };
+	int polled;
+	while ((polled = poll(&drawn, 1, RL_DRAWN_MS)) < 0 && errno == EINTR) {}
+	if (polled != 1 || !(drawn.revents & POLLIN)) return 0;
 	struct rl_job job = { *image, budget, boundary };
 	size_t cursor = layer_bytes(&image->view.cursor), menu = layer_bytes(&image->view.menu);
 	if (cursor > RL_MAX_BYTES || menu > RL_MAX_BYTES - cursor) return 0;

@@ -196,8 +196,9 @@ Work opens all the same, and Rubylight's start page says why:
 - PyroWave keeps up when a game fills the card: the system package encodes it in
   a small worker of its own, whose GPU work goes before the game's. The game then
   draws fewer frames, because the stream really gets its pictures. Only that worker
-  gets `CAP_SYS_NICE`, and it drops the capability once the GPU is open. Where it
-  cannot start, the host encodes as before. Start the host with
+  gets `CAP_SYS_NICE`, and it drops the capability once the GPU is open. It takes
+  the pictures the desktop hands over on the graphics card (DMA-BUF). Where it
+  cannot start or the pictures come another way, the host encodes as before. Start the host with
   `RUBYLIGHT_GPU_PRIORITY=normal` to switch it off. `high` also asks for the
   higher priority inside the host itself, for drivers that give it to everybody.
   VA-API and NVENC keep their own priorities.

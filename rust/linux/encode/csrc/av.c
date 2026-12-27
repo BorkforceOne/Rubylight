@@ -579,8 +579,13 @@ int rl_worker_prime(struct rl_av *e)
 		.format = AV_PIX_FMT_BGR0, .width = 64, .height = 64,
 		.data = { (uint8_t *)black }, .linesize = { 64 * 4 } }, 0) < 0) goto done;
 	e->convert = rl_convert_open(e->vulkan, &e->s, wave_format(&e->s), RL_PLANAR, 0, error, sizeof(error));
-	ok = e->convert && rl_convert_run(e->convert, rgb, planes, &(struct rl_view){0}, e->wave,
-					 240000, error, sizeof(error)) >= 0;
+	/* Once at the picture's own size and once made smaller, which has a shader of its own. */
+	ok = e->convert != NULL;
+	for (int i = 0; ok && i < 2; i++) {
+		const struct rl_view view = { .active = { 0, 0, i ? 32 : 0, i ? 32 : 0 } };
+		av_frame_unref(planes);
+		ok = rl_convert_run(e->convert, rgb, planes, &view, e->wave, 240000, error, sizeof(error)) >= 0;
+	}
 done:
 	av_frame_free(&planes);
 	av_frame_free(&rgb);
