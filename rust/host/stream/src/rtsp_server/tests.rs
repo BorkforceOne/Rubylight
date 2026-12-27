@@ -569,6 +569,7 @@ async fn a_background_game_is_not_offered_pyrowave() {
         );
         let mut launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
         launch.peer = "127.0.0.1".parse().unwrap();
+        launch.ping = "0123456789abcdef".into();
         launch.rtsp_encrypted = false;
         launch.isolated = isolated;
         let launch_id = launch.id.clone();
@@ -577,6 +578,7 @@ async fn a_background_game_is_not_offered_pyrowave() {
         let configs = Arc::default();
         let described = ask(&h, &media, &configs, "DESCRIBE", "").await;
         assert!(described.starts_with("RTSP/1.0 200 "), "{described}");
+        assert!(!described.contains(rubylight_protocol::rtsp_parallel::SETUP_HEADER));
         assert_eq!(described.contains("PYROWAVE/90000"), !isolated);
         assert!(described.contains("AV1/90000") && described.contains("sprop-parameter-sets"));
         let _ = h.sessions.lock().unwrap().pending.remove(&launch_id);

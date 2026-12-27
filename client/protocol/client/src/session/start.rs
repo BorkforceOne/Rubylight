@@ -223,7 +223,7 @@ pub(super) fn start(
             .step("rtsp", || {
                 connections.round(
                     &requests,
-                    handshake.prepare_play(),
+                    handshake.prepare_next(),
                     &interrupted,
                     config.network_priority,
                     |m| listener.warn(m),

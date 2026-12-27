@@ -101,9 +101,19 @@ async fn numbered_input_is_offered_only_to_a_launch_that_asks() -> Result<()> {
 /// the host in any order, and each gets the answer to its own request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn setups_sent_together_each_get_their_own_answer() -> Result<()> {
+    use rubylight_protocol::rtsp_parallel::{SESSION, Setup};
     let h = Harness::new(10_000, 1).await?;
     let launch = h.launch(0, false).await?;
-    h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+    let description = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
+    let offered = description
+        .lines()
+        .find_map(|line| line.strip_prefix("X-RL-Setup: "))
+        .and_then(Setup::from_header)
+        .context("missing setup")?;
+    assert_eq!(
+        (offered.audio, offered.video, offered.control),
+        (h.ports.audio, h.ports.video, h.ports.control)
+    );
     let setup =
         |sequence: u32, target: &'static str| h.rtsp_at(&launch, sequence, "SETUP", target, "");
     // Numbered against the order they are sent in, so that later ones may arrive first.
@@ -113,6 +123,13 @@ async fn setups_sent_together_each_get_their_own_answer() -> Result<()> {
         setup(12, "streamid=control/13/0"),
         setup(11, "streamid=mic/0/0"),
     )?;
+    let ping = format!(
+        "X-SS-Ping-Payload: {}\r\n",
+        std::str::from_utf8(&offered.ping)?
+    );
+    assert!(audio.contains(&ping) && video.contains(&ping));
+    assert!(control.contains(&format!("X-SS-Connect-Data: {}\r\n", offered.connect_data)));
+    assert!(audio.contains(&format!("Session: {SESSION};")));
     for (answer, sequence, port) in [
         (audio, 14, h.ports.audio),
         (video, 13, h.ports.video),

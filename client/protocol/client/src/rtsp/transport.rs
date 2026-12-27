@@ -371,8 +371,7 @@ impl Connections {
         network_priority: bool,
         warn: impl Fn(&str) + Sync,
     ) -> Result<Vec<Vec<u8>>, RtspError> {
-        // The extra handshake belongs only beside ANNOUNCE. A SETUP batch may
-        // already be using every connection the host allows from this peer.
+        // A SETUP batch may already use every connection the host allows from this peer.
         let [request] = requests else {
             return transact_together(self.address, requests, interrupted, network_priority, warn);
         };

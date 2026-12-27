@@ -426,6 +426,20 @@ async fn connection(
                         )
                         .as_bytes(),
                     );
+                    // These three SETUPs change no launch state. Keep the usual
+                    // answers available for clients that do not take this offer.
+                    if launch.rtsp_encrypted && let Ok(ping) = launch.ping.as_bytes().try_into() {
+                        let setup = rubylight_protocol::rtsp_parallel::Setup {
+                            audio: ports.audio,
+                            video: ports.video,
+                            control: ports.control,
+                            connect_data: launch.connect_data,
+                            ping,
+                        };
+                        if let Some(value) = setup.header_value() {
+                            headers.push((rubylight_protocol::rtsp_parallel::SETUP_HEADER, value));
+                        }
+                    }
                     if let Some(offer) = butterpollo_media_policy::audio_passthrough::ss_audio_codec_offer(
                         dolby,
                         launch_audio_channels,
@@ -466,7 +480,7 @@ async fn connection(
                     } else {
                         bail!("unknown stream setup target")
                     };
-                    headers.push(("Session", "DEADBEEFCAFE;timeout = 90".into()));
+                    headers.push(("Session", format!("{};timeout = 90", rubylight_protocol::rtsp_parallel::SESSION)));
                     headers.push(("Transport", format!("server_port={port}")));
                     if mic_setup {
                         headers.push((
