@@ -111,6 +111,13 @@ pub(super) fn guide_hold_name(ms: u32) -> String {
     trf("{} s", &[&seconds])
 }
 
+pub(super) fn sound_buffer_name(choice: nightjar_policy::audio_reserve::SoundBuffer) -> String {
+    match choice.floor_ms() {
+        0 => tr("Automatic").to_owned(),
+        ms => trf("{} ms", &[&ms]),
+    }
+}
+
 pub(super) fn audio_name(channels: AudioChannels) -> &'static str {
     match channels {
         AudioChannels::Stereo => tr("Stereo"),
@@ -260,6 +267,7 @@ pub(in crate::ui) fn value_text_for(
         "analog_scrolling" => scrolling_name(s.analog_scrolling).to_owned(),
         "guide_hold_ms" => guide_hold_name(s.guide_hold_ms),
         "audio" => audio_name(super::tv::audio_channels(tv, s.audio)).to_owned(),
+        "sound_buffer" => sound_buffer_name(s.sound_buffer),
         "audio_output_device" if s.audio_output_device.is_empty() => {
             tr("System default").to_owned()
         }

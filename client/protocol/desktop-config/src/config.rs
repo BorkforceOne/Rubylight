@@ -103,6 +103,8 @@ pub struct Settings {
     pub mute_on_focus_loss: bool,
     /// Ask the PC for PCM audio instead of Opus (`pipeline::passthrough_codecs`).
     pub audio_passthrough: bool,
+    /// "Sound buffer": the least sound waits for late packets (`audio_reserve::SoundBuffer`).
+    pub sound_buffer: nightjar_policy::audio_reserve::SoundBuffer,
     pub window_mode: WindowMode,
     /// Keep the desktop launcher in an ordinary window even when `window_mode` is Fullscreen or
     /// Borderless; streams still use `window_mode`. Ignored under gamescope and KMS.

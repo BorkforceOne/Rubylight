@@ -3478,3 +3478,5 @@
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "4:4:4 全色彩：此设备会通过内存复制每帧 {0} × {1} 画面，在当前帧率下耗时超过一帧。请关闭“4:4:4 全色彩”，或降低分辨率或帧率。"]
 ["Automatic USB forwarding", "自动 USB 转发"]
 ["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "开始串流或插入设备时，连接标记为“自动”的设备。关闭此选项可将设备保留在本机，手动连接。"]
+["Sound buffer", "声音缓冲"]
+["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "选择“自动”只保留延迟数据包所需的音频，若在繁忙的 Wi-Fi 上声音仍爆音，可选择固定的最小缓冲。更大的缓冲能覆盖更长的停顿，但声音会比画面晚同样多的时间；从下一次串流起生效。"]

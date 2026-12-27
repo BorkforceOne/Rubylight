@@ -207,6 +207,17 @@ fn repeated_long_pauses_stop_being_concealed() {
 }
 
 #[test]
+fn sound_buffer_setting_is_a_floor_on_the_playout() {
+    use nightjar_policy::audio_reserve::SoundBuffer;
+    for choice in SoundBuffer::ALL {
+        let mut playout = playout(480);
+        playout.set_floor_us(choice.floor_us());
+        assert!(playout.reserve.lateness_us() >= choice.floor_us());
+        assert_eq!(playout.take_reserve_change(), None);
+    }
+}
+
+#[test]
 fn a_lost_packet_is_concealed_for_its_own_length_only() {
     let source = packets(3);
     let mut playout = playout(480);

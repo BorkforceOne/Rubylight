@@ -734,6 +734,7 @@ pub(crate) fn connect(
             settings.mute_audio,
             settings.audio_output_device.clone(),
             spatial_sound.on_device(),
+            settings.sound_buffer.floor_us(),
         ),
         Arc::new(pipeline::Events::new(shared.clone())),
         interrupt,

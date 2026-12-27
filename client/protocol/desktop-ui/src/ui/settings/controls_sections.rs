@@ -765,6 +765,25 @@ pub(super) fn draw_controls_sections(
         "Receive uncompressed PCM audio from the PC (~1.5 Mbps stereo, up to 6 Mbps for 7.1). Leave off on slow networks; requires PC support.",
         |ui, s| toggle(ui, &mut s.audio_passthrough),
     );
+    rows.applies(!s.mute_audio, || not_used_with(tr("Mute audio")));
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["sound_buffer"],
+        "Sound buffer",
+        "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.",
+        |ui, s| {
+            use nightjar_policy::audio_reserve::SoundBuffer;
+            widgets::choice(
+                ui,
+                "sound-buffer",
+                &mut s.sound_buffer,
+                SoundBuffer::ALL,
+                |v| super::rows::sound_buffer_name(v),
+            )
+        },
+    );
 
     rows.section(ui, en("Streaming"));
     let modes = super::tv::overlay_modes(tv);

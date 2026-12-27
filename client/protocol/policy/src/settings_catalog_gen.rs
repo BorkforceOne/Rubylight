@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 /// Total Android settings rows documented in `settings.toml`.
 pub const ANDROID_SETTING_COUNT: usize = 231;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 195;
+pub const DESKTOP_SETTING_COUNT: usize = 196;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -1163,6 +1163,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ),
     ("play_audio_on_host", &["no sound on pc", "mute pc", "pc speakers", "sound on both"]),
     ("audio_passthrough", &["dolby", "dts", "atmos", "av receiver", "soundbar"]),
+    ("sound_buffer", &["sound buffer", "crackle", "stutter", "audio delay"]),
     ("window_mode", &["full screen", "borderless", "exclusive fullscreen", "windowed"]),
     (
         "video_scaling",

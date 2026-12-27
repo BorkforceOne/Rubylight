@@ -971,6 +971,63 @@ fn hopeless_stalls_add_no_delay() {
 }
 
 #[test]
+fn each_sound_buffer_choice_is_a_floor_and_returns_to_automatic() {
+    for (choice, ms) in [
+        (SoundBuffer::Automatic, 0),
+        (SoundBuffer::Fixed20, 20),
+        (SoundBuffer::Fixed40, 40),
+        (SoundBuffer::Fixed60, 60),
+        (SoundBuffer::Fixed80, 80),
+        (SoundBuffer::Fixed120, 120),
+    ] {
+        assert_eq!(choice.floor_ms(), ms);
+        let mut learned = Learned::new(10_000);
+        learned.reserve.set_floor_us(choice.floor_us());
+        let heard = play(
+            &mut learned,
+            &paused_stream(40, &[0]),
+            10_000,
+            0.0,
+            SETTLE_US,
+            None,
+        );
+        assert_eq!((heard.gaps, heard.missing_ms), (0.0, 0.0));
+        assert!(learned.reserve.lateness_us() >= choice.floor_us());
+        assert!(learned.reserve.lateness_us() <= choice.floor_us().max(COVER_US as u32));
+        if choice != SoundBuffer::Automatic {
+            let mut paused = Learned::new(10_000);
+            paused.reserve.set_floor_us(choice.floor_us());
+            let heard = play(
+                &mut paused,
+                &paused_stream(40, &[20, 30, 40, 50, 60]),
+                10_000,
+                0.0,
+                SETTLE_US,
+                None,
+            );
+            assert!(heard.missing_ms < 100.0, "{choice:?} {heard:?}");
+            assert!(paused.reserve.lateness_us() >= choice.floor_us());
+            if choice.floor_us() < 60_000 {
+                assert!(
+                    paused.reserve.lateness_us() > choice.floor_us(),
+                    "{choice:?} still grows"
+                );
+            }
+        }
+    }
+    let mut reserve = Reserve::new(5_000, 10_000);
+    reserve.set_floor_us(SoundBuffer::Fixed120.floor_us());
+    assert_eq!(reserve.lateness_us(), 120_000);
+    assert_eq!(reserve.level_us(0), 120_000 + SAFE_US as u32 + 10_000);
+    reserve.set_floor_us(SoundBuffer::Automatic.floor_us());
+    assert!(reserve.lateness_us() < 120_000);
+    for choice in SoundBuffer::ALL {
+        let json = serde_json::to_value(choice).unwrap();
+        assert_eq!(serde_json::from_value::<SoundBuffer>(json).unwrap(), choice);
+    }
+}
+
+#[test]
 fn a_lost_packet_whose_time_was_concealed_is_not_concealed_again() {
     let mut reserve = Reserve::new(5_000, 10_000);
     assert_eq!(reserve.arrived(0, 20_000, Some(0)), Step::Play);

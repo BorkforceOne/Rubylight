@@ -74,6 +74,47 @@ pub enum Step {
     Skip,
 }
 
+/// "Sound buffer": how much sound waits at least, before the network asks for more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SoundBuffer {
+    #[default]
+    Automatic,
+    Fixed20,
+    Fixed40,
+    Fixed60,
+    Fixed80,
+    Fixed120,
+}
+
+impl SoundBuffer {
+    /// The row's order.
+    pub const ALL: [Self; 6] = [
+        Self::Automatic,
+        Self::Fixed20,
+        Self::Fixed40,
+        Self::Fixed60,
+        Self::Fixed80,
+        Self::Fixed120,
+    ];
+
+    /// The least sound held, in milliseconds; 0 lets the network decide.
+    pub fn floor_ms(self) -> u32 {
+        match self {
+            Self::Automatic => 0,
+            Self::Fixed20 => 20,
+            Self::Fixed40 => 40,
+            Self::Fixed60 => 60,
+            Self::Fixed80 => 80,
+            Self::Fixed120 => 120,
+        }
+    }
+
+    /// The least sound held, in microseconds.
+    pub fn floor_us(self) -> u32 {
+        self.floor_ms() * 1_000
+    }
+}
+
 /// The margins of one second, against `Reserve::moved`.
 #[derive(Clone, Copy, Debug)]
 struct Second {

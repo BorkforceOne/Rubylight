@@ -4729,6 +4729,14 @@ override_allowed = true
 android_key = "checkbox_audio_passthrough"
 
 [[desktop_setting]]
+key = "sound_buffer"
+search = ["sound buffer", "crackle", "stutter", "audio delay"]
+rust_type = "nightjar_policy::audio_reserve::SoundBuffer"
+default_expr = "nightjar_policy::audio_reserve::SoundBuffer::Automatic"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
 key = "window_mode"
 search = ["full screen", "borderless", "exclusive fullscreen", "windowed"]
 rust_type = "WindowMode"
