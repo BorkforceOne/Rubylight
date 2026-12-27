@@ -205,7 +205,15 @@ impl FrameWarpGpu {
 
     /// The passes on the compute queue of the GPU `image` was captured on.
     pub fn for_image(image: &GpuImage) -> Result<Self> {
-        let mut passes = Self::new(Compute::for_device(&image.gpu.device)?)?;
+        let compute = match image
+            .ready
+            .as_ref()
+            .and_then(|ready| ready.reader_fence.as_ref())
+        {
+            Some(fence) => Compute::for_fence(&image.gpu.device, fence)?,
+            None => Compute::for_device(&image.gpu.device)?,
+        };
+        let mut passes = Self::new(compute)?;
         passes.device = Some(image.gpu.device.clone());
         Ok(passes)
     }
