@@ -1,0 +1,72 @@
+Bound the Linux CPU upload path's encode wait before mapping GPU output.
+Adapted 2026-12-27 from Punktfunk pyrowave-sys 0022, Copyright (c) 2026
+unom - Enrico Bühler (MIT). PyroWave and Granite by Hans-Kristian Arntzen
+(MIT). Rubylight uses Granite's existing timed fence and the same one-second
+deadline as the Linux GPU conversion path. No new public API.
+
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -14,2 +14,4 @@
+ #include "thread_id.hpp"
++#include <cstdio>
++#include <cstdlib>
+ 
+@@ -1551,2 +1553,18 @@
+ 
++// GPU imports record into the host command buffer and have no SDK fence.
++// CPU uploads submit through Granite. Never read a previous frame on failure.
++static bool encode_complete(Fence &fence)
++{
++	if (!fence)
++		return true;
++	static const uint64_t timeout = []() -> uint64_t {
++		if (!std::getenv("RUBYLIGHT_PYROWAVE_UNBOUNDED_WAIT"))
++			return 1000000000;
++		std::fprintf(stderr, "PyroWave: encode deadline disabled by RUBYLIGHT_PYROWAVE_UNBOUNDED_WAIT.\n");
++		return UINT64_MAX;
++	}();
++	// Granite returns false for both a timeout and a Vulkan error.
++	return fence->wait_timeout(timeout);
++}
++
+ pyrowave_result
+@@ -1557,5 +1575,5 @@
+ 
+-	auto &context = encoder->contexts[encoder->context];
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	auto &context = encoder->contexts[encoder->context];
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1588,4 +1606,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1609,4 +1627,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1634,4 +1652,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+@@ -1669,4 +1687,4 @@
+ 
+-	if (context.queued_fence)
+-		context.queued_fence->wait();
++	if (!encode_complete(context.queued_fence))
++		return PYROWAVE_ERROR_GENERIC;
+ 
+--
+Rubylight
