@@ -72,6 +72,10 @@ class TestPaths(unittest.TestCase):
             return
         with self.assertRaisesRegex(OSError, 'Linked path'), paths.staged(data, self.target):
             self.fail('escaped through a symlink')
+        with mock.patch.object(paths.subprocess, 'Popen') as start:
+            with self.assertRaisesRegex(OSError, 'Linked path'):
+                paths.run_tests(paths.commands(['cargo', 'nextest', 'run']), dev.ROOT, {}, self.target)
+            start.assert_not_called()
         self.assertFalse(list(unlinked.glob('*-local-test.exe')))
 
     def test_conflicting_target_is_rejected_before_starting_the_compiler(self):

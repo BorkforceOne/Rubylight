@@ -122,7 +122,10 @@ def run_tests(pair, cwd, env, target, log=None):
     for index, word in enumerate(build):
         if word == '--target-dir' and pathlib.Path(cwd) / build[index + 1] != target:
             raise OSError('Pass --target-dir before the cargo separator to lease that folder.')
-    check_path(target, before_build=True)
+    check_path(target / 'debug' / 'deps', before_build=True)
+    for triple in target.glob('*-windows-*'):
+        if triple.is_dir():
+            check_path(triple / 'debug' / 'deps', before_build=True)
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / 'tests.json'
         with path.open('wb') as out:
