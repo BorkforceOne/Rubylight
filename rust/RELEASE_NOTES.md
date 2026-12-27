@@ -10,6 +10,93 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 **Move a game to another screen or pause it while you play something else.** You can also listen to your PC without streaming video and give a Linux handheld its own Gamescope display and Steam login.
 
+#### What's new
+
+- **Pick up where you left off.** Home shows which device is playing. Choose **Continue here** in a supported browser to move the game. With **Pause games** (Quick Suspend) on, leave the first stream and choose **Pause and play** when starting another game. Both games use memory, so the option only appears when the PC is idle, has enough room and lets you pause the first game. Close the second game and choose **Resume game** to return. If the second game fails to start, Rubylight restores the first one.
+- **Speakers only.** Turn on audio streaming, choose **System audio** on the PC and select **Speakers only** in Nightjar’s PC menu. You can listen without starting a game or sending video, controls or microphone audio. The device needs permission to view streams and launch apps.
+- **Private Linux games.** Turn on **Run games in a private Gamescope display** under **Settings → Games** for the whole library, including new imports and Steam Big Picture, or just for one device. Choose **Always** or **Never** for individual games. Desktop still shows the real desktop. The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private games with a keyboard and mouse before anyone signs in. Signing in leaves the game running and makes controllers and Desktop available.
+- **Play two Steam games at once on Linux.** With native Steam, Bubblewrap and `dbus-run-session`, set **Steam profile for Gamescope** on a device or game. Open Steam Big Picture to sign in. Each profile keeps its own login, downloads and saves. Anyone who can launch that profile can use its saved login. Controllers can reach both games.
+- **Store apps in Work.** On Windows 11 24H2 and newer, choose supported desktop apps by name under **Work → Approved applications**. Approval follows the signed app through updates. If another copy may be using the same data, Work asks before opening a second copy. Confirmation applies only to that pairing and app version. Work explains why an app can’t open. Some apps, including Paint, may show a window but refuse keyboard or mouse input.
+- **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Background play takes controller input only. For Playnite, update the connector, fully exit and reopen Playnite, then sync the library again.
+
+#### Playing and switching games
+
+- **Pause** and **Resume** are now in the Couch menu when the PC allows them. In Moonlight, hold **L3+R3** or press **Ctrl+Alt+Backspace** to open it.
+- **Leave** keeps the game running. **Leave and restore PC** also releases the stream’s display and restores sound when no other stream needs it. **Quit game** closes the game. Rubylight checks that a quit or restore request still belongs to the game you selected, even if another game started while you were confirming.
+- To share a TV on Windows, edit a supported game and choose **Play together → Set up split screen**. You need the [co-op helper set up](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/nucleus-coop.md#split-screen-on-one-device) with that game added. Review and save the separate entry. It opens the helper as administrator with the game selected and uses Xbox One controllers. Assign the controllers and choose a layout in the helper. Your original entry stays as it was.
+- For one Steam account on Linux, **Close idle Steam before a Gamescope game** is off by default. Turn it on to ask desktop Steam to exit after the PC has been idle for five minutes. Rubylight waits up to 30 seconds and never forces Steam to quit. Steam stays open if a game or download is running or Rubylight can’t tell.
+
+#### Using the console
+
+- **Game pages** show artwork, clips and when you last played. If the store has no playtime, you can see recent streaming time, with overlapping streams counted once. After a game, share a new clip from Home or download it if your browser can’t share files.
+- **Quick settings** groups picture, sound, smoothness and controls. Find codec, capture and encoder choices under **Expert**. In **Key remapping**, choose the keys by name. Press **Ctrl+K** (⌘K on Mac) to search the console from any page.
+- **Auto bitrate** in the browser can use recent measurements from the same connection to pick a starting rate. With automatic bitrate and stream tips on, opening Home after a stream can also lower the limit for a device that struggled. This can smooth out motion at the cost of fine detail. Choose **Undo** to restore the previous limit. Home asks before changing a fixed rate or limit.
+- **Pairing** shows a waiting request or a QR code. The first paired device can approve others by default if it uses a certificate and has more than **Watch only** access. If a browser paired first, use **Devices → Approve new devices** to grant that permission separately from **Host control**.
+- **Work** shows connections as they change. Choose **View**, **Control**, **Full access** or **Custom** for each device. If a browser loses its connection, it now explains when the PC hasn’t confirmed a request to end or restart the private desktop.
+- **Sign-in.** When setting up the PC, keep the suggested username or enter your own. **Forgot password?** explains how to reset your password on the PC with Windows administrator approval. A reset signs out browsers and revokes API tokens. Paired devices stay paired.
+
+#### Fixes
+
+**Picture and sound**
+
+- Starting a stream at a different resolution from the physical display could add a quarter of a second. Rubylight now skips that wait when no preparation command ran and the display answered. In our measurements, the median time until the decoder accepted the first picture fell from 328 ms to 75 ms in that case.
+- Devices with a small receive buffer could lose parts of a large picture when **Packet pacing** was set manually. Rubylight now asks for smaller recovery pictures in H.264, HEVC and AV1. Pictures that fit still use your chosen rate. Large or closely spaced pictures may take longer to send.
+- Timing exports could place capture and encoding too early on the host timeline. They now include the wait for the display to deliver each picture. Home shows network round trip separately from the time the PC takes to process a frame.
+- A menu or background repaint could throw off the timing of the next game pictures. Rubylight now keeps the timing it learned while you played. On a fixed-refresh display, an early picture could also delay the next one by a full frame. The next picture now keeps its scheduled time.
+- Some older NVIDIA cards on Linux could lose both H.264 and HEVC. If the encoder refuses an explicit reference frame count, Rubylight now lets it choose the count and tries again with the same codec.
+- Task Manager could show high 3D activity on a nearly still desktop with NVIDIA hardware scheduling. Rubylight checks the GPU sooner after a picture. The effect on power use is unknown.
+
+**Library, input and settings**
+
+- [Work could fail to open on Linux](https://github.com/RamazanKara/Rubylight/issues/407) when the processor had to draw the desktop. The private display now uses Mesa when available so it can start without access to the graphics card.
+- In Italian and other languages, **RTSS sync mode** could show a saved choice as custom or fail to save a new one. The menu now translates only the labels.
+- A quit request from Moonlight could appear to succeed while another game was starting. Rubylight now reports a conflict when the game changes before it can act.
+- A local Playnite game could stay open after **Quit game**, especially if you chose a different Play action or the game had no install folder. The connector now reports the selected game file on launch and reconnect. Rubylight follows its child processes and resets tracking on a quick relaunch. If it can’t identify the file, it leaves other games in the same folder alone.
+- **Quit game** could leave a game running after its launcher exited. Rubylight now recognizes more saved Steam entries and follows directly imported Windows games even when the install folder is missing. It also honors a shutdown timeout saved as text, including zero.
+- Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. Turn on **Settings → Games → Library sync → Remove uninstalled games** and choose **Sync now** on the Games page. A complete sync also removes deleted Playnite games. Partial lists and renamed entries are protected.
+- After you fixed a typo in `apps.json`, the console could still reject a save if the file size and timestamp stayed the same. Saving now checks the file again and preserves unreadable edits.
+- A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.
+- Quick swipes could make the pointer jump in Steam Input’s trackball mode. The virtual Steam Controller now sends reports on a 4 ms timer. A button or touch change normally waits for the next tick. Several changes at once can take longer because each goes out on a separate tick. On Windows, install the updated gamepad driver.
+- A keyboard or mouse could stop responding after a driver update. Rubylight checks again if Windows adds devices while it reads the list.
+- The graphics card menu now groups repeated entries for the same device and still distinguishes separate cards with the same name. When Windows can’t tell them apart, use **Automatic**. The support bundle shows repeated entries without listing the cards’ device IDs.
+
+#### Frame rate and encoding
+
+- **Windows.** With Direct Driver Push and the optional RTSS setting `frame_limiter_queue_clamp`, Rubylight can now leave the GPU time to finish drawing even when the game is close to the requested rate. Sustained delays at high load can temporarily lower a 60 fps limit to 58.2 fps. This trades a few frames per second for shorter waits. The setting stays off by default.
+
+**Linux software encoding**
+
+- **AV1** now defaults to speed 9. With eight encoder threads, larger pictures can encode faster during motion. The first picture can take longer and use more data, and fine edges can look softer. Choose **Settings → Picture → Preset → Lowest latency** for speed 10.
+- **HEVC** with **Balanced** now gives the encoder two frames’ worth of bits to stay closer to the requested bitrate during motion. Some keyframes can be larger and fine patterns can lose detail. Choose **Lowest latency** for the previous one-frame buffer.
+
+#### Known limitations
+
+Under deliberate GPU stress, a 1080p HEVC stream set to 120 fps averaged 110.4 fps. One isolated repeat with the same signed build averaged 119.7 fps. The cause is unknown. We have no comparison with 8.1.5 for this workload.
+
+In one display self-test, switching the virtual display back on shifted the second monitor horizontally by 1,280 pixels. Both monitors kept their resolutions and refresh rates. The layout restore reported no errors.
+
+<details><summary>Under the hood</summary>
+
+On encrypted connections with Nightjar 8.1.6, Rubylight can send video, audio and control setup details in one reply. Older clients can still request each separately. PyroWave sends small pictures sooner on known wired links.
+
+The [native API](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/native-api.md) adds `session.targeted_quit` and `session.targeted_end`. A game returning from the background gets a new target, so an earlier confirmation expires. The console’s app list API also includes last played and playtime when the local store supplies them.
+
+Rubylight spends less CPU time resizing video on Linux and packing most PyroWave frames. In our measurements, resizing took 20.6% less time. Packing 4K 4:4:4 frames took 10.5% less time, while wide 1080p records took 2.5% longer. These figures describe individual processing steps. Linux software encoders also reuse input frames and refresh HDR metadata when it changes.
+
+Rubylight splits recovery calculations for large pictures across workers and skips recovery layouts that exceed a PyroWave frame’s packet budget.
+
+On Windows, AMF and PyroWave now reuse the output list for each batch of pictures. Quick Sync counts padding once for both bitrate reporting and stall detection. The stream still carries the same bytes.
+
+D3D12 virtual displays skip redundant waits when a copy has already finished. The driver samples fast copies and times every copy when the GPU falls behind. Color conversion uses half as much shared memory for chroma in the 4:2:0 and encoder focus shaders. The optional RTSS limit can still respond when AMD briefly stops reporting load.
+
+Timing reports can trace a gap between consecutive pictures from host capture through Nightjar playback. They compare intervals on each system’s own clock and flag gaps that the receiver had already smoothed out. Capture timing collection skips the sample buffer when logging is off.
+
+**Building and testing.** The developer tools can suggest a first test from a topic, keep results when a check is interrupted and match Windows results to checks skipped on Linux. The CI report distinguishes a successful poll from a complete set of passing jobs.
+
+</details>
+
+[Compare all Rubylight changes since 8.1.5](https://github.com/RamazanKara/Rubylight/compare/v8.1.5...v8.1.6)
+
 #### Thank you!
 
 Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
@@ -34,68 +121,6 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@galaxychickendog-git** tried [background games from a launcher](https://github.com/RamazanKara/Rubylight/issues/335), **@pissssman** traced [Work startup failures to Store apps](https://github.com/RamazanKara/Rubylight/issues/341) and **@razz2234** reported [games left behind after uninstalling](https://github.com/RamazanKara/Rubylight/issues/387).
 - **@KashifRehmanPK** investigated [flicker and idle GPU activity](https://github.com/RamazanKara/Rubylight/issues/315), **@jun182** reported [missing Linux video encoders](https://github.com/RamazanKara/Rubylight/issues/386) and **@luchoarielramirez** spotted [a graphics card listed twice](https://github.com/RamazanKara/Rubylight/issues/383).
 - **@samiur** reported [lost keyboard input after upgrades](https://github.com/RamazanKara/Rubylight/issues/269). **@J32US** and **@shikkoku** helped track down [missing mouse pointers](https://github.com/RamazanKara/Rubylight/issues/222).
-
-#### What's new
-
-- **Pick up where you left off.** Home shows which device is playing. Choose **Continue here** in a supported browser to move the game. With **Quick Suspend** on, **Pause and play** lets you start a second game and return to the first when you close it. The first game must be idle and you need permission to pause it. Both games use memory, so the option only appears when the PC has room.
-- **Speakers only.** Turn on **System audio** and choose **Speakers only** in Nightjar’s PC menu. The device needs permission to view streams and launch apps. It sends no controls or microphone audio.
-- **Private Linux games.** Use Gamescope for the whole library, including new imports and Steam Big Picture, or just for one device. Individual games can always use it or stay on the desktop. Desktop still shows the real desktop. The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private Gamescope games with a keyboard and mouse after a restart. Sign in locally for controllers or Desktop. A running game continues until you end it.
-- **Play two Steam games at once.** With native Steam and Bubblewrap, give a device or game a separate Steam profile. Each profile needs its own login and downloads. Controllers can reach both games. For a single account, you can instead let Rubylight ask desktop Steam to close when idle. It stays open if someone is using the PC, a game or download is running, or Rubylight can’t tell.
-- **Store apps in Work.** On Windows 11 24H2 and newer, choose supported desktop apps by name under **Workstations → Approved applications**. Approval follows the signed app through updates. If another copy may be using the same data, Work asks before opening a second copy. Confirmation applies only to that pairing and app version. Work explains why an app can’t open. Some apps, including Paint, may show a window but refuse keyboard or mouse input.
-- **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Update the Playnite connector and restart Playnite so it can identify the game’s play action.
-
-#### Using the console
-
-For two players sharing a screen, edit a supported game and choose **Play together → Set up split screen**. Review and save the separate entry. It opens the co-op helper as administrator with the game selected and uses Xbox One controllers. Assign the controllers and choose a layout in the helper.
-
-Game pages bring artwork, time played and clips together. After a game, share a new clip or download it if your browser can’t share files.
-
-**Quick settings** groups picture, sound, smoothness and controls. Find codec, capture and encoder choices under **Expert**. With automatic bitrate and stream tips on, Home can lower the bitrate for a device that struggled. This can smooth out motion at the cost of fine detail. Choose **Undo** to restore the previous limit. Home now shows network round trip separately from the time the PC takes to process a frame.
-
-Pairing shows a waiting request or a QR code. In **Devices**, choose who can approve new devices. In **Work**, choose **View**, **Control**, **Full access** or **Custom** for each device and see connections update as they happen.
-
-When setting up the PC, keep the suggested username or enter your own. **Forgot password?** explains how to reset your password on the PC with Windows administrator approval. A reset signs out browsers and revokes API tokens. Paired devices stay paired.
-
-#### Fixes
-
-**Picture and sound**
-
-- Starting a stream at a different resolution from the physical display could add a quarter of a second. Rubylight now skips that wait when no preparation command ran and the display answered. In our measurements, the median time until the decoder accepted the first picture fell from 328 ms to 75 ms in that case.
-- Devices with a small receive buffer could lose parts of a large picture when **Packet pacing** was set manually. Pictures that fit still use your chosen rate. Large or closely spaced pictures may take longer to send.
-- Timing exports could place capture and encoding too early on the host timeline. They now include the wait for the display to deliver each picture.
-- A menu or background repaint could throw off the timing of the next game pictures. Rubylight now keeps the timing it learned while you played.
-- Some older NVIDIA cards on Linux could lose both H.264 and HEVC. If the encoder refuses an explicit reference frame count, Rubylight now lets it choose the count and tries again with the same codec.
-- Task Manager could show high 3D activity on a nearly still desktop with NVIDIA hardware scheduling. Rubylight checks the GPU sooner after a picture. The effect on power use is unknown.
-
-**Library, input and settings**
-
-- [Work could fail to open on Linux](https://github.com/RamazanKara/Rubylight/issues/407) when the processor had to draw the desktop. The private display now uses Mesa when available so it can start without access to the graphics card.
-- In Italian and other languages, **RTSS sync mode** could show a saved choice as custom or fail to save a new one. The menu now translates only the labels.
-- A local Playnite game could stay open after **Quit game**, especially if you chose a different Play action or the game had no install folder. The connector now reports the selected game file. After updating the plugin, fully exit Playnite and open it again.
-- **Quit game** could leave a game running after its launcher exited. Rubylight now recognizes more saved Steam entries and follows directly imported Windows games even when the install folder is missing. It also honors a shutdown timeout saved as text, including zero.
-- Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.
-- After you fixed a typo in `apps.json`, the console could still reject a save if the file size and timestamp stayed the same. Saving now checks the file again and preserves unreadable edits.
-- A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.
-- Quick swipes could make the pointer jump in Steam Input’s trackball mode. The virtual Steam Controller now sends reports on a 4 ms timer. A button or touch change normally waits for the next tick. Several changes at once can take longer because each goes out on a separate tick. On Windows, install the updated gamepad driver.
-- A keyboard or mouse could stop responding after a driver update. Rubylight checks again if Windows adds devices while it reads the list.
-- The graphics card menu now groups repeated entries for the same device and still distinguishes separate cards with the same name.
-
-#### Linux software encoding
-
-- **AV1** now defaults to speed 9. With eight encoder threads, larger pictures can encode faster during motion. The first picture can take longer and use more data, and fine edges can look softer. Choose **Settings → Picture → Preset → Lowest latency** for speed 10.
-- **HEVC** with **Balanced** now gives the encoder two frames’ worth of bits to stay closer to the requested bitrate during motion. Some keyframes can be larger and fine patterns can lose detail. Choose **Lowest latency** for the previous one-frame buffer.
-
-<details><summary>Under the hood</summary>
-
-On encrypted connections with Nightjar 8.1.6, Rubylight can send video, audio and control setup details in one reply. Older clients can still request each separately. PyroWave sends small pictures sooner on known wired links.
-
-Rubylight spends less CPU time resizing video on Linux and packing most PyroWave frames. In our measurements, resizing took 20.6% less time. Packing 4K 4:4:4 frames took 10.5% less time, while wide 1080p records took 2.5% longer. These figures describe individual processing steps.
-
-Rubylight does less work preparing packets that help recover lost video. On Windows, AMF and PyroWave now reuse the output list for each batch of pictures. Quick Sync counts padding once for both bitrate reporting and stall detection. The stream still carries the same bytes.
-
-D3D12 virtual displays sample fast copies and time every copy when the GPU falls behind. The optional RTSS limit can still respond when AMD briefly stops reporting load.
-
-</details>
 
 ## New in 8.1.5
 
