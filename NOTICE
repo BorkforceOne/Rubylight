@@ -114,19 +114,12 @@ Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
   and adds malformed record tests in pyrowave_c_test.cpp.
 - rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch adapts
   0022 for Linux encode readback in pyrowave_c.cpp.
-- rust/codec-patches/pyrowave/linux/0025-whole-buffer-sizes.patch adapts
-  0025 in pyrowave_encoder.cpp, pyrowave_encoder.hpp and pyrowave_c.cpp.
 - rust/codec-patches/pyrowave/0007-encoder-slot-views.patch adapts 0010
   and 0023 in pyrowave_c.cpp for Windows D3D11 plane imports.
 - client/app/src/main/jni/pyrowave-renderer/patches/0008-renderer-fragment-views.patch
   adapts 0012 in pyrowave_c.cpp, renderer_slot.hpp and pyrowave_c_test.cpp.
   Android opts in through pyrowave_device.cpp, pyrowave_present.cpp and
   pyrowave_renderer_internal.h in the same renderer.
-
-Nightjar's 2026-12-27 patch 0009-integrated-radv-compute.patch in the same
-directory changes PyroWave's MIT idwt.comp and wavelet_dequant.comp by
-Hans-Kristian Arntzen, and adds generated programs and decoder selection.
-The existing 0006 low-pass specialization credit above still applies.
 
 PyroWave protocol
 -----------------

@@ -240,12 +240,8 @@ On 2026-12-27 Rubylight adapted Punktfunk (Copyright © 2026 unom - Enrico Bühl
 
 - `client/app/src/main/jni/pyrowave-renderer/patches/0007-decoder-bound-packet-storage.patch` adapts 0015, 0018 and 0019 for packet bounds and exception handling in `pyrowave_decoder.cpp` and `pyrowave_c.cpp`, with new tests in `pyrowave_c_test.cpp`.
 - `rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch` adapts 0022 for bounded Linux GPU readback in `pyrowave_c.cpp`.
-
-- `rust/codec-patches/pyrowave/linux/0025-whole-buffer-sizes.patch` adapts 0025 for Intel Mesa buffer sizing in `pyrowave_encoder.cpp`, `pyrowave_encoder.hpp` and `pyrowave_c.cpp`.
 - `rust/codec-patches/pyrowave/0007-encoder-slot-views.patch` adapts 0010 and 0023 in `pyrowave_c.cpp` for Windows D3D11 imports.
 - `client/app/src/main/jni/pyrowave-renderer/patches/0008-renderer-fragment-views.patch` adapts 0012 for renderer-owned views in `pyrowave_c.cpp`, `renderer_slot.hpp` and `pyrowave_c_test.cpp`. The renderer integration is in `pyrowave_device.cpp`, `pyrowave_present.cpp` and `pyrowave_renderer_internal.h`.
-
-Nightjar's 2026-12-27 `0009-integrated-radv-compute.patch` in the same directory modifies the MIT PyroWave shaders `idwt.comp` and `wavelet_dequant.comp` by Hans-Kristian Arntzen, with generated programs and decoder selection. It retains the 0006 low-pass specialization.
 
 ## Nightjar's Android PyroWave renderer from artemis-android-pyrowave
 
