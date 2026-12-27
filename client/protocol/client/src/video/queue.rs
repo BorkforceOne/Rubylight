@@ -833,8 +833,12 @@ impl RtpQueue {
         }
 
         let seq = packet.seq;
+        let rtp = packet.rtp_timestamp;
         let is_parity = !is_before16(seq.into(), self.buffer_first_parity_seq.into());
         self.queue_packet(packet, is_parity)?;
+        if self.pending.len() == 1 {
+            io.sink.incoming_frame(frame, rtp);
+        }
 
         if self.use_fast_queue_path {
             self.received_highest_seq = seq;

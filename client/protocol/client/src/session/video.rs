@@ -104,6 +104,11 @@ pub struct VideoShared {
     /// Only the packet count can advance independently, read it through `stats` or `try_stats`.
     stats: Mutex<VideoStats>,
     packets_received: AtomicU64,
+    /// A single atomic snapshot for presentation. Even (0, 0) is a valid pair after wrap.
+    #[cfg(any(windows, target_os = "linux"))]
+    incoming_video: AtomicU64,
+    #[cfg(any(windows, target_os = "linux"))]
+    has_incoming_video: AtomicBool,
     pub queue: FrameQueue,
     pub counters: VideoCounters,
     /// `receivedFullFrame`: a key frame was reassembled.
@@ -153,6 +158,10 @@ impl VideoShared {
         Self {
             stats: Mutex::new(stats),
             packets_received: AtomicU64::new(stats.packets_received),
+            #[cfg(any(windows, target_os = "linux"))]
+            incoming_video: AtomicU64::new(0),
+            #[cfg(any(windows, target_os = "linux"))]
+            has_incoming_video: AtomicBool::new(false),
             receiver: Mutex::new(receiver),
             queue: FrameQueue::with_bound(bound),
             counters: VideoCounters::default(),
@@ -166,6 +175,15 @@ impl VideoShared {
             reanchor_active: AtomicBool::new(false),
             launch: None,
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(super) fn incoming_video_timestamp(&self) -> Option<(u32, u32)> {
+        if !self.has_incoming_video.load(Ordering::Acquire) {
+            return None;
+        }
+        let pair = self.incoming_video.load(Ordering::Relaxed);
+        Some(((pair >> 32) as u32, pair as u32))
     }
 
     /// The receive thread is the sole publisher. An ordinary batch within a frame changes

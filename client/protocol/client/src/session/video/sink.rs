@@ -164,6 +164,23 @@ pub(super) struct Sink<'a> {
 }
 
 impl VideoSink for Sink<'_> {
+    #[cfg(any(windows, target_os = "linux"))]
+    fn incoming_frame(&mut self, frame: u32, rtp_timestamp: u32) {
+        // The receive thread alone writes this. Keep the first block's timestamp even if
+        // another block of this frame or a late packet from the other FEC path follows.
+        let current = self.shared.incoming_video_timestamp();
+        if current.is_some_and(|(previous, _)| !crate::video::is_before32(previous, frame)) {
+            return;
+        }
+        let pair = (u64::from(frame) << 32) | u64::from(rtp_timestamp);
+        self.shared.incoming_video.store(pair, Ordering::Relaxed);
+        if current.is_none() {
+            self.shared
+                .has_incoming_video
+                .store(true, Ordering::Release);
+        }
+    }
+
     fn frame(&mut self, frame: Frame) -> Result<(), Frame> {
         let frame_number = frame.number;
         let key_frame = frame.frame_type == FrameType::Idr;

@@ -332,6 +332,9 @@ pub enum VideoSignal {
 /// Receives the receiver's output. Calls happen inside [`VideoReceiver::receive`] and the
 /// decoder feedback methods.
 pub trait VideoSink {
+    /// The first accepted packet of a block, before any early chunks or complete frame.
+    /// Several blocks can belong to one frame. The timestamp is the raw 90 kHz RTP clock.
+    fn incoming_frame(&mut self, _frame: u32, _rtp_timestamp: u32) {}
     /// Takes a completed frame, or hands it back when the decode queue is full. A full queue
     /// makes the receiver call [`VideoSink::flush_frames`], drop its state and request a key
     /// frame, as the C core does when its 15-frame queue overflows.
@@ -1138,6 +1141,9 @@ impl VideoReceiver {
             gf16.has_seq = false;
             gf16.fast_seq_path = false;
             io.stats.newest_frame = frame_index;
+            if pushed.is_ok() {
+                io.sink.incoming_frame(frame_index, gf16.rtp_timestamp);
+            }
             io.sink
                 .signal(VideoSignal::FrameSeen { frame: frame_index });
         }

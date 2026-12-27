@@ -831,14 +831,25 @@ impl Streaming {
         }
     }
 
+    pub(super) fn lfc_due_us(&self, now_us: u64) -> Option<u64> {
+        if !self.keeper_on || !self.keeper_repeats || !self.first_frame {
+            return None;
+        }
+        let keeper = self.keeper.as_ref()?;
+        #[cfg(windows)]
+        let incoming = self.session.incoming_video_timestamp();
+        #[cfg(not(windows))]
+        let incoming = None;
+        keeper.repeat_due_us(self.next_picture_us(), incoming, now_us)
+    }
+
     /// Whether the held picture goes to the display again now, so a VRR panel does not refresh
     /// by itself into the next picture (`lfc::Keeper`). The scan line is read first: a scan under
     /// way, the panel's own or one that began late, is the refresh already.
     pub(super) fn lfc_repeat(&mut self, now: u64) -> bool {
-        if !self.keeper_on || !self.keeper_repeats || !self.first_frame {
+        if !self.lfc_due_us(now).is_some_and(|due| now >= due) {
             return false;
         }
-        let next = self.next_picture_us();
         let reading = self
             .race_probe
             .as_ref()
@@ -846,9 +857,6 @@ impl Streaming {
         let Some(keeper) = self.keeper.as_mut() else {
             return false;
         };
-        if !keeper.due_us(next).is_some_and(|due| now >= due) {
-            return false;
-        }
         let Some((beam, sample)) = reading else {
             // The scan line is gone: nothing says when the panel refreshes.
             keeper.forget();
