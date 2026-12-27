@@ -10,7 +10,6 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 
-import com.limelight.LimeLog;
 import com.limelight.binding.input.driver.AbstractController;
 import com.limelight.binding.input.haptics.SteamHapticsDecoder;
 import com.limelight.binding.input.haptics.UsbRumbleSink;
@@ -188,6 +187,7 @@ final class ControllerRumbleRouter {
     private boolean supportsClickPrimitive;
     private final Runnable expireSteamHapticsRunnable = () -> expireSteamHaptics(SystemClock.uptimeMillis());
     private final Runnable expireFallbackRunnable = () -> expireAuthoredFallbackRumble(SystemClock.uptimeMillis());
+    private final Runnable reapplyAdaptiveTriggersRunnable = this::reapplyAdaptiveTriggersOnOutputs;
 
     ControllerRumbleRouter(ControllerHandler handler) {
         this.handler = handler;
@@ -277,7 +277,7 @@ final class ControllerRumbleRouter {
                     if (low != 0 || high != 0) rumble(slot, low, high);
                     if (lt != 0 || rt != 0) rumbleTriggers(slot, lt, rt);
                 }
-                reapplyAdaptiveTriggersLocked();
+                reapplyAdaptiveTriggers();
             }
         }
     }
@@ -1110,13 +1110,13 @@ final class ControllerRumbleRouter {
 
     private static short effectiveLeftTrigger(ControllerHandler.InputDeviceContext deviceContext) {
         return deviceContext.quadVibrators
-                ? strongerMotor(deviceContext.leftTriggerMotor, deviceContext.leftEffectMotor)
+                ? strongerMotor(deviceContext.leftTriggerMotor, deviceContext.adaptiveTriggers.leftMotor())
                 : deviceContext.leftTriggerMotor;
     }
 
     private static short effectiveRightTrigger(ControllerHandler.InputDeviceContext deviceContext) {
         return deviceContext.quadVibrators
-                ? strongerMotor(deviceContext.rightTriggerMotor, deviceContext.rightEffectMotor)
+                ? strongerMotor(deviceContext.rightTriggerMotor, deviceContext.adaptiveTriggers.rightMotor())
                 : deviceContext.rightTriggerMotor;
     }
 
@@ -1131,11 +1131,11 @@ final class ControllerRumbleRouter {
     }
 
     private static short effectiveUsbLeftTrigger(ControllerHandler.UsbDeviceContext context) {
-        return strongerMotor(context.leftTriggerMotor, context.leftEffectMotor);
+        return strongerMotor(context.leftTriggerMotor, context.adaptiveTriggers.leftMotor());
     }
 
     private static short effectiveUsbRightTrigger(ControllerHandler.UsbDeviceContext context) {
-        return strongerMotor(context.rightTriggerMotor, context.rightEffectMotor);
+        return strongerMotor(context.rightTriggerMotor, context.adaptiveTriggers.rightMotor());
     }
 
     /** Sends one vibration call to the pad's own InputDevice vibrator(s). */
@@ -1271,240 +1271,249 @@ final class ControllerRumbleRouter {
             if (rumblePaused || handler.stopped) return;
             if (deviceContext.lowFreqMotor != 0 || deviceContext.highFreqMotor != 0
                     || (deviceContext.quadVibrators && (deviceContext.leftTriggerMotor != 0 || deviceContext.rightTriggerMotor != 0
-                    || deviceContext.leftEffectMotor != 0 || deviceContext.rightEffectMotor != 0))) {
+                    || deviceContext.adaptiveTriggers.hasMotorLevels()))) {
                 applyInputDeviceRumble(deviceContext);
             }
         }
     }
 
     // DualSense adaptive trigger effects from the host (it emulates a DualSense), for pads that have plain
-    // vibration motors in their triggers instead: see AdaptiveTriggerEffect. Any thread.
+    // vibration motors in their triggers instead: see AdaptiveTriggerEffect. Effect packets arrive from
+    // the host outputs sink on the outputs thread; trigger moves only hand the newest position to it.
     void handleAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft, byte typeRight,
                                 byte[] left, byte[] right) {
-        if (handler.stopped) {
+        if (handler.stopped || !handler.rumbleAllowed) {
             return;
         }
-        final AdaptiveTriggerEffect leftEffect = (eventFlags & AdaptiveTriggerEffect.LEFT_TRIGGER) != 0
+        AdaptiveTriggerEffect leftEffect = (eventFlags & AdaptiveTriggerEffect.LEFT_TRIGGER) != 0
                 ? AdaptiveTriggerEffect.parse(typeLeft, left) : null;
-        final AdaptiveTriggerEffect rightEffect = (eventFlags & AdaptiveTriggerEffect.RIGHT_TRIGGER) != 0
+        AdaptiveTriggerEffect rightEffect = (eventFlags & AdaptiveTriggerEffect.RIGHT_TRIGGER) != 0
                 ? AdaptiveTriggerEffect.parse(typeRight, right) : null;
-        handler.mainThreadHandler.post(() -> {
-            if (handler.stopped) {
-                return;
+        for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
+            if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber || !ctx.quadVibrators) {
+                continue;
             }
-            for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
-                if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber
-                        || !ctx.quadVibrators) {
-                    continue;
-                }
-                if (leftEffect != null) {
-                    if (leftEffect.kind != ctx.leftTriggerEffect.kind
-                            || leftEffect.strength != ctx.leftTriggerEffect.strength) {
-                        LimeLog.info("Adaptive trigger effect, left: mode 0x"
-                                + Integer.toHexString(typeLeft & 0xFF) + " kind " + leftEffect.kind
-                                + " level " + (leftEffect.strength * 100 / 65535) + "%");
-                    }
-                    ctx.leftTriggerEffect = leftEffect;
-                }
-                if (rightEffect != null) {
-                    if (rightEffect.kind != ctx.rightTriggerEffect.kind
-                            || rightEffect.strength != ctx.rightTriggerEffect.strength) {
-                        LimeLog.info("Adaptive trigger effect, right: mode 0x"
-                                + Integer.toHexString(typeRight & 0xFF) + " kind " + rightEffect.kind
-                                + " level " + (rightEffect.strength * 100 / 65535) + "%");
-                    }
-                    ctx.rightTriggerEffect = rightEffect;
-                }
-                updateTriggerEffects(ctx);
+            boolean updated = false;
+            if (leftEffect != null) {
+                ctx.adaptiveTriggers.setLeftEffect(leftEffect);
+                updated = true;
             }
-            for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
-                if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber
-                        || !usbHasTriggerMotors(ctx)) {
-                    continue;
-                }
-                if (leftEffect != null) {
-                    if (leftEffect.kind != ctx.leftTriggerEffect.kind
-                            || leftEffect.strength != ctx.leftTriggerEffect.strength) {
-                        LimeLog.info("Adaptive trigger effect, left: mode 0x"
-                                + Integer.toHexString(typeLeft & 0xFF) + " kind " + leftEffect.kind
-                                + " level " + (leftEffect.strength * 100 / 65535) + "%");
-                    }
-                    ctx.leftTriggerEffect = leftEffect;
-                }
-                if (rightEffect != null) {
-                    if (rightEffect.kind != ctx.rightTriggerEffect.kind
-                            || rightEffect.strength != ctx.rightTriggerEffect.strength) {
-                        LimeLog.info("Adaptive trigger effect, right: mode 0x"
-                                + Integer.toHexString(typeRight & 0xFF) + " kind " + rightEffect.kind
-                                + " level " + (rightEffect.strength * 100 / 65535) + "%");
-                    }
-                    ctx.rightTriggerEffect = rightEffect;
-                }
-                updateUsbTriggerEffects(ctx);
+            if (rightEffect != null) {
+                ctx.adaptiveTriggers.setRightEffect(rightEffect);
+                updated = true;
             }
-        });
+            if (updated) {
+                updateInputTriggerEffects(ctx, ctx.adaptiveTriggers.trackedLeft(), ctx.adaptiveTriggers.trackedRight());
+            }
+        }
+        for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
+            if (!ctx.assignedControllerNumber || ctx.controllerNumber != controllerNumber
+                    || !usbHasTriggerMotors(ctx)) {
+                continue;
+            }
+            boolean updated = false;
+            if (leftEffect != null) {
+                ctx.adaptiveTriggers.setLeftEffect(leftEffect);
+                updated = true;
+            }
+            if (rightEffect != null) {
+                ctx.adaptiveTriggers.setRightEffect(rightEffect);
+                updated = true;
+            }
+            if (updated) {
+                updateUsbTriggerEffects(ctx, ctx.adaptiveTriggers.trackedLeft(), ctx.adaptiveTriggers.trackedRight());
+            }
+        }
     }
 
-    /** USB report thread: the pad's triggers moved and an adaptive effect may follow them. */
-    void onUsbTriggersMoved(ControllerHandler.UsbDeviceContext context) {
-        if (handler.stopped || context == null || context.destroyed || !context.adaptiveTriggerEffectsActive
-                || context.adaptiveTriggerUpdatePosted) {
+    /** Main thread: a trigger of {@code ctx} moved. No effect set means no lock and no allocation. */
+    void onInputTriggersMoved(ControllerHandler.InputDeviceContext ctx, int leftTrigger, int rightTrigger) {
+        if (handler.stopped || ctx == null || !ctx.quadVibrators) {
             return;
         }
-        context.adaptiveTriggerUpdatePosted = true;
-        handler.mainThreadHandler.post(() -> {
-            context.adaptiveTriggerUpdatePosted = false;
-            updateUsbTriggerEffects(context);
-        });
+        if (ctx.adaptiveTriggers.offerTrigger(leftTrigger, rightTrigger)) {
+            handler.hostOutputs.post(() -> flushInputTriggerMoves(ctx));
+        }
     }
 
-    // Main thread: the same effect playback for a USB pad that has trigger motors.
-    private void updateUsbTriggerEffects(ControllerHandler.UsbDeviceContext context) {
-        if (handler.stopped || context.destroyed || !usbHasTriggerMotors(context)) {
+    /** USB report thread: a trigger of {@code ctx} changed. No effect set means no lock and no allocation. */
+    void onUsbTriggersMoved(ControllerHandler.UsbDeviceContext ctx, int leftTrigger, int rightTrigger) {
+        if (handler.stopped || ctx == null || ctx.destroyed || !usbHasTriggerMotors(ctx)) {
             return;
         }
-        AdaptiveTriggerEffect leftEffect = context.leftTriggerEffect;
-        AdaptiveTriggerEffect rightEffect = context.rightTriggerEffect;
-        if (leftEffect.kind == AdaptiveTriggerEffect.NONE && rightEffect.kind == AdaptiveTriggerEffect.NONE
-                && context.leftEffectMotor == 0 && context.rightEffectMotor == 0) {
-            context.adaptiveTriggerEffectsActive = false;
+        if (ctx.adaptiveTriggers.offerTrigger(leftTrigger, rightTrigger)) {
+            handler.hostOutputs.post(() -> flushUsbTriggerMoves(ctx));
+        }
+    }
+
+    // Outputs thread: newest trigger position wins; the queued call is cleared before any new post.
+    private void flushInputTriggerMoves(ControllerHandler.InputDeviceContext ctx) {
+        AdaptiveTriggerPlayback playback = ctx.adaptiveTriggers;
+        while (true) {
+            long packed = playback.takeTriggerMove();
+            if (packed >= 0) {
+                updateInputTriggerEffects(ctx, (int) ((packed >>> 16) & 0xFFFF), (int) (packed & 0xFFFF));
+            }
+            if (!playback.finishTriggerMoves()) {
+                break;
+            }
+        }
+    }
+
+    private void flushUsbTriggerMoves(ControllerHandler.UsbDeviceContext ctx) {
+        AdaptiveTriggerPlayback playback = ctx.adaptiveTriggers;
+        while (true) {
+            long packed = playback.takeTriggerMove();
+            if (packed >= 0) {
+                updateUsbTriggerEffects(ctx, (int) ((packed >>> 16) & 0xFFFF), (int) (packed & 0xFFFF));
+            }
+            if (!playback.finishTriggerMoves()) {
+                break;
+            }
+        }
+    }
+
+    private void updateInputTriggerEffects(ControllerHandler.InputDeviceContext ctx, int leftTrigger, int rightTrigger) {
+        if (handler.stopped || ctx.destroyed) {
             return;
         }
-        context.adaptiveTriggerEffectsActive = true;
-        long now = SystemClock.uptimeMillis();
-        int leftPosition = context.adaptiveLeftPosition;
-        int rightPosition = context.adaptiveRightPosition;
-        boolean tickStarted = false;
-        if (leftEffect.ticksBetween(context.leftEffectPosition, leftPosition)) {
-            context.leftTickUntilMs = now + AdaptiveTriggerEffect.TICK_MS;
-            tickStarted = true;
+        int flags = ctx.adaptiveTriggers.update(leftTrigger, rightTrigger,
+                SystemClock.uptimeMillis(), handler.rumbleAllowed);
+        if ((flags & AdaptiveTriggerPlayback.TICK_STARTED) != 0) {
+            handler.hostOutputs.postDelayed(() -> tickInputTriggerEffects(ctx), AdaptiveTriggerEffect.TICK_MS + 5);
         }
-        if (rightEffect.ticksBetween(context.rightEffectPosition, rightPosition)) {
-            context.rightTickUntilMs = now + AdaptiveTriggerEffect.TICK_MS;
-            tickStarted = true;
+        if ((flags & AdaptiveTriggerPlayback.CHANGED) != 0) {
+            driveAdaptiveInputTriggers(ctx);
         }
-        context.leftEffectPosition = leftPosition;
-        context.rightEffectPosition = rightPosition;
-        short leftLevel = (short) (now < context.leftTickUntilMs && leftEffect.kind == AdaptiveTriggerEffect.RESISTANCE
-                ? leftEffect.strength : leftEffect.vibrationAt(leftPosition));
-        short rightLevel = (short) (now < context.rightTickUntilMs && rightEffect.kind == AdaptiveTriggerEffect.RESISTANCE
-                ? rightEffect.strength : rightEffect.vibrationAt(rightPosition));
-        if (tickStarted) {
-            handler.mainThreadHandler.postDelayed(() -> updateUsbTriggerEffects(context),
-                    AdaptiveTriggerEffect.TICK_MS + 5);
+    }
+
+    private void tickInputTriggerEffects(ControllerHandler.InputDeviceContext ctx) {
+        if (handler.stopped || ctx.destroyed) {
+            return;
         }
+        updateInputTriggerEffects(ctx, ctx.adaptiveTriggers.trackedLeft(), ctx.adaptiveTriggers.trackedRight());
+    }
+
+    private void updateUsbTriggerEffects(ControllerHandler.UsbDeviceContext ctx, int leftTrigger, int rightTrigger) {
+        if (handler.stopped || ctx.destroyed) {
+            return;
+        }
+        int flags = ctx.adaptiveTriggers.update(leftTrigger, rightTrigger,
+                SystemClock.uptimeMillis(), handler.rumbleAllowed);
+        if ((flags & AdaptiveTriggerPlayback.TICK_STARTED) != 0) {
+            handler.hostOutputs.postDelayed(() -> tickUsbTriggerEffects(ctx), AdaptiveTriggerEffect.TICK_MS + 5);
+        }
+        if ((flags & AdaptiveTriggerPlayback.CHANGED) != 0) {
+            driveAdaptiveUsbTriggers(ctx);
+        }
+    }
+
+    private void tickUsbTriggerEffects(ControllerHandler.UsbDeviceContext ctx) {
+        if (handler.stopped || ctx.destroyed) {
+            return;
+        }
+        updateUsbTriggerEffects(ctx, ctx.adaptiveTriggers.trackedLeft(), ctx.adaptiveTriggers.trackedRight());
+    }
+
+    private void driveAdaptiveInputTriggers(ControllerHandler.InputDeviceContext ctx) {
         synchronized (handler.rumbleLock) {
-            if (handler.stopped || context.destroyed) {
+            if (handler.stopped || ctx.destroyed || rumblePaused || !handler.rumbleAllowed) {
                 return;
             }
-            if (leftLevel == context.leftEffectMotor && rightLevel == context.rightEffectMotor) {
-                return;
-            }
-            context.leftEffectMotor = leftLevel;
-            context.rightEffectMotor = rightLevel;
-            if (!rumblePaused) {
-                driveUsbTriggersLocked(context);
+            driveAdaptiveInputTriggersLocked(ctx);
+        }
+    }
+
+    private void driveAdaptiveInputTriggersLocked(ControllerHandler.InputDeviceContext ctx) {
+        if (!ctx.quadVibrators) {
+            return;
+        }
+        short left = effectiveLeftTrigger(ctx);
+        short right = effectiveRightTrigger(ctx);
+        if (handler.throttleInputRumble && hasInputVibrator(ctx)) {
+            requestInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right, true);
+        } else {
+            driveInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right);
+            if (handler.stopped) {
+                ctx.cancelMotors();
             }
         }
     }
 
-    private void driveUsbTriggersLocked(ControllerHandler.UsbDeviceContext context) {
-        synchronized (handler.usbRumbleLock) {
-            if (handler.stopped || context.destroyed || context.device == null) {
+    private void driveAdaptiveUsbTriggers(ControllerHandler.UsbDeviceContext ctx) {
+        synchronized (handler.rumbleLock) {
+            if (handler.stopped || ctx.destroyed || rumblePaused || !handler.rumbleAllowed) {
                 return;
             }
-            context.device.rumbleTriggers(feel(effectiveUsbLeftTrigger(context)),
-                    feel(effectiveUsbRightTrigger(context)));
+            driveAdaptiveUsbTriggersLocked(ctx);
+        }
+    }
+
+    private void driveAdaptiveUsbTriggersLocked(ControllerHandler.UsbDeviceContext ctx) {
+        if (!usbHasTriggerMotors(ctx)) {
+            return;
+        }
+        synchronized (handler.usbRumbleLock) {
+            if (handler.stopped || ctx.destroyed || ctx.device == null) {
+                return;
+            }
+            ctx.device.rumbleTriggers(feel(effectiveUsbLeftTrigger(ctx)), feel(effectiveUsbRightTrigger(ctx)));
         }
     }
 
     // Focus returned: trigger effects with no host trigger level of their own have nothing to replay them.
-    private void reapplyAdaptiveTriggersLocked() {
-        for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
-            if (!ctx.assignedControllerNumber || !ctx.quadVibrators) continue;
-            if (ctx.leftEffectMotor == 0 && ctx.rightEffectMotor == 0) continue;
-            short left = effectiveLeftTrigger(ctx);
-            short right = effectiveRightTrigger(ctx);
-            if (handler.throttleInputRumble && hasInputVibrator(ctx)) {
-                requestInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right, true);
-            } else {
-                driveInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right);
-            }
+    // Called with rumbleLock held from pauseRumble; the work itself runs on the outputs thread.
+    private void reapplyAdaptiveTriggers() {
+        if (!handler.rumbleAllowed) {
+            return;
         }
-        for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
-            if (!ctx.assignedControllerNumber || !usbHasTriggerMotors(ctx)) continue;
-            if (ctx.leftEffectMotor == 0 && ctx.rightEffectMotor == 0) continue;
-            driveUsbTriggersLocked(ctx);
-        }
+        handler.hostOutputs.post(reapplyAdaptiveTriggersRunnable);
     }
 
-    /** Main thread: a trigger of {@code ctx} moved. */
-    void onInputTriggersMoved(ControllerHandler.InputDeviceContext ctx) {
-        if (handler.stopped || ctx == null || !ctx.quadVibrators) {
+    private void reapplyAdaptiveTriggersOnOutputs() {
+        if (handler.stopped || !handler.rumbleAllowed) {
             return;
-        }
-        if (ctx.leftTriggerEffect.kind == AdaptiveTriggerEffect.NONE
-                && ctx.rightTriggerEffect.kind == AdaptiveTriggerEffect.NONE
-                && ctx.leftEffectMotor == 0 && ctx.rightEffectMotor == 0) {
-            return;
-        }
-        updateTriggerEffects(ctx);
-    }
-
-    // Main thread: after a trigger moved, an effect changed or a tick ran out. Works out what the trigger motors
-    // should play for the adaptive trigger effects and hands it to the rumble path.
-    private void updateTriggerEffects(ControllerHandler.InputDeviceContext ctx) {
-        if (handler.stopped || ctx.destroyed) {
-            return;
-        }
-        AdaptiveTriggerEffect leftEffect = ctx.leftTriggerEffect;
-        AdaptiveTriggerEffect rightEffect = ctx.rightTriggerEffect;
-        if (leftEffect.kind == AdaptiveTriggerEffect.NONE && rightEffect.kind == AdaptiveTriggerEffect.NONE
-                && ctx.leftEffectMotor == 0 && ctx.rightEffectMotor == 0) {
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        int leftPosition = ctx.leftTrigger & 0xFF;
-        int rightPosition = ctx.rightTrigger & 0xFF;
-        boolean tickStarted = false;
-        if (leftEffect.ticksBetween(ctx.leftEffectPosition, leftPosition)) {
-            ctx.leftTickUntilMs = now + AdaptiveTriggerEffect.TICK_MS;
-            tickStarted = true;
-        }
-        if (rightEffect.ticksBetween(ctx.rightEffectPosition, rightPosition)) {
-            ctx.rightTickUntilMs = now + AdaptiveTriggerEffect.TICK_MS;
-            tickStarted = true;
-        }
-        ctx.leftEffectPosition = leftPosition;
-        ctx.rightEffectPosition = rightPosition;
-        short leftLevel = (short) (now < ctx.leftTickUntilMs && leftEffect.kind == AdaptiveTriggerEffect.RESISTANCE
-                ? leftEffect.strength : leftEffect.vibrationAt(leftPosition));
-        short rightLevel = (short) (now < ctx.rightTickUntilMs && rightEffect.kind == AdaptiveTriggerEffect.RESISTANCE
-                ? rightEffect.strength : rightEffect.vibrationAt(rightPosition));
-        if (tickStarted) {
-            // Come back when the tick is over to take the motor down again
-            handler.mainThreadHandler.postDelayed(() -> updateTriggerEffects(ctx), AdaptiveTriggerEffect.TICK_MS + 5);
         }
         synchronized (handler.rumbleLock) {
-            if (handler.stopped || ctx.destroyed) {
+            if (rumblePaused) {
                 return;
             }
-            if (leftLevel == ctx.leftEffectMotor && rightLevel == ctx.rightEffectMotor) {
-                return;
-            }
-            ctx.leftEffectMotor = leftLevel;
-            ctx.rightEffectMotor = rightLevel;
-            if (ctx.quadVibrators && !rumblePaused) {
-                short left = effectiveLeftTrigger(ctx);
-                short right = effectiveRightTrigger(ctx);
-                if (handler.throttleInputRumble && hasInputVibrator(ctx)) {
-                    requestInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right, true);
-                } else {
-                    driveInputDeviceVibrator(ctx, ctx.lowFreqMotor, ctx.highFreqMotor, left, right);
-                    if (handler.stopped) ctx.cancelMotors();
+            for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
+                if (!ctx.assignedControllerNumber || !ctx.quadVibrators
+                        || !ctx.adaptiveTriggers.hasMotorLevels()) {
+                    continue;
                 }
+                driveAdaptiveInputTriggersLocked(ctx);
+            }
+            for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
+                if (!ctx.assignedControllerNumber || !usbHasTriggerMotors(ctx)
+                        || !ctx.adaptiveTriggers.hasMotorLevels()) {
+                    continue;
+                }
+                driveAdaptiveUsbTriggersLocked(ctx);
             }
         }
+    }
+
+    /** Outputs thread: stopAllRumble and hold(true) end adaptive triggers with every other motor. */
+    void clearAdaptiveTriggers() {
+        synchronized (handler.rumbleLock) {
+            for (ControllerHandler.InputDeviceContext ctx : handler.inputDeviceContexts.valuesSnapshot()) {
+                ctx.adaptiveTriggers.clear();
+            }
+            for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
+                ctx.adaptiveTriggers.clear();
+            }
+        }
+    }
+
+    private ControllerHandler.UsbDeviceContext usbContextForPad(short controllerNumber, AbstractController pad) {
+        for (ControllerHandler.UsbDeviceContext ctx : handler.usbDeviceContexts.valuesSnapshot()) {
+            if (ctx.assignedControllerNumber && ctx.controllerNumber == controllerNumber && ctx.device == pad) {
+                return ctx;
+            }
+        }
+        return null;
     }
 
     void handleRumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) {
@@ -1560,16 +1569,16 @@ final class ControllerRumbleRouter {
             if (handler.stopped) {
                 return;
             }
-            for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
-                if (!context.assignedControllerNumber || context.controllerNumber != controllerNumber) {
+            for (AbstractController pad : usbPads) {
+                ControllerHandler.UsbDeviceContext context = usbContextForPad(controllerNumber, pad);
+                if (context == null) {
+                    pad.rumbleTriggers(feel(leftTrigger), feel(rightTrigger));
                     continue;
                 }
                 context.leftTriggerMotor = leftTrigger;
                 context.rightTriggerMotor = rightTrigger;
-                if (context.device != null) {
-                    context.device.rumbleTriggers(feel(effectiveUsbLeftTrigger(context)),
-                            feel(effectiveUsbRightTrigger(context)));
-                }
+                pad.rumbleTriggers(feel(effectiveUsbLeftTrigger(context)),
+                        feel(effectiveUsbRightTrigger(context)));
             }
         }
     }

@@ -456,11 +456,14 @@ final class ControllerGamepadRouter {
         context.inputMap = axisSetOut[0];
         if (hasTriggers) {
             int left = axisSetOut[1], right = axisSetOut[2];
+            byte previousLeft = context.leftTrigger, previousRight = context.rightTrigger;
             // A pulled trigger is a button to a Select that waits for a combo: Select goes to the PC first.
             if (handler.padShortcuts.watches(context)) handler.padShortcuts.triggers(context, left, right);
             context.leftTrigger = (byte) left;
             context.rightTrigger = (byte) right;
-            handler.rumble.onInputTriggersMoved(context);
+            if (context.leftTrigger != previousLeft || context.rightTrigger != previousRight) {
+                handler.rumble.onInputTriggersMoved(context, context.leftTrigger & 0xFF, context.rightTrigger & 0xFF);
+            }
         }
         if (hasLeftStick) {
             context.leftStickX = (short) axisSetOut[3];

@@ -175,6 +175,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     final ControllerHostOutputs hostOutputs = new ControllerHostOutputs(new ControllerHostOutputs.Sink() {
         @Override public void stopAllRumble() {
             rumble.clearSecondaryState();
+            rumble.clearAdaptiveTriggers();
             for (short slot = 0; slot < 16; slot++) {
                 handleRumble(slot, (short) 0, (short) 0);
                 handleRumbleTriggers(slot, (short) 0, (short) 0);
@@ -1117,10 +1118,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public Vibrator vibrator;
         public boolean quadVibrators, hasRgbLed, triggersIdleNegative, leftTriggerAxisUsed, rightTriggerAxisUsed, hatXAxisUsed, hatYAxisUsed;
         public short lowFreqMotor, highFreqMotor, leftTriggerMotor, rightTriggerMotor, gyroReportRateHz, accelReportRateHz;
-        AdaptiveTriggerEffect leftTriggerEffect = AdaptiveTriggerEffect.OFF, rightTriggerEffect = AdaptiveTriggerEffect.OFF;
-        int leftEffectPosition, rightEffectPosition;
-        long leftTickUntilMs, rightTickUntilMs;
-        short leftEffectMotor, rightEffectMotor;
+        final AdaptiveTriggerPlayback adaptiveTriggers = new AdaptiveTriggerPlayback();
         final InputRumbleThrottle vibratorThrottle = new InputRumbleThrottle();
         boolean vibratorFlushArmed;
         public SensorManager sensorManager;
@@ -1187,12 +1185,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         SensorManager deviceSensors;
         ControllerMotionBridge.MotionListener gyroListener, accelListener;
         short gyroReportRateHz, accelReportRateHz;
-        AdaptiveTriggerEffect leftTriggerEffect = AdaptiveTriggerEffect.OFF, rightTriggerEffect = AdaptiveTriggerEffect.OFF;
-        int leftEffectPosition, rightEffectPosition;
-        long leftTickUntilMs, rightTickUntilMs;
-        short leftTriggerMotor, rightTriggerMotor, leftEffectMotor, rightEffectMotor;
-        volatile int adaptiveLeftPosition, adaptiveRightPosition;
-        volatile boolean adaptiveTriggerEffectsActive, adaptiveTriggerUpdatePosted;
+        short leftTriggerMotor, rightTriggerMotor;
+        final AdaptiveTriggerPlayback adaptiveTriggers = new AdaptiveTriggerPlayback();
         volatile boolean destroyed, reportedOwnBattery;
         int lastReportedBatteryStatus;
         float lastReportedBatteryCapacity;
