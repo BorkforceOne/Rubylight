@@ -371,6 +371,8 @@ public class GameTvDisplayCompatibilityTest {
                     assertNull(game.videoOutput.compositorHeartbeat);
                     game.onResume();
                     assertNotNull("back with the picture", game.videoOutput.compositorHeartbeat);
+                    // Set where the video surface comes up, which this screen never gets to.
+                    game.attemptedConnection = true;
                     ReflectionHelpers.callInstanceMethod(game.streamConnection, "stopConnection");
                     assertTrue("frames stop before the TCL layer goes",
                             (boolean) ReflectionHelpers.getField(game.decoderRenderer, "stopping"));
