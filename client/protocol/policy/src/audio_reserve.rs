@@ -139,6 +139,10 @@ pub struct Reserve {
     floor_us: i64,
     /// Long pauses above `cover_us` that came back, oldest first: when and how late.
     long_gaps: VecDeque<(u64, i64)>,
+    /// They came back often enough once, and none has been missing for long since.
+    long_repeats: bool,
+    /// Sound still waits for them, during and after that time.
+    long_ebbs: bool,
     seconds: VecDeque<Second>,
     /// This second's margins, against `moved`.
     margins: Vec<i64>,
@@ -195,6 +199,8 @@ impl Reserve {
             cover_us: COVER_US,
             floor_us: 0,
             long_gaps: VecDeque::with_capacity(LONG_GAPS),
+            long_repeats: false,
+            long_ebbs: false,
             seconds: VecDeque::with_capacity(memory),
             margins: Vec::with_capacity(MAX_PACKETS),
             second_at: None,
@@ -237,18 +243,25 @@ impl Reserve {
         (self.needed_us(now_us) + self.device_us) as u32
     }
 
-    /// Whether long pauses above the usual limit have repeated recently.
+    /// Whether long pauses keep coming back: [`LONG_GAPS`] of them within [`LONG_WINDOW_US`], and
+    /// from then on for as long as another comes within it.
     fn long_repeated(&self, now_us: u64) -> bool {
-        self.long_gaps.len() >= LONG_GAPS
+        self.long_repeats
             && self
                 .long_gaps
-                .front()
+                .back()
                 .is_some_and(|&(at, _)| now_us.saturating_sub(at) <= LONG_WINDOW_US)
     }
 
-    /// The most lateness sound is held for now, before [`SAFE_US`].
+    /// The most lateness sound may wait for, before [`SAFE_US`]: what waits beyond it is left out
+    /// at once. What long pauses needed goes a packet at a time after them ([`Self::long_ebbs`]).
     fn max_lateness(&self, now_us: u64) -> i64 {
-        self.cover(now_us).max(self.floor_us)
+        let cover = if self.long_ebbs {
+            LONG_COVER_US
+        } else {
+            self.cover(now_us)
+        };
+        cover.max(self.floor_us)
     }
 
     /// The most lateness the network may teach, before the floor is applied.
@@ -409,6 +422,8 @@ impl Reserve {
         self.last_gap = None;
         self.hold_until = 0;
         self.long_gaps.clear();
+        self.long_repeats = false;
+        self.long_ebbs = false;
     }
 
     fn end_second(&mut self, now_us: u64) {
@@ -464,6 +479,11 @@ impl Reserve {
                 self.long_gaps.pop_front();
             }
             self.long_gaps.push_back((now_us, late));
+            self.long_repeats |= self.long_gaps.len() == LONG_GAPS
+                && self
+                    .long_gaps
+                    .front()
+                    .is_some_and(|&(at, _)| now_us.saturating_sub(at) <= LONG_WINDOW_US);
         }
         self.margins.clear();
         let memory = if self.conceals { MEMORY } else { MEMORY_SILENT };
@@ -474,6 +494,13 @@ impl Reserve {
         self.since_trim += 1;
 
         let long_repeated = self.long_repeated(now_us);
+        if long_repeated {
+            self.long_ebbs = true;
+        } else {
+            self.long_repeats = false;
+            // Below the usual limit again, or it never got above it.
+            self.long_ebbs &= top + self.moved > self.cover_us + SAFE_US + HOST_PERIOD_US;
+        }
         let (Some(usual), Some(needed)) = (self.usual_top(), self.needed_low(long_repeated)) else {
             return;
         };

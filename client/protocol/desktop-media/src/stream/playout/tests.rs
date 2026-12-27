@@ -217,6 +217,43 @@ fn sound_buffer_setting_is_a_floor_on_the_playout() {
     }
 }
 
+/// A chosen buffer waits from the first packet on: the first pause it is long enough for is
+/// already covered.
+#[test]
+fn a_chosen_sound_buffer_covers_the_first_pause() {
+    let covered = |floor_ms: u32, pause: u64| {
+        let source = packets(400);
+        let mut playout = playout(480);
+        playout.set_floor_us(floor_ms * 1_000);
+        let (mut queued, mut silent, mut next) = (0usize, 0usize, 0usize);
+        let arrival = |n: usize| match 5 * n as u64 {
+            at if (1000..1000 + pause).contains(&at) => 1000 + pause,
+            at => at,
+        };
+        for ms in 0..1900u64 {
+            while next < source.len() && arrival(next) <= ms {
+                if let Fed::Play { .. } = playout.packet(Some(&source[next]), queued, ms * 1000) {
+                    queued += playout.pcm().len() / 2;
+                }
+                next += 1;
+            }
+            if ms % 10 == 2 {
+                playout.taken(ms * 1000);
+                if queued < 480 {
+                    queued += playout.starve(480 - queued, ms * 1000).len() / 2;
+                }
+                silent += 480 - queued.min(480);
+                queued -= queued.min(480);
+            }
+        }
+        playout.take_concealed() == 0 && silent == 0
+    };
+    assert!(!covered(0, 60), "without one the first long pause is heard");
+    for (floor_ms, pause) in [(20, 15), (40, 35), (60, 55), (80, 75), (120, 115)] {
+        assert!(covered(floor_ms, pause), "{floor_ms} ms for {pause} ms");
+    }
+}
+
 #[test]
 fn a_lost_packet_is_concealed_for_its_own_length_only() {
     let source = packets(3);

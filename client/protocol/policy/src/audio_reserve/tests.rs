@@ -612,6 +612,80 @@ fn repeated_long_pauses_fit_the_reserve_instead_of_concealing() {
     assert!(tv.missing_ms < 100.0, "{tv:?}");
 }
 
+/// Notes when packets are left out, and the reserve after each packet.
+struct Noted {
+    learned: Learned,
+    skipped: Vec<i64>,
+    lateness: Vec<(i64, u32)>,
+}
+
+impl Rule for Noted {
+    fn packet(&mut self, lost: bool, queued: i64, now: i64, since_take: i64) -> i64 {
+        let put = self.learned.packet(lost, queued, now, since_take);
+        if put == 0 && !lost {
+            self.skipped.push(now);
+        }
+        self.lateness
+            .push((now, self.learned.reserve.lateness_us()));
+        put
+    }
+    fn starve(&mut self, lacks: i64, now: i64) -> i64 {
+        self.learned.starve(lacks, now)
+    }
+    fn left_out(&self) -> (u32, u32) {
+        self.learned.left_out()
+    }
+}
+
+/// `pauses` in ms, one a second from the start.
+fn noted(pauses: &[i64], device: i64) -> (Noted, Heard) {
+    let mut noted = Noted {
+        learned: Learned::new(device),
+        skipped: Vec::new(),
+        lateness: Vec::new(),
+    };
+    let packets = paused_stream(pauses.len() as i64, pauses);
+    let heard = play(&mut noted, &packets, device, 0.0, 30_000_000, None);
+    (noted, heard)
+}
+
+#[test]
+fn long_pauses_eight_seconds_apart_stay_covered() {
+    let pauses: Vec<i64> = (0..120)
+        .map(|second| if second % 8 == 3 { 60 } else { 0 })
+        .collect();
+    let (noted, heard) = noted(&pauses, 10_000);
+    assert!(heard.missing_ms < 100.0, "{heard:?}");
+    let least = noted
+        .lateness
+        .iter()
+        .filter(|(at, _)| *at > 30_000_000)
+        .map(|(_, us)| *us)
+        .min();
+    assert!(least.unwrap() >= 50_000, "{least:?}");
+}
+
+#[test]
+fn what_long_pauses_needed_goes_a_packet_at_a_time_once_they_stop() {
+    let pauses: Vec<i64> = (0..120)
+        .map(|second| if second < 40 { 75 } else { 0 })
+        .collect();
+    let (noted, _) = noted(&pauses, 10_000);
+    let after: Vec<i64> = noted
+        .skipped
+        .iter()
+        .copied()
+        .filter(|at| *at > 42_000_000)
+        .collect();
+    assert!(after.len() >= 5, "{after:?}");
+    assert!(
+        after.windows(2).all(|pair| pair[1] - pair[0] >= 1_000_000),
+        "sound is cut in one go: {after:?}"
+    );
+    assert!(noted.lateness.last().unwrap().1 <= COVER_US as u32);
+    assert!(!noted.learned.reserve.long_ebbs);
+}
+
 /// On-time pairs, with one stop of `stall_us` at `at_us` whose packets arrive all at once.
 fn one_stall(seconds: i64, at_us: i64, stall_us: i64) -> Vec<Packet> {
     let mut random = Random(0x51ed_2b9f_4c8d_1e27);
