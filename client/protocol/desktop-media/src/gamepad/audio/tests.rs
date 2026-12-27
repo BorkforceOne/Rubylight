@@ -174,6 +174,89 @@ fn stopping_feedback_lets_go_adaptive_trigger_effects() {
     }
 }
 
+fn take_trigger_effect() -> Option<Vec<u8>> {
+    TRIGGER_EFFECT.lock().unwrap().take()
+}
+
+#[test]
+fn adaptive_trigger_effects_are_remembered_across_feedback_pause_and_reset() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    *TRIGGER_EFFECT.lock().unwrap() = None;
+    // SAFETY: SDL calls on this test's thread, which holds the SDL test lock.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.vendor_id = 0x054c;
+        desc.product_id = 0x0ce6;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.name = c"DualSense trigger memory pad".as_ptr();
+        desc.SendEffect = Some(record_trigger_effect);
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let left_mode = 0x21;
+        let right_mode = 0x26;
+        let left = [1u8; 10];
+        let right = [2u8; 10];
+
+        // A left-only message while allowed goes out at once and is remembered.
+        pads.set_feedback_allowed(true);
+        pads.adaptive_triggers(0, 0x08, left_mode, 0x05, &left, &[0; 10]);
+        let mut effect = take_trigger_effect().expect("left effect sent");
+        assert_eq!(effect[0] & 0x0C, 0x08);
+        assert_eq!(effect[21], left_mode);
+        assert_eq!(&effect[22..32], &left);
+
+        // Opening the menu lets the trigger go; closing it gives the effect back.
+        pads.stop_rumble();
+        assert!(take_trigger_effect().is_some(), "stopping sends the reset");
+        pads.adaptive_triggers(0, 0x04, 0x05, right_mode, &[0; 10], &right);
+        assert!(
+            take_trigger_effect().is_none(),
+            "an effect while suppressed waits"
+        );
+        pads.set_feedback_allowed(true);
+        effect = take_trigger_effect().expect("remembered effect sent on resume");
+        assert_eq!(effect[0] & 0x0C, 0x0C, "left and right both remembered");
+        assert_eq!(effect[10], right_mode);
+        assert_eq!(&effect[11..21], &right);
+        assert_eq!(effect[21], left_mode, "right-only did not overwrite left");
+        assert_eq!(&effect[22..32], &left);
+
+        // An effect that arrives while suppressed is applied afterwards.
+        pads.set_feedback_allowed(false);
+        let newer = [3u8; 10];
+        pads.adaptive_triggers(0, 0x04, 0x05, 0x02, &[0; 10], &newer);
+        assert!(take_trigger_effect().is_none());
+        pads.set_feedback_allowed(true);
+        effect = take_trigger_effect().expect("suppressed effect applied later");
+        assert_eq!(effect[0] & 0x0C, 0x0C);
+        assert_eq!(effect[10], 0x02);
+        assert_eq!(&effect[11..21], &newer);
+        assert_eq!(effect[21], left_mode, "left still remembered");
+        assert_eq!(&effect[22..32], &left);
+
+        // Stream end forgets the effects, so no later controller gets them.
+        pads.reset();
+        *TRIGGER_EFFECT.lock().unwrap() = None;
+        pads.set_feedback_allowed(false);
+        pads.set_feedback_allowed(true);
+        assert!(
+            take_trigger_effect().is_none(),
+            "reset forgot the remembered effects"
+        );
+
+        pads.removed(id);
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
 unsafe extern "C" fn record_bt_rumble(_: *mut std::ffi::c_void, low: u16, high: u16) -> bool {
     BT_RUMBLE.store(
         (u32::from(low) << 16) | u32::from(high),

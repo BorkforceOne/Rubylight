@@ -3,6 +3,7 @@
 //! Controller types, capability flags, and arrival/rumble reporting follow moonlight-qt's
 //! `app/streaming/input/gamepad.cpp` (GPL-3.0, Cameron Gutman and contributors).
 
+use nightjar_core::control::events::{ADAPTIVE_TRIGGER_LEFT, ADAPTIVE_TRIGGER_RIGHT};
 use nightjar_core::input::InputQueue;
 use nightjar_core::input::packets::{button, capability, motion_type};
 use nightjar_core::session::InputHandle;
@@ -1071,11 +1072,77 @@ impl Gamepads {
         left: &[u8; 10],
         right: &[u8; 10],
     ) {
+        self.remember_trigger_effect(index, flags, type_left, type_right, left, right);
         if self.feedback_suppressed.get() {
             return;
         }
         for pad in self.sent_as(index) {
             send_trigger_effect(pad, flags, type_left, type_right, left, right);
+        }
+    }
+
+    /// Keeps the last effect of each trigger separately; a message may carry only one side.
+    fn remember_trigger_effect(
+        &self,
+        index: u16,
+        flags: u8,
+        type_left: u8,
+        type_right: u8,
+        left: &[u8; 10],
+        right: &[u8; 10],
+    ) {
+        let mut memory = self.trigger_memory.borrow_mut();
+        let Some(slot) = usize::try_from(index)
+            .ok()
+            .and_then(|index| memory.0.get_mut(index))
+        else {
+            return;
+        };
+        if flags & ADAPTIVE_TRIGGER_LEFT != 0 {
+            slot.left = Some(super::TriggerSide {
+                mode: type_left,
+                params: *left,
+            });
+        }
+        if flags & ADAPTIVE_TRIGGER_RIGHT != 0 {
+            slot.right = Some(super::TriggerSide {
+                mode: type_right,
+                params: *right,
+            });
+        }
+    }
+
+    /// Sends the remembered trigger effects again when feedback is allowed once more.
+    pub(super) fn replay_trigger_effects(&self) {
+        let memory = self.trigger_memory.borrow();
+        let empty = [0u8; 10];
+        for (index, triggers) in memory.0.iter().enumerate() {
+            let flags = (if triggers.left.is_some() {
+                ADAPTIVE_TRIGGER_LEFT
+            } else {
+                0
+            }) | (if triggers.right.is_some() {
+                ADAPTIVE_TRIGGER_RIGHT
+            } else {
+                0
+            });
+            if flags == 0 {
+                continue;
+            }
+            let (type_left, left) = match &triggers.left {
+                Some(side) => (side.mode, &side.params),
+                None => (0x05, &empty),
+            };
+            let (type_right, right) = match &triggers.right {
+                Some(side) => (side.mode, &side.params),
+                None => (0x05, &empty),
+            };
+            let Ok(index) = u16::try_from(index) else {
+                continue;
+            };
+            for pad in self.sent_as(index) {
+                send_trigger_effect(pad, flags, type_left, type_right, left, right);
+            }
         }
     }
 
@@ -1209,6 +1276,7 @@ impl Gamepads {
         self.forced_ctype = CTYPE_UNKNOWN;
         self.refused_notice_shown = false;
         self.feedback_suppressed.set(false);
+        *self.trigger_memory.borrow_mut() = super::TriggerMemory::default();
         #[cfg(windows)]
         for sp in &mut self.suspended_pads {
             sp.reset_stream_state();
