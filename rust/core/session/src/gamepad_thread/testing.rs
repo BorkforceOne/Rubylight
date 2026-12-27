@@ -83,6 +83,7 @@ impl Gate {
     pub(super) fn close(&self) {
         *self.open.lock().unwrap() = false;
     }
+    #[track_caller]
     pub fn wait_until(&self, mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
