@@ -75,6 +75,17 @@ impl Guests {
         self.read.as_ref()
     }
 
+    /// An unchanged background poll would otherwise present the last picture again between
+    /// video frames. Keep drawing open menus and any requests waiting for an answer.
+    pub(super) fn redraw_for(&self, answer: &GuestsAnswer, menu_visible: bool) -> bool {
+        match answer {
+            GuestsAnswer::Read(Ok(read)) => {
+                menu_visible || !read.waiting.is_empty() || self.read() != Some(read)
+            }
+            _ => true,
+        }
+    }
+
     /// Takes the PC's answer. Returns the toasts to show: a failed change. A new join request is
     /// put on screen through [`Self::take_prompt`].
     pub fn answered(&mut self, answer: GuestsAnswer, now: Instant) -> Vec<String> {
@@ -347,6 +358,25 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_quiet_unchanged_guest_poll_skips_the_redraw() {
+        let mut guests = Guests::default();
+        let now = Instant::now();
+        let poll = || GuestsAnswer::Read(Ok(read(true, &[])));
+        assert!(guests.redraw_for(&poll(), false));
+        guests.answered(poll(), now);
+        assert!(!guests.redraw_for(&poll(), false));
+        assert!(guests.redraw_for(&poll(), true));
+        assert!(guests.redraw_for(&GuestsAnswer::Read(Ok(read(false, &[]))), false));
+        assert!(guests.redraw_for(&GuestsAnswer::Read(Err("offline".into())), false));
+        assert!(guests.redraw_for(&GuestsAnswer::Changed(Ok(read(true, &[]))), false));
+        assert!(guests.redraw_for(&GuestsAnswer::MayInvite(true), false));
+
+        let waiting = || GuestsAnswer::Read(Ok(read(true, &[(1, "Phone")])));
+        guests.answered(waiting(), now);
+        assert!(guests.redraw_for(&waiting(), false));
     }
 
     #[test]

@@ -93,6 +93,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 - **Crackling on Windows.** Nightjar requests 10 ms of sound at a time again for standard playback. This can add about 5 ms per audio buffer on outputs that handled 5 ms cleanly. To request the shorter period, start Nightjar with `NIGHTJAR_WASAPI_LOW_PERIOD=1`.
 - Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover one, two or three missing video packets faster.
+- On desktop, checking for guests could repeat the last picture between video frames. Nightjar now skips that redraw when the list is unchanged, the menu is closed and nobody is waiting to join.
 - On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
 - On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
