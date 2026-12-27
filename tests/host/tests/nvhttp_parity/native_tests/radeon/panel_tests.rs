@@ -234,6 +234,7 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "radeon.read",
             "radeon.write",
             "radeon.profile",
+            "session.targeted_end",
             "session.couch_menu",
             "stream.doctor_v2",
             "session.privacy_curtain",
