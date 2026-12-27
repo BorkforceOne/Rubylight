@@ -237,7 +237,11 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         // Something stands over the page: the controller belongs to that.
-        if (!hasFocus && testing) setTesting(false);
+        if (!hasFocus) {
+            if (testing) setTesting(false);
+            // Cancel an unfinished hold, but keep the USB state until the physical release.
+            if ((usbButtons & ControllerPacket.B_FLAG) != 0 && !mode.leaving()) mode.back(false);
+        }
     }
 
     @Override
@@ -629,7 +633,7 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 }
             }
             if (usbController != null && usbController.getControllerId() == stateControllerId) {
-                boolean back = ((buttons ^ usbButtons) & ControllerPacket.B_FLAG) != 0;
+                boolean backChanged = ((buttons ^ usbButtons) & ControllerPacket.B_FLAG) != 0;
                 usbButtons = buttons;
                 if (resumed) studio.showUsb(buttons, lx, ly, rx, ry, lt, rt);
                 leftX = lx;
@@ -639,8 +643,8 @@ public class ControllerTestActivity extends NightjarActivity implements UsbDrive
                 leftTrigger = lt;
                 rightTrigger = rt;
                 renderSticks();
-                // Such a controller moves nothing on the page, so only its test has a way out to hold for.
-                if (back) mode.back(testing && (buttons & ControllerPacket.B_FLAG) != 0);
+                // USB BACK_FLAG is Select. B goes Back on both the page and its test.
+                if (backChanged) mode.back(resumed && hasWindowFocus() && (buttons & ControllerPacket.B_FLAG) != 0);
                 mode.leaveIfReleased();
             }
         }

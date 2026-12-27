@@ -1,3 +1,4 @@
+/** USB driver callbacks, controller navigation and sensor lifetime on the test page. */
 package com.limelight.preferences;
 
 import static org.junit.Assert.assertFalse;
@@ -7,8 +8,11 @@ import android.app.Application;
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
+import android.os.Looper;
 
+import com.limelight.R;
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.nvstream.input.ControllerPacket;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -18,8 +22,11 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowSensor;
 import org.robolectric.shadows.ShadowSensorManager;
+
+import java.time.Duration;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class, shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class)
@@ -27,6 +34,15 @@ public class ControllerTestSensorsTest {
     private static final class Pad extends AbstractController {
         Pad() {
             super(1, null, 0x1234, 0x5678);
+        }
+
+        void hold(ControllerTestActivity page, int flags, long ms) {
+            page.reportControllerState(getControllerId(), flags, 0, 0, 0, 0, 0, 0);
+            idle(ms);
+        }
+
+        void release(ControllerTestActivity page) {
+            page.reportControllerState(getControllerId(), 0, 0, 0, 0, 0, 0, 0);
         }
 
         @Override public boolean start() { return true; }
@@ -50,6 +66,91 @@ public class ControllerTestSensorsTest {
         @Override public void rumbleTriggers(short leftTrigger, short rightTrigger) { }
         @Override public void setMotionEventState(byte motionType, short reportRateHz) {
             motion.add(motionType + ":" + reportRateHz);
+        }
+    }
+
+    private static ActivityController<ControllerTestActivity> open(Pad pad) {
+        // Keep drawing the progress bar from advancing the hold timer on its own.
+        ShadowChoreographer.setPaused(true);
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+        ActivityController<ControllerTestActivity> screen =
+                Robolectric.buildActivity(ControllerTestActivity.class).setup();
+        screen.get().deviceAdded(pad);
+        idle(50);
+        focus(screen, true);
+        return screen;
+    }
+
+    private static void focus(ActivityController<ControllerTestActivity> screen, boolean focused) {
+        screen.windowFocusChanged(focused);
+        idle(50); // Deliver the window callback before the next USB report.
+    }
+
+    private static void idle(long ms) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms));
+    }
+
+    @Test
+    public void usbBLeavesThePageOnReleaseAfterOneContinuousHold() {
+        Pad pad = new Pad();
+        try (ActivityController<ControllerTestActivity> screen = open(pad)) {
+            ControllerTestActivity page = screen.get();
+            pad.hold(page, ControllerPacket.BACK_FLAG, 1100); // Select
+            pad.release(page);
+            assertFalse(page.isFinishing());
+
+            pad.hold(page, ControllerPacket.B_FLAG, 500);
+            pad.release(page);
+            idle(600);
+            assertFalse(page.isFinishing());
+
+            pad.hold(page, ControllerPacket.B_FLAG, 600);
+            pad.hold(page, ControllerPacket.B_FLAG, 500);
+            assertFalse(page.isFinishing());
+            pad.release(page);
+            assertTrue(page.isFinishing());
+        }
+    }
+
+    @Test
+    public void usbBNeedsAFreshPressAfterFocusReturns() {
+        Pad pad = new Pad();
+        try (ActivityController<ControllerTestActivity> screen = open(pad)) {
+            ControllerTestActivity page = screen.get();
+            page.findViewById(R.id.controller_live_toggle).performClick();
+            focus(screen, false);
+            pad.hold(page, ControllerPacket.B_FLAG, 100);
+            focus(screen, true);
+            idle(1100);
+            pad.release(page);
+            assertFalse(page.isFinishing());
+
+            pad.hold(page, ControllerPacket.B_FLAG, 500);
+            focus(screen, false);
+            idle(600);
+            pad.release(page);
+            focus(screen, true);
+            assertFalse(page.isFinishing());
+
+            pad.hold(page, ControllerPacket.B_FLAG, 1100);
+            pad.release(page);
+            assertTrue(page.isFinishing());
+        }
+    }
+
+    @Test
+    public void losingTheUsbPadCancelsAnUnfinishedHold() {
+        Pad pad = new Pad();
+        try (ActivityController<ControllerTestActivity> screen = open(pad)) {
+            ControllerTestActivity page = screen.get();
+            pad.hold(page, ControllerPacket.B_FLAG, 500);
+            page.deviceRemoved(pad);
+            idle(600);
+            assertFalse(page.isFinishing());
+            page.deviceAdded(pad);
+            pad.hold(page, ControllerPacket.B_FLAG, 1100);
+            pad.release(page);
+            assertTrue(page.isFinishing());
         }
     }
 
