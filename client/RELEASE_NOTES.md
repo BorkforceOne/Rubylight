@@ -25,6 +25,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
 - **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
+- **@Kirihi147** tracked down [crackling on Windows](https://github.com/RamazanKara/nightjar/issues/475) by comparing audio settings. **@davidigea** traced [two misplaced keys on Spanish keyboards](https://github.com/RamazanKara/nightjar/issues/476) to their physical positions.
 - **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
@@ -63,8 +64,9 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 ### Fixes
 
-**Controllers on Android**
+**Controllers and keyboards on Android**
 
+- On a Spanish physical keyboard, the keys for `<`, `>` and `Ç` now send the correct positions to the PC. Nightjar keeps the Shift key as you pressed it.
 - An 8BitDo Pro 3 receiver in Xbox mode could appear as a keyboard and leave the controller unresponsive. Nightjar can now use its Xbox interface while Android keeps the keyboard.
 - **Controller test** now sends rumble to the selected USB controller. Moving another device no longer changes that controller’s trigger readings. The page also shows which USB driver is reading the buttons.
 - After a USB permission prompt, you could get stuck on the controller test page. Hold the right face button for a second, then release it to leave the page. That’s B on an Xbox layout or A on a Switch layout.
@@ -87,6 +89,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **Picture and sound**
 
+- **Crackling on Windows.** Nightjar requests 10 ms of sound at a time again for standard playback. This can add about 5 ms per audio buffer on outputs that handled 5 ms cleanly. To request the shorter period, start Nightjar with `NIGHTJAR_WASAPI_LOW_PERIOD=1`.
 - Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover one, two or three missing video packets faster.
 - On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
 - On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
