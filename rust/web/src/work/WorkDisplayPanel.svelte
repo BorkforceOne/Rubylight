@@ -21,12 +21,14 @@
     display,
     applying = false,
     errorMessage = '',
+    ondismiss,
     onapply,
     onclose,
   }: {
     display: WorkDisplayTarget;
     applying?: boolean;
     errorMessage?: string;
+    ondismiss: () => void;
     onapply: (config: WorkDisplayConfig) => Promise<void> | void;
     onclose: () => void;
   } = $props();
@@ -123,6 +125,7 @@
   {#if errorMessage}
     <div class="notice danger" role="alert">
       <FailureText title="Work couldn’t change the display." detail={errorMessage} />
+      <WorkButton variant="ghost" icon="x" label="Dismiss" onclick={ondismiss} />
     </div>
   {/if}
 

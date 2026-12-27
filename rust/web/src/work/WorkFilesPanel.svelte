@@ -38,6 +38,7 @@
     loadingFolder = false,
     loadingMore = false,
     folderError = '',
+    reconnect = false,
     offers = [],
     transfers = [],
     onselectshare,
@@ -59,6 +60,7 @@
     loadingFolder?: boolean;
     loadingMore?: boolean;
     folderError?: string;
+    reconnect?: boolean;
     offers?: WorkFileOffer[];
     transfers?: WorkTransferRecord[];
     onselectshare: (shareId: number) => void;
@@ -176,7 +178,7 @@
 </script>
 
 <WorkPanel title="Files" closeLabel="Close files" {onclose}>
-  {#if capabilities.filesRead && offers.length > 0}
+  {#if capabilities.filesRead && offers.length > 0 && !reconnect}
     <section aria-labelledby="{uid}-offers">
       <h3 id="{uid}-offers">Offered by the PC</h3>
       <ul class="rows">
@@ -246,14 +248,19 @@
   <section aria-label="Shared folders">
     {#if folderError}
       <div class="notice danger" role="alert">
-        <FailureText title="Could not load shared folders." detail={folderError} />
-        <WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton>
+        {#if reconnect}
+          <FailureText title="Reconnect to Work to use files again." detail={folderError} />
+          <WorkButton onclick={onclose}>Close files</WorkButton>
+        {:else}
+          <FailureText title="Could not load shared folders." detail={folderError} />
+          <WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton>
+        {/if}
       </div>
     {/if}
     {#if sharedFolders.length === 0 && !folderError}
       <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
       <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
-    {:else if sharedFolders.length}
+    {:else if sharedFolders.length && !reconnect}
       <div class="shares">
         <div class="folders" role="group" aria-label="Choose a folder">
           {#each sharedFolders as folder (folder.id)}
@@ -334,7 +341,7 @@
     {/if}
   </section>
 
-  {#if capabilities.filesWrite}
+  {#if capabilities.filesWrite && !reconnect}
     <section aria-labelledby="{uid}-upload">
       <h3 id="{uid}-upload">Upload</h3>
       {#if !uploadDestination.allowed}

@@ -1562,7 +1562,8 @@ export interface WorkStreamCallbacks {
   onMedia: (stream: MediaStream) => void;
   onAudioStream?: (stream: MediaStream, track: MediaStreamTrack) => void;
   onStateChange?: (state: string) => void;
-  onControlReady?: (ready: boolean) => void;
+  /** A failed ordered request makes this channel unusable until the next attachment. */
+  onControlReady?: (ready: boolean, failure?: Error) => void;
   onTransportSuspended?: (suspended: boolean) => void;
   onApproved?: (grantPatch: Partial<WorkAuthGrant>) => void;
   onGrantUpdated?: (patch: Partial<WorkAuthGrant>) => void;
@@ -2410,7 +2411,7 @@ export class WorkStream implements SurfaceInputStream {
       entry.reject(desyncErr);
     }
     if (wasReady) {
-      this.callbacks.onControlReady?.(false);
+      this.callbacks.onControlReady?.(false, activeError);
     }
   }
 
@@ -2767,10 +2768,12 @@ export class WorkStream implements SurfaceInputStream {
             this.failDownload(id, slot.name, message, false);
           }
         }
-        if (this.activeControlRpc && (this.activeControlRpc.kind === 'files_list' || this.activeControlRpc.kind === 'files_list_shares')) {
+        const request = this.activeControlRpc?.kind;
+        const listing = request === 'files_list' || request === 'files_list_shares';
+        if (listing) {
           this.settleActiveControlRpc(undefined, err);
         }
-        this.callbacks.onWorkError?.({ message, policyChanged: true });
+        this.callbacks.onWorkError?.({ message, policyChanged: true, request: listing ? request : undefined });
         return;
       }
 

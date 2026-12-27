@@ -41,7 +41,7 @@ async function onPhone(page) {
   await page.getByRole('navigation', { name: 'Tabs' }).waitFor();
 }
 
-async function fixture(t, intercept = async () => false) {
+async function fixture(t, intercept = async () => false, warnings = []) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10000);
   const errors = [], writes = [];
@@ -66,7 +66,7 @@ async function fixture(t, intercept = async () => false) {
         mapping: { enabled: false, mapped: [], failed: [], method: null, externalIpv4: null, error: null,
           ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null } },
       '/api/metadata': { version: '2.2.2', host_name: 'Fixture host', pc_address: '127.0.0.1',
-        pc_addresses: [], paired_devices: 2, enable_pairing: false, warnings: [], features: {},
+        pc_addresses: [], paired_devices: 2, enable_pairing: false, warnings, features: {},
         capture_status: { displays: [], virtual_display_configured: false, error: null }, gpus: [], audio_sinks: [],
         encoder_status: { state: 'ready', h264: true, hevc: true, av1: true, pyrowave: true },
         virtual_display: { capable: false, ready: false, reason: '', protocol: '' } },
@@ -163,8 +163,10 @@ test('host actions are disabled while the restart request is pending and recover
   assert.equal(writes.filter(write => write.path === '/api/restart').length, 1);
 });
 
-for (const restore of [false, true]) {
-  test(`delayed ${restore ? 'restore' : 'restart'} rechecks the PC without repeating the command`, async t => {
+for (const operation of ['restart', 'restore', 'restore with warning']) {
+  test(`delayed ${operation} rechecks the PC without repeating the command`, async t => {
+    const restore = operation !== 'restart';
+    const warnings = [];
     let waiting = false;
     const path = restore ? '/api/backup/restore' : '/api/restart';
     const { page, writes } = await fixture(t, async (route, url) => {
@@ -183,7 +185,7 @@ for (const restore of [false, true]) {
         return true;
       }
       return false;
-    });
+    }, warnings);
     await page.clock.install();
     await page.goto(base + '/troubleshoot');
     const panel = page.locator(restore ? '#backup' : '#host');
@@ -206,11 +208,24 @@ for (const restore of [false, true]) {
     assert.equal(await detail.isVisible(), false);
     await panel.locator('summary').click();
     await detail.waitFor();
+    if (operation === 'restore with warning') {
+      warnings.push({ code: 'settings_restore', message: 'Staged restore failed' });
+    }
     waiting = false;
     await check.click();
     await check.waitFor({ state: 'detached' });
     if (restore) {
-      await page.getByText('Settings restored. Your previous settings were saved as before.zip.').waitFor();
+      const done = page.getByText('Settings restored. Your previous settings were saved as before.zip.');
+      if (warnings.length) {
+        await panel.getByText('This file can’t be restored.').waitFor();
+        assert.equal(await done.count(), 0);
+        assert.equal(await panel.getByText('Staged restore failed').isVisible(), false);
+        await panel.locator('summary').click();
+        await panel.getByText('Staged restore failed').waitFor();
+        await panel.getByRole('button', { name: 'Dismiss' }).click();
+      } else {
+        await done.waitFor();
+      }
       assert.equal(writes.filter(w => w.path === '/api/backup/inspect').length, 1);
     } else {
       await panel.getByRole('button', action).waitFor();

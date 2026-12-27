@@ -147,6 +147,7 @@ async function setupWorkMock(page, options = {}) {
           if (parsed.type === 'clipboard_write' || parsed.type === 'clipboard_write_image') {
             setTimeout(() => this.deliver({ type: 'clipboard_written' }), 5);
           } else if (parsed.type === 'clipboard_read') {
+            if (window.__workMock.holdRead) return;
             if (window.__workMock.refuseNextRead) {
               window.__workMock.refuseNextRead = false;
               setTimeout(() => this.deliver({ type: 'work_error', message: 'Clipboard quota exceeded' }), 5);
@@ -157,6 +158,7 @@ async function setupWorkMock(page, options = {}) {
             const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
             setTimeout(() => this.deliver({ type: 'clipboard-image', mime: 'image/png', data: tinyPng }), 5);
           } else if (parsed.type === 'files_list_shares') {
+            if (window.__workMock.holdShares) return;
             if (window.__workMock.refuseNextListing) {
               window.__workMock.refuseNextListing = false;
               setTimeout(() => this.deliver({ type: 'work_error', message: 'Folder listing refused' }), 5);
@@ -175,6 +177,11 @@ async function setupWorkMock(page, options = {}) {
               5,
             );
           } else if (parsed.type === 'files_list') {
+            if (window.__workMock.policyChanged) {
+              window.__workMock.policyChanged = false;
+              setTimeout(() => this.deliver({ type: 'work_error', message: 'Shared folders changed' }), 5);
+              return;
+            }
             let entries;
             let next_cursor;
             if (parsed.path === 'docs') {
@@ -345,6 +352,12 @@ async function setupWorkMock(page, options = {}) {
             });
           }, 5);
         } else if (msg.type === 'work-configure-display') {
+          if (window.__workMock.refuseDisplay) {
+            setTimeout(() => this.onmessage?.({ data: JSON.stringify({
+              version: 2, type: 'work-error', generation: msg.generation, message: 'Scale rejected',
+            }) }), 5);
+            return;
+          }
           setTimeout(() => {
             this.onmessage?.({
               data: JSON.stringify({
@@ -1281,15 +1294,27 @@ test('The bar says its names, walks with the arrow keys and stays in one row; a 
   assert.equal(await page.evaluate(() => window.__workMock.inputSent.filter((m) => m.type === 'key' && m.down).length), 0);
 });
 
+test('a refused display setting keeps the edit without automatically applying it again', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await page.evaluate(() => { window.__workMock.refuseDisplay = true; });
+  await toolbar.getByRole('button', { name: 'Display' }).click();
+  const display = page.getByRole('complementary', { name: 'Display' });
+  const scale = display.getByRole('radio', { name: '150%' });
+  await scale.check();
+  await display.getByRole('button', { name: 'Apply' }).click();
+  const alert = display.getByRole('alert');
+  await alert.getByText('Work couldn’t change the display.').waitFor();
+  assert.equal(await alert.getByText('Scale rejected').isVisible(), false);
+  await alert.locator('summary').click();
+  await alert.getByText('Scale rejected').waitFor();
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  assert.equal(await scale.isChecked(), true);
+  assert.equal(await page.evaluate(() => window.__workMock.wsSent.filter(m => m.type === 'work-configure-display').length), 1);
+});
+
 test('clipboard refusals preserve the draft and require an explicit recovery action', async (t) => {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  page.setDefaultTimeout(10000);
-  t.after(() => page.close());
-  await setupWorkMock(page);
-  await page.goto(`${base}/work/`);
-  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('toolbar', { name: 'Work controls' }).getByRole('button', { name: /Clipboard/ }).click();
+  const { page, toolbar } = await openDesktop(t, { width: 390, height: 844 });
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
   const clip = page.getByRole('complementary', { name: 'Clipboard' });
   const draft = clip.getByLabel('Text to send');
   await draft.fill('My unsent draft');
@@ -1304,6 +1329,7 @@ test('clipboard refusals preserve the draft and require an explicit recovery act
   const alert = clip.getByRole('alert');
   await clip.getByRole('button', { name: 'Send copied text' }).click();
   await alert.getByText('This browser couldn’t read the clipboard.').waitFor();
+  assert.equal(await clip.evaluate(el => el.scrollWidth <= el.clientWidth), true);
   assert.equal(await alert.getByRole('button').count(), 1);
   assert.equal(await alert.getByText('test-clipboard-refusal').isVisible(), false);
   await alert.locator('summary').click();
@@ -1314,8 +1340,15 @@ test('clipboard refusals preserve the draft and require an explicit recovery act
   assert.equal(await page.evaluate(() => window.__workMock.clipboardReads), 1);
   assert.equal(await page.evaluate(() => window.__workMock.controlSent.some(m => m.type === 'clipboard_write')), false);
 
+  await page.setViewportSize({ width: 740, height: 360 });
   await clip.getByRole('button', { name: 'Get text' }).click();
   await alert.getByText('Work couldn’t get the text.').waitFor();
+  assert.equal(await alert.getByRole('button').evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const area = el.closest('.content').getBoundingClientRect();
+    return r.top >= Math.max(0, area.top) && r.bottom <= Math.min(innerHeight, area.bottom)
+      && r.left >= 0 && r.right <= innerWidth && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), true, 'the recovery button is visible and reachable without scrolling');
   assert.equal(await page.locator('.live-notice').count(), 0);
   assert.equal(await alert.getByRole('button').count(), 1);
   assert.equal(await alert.getByText('Clipboard quota exceeded').isVisible(), false);
@@ -1334,15 +1367,58 @@ test('clipboard refusals preserve the draft and require an explicit recovery act
   assert.equal(await clip.evaluate(el => el.scrollWidth <= el.clientWidth), true);
 });
 
+test('a clipboard refusal after reopening the panel reports once and preserves the new draft', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  const open = toolbar.getByRole('button', { name: /Clipboard/ });
+  const clip = page.getByRole('complementary', { name: 'Clipboard' });
+  await open.click();
+  await page.evaluate(() => { window.__workMock.holdRead = true; });
+  await clip.getByRole('button', { name: 'Get text' }).click();
+  await clip.getByRole('button', { name: 'Close clipboard' }).click();
+  await clip.waitFor({ state: 'detached' });
+  await open.click();
+  await clip.getByLabel('Text to send').fill('Current draft');
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work_error', message: 'Late refusal' }));
+  const alert = page.getByRole('alert');
+  await alert.getByText('Work couldn’t get the text.').waitFor();
+  assert.equal(await alert.count(), 1);
+  assert.equal(await alert.getByText('Late refusal').isVisible(), false);
+  await alert.getByRole('button', { name: 'Dismiss' }).click();
+  assert.equal(await clip.getByLabel('Text to send').inputValue(), 'Current draft');
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'clipboard_read').length), 1);
+});
+
+test('Files refreshes once per policy change and stops offering a retry after a timeout', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { prepare: p => p.clock.install() });
+  const open = toolbar.getByRole('button', { name: /Files/ });
+  await open.click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  const listings = () => page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length);
+  const start = await listings();
+  await page.evaluate(() => { window.__workMock.policyChanged = true; });
+  await files.getByRole('button', { name: /docs/ }).click();
+  await page.waitForFunction(n => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length > n, start);
+  await files.getByText('readme.txt').waitFor();
+  assert.equal(await listings(), start + 1);
+  assert.equal(await page.locator('.live-notice').count(), 0);
+
+  await page.evaluate(() => { window.__workMock.holdShares = true; });
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.clock.fastForward(16_000);
+  const alert = files.getByRole('alert');
+  await alert.getByText('Reconnect to Work to use files again.').waitFor();
+  assert.equal(await files.getByRole('button', { name: 'Look again' }).count(), 0);
+  await alert.getByRole('button', { name: 'Close files' }).click();
+  await files.waitFor({ state: 'detached' });
+  await open.click();
+  await alert.getByRole('button', { name: 'Close files' }).waitFor();
+  assert.equal(await listings(), start + 2);
+});
+
 test('folder and transfer refusals stay in Files and never repeat a download', async (t) => {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(10000);
-  t.after(() => page.close());
-  await setupWorkMock(page);
-  await page.goto(`${base}/work/`);
-  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('toolbar', { name: 'Work controls' }).getByRole('button', { name: /Files/ }).click();
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
   const files = page.getByRole('complementary', { name: 'Files' });
   await files.getByText('readme.txt').waitFor();
   await page.evaluate(() => {

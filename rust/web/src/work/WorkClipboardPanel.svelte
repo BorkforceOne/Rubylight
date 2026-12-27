@@ -3,6 +3,7 @@
    * Text and pictures between this device's clipboard and the workstation's. Each move is a press
    * here: the page never reads this device's clipboard by itself.
    */
+  import { onDestroy } from 'svelte';
   import WorkButton from './WorkButton.svelte';
   import WorkPanel from './WorkPanel.svelte';
   import FailureText from '../components/FailureText.svelte';
@@ -29,6 +30,7 @@
     onsendimage,
     onrequesttext,
     onrequestimage,
+    onlatefailure,
     onclose,
   }: {
     capabilities: EffectiveWorkCapabilities;
@@ -42,6 +44,7 @@
     onsendimage: (mime: string, bytes: Uint8Array) => Promise<void> | void;
     onrequesttext: () => Promise<void> | void;
     onrequestimage: () => Promise<void> | void;
+    onlatefailure: (title: string, detail?: string) => void;
     onclose: () => void;
   } = $props();
 
@@ -54,7 +57,14 @@
   let imageInput = $state<HTMLInputElement>();
   let textInput = $state<HTMLTextAreaElement>();
   let received = $state<HTMLPreElement>();
+  let alertBox = $state<HTMLDivElement>();
+  let closed = false;
+  onDestroy(() => (closed = true));
   let syncedToken = -1;
+
+  $effect(() => {
+    if (localError) alertBox?.scrollIntoView({ block: 'nearest' });
+  });
 
   $effect(() => {
     if (attachmentToken !== syncedToken) {
@@ -76,7 +86,12 @@
     const signal = attachmentSignal;
     const detail = error === undefined ? undefined : errorMessage(error);
     if (error instanceof SignallingError && ['control-timeout', 'control-channel-desynced'].includes(error.code)) {
-      localError = { title: 'Reconnect to Work to use the clipboard again.', detail, label: 'Close clipboard', recover: onclose };
+      title = 'Reconnect to Work to use the clipboard again.';
+      label = 'Close clipboard';
+      action = onclose;
+    }
+    if (closed) {
+      onlatefailure(title, detail);
       return;
     }
     localError = {
@@ -150,7 +165,7 @@
         fail('This browser couldn’t read the clipboard.', 'Edit text', editText, error);
         return;
       }
-      if (!isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal)) return;
       draftText = text;
       await onsendtext(text);
       if (!isTokenActive(token, signal)) return;
@@ -170,7 +185,7 @@
     busy = true;
     try {
       const { bytes } = await transcodeClipboardImageToPng(blob);
-      if (!isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal)) return;
       await onsendimage('image/png', bytes);
       if (!isTokenActive(token, signal)) return;
       localFeedback = `Sent the picture (${formatTransferBytes(bytes.byteLength)}).`;
@@ -195,12 +210,12 @@
     busy = true;
     try {
       const items = await navigator.clipboard.read();
-      if (!isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal)) return;
       for (const item of items) {
         const mime = item.types.find((type) => ALLOWED_CLIPBOARD_IMAGE_MIMES.has(type.toLowerCase()));
         if (mime) {
           const blob = await item.getType(mime);
-          if (!isTokenActive(token, signal)) return;
+          if (closed || !isTokenActive(token, signal)) return;
           await sendImageBlob(blob, token, signal);
           return;
         }
@@ -337,7 +352,7 @@
 
 <WorkPanel title="Clipboard" closeLabel="Close clipboard" lead="Nothing is read or sent until you press a button." {onclose}>
   {#if localError}
-    <div class="notice danger" role="alert">
+    <div class="notice danger" role="alert" bind:this={alertBox}>
       <FailureText title={localError.title} detail={localError.detail} />
       <WorkButton disabled={busy} onclick={localError.recover}>{localError.label}</WorkButton>
     </div>

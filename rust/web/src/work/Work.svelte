@@ -100,6 +100,7 @@
   let hasDedicatedAudioTrack = $state(false);
   let audioBlocked = $state(false);
   let controlReady = $state(false);
+  let controlFailure = $state('');
   let transportSuspended = $state(false);
 
   let muted = $state(false);
@@ -614,6 +615,7 @@
     displayError = '';
     switchingPresentation = false;
     controlReady = false;
+    controlFailure = '';
     transportSuspended = false;
     audioBlocked = false;
     if (options?.clearNotice !== false) {
@@ -733,13 +735,7 @@
       }
     } catch (error) {
       if (!isAttachmentCurrent(myId, mySignal) || reqSeq !== folderRequestSeq) return;
-      const isPolicyChanged = error instanceof SignallingError && error.code === 'policy-changed';
-      const msg = error instanceof Error ? error.message : String(error);
-      folderError = neutral(msg);
-      if (isPolicyChanged) {
-        folderListing = null;
-        void loadSharesAndInitialListing(myId, mySignal);
-      }
+      folderError = neutral(errorMessage(error));
     } finally {
       if (isAttachmentCurrent(myId, mySignal) && reqSeq === folderRequestSeq) {
         loadingFolder = false;
@@ -1021,9 +1017,10 @@
             if (!isAttachmentCurrent(myId, mySignal)) return;
             connectionState = state;
           },
-          onControlReady: (ready) => {
+          onControlReady: (ready, failure) => {
             if (!isAttachmentCurrent(myId, mySignal)) return;
             controlReady = ready;
+            if (failure) controlFailure = neutral(failure.message);
             if (ready && activeDrawer === 'files') {
               void loadSharesAndInitialListing(myId, mySignal);
             }
@@ -1087,19 +1084,22 @@
           onFileDownloaded: (file) => handleFileDownloaded(myId, mySignal, file),
           onWorkError: ({ message, policyChanged, request, transferId }) => {
             if (!isAttachmentCurrent(myId, mySignal)) return;
-            // The caller of a failed request already shows it in the open panel.
-            if (request && activeDrawer === (request.startsWith('clipboard_') ? 'clipboard' : 'files')) return;
             if (transferId && transfers.some(t => t.transferId === transferId && t.state === 'failed')) return;
             if (policyChanged) {
+              // Only this callback refreshes a stale listing. Never retry a failed refresh in a loop.
+              ++folderRequestSeq;
               fileOffers = [];
               folderListing = null;
               loadingFolder = false;
               loadingMoreFolder = false;
               folderError = message;
               if (activeDrawer === 'files') {
-                void loadSharesAndInitialListing(myId, mySignal);
+                if (request !== 'files_list_shares') void loadSharesAndInitialListing(myId, mySignal);
+                return;
               }
             }
+            // The requesting clipboard instance owns the reply even after its panel closes.
+            if (request && (request.startsWith('clipboard_') || activeDrawer === 'files')) return;
             say('Work couldn’t finish the request.', true, null, message);
           },
           onEnded: (why) => {
@@ -1758,9 +1758,9 @@
     if (result.confirmed) {
       say('You’re in control.');
     } else if (result.rejected) {
-      say(result.message || 'The PC refused to give you control.', true);
+      say('The PC refused to give you control.', true, null, result.message);
     } else {
-      say('Asked for control. The PC has not answered yet.', true);
+      say('The private desktop did not answer the request in time.', true);
     }
   }
 
@@ -2143,6 +2143,7 @@
               display={activeDisplay}
               applying={applyingDisplay}
               errorMessage={displayError}
+              ondismiss={() => (displayError = '')}
               onapply={handleConfigureDisplay}
               onclose={() => {
                 displayError = '';
@@ -2162,6 +2163,7 @@
               onsendimage={handleSendClipboardImage}
               onrequesttext={handleRequestClipboardText}
               onrequestimage={handleRequestClipboardImage}
+              onlatefailure={(title, detail) => say(title, true, null, detail)}
               onclose={() => (activeDrawer = null)}
             />
           {:else if activeDrawer === 'files' && (effectiveCaps.filesRead || effectiveCaps.filesWrite)}
@@ -2172,7 +2174,8 @@
               listing={folderListing}
               {loadingFolder}
               loadingMore={loadingMoreFolder}
-              {folderError}
+              folderError={controlFailure || folderError}
+              reconnect={!!controlFailure}
               offers={fileOffers}
               {transfers}
               onselectshare={handleSelectShare}
