@@ -438,20 +438,17 @@ impl Compute {
             let dxgi: IDXGIDevice = device.cast()?;
             dxgi.GetAdapter()?.GetDesc()?.AdapterLuid
         };
-        {
-            let mut shared = SHARED.lock().unwrap();
-            shared.retain(|(_, entry)| entry.strong_count() > 0);
-            for ((low, high, _), entry) in shared.iter() {
-                if *low != luid.LowPart || *high != luid.HighPart {
-                    continue;
-                }
-                if let Some(compute) = entry.upgrade()
-                    && &compute.fence == fence
-                    && !compute.is_stuck()
-                    && compute.completed(0)
-                {
-                    return Ok(compute);
-                }
+        // Dropping the last reference drains the queue, so the lock is gone by then.
+        let queues: Vec<Arc<Self>> = SHARED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((low, high, _), _)| *low == luid.LowPart && *high == luid.HighPart)
+            .filter_map(|(_, entry)| entry.upgrade())
+            .collect();
+        for compute in queues {
+            if &compute.fence == fence && !compute.is_stuck() && compute.completed(0) {
+                return Ok(compute);
             }
         }
         Self::for_device(device)
