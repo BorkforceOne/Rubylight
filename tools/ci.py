@@ -258,7 +258,7 @@ def run_view(run_id, fields='jobs'):
     return json.loads(gh('run', 'view', str(run_id), '--json', fields, check=False) or '{}')
 
 
-def compiled(branch, sha, earlier=(), *, dispatches=()):
+def compiled(branch, sha, earlier=(), *, dispatches=(), allow_logs=False):
     """What the COMPILES job says of this commit: its conclusion, 'pending', or None where no run has it. Runs in
     `earlier` don't count."""
     workflow, wanted = WORKFLOW_NAMES[COMPILES[0]], COMPILES[1]
@@ -270,6 +270,14 @@ def compiled(branch, sha, earlier=(), *, dispatches=()):
             return job.get('conclusion') or 'pending'
         if run_info['status'] != 'completed':
             return 'pending'
+        # already-green can skip desktop-lint after a push of this SHA on another branch.
+        # Apply the same source, attempt and job checks as the final verdict.
+        if (allow_logs and run_info['event'] == 'push' and run_info['conclusion'] == 'success'
+                and any(j.get('name') == 'gate' and j.get('conclusion') == 'success' for j in jobs)):
+            payload = dict(database_id=run_info['databaseId'], attempt=run_info['attempt'])
+            check_jobs(COMPILES[0], branch, run_info, payload, allow_logs)
+            if 'reused_from' in payload:
+                return 'success'
     return None
 
 
@@ -277,7 +285,8 @@ def wait_until_compiled(branch, sha, args, earlier=(), deadline=None, dispatches
     """None once the commit compiles, else why the Macs stay off and the exit code for it."""
     started = time.monotonic()
     while True:
-        state = compiled(branch, sha, earlier, dispatches=dispatches)
+        state = compiled(branch, sha, earlier, dispatches=dispatches,
+                         allow_logs=args.resume and args.digest_lines > 0)
         now = time.monotonic()
         waited = now - started
         if state == 'success':
@@ -573,8 +582,10 @@ def watch(branch, args, wanted, locks):
         if not as_json:
             print(*a, **k)
 
+    required_names = dispatches | {name for k, name in WORKFLOW_NAMES.items() if k not in OPTIONAL}
+
     def stop_dispatching(runs, key):
-        names = dispatches | MAC_WORKFLOWS if key in SCARCE else dispatches
+        names = required_names | MAC_WORKFLOWS if key in SCARCE else required_names
         return not args.keep_going and any(
             (r['status'] == 'completed' and r['conclusion'] != 'success') or red_jobs(r)
             for name, r in latest_runs(runs).items() if name in names)

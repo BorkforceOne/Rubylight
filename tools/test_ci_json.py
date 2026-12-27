@@ -374,6 +374,34 @@ class CiJsonAndDigest(unittest.TestCase):
         data, started = self.resume([self.android], [self.android], red)
         self.assertEqual((data['readiness'], started), ('failed', []), 'the failure appeared while waiting for Linux')
 
+    def test_resume_checks_other_required_workflows_before_spending_a_mac(self):
+        failed = dict(self.android, conclusion='failure')
+        red = dict(self.android, status='in_progress', conclusion=None)
+        jobs = {12: [*_jobs('desktop-lint'), *_jobs('lint', conclusion='failure')]}
+        for snapshots in (([failed],), ([red],), ([self.android], [self.android], [failed])):
+            data, started = self.resume(*snapshots, jobs=jobs)
+            self.assertEqual((data['readiness'], started), ('failed', []))
+        _, started = self.resume([failed], jobs=jobs, extra=['--keep-going'])
+        self.assertEqual(len(started), 2)
+
+    def test_resume_mac_after_verified_android_reuse_across_branches(self):
+        sha = self.android['headSha']
+        source = dict(id=8, head_sha=sha, head_branch='wip/earlier', path='.github/workflows/nightjar-android.yml',
+                      event='push', head_repository=dict(full_name=ci.REPO), status='completed',
+                      conclusion='success', run_attempt=1)
+        gate = dict(name='gate', databaseId=123, conclusion='success')
+        jobs = {**self.batch_jobs, 12: [gate, *_jobs('desktop-lint', conclusion='skipped')],
+                8: _jobs(*ci.CHECKS['android'])}
+        options = dict(wanted='android,macos', jobs=jobs, sources={'actions/runs/8': source},
+                       gate_log=[f'{sha} already passed in https://github.com/{ci.REPO}/actions/runs/8'])
+        base = [self.android]
+        data, started = self.resume(base, base, base, [*base, self.mac], **options)
+        self.assertEqual(started, [('workflow', 'run', ci.WORKFLOWS['macos'], '--ref', 'wip/test')])
+        self.assertTrue(data['ready'])
+        for changes in (dict(extra=['--digest-lines', '0']), dict(sources={}), dict(jobs={**jobs, 8: jobs[8][1:]})):
+            data, started = self.resume(base, **(options | changes))
+            self.assertEqual((data['readiness'], started), ('not_compiled', []))
+
     def test_resuming_before_a_dispatch_appears_does_not_send_it_twice(self):
         args = ['--json', '--resume', '--dispatch', 'ios', '--anyway', '--no-wait']
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ci.build_lock, 'lock_directory', return_value=pathlib.Path(tmp)):
