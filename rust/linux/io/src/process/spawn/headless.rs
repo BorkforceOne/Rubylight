@@ -209,7 +209,6 @@ impl Process {
                     .is_none_or(|dir| Path::new(dir) == runtime),
             "Gamescope needs this login's private XDG_RUNTIME_DIR"
         );
-        let gamescope = find_program("gamescope").context("Install gamescope to start this app")?;
         let value = |key| {
             environment
                 .get(key)
@@ -225,7 +224,6 @@ impl Process {
         );
         let mode = (width, height, fps);
         let (width, height, fps) = (width.to_string(), height.to_string(), fps.to_string());
-        let job = Job::gamescope()?;
         let profile = app
             .extra
             .get("gamescope-steam-profile")
@@ -234,98 +232,107 @@ impl Process {
         let hdr = environment
             .get("SUNSHINE_CLIENT_HDR")
             .is_some_and(|s| s == "true");
-        let (mut command, layer) = compositor::launch(gamescope, rate, hdr);
-        command
-            .args(["--backend", "headless", "--expose-wayland"])
-            .args(["-W", &width, "-H", &height, "-w", &width, "-h", &height]);
-        match steam {
-            Some(Steam::Controller) => {
-                command.arg("-e");
-            }
-            // As gamescope does for `-e`: Steam opens a game's web links in the stream, where a
-            // browser would open them on the desktop.
-            Some(Steam::Desktop) => {
-                command.env("SRT_URLOPEN_PREFER_STEAM", "1");
-            }
-            None => {}
-        }
-        // The game cannot supply messages on the compositor's discovery pipe. Pass every
-        // argument literally, including ROM names and imported commands.
-        command.args(["--", "/bin/sh", "-c", "exec \"$@\" 2>&1", "rubylight"]);
-        // Scope the output to the game, leaving gamescope's video node and the desktop alone.
-        command
-            .arg("/usr/bin/env")
-            .arg(format!("PULSE_SINK={sink}"))
-            .arg(format!("PIPEWIRE_NODE={sink}"));
-        if let Some(name) = profile {
-            super::steam_profile::wrap(&mut command, name, layer.as_deref())?;
-        }
-        command.arg(program).args(args);
-        for key in ["DXVK_FRAME_RATE", "VKD3D_FRAME_RATE"] {
-            if !environment.contains_key(key) && std::env::var_os(key).is_none() {
-                command.env(key, &fps);
-            }
-        }
-        let (mut child, (_, _, output)) = Self::start(
-            command,
-            directory,
-            environment,
-            Lifetime::Gamescope(job),
-            Stdio::null,
-        )?;
-        let mut output = output.context("Missing gamescope startup pipe")?;
-        let (send, receive) = mpsc::sync_channel(2);
-        std::thread::Builder::new()
-            .name("gamescope-log".into())
-            .stack_size(128 * 1024)
-            .spawn(move || {
-                let found = |found| {
-                    let _ = send.send(Ok(found));
-                };
-                if let Err(remedy) = endpoints(&mut output, found) {
-                    let _ = send.send(Err(remedy));
+        compositor::launch(rate, hdr, cancel, |mut command, layer| {
+            let job = Job::gamescope()?;
+            command
+                .args(["--backend", "headless", "--expose-wayland"])
+                .args(["-W", &width, "-H", &height, "-w", &width, "-h", &height]);
+            match steam {
+                Some(Steam::Controller) => {
+                    command.arg("-e");
                 }
-                let _ = std::io::copy(&mut output, &mut std::io::sink());
-            })?;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let mut early: Option<(Endpoints, Instant)> = None;
-        let (node, display, x11) = loop {
-            let now = Instant::now();
-            if let Some((found, _)) = early.take_if(|(_, until)| now >= *until) {
-                break found;
+                // As gamescope does for `-e`: Steam opens a game's web links in the stream, where a
+                // browser would open them on the desktop.
+                Some(Steam::Desktop) => {
+                    command.env("SRT_URLOPEN_PREFER_STEAM", "1");
+                }
+                None => {}
             }
-            ensure!(
-                !cancel.is_some_and(CommandCancellation::requested),
-                "Gamescope launch cancelled"
-            );
-            ensure!(
-                now < deadline,
-                "Gamescope did not start in time. {PIPEWIRE}"
-            );
-            match receive.recv_timeout(Duration::from_millis(50)) {
-                Ok(Ok(found)) if found.2.is_some() => break found,
-                Ok(Ok(found)) => early = Some((found, x11_deadline(Instant::now(), deadline))),
-                Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
-                Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => continue,
-                _ => bail!("Gamescope exited before the game started. {GPU}"),
+            // The game cannot supply messages on the compositor's discovery pipe. Pass every
+            // argument literally, including ROM names and imported commands.
+            command.args(["--", "/bin/sh", "-c", "exec \"$@\" 2>&1", "rubylight"]);
+            // Scope the output to the game, leaving gamescope's video node and the desktop alone.
+            command
+                .arg("/usr/bin/env")
+                .arg(format!("PULSE_SINK={sink}"))
+                .arg(format!("PIPEWIRE_NODE={sink}"));
+            if let Some(name) = profile {
+                super::steam_profile::wrap(&mut command, name, layer)?;
             }
-        };
-        let stage = x11.map(|display| Stage {
-            display,
-            steam: steam == Some(Steam::Controller),
-        });
-        if stage.is_none() {
-            tracing::warn!("Gamescope named no X display: a stream waits for the first window");
-        }
-        reservation.publish(
-            child.handle.try_clone()?,
-            pipewire.game_video(node, child.pid)?,
-            runtime.join(format!("{display}-ei")),
-            mode,
-            stage,
-        )?;
-        child.gamescope = Some(reservation);
-        Ok(child)
+            command.arg(&program).args(&args);
+            for key in ["DXVK_FRAME_RATE", "VKD3D_FRAME_RATE"] {
+                if !environment.contains_key(key) && std::env::var_os(key).is_none() {
+                    command.env(key, &fps);
+                }
+            }
+            let started = Instant::now();
+            let (mut child, (_, _, output)) = Self::start(
+                command,
+                directory,
+                environment,
+                Lifetime::Gamescope(job),
+                Stdio::null,
+            )?;
+            let mut output = output.context("Missing gamescope startup pipe")?;
+            let (send, receive) = mpsc::sync_channel(2);
+            std::thread::Builder::new()
+                .name("gamescope-log".into())
+                .stack_size(128 * 1024)
+                .spawn(move || {
+                    let found = |found| {
+                        let _ = send.send(Ok(found));
+                    };
+                    if let Err(remedy) = endpoints(&mut output, found) {
+                        let _ = send.send(Err(remedy));
+                    }
+                    let _ = std::io::copy(&mut output, &mut std::io::sink());
+                })?;
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut early: Option<(Endpoints, Instant)> = None;
+            let (node, display, x11) = loop {
+                let now = Instant::now();
+                if let Some((found, _)) = early.take_if(|(_, until)| now >= *until) {
+                    break found;
+                }
+                ensure!(
+                    !cancel.is_some_and(CommandCancellation::requested),
+                    "Gamescope launch cancelled"
+                );
+                ensure!(
+                    now < deadline,
+                    "Gamescope did not start in time. {PIPEWIRE}"
+                );
+                match receive.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Ok(found)) if found.2.is_some() => break found,
+                    Ok(Ok(found)) => early = Some((found, x11_deadline(Instant::now(), deadline))),
+                    Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
+                    Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => {
+                        continue;
+                    }
+                    _ => bail!("Gamescope exited before the game started. {GPU}"),
+                }
+            };
+            let stage = x11.map(|display| Stage {
+                display,
+                steam: steam == Some(Steam::Controller),
+            });
+            if stage.is_none() {
+                tracing::warn!("Gamescope named no X display: a stream waits for the first window");
+            }
+            let video = pipewire.game_video(node, child.pid)?;
+            if layer.is_some() {
+                compositor::startup(&child.handle, started, cancel)?;
+            }
+            reservation.publish(
+                child.handle.try_clone()?,
+                video,
+                runtime.join(format!("{display}-ei")),
+                mode,
+                stage,
+            )?;
+            child.gamescope = Some(reservation.clone());
+            Ok(child)
+        })
     }
 }
 

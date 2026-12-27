@@ -14,8 +14,9 @@ tar -C pkg -czf rubylight-gamescope.tar.gz usr
 
 Package the staged tree together, preserving the relative symlink. For a local
 build, set PREFIX to "$HOME/.local" and stage before copying into that prefix.
-Keep the distribution's Gamescope installed for fallback and scripts. Use system Gamescope for 32-bit
-applications. The private layer is built for the native architecture only.
+Keep the distribution's Gamescope installed for fallback and scripts. 32-bit
+Vulkan applications can use Xwayland without the private layer, which is
+built for the native architecture only. Layer pacing and HDR need that layer.
 The launcher recognises the v1 directory and enables its layer only for
 private sessions. See [Linux setup](../../docs/linux.md#gamescope).
 
