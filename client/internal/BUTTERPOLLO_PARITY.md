@@ -319,6 +319,15 @@ three patches apply unchanged but for the commit names in their headers.
 | arm64-v8a | 1,251,400 | `9c93c943aae5593c545509b92a71e8d3a9ca704a8ab2277a68d86d0e068d47a4` |
 | x86_64 | 1,305,576 | `13efcdd38026ea4c158895660d8196c9eec936ac6b673e57c44280a7bb66b47e` |
 
+The 2026-12-27 rebuild adds packet bounds, slot views, linear image fallback and checked readback (patches 0007 through 0010) at the same
+PyroWave and Granite revisions. It uses the above Android 29 Release flags
+and Linux NDK 29.0.14206865 with its llvm-strip.
+
+| ABI | Bytes | SHA-256 |
+| --- | ---: | --- |
+| arm64-v8a | 1,260,448 | `8e89c1854b41b2fa8d0a1b78759ef4c886061580beff6164246ccedfc171c86f` |
+| x86_64 | 1,315,136 | `c39da87d5afbed0687bf95cde0af3cc384a4049421318b5e9dd26a0b3e2c6023` |
+
 To regenerate `shaders_spv.h`, compile each `shaders/fullscreen.vert`, `shaders/planar_csc.frag` and
 `shaders/sgsr.frag` with NDK `shader-tools/windows-x86_64/glslc.exe -O --target-env=vulkan1.1 -mfmt=c`, and put
 those initializer lists in `static const uint32_t fullscreen_vert_spv[]` / `planar_csc_frag_spv[]` / `sgsr_frag_spv[]`.
