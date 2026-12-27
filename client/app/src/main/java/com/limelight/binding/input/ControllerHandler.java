@@ -654,6 +654,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     public synchronized void handleSetAdaptiveTriggers(short controllerNumber, byte eventFlags, byte typeLeft,
                                                        byte typeRight, byte[] left, byte[] right) {
         usb.handleSetAdaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
+        rumble.handleAdaptiveTriggers(controllerNumber, eventFlags, typeLeft, typeRight, left, right);
     }
 
     public void handleSteamHaptic(short controllerNumber, byte[] report) {
@@ -1116,6 +1117,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public Vibrator vibrator;
         public boolean quadVibrators, hasRgbLed, triggersIdleNegative, leftTriggerAxisUsed, rightTriggerAxisUsed, hatXAxisUsed, hatYAxisUsed;
         public short lowFreqMotor, highFreqMotor, leftTriggerMotor, rightTriggerMotor, gyroReportRateHz, accelReportRateHz;
+        AdaptiveTriggerEffect leftTriggerEffect = AdaptiveTriggerEffect.OFF, rightTriggerEffect = AdaptiveTriggerEffect.OFF;
+        int leftEffectPosition, rightEffectPosition;
+        long leftTickUntilMs, rightTickUntilMs;
+        short leftEffectMotor, rightEffectMotor;
         final InputRumbleThrottle vibratorThrottle = new InputRumbleThrottle();
         boolean vibratorFlushArmed;
         public SensorManager sensorManager;
@@ -1182,7 +1187,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         SensorManager deviceSensors;
         ControllerMotionBridge.MotionListener gyroListener, accelListener;
         short gyroReportRateHz, accelReportRateHz;
-        boolean destroyed, reportedOwnBattery;
+        AdaptiveTriggerEffect leftTriggerEffect = AdaptiveTriggerEffect.OFF, rightTriggerEffect = AdaptiveTriggerEffect.OFF;
+        int leftEffectPosition, rightEffectPosition;
+        long leftTickUntilMs, rightTickUntilMs;
+        short leftTriggerMotor, rightTriggerMotor, leftEffectMotor, rightEffectMotor;
+        volatile int adaptiveLeftPosition, adaptiveRightPosition;
+        volatile boolean adaptiveTriggerEffectsActive, adaptiveTriggerUpdatePosted;
+        volatile boolean destroyed, reportedOwnBattery;
         int lastReportedBatteryStatus;
         float lastReportedBatteryCapacity;
         final Runnable batteryStateUpdateRunnable = new Runnable() {

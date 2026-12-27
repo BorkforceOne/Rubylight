@@ -632,6 +632,14 @@ final class ControllerContextLifecycle {
         target.highFreqMotor = oldContext.highFreqMotor;
         target.leftTriggerMotor = oldContext.leftTriggerMotor;
         target.rightTriggerMotor = oldContext.rightTriggerMotor;
+        target.leftTriggerEffect = oldContext.leftTriggerEffect;
+        target.rightTriggerEffect = oldContext.rightTriggerEffect;
+        target.leftEffectPosition = oldContext.leftEffectPosition;
+        target.rightEffectPosition = oldContext.rightEffectPosition;
+        target.leftTickUntilMs = oldContext.leftTickUntilMs;
+        target.rightTickUntilMs = oldContext.rightTickUntilMs;
+        target.leftEffectMotor = oldContext.leftEffectMotor;
+        target.rightEffectMotor = oldContext.rightEffectMotor;
 
         synchronized (oldContext) {
             // Take ownership of the sensor and light sessions

@@ -542,6 +542,8 @@ final class ControllerUsbRouter {
                     context.rightStickY = (short) context.usbAxesOut[3];
                     context.leftTrigger = (byte) context.usbAxesOut[4];
                     context.rightTrigger = (byte) context.usbAxesOut[5];
+                    context.adaptiveLeftPosition = context.leftTrigger & 0xFF;
+                    context.adaptiveRightPosition = context.rightTrigger & 0xFF;
                     if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device)) {
                         ControllerContextLifecycle.UsbContextCache cache = handler.lifecycle.usbContextCache(context);
                         buttons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
@@ -564,6 +566,9 @@ final class ControllerUsbRouter {
             }
         }
         // Perform network sends and UI/handler callbacks outside synchronized(context).
+        if (sendGameInput && context.adaptiveTriggerEffectsActive) {
+            handler.rumble.onUsbTriggersMoved(context);
+        }
         if (steerMenuNow) {
             steerMenu(controllerId, context, capturedButtons, leftTrigger, rightTrigger);
             return;

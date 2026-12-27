@@ -460,6 +460,7 @@ final class ControllerGamepadRouter {
             if (handler.padShortcuts.watches(context)) handler.padShortcuts.triggers(context, left, right);
             context.leftTrigger = (byte) left;
             context.rightTrigger = (byte) right;
+            handler.rumble.onInputTriggersMoved(context);
         }
         if (hasLeftStick) {
             context.leftStickX = (short) axisSetOut[3];
