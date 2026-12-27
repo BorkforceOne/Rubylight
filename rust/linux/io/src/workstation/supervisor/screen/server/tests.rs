@@ -179,6 +179,9 @@ fn a_desktop_gets_its_card_its_window_and_its_buffers_back() {
 #[test]
 fn pictures_are_asked_for_at_the_streams_rate() {
     let mut desktop = Desktop::open(50);
+    // The clock starts on the server before the client configures its window. Start from idle
+    // so setup cannot consume part of the first period we measure (see `following`).
+    std::thread::sleep(Duration::from_millis(20));
     let began = Instant::now();
     for picture in 0..10 {
         desktop.show(picture % 2);
@@ -195,7 +198,8 @@ fn a_late_picture_does_not_move_the_ones_after_it() {
     let start = Instant::now();
     let ms = Duration::from_millis;
     assert_eq!(following(start, start + ms(3), ms(10)), start + ms(10));
-    // After a pause the next one counts from now.
+    // A whole period without a request starts a new cadence, even at the boundary.
+    assert_eq!(following(start, start + ms(10), ms(10)), start + ms(20));
     assert_eq!(following(start, start + ms(35), ms(10)), start + ms(45));
 }
 
