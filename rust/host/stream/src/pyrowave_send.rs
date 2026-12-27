@@ -30,7 +30,14 @@ fn micros(duration: Duration) -> u64 {
     duration.as_micros().min(u128::from(u64::MAX)) as u64
 }
 
+#[derive(Default)]
+struct Pending {
+    frame: Option<Frame>,
+    last_submission: Option<Instant>,
+}
+
 struct Frame {
+    interval: Duration,
     encoded: Encoded,
     peer: SocketAddr,
     claimed: Instant,
@@ -71,7 +78,10 @@ struct Prepared {
     latency: u64,
     age: u64,
     wire_frame: u32,
-    demand: u64,
+    /// Whole picture including parity, encryption and route overhead, even for early blocks.
+    wire_bytes: usize,
+    /// Time between encoder submissions, before either queue can replace a picture.
+    interval: Duration,
     kbps: u32,
     /// For the stage timings and the timing record: a new picture's claim, the poll that
     /// returned its frame, packetization's start and end, and the RTP timestamp.
@@ -158,20 +168,23 @@ impl DroppedFrames {
         }
     }
 }
-/// Wire rate to send a frame of `packets` within one frame period.
-/// `wire_overhead` is the peer's tunnel-aware overhead
-/// ([`crate::video_send::peer_wire_overhead`]), sealing included.
-fn demand_bps(
+/// `wire_overhead` includes the peer's tunnel sealing, if any.
+fn frame_wire_bytes(
     packets: usize,
     packet_size: usize,
     encrypted: bool,
     wire_overhead: usize,
-    fps_millihz: u32,
-) -> u64 {
+) -> usize {
     let packet_bytes = packet_size + 16 + if encrypted { 32 } else { 0 };
-    let wire_bytes = packets * (packet_bytes + wire_overhead);
-    (wire_bytes as u64).saturating_mul(u64::from(fps_millihz)) / 1000 * 8
+    packets * (packet_bytes + wire_overhead)
 }
+
+/// PyroWave sizes each picture by time between submissions.
+fn demand_bps(wire_bytes: usize, interval: Duration) -> u64 {
+    let bps = wire_bytes as u128 * 8_000_000_000 / interval.as_nanos().max(1);
+    u64::try_from(bps).unwrap_or(u64::MAX)
+}
+
 /// Calibration and live traffic share the same one-millisecond wire batches.
 fn batch_limit(bps: u64, packet: usize, wire_overhead: usize) -> usize {
     butterpollo_media_policy::network_pacing::pyrowave_batch_limit_with_overhead(
@@ -181,7 +194,7 @@ fn batch_limit(bps: u64, packet: usize, wire_overhead: usize) -> usize {
     )
 }
 struct Slot {
-    pending: Mutex<Option<Frame>>,
+    pending: Mutex<Pending>,
     changed: Condvar,
     ready: Mutex<Ready>,
     ready_changed: Condvar,
@@ -359,7 +372,7 @@ impl Sender {
         idle_wait: Duration,
     ) -> Result<Self> {
         let slot = Arc::new(Slot {
-            pending: Mutex::new(None),
+            pending: Mutex::default(),
             changed: Condvar::new(),
             ready: Mutex::new(Ready::default()),
             ready_changed: Condvar::new(),
@@ -403,7 +416,7 @@ impl Sender {
             'frames: while !shared.stop.load(Ordering::Acquire) && !current.stopping() && !host.stop.load(Ordering::Acquire) {
                 let frame = {
                     let mut pending = shared.pending.lock().unwrap();
-                    if pending.is_none()
+                    if pending.frame.is_none()
                         && !shared.stop.load(Ordering::Acquire)
                         && !current.stopping()
                         && !host.stop.load(Ordering::Acquire)
@@ -420,9 +433,9 @@ impl Sender {
                     {
                         break 'frames;
                     }
-                    pending.take()
+                    pending.frame.take()
                 };
-                let Some(Frame { encoded: frame, peer, claimed, processing_started, latency, polled, claim }) = frame else { continue };
+                let Some(Frame { encoded: frame, interval, peer, claimed, processing_started, latency, polled, claim }) = frame else { continue };
                 let captured = frame.presentation.unwrap_or(claimed);
                 let stamp = stamper.as_mut().map_or(captured, |stamper| stamper.stamp(captured, &current.output.read().unwrap()))
                     .max(last_stamp + Duration::from_nanos(11_112));
@@ -464,6 +477,14 @@ impl Sender {
                     .frame_options(frame.ltr_marked, packetized)
                     .with_capture_start(capture_start_us);
                 let wire_len = frame.wire_len();
+                let packet_size = packetizer.packet_size;
+                let overhead = crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer);
+                let details = |packets, blocks, streamed| Prepared {
+                    blocks, peer, packet_size, claimed, processing, latency: micros(latency),
+                    age: micros(claimed.saturating_duration_since(captured)), wire_frame, kbps,
+                    wire_bytes: frame_wire_bytes(packets, packet_size, current.config.encryption & 2 != 0, overhead),
+                    interval, claim, polled, packetized, prepared: Instant::now(), timestamp, streamed,
+                };
                 if current.config.fec_gf16 {
                     let gf16_pct = butterpollo_media_policy::pyrowave::gf16_whole_frame_fec_percentage(
                         critical_percentage,
@@ -473,7 +494,6 @@ impl Sender {
                         percentage: gf16_pct.min(100),
                         minimum: current.config.min_fec,
                     };
-                    let packet_size = packetizer.packet_size;
                     let prepared = match frame.payload() {
                         Ok(payload) => packetizer.gf16_blocks_slab_pooled_with_options(
                             payload,
@@ -489,13 +509,9 @@ impl Sender {
                     };
                     let Some((packets, blocks)) = dropped.prepared(prepared, wire_len, now, &current.launch.warnings) else { continue };
                     let blocks = blocks.map(|item| item.map(|slab| SentBlock { slab }));
-                    let demand = demand_bps(packets, packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
-                    let details = |blocks, streamed| Prepared { blocks, peer, packet_size, claimed, processing, latency: micros(latency),
-                        age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
-                        claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
                     if early_blocks && shared.ready.lock().unwrap().idle() {
                         let blocks = blocks.map(|block| dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings));
-                        shared.hand_over(blocks, |block| details(vec![block], true));
+                        shared.hand_over(blocks, |block| details(packets, vec![block], true));
                         continue;
                     }
                     let mut ready: Vec<SentBlock> = Vec::new();
@@ -506,13 +522,12 @@ impl Sender {
                         };
                         ready.push(block);
                     }
-                    if shared.replace(details(ready, false)) {
+                    if shared.replace(details(packets, ready, false)) {
                         current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                     }
                     continue;
                 }
                 // The framed picture is copied from the codec's output straight into contiguous slabs.
-                let packet_size = packetizer.packet_size;
                 let prepared = match frame.payload() {
                     Ok(payload) => packetizer.pyrowave_blocks_slab_pooled_with_options(payload, timestamp, processing, PyrowaveFec {
                         records: current.config.pyrowave_records, critical_percentage, detail_percentage,
@@ -526,16 +541,12 @@ impl Sender {
                     fec_reported = Some(Instant::now());
                     current.launch.warnings.event("pyrowave_fec_frame", "PyroWave error correction was reduced or omitted because the frame and its parity cannot fit the supported wire blocks. Recovery protection is reduced; lower bitrate/resolution or use HEVC/AV1 on a lossy link.", butterpollo_session::session::EVENT_PERIOD);
                 }
-                let demand = demand_bps(packets, packet_size, current.config.encryption & 2 != 0, crate::video_send::peer_wire_overhead(crate::video_send::peer_is_ipv6(peer.ip()), peer), current.config.fps_millihz());
-                let details = |blocks, streamed| Prepared { blocks, peer, packet_size, claimed, processing, latency: micros(latency),
-                    age: micros(claimed.saturating_duration_since(captured)), wire_frame, demand, kbps,
-                    claim, polled, packetized, prepared: Instant::now(), timestamp, streamed };
                 // An idle sender takes each block as it is built (6772d4019: the first of a
                 // 4K frame leaves after 0.2 ms instead of 1.8). A busy one gets the whole frame,
                 // which a newer one can still replace.
                 if early_blocks && shared.ready.lock().unwrap().idle() {
                     let blocks = blocks.map(|block| dropped.prepared(block, wire_len, Instant::now(), &current.launch.warnings));
-                    shared.hand_over(blocks, |block| details(vec![block], true));
+                    shared.hand_over(blocks, |block| details(packets, vec![block], true));
                     continue;
                 }
                 let mut ready: Vec<SentBlock> = Vec::new();
@@ -546,7 +557,7 @@ impl Sender {
                     };
                     ready.push(block);
                 }
-                if shared.replace(details(ready, false)) {
+                if shared.replace(details(packets, ready, false)) {
                     current.stats.frames_replaced.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -590,9 +601,24 @@ impl Sender {
             let latency = frame.latency.unwrap_or(latency);
             let claimed = polled.checked_sub(latency).unwrap_or(polled);
             let claim = claims.take(frame.presentation, frame.ready_at);
+            // Both encoders measure latency from the start used for Interval::next.
+            // A cached repeat has that clock too, even when its capture time is old.
+            // Count every submission, including pictures replaced before sending.
+            let submitted = frame
+                .ready_at
+                .and_then(|at| at.checked_sub(latency))
+                .unwrap_or(claimed);
+            let interval = pending
+                .last_submission
+                .replace(submitted)
+                .and_then(|at| submitted.checked_duration_since(at))
+                .filter(|gap| !gap.is_zero())
+                .unwrap_or_else(|| self.session.stream_mode().period());
             if pending
+                .frame
                 .replace(Frame {
                     encoded: frame,
+                    interval,
                     peer,
                     claimed,
                     latency,

@@ -9,6 +9,9 @@
 //! for a minute. Another rate or a pause starts that over.
 //! Below the screen's range the driver spaces its own repeats between pictures.
 
+use super::wl_presentation::{MAX_PENDING, Outcome};
+use std::collections::VecDeque;
+
 /// Switches the repeats off with `=0`, for a comparison.
 #[cfg(target_os = "linux")]
 pub const EVEN_REFRESH_ENV: &str = "NIGHTJAR_EVEN_REFRESH";
@@ -54,6 +57,21 @@ const PAUSE_US: u64 = 500_000;
 /// only so often until the next one is due: on some desktops that is now faster, now not.
 const STARTS: u32 = 2;
 
+/// A picture eligible for the trial, or a request to repeat. Held presents for the
+/// pointer and the overlay have the same frame number, so use the request time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    Picture(u32),
+    Repeat(u64),
+}
+
+#[derive(Debug, Default)]
+struct Counts {
+    requested: u64,
+    shown: u64,
+    discarded: u64,
+}
+
 /// When the held picture is presented again for an even rhythm. Times are µs on the session clock.
 #[derive(Debug, Default)]
 pub struct EvenRefresh {
@@ -66,14 +84,15 @@ pub struct EvenRefresh {
     /// When the screen last took a present, and whether it was a repeat.
     glass_us: Option<u64>,
     repeated: bool,
-    /// When the repeat on its way went out.
-    repeat_asked_us: Option<u64>,
+    pending: VecDeque<Request>,
+    counts: Counts,
+    /// Frame number and 90 kHz timestamp of the last picture in pictures_us.
+    anchor: Option<(u32, u32)>,
     after_repeat: bool,
     /// How far behind a repeat the desktop can show a picture.
     behind_us: u64,
     learned_us: u64,
     waits: Waits,
-    steady: bool,
     /// How far apart the pictures came as the trial began (µs), and how many in a row came at another
     /// distance since.
     apart_us: u64,
@@ -85,9 +104,6 @@ pub struct EvenRefresh {
         super::drm_vrr::Display,
         std::sync::Arc<std::sync::atomic::AtomicU64>,
     )>,
-    /// Presents made for the rhythm.
-    #[cfg(target_os = "linux")]
-    pub count: u64,
 }
 
 /// How long pictures waited for the screen, squared (ms²), as one long wait shows more than several
@@ -100,6 +116,9 @@ struct Waits {
     /// The pictures of this half, from the first repeat on.
     pictures: u32,
     repeats: bool,
+    /// Long waits ended the first half early. Confirm a win once before keeping it.
+    short: bool,
+    confirming: bool,
     /// The pictures left until the next trial.
     rest: u32,
     off: bool,
@@ -125,6 +144,7 @@ impl Waits {
         if !self.off {
             self.with += wait;
             if self.pictures == TRIAL || (self.pictures >= FEW && self.with > LONG) {
+                self.short = self.pictures < TRIAL;
                 self.with /= self.pictures as f32;
                 self.pictures = 0;
                 self.off = true;
@@ -133,7 +153,16 @@ impl Waits {
             self.without += wait;
             // The rest of them can no longer change this answer.
             self.off = self.without <= (self.with + WORSE) * TRIAL as f32;
-            if !self.off || self.pictures == TRIAL {
+            if !self.off && self.short && !self.confirming {
+                // A few uneven pictures can make either half look much worse.
+                // Require a second win before committing to a minute of repeats.
+                *self = Self {
+                    confirming: true,
+                    starts: self.starts,
+                    nearer: self.nearer,
+                    ..Self::default()
+                };
+            } else if !self.off || self.pictures == TRIAL {
                 (self.rest, self.starts) = (KEEP, 0);
             }
         }
@@ -141,7 +170,7 @@ impl Waits {
 
     /// The pictures changed: what was found no longer holds.
     fn start_over(&mut self) {
-        if self.repeats && self.starts < STARTS {
+        if (self.repeats || self.confirming) && self.starts < STARTS {
             *self = Self {
                 starts: self.starts + 1,
                 nearer: self.nearer,
@@ -152,7 +181,7 @@ impl Waits {
 
     /// The way to the screen is shorter than it was: the waits so far were longer than they looked.
     fn is_nearer(&mut self) {
-        if self.repeats && self.nearer < STARTS {
+        if (self.repeats || self.confirming) && self.nearer < STARTS {
             *self = Self {
                 starts: self.starts,
                 nearer: self.nearer + 1,
@@ -173,6 +202,8 @@ pub struct Others {
     pub alone_from_us: u64,
     /// When the pointer wants the held picture shown again.
     pub pointer_us: Option<u64>,
+    /// The latest frame the receiver has seen, before decode.
+    pub incoming: Option<(u32, u32)>,
 }
 
 fn median<const N: usize>(mut values: [u64; N]) -> u64 {
@@ -181,13 +212,26 @@ fn median<const N: usize>(mut values: [u64; N]) -> u64 {
 }
 
 impl EvenRefresh {
+    fn remember(&mut self, request: Request) {
+        // A request can go unanswered, for instance while switching displays.
+        if self.pending.len() == MAX_PENDING {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(request);
+    }
+
     /// Use the time the picture was due, before it waited for the screen.
-    pub fn picture(&mut self, due_us: u64, floor_us: Option<u64>) {
+    pub fn picture(&mut self, stamp: (u32, u32), due_us: u64, floor_us: Option<u64>) {
+        // Score both halves on the rhythm that could have prompted a repeat. An
+        // early successor may itself break that rhythm, and answers can lag.
+        if floor_us.is_some_and(|floor| self.rhythm(floor).is_some()) {
+            self.remember(Request::Picture(stamp.0));
+        }
+        self.anchor = Some(stamp);
         self.pictures_us.rotate_left(1);
         self.pictures_us[PICTURES - 1] = due_us;
         self.pictures = (self.pictures + 1).min(PICTURES);
         let rhythm = floor_us.and_then(|floor| self.rhythm(floor));
-        self.steady = rhythm.is_some();
         if let Some((_, apart_us)) = rhythm {
             if self.apart_us == 0 {
                 self.apart_us = apart_us;
@@ -203,24 +247,62 @@ impl EvenRefresh {
 
     /// Only this held present counts as a repeat. The pointer also presents held pictures.
     pub fn repeat(&mut self, asked_us: u64) {
-        self.repeat_asked_us = Some(asked_us);
+        self.counts.requested += 1;
+        self.remember(Request::Repeat(asked_us));
+    }
+
+    fn feedback(&mut self, frame: Option<u32>, asked_us: u64, outcome: Outcome, refresh_us: u64) {
+        let key = frame.map_or(Request::Repeat(asked_us), Request::Picture);
+        let eligible = self
+            .pending
+            .iter()
+            .position(|&r| r == key)
+            .and_then(|i| self.pending.remove(i))
+            .is_some();
+        let repeat = frame.is_none() && eligible;
+        if repeat {
+            match outcome {
+                Outcome::Presented { .. } => self.counts.shown += 1,
+                Outcome::Discarded => self.counts.discarded += 1,
+                Outcome::Unanswered => {}
+            }
+        }
+        if let Outcome::Presented { to_glass_ns, .. } = outcome {
+            if let Some(ns) = to_glass_ns {
+                self.shown(
+                    asked_us,
+                    asked_us + ns / 1000,
+                    refresh_us,
+                    frame.is_some(),
+                    eligible,
+                );
+            } else {
+                self.repeated = false;
+            }
+        }
     }
 
     /// The present made at `asked_us` came on the screen at `glass_us`, with a new picture or
     /// without. One that waited for another present's refresh does not tell the way. One that took
     /// clearly less than most tells it at once, as none is faster: at 60 fps on a 120 Hz screen
     /// repeats and pictures follow each other without a gap, and only a late one tells.
-    pub fn shown(&mut self, asked_us: u64, glass_us: u64, refresh_us: u64, new: bool) {
+    fn shown(&mut self, asked_us: u64, glass_us: u64, refresh_us: u64, new: bool, eligible: bool) {
+        // A later request can be answered first. The late answer still counts,
+        // but cannot become the predecessor of the next picture.
+        if self.glass_us.is_some_and(|last| glass_us <= last) {
+            return;
+        }
         let took = glass_us.saturating_sub(asked_us);
         let last = self.glass_us.replace(glass_us);
         if glass_us > self.learned_us + 30_000_000 {
             self.behind_us = 0;
         }
-        if last.is_some_and(|last| glass_us > last + PAUSE_US) {
+        let paused = last.is_some_and(|last| glass_us > last + PAUSE_US);
+        if paused {
             self.waits.start_over();
         }
-        if new {
-            if self.steady {
+        if new && !paused {
+            if eligible || self.repeated {
                 self.waits
                     .add(self.repeated, took.saturating_sub(median(self.ways_us)));
             }
@@ -237,7 +319,7 @@ impl EvenRefresh {
                 self.learned_us = glass_us;
             }
         }
-        self.repeated = !new && self.repeat_asked_us == Some(asked_us);
+        self.repeated = !new && eligible;
         let refresh_us = refresh_us.max(self.behind_us);
         if last.is_none_or(|last| glass_us > last + refresh_us + FREE_US) {
             self.ways_us.rotate_left(1);
@@ -323,6 +405,21 @@ impl EvenRefresh {
         }
         let due = self.due_us(refresh_us, floor_us, now_us)?;
         let due = due.max(others.alone_from_us);
+        if let (Some(anchor), Some(incoming)) = (self.anchor, others.incoming) {
+            // The pacer targets a submission. Add the usual trip to the screen
+            // to compare the targets with the last actual refresh.
+            let way = median(self.ways_us);
+            if !super::lfc::spare_scan(
+                anchor,
+                self.pictures_us[PICTURES - 1] + way,
+                incoming,
+                self.glass_us?,
+                now_us.max(due) + way,
+                refresh_us.max(self.behind_us),
+            ) {
+                return None;
+            }
+        }
         let first = |pointer| pointer <= due + refresh_us;
         (!others.pointer_us.is_some_and(first)).then_some(due)
     }
@@ -343,9 +440,18 @@ mod linux {
         /// The window is on another display: nothing learned of the last one holds.
         pub fn new_display(&mut self) {
             *self = Self {
-                count: self.count,
+                counts: std::mem::take(&mut self.counts),
                 ..Self::default()
             };
+        }
+
+        pub fn line(&self) -> Option<String> {
+            let counts = &self.counts;
+            (counts.requested > 0).then(|| format!(
+                "pacing: a picture was shown again {} times for VRR ({} requested, {} discarded, {} unanswered)",
+                counts.shown, counts.requested, counts.discarded,
+                counts.requested - counts.shown - counts.discarded,
+            ))
         }
 
         /// Has this display's floor read, once and aside: the kernel may ask the screen for it.
@@ -371,11 +477,9 @@ mod linux {
         /// The desktop's answer for a present: a picture's, or the held one's again. A generated
         /// picture's says nothing here.
         pub fn answered(&mut self, shown: &Shown, refresh_us: u64) {
-            if shown.frame != GENERATED
-                && let Some(glass_us) = shown.glass_us()
-            {
-                let new = shown.frame != HELD;
-                self.shown(shown.requested_us, glass_us, refresh_us, new);
+            if shown.frame != GENERATED {
+                let frame = (shown.frame != HELD).then_some(shown.frame);
+                self.feedback(frame, shown.requested_us, shown.outcome, refresh_us);
             }
         }
     }
@@ -416,6 +520,11 @@ mod linux {
                 still: self.pointer_refresh.stands_still(),
                 alone_from_us: self.glass.turn.alone_from_us(now_us),
                 pointer_us: self.pointer_due_us(),
+                incoming: if self.pacer.mode == PacingMode::HostTimes {
+                    self.session.incoming_video_timestamp()
+                } else {
+                    None
+                },
             };
             let refresh_us = refresh_period_us(self.active_refresh_hz());
             (self.even_refresh).turn_us(refresh_us, floor_us, now_us, others)
@@ -427,6 +536,21 @@ mod linux {
 mod tests {
     use super::super::glass_turn::GlassTurn;
     use super::*;
+
+    impl EvenRefresh {
+        // With one present per step the request time also works as a frame number.
+        fn picture_at(&mut self, at: u64, floor_us: Option<u64>) {
+            self.picture((at as u32, 0), at, floor_us);
+        }
+
+        fn displayed(&mut self, at: u64, glass_us: u64, refresh_us: u64, new: bool) {
+            let outcome = Outcome::Presented {
+                to_glass_ns: Some((glass_us - at) * 1000),
+                flags: 0,
+            };
+            self.feedback(new.then_some(at as u32), at, outcome, refresh_us);
+        }
+    }
 
     const REFRESH: u64 = 8_333;
     const FLOOR: u64 = 20_833;
@@ -543,7 +667,9 @@ mod tests {
                 answers.remove(0);
                 turn.answered(at, shown, refresh_us);
                 if let Some(shown) = shown {
-                    even.shown(at, shown, refresh_us, new);
+                    even.displayed(at, shown, refresh_us, new);
+                } else {
+                    even.feedback(new.then_some(at as u32), at, Outcome::Discarded, refresh_us);
                 }
                 alone &= turn.at_a_time() == Some(1);
             }
@@ -558,7 +684,7 @@ mod tests {
                 next += due;
                 turn.since((!even.goes_out(false)).then_some(ready[next - 1]));
                 turn.presented(now);
-                even.picture(ready[next - 1], Some(floor_us));
+                even.picture((now as u32, 0), ready[next - 1], Some(floor_us));
                 asked.push((now, there, Some(next - 1)));
             } else if evens {
                 let others = Others {
@@ -763,9 +889,9 @@ mod tests {
                 even.goes_out(true);
             }
             even.goes_out(false);
-            even.picture(last, Some(FLOOR));
+            even.picture_at(last, Some(FLOOR));
             let waits = if n == 9 { 7_000 } else { 0 };
-            even.shown(last, last + 3_000 + waits, REFRESH, true);
+            even.displayed(last, last + 3_000 + waits, REFRESH, true);
         }
         (even, 12 * 20_000)
     }
@@ -791,6 +917,15 @@ mod tests {
         let none = Others::default();
         let due = turn(none).unwrap();
         assert_eq!(due, last + 20_000 - 1_500 - REFRESH - 500);
+        // A 20 ms RTP gap leaves room. A fresh 15 ms gap does not. A gap
+        // covering more than one picture cannot predict the next one.
+        let packet = |ahead, ticks| Others {
+            incoming: Some((last as u32 + ahead, ticks)),
+            ..none
+        };
+        assert_eq!(turn(packet(1, 1_800)), Some(due));
+        assert_eq!(turn(packet(1, 1_350)), None);
+        assert_eq!(turn(packet(2, 1_350)), Some(due));
         assert_eq!(
             turn(Others {
                 picture: true,
@@ -853,14 +988,14 @@ mod tests {
     fn the_way_to_the_screen_is_known_first() {
         let mut even = EvenRefresh::default();
         for n in 1..=PICTURES as u64 {
-            even.picture(n * 20_000, Some(FLOOR));
+            even.picture_at(n * 20_000, Some(FLOOR));
         }
         assert!(even.next_us().is_some());
         for n in 1..=WAYS as u64 {
             assert_eq!(even.rhythm(FLOOR), None, "{n}");
             // The second one waits for the first one's refresh, and tells nothing.
-            even.shown(n * 20_000, n * 20_000 + 3_000, REFRESH, true);
-            even.shown(
+            even.displayed(n * 20_000, n * 20_000 + 3_000, REFRESH, true);
+            even.displayed(
                 n * 20_000 + 5_000,
                 n * 20_000 + 3_000 + REFRESH,
                 REFRESH,
@@ -886,9 +1021,9 @@ mod tests {
         assert!(delays[1] <= delays[0] + 400, "{delays:?} µs");
         // One that took clearly less than the others is believed at once, one that took more not.
         let (mut even, last) = fifty();
-        even.shown(last + 20_000, last + 24_000, REFRESH, true);
+        even.displayed(last + 20_000, last + 24_000, REFRESH, true);
         assert_eq!(median(even.ways_us), 3_000);
-        even.shown(last + 40_000, last + 41_000, REFRESH, true);
+        even.displayed(last + 40_000, last + 41_000, REFRESH, true);
         assert_eq!(median(even.ways_us), 1_000);
     }
 
@@ -901,26 +1036,124 @@ mod tests {
     }
 
     #[test]
+    fn an_early_picture_that_breaks_the_rhythm_counts_in_both_halves() {
+        const STEP: u64 = 16_393;
+        const WAY: u64 = 7_300;
+        for off in [false, true] {
+            let mut even = EvenRefresh::default();
+            for n in 0..=17 {
+                let at = 50_000 + n * STEP - if n == 11 || n == 14 { 4_200 } else { 0 };
+                even.picture_at(at, Some(FLOOR));
+                even.displayed(at, at + WAY, REFRESH, true);
+            }
+            let last = 50_000 + 17 * STEP;
+            let now = last + WAY + 200;
+            let asked = even
+                .turn_us(REFRESH, FLOOR, now, Others::default())
+                .unwrap();
+            let next = last + STEP - 5_200;
+            let held = (last + WAY + REFRESH).max(asked + WAY);
+            assert!(asked < next && next < held);
+            let incoming = Some((last as u32 + 1, ((next - last) * 9 / 100) as u32));
+            let others = Others {
+                incoming,
+                ..Others::default()
+            };
+            assert_eq!(even.turn_us(REFRESH, FLOOR, asked, others), None);
+            // No hint arrived in time. The repeat's answer comes after submission
+            // of the third early picture, which makes the cadence unsteady.
+            if off {
+                even.waits.repeats = true;
+                even.waits.off = true;
+            } else {
+                even.repeat(asked);
+            }
+            even.picture_at(next, Some(FLOOR));
+            assert!(even.rhythm(FLOOR).is_none());
+            if !off {
+                even.displayed(asked, held, REFRESH, false);
+            }
+            let glass = if off { next + WAY } else { held + REFRESH };
+            even.displayed(next, glass, REFRESH, true);
+            assert_eq!(even.waits.pictures, 1);
+            if off {
+                assert_eq!(even.waits.without, 0.0);
+            } else {
+                assert_eq!(glass - next - WAY, 5_473);
+                assert!((even.waits.with - 5.473_f32.powi(2)).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_repeat_answer_cannot_move_the_screen_clock_back() {
+        let (mut even, last) = fifty();
+        even.repeat(last + 4_000);
+        even.picture_at(last + 20_000, Some(FLOOR));
+        even.displayed(last + 20_000, last + 23_000, REFRESH, true);
+        even.displayed(last + 4_000, last + 12_000, REFRESH, false);
+        assert_eq!(even.counts.shown, 1);
+        assert_eq!(even.glass_us, Some(last + 23_000));
+        assert!(!even.repeated);
+    }
+
+    #[test]
+    fn a_short_win_expires_if_conditions_change_before_the_next_repeat() {
+        for reset in [Waits::start_over, Waits::is_nearer] {
+            let mut waits = Waits {
+                confirming: true,
+                ..Waits::default()
+            };
+            reset(&mut waits);
+            assert!(!waits.confirming);
+        }
+    }
+
+    #[test]
+    fn a_short_trial_needs_a_second_win_before_keeping_repeats() {
+        for again in [true, false] {
+            let mut waits = Waits::default();
+            for half in 0..2 {
+                for _ in 0..FEW {
+                    waits.add(true, 2_500);
+                }
+                assert!(waits.off);
+                for _ in 0..TRIAL {
+                    waits.add(false, if half == 0 || again { 4_000 } else { 0 });
+                    if !waits.off || waits.rest != 0 {
+                        break;
+                    }
+                }
+                if half == 0 {
+                    assert!(waits.confirming && !waits.off && waits.rest == 0);
+                }
+            }
+            assert_eq!((waits.off, waits.rest), (!again, KEEP));
+        }
+    }
+
+    #[test]
     fn only_a_repeat_that_was_shown_counts_and_the_whole_wait_counts() {
         let (mut even, last) = fifty();
         even.repeat(last + 4_000);
-        even.shown(last + 4_000, last + 12_000, REFRESH, false);
+        even.displayed(last + 4_000, last + 12_000, REFRESH, false);
         // Two pictures go out before the first answer.
-        even.picture(last + 20_000, Some(FLOOR));
-        even.picture(last + 40_000, Some(FLOOR));
-        even.shown(last + 20_000, last + 33_000, REFRESH, true);
+        even.picture_at(last + 20_000, Some(FLOOR));
+        even.picture_at(last + 40_000, Some(FLOOR));
+        even.displayed(last + 20_000, last + 33_000, REFRESH, true);
         assert_eq!((even.waits.with, even.waits.pictures), (100.0, 1));
-        even.shown(last + 40_000, last + 43_000, REFRESH, true);
+        even.displayed(last + 40_000, last + 43_000, REFRESH, true);
         assert_eq!((even.waits.with, even.waits.pictures), (100.0, 2));
         even.waits.off = true;
         even.repeat(last + 44_000);
         // The repeat was discarded and a pointer present was shown instead.
-        even.shown(last + 48_000, last + 52_000, REFRESH, false);
-        even.shown(last + 60_000, last + 75_000, REFRESH, true);
+        even.displayed(last + 48_000, last + 52_000, REFRESH, false);
+        even.picture_at(last + 60_000, Some(FLOOR));
+        even.displayed(last + 60_000, last + 75_000, REFRESH, true);
         assert_eq!((even.waits.with, even.waits.without), (100.0, 144.0));
         // While they do not come evenly there are no repeats, and nothing is measured.
-        even.steady = false;
-        even.shown(last + 80_000, last + 95_000, REFRESH, true);
+        even.picture_at(last + 80_000, None);
+        even.displayed(last + 80_000, last + 95_000, REFRESH, true);
         assert_eq!((even.waits.without, even.waits.pictures), (144.0, 3));
     }
 
@@ -1021,20 +1254,19 @@ mod tests {
         };
         // The same rate goes on: 50 fps, then 54.
         trial(&mut even);
-        (1..20).for_each(|n| even.picture(last + n * 20_000, Some(FLOOR)));
+        (1..20).for_each(|n| even.picture_at(last + n * 20_000, Some(FLOOR)));
         let last = last + 19 * 20_000;
-        (1..45).for_each(|n| even.picture(last + n * 18_500, Some(FLOOR)));
+        (1..45).for_each(|n| even.picture_at(last + n * 18_500, Some(FLOOR)));
         assert_eq!(even.waits.pictures, 9);
         // Another one: 60.
         let last = last + 44 * 18_500;
-        (1..45).for_each(|n| even.picture(last + n * 16_000, Some(FLOOR)));
+        (1..45).for_each(|n| even.picture_at(last + n * 16_000, Some(FLOOR)));
         assert_eq!((even.waits.pictures, even.waits.starts), (0, 1));
         // The screen showed nothing for a while.
         let glass = even.glass_us.unwrap();
         for (later, pictures) in [(PAUSE_US, 9), (2 * PAUSE_US + 1, 0)] {
             trial(&mut even);
-            even.steady = false;
-            even.shown(glass + later - 3_000, glass + later, REFRESH, true);
+            even.displayed(glass + later - 3_000, glass + later, REFRESH, true);
             assert_eq!(even.waits.pictures, pictures);
         }
     }
@@ -1046,7 +1278,7 @@ mod tests {
         for n in 0..5 {
             (even.waits.pictures, even.ways_us) = (9, [3_000; WAYS]);
             let at = last + (n + 1) * 40_000;
-            even.shown(at, at + 1_400, REFRESH, false);
+            even.displayed(at, at + 1_400, REFRESH, false);
             assert_eq!(
                 even.waits.pictures,
                 if n < u64::from(STARTS) { 0 } else { 9 }
@@ -1114,15 +1346,15 @@ mod tests {
         let refresh = 6_000;
         for (at, gap, mean) in [(last, 9_000, 9_000), (last + 20_000, 8_200, 8_900)] {
             even.repeat(at + 6_000);
-            even.shown(at + 6_000, at + 10_000, refresh, false);
+            even.displayed(at + 6_000, at + 10_000, refresh, false);
             let ways = even.ways_us;
-            even.shown(at + 9_000, at + 10_000 + gap, refresh, true);
+            even.displayed(at + 9_000, at + 10_000 + gap, refresh, true);
             assert_eq!(even.behind_us, mean);
             assert_eq!(even.ways_us, ways);
         }
-        even.shown(last + 60_000, last + 63_000, refresh, true);
+        even.displayed(last + 60_000, last + 63_000, refresh, true);
         assert_eq!(even.behind_us, 8_900);
-        even.shown(last + 31_000_000, last + 31_003_000, refresh, true);
+        even.displayed(last + 31_000_000, last + 31_003_000, refresh, true);
         assert_eq!(even.behind_us, 0);
         let (mut even, last) = fifty();
         even.behind_us = 9_000;
@@ -1192,13 +1424,46 @@ mod tests {
         #[test]
         fn a_new_display_starts_afresh() {
             let (mut even, last) = fifty();
-            even.count = 7;
+            even.counts.requested = 7;
             even.learn_floor(display(120.0), |_| None);
             assert!(even.due_us(REFRESH, FLOOR, last + 3_200).is_some());
             even.new_display();
             assert!(even.due_us(REFRESH, FLOOR, last + 3_200).is_none());
             assert!(even.floor_us.is_none() && even.ways == 0 && !even.waits.off);
-            assert_eq!(even.count, 7);
+            assert_eq!(even.counts.requested, 7);
+        }
+
+        #[test]
+        fn only_confirmed_rhythm_repeats_are_reported_as_shown() {
+            let mut even = EvenRefresh::default();
+            assert!(even.line().is_none());
+            for at in 1..=5 {
+                even.repeat(at);
+            }
+            let shown = |at, outcome| Shown {
+                frame: HELD,
+                rtp: 0,
+                ready_us: at,
+                requested_us: at,
+                refresh_ns: 0,
+                outcome,
+            };
+            let displayed = |ns| Outcome::Presented {
+                to_glass_ns: ns,
+                flags: 0,
+            };
+            // The pointer and overlay also use HELD. Answers can arrive out of order.
+            even.answered(&shown(6, displayed(Some(500))), REFRESH);
+            even.answered(&shown(3, Outcome::Discarded), REFRESH);
+            even.answered(&shown(1, displayed(Some(1_000))), REFRESH);
+            even.answered(&shown(2, displayed(None)), REFRESH);
+            even.answered(&shown(4, Outcome::Unanswered), REFRESH);
+            even.new_display();
+            even.answered(&shown(5, displayed(None)), REFRESH);
+            assert_eq!(
+                even.line().unwrap(),
+                "pacing: a picture was shown again 2 times for VRR (5 requested, 1 discarded, 2 unanswered)"
+            );
         }
 
         #[test]

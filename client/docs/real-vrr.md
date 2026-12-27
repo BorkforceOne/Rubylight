@@ -142,11 +142,25 @@ which takes as long as a refresh at the screen's top rate, and a frame that arri
 or waits. On a Wayland desktop Nightjar shows the old picture again itself, a little earlier, so that
 refresh is over when the next frame comes. It does so without tearing, for frames that come evenly and
 about as far apart as the screen waits (45 to 65 fps on a screen whose range begins at 48 Hz).
-An early frame may have to wait for the repeat. So Nightjar measures how long frames wait with
-repeats and without, about two seconds each, and keeps the better way for a minute. A game at another
-frame rate, or a pause, starts that over. More wake-ups and presents also use a little more power.
-Below that range, and elsewhere, those repeats stay with the driver and the compositor. Timing them
-itself on Windows was built and measured, and is not on: see [Limits](#limits).
+
+On Wayland with PC frame times, Nightjar checks the next frame's first packet when planning a
+repeat and again when it wakes to send one. If the two frame numbers are consecutive, their
+90 kHz RTP timestamps tell how far apart the PC made them. Nightjar skips the repeat if the
+next frame would have too little room to follow it. It never waits for a packet. Without a usable
+timestamp it keeps the estimate from recent frames.
+
+An early frame may still have to wait for the repeat. Nightjar measures how long frames wait with
+repeats and without, about two seconds each, and keeps the better way for a minute. The rhythm
+before a frame arrives determines whether its wait counts, even if the frame breaks that rhythm.
+If long waits end the first half early and repeats still win, Nightjar checks the result once more.
+A sustained change of frame rate or a pause can start the trial over. The final pacing line counts
+repeats confirmed by Wayland and lists requests, discards and unanswered requests separately.
+More wake-ups and presents also use a little more power.
+
+Below that range Nightjar leaves repeats to the driver and compositor. On Windows the optional
+scan-line repeat mode (`NIGHTJAR_VRR_LFC=1`) uses the same packet check. Its log counts successful
+submissions. It has no Wayland feedback or wait trial. Windows repeats remain off by default
+as described under [Limits](#limits).
 
 On the desktop, the overlay's **Pacing** line reads **VRR, PC frame times**, with the average hold,
 and how many frames came later than the delay. On Android the decoder line of a PyroWave stream ends in **PC frame times**.

@@ -12,11 +12,24 @@ audio/{mod.rs,tests.rs}, control/{negotiation.rs,driver/direct_input.rs}
 and input/queue/{poll.rs,repeat.rs,send.rs,repeat/tests.rs,tests/order.rs}.
 The moonlight-common-c attribution below applies.
 
+On 2026-12-27 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the first-packet RTP check
+from Nonary's moonlight-qt (Chase Payne and contributors, GPL-3.0,
+https://github.com/Nonary/moonlight-qt/tree/064249bf8bb475c8580bc913a34aefb62ea8b811).
+CompositionGapRefresh and VrrPacingWorker::notifyFrameStart in
+app/streaming/video/ffmpeg-renderers/{compositionpresentpolicy.h,pacer/vrrpacingworker.cpp}
+inform Nightjar's repeat decisions in client/protocol/desktop-media/src/stream/
+{lfc.rs,lfc/tests.rs,even_refresh.rs,render.rs,render/pacing.rs,render/pump.rs}.
+Nightjar also corrected repeat measurements in even_refresh.rs and lifecycle.rs.
+The receive path in client/protocol/client/src/{session/mod.rs,session/video.rs,
+session/video/sink.rs,session/video/tests.rs,video/mod.rs,video/queue.rs} exposes
+the first accepted timestamp. The moonlight-common-c attribution below applies.
+
 Nightjar added direct recovery for one to three missing packets in
 client/protocol/wire/src/fec.rs with fec/engine.rs. The Punktfunk and
 reed-solomon-simd attributions below apply. Rubylight updated PyroWave
-packet pacing in rust/host/stream/src/pyrowave_send/transport.rs. The
-PyroWave protocol attribution below applies.
+packet pacing and wire demand reporting in rust/host/stream/src/pyrowave_send.rs
+and pyrowave_send/transport.rs. The PyroWave protocol attribution below applies.
 
 Nightjar shortened an internal output command name in
 client/protocol/desktop-media/src/steam_controller_2026/reports.rs and

@@ -1214,7 +1214,7 @@ impl Streaming {
     /// The pictures the compositor answered for since the last look: the doctor's display time runs
     /// to the glass, and the next held picture's turn counts from there.
     #[cfg(target_os = "linux")]
-    fn take_glass_answers(&mut self) {
+    pub(super) fn take_glass_answers(&mut self) {
         self.glass
             .set_refresh_us(self.plan.display.refresh_interval_us());
         let refresh_us = refresh_period_us(self.active_refresh_hz());
@@ -1701,10 +1701,14 @@ impl Streaming {
         if let Some(keeper) = self
             .keeper
             .as_mut()
-            .filter(|_| self.keeper_on && !flipped.refused)
+            .filter(|_| self.keeper_on && !flipped.refused && !flipped.present_failed)
         {
             match &picture {
-                Some(p) => keeper.picture(flipped.issued_us, p.decoded.rtp),
+                Some(p) => keeper.picture(
+                    flipped.issued_us,
+                    (p.decoded.number, p.decoded.rtp),
+                    p.present_us,
+                ),
                 None if kept => keeper.repeated(flipped.issued_us),
                 None => keeper.redrawn(flipped.issued_us),
             }
@@ -1756,11 +1760,15 @@ impl Streaming {
         #[cfg(target_os = "linux")]
         {
             if for_rhythm && !for_pointer {
-                self.even_refresh.count += 1;
                 self.even_refresh.repeat(flipped.issued_us);
             }
-            if let Some(p) = &picture {
-                (self.even_refresh).picture(p.present_us, self.floor_us());
+            if let Some(p) = &picture
+                && !flipped.refused
+                && !flipped.present_failed
+            {
+                let stamp = (p.decoded.number, p.decoded.rtp);
+                self.even_refresh
+                    .picture(stamp, p.present_us, self.floor_us());
             }
         }
         // A redraw for the menu or the overlay leaves a kept picture to be shown and counted.

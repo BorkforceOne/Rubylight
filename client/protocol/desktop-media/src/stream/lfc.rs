@@ -60,6 +60,34 @@ const AGREE_US: u64 = 1_500;
 /// No panel is taken to wait longer than this (10 Hz).
 const LONGEST_FLOOR_US: u64 = 100_000;
 
+/// Adapted from Nonary's moonlight-qt, CompositionGapRefresh (GPL-3.0, see NOTICE).
+/// The next frame's first packet can rule out a repeat, never schedule one. The
+/// composition policy looks for gaps just short of two scans. Longer gaps matter
+/// near the VRR floor too, so check the room left there as well. All times here
+/// are on the display clock, including the target of the last real picture.
+pub(super) fn spare_scan(
+    (frame, rtp): (u32, u32),
+    target_us: u64,
+    (next_frame, next_rtp): (u32, u32),
+    last_us: u64,
+    repeat_us: u64,
+    period: u64,
+) -> bool {
+    let ticks = next_rtp.wrapping_sub(rtp);
+    if next_frame != frame.wrapping_add(1) || ticks == 0 || ticks > i32::MAX as u32 {
+        return true;
+    }
+    let gap_us = u64::from(ticks) * 1000 / 90;
+    let Some(next) = target_us.checked_add(gap_us) else {
+        return false;
+    };
+    let tolerance = (period / 16).min(500);
+    period > 0
+        && gap_us >= period * 7 / 4
+        && next.saturating_sub(last_us) >= 2 * period - tolerance
+        && next.saturating_sub(repeat_us) >= period - period / 8
+}
+
 /// What [`Keeper::observe`] found.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Observed {
@@ -126,8 +154,8 @@ pub struct Keeper {
     intervals: [u64; INTERVALS],
     len: usize,
     next: usize,
-    /// The RTP timestamp of the picture on the display, and the ticks counted up to it.
-    picture_rtp: Option<u32>,
+    /// Frame number, 90 kHz timestamp and target time of the last real picture.
+    anchor: Option<((u32, u32), u64)>,
     ticks: i64,
     shown: [Shown; SHOWN],
     shown_len: usize,
@@ -157,7 +185,7 @@ impl Keeper {
             intervals: [0; INTERVALS],
             len: 0,
             next: 0,
-            picture_rtp: None,
+            anchor: None,
             ticks: 0,
             shown: [Shown::default(); SHOWN],
             shown_len: 0,
@@ -193,14 +221,13 @@ impl Keeper {
         self.last_start_us = Some(now_us.saturating_sub(since_scan_us.min(self.panel.scan_us)));
     }
 
-    /// A new picture went to the display at `at_us`. `rtp` is its RTP timestamp (90 kHz), the
-    /// host's stamp of when the game presented it: the game's frame time is its distance from the
-    /// stamp of the picture before.
-    pub fn picture(&mut self, at_us: u64, rtp: u32) {
+    /// A picture with this frame number and 90 kHz RTP timestamp was due at
+    /// target_us and went to the display at at_us. Only real pictures move the anchor.
+    pub fn picture(&mut self, at_us: u64, stamp: (u32, u32), target_us: u64) {
         let ticks = self
-            .picture_rtp
-            .replace(rtp)
-            .map(|last| i64::from(rtp.wrapping_sub(last) as i32));
+            .anchor
+            .replace((stamp, target_us))
+            .map(|((_, last), _)| i64::from(stamp.1.wrapping_sub(last) as i32));
         let span = self.picture_us.and_then(|before| at_us.checked_sub(before));
         match (ticks, span) {
             (Some(ticks), Some(span))
@@ -247,7 +274,7 @@ impl Keeper {
     pub fn forget(&mut self) {
         self.last_start_us = None;
         self.picture_us = None;
-        self.picture_rtp = None;
+        self.anchor = None;
         self.start_over();
         self.parts = 1;
     }
@@ -407,6 +434,30 @@ impl Keeper {
         Some(due.max(last + clear))
     }
 
+    /// While decoding, the receiver may already know the next target. Check
+    /// again when waking for a repeat, since a late wake leaves less room.
+    pub fn repeat_due_us(
+        &self,
+        next_us: Option<u64>,
+        incoming: Option<(u32, u32)>,
+        now_us: u64,
+    ) -> Option<u64> {
+        let due = self.due_us(next_us)?;
+        if let (Some((stamp, target)), Some(next)) = (self.anchor, incoming)
+            && !spare_scan(
+                stamp,
+                target,
+                next,
+                self.last_start_us?,
+                now_us.max(due),
+                self.panel.scan_us,
+            )
+        {
+            return None;
+        }
+        Some(due)
+    }
+
     /// What the scan line says just before a present at `now_us`: the scan on the display began
     /// `since_scan_us` ago, and `scanning` while its picture rows are still going out
     /// (`new_picture`: the present is a picture's, which then meets that scan).
@@ -471,7 +522,7 @@ impl Keeper {
             0.0
         };
         format!(
-            "{} repeats, {met:.1}% of pictures met a scan, panel waits {:.1} ms",
+            "{} repeat presents submitted, {met:.1}% of pictures met a scan, panel waits {:.1} ms",
             self.repeats,
             self.panel.floor_us as f64 / 1e3
         )

@@ -10,13 +10,69 @@ fn rtp(us: u64) -> u32 {
     (us * 9 / 100) as u32
 }
 
+#[test]
+fn an_adjacent_rtp_timestamp_must_leave_a_spare_scan() {
+    let target = 100_000;
+    let allows = |frame, ticks: u32, last, send| {
+        let rtp = u32::MAX - 999;
+        spare_scan(
+            (u32::MAX, rtp),
+            target,
+            (frame, rtp.wrapping_add(ticks)),
+            last,
+            send,
+            HZ120,
+        )
+    };
+    // Both counters wrap. An earlier frame, a missing frame or an unusable clock
+    // says nothing about when the immediate successor will arrive.
+    for (frame, ticks) in [(u32::MAX, 950), (1, 950), (0, 0), (0, u32::MAX)] {
+        assert!(allows(frame, ticks, target, target + HZ120));
+    }
+    // 65 fps and a 1.75-scan gap crowd this repeat. 60 fps and longer gaps fit.
+    for (ticks, fits) in [
+        (1_312, false),
+        (1_385, false),
+        (1_499, true),
+        (1_500, true),
+        (2_000, true),
+    ] {
+        assert_eq!(allows(0, ticks, target, target + HZ120), fits);
+    }
+    let latest = target + 2 * HZ120 - (HZ120 - HZ120 / 8);
+    assert!(allows(0, 1_500, target + 500, latest));
+    assert!(!allows(0, 1_500, target + 501, latest));
+    assert!(!allows(0, 1_500, target, latest + 1));
+}
+
+#[test]
+fn a_packet_during_decode_can_cancel_a_windows_repeat_even_at_wakeup() {
+    let (mut keeper, last) = shown(HZ120, 25_000, 6);
+    let due = keeper.repeat_due_us(None, None, last).unwrap();
+    assert_eq!(
+        keeper.repeat_due_us(None, Some((5, rtp(last))), last),
+        Some(due)
+    );
+    let early = Some((6, rtp(last + 16_667)));
+    assert_eq!(keeper.repeat_due_us(None, early, last), None);
+    let regular = Some((6, rtp(last + 25_000)));
+    assert_eq!(keeper.repeat_due_us(None, regular, due), Some(due));
+    assert_eq!(keeper.repeat_due_us(None, regular, last + 18_000), None);
+    assert_eq!(
+        keeper.repeat_due_us(Some(last + 14_000), regular, last),
+        None
+    );
+    keeper.forget();
+    assert_eq!(keeper.repeat_due_us(None, regular, last), None);
+}
+
 /// A keeper that has shown pictures `interval_us` apart, the last at the returned time.
 fn shown(scan_us: u64, interval_us: u64, pictures: u64) -> (Keeper, u64) {
     let mut keeper = Keeper::new(scan_us);
     let mut at = 1_000_000;
     for i in 0..pictures {
         at = 1_000_000 + i * interval_us;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     (keeper, at)
 }
@@ -24,7 +80,11 @@ fn shown(scan_us: u64, interval_us: u64, pictures: u64) -> (Keeper, u64) {
 /// Shows the next picture of a game `interval_us` apart, `late_us` after its time. Returns when.
 fn next(keeper: &mut Keeper, on_time_us: &mut u64, interval_us: u64, late_us: u64) -> u64 {
     *on_time_us += interval_us;
-    keeper.picture(*on_time_us + late_us, rtp(*on_time_us));
+    keeper.picture(
+        *on_time_us + late_us,
+        (keeper.pictures as u32, rtp(*on_time_us)),
+        *on_time_us,
+    );
     *on_time_us + late_us
 }
 
@@ -230,7 +290,7 @@ fn the_expected_interval_is_the_median_and_a_pause_starts_it_over() {
     let mut at = 0u64;
     for interval in [25_000u64, 25_000, 60_000, 25_000] {
         at += interval;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     assert_eq!(
         keeper.expected_us(),
@@ -238,7 +298,7 @@ fn the_expected_interval_is_the_median_and_a_pause_starts_it_over() {
         "one long frame does not move it"
     );
     at += 2_000_000;
-    keeper.picture(at, rtp(at));
+    keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     assert_eq!(
         keeper.expected_us(),
         None,
@@ -253,7 +313,8 @@ fn rtp_timestamps_wrap() {
     let mut keeper = Keeper::new(HZ240);
     let mut rtp = u32::MAX - 3_000;
     for i in 0..5u64 {
-        keeper.picture(1_000_000 + i * 25_000, rtp);
+        let at = 1_000_000 + i * 25_000;
+        keeper.picture(at, (i as u32, rtp), at);
         rtp = rtp.wrapping_add(2_250);
     }
     assert_eq!(keeper.expected_us(), Some(25_000));
@@ -276,14 +337,14 @@ fn the_floor_is_learned_from_scans_the_stream_did_not_start() {
             "three sightings that agree"
         );
         at = now;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     assert_eq!(keeper.panel.floor_us, 16_700);
     assert_eq!(keeper.met_scan, 3);
     // From then on the repeat comes before that.
     for _ in 0..5 {
         at += 10_000;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     assert_eq!(keeper.due_us(None), Some(at + 15_700));
 }
@@ -296,7 +357,7 @@ fn the_floor_rises_for_a_panel_that_waits_longer() {
         let now = at + 38_000;
         assert!(keeper.observe(now, 38_000 - 33_300, false, true).foreign);
         at = now;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     assert_eq!(keeper.panel.floor_us, 33_300);
 }
@@ -338,7 +399,7 @@ fn readings_that_say_nothing_about_the_floor_leave_it() {
             None
         );
         at = now;
-        keeper.picture(at, rtp(at));
+        keeper.picture(at, (keeper.pictures as u32, rtp(at)), at);
     }
     assert_eq!(keeper.sighted, 5);
     assert_eq!(keeper.panel.floor_us, ASSUMED_FLOOR_US);
@@ -366,7 +427,7 @@ fn the_line_names_what_was_done() {
     keeper.observe(at + 25_000, 1_000, true, true);
     assert_eq!(
         keeper.line(),
-        "1 repeats, 25.0% of pictures met a scan, panel waits 20.8 ms"
+        "1 repeat presents submitted, 25.0% of pictures met a scan, panel waits 20.8 ms"
     );
 }
 
@@ -420,7 +481,7 @@ fn play(pictures: &[(u64, u64)], floor: u64, repeats: bool) -> (u64, Keeper) {
         };
         met += u64::from(scanning);
         screen.began = at;
-        keeper.picture(at, rtp(stamp));
+        keeper.picture(at, (keeper.pictures as u32, rtp(stamp)), stamp);
     }
     (met, keeper)
 }

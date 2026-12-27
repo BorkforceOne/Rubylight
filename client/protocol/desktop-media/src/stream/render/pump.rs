@@ -531,11 +531,7 @@ impl Streaming {
             };
         }
         // The held picture again, before a VRR panel refreshes by itself.
-        let keep = self
-            .keeper
-            .as_ref()
-            .filter(|_| seen && self.keeper_on && self.keeper_repeats)
-            .and_then(|keeper| keeper.due_us(self.next_picture_us()));
+        let keep = seen.then(|| self.lfc_due_us(now_us)).flatten();
         let due = match (due, keep) {
             (Some(due), Some(keep)) => Some(due.min(keep)),
             (due, keep) => due.or(keep),

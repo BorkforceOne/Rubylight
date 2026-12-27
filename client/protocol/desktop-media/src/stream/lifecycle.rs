@@ -730,7 +730,7 @@ impl Streaming {
         }
         #[cfg(target_os = "linux")]
         {
-            self.glass.poll(session::now_us());
+            self.take_glass_answers();
             for line in self.glass.lines() {
                 eprintln!("nightjar: {line}");
             }
@@ -742,16 +742,13 @@ impl Streaming {
         #[cfg(any(windows, target_os = "linux"))]
         if self.pointer_refresh.count > 0 {
             eprintln!(
-                "nightjar: pointer: the picture was shown again {} times for its moves on this VRR screen",
+                "nightjar: pointer: submitted {} refreshes for pointer movement on this VRR screen",
                 self.pointer_refresh.count
             );
         }
         #[cfg(target_os = "linux")]
-        if self.even_refresh.count > 0 {
-            eprintln!(
-                "nightjar: pacing: a picture was shown again {} times before this VRR screen would have refreshed by itself",
-                self.even_refresh.count
-            );
+        if let Some(line) = self.even_refresh.line() {
+            eprintln!("nightjar: {line}");
         }
         #[cfg(target_os = "linux")]
         {

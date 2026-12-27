@@ -122,7 +122,7 @@ pub(super) fn run(
         );
         // Even when the packetizer hands off one block at a time, charge the whole
         // picture (including parity and encryption) before admitting its first block.
-        let planned = planned_frame_wire_bytes(frame.demand, current.config.fps_millihz());
+        let planned = frame.wire_bytes;
         let picture = recovery::picture_pace(
             &current,
             pace,
@@ -137,6 +137,7 @@ pub(super) fn run(
         let pipeline_slots = if bps >= 1_500_000_000 { 2 } else { 1 };
         send_buffer.fit_for_frame(&socket, bps, planned, pipeline_slots);
         if report {
+            let demand = demand_bps(planned, frame.interval);
             crate::video_send::check_route_mtu(
                 &current,
                 frame.packet_size,
@@ -145,13 +146,13 @@ pub(super) fn run(
             network_pacing::report_rate(
                 &current.launch.warnings,
                 bps,
-                frame.demand,
+                demand,
                 0, // PyroWave caps are hard limits; no encoder-bitrate floor.
             );
-            if bps < frame.demand {
+            if bps < demand {
                 tracing::warn!(
                     pacing_bps = bps,
-                    wire_demand_bps = frame.demand,
+                    wire_demand_bps = demand,
                     client_pace_bps = client.pace_bps,
                     "PyroWave wire demand exceeds the available pace; lower bitrate or enable host bitrate adaptation"
                 );
@@ -421,15 +422,6 @@ impl Default for SendBuffer {
             refused: false,
         }
     }
-}
-
-/// Wire bytes of the whole frame the packetizer planned, recovered from its
-/// whole-frame wire demand at `fps_millihz`. The plan is whole even when the
-/// frame is handed over block by block.
-fn planned_frame_wire_bytes(demand_bps: u64, fps_millihz: u32) -> usize {
-    let fps_millihz = u64::from(fps_millihz.max(1));
-    let bytes = (demand_bps / 8).saturating_mul(1000).div_ceil(fps_millihz);
-    usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
 /// Linux reports twice the granted payload budget, including kernel accounting.
@@ -893,12 +885,16 @@ mod tests {
     }
 
     #[test]
-    fn planned_frame_wire_bytes_recovers_the_whole_frame_from_demand() {
-        for (packets, fps) in [(1usize, 60_000u32), (64, 120_000), (600, 60_000)] {
-            let wire_bytes = packets * (1392 + 16 + 32 + 42);
-            let demand = super::super::demand_bps(packets, 1392, true, 42, fps);
-            assert_eq!(planned_frame_wire_bytes(demand, fps), wire_bytes);
-        }
+    fn half_rate_pictures_use_their_own_interval_but_keep_their_full_wire_size() {
+        let period = Duration::from_secs_f64(1.0 / 120.0);
+        let wire = frame_wire_bytes(2800, 1392, true, 60);
+        assert_eq!(wire, 4_200_000);
+        let pace = 2_375_000_000;
+        let half_rate = demand_bps(wire, period * 2);
+        let full_rate = demand_bps(wire, period);
+        assert!(half_rate.abs_diff(2_016_000_000) < 1_000);
+        assert!(full_rate.abs_diff(4_032_000_000) < 1_000);
+        assert!(half_rate < pace && full_rate > pace);
     }
 
     fn small_buffer_session(fixture: &Fixture, client_wireless: bool) -> Arc<Session> {
@@ -1003,8 +999,7 @@ mod tests {
             (3, 60, pace.bps), // Two such pictures exceed the 16 ms byte budget.
         ] {
             let overhead = network_pacing::overhead(false);
-            let demand = super::super::demand_bps(packets, 1392, true, overhead, 60_000);
-            let wire = planned_frame_wire_bytes(demand, 60_000);
+            let wire = frame_wire_bytes(packets, 1392, true, overhead);
             let picture = recovery::picture_pace(
                 &session,
                 pace,

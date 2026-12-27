@@ -55,7 +55,8 @@ fn a_failed_block_abandons_a_frame_handed_over_block_by_block() {
             latency: 0,
             age: 0,
             wire_frame: 1,
-            demand: 0,
+            wire_bytes: 0,
+            interval: Duration::ZERO,
             kbps: 0,
             claim: None,
             polled: now,
@@ -405,13 +406,13 @@ fn budget_sized_1080p_frame() -> (Vec<Vec<Vec<u8>>>, u64, Duration) {
     };
     let (packets, _, blocks) = packetizer.pyrowave_blocks(&framed, 0, 0, fec).unwrap();
     let blocks = blocks.collect::<Result<Vec<_>>>().unwrap();
-    let demand = demand_bps(
+    let wire = frame_wire_bytes(
         packets,
         packet_size,
         true,
         butterpollo_media_policy::network_pacing::overhead(false),
-        fps_millihz,
     );
+    let demand = demand_bps(wire, period);
     let bps = butterpollo_media_policy::network_pacing::pyrowave_route_rate_bps(
         0,
         kbps,
@@ -426,16 +427,14 @@ fn budget_sized_1080p_frame() -> (Vec<Vec<Vec<u8>>>, u64, Duration) {
 #[test]
 fn wire_demand_counts_the_tunnel_sealing_the_caller_passes_in() {
     use butterpollo_media_policy::network_pacing::overhead;
-    let plain = demand_bps(10, 1000, true, overhead(false), 60_000);
-    let tunnelled = demand_bps(
+    let plain = frame_wire_bytes(10, 1000, true, overhead(false));
+    let tunnelled = frame_wire_bytes(
         10,
         1000,
         true,
         overhead(false) + crate::video_send::TUNNEL_OVERHEAD,
-        60_000,
     );
-    // 10 packets x 40 sealing bytes x 60 fps x 8 bits.
-    assert_eq!(tunnelled - plain, 10 * 40 * 60 * 8);
+    assert_eq!(tunnelled - plain, 10 * 40);
     // The batch limit shrinks by the same sealing overhead.
     let bps = 100_000_000;
     assert!(
