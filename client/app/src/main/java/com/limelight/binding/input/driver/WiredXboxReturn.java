@@ -131,7 +131,8 @@ public final class WiredXboxReturn {
             LimeLog.info("Controller rumble: letting go of wired Xbox controller " + WiredXboxRumble.key(device) + " once more");
             UsbDeviceConnection connection = usb.openDevice(device);
             if (connection == null) return;
-            for (int i = 0; i < device.getInterfaceCount(); i++) {
+            int count = AbstractXboxController.interfacesToClaim(device);
+            for (int i = 0; i < count; i++) {
                 UsbInterface part = device.getInterface(i);
                 if (!connection.claimInterface(part, true)) continue;
                 if (i == 0) stopMotors(device, part, connection);

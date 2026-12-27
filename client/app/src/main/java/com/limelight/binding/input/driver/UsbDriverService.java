@@ -766,22 +766,21 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         });
     }
 
-    public static boolean isRecognizedInputDevice(UsbDevice device) {
-        // Determine if this VID and PID combo matches an existing input device
-        // and defer to the built-in controller support in that case.
-        for (int id : InputDevice.getDeviceIds()) {
-            InputDevice inputDev = InputDevice.getDevice(id);
-            if (inputDev == null) {
-                // Device was removed while looping
-                continue;
-            }
-
-            if (inputDev.getVendorId() == device.getVendorId() &&
-                    inputDev.getProductId() == device.getProductId()) {
-                return true;
-            }
+    /** A receiver's keyboard or mouse alone is no evidence that Android is running its gamepad. */
+    static boolean matchesController(UsbDevice device, InputDevice input) {
+        if (input == null || input.getVendorId() != device.getVendorId() ||
+                input.getProductId() != device.getProductId()) return false;
+        if (!Xbox360Controller.hasSeparate8BitDoHid(device)) return true;
+        if (input.supportsSource(InputDevice.SOURCE_GAMEPAD) || input.supportsSource(InputDevice.SOURCE_JOYSTICK)) {
+            return true;
         }
+        return !input.supportsSource(InputDevice.SOURCE_KEYBOARD) && !input.supportsSource(InputDevice.SOURCE_MOUSE);
+    }
 
+    public static boolean isRecognizedInputDevice(UsbDevice device) {
+        for (int id : InputDevice.getDeviceIds()) {
+            if (matchesController(device, InputDevice.getDevice(id))) return true;
+        }
         return false;
     }
 

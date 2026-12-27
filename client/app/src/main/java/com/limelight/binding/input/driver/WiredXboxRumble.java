@@ -134,8 +134,7 @@ public final class WiredXboxRumble {
         List<InputDevice> listed = new ArrayList<>();
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice input = InputDevice.getDevice(id);
-            if (input != null && input.getVendorId() == device.getVendorId()
-                    && input.getProductId() == device.getProductId()) {
+            if (UsbDriverService.matchesController(device, input)) {
                 listed.add(input);
             }
         }

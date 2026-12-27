@@ -125,13 +125,18 @@ public abstract class AbstractXboxController extends AbstractController {
         };
     }
 
+    /** Leave the receiver's independent keyboard and HID interfaces with Android, including during recovery. */
+    static int interfacesToClaim(UsbDevice device) {
+        return Xbox360Controller.hasSeparate8BitDoHid(device) ? 1 : device.getInterfaceCount();
+    }
+
     // Runs on the device's USB worker: the init transfers can each take 3 s on a failing pad.
     public synchronized boolean start() {
         if (stopped) {
             return false;
         }
-        // Force claim all interfaces
-        for (int i = 0; i < device.getInterfaceCount(); i++) {
+        int count = interfacesToClaim(device);
+        for (int i = 0; i < count; i++) {
             UsbInterface iface = device.getInterface(i);
 
             if (!connection.claimInterface(iface, true)) {
