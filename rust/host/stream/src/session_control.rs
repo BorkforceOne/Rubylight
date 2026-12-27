@@ -856,6 +856,8 @@ impl Host {
     /// returned guard drops, so Quit, End session, Close game and the device's next launch can
     /// stop it (`stop_launch`). The caller holds `launch_transition`.
     pub fn launch_started(&self, device: &str) -> LaunchStarted<'_> {
+        self.launch_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         let cancel = butterpollo_win_io::process::CommandCancellation::new()
             .map(std::sync::Arc::new)
             .map_err(|error| tracing::warn!(%error, "this launch cannot be stopped early"))

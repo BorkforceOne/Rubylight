@@ -22,6 +22,78 @@ fn running_app(f: &crate::state::test_support::Fixture, owner: &str) {
     running.owner = owner.into();
     *f.host.current_app.lock().unwrap() = Some(running);
 }
+
+async fn assert_cancel(response: super::Response, status: u16) {
+    assert_eq!(response.status(), super::StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let xml = String::from_utf8_lossy(&body);
+    let accepted = u8::from(status == 200);
+    assert!(xml.contains(&format!(r#"status_code="{status}""#)), "{xml}");
+    assert!(
+        xml.contains(&format!("<cancel>{accepted}</cancel>")),
+        "{xml}"
+    );
+}
+
+#[tokio::test]
+async fn stock_cancel_retries_a_busy_app_but_never_follows_a_launch_between_attempts() {
+    use crate::state::test_support::Fixture;
+    use std::task::{Context, Waker};
+
+    for replace in [false, true] {
+        let f = Fixture::new();
+        let h = &f.host;
+        let client = f.client(butterpollo_session::state::LAUNCH_APPS);
+        running_app(&f, &client.uuid);
+        let mut cancel = std::pin::pin!(super::cancel(
+            super::State(h.clone()),
+            super::Extension(f.connection(true))
+        ));
+        {
+            // Poll through the first unsuccessful try_lock before releasing it.
+            let _busy = h.current_app.lock().unwrap();
+            assert!(
+                cancel
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+        }
+        if replace {
+            let _turn = h.transition().unwrap();
+            let _started = h.launch_started(&client.uuid);
+            running_app(&f, &client.uuid);
+        }
+        assert_cancel(cancel.await, if replace { 503 } else { 200 }).await;
+        assert_eq!(h.current_app.lock().unwrap().is_some(), replace);
+    }
+}
+
+#[test]
+fn stock_cancel_can_report_busy_while_the_app_lock_is_still_held() {
+    let f = crate::state::test_support::Fixture::new();
+    let client = f.client(butterpollo_session::state::LAUNCH_APPS);
+    running_app(&f, &client.uuid);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let busy = f.host.current_app.lock().unwrap();
+    rt.block_on(async {
+        let cancel = super::cancel(
+            super::State(f.host.clone()),
+            super::Extension(f.connection(true)),
+        );
+        let response = tokio::time::timeout(std::time::Duration::from_secs(2), cancel)
+            .await
+            .unwrap();
+        assert_cancel(response, 503).await;
+    });
+    assert!(busy.is_some());
+}
+
 #[tokio::test]
 async fn a_quit_target_is_private_and_tracks_the_accepted_launch() {
     use crate::state::test_support::Fixture;

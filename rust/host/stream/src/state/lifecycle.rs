@@ -941,6 +941,7 @@ impl Host {
             warnings,
             current_app: Mutex::new(None),
             launch_transition: Mutex::new(()),
+            launch_epoch: Default::default(),
             launch_cancel: Mutex::new(None),
             power: Default::default(),
             bandwidth_probes: Default::default(),

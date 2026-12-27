@@ -586,6 +586,9 @@ fn adopt_locked(h: &Shared) -> bool {
         processes,
         orphan,
     ));
+    // Adoption publishes a game without passing through launch_started.
+    h.launch_epoch
+        .fetch_add(1, std::sync::atomic::Ordering::Release);
     drop(current);
     tracing::info!(
         app = %app.name,

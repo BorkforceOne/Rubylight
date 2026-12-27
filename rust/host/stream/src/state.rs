@@ -205,6 +205,8 @@ pub struct Host {
     pub warnings: Warnings,
     pub current_app: Mutex<Option<crate::process::RunningApp>>,
     pub launch_transition: Mutex<()>,
+    /// A legacy Quit retry must notice even a whole launch between two lock attempts.
+    pub(crate) launch_epoch: std::sync::atomic::AtomicU64,
     /// The launch holding `launch_transition`: its device and what stops its preparation
     /// commands (`Host::stop_launch`). Taken only to read or signal, never across a wait.
     pub(crate) launch_cancel: Mutex<

@@ -598,6 +598,41 @@ fn accepted(target: &rubylight_native_api::session::GameTarget) -> Response {
     )
 }
 
+/// Only retry ordinary app-lock contention. A launch already in progress may
+/// publish its game before the retry, and a separate player can leave while
+/// we wait, changing which game a legacy Quit means.
+async fn cancel_snapshot(h: &Shared) -> Option<QuitTarget> {
+    use std::sync::atomic::Ordering;
+
+    let epoch = h.launch_epoch.load(Ordering::Acquire);
+    let returns = h.quick_suspend.returns();
+    let idle = h.transition().is_ok();
+    if let Some(target) = QuitTarget::capture(h) {
+        return Some(target);
+    }
+    if !idle
+        || h.background_games
+            .get()
+            .and_then(|games| games.latest_start())
+            .is_some()
+        || !h.nucleus.player_launches().is_empty()
+    {
+        return None;
+    }
+    let deadline = Instant::now() + Duration::from_millis(50);
+    loop {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let _turn = h.transition().ok()?;
+        if let Some(target) = QuitTarget::capture(h) {
+            return (target.returns == returns && h.launch_epoch.load(Ordering::Acquire) == epoch)
+                .then_some(target);
+        }
+    }
+}
+
 pub(super) async fn cancel(
     State(h): State<Shared>,
     Extension(connection): Extension<Connection>,
@@ -605,7 +640,7 @@ pub(super) async fn cancel(
     // Stopping waits for the app to exit and runs its undo commands.
     // A worker can sit in the queue longer than the launch it was meant to
     // cancel. Bind the request before either the wait or authentication.
-    let target = QuitTarget::capture(&h);
+    let target = cancel_snapshot(&h).await;
     blocking(move || cancel_app(h, connection, target)).await
 }
 pub(super) fn cancel_app(
@@ -617,10 +652,14 @@ pub(super) fn cancel_app(
         Ok(client) => client,
         Err(e) => return xml(401, &[], Some(e.to_string())),
     };
-    if target
-        .as_ref()
-        .is_some_and(|target| target.quit_isolated(&h, &client.uuid, false))
-    {
+    let Some(target) = target else {
+        return xml(
+            503,
+            &[("cancel", "0".into())],
+            Some("The PC is busy. Try again.".into()),
+        );
+    };
+    if target.quit_isolated(&h, &client.uuid, false) {
         return xml(200, &[("cancel", "1".into())], None);
     }
     if !has_active_nucleus_stream(&h, &client.uuid)
@@ -629,13 +668,6 @@ pub(super) fn cancel_app(
     {
         return xml(403, &[("cancel", "0".into())], Some(QUIT_REFUSED.into()));
     }
-    let Some(target) = target else {
-        return xml(
-            503,
-            &[("cancel", "0".into())],
-            Some("The PC is busy. Try again.".into()),
-        );
-    };
     if !target.matches(&h) {
         return xml(200, &[("cancel", "1".into())], None);
     }
