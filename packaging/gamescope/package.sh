@@ -70,6 +70,8 @@ archlinux:
   packager: "RamazanKara <github@r-kara.de>"
 contents:
 YAML
+# Folders of our own, so that removing the package leaves none behind.
+find root/usr -type d -path '*/rubylight-gamescope*' -printf '  - {dst: "/usr/%P", type: dir, file_info: {mode: 0755}}\n' >> nfpm.yaml
 find root/usr -type f -printf '  - {src: "%p", dst: "/usr/%P", file_info: {mode: 0%m}}\n' >> nfpm.yaml
 find root/usr -type l -printf '  - {src: "%l", dst: "/usr/%P", type: symlink}\n' >> nfpm.yaml
 name=rubylight-gamescope-$version-$ID${VERSION_ID:-}-x86_64.$ext
