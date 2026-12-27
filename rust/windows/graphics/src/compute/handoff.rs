@@ -220,7 +220,6 @@ impl Compute {
     /// Order this queue after `ready` and record that compute work is reading its
     /// capture texture.
     pub(crate) fn wait_ready(&self, ready: &Ready) -> Result<()> {
-        ready.mark_compute_read();
         if ready.device == self.device.as_raw() as usize {
             if matches!(ready.compute_read, Some(ComputeRead::Ring(_))) {
                 // The driver publishes increasing sequences on one written fence. A
@@ -229,6 +228,7 @@ impl Compute {
                 let done = completed_value(unsafe { ready.fence.GetCompletedValue() })
                     .inspect_err(|_| self.retire())?;
                 if done >= ready.value {
+                    ready.mark_compute_read();
                     return Ok(());
                 }
             }
@@ -242,6 +242,8 @@ impl Compute {
         } else {
             ready.wait()?;
         }
+        // A failed wait queues no read, so only a successful wait marks the read pending.
+        ready.mark_compute_read();
         Ok(())
     }
 }
