@@ -1327,6 +1327,30 @@ class Execution(unittest.TestCase):
             self.assertEqual(seen_lines, many)
             self.assertFalse(seen_path.exists())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'local Linux test workers')
+    def test_local_gradle_removes_only_its_own_jar_extracts(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(dev, 'gradle_env', return_value={}), \
+                mock.patch.object(dev, '_ensure_gradle_daemon', return_value=True):
+            root = pathlib.Path(directory).resolve()
+            tmp = root / f'app-{dev.checkout_digest(root)}' / 'tmp'
+            task = tmp / 'testDebugUnitTest'
+            task.mkdir(parents=True)
+            old = task / 'jar_extract_1_tmp'
+            old.touch()
+            (tmp / 'testDebugPureUnitTest').symlink_to(root, target_is_directory=True)
+            for code in (0, 1):
+                def worker(*args, **kwargs):
+                    (task / 'jar_extract_2_tmp').touch()
+                    (task / 'other.tmp').touch()
+                    (root / 'jar_extract_3_tmp').touch()
+                    return code
+                with mock.patch.object(dev, 'run', side_effect=worker):
+                    ok = dev.execute(dev.Check('app', 'gradle', []), root, root / 'check.log', root, local=True)
+                self.assertEqual(ok, code == 0)
+                self.assertFalse((task / 'jar_extract_2_tmp').exists())
+                self.assertTrue(old.exists() and (task / 'other.tmp').exists() and (root / 'jar_extract_3_tmp').exists())
+
     def test_gradle_lane_normalizes_long_windows_temp_and_passes_java_io_tmpdir(self):
         if os.name != 'nt':
             self.skipTest('Windows MAX_PATH temp normalization only')

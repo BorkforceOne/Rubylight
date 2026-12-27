@@ -1378,6 +1378,15 @@ def default_gradle_test_forks(cpus=None, memory_gb=None):
     return None
 
 
+def _gradle_jar_extracts(app_dir):
+    """Local Linux workers leave JAR entries in each test task's java.io.tmpdir."""
+    if app_dir is None or sys.platform != 'linux':
+        return set()
+    return {path for path in app_dir.glob('tmp/testDebug*UnitTest/jar_extract_*_tmp')
+            if re.fullmatch(r'jar_extract_[0-9]+_tmp', path.name)
+            and path.is_file() and path.resolve() == path}
+
+
 def gradle_command(root, items, test_list_path=None, temp_dir=None, daemon=None, max_workers=None,
                    unit_test_forks=None, platform=None, app_build_dir=None):
     """The app tests for these classes (via --tests or -PrubylightTestList), or the whole suite + lint."""
@@ -1977,6 +1986,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         if local and target and not env.get('CI'):
             app_dir = pathlib.Path(target).resolve() / f'app-{checkout_digest(root)}'
         list_path = None
+        previous_extracts = _gradle_jar_extracts(app_dir)
         try:
             try:
                 command = gradle_command(root, check.items, temp_dir=normalized, app_build_dir=app_dir)
@@ -1996,6 +2006,9 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         finally:
             if list_path is not None:
                 list_path.unlink(missing_ok=True)
+            # The Gradle lane still owns this checkout's output until the stage returns.
+            for path in _gradle_jar_extracts(app_dir) - previous_extracts:
+                path.unlink(missing_ok=True)
     if check.kind == 'web':
         folder, *commands = NPM_CHECKS[check.name]
         web = root / folder
