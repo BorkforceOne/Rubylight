@@ -1782,7 +1782,6 @@ fn a_closed_duo_has_a_sections_way_back_under_the_rail() {
         };
         let duo = Duo {
             zoom,
-            finger: true,
             ..Duo::default()
         };
         set_mobile_context(
@@ -1791,6 +1790,7 @@ fn a_closed_duo_has_a_sections_way_back_under_the_rail() {
                 safe,
                 duo: Some(duo),
                 touch_device: true,
+                finger: true,
                 ..MobileContext::default()
             },
         );
@@ -1846,10 +1846,10 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
             },
             duo: Some(Duo {
                 zoom,
-                finger: true,
                 ..Duo::default()
             }),
             touch_device: true,
+            finger: true,
             ..MobileContext::default()
         };
         set_mobile_context(&f.ctx, mobile.with_rail_room(f.size, rail_right));
