@@ -32,6 +32,7 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -86,6 +87,17 @@ public class ComputerManagerLifecycleTest {
         @Override public boolean bindService(Intent intent, ServiceConnection connection, int flags) {
             return false;
         }
+    }
+
+    /** Import a client identity in each sandbox, distinct from both the test server and the mismatched pin. */
+    @Before
+    public void useExistingClientIdentity() throws IOException {
+        File directory = RuntimeEnvironment.getApplication().getFilesDir();
+        try (InputStream certificate = NativeApiFixtures.class.getResourceAsStream("/other.pem")) {
+            assertNotNull(certificate);
+            Files.copy(certificate, new File(directory, "client.crt").toPath());
+        }
+        Files.write(new File(directory, "client.key").toPath(), NativeApiFixtures.otherIdentity().keys.getPrivate().getEncoded());
     }
 
     @After

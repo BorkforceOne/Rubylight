@@ -5,6 +5,10 @@ import android.content.Intent;
 import android.view.View;
 import android.widget.TextView;
 import com.limelight.AppViewLifecycleTest.Library;
+import com.limelight.grid.assets.ChosenPictures;
+import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.NvHTTP;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -32,12 +36,18 @@ import static org.junit.Assert.*;
         shadows = PcViewLifecycleTest.NoNativeMoonBridge.class,
         instrumentedPackages = "com.limelight.nvstream.jni")
 public class AppViewGridUiTest {
+    /** Use the title tiles the grid shows without art. A closed port still starts artwork requests and retries. */
+    @Before
+    public void useLocalTiles() throws Exception {
+        for (NvApp app : NvHTTP.getAppListByReader(new java.io.StringReader(AppViewLifecycleTest.LIBRARY))) {
+            assertTrue(ChosenPictures.choose(RuntimeEnvironment.getApplication(), "running-host", app, null));
+        }
+    }
+
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     public void aLateGridDoesNotTakeFocusFromTheSearchField() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        try (ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible()) {
+        try (ActivityController<Library> controller = runningLibrary()) {
             Library screen = controller.get();
             screen.openLibrarySearch();
             TextView field = screen.findViewById(R.id.home_search_field);
@@ -50,9 +60,7 @@ public class AppViewGridUiTest {
     }
 
     @Test public void theGameSheetOffersNoProfileRowWithoutProfiles() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -139,9 +147,7 @@ public class AppViewGridUiTest {
 
     /** A PC's cached list is in the adapter before the grid exists: its cards came in without their rise. */
     @Test public void aListThatWasCachedStillBringsItsCardsIn() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             // Motion as on a phone with animations on; a test harness turns them off.
@@ -170,9 +176,7 @@ public class AppViewGridUiTest {
     }
 
     @Test public void theHintedMoreKeysOpenTheSelectedGamesMenuWithoutLaunchingIt() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -199,9 +203,7 @@ public class AppViewGridUiTest {
     }
 
     @Test public void theRunningGameIsPinnedFirstWithARunningChipAndNoPlayLabels() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -222,9 +224,7 @@ public class AppViewGridUiTest {
     }
 
     @Test public void startingAnotherGameAsksFirstWhereTheClientQuitsTheRunningOne() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -262,9 +262,7 @@ public class AppViewGridUiTest {
     }
 
     @Test public void aHostThatConfirmsReplacementIsLeftToAskItself() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "rubylight-serverinfo.xml");
@@ -336,9 +334,7 @@ public class AppViewGridUiTest {
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void onATelevisionTheAppGridKeepsItsTextReadableAndInsideTheOverscan() throws Exception {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -432,6 +428,12 @@ public class AppViewGridUiTest {
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void anotherSizeOrLayoutKeepsThePlaceInALongLibrary() throws Exception {
+        List<NvApp> library = new java.util.ArrayList<>();
+        for (int i = 0; i < 90; i++) {
+            NvApp game = new NvApp("Game " + i, 1000 + i, false);
+            assertTrue(ChosenPictures.choose(RuntimeEnvironment.getApplication(), "running-host", game, null));
+            library.add(game);
+        }
         for (boolean remote : new boolean[] {true, false}) {
             // Leaving touch mode for the remote holds for every window after it: the finger would meet a selected game, which it never has.
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true);
@@ -441,9 +443,7 @@ public class AppViewGridUiTest {
                 Library screen = controller.get();
                 android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
                 List<AppView.AppObject> games = new java.util.ArrayList<>();
-                for (int i = 0; i < 90; i++) {
-                    games.add(new AppView.AppObject(new com.limelight.nvstream.http.NvApp("Game " + i, 1000 + i, false)));
-                }
+                for (NvApp game : library) games.add(new AppView.AppObject(game));
                 ((com.limelight.grid.AppGridAdapter) grid.getAdapter()).addApps(games);
                 if (remote) com.limelight.ui.TvScreensPreviewTest.leaveTouchMode(screen);
                 settle(screen);
@@ -510,10 +510,8 @@ public class AppViewGridUiTest {
      */
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void onATelevisionTheGridKeepsRoomUnderItsLastRowForTheFocusedCard() throws Exception {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+    public void onATelevisionTheGridClearsTheLastFocusedCardAndFadesUnderTheTitle() {
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -522,25 +520,8 @@ public class AppViewGridUiTest {
             int edge = screen.getResources().getDimensionPixelSize(R.dimen.shell_overscan_vertical);
             assertTrue("room under the last row: " + grid.getPaddingBottom(),
                     grid.getPaddingBottom() >= edge + Math.round(24 * density));
-        } finally {
-            controller.pause().stop().destroy();
-        }
-    }
 
-    /**
-     * On the real TV the scrolled grid's top row stopped on a hard line under the title: its fade was 14 dp. Rows fade out
-     * under the title over All games' length, from the grid's own top edge.
-     */
-    @Test
-    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void onATelevisionScrolledRowsFadeUnderTheTitleAsOnAllGames() throws Exception {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
-        try {
-            Library screen = controller.get();
-            android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            // As on All games, rows fade under the title from the grid's edge, past the padding.
             assertTrue(grid.isVerticalFadingEdgeEnabled());
             assertEquals(screen.getResources().getDimensionPixelSize(R.dimen.all_games_fade), grid.getVerticalFadingEdgeLength());
             assertFalse("the fade starts at the grid's edge, past its padding", grid.getClipToPadding());
@@ -552,12 +533,18 @@ public class AppViewGridUiTest {
     /** The tabs were installed again after the chrome styled them: larger words, another width, stacked on PCs and inline here. */
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void onATelevisionTheCapsuleIsTheSameAsOnHome() {
+    public void onATelevisionTheCapsuleMatchesHomeAndTheTopRowEndsAtThePcPicker() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
                 .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
         ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
         try {
-            assertEquals(com.limelight.console.HomeShellTest.tvCapsule(), com.limelight.ui.TvAudit.topCapsule(controller.get()));
+            Library screen = controller.get();
+            assertEquals(R.id.home_search, screen.findViewById(R.id.shell_settings).getNextFocusRightId());
+            assertEquals(R.id.home_pc, screen.findViewById(R.id.home_search).getNextFocusRightId());
+            assertEquals(R.id.home_pc, screen.findViewById(R.id.home_pc).getNextFocusRightId());
+            android.view.ViewGroup frame = screen.findViewById(R.id.appFragmentContainer);
+            assertFalse("the focus ring is not cut where the head ends", frame.getClipChildren());
+            assertEquals(com.limelight.console.HomeShellTest.tvCapsule(), com.limelight.ui.TvAudit.topCapsule(screen));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -572,23 +559,6 @@ public class AppViewGridUiTest {
         try {
             com.google.android.material.button.MaterialButton tab = controller.get().findViewById(R.id.shell_settings);
             assertEquals(com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_TOP, tab.getIconGravity());
-        } finally {
-            controller.pause().stop().destroy();
-        }
-    }
-
-    /** A remote reaches Search and the PC picker from the destinations, and they end in a wall. */
-    @Test
-    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void onATelevisionRightWalksTheTopRow() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
-        try {
-            Library screen = controller.get();
-            assertEquals(R.id.home_search, screen.findViewById(R.id.shell_settings).getNextFocusRightId());
-            assertEquals(R.id.home_pc, screen.findViewById(R.id.home_search).getNextFocusRightId());
-            assertEquals(R.id.home_pc, screen.findViewById(R.id.home_pc).getNextFocusRightId());
         } finally {
             controller.pause().stop().destroy();
         }
@@ -614,25 +584,11 @@ public class AppViewGridUiTest {
     }
 
     @Test
-    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
-    public void theRingIsNotCutWhereTheHeadEnds() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
-        try {
-            android.view.ViewGroup frame = controller.get().findViewById(R.id.appFragmentContainer);
-            assertFalse(frame.getClipChildren());
-        } finally {
-            controller.pause().stop().destroy();
-        }
-    }
-
-    @Test
     @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     public void onAPhoneTheGridEndsAboveTheBar() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
                 .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -651,7 +607,7 @@ public class AppViewGridUiTest {
     public void onAPhoneThereIsNoLineForTheKeys() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
                 .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup();
         try {
             Library screen = controller.get();
             libraryWithRunningGame(screen, "sunshine-serverinfo.xml", 0);
@@ -669,9 +625,7 @@ public class AppViewGridUiTest {
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi", fontScale = 2.0f)
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void onATelevisionAtDoubleFontScaleKeycapHintsAreNotClipped() throws Exception {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
@@ -699,9 +653,7 @@ public class AppViewGridUiTest {
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     public void onATelevisionDpadDownFromThePcsTabFocusesTheFirstAppCard() {
-        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
-                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        ActivityController<Library> controller = runningLibrary();
         try {
             Library screen = controller.get();
             android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");

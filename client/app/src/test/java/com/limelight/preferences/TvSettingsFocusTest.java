@@ -65,7 +65,7 @@ public class TvSettingsFocusTest {
     }
 
     private StreamSettings open() {
-        controller = Robolectric.buildActivity(StreamSettings.class).setup().visible();
+        controller = Robolectric.buildActivity(StreamSettings.class).setup();
         StreamSettings screen = controller.get();
         // A TV has no touch mode; Robolectric starts in it, where the D-pad would not move a list's selection.
         TvScreensPreviewTest.leaveTouchMode(screen);
@@ -445,9 +445,13 @@ public class TvSettingsFocusTest {
     private static void goToRow(StreamSettings screen, String key) {
         ListView list = sections(screen);
         int target = StreamSettings.RootFragment.positionOf(list, key);
+        // Walk briskly through intermediate rows so the pane previews only the destination.
+        // The per-row navigation and clipping tests use press() to settle after every key.
         for (int i = 0; i < 2 * list.getCount() && list.getSelectedItemPosition() != target; i++) {
-            press(screen, list.getSelectedItemPosition() < target ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP);
+            TvScreensPreviewTest.key(screen, list.getSelectedItemPosition() < target ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP);
+            ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS);
         }
+        settle(screen);
         assertEquals(key, keyAt(list, list.getSelectedItemPosition()));
     }
 
@@ -696,7 +700,7 @@ public class TvSettingsFocusTest {
     public void theRowUnderMoreSettingsIsWholeWhereBothDoNotFit() {
         int[] heights = {90, 80, 120, 110, 90, 90};
         String[] keys = {"first", "more_test", "heading", "target", "next", "last"};
-        ActivityController<android.app.Activity> plain = Robolectric.buildActivity(android.app.Activity.class).setup().visible();
+        ActivityController<android.app.Activity> plain = Robolectric.buildActivity(android.app.Activity.class).setup();
         try {
             android.app.Activity screen = plain.get();
             TvScreensPreviewTest.leaveTouchMode(screen);

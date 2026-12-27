@@ -316,11 +316,9 @@ public class WiredXboxRumbleTest {
     public void aShortPictureInPictureEndsBeforeAndroidListsIt() throws Exception {
         UsbDevice pad = taken();
         stream.pauseRumble(true);
-        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && watched().contains(NAME));
         stream.pauseRumble(false);
-        UsbPads.await(() -> listener.count("added") == 2);
-        // Longer than the look at its return takes to notice that the controller is in use again.
-        Thread.sleep(500);
+        UsbPads.await(() -> listener.count("added") == 2 && !watched().contains(NAME));
         assertTrue(WiredXboxReturn.isHeld(app, pad));
         assertEquals("nothing done by hand", 2, UsbPads.Connection.claims.get());
         assertNull(ShadowToast.getLatestToast());
@@ -401,12 +399,10 @@ public class WiredXboxRumbleTest {
     public void theNextStreamTakesItEvenBeforeAndroidListsItAndGivesItBackToo() throws Exception {
         UsbDevice pad = taken();
         endStream();
-        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1);
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && watched().contains(NAME));
         stream();
-        UsbPads.await(() -> listener.count("added") == 2);
+        UsbPads.await(() -> listener.count("added") == 2 && !watched().contains(NAME));
         assertTrue(questions.isEmpty());
-        // Longer than the first stream's look takes to notice that the controller is in use again.
-        Thread.sleep(500);
         assertTrue(WiredXboxReturn.isHeld(app, pad));
         endStream();
         UsbPads.await(() -> UsbPads.Connection.closes.get() == 2);
@@ -609,9 +605,10 @@ public class WiredXboxRumbleTest {
         return ReflectionHelpers.getStaticField(WiredXboxReturn.class, "watched");
     }
 
-    private static void settle() throws Exception {
+    private static void settle() {
         org.robolectric.shadows.ShadowLooper.idleMainLooper(1500, TimeUnit.MILLISECONDS);
-        Thread.sleep(100);
+        // Let any claim or release queued by the main looper finish before checking its effects.
+        assertTrue(AbstractController.awaitUsbWorker(NAME, 3000));
         org.robolectric.shadows.ShadowLooper.idleMainLooper();
     }
 }

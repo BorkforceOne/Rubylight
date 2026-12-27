@@ -112,7 +112,7 @@ public class KeyWalkTest {
         keys.put("input", "tv".equals(device) ? "remote" : "pad");
         for (String part : page.split(" ")) keys.put(part.substring(0, part.indexOf('=')), part.substring(part.indexOf('=') + 1));
         try (ActivityController<? extends Activity> controller = DesignShotsTest.page(device, keys)) {
-            controller.setup().visible();
+            controller.setup();
             Activity screen = controller.get();
             android.content.res.Configuration window = screen.getResources().getConfiguration();
             density = screen.getResources().getDisplayMetrics().density;
@@ -219,6 +219,21 @@ public class KeyWalkTest {
     private void check(Activity screen, String where, List<String> problems, List<String> seen) throws Exception {
         View stop = stop(screen);
         if (stop == null || stop instanceof ScrollView) return;
+        int[] at = new int[2];
+        stop.getLocationInWindow(at);
+        int reach = Math.round(72 * density);
+        Rect crop = new Rect(at[0] - reach, at[1] - reach, at[0] + stop.getWidth() + reach, at[1] + stop.getHeight() + reach);
+        Bitmap drawn = Bitmap.createBitmap(Math.max(1, crop.width()), Math.max(1, crop.height()), Bitmap.Config.ARGB_8888);
+        try {
+            checkRing(screen, stop, crop, drawn, where, problems, seen);
+        } finally {
+            // Each stop owns a native bitmap. Release it before walking to the next control.
+            drawn.recycle();
+        }
+    }
+
+    private void checkRing(Activity screen, View stop, Rect crop, Bitmap drawn, String where,
+                           List<String> problems, List<String> seen) throws Exception {
         // The ring stands around the control, what holds it (a search field's text) or a part of it (a card's cover).
         List<View> shapes = new ArrayList<>();
         shapes.add(stop);
@@ -227,11 +242,6 @@ public class KeyWalkTest {
         for (int i = 0; i < 4 && up.getParent() instanceof View; i++) shapes.add(up = (View) up.getParent());
         String best = "";
         int most = -1;
-        int[] at = new int[2];
-        stop.getLocationInWindow(at);
-        int reach = Math.round(72 * density);
-        Rect crop = new Rect(at[0] - reach, at[1] - reach, at[0] + stop.getWidth() + reach, at[1] + stop.getHeight() + reach);
-        Bitmap drawn = Bitmap.createBitmap(Math.max(1, crop.width()), Math.max(1, crop.height()), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(drawn);
         canvas.translate(-crop.left, -crop.top);
         canvas.clipRect(0, 0, width, height);
@@ -248,13 +258,13 @@ public class KeyWalkTest {
             box.offset(-crop.left, -crop.top);
             String cut = (side(drawn, box, ring, 0) ? "" : " left") + (side(drawn, box, ring, 1) ? "" : " top")
                     + (side(drawn, box, ring, 2) ? "" : " right") + (side(drawn, box, ring, 3) ? "" : " bottom");
-            int whole = 4 - (cut.isEmpty() ? 0 : cut.trim().split(" ").length);
+            if (cut.isEmpty()) return;
+            int whole = 4 - cut.trim().split(" ").length;
             if (whole > most) {
                 most = whole;
                 best = cut;
             }
         }
-        if (most == 4) return;
         String problem = (most == 0 ? "no ring" : "the ring has no" + best) + " at " + name(stop);
         if (seen.contains(problem)) return;
         seen.add(problem);
@@ -303,22 +313,33 @@ public class KeyWalkTest {
         boolean upright = side % 2 == 0;
         int from = upright ? box.top + box.height() / 4 : box.left + box.width() / 4, length = (upright ? box.height() : box.width()) / 2;
         int edge = side == 0 ? box.left : side == 1 ? box.top : side == 2 ? box.right : box.bottom;
-        int band = Math.round(10 * density), found = 0, samples = 12;
+        int band = Math.round(10 * density), misses = 0, samples = 12;
+        int width = drawn.getWidth(), height = drawn.getHeight();
+        int start = Math.max(0, edge - band);
+        int end = Math.min(upright ? width : height, edge + band + 1);
+        if (end <= start) return false;
+        // Read a sample across the ring in one native call, clipped to the crop.
+        int[] strip = new int[end - start];
         for (int i = 0; i < samples; i++) {
             int along = from + length * i / samples;
-            for (int across = edge - band; across <= edge + band; across++) {
-                int x = upright ? across : along, y = upright ? along : across;
-                if (x < 0 || y < 0 || x >= drawn.getWidth() || y >= drawn.getHeight()) continue;
-                int pixel = drawn.getPixel(x, y);
-                // In a list's long fade the ring may lose a little of its white, not a quarter.
-                if (Math.abs(Color.red(pixel) - Color.red(ring)) < 56 && Math.abs(Color.green(pixel) - Color.green(ring)) < 56
-                        && Math.abs(Color.blue(pixel) - Color.blue(ring)) < 56) {
-                    found++;
-                    break;
-                }
+            if (along >= 0 && along < (upright ? height : width)) {
+                if (upright) drawn.getPixels(strip, 0, strip.length, start, along, strip.length, 1);
+                else drawn.getPixels(strip, 0, 1, along, start, 1, strip.length);
+                if (containsRing(strip, ring)) continue;
             }
+            if (++misses > 1) return false;
         }
-        return found >= samples - 1;
+        return true;
+    }
+
+    private static boolean containsRing(int[] strip, int ring) {
+        // In a list's long fade the ring may lose a little of its white, not a quarter.
+        int red = Color.red(ring), green = Color.green(ring), blue = Color.blue(ring);
+        for (int pixel : strip) {
+            if (Math.abs(Color.red(pixel) - red) < 56 && Math.abs(Color.green(pixel) - green) < 56
+                    && Math.abs(Color.blue(pixel) - blue) < 56) return true;
+        }
+        return false;
     }
 
     private static boolean within(View container, View view) {

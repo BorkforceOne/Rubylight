@@ -433,7 +433,7 @@ public class AppViewLifecycleTest {
         computer.name = "PC";
         computer.state = ComputerDetails.State.ONLINE;
         computer.pairState = com.limelight.nvstream.http.PairingManager.PairState.PAIRED;
-        // A closed local port: artwork requests fail at once instead of reaching a network.
+        // Game launch intents need a host address. Use a closed loopback port for any uncached artwork.
         computer.activeAddress = new ComputerDetails.AddressTuple("127.0.0.1", 1);
         computer.caps = com.limelight.nvstream.http.TestHosts.fixture(hostFixture);
         computer.runningGameId = runningGameId;
@@ -523,7 +523,7 @@ public class AppViewLifecycleTest {
     static ActivityController<Library> runningLibrary() {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
                 .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
-        return Robolectric.buildActivity(Library.class, intent).setup().visible();
+        return Robolectric.buildActivity(Library.class, intent).setup();
     }
 
     @Test
