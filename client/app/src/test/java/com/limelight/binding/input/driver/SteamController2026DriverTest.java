@@ -205,6 +205,8 @@ public class SteamController2026DriverTest {
         try {
             UsbPads.await(UsbPads.Connection.readHeld::get);
             assertFalse(driver.handleReport(report, report.length - 1));
+            byte[] partial = java.util.Arrays.copyOf(report, SteamController2026Driver.INPUT_REPORT_SIZE - 1);
+            assertFalse(driver.handleReport(partial, partial.length));
             assertFalse(driver.isLinked());
             assertTrue(driver.handleReport(report, report.length));
             assertEquals(1, listener.count("added"));

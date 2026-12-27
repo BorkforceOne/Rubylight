@@ -1501,11 +1501,12 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             }
             return false;
         }
-        boolean isWiredInput = reportId == INPUT_REPORT_ID && len >= INPUT_REPORT_SIZE;
-        // Receiver firmware can send 0x42 without the trailing quaternion, like 0x45.
-        boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID
-                || (reportId == INPUT_REPORT_ID && isPuck())) && len >= INPUT_REPORT_WIRELESS_SIZE;
-        if (isWiredInput || isWirelessInput) {
+        // A receiver can send 0x42 without the trailing quaternion. Reject a partial full report.
+        boolean compact = len == INPUT_REPORT_WIRELESS_SIZE && isPuck();
+        boolean isInput = reportId == INPUT_REPORT_ID && (len >= INPUT_REPORT_SIZE || compact);
+        boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
+                && len >= INPUT_REPORT_WIRELESS_SIZE;
+        if (isInput || isWirelessInput) {
             if (isPuck() && !linked) {
                 onWirelessConnect();
             }
