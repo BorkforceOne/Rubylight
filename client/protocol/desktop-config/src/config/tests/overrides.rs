@@ -175,6 +175,24 @@ fn usb_forwarding_is_off_by_default_and_in_old_files() {
     );
 }
 
+#[test]
+fn game_can_pause_automatic_usb_without_changing_manual_access_or_the_saved_list() {
+    let base: Settings =
+        serde_json::from_str(r#"{"usb_forwarding":true,"usb_auto":["28de:1304"]}"#).unwrap();
+    assert!(base.usb_auto_forwarding);
+    let mut game = Overrides::default();
+    let mut draft = base.clone();
+    draft.usb_auto_forwarding = false;
+    game.capture(&draft, &["usb_auto_forwarding"]);
+    let paused = game.apply(&base);
+    assert!(paused.usb_forwarding && !paused.usb_auto_forwarding);
+    assert_eq!(paused.usb_auto, ["28de:1304"]);
+    game.clear(&["usb_auto_forwarding"]);
+    let restored = game.apply(&base);
+    assert!(restored.usb_auto_forwarding);
+    assert_eq!(restored.usb_auto, ["28de:1304"]);
+}
+
 /// Lower bitrate's three switches fold into its one value once, in the main settings and in every
 /// override layer: a player who had it off keeps it off, and the old keys are never written again.
 #[test]

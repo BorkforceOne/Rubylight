@@ -3476,3 +3476,5 @@
 ["View · You can watch but can’t send input", "Перегляд · Можна спостерігати за сеансом без надсилання команд"]
 ["The upload stopped when the Work clipboard disconnected.", "Надсилання зупинилося через втрату з’єднання з буфером обміну режиму «Робота»."]
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "Повний колір 4:4:4: цей пристрій копіює кожен кадр {0} × {1} через пам’ять, що за цієї частоти кадрів триває довше за один кадр. Вимкніть «Повний колір 4:4:4» або знизьте роздільність чи частоту кадрів."]
+["Automatic USB forwarding", "Автоматичне переспрямування USB"]
+["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "Пристрої з позначкою «Автоматично» підключаються на початку трансляції або після вставлення в роз’єм. Вимкніть цю опцію, щоб залишити їх тут і підключати вручну."]

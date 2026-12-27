@@ -868,6 +868,11 @@ public class HostStreamSettings extends NightjarActivity {
                     () -> showSwitch("mute_audio", R.string.title_checkbox_mute_audio));
             PreferenceCategory controller = category(screen, R.string.settings_section_controller);
             row(controller, CONTROLLER_ROW, R.string.title_list_emulated_controller, this::showEmulatedController);
+            if (activity.global.usbForwarding && activity.getPackageManager()
+                    .hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST)) {
+                row(controller, "usb_auto_forwarding", R.string.title_usb_auto_forwarding,
+                        () -> showSwitch("usb_auto_forwarding", R.string.title_usb_auto_forwarding));
+            }
             if (activity.mapScope() != null) {
                 row(controller, "controller_buttons", R.string.controller_mapping_title, activity::showRemaps);
             }

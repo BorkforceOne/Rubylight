@@ -861,6 +861,11 @@
             android:title="@string/title_usb_forwarding"
             android:dialogMessage="@string/summary_usb_forwarding"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_usb_auto_forwarding"
+            android:title="@string/title_usb_auto_forwarding"
+            android:dialogMessage="@string/summary_usb_auto_forwarding"
+            android:defaultValue="true" />
     </PreferenceCategory>
 
     <!-- Audio -->

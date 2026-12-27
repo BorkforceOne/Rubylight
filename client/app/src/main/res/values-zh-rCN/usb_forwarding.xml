@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">已隐藏的设备</string>
     <string name="usb_forwarding_hidden_title">从 USB 转发中隐藏</string>
     <string name="usb_forwarding_all_hidden">所有已插入的 USB 设备均已隐藏。打开“已隐藏的设备”可重新显示。</string>
+    <string name="title_usb_auto_forwarding">自动 USB 转发</string>
+    <string name="summary_usb_auto_forwarding">开始串流或插入设备时，连接标记为“自动”的设备。关闭此选项可将设备保留在本机，手动连接。</string>
 </resources>

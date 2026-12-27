@@ -250,6 +250,7 @@ final class GameStreamLoops {
                 }
                 UsbDriverService.UsbDriverBinder binder = (UsbDriverService.UsbDriverBinder) iBinder;
                 game.usbDriverBinder = binder;
+                binder.setAutoForwarding(game.prefConfig.usbAutoForwarding);
                 binder.setListener(game.controllerHandler);
                 binder.setStateListener(game);
                 binder.pauseRumble(game.isInPictureInPictureMode() || game.background.held());

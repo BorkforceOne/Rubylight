@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Скрытые устройства</string>
     <string name="usb_forwarding_hidden_title">Скрыть из проброса USB</string>
     <string name="usb_forwarding_all_hidden">Все подключённые USB-устройства скрыты. Откройте «Скрытые устройства», чтобы снова показать их.</string>
+    <string name="title_usb_auto_forwarding">Автоматическое перенаправление USB</string>
+    <string name="summary_usb_auto_forwarding">Устройства с пометкой «Автоматически» подключаются при запуске трансляции или вставке в разъём. Отключите эту опцию, чтобы оставить их здесь и подключать вручную.</string>
 </resources>

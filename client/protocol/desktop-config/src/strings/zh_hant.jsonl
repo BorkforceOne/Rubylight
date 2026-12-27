@@ -3476,3 +3476,5 @@
 ["View · You can watch but can’t send input", "檢視 · 可以觀看，但無法傳送輸入"]
 ["The upload stopped when the Work clipboard disconnected.", "「工作」剪貼簿已中斷連線，上傳已停止。"]
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "4:4:4 全色彩：此裝置會透過記憶體複製每個 {0} × {1} 影格，以此影格率而言，耗時超過一個影格。請關閉「4:4:4 全色彩」，或降低解析度或影格率。"]
+["Automatic USB forwarding", "自動 USB 轉送"]
+["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "開始串流或插入裝置時，連接標記為「自動」的裝置。關閉此選項可將裝置保留在本機，手動連接。"]

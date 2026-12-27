@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Dispositivos ocultos</string>
     <string name="usb_forwarding_hidden_title">Ocultar del reenvío USB</string>
     <string name="usb_forwarding_all_hidden">Todos los dispositivos USB conectados están ocultos. Abre Dispositivos ocultos para volver a mostrarlos.</string>
+    <string name="title_usb_auto_forwarding">Reenvío USB automático</string>
+    <string name="summary_usb_auto_forwarding">Conecta los dispositivos marcados como automáticos al iniciar la transmisión o al enchufarlos. Desactiva esta opción para mantenerlos aquí y conectarlos manualmente.</string>
 </resources>

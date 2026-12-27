@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">已隱藏的裝置</string>
     <string name="usb_forwarding_hidden_title">從 USB 轉送中隱藏</string>
     <string name="usb_forwarding_all_hidden">所有已插入的 USB 裝置均已隱藏。開啟「已隱藏的裝置」即可重新顯示。</string>
+    <string name="title_usb_auto_forwarding">自動 USB 轉送</string>
+    <string name="summary_usb_auto_forwarding">開始串流或插入裝置時，連接標記為「自動」的裝置。關閉此選項可將裝置保留在本機，手動連接。</string>
 </resources>

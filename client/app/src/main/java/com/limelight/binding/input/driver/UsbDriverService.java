@@ -323,6 +323,11 @@ public class UsbDriverService extends Service implements UsbDriverListener {
             }
         }
 
+        /** Apply the stream's override before the first scan, including any rumble checks. */
+        public void setAutoForwarding(boolean enabled) {
+            prefConfig.usbAutoForwarding = enabled;
+        }
+
         public void setStateListener(UsbDriverStateListener stateListener) {
             UsbDriverService.this.stateListener = stateListener;
         }
@@ -831,7 +836,7 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
     public static boolean shouldClaimDevice(Context context, UsbDevice device, PreferenceConfiguration config) {
         return !UsbForwarding.isForwardingDevice(device)
-                && !(config != null && config.usbForwarding && UsbForwarding.isAutoForwarded(context, device))
+                && !UsbForwarding.reservedForAuto(context, device, config)
                 && shouldClaimDevice(device, config);
     }
 

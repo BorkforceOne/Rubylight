@@ -82,6 +82,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** Opt-in: convert authored DualSense waveform PCM into standard gamepad rumble on non-waveform pads. */
     public volatile boolean waveformRumbleFallback;
     public boolean usbForwarding;
+    public boolean usbAutoForwarding = true;
     /** Preferred Android microphone input mode ("auto", "builtin", "wired", "usb", "bluetooth"). */
     public String micInputDevice = "auto";
     /** Explicit opt-in for classic Bluetooth SCO/HFP microphone capture (drops A2DP stereo to mono while active). */

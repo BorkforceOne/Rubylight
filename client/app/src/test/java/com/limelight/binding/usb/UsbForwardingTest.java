@@ -238,6 +238,9 @@ public class UsbForwardingTest {
         assertFalse(UsbForwarding.isForwardingDevice(pad));
         prefs.usbForwarding = true;
         assertFalse(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
+        prefs.usbAutoForwarding = false;
+        assertTrue(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
+        prefs.usbAutoForwarding = true;
         prefs.usbForwarding = false;
         assertTrue(com.limelight.binding.input.driver.UsbDriverService.shouldClaimDevice(context, pad, prefs));
         context.getSharedPreferences(UsbForwarding.AUTO_PREFS, Context.MODE_PRIVATE).edit().clear().commit();
@@ -404,6 +407,28 @@ public class UsbForwardingTest {
         assertTrue(connections.isEmpty());
         assertTrue(bridge.attached.isEmpty());
         assertTrue(bridge.detached.isEmpty());
+    }
+
+    @Test
+    public void pausedAutomaticListKeepsManualAccessAndTheSavedModel() {
+        UsbDevice tablet = tablet();
+        shadowUsb().addOrUpdateUsbDevice(tablet, true);
+        context.getSharedPreferences(UsbForwarding.AUTO_PREFS, Context.MODE_PRIVATE).edit()
+                .putStringSet(UsbForwarding.AUTO_KEY, Collections.singleton(UsbForwarding.autoKey(tablet))).commit();
+        prefs.usbForwarding = true;
+        prefs.usbAutoForwarding = false;
+        forwarding = new UsbForwarding(context, usbManager, prefs, bridge, device -> new FakeConnection(40),
+                worker, text -> messages.add(text.toString()));
+        forwarding.startAuto();
+        plugIn(tablet);
+        worker.runAll();
+        assertTrue(bridge.attached.isEmpty());
+        assertFalse(UsbForwarding.isForwardingDevice(tablet));
+        forwarding.choose(tablet);
+        worker.runAll();
+        assertEquals(1, bridge.attached.size());
+        forwarding.stop();
+        assertTrue(UsbForwarding.isAutoForwarded(context, tablet));
     }
 
     @Test

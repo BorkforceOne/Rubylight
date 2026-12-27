@@ -1448,7 +1448,7 @@ fn show_usb_section(ui: &mut egui::Ui, panel: &mut usb::Panel) {
             name: d.name.clone(),
             blocked_message: usb::blocked_message(d),
             usbipd: d.usbipd.available(),
-            can_auto: d.can_auto(panel.is_auto(d)),
+            can_auto: panel.auto_enabled && d.can_auto(panel.is_auto(d)),
             auto_on: panel.is_auto(d),
             ignored: panel.is_ignored(d),
             opening: panel.is_opening(d),

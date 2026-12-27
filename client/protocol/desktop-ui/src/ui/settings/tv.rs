@@ -72,6 +72,7 @@ const HIDDEN: &[&str] = &[
     "stream_menu_buttons",
     "controller_audio",
     "usb_forwarding",
+    "usb_auto_forwarding",
     // Audio
     // The TV can't place sound itself, and its speakers want none that is made for headphones.
     "spatial_sound",

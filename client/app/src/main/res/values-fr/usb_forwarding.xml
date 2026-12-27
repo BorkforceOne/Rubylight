@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Périphériques masqués</string>
     <string name="usb_forwarding_hidden_title">Masquer de la redirection USB</string>
     <string name="usb_forwarding_all_hidden">Tous les périphériques USB branchés sont masqués. Ouvrez Périphériques masqués pour les afficher à nouveau.</string>
+    <string name="title_usb_auto_forwarding">Redirection USB automatique</string>
+    <string name="summary_usb_auto_forwarding">Connecte les appareils marqués « Automatique » au démarrage du flux ou dès leur branchement. Désactivez cette option pour les garder ici et les connecter manuellement.</string>
 </resources>

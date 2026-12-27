@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 230;
+pub const ANDROID_SETTING_COUNT: usize = 231;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 194;
+pub const DESKTOP_SETTING_COUNT: usize = 195;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -654,6 +654,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_usb_auto_forwarding",
+        desktop_key: "usb_auto_forwarding",
+        tier: "more",
+        scope: "layer",
+    },
+    SharedSetting {
         android_key: "list_audio_config",
         desktop_key: "audio",
         tier: "main",
@@ -1088,6 +1094,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "checkbox_usb_forwarding",
         &["steering wheel", "racing wheel", "flight stick", "usb passthrough"],
     ),
+    ("checkbox_usb_auto_forwarding", &["auto attach"]),
     ("list_audio_config", &["surround sound", "5.1", "7.1", "stereo", "home theater"]),
     (
         "checkbox_spatial_sound",
@@ -1213,6 +1220,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ),
     ("wake_on_lan", &["wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"]),
     ("usb_forwarding", &["steering wheel", "racing wheel", "flight stick", "usb passthrough"]),
+    ("usb_auto_forwarding", &["auto attach"]),
     ("clipboard_sync", &["copy paste", "shared clipboard", "ctrl v"]),
     ("keyboard_follows_text_fields", &["soft keyboard", "virtual keyboard", "typing"]),
     ("dual_screen", &["second monitor", "multi monitor", "two displays", "extended desktop"]),

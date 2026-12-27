@@ -3476,3 +3476,5 @@
 ["View · You can watch but can’t send input", "Ver · Puedes ver la sesión, pero no enviar órdenes"]
 ["The upload stopped when the Work clipboard disconnected.", "La subida se detuvo al desconectarse el portapapeles de Trabajo."]
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "Color completo 4:4:4: este dispositivo copia cada fotograma de {0} × {1} por memoria, lo que tarda más que un fotograma a esta velocidad. Desactiva Color completo 4:4:4 o reduce la resolución o la tasa de fotogramas."]
+["Automatic USB forwarding", "Reenvío USB automático"]
+["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "Conecta los dispositivos marcados como automáticos al iniciar la transmisión o al enchufarlos. Desactiva esta opción para mantenerlos aquí y conectarlos manualmente."]

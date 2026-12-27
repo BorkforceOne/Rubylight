@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Приховані пристрої</string>
     <string name="usb_forwarding_hidden_title">Сховати від переадресації USB</string>
     <string name="usb_forwarding_all_hidden">Усі підключені USB-пристрої приховано. Щоб знову їх показати, відкрийте «Приховані пристрої».</string>
+    <string name="title_usb_auto_forwarding">Автоматичне переспрямування USB</string>
+    <string name="summary_usb_auto_forwarding">Пристрої з позначкою «Автоматично» підключаються на початку трансляції або після вставлення в роз’єм. Вимкніть цю опцію, щоб залишити їх тут і підключати вручну.</string>
 </resources>

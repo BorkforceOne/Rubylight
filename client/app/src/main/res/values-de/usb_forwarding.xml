@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Ausgeblendete Geräte</string>
     <string name="usb_forwarding_hidden_title">Für USB-Weiterleitung ausblenden</string>
     <string name="usb_forwarding_all_hidden">Alle angeschlossenen USB-Geräte sind ausgeblendet. Öffne „Ausgeblendete Geräte“, um sie wieder anzuzeigen.</string>
+    <string name="title_usb_auto_forwarding">Automatische USB-Weiterleitung</string>
+    <string name="summary_usb_auto_forwarding">Als „Automatisch“ markierte Geräte beim Streamstart oder Einstecken verbinden. Schalte dies aus, um sie hier zu behalten und von Hand zu verbinden.</string>
 </resources>

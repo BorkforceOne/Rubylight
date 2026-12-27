@@ -3476,3 +3476,5 @@
 ["View · You can watch but can’t send input", "보기 · 화면은 볼 수 있지만 입력을 보낼 수 없습니다"]
 ["The upload stopped when the Work clipboard disconnected.", "‘업무’ 클립보드 연결이 끊어져 업로드가 중지되었습니다."]
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "4:4:4 풀 컬러: 이 기기는 {0} × {1} 프레임마다 메모리를 거쳐 복사하며 이 프레임 속도에서는 한 프레임보다 오래 걸립니다. 4:4:4 풀 컬러를 끄거나 해상도 또는 프레임 속도를 낮추세요."]
+["Automatic USB forwarding", "자동 USB 전달"]
+["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "스트리밍을 시작하거나 기기를 꽂을 때 자동으로 표시한 기기를 연결합니다. 기기를 이 장치에 두고 수동으로 연결하려면 이 옵션을 끄세요."]

@@ -741,6 +741,8 @@ pub struct Panel {
     listed: Arc<Mutex<ListedResult>>,
     /// The devices (by [`auto_key`]) attached whenever they are plugged in during a stream.
     auto: Arc<Mutex<Vec<String>>>,
+    /// Whether this stream may use the saved Automatic list.
+    pub auto_enabled: bool,
     /// Set when the user changed `auto`, until the settings are saved.
     auto_changed: bool,
     /// The devices (by [`auto_key`]) hidden from forwarding and never offered or auto-attached.
@@ -812,12 +814,12 @@ fn attach_tracked(forwarder: &Forwarder, owner: u64, (route, by_hand): (Route, b
 impl Panel {
     /// `auto`: the devices to attach whenever they are plugged in (the `usb_auto` setting).
     /// `ignored`: the devices hidden from forwarding (the `usb_ignored` setting).
-    pub fn new(forwarder: Forwarder, mut auto: Vec<String>, ignored: Vec<String>) -> Self {
+    pub fn new(forwarder: Forwarder, auto_enabled: bool, mut auto: Vec<String>, ignored: Vec<String>) -> Self {
         auto.retain(|k| !ignored.contains(k));
         let mut panel = Self {
             forwarder: Arc::new(forwarder), local: None, error: None, opening: Arc::default(),
             listing: Arc::new(AtomicBool::new(false)), listed: Arc::default(),
-            auto: Arc::new(Mutex::new(auto)), auto_changed: false,
+            auto_enabled, auto: Arc::new(Mutex::new(auto)), auto_changed: false,
             ignored: Arc::new(Mutex::new(ignored)), ignored_changed: false,
             auto_thread: None, quiet: Arc::default(),
             owner: crate::usb_arbitration::Registry::global().owner(), usbipd_left: Arc::default(),

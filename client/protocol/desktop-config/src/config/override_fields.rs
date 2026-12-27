@@ -361,6 +361,7 @@ settings_fields!(
     bool internet_play,
     bool wake_on_lan,
     bool usb_forwarding,
+    bool usb_auto_forwarding,
     bool clipboard_sync,
     bool keyboard_follows_text_fields,
     bool pc_keyboard_function_keys,

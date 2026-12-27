@@ -93,13 +93,15 @@ pub fn open(_local: &Local, _by_hand: bool) -> Result<Arc<dyn UsbDevice>, String
 /// No-op USB panel on iOS.
 pub struct Panel {
     forwarder: Arc<Forwarder>,
+    pub auto_enabled: bool,
     pub error: Option<String>,
 }
 
 impl Panel {
-    pub fn new(forwarder: Forwarder, _auto: Vec<String>, _ignored: Vec<String>) -> Self {
+    pub fn new(forwarder: Forwarder, _auto_enabled: bool, _auto: Vec<String>, _ignored: Vec<String>) -> Self {
         Self {
             forwarder: Arc::new(forwarder),
+            auto_enabled: false,
             error: None,
         }
     }

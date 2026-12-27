@@ -252,6 +252,7 @@ impl Panel {
     /// Adds `local` to the automatic list or takes it off; the thread attaches an added one.
     /// Enabling Automatic clears any ignore entry for the same `vid:pid`.
     pub fn set_auto(&mut self, local: &Local, on: bool) {
+        if !self.auto_enabled { return; }
         let key = auto_key(local.vid, local.pid);
         if on {
             self.unhush(local);
@@ -322,7 +323,7 @@ impl Panel {
 
     /// Starts the thread that attaches the automatic list's devices, while the list has any.
     pub(super) fn start_auto(&mut self) {
-        if self.auto_thread.is_some() || self.auto().is_empty() { return; }
+        if !self.auto_enabled || self.auto_thread.is_some() || self.auto().is_empty() { return; }
         let (stop, wake_state) = AutoHandle::pair();
         let (forwarder, opening, auto, ignored, quiet, owner) = (
             self.forwarder.clone(),

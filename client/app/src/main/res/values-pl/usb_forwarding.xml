@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Ukryte urządzenia</string>
     <string name="usb_forwarding_hidden_title">Ukryj przed przekazywaniem USB</string>
     <string name="usb_forwarding_all_hidden">Wszystkie podłączone urządzenia USB są ukryte. Otwórz Ukryte urządzenia, aby je ponownie wyświetlić.</string>
+    <string name="title_usb_auto_forwarding">Automatyczne przekazywanie USB</string>
+    <string name="summary_usb_auto_forwarding">Łączy urządzenia oznaczone jako automatyczne po rozpoczęciu transmisji lub po ich podłączeniu. Wyłącz tę opcję, aby pozostawić je tutaj i łączyć ręcznie.</string>
 </resources>

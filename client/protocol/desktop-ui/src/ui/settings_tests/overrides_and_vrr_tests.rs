@@ -60,6 +60,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         virtual_display: true,
         controller_mouse: true,
         gamepad_radial_wheel: true,
+        usb_forwarding: true,
         microphone: true,
         overlay: true,
         overlay_mode: crate::config::OverlayMode::Compact,
@@ -980,7 +981,8 @@ fn the_controller_editor_keeps_every_key_and_default() {
             "disable_ui_gamepad",
             "control_center_scale",
             "controller_audio",
-            "usb_forwarding"
+            "usb_forwarding",
+            "usb_auto_forwarding"
         ]
     );
     let d = Settings::default();
@@ -1012,6 +1014,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
             && !d.back_as_guide
             && !d.controller_audio
             && !d.usb_forwarding
+            && d.usb_auto_forwarding
     );
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);
     assert_eq!(
@@ -1405,6 +1408,22 @@ fn desktop_menu_and_quit_combo_pickers_exclude_each_other() {
         1,
         "active menu combo omitted from quit picker"
     );
+}
+
+#[test]
+fn the_game_controller_section_offers_automatic_usb_only_with_forwarding() {
+    for enabled in [false, true] {
+        let mut f = settings_with(Settings {
+            usb_forwarding: enabled,
+            ..Settings::default()
+        });
+        let host = &f.hosts.list[0];
+        f.l.open_app_settings(host.id, host, game(1000));
+        open_folds(&mut f);
+        in_section(&mut f, "Controller");
+        assert!(shows(&f, "USB forwarding"));
+        assert_eq!(shows(&f, "Automatic USB forwarding"), enabled);
+    }
 }
 
 #[test]

@@ -989,8 +989,10 @@ final class GameHostActions {
             for (int i = 0; i < labels.length; i++) labels[i] = forwarding.label(devices.get(i));
             builder.setItems(labels, (dialog, which) -> forwarding.choose(devices.get(which)))
                     .setPositiveButton(R.string.usb_forwarding_hidden_button, (dialog, which) -> showUsbIgnored(allDevices))
-                    .setNeutralButton(R.string.usb_forwarding_auto_button, (dialog, which) -> showUsbAuto(devices))
                     .setNegativeButton(android.R.string.cancel, null);
+            if (game.prefConfig.usbAutoForwarding) {
+                builder.setNeutralButton(R.string.usb_forwarding_auto_button, (dialog, which) -> showUsbAuto(devices));
+            }
         }
         menu.showStreamDialog(builder.create());
     }

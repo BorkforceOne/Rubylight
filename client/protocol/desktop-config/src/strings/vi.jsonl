@@ -3476,3 +3476,5 @@
 ["View · You can watch but can’t send input", "Xem · Bạn có thể xem nhưng không thể gửi lệnh"]
 ["The upload stopped when the Work clipboard disconnected.", "Đã dừng tải lên vì mất kết nối với bảng tạm của Làm việc."]
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "Màu đầy đủ 4:4:4: thiết bị này sao chép từng khung hình {0} × {1} qua bộ nhớ, mất lâu hơn một khung hình ở tốc độ này. Hãy tắt Màu đầy đủ 4:4:4, hoặc giảm độ phân giải hay tốc độ khung hình."]
+["Automatic USB forwarding", "Tự động chuyển tiếp USB"]
+["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "Kết nối các thiết bị được đánh dấu Tự động khi bắt đầu phát hoặc khi bạn cắm thiết bị. Tắt tùy chọn này để giữ thiết bị ở đây và kết nối thủ công."]

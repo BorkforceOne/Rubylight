@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Gizlenen aygıtlar</string>
     <string name="usb_forwarding_hidden_title">USB yönlendirmeden gizle</string>
     <string name="usb_forwarding_all_hidden">Takılı tüm USB aygıtları gizlendi. Yeniden göstermek için “Gizlenen aygıtlar”ı açın.</string>
+    <string name="title_usb_auto_forwarding">Otomatik USB yönlendirme</string>
+    <string name="summary_usb_auto_forwarding">Otomatik olarak işaretlenen cihazları yayın başladığında veya taktığınızda bağlar. Cihazları burada tutup elle bağlamak için bu seçeneği kapatın.</string>
 </resources>

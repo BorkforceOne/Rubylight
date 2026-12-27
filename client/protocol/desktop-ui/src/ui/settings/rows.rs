@@ -543,6 +543,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ),
     ("controller_audio", "checkbox_usb_dualsense_haptics"),
     ("usb_forwarding", "checkbox_usb_forwarding"),
+    ("usb_auto_forwarding", "checkbox_usb_auto_forwarding"),
     // Audio
     ("audio", "list_audio_config"),
     ("spatial_sound", "checkbox_spatial_sound"),

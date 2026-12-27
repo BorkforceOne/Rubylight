@@ -282,6 +282,7 @@ impl Streaming {
         .map(|host| {
             crate::usb::Panel::new(
                 session.usb_forwarder(host, || {}),
+                settings.usb_auto_forwarding,
                 settings.usb_auto.clone(),
                 settings.usb_ignored.clone(),
             )

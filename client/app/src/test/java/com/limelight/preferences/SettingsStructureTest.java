@@ -512,6 +512,9 @@ public class SettingsStructureTest {
             SwitchPreference forwarding = (SwitchPreference) controls.findPreference("checkbox_usb_forwarding");
             assertFalse(forwarding.isChecked());
             assertEquals("USB forwarding", String.valueOf(forwarding.getTitle()));
+            assertNull(controls.findPreference("checkbox_usb_auto_forwarding"));
+            forwarding.setChecked(true);
+            assertTrue(((SwitchPreference) controls.findPreference("checkbox_usb_auto_forwarding")).isChecked());
         }
     }
 

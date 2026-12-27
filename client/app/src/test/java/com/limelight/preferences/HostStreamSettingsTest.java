@@ -201,6 +201,32 @@ public class HostStreamSettingsTest {
     }
 
     @Test
+    public void gameCanKeepAutomaticUsbDevicesLocalAndStillAllowManualForwarding() {
+        android.content.SharedPreferences main = android.preference.PreferenceManager.getDefaultSharedPreferences(app);
+        Shadows.shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST, true);
+        main.edit().putBoolean("checkbox_usb_forwarding", true).commit();
+        Intent intent = HostStreamSettings.intentForGame(app, "pc", "PC", "split", 7, "Split");
+        try (ActivityController<HostStreamSettings> controller = Robolectric.buildActivity(HostStreamSettings.class, intent).setup()) {
+            HostStreamSettings screen = controller.get();
+            HostStreamSettings.SettingsFragment fragment = (HostStreamSettings.SettingsFragment)
+                    screen.getFragmentManager().findFragmentById(R.id.host_profile_settings);
+            click(fragment.findPreference("usb_auto_forwarding"));
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            dialog.getListView().performItemClick(null, 2, 2);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            screen.findViewById(R.id.host_profile_save).performClick();
+            PreferenceConfiguration split = PreferenceConfiguration.readPreferences(
+                    app, "pc", HostCapabilities.UNKNOWN, "split", 7, StreamLayers.Network.OTHER);
+            assertTrue(split.usbForwarding);
+            assertFalse(split.usbAutoForwarding);
+            assertTrue(PreferenceConfiguration.readPreferences(
+                    app, "pc", HostCapabilities.UNKNOWN, "solo", 8, StreamLayers.Network.OTHER).usbAutoForwarding);
+        } finally {
+            main.edit().remove("checkbox_usb_forwarding").commit();
+        }
+    }
+
+    @Test
     public void monitorCanMuteLocalAudioWithoutMutingDesktop() {
         NvApp monitor = new NvApp("Remote Monitor", 2147483505, false);
         NvApp resume = new NvApp("Resume", 2147483501, false);

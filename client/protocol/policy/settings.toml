@@ -1024,6 +1024,12 @@ type = "String"
 value = "checkbox_usb_forwarding"
 
 [[android_const]]
+name = "USB_AUTO_FORWARDING_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_usb_auto_forwarding"
+
+[[android_const]]
 name = "VIDEO_FORMAT_PREF_STRING"
 vis = "package"
 type = "String"
@@ -3634,6 +3640,18 @@ desktop_key = "usb_forwarding"
 advice = "Off by default. Adds USB devices to the Control Center, which hands a device plugged into this one (a drawing tablet, a security key) to the PC until you detach or unplug it or the stream ends. Needs a PC that offers USB forwarding (Rubylight 3.0); hubs and controllers the drivers above take are not listed."
 
 [[android_setting]]
+key = "checkbox_usb_auto_forwarding"
+search = ["auto attach"]
+category = "category_usb_controllers"
+tier = "more"
+kind = "bool"
+xml_default = "true"
+scope = "layer"
+desktop_key = "usb_auto_forwarding"
+shown_while = { parent = "checkbox_usb_forwarding", on = true }
+advice = "Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand."
+
+[[android_setting]]
 key = "list_audio_config"
 search = ["surround sound", "5.1", "7.1", "stereo", "home theater"]
 category = "category_audio_main"
@@ -5320,6 +5338,14 @@ default_expr = "false"
 scope = "layer"
 override_allowed = true
 android_key = "checkbox_usb_forwarding"
+
+[[desktop_setting]]
+key = "usb_auto_forwarding"
+rust_type = "bool"
+default_expr = "true"
+scope = "layer"
+override_allowed = true
+android_key = "checkbox_usb_auto_forwarding"
 
 [[desktop_setting]]
 key = "usb_auto"

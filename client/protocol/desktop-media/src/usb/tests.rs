@@ -142,6 +142,18 @@ fn a_cancelled_password_prompt_stops_the_automatic_attach_until_the_user_acts() 
 }
 
 #[test]
+fn manual_usb_skips_the_worker_and_keeps_automatic_devices_for_other_games() {
+    let forwarder = Forwarder::new(|_| Ok(()), |_| Err("unused".into()), || {});
+    let puck = plugged("1-2", 0x28de, 0x1304, None);
+    let mut panel = Panel::new(forwarder, false, vec![auto_key(puck.vid, puck.pid)], vec![]);
+    assert!(panel.auto_thread.is_none());
+    panel.set_auto(&puck, false);
+    assert!(panel.is_auto(&puck));
+    assert_eq!(panel.take_auto_change(), None);
+    assert!(!panel.is_ignored(&puck));
+}
+
+#[test]
 fn attach_now_refuses_ended_forwarder_without_claiming_arbitration() {
     let forwarder = nightjar_core::usb::Forwarder::new(
         |_| Ok(()),

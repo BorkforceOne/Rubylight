@@ -89,7 +89,7 @@ public final class WiredXboxRumble {
         return device != null && config != null && config.usbDriver && !config.bindAllUsb
                 && isWiredXbox(device)
                 && !UsbForwarding.isForwardingDevice(device)
-                && !(config.usbForwarding && UsbForwarding.isAutoForwarded(context, device))
+                && !UsbForwarding.reservedForAuto(context, device, config)
                 && androidCannotVibrate(device);
     }
 

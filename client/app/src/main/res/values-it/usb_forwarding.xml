@@ -33,4 +33,6 @@
     <string name="usb_forwarding_hidden_button">Dispositivi nascosti</string>
     <string name="usb_forwarding_hidden_title">Nascondi dall’inoltro USB</string>
     <string name="usb_forwarding_all_hidden">Tutti i dispositivi USB collegati sono nascosti. Apri Dispositivi nascosti per mostrarli di nuovo.</string>
+    <string name="title_usb_auto_forwarding">Inoltro USB automatico</string>
+    <string name="summary_usb_auto_forwarding">Collega i dispositivi contrassegnati come automatici quando inizia lo streaming o quando li inserisci. Disattiva questa opzione per tenerli qui e collegarli manualmente.</string>
 </resources>

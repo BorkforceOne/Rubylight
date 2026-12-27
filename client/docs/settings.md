@@ -102,6 +102,7 @@ Tier: Main rows show when a section opens; More rows fold behind the section's l
 | USB DualSense audio and haptics<br>`checkbox_usb_dualsense_haptics` | More | Off | On; Off | Enable alongside the USB DualSense driver for native waveform feedback. Hosts that support it (Rubylight) also forward controller speaker, headset and microphone audio. Microphone streaming needs its separate setting and Android permission; the controller mute button follows the stream mute. Reconnect after changing this option. USB only. Shown while USB DualSense driver is On. |
 | USB Switch Pro driver<br>`checkbox_usb_switch_pro` | More | Off | On; Off | Enable to read a wired Nintendo Switch Pro Controller directly: calibrated sticks, Home and Capture, motion, rumble, player lights and battery. Accept Android's USB permission during a stream; Bluetooth and Joy-Con keep Android's input path. See [Switch Pro over USB](controls.md#switch-pro-over-usb). |
 | USB forwarding<br>`checkbox_usb_forwarding` | More | Off | On; Off | Off by default. Adds USB devices to the Control Center, which hands a device plugged into this one (a drawing tablet, a security key) to the PC until you detach or unplug it or the stream ends. Needs a PC that offers USB forwarding (Rubylight 3.0); hubs and controllers the drivers above take are not listed. |
+| Automatic USB forwarding<br>`checkbox_usb_auto_forwarding` | More | On | On; Off | Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand. Shown while USB forwarding is On. |
 
 ### Touch & keyboard
 
@@ -475,6 +476,8 @@ Nothing falls back silently. When the profile picked no longer exists or has a v
 
 Open a game's menu and choose **Stream settings for this game**. The note under it says how many values the game sets. The screen has the same stream rows as a PC, plus the PC's virtual display rows (**Virtual display**, **PC render resolution**, **PC display scaling**) where the host has them; the display arrangement stays per PC. Values not set come from this PC, the profile and the main settings, in that order. **Button remapping** under **Controller** holds the game's [own controller remaps](controls.md#remaps-for-one-pc-or-game); a profile has none. Removing a PC removes its game values and remaps too.
 
+With **USB forwarding** on, turn off **Controller → Automatic USB forwarding** here to keep a USB controller receiver on this device for one game. You can still attach devices manually in the Control Center. Other games keep using your [Automatic list](sharing.md#usb-devices).
+
 A game's screen starts with a **Preset** row. Each preset sets only the values it names and leaves every other value of the game as it was, including the other two of frame pacing, variable refresh rate and bitrate. Nothing new is stored: the row names the one preset whose values the game holds, and says Custom when none matches, when two presets' values are both present (Smoothness with Quality, for example), and for a game with no values of its own. Resolution, refresh rate, codec and HDR are never touched.
 
 | Preset | Sets | Leaves alone | Trade-off |
@@ -640,6 +643,7 @@ Defaults are those of a fresh installation. **Main** rows show when a section op
 | Control Center size<br>`control_center_scale` | More | Auto (follows Interface scale) | Auto, 65, 75, 85, 100, 115, 130, 150 % | Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale and is smaller on computers: 80 % of it, except where a finger opens it, on a handheld or on a TV. Sizes whose text could not be read on this screen are not offered. |
 | USB DualSense audio and haptics<br>`controller_audio` | More | Off | On, Off | Waveform haptics, speaker, headset and microphone of a wired DualSense; see [USB DualSense audio and haptics](dualsense-haptics.md). |
 | USB forwarding<br>`usb_forwarding` | More | Off | On, Off | Attaches USB devices to the PC from the Control Center; see [USB devices](sharing.md#usb-devices). On Windows a device needs the WinUSB driver. |
+| Automatic USB forwarding<br>`usb_auto_forwarding` | More | On | On, Off | Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand. Shown while USB forwarding is on. |
 
 ### Mouse & keyboard
 

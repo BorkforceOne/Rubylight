@@ -18,6 +18,7 @@ const HIDDEN: &[&str] = &[
     "background_controllers",
     "controller_audio",
     "usb_forwarding",
+    "usb_auto_forwarding",
     // Mouse & keyboard: desktop window confinement, side mouse buttons, desktop hotkeys.
     "pointer_region_lock",
     "mouse_nav_buttons",

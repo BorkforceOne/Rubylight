@@ -297,6 +297,11 @@ public final class UsbForwarding {
         return autoKey(device);
     }
 
+    /** Whether local drivers must leave this device for automatic forwarding before the stream connects. */
+    public static boolean reservedForAuto(Context context, UsbDevice device, PreferenceConfiguration config) {
+        return config != null && config.usbForwarding && config.usbAutoForwarding && isAutoForwarded(context, device);
+    }
+
     /** Whether {@code device} is on the persistent automatic USB forwarding list (and not hidden). */
     public static boolean isAutoForwarded(Context context, UsbDevice device) {
         if (context == null || device == null) return false;
@@ -326,7 +331,7 @@ public final class UsbForwarding {
      * now too. Devices not plugged in keep their place on the list. Ticking a device clears any ignore entry for it.
      */
     public void setAuto(List<UsbDevice> devices, boolean[] ticked) {
-        if (stopped) return;
+        if (stopped || !prefConfig.usbAutoForwarding) return;
         List<UsbDevice> added = new ArrayList<>();
         boolean ignoredChanged = false;
         for (int i = 0; i < devices.size(); i++) {
@@ -398,7 +403,7 @@ public final class UsbForwarding {
      * until the stream ends.
      */
     public void startAuto() {
-        if (stopped || autoActive || auto.isEmpty()) return;
+        if (stopped || !prefConfig.usbAutoForwarding || autoActive || auto.isEmpty()) return;
         syncPersistentPermission(context, true);
         autoActive = true;
         start();

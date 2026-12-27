@@ -324,6 +324,8 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         setShown(PreferenceConfiguration.MOUSE_EMULATION_SENSITIVITY_PREF_STRING, controllerMouse);
         setShown("checkbox_usb_bind_all", prefs.getBoolean("checkbox_usb_driver", true));
         setShown("checkbox_usb_dualsense_haptics", prefs.getBoolean("checkbox_usb_dualsense", false));
+        setShown(PreferenceConfiguration.USB_AUTO_FORWARDING_PREF_STRING,
+                prefs.getBoolean(PreferenceConfiguration.USB_FORWARDING_PREF_STRING, false));
         boolean onScreen = SettingRules.onScreenControlsOn(prefs);
         for (String key : SettingRules.ON_SCREEN_ROWS) setShown(key, onScreen);
         boolean mic = SettingRules.micOn(prefs);
