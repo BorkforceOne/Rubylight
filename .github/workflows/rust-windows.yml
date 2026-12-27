@@ -37,9 +37,15 @@ concurrency:
 jobs:
   # Skip the full LTO + WDK + installer package on ordinary PR / wip/** pushes
   # that do not touch packaging, driver, setup, service, release, asset or
-  # workflow inputs. main, tags and workflow_dispatch always build it.
+  # workflow inputs. A release commit on wip/release-* queues both packages
+  # immediately, as on main, so they can start before the other CI jobs fill
+  # the runners. Both package jobs build when this classifier is skipped.
   changes:
-    if: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/'))) && !inputs.notes }}
+    if: >-
+      ${{ !inputs.notes && (github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') &&
+      !(startsWith(github.ref, 'refs/heads/wip/release-') &&
+      startsWith(github.event.head_commit.message, 'release(')))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

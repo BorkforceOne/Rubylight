@@ -328,18 +328,23 @@ chmod +x "$2"/configure"""
         changes = jobs['changes']
         self.assertEqual(changes['runs-on'], 'ubuntu-24.04')
         self.assertEqual(changes['permissions'], {'contents': 'read'})
-        self.assertIn("github.event_name == 'pull_request'", changes['if'])
-        self.assertIn("startsWith(github.ref, 'refs/heads/wip/')", changes['if'])
-        self.assertIn("!inputs.notes", changes['if'])
+        # Only a release commit on a full release branch opts out of classifying a WIP push.
+        self.assertEqual(' '.join(changes['if'].split()),
+                         "${{ !inputs.notes && (github.event_name == 'pull_request' || "
+                         "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/') && "
+                         "!(startsWith(github.ref, 'refs/heads/wip/release-') && "
+                         "startsWith(github.event.head_commit.message, 'release(')))) }}")
         self.assertEqual(changes['outputs']['package'], '${{ steps.detect.outputs.package }}')
 
         # test, lint, and web-lint keep exact names and start immediately without waiting on changes.
         for fast_job in ('test', 'lint', 'web-lint'):
             self.assertEqual(jobs[fast_job]['needs'], ['tag', 'gate'], fast_job)
 
-        # windows runs on main, tags, workflow_dispatch, failed changes, or when package == 'true'.
+        # A skipped or failed classifier must start both packages, just as on main.
         windows = jobs['windows']
         self.assertEqual(windows['needs'], ['tag', 'changes'])
+        self.assertEqual(jobs['linux-package']['needs'], windows['needs'])
+        self.assertEqual(jobs['linux-package']['if'], windows['if'])
         for clause in (
             '!cancelled()',
             "needs.tag.result != 'failure'",
