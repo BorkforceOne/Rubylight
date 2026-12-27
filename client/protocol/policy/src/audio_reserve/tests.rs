@@ -559,6 +559,148 @@ fn desktop(name: &str, link: &Link, before: i64, after: i64) -> (Heard, Heard) {
     )
 }
 
+/// 5 ms packets in pairs every 10 ms, with one pause from `pauses_ms` each second: what the pause
+/// holds back arrives at once when it ends.
+fn paused_stream(seconds: i64, pauses_ms: &[i64]) -> Vec<Packet> {
+    let mut random = Random(0x51ed_2b9f_4c8d_1e27);
+    let mut out = Vec::new();
+    let mut held_until = 0i64;
+    for pair in 0..seconds * 100 {
+        let mut at = pair * 10_000 + random.up_to(600);
+        if pair % 100 == 50 {
+            let pause = pauses_ms[((pair / 100) as usize) % pauses_ms.len()] * 1_000;
+            held_until = at + pause;
+        }
+        let at = at.max(held_until);
+        out.push(Packet {
+            at,
+            lost: false,
+            sound: pair * 10_000,
+        });
+        out.push(Packet {
+            at,
+            lost: false,
+            sound: pair * 10_000 + PACKET,
+        });
+    }
+    out
+}
+
+#[test]
+fn repeated_long_pauses_fit_the_reserve_instead_of_concealing() {
+    let packets = paused_stream(40, &[20, 30, 40, 50, 60]);
+    for device in [5_000, 10_000] {
+        let mut learned = Learned::new(device);
+        let heard = play(&mut learned, &packets, device, 0.0, SETTLE_US, None);
+        println!(
+            "pauses 20–60 ms, {:.0} ms device: {} ms missing an hour, {:.1} ms delay, lateness {} ms",
+            device as f64 / 1000.0,
+            heard.missing_ms,
+            heard.delay_ms,
+            f64::from(learned.reserve.lateness_us()) / 1000.0,
+        );
+        assert!(heard.missing_ms < 100.0, "{:?}", (device, heard));
+    }
+    let tv = play(
+        &mut Learned::tv(10_000),
+        &paused_stream(40, &[65, 70, 75]),
+        10_000,
+        0.0,
+        SETTLE_US,
+        None,
+    );
+    assert!(tv.missing_ms < 100.0, "{tv:?}");
+}
+
+/// On-time pairs, with one stop of `stall_us` at `at_us` whose packets arrive all at once.
+fn one_stall(seconds: i64, at_us: i64, stall_us: i64) -> Vec<Packet> {
+    let mut random = Random(0x51ed_2b9f_4c8d_1e27);
+    let mut out = Vec::new();
+    let mut held_until = 0i64;
+    for pair in 0..seconds * 100 {
+        let sched = pair * 10_000 + random.up_to(600);
+        if sched >= at_us && sched < at_us + stall_us {
+            held_until = at_us + stall_us;
+        }
+        let at = sched.max(held_until);
+        out.push(Packet {
+            at,
+            lost: false,
+            sound: pair * 10_000,
+        });
+        out.push(Packet {
+            at,
+            lost: false,
+            sound: pair * 10_000 + PACKET,
+        });
+    }
+    out
+}
+
+#[test]
+fn a_quiet_network_holds_no_more_than_before() {
+    let packets = paused_stream(60, &[0]);
+    for device in [5_000, 10_000] {
+        let mut learned = Learned::new(device);
+        let heard = play(&mut learned, &packets, device, 0.0, SETTLE_US, None);
+        assert_eq!((heard.gaps, heard.jumps, heard.missing_ms), (0.0, 0.0, 0.0));
+        assert!(learned.reserve.long_gaps.is_empty());
+        assert!(learned.reserve.lateness_us() <= COVER_US as u32);
+    }
+}
+
+#[test]
+fn one_long_stall_costs_what_it_did_today() {
+    let packets = one_stall(60, 30_000_000, 200_000);
+    let quiet = play(
+        &mut Learned::new(10_000),
+        &paused_stream(60, &[0]),
+        10_000,
+        0.0,
+        SETTLE_US,
+        None,
+    );
+    let mut learned = Learned::new(10_000);
+    let heard = play(&mut learned, &packets, 10_000, 0.0, SETTLE_US, None);
+    assert!(learned.reserve.long_gaps.is_empty());
+    assert!(learned.reserve.lateness_us() <= COVER_US as u32);
+    assert!(
+        heard.delay_ms <= quiet.delay_ms + 1.0,
+        "{heard:?} {quiet:?}"
+    );
+}
+
+#[test]
+fn pauses_minutes_apart_cost_no_more_than_today() {
+    // 45 ms every three minutes: above the desktop's 35 ms limit, within the TV's 55 ms.
+    let mut pauses = vec![0; 600];
+    for second in [60usize, 240, 420, 590] {
+        pauses[second] = 45;
+    }
+    let packets = paused_stream(600, &pauses);
+    for device in [5_000, 10_000] {
+        let mut learned = Learned::new(device);
+        let heard = play(&mut learned, &packets, device, 0.0, SETTLE_US, None);
+        assert!(learned.reserve.lateness_us() <= COVER_US as u32);
+        let quiet = play(
+            &mut Learned::new(device),
+            &paused_stream(600, &[0]),
+            device,
+            0.0,
+            SETTLE_US,
+            None,
+        );
+        assert!(
+            heard.delay_ms <= quiet.delay_ms + 1.0,
+            "{heard:?} {quiet:?}"
+        );
+    }
+    let mut tv = Learned::tv(10_000);
+    let heard = play(&mut tv, &packets, 10_000, 0.0, SETTLE_US, None);
+    assert!(tv.reserve.lateness_us() <= COVER_SILENT_US as u32);
+    assert!(heard.delay_ms < 70.0, "{heard:?}");
+}
+
 #[test]
 fn a_quiet_network_plays_without_a_gap_and_no_later_than_before() {
     for (before, after) in [(10_000, 10_000), (10_000, 5_000)] {

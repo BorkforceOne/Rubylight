@@ -135,6 +135,77 @@ fn on_time(n: usize) -> (u64, bool) {
     (5 * n as u64 + 1, false)
 }
 
+/// A pause of 20 to 60 ms once a second: the packets held back arrive at once when it ends.
+/// After the first few seconds the reserve covers them, so nothing is concealed in the tail.
+#[test]
+fn repeated_long_pauses_stop_being_concealed() {
+    let pauses = [20u64, 30, 40, 50, 60];
+    let count = 4000;
+    let end = 5 * count as u64;
+    let source = packets(count);
+    let mut playout = playout(480);
+    let mut queued = 0usize;
+    let mut started = false;
+    let mut start = 0u64;
+    let mut released = 0u64;
+    let deliveries: Vec<(u64, Option<&[u8]>)> = source
+        .iter()
+        .enumerate()
+        .map(|(n, packet)| {
+            let sched = 5 * n as u64;
+            let phase = sched % 1000;
+            let pause = pauses[(sched / 1000) as usize % pauses.len()];
+            let at = if (500..500 + pause).contains(&phase) {
+                sched - phase + 500 + pause
+            } else {
+                sched
+            } + 1;
+            released = released.max(at);
+            (released, Some(packet.as_slice()))
+        })
+        .collect();
+    let mut next = deliveries.iter().peekable();
+    let mut pulled = 0usize;
+    let (mut concealed, mut silent) = (0u64, 0usize);
+    for ms in 0..end + 100 {
+        while let Some(&&(at, packet)) = next.peek() {
+            if at > ms {
+                break;
+            }
+            next.next();
+            if let Fed::Play { .. } = playout.packet(packet, queued, ms * 1000) {
+                queued += playout.pcm().len() / 2;
+                if !started {
+                    start = ms;
+                }
+                started = true;
+            }
+        }
+        if started && ms < end && pulled <= (ms - start) as usize * 48 {
+            pulled += 480;
+            playout.taken(ms * 1000);
+            if queued < 480 {
+                queued += playout.starve(480 - queued, ms * 1000).len() / 2;
+            }
+            let played = queued.min(480);
+            if ms >= 15000 {
+                silent += 480 - played;
+            }
+            queued -= played;
+        }
+        let now_concealed = playout.take_concealed();
+        if ms >= 15000 {
+            concealed += now_concealed;
+        }
+    }
+    let reserve_ms = f64::from(playout.reserve.lateness_us()) / 1000.0;
+    assert_eq!(
+        (concealed, silent),
+        (0, 0),
+        "concealed packets, silent samples after 15 s, lateness {reserve_ms} ms"
+    );
+}
+
 #[test]
 fn a_lost_packet_is_concealed_for_its_own_length_only() {
     let source = packets(3);

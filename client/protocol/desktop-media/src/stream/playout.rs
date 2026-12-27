@@ -154,6 +154,12 @@ impl Playout {
             .set_device(frames_to_us(self.sample_rate, device_frames));
     }
 
+    /// "Sound buffer": sound waits at least `floor_us` before the network asks for more.
+    pub fn set_floor_us(&mut self, floor_us: u32) {
+        self.reserve.set_floor_us(floor_us);
+        self.logged_us = self.reserve.lateness_us();
+    }
+
     /// Silences what is put out from the next call on, or stops silencing it.
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
