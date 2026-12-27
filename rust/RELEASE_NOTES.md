@@ -63,6 +63,8 @@ When setting up the PC, keep the suggested username or enter your own. **Forgot 
 
 **Library, input and settings**
 
+- A local Playnite game could stay open after **Quit game**, especially if you chose a different Play action or the game had no install folder. The connector now reports the selected game file. After updating the plugin, fully exit Playnite and open it again.
+- **Quit game** could leave a game running after its launcher exited. Rubylight now recognizes more saved Steam entries and follows directly imported Windows games even when the install folder is missing. It also honors a shutdown timeout saved as text, including zero.
 - Steam and Epic games could remain in the library after uninstalling them with Playnite enabled. A complete sync also removes deleted Playnite games when cleanup is enabled. Partial lists and renamed entries are protected.
 - After you fixed a typo in `apps.json`, the console could still reject a save if the file size and timestamp stayed the same. Saving now checks the file again and preserves unreadable edits.
 - A missing pointer can now reappear even when the mouse hasn’t moved. Rubylight retries a cursor image that didn’t fit in the outgoing queue.

@@ -47,7 +47,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **Quick settings** groups smoothness, picture, sound and controls. In Bitrate, choose Auto, Adjust sooner or Manual. Work shows what this device can do.
 - **Auto** uses recent measurements from this PC and network to choose a starting bitrate. A lower bitrate can reduce stutter and soften fine detail. You can undo an automatic stream tip on Home. After a playback failure, Nightjar can try reconnecting once with simpler video settings for that stream.
 - New Android installs use **HDR Auto** for brighter highlights when the screen and decoder support HDR. This can use more bandwidth. Updates keep your choice.
-- **Control Center** and the wheel share the same actions. Leave keeps the game running. Pause appears on supported PCs. Quit game ends the game.
+- **Control Center** and the wheel share the same actions. Leave keeps the game running. Pause appears on supported PCs. Quit game ends the game. On older Rubylight versions, the desktop player checks which game is running if Home still shows the PC as idle or starting.
 - **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
 

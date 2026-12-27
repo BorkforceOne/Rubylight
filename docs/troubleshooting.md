@@ -401,6 +401,14 @@ On **Games**, check Playnite's plugin status. Use **Install plugin** or **Update
 
 Set **Log level** to **Debug** before reproducing so the log includes `Playnite plugin check` and the launch-pipe details. Send the failure time, installed or portable location, Desktop or Fullscreen mode, and the host log from `Playnite launch prepared` and `Playnite plugin check` through the pipe, startup, fallback or exit messages. Include any `Moonlight session launch failed`, `Playnite library sync failed`, `Playnite startup failed`, `Playnite did not confirm startup` or `Playnite game exit confirmed` lines. If available, include Playnite's `playnite.log` and the matching `%APPDATA%\Sunshine\logs\sunshine_playnite-*.log`.
 
+## Quit game in Nightjar leaves a Playnite game running
+
+Start with the [Playnite plugin checks](#playnite-does-not-launch) above, especially after switching hosts. Fully close Playnite, including its tray icon, and reopen it after updating the plugin. Start a game from its own synced tile or from **Playnite Fullscreen**. Starting it manually inside **Desktop** leaves it under your control.
+
+In Playnite, check the selected **Play** action for a local game. A **File** action should point to the game executable. If the file path is relative, check its working directory. If a launcher starts the game, set the install directory to that game’s own folder. Avoid a shared folder containing other games.
+
+Use **Quit game** on a fresh stream. The host log should show `Playnite started the game` with the expected executable or folder, then `stopping the application` with the game’s name. If the log shows `Playnite CLI fallback requested`, the connector could not confirm the launch. The [shutdown timeout](configuration.md#when-a-playnite-game-closes) only controls how long an identified game gets to close.
+
 ## RTSS does not start, or the game ignores the cap
 
 Open **Settings → Picture → Integrations → Frame limiter** during the affected stream. Record **Configured**, **Active now**, the RTSS detection and running state, and **RTSS folder**. A missing tray icon alone does not show whether the limiter is active. **Active now** says **NVIDIA driver** where RTSS is missing and Rubylight has set the driver's frame limit instead ([its limits](configuration.md#the-nvidia-drivers-limit)). Restart a game that was already open when the stream began. If the game still ignores the limit, install RTSS or set one in the game.

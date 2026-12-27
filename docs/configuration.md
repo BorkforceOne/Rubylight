@@ -1169,6 +1169,10 @@ Open the Control Center in Nightjar or the [Couch menu](#couch-menu) in Moonligh
 
 The device must own the session to leave or restore the PC. **Quit game** also requires [Host control](#host-control-for-a-device) and **Launch apps**. If [Quit game when everyone leaves](#quit-game-when-everyone-leaves) is on, leaving the last stream closes the game. Moonlight’s own **Quit** still stops every stream and closes the game.
 
+If **Quit game** ends the stream but the game stays open, try launching the game directly from its own library tile. A game opened by hand inside **Desktop** belongs to the desktop user. Rubylight leaves it running. For a store or launcher entry, check that its saved install folder points to that game alone. The **App shutdown timeout** gives a tracked game time to close. Setting it to zero cannot make Rubylight identify a game. Start a fresh session after changing the app settings.
+
+If the problem continues, look for `stopping the application` in the host log. Include the app name, the reason and how you started the game when reporting the problem. Omit device IDs and personal paths.
+
 At the end of the grace period, Rubylight restores the PC. The delay is `dd_config_revert_delay` when displays are restored on disconnect, and `dd_paused_virtual_display_timeout_secs` otherwise ([displays](#displays-and-rtss)). The host handles repeated or simultaneous requests once and reports an interrupted session at its next start. See the [native API](native-api.md#session) for session states and errors.
 
 ### Radeon settings with restore
