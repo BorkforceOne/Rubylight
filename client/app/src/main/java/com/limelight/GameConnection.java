@@ -407,6 +407,12 @@ final class GameConnection {
 
     void stopConnection() {
         game.background.stopping();
+        if (game.attemptedConnection && game.decoderRenderer != null
+                && game.videoOutput.keepsLayerOverVideo()) {
+            // Stop feeding the decoder before the layer over the video goes, so a TV whose
+            // firmware has the compositor fault never reconfigures composition under new frames.
+            game.decoderRenderer.prepareForStop();
+        }
         if (game.conn != null) {
             ComputerDetails details = game.conn.getHostDetails();
             if (details != null && details.uuid != null) {

@@ -372,6 +372,8 @@ public class GameTvDisplayCompatibilityTest {
                     game.onResume();
                     assertNotNull("back with the picture", game.videoOutput.compositorHeartbeat);
                     ReflectionHelpers.callInstanceMethod(game.streamConnection, "stopConnection");
+                    assertTrue("frames stop before the TCL layer goes",
+                            (boolean) ReflectionHelpers.getField(game.decoderRenderer, "stopping"));
                     assertNull(game.videoOutput.compositorHeartbeat);
                 }
             }
