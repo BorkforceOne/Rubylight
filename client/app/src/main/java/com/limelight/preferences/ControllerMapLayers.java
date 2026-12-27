@@ -134,6 +134,11 @@ public final class ControllerMapLayers {
         private String uuid() {
             return appUuid == null || appUuid.isEmpty() ? stableId : appUuid;
         }
+
+        private boolean missingUuidEntry(SharedPreferences prefs) {
+            String uuid = uuid();
+            return game && uuid != null && !uuid.isEmpty() && !prefs.contains(pcUuid + "/uuid:" + uuid);
+        }
     }
 
     /** What a controller model plays with, and which layer says so for each control one of them names. */
@@ -293,14 +298,62 @@ public final class ControllerMapLayers {
         store(context, scope, new JSONObject());
     }
 
-    /** All of the scope's own remaps, for {@link #restore}. */
-    static String snapshot(Context context, Scope scope) {
-        return models(context, scope).toString();
+    /** A number that already points to a UUID has no independent remaps to adopt. */
+    private static boolean unclaimed(Scope scope, Map.Entry<String, ?> entry) {
+        return entry.getKey().startsWith(scope.pcUuid + "/id:") && entry.getValue() instanceof String
+                && !read((String) entry.getValue()).has("uuid");
     }
 
-    /** Puts back what {@link #snapshot} took, and nothing else. */
+    /** A previous cover may still have remaps under its number alone. Only a reset needs to check this. */
+    static boolean mayReturn(Context context, Scope scope) {
+        SharedPreferences prefs = prefs(context);
+        if (scope == null || !scope.missingUuidEntry(prefs)) return false;
+        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            if (unclaimed(scope, entry)) return true;
+        }
+        return false;
+    }
+
+    /** Preserve absent entries, reset markers and the number's alias through Discard, including offline edits. */
+    static String snapshot(Context context, Scope scope) {
+        SharedPreferences prefs = prefs(context);
+        scope = scope.resolved(prefs);
+        JSONObject entries = new JSONObject();
+        try {
+            List<String> keys = scope.game ? AppStreamSettings.keys(scope.pcUuid, scope.uuid(), scope.appId)
+                    : Collections.singletonList(scope.pcUuid);
+            for (String key : keys) {
+                entries.put(key, prefs.contains(key) ? prefs.getString(key, null) : JSONObject.NULL);
+            }
+            // The old cover can return while the editor is open. Adoption then replaces its number with an alias.
+            if (scope.missingUuidEntry(prefs)) {
+                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    if (unclaimed(scope, entry)) entries.put(entry.getKey(), entry.getValue());
+                }
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        return entries.toString();
+    }
+
+    /** Restore a previous cover's number only if this game adopted it in the meantime. */
     static void restore(Context context, Scope scope, String snapshot) {
-        store(context, scope, read(snapshot));
+        SharedPreferences prefs = prefs(context);
+        SharedPreferences.Editor editor = prefs.edit();
+        JSONObject entries = read(snapshot);
+        for (String key : keys(entries)) {
+            if (key.startsWith(scope.pcUuid + "/id:")) {
+                // A number reassigned to another game while editing must keep its new owner.
+                String owner = read(prefs.getString(key, null)).optString("uuid", "");
+                if (owner.isEmpty() ? !key.equals(scope.pcUuid + "/id:" + scope.appId)
+                        : !entries.has(scope.pcUuid + "/uuid:" + owner)) continue;
+            }
+            if (entries.isNull(key)) editor.remove(key);
+            else editor.putString(key, entries.optString(key));
+        }
+        editor.apply();
+        ClientBackupManager.scheduleAutoSyncIfEnabled(context);
     }
 
     /** A number can be reused. Let numeric shortcuts follow a UUID without making its remaps adoptable by another game. */
@@ -331,7 +384,7 @@ public final class ControllerMapLayers {
         if (key == null) return;
         boolean identified = scope.game && uuid != null && !uuid.isEmpty();
         // Remember a reset UUID so adoptIdOnly cannot bring back an old ID's remaps after a cover change.
-        if (models.length() != 0 || identified && prefs.contains(key)) editor.putString(key, models.toString());
+        if (models.length() != 0 || identified) editor.putString(key, models.toString());
         else editor.remove(key);
         if (identified && scope.appId > 0) {
             String id = scope.pcUuid + "/id:" + scope.appId;

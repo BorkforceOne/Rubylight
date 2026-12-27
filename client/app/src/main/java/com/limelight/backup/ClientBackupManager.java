@@ -148,7 +148,7 @@ public final class ClientBackupManager {
             TYPES_READ_AT_START.put(key, "b");
         }
         for (String store : new String[] {"HostStreamProfiles", "AppStreamSettings", "LowerBitrate", "AdaptiveQuality",
-                "HostDisplayChoices", "ControllerButtonMaps", "ControllerAxisMaps",
+                "HostDisplayChoices", "ControllerButtonMaps", "ControllerAxisMaps", "ControllerMapLayers",
                 GamepadStickCalibration.PREFS_NAME}) {
             STORE_TYPES.put(store, "s");
         }

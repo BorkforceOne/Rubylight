@@ -117,10 +117,7 @@ final class AppViewMenu {
         if (LaunchPolicy.offersQuitOnLeave(canLaunch, selectedApp.app.getControl(), selectedApp.app.getRole())) {
             addQuitOnLeaveAction(sheet, selectedApp);
         }
-        if (selectedApp.app.getControl() == NvApp.Control.NONE) {
-            addGameSettingsAction(sheet, selectedApp);
-            addControllerAction(sheet, selectedApp);
-        } else if (selectedApp.app.getControl() == NvApp.Control.MONITOR ||
+        if (selectedApp.app.getControl() == NvApp.Control.NONE || selectedApp.app.getControl() == NvApp.Control.MONITOR ||
                 (selectedApp.app.getControl() == NvApp.Control.RESUME && selectedApp.app.getRole() == NvApp.Role.REMOTE_MONITOR)) {
             addGameSettingsAction(sheet, selectedApp);
             addControllerAction(sheet, selectedApp);
@@ -254,9 +251,16 @@ final class AppViewMenu {
     }
 
     private void showGameSettings(AppView.AppObject app, String focusKey) {
-        HostStreamSettings.showGame(view, view.uuidString, view.getIntent().getStringExtra(AppView.NAME_EXTRA),
-                AppStreamSettings.profileUuid(app.app), AppStreamSettings.profileId(app.app),
-                app.app.getRole() == NvApp.Role.REMOTE_MONITOR ? view.getString(R.string.stream_monitor_title) : app.app.getAppName(), focusKey);
+        String host = view.getIntent().getStringExtra(AppView.NAME_EXTRA);
+        String uuid = AppStreamSettings.profileUuid(app.app);
+        String stableId = AppStreamSettings.profileStableId(app.app);
+        int id = AppStreamSettings.profileId(app.app);
+        if (uuid.isEmpty() && !stableId.isEmpty()) {
+            HostStreamSettings.showLibraryGame(view, view.uuidString, host, stableId, id, app.app.getAppName(), focusKey);
+        } else {
+            HostStreamSettings.showGame(view, view.uuidString, host, uuid, id,
+                    app.app.getRole() == NvApp.Role.REMOTE_MONITOR ? view.getString(R.string.stream_monitor_title) : app.app.getAppName(), focusKey);
+        }
     }
 
     /**

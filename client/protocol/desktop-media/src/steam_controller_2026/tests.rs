@@ -4296,3 +4296,90 @@ fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
         "Guide release after fresh gameplay pad click must preserve the legitimate pad click"
     );
 }
+
+/// The controller's mapping changes what the PC gets and hears of, never what the trackpads, grip
+/// touches and the launcher see.
+#[test]
+fn sc26_plays_with_its_mapping() {
+    use crate::gamepad_types::{CTYPE_XBOX, DeadZones, Mapping, PadSettings};
+    use nightjar_core::input::packets::button;
+    use nightjar_policy::sc26_hid::InputReport;
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-2")],
+        ..Default::default()
+    }));
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state)));
+    mgr.scan(&Registry::new(), &[], false, 16, true);
+    let sc = &mut mgr.controllers_mut()[0];
+    let apply = |sc: &Sc26Controller, mut report: InputReport| {
+        sc.map_input(&mut report);
+        report
+    };
+
+    let mut mapping = Mapping::default();
+    mapping.buttons[16] = Some(button::A);
+    mapping.buttons[17] = Some(button::TOUCHPAD);
+    mapping.buttons[18] = Some(0);
+    sc.mapping = mapping.clone();
+    sc.settings = true.into();
+    let (kind, _, sent) = sc.arrival_spec(0, true);
+    assert_eq!(kind, LI_CTYPE_STEAM);
+    assert_eq!(sent & button::TOUCHPAD, button::TOUCHPAD);
+    assert_eq!(
+        sent & (button::PADDLE1 | button::PADDLE2 | button::PADDLE3),
+        0
+    );
+    assert_eq!(sent & LEFT_GRIP_TOUCH_FLAG, LEFT_GRIP_TOUCH_FLAG);
+
+    let report = InputReport {
+        buttons: button::PADDLE1
+            | button::PADDLE2
+            | button::PADDLE3
+            | button::PADDLE4
+            | button::X
+            | LEFT_GRIP_TOUCH_FLAG,
+        left_trigger: 1,
+        right_trigger: 200,
+        left_stick: (i16::MIN, i16::MIN),
+        right_stick: (100, -7),
+        ..Default::default()
+    };
+    let got = apply(sc, report);
+    let expected =
+        button::A | button::TOUCHPAD | button::PADDLE4 | button::Y | LEFT_GRIP_TOUCH_FLAG;
+    assert_eq!(got.buttons, expected);
+    let untouched = InputReport {
+        buttons: report.buttons,
+        ..got
+    };
+    // Y turns around for the mapping and back, which has no -32768: its end is sent as -32767.
+    let report = InputReport {
+        left_stick: (i16::MIN, -i16::MAX),
+        ..report
+    };
+    assert_eq!(untouched, report, "sticks and triggers nothing maps");
+
+    mapping.axes = [3, 4, 1, 2, 6, 5];
+    mapping.connect_as = CTYPE_XBOX;
+    sc.mapping = mapping;
+    sc.settings = PadSettings::default();
+    assert_eq!(sc.arrival_spec(0, true).0, CTYPE_XBOX);
+    let got = apply(sc, report);
+    assert_eq!((got.left_trigger, got.right_trigger), (200, 1));
+    assert_eq!(got.left_stick, (100, -7));
+    for v in 0..=255 {
+        let report = InputReport {
+            left_trigger: v,
+            ..Default::default()
+        };
+        assert_eq!(apply(sc, report).right_trigger, v);
+    }
+    let zones = DeadZones {
+        stick: 50,
+        ..Default::default()
+    };
+    sc.mapping = Mapping::default();
+    sc.settings.dead_zones = zones;
+    assert_eq!(apply(sc, report).right_stick, (0, 0));
+}

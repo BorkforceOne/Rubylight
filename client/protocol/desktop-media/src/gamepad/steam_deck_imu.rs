@@ -1077,6 +1077,24 @@ pub(super) struct DeckSearch {
     worker: JoinHandle<Option<PathBuf>>,
 }
 
+impl DeckSearch {
+    /// Keeps the PC's newest rate for the pad this search is for.
+    pub(super) fn update_rate(&mut self, pad: SDL_JoystickID, slot: usize, rate: u16) {
+        if self.candidate.0 == pad {
+            self.rates[slot] = rate;
+        }
+    }
+}
+
+/// Takes the accelerometer's and the gyroscope's rates the PC asked for during a search.
+fn start_motion(imu: &mut DeckImu, sent: &[Cell<u16>; 2], rates: [u16; 2]) {
+    let kinds = [motion_type::ACCEL, motion_type::GYRO];
+    for ((kind, sent), rate) in kinds.into_iter().zip(sent).zip(rates) {
+        imu.set_rate(kind, rate, None);
+        sent.set(rate);
+    }
+}
+
 impl Gamepads {
     pub(super) fn refresh_deck_imu(&mut self) {
         // A hotplug or a mapping change can make the reader available again.
@@ -1244,6 +1262,15 @@ impl Gamepads {
         }) else {
             return;
         };
+        // A remapped grip had the Deck read meanwhile: that reader sends the motion too.
+        let pad = &mut self.pads[pad_idx];
+        if let Some(imu) = &mut pad.deck_imu {
+            if rates != [0; 2] {
+                imu.set_host_requested(true);
+                start_motion(imu, &pad.motion_rates, rates);
+            }
+            return;
+        }
         if rates == [0; 2]
             || self.pads.iter().any(|p| {
                 p.deck_imu.is_some()
@@ -1279,13 +1306,7 @@ impl Gamepads {
             forced_ctype,
         );
         imu.set_sending(sending);
-        for (slot, kind) in [motion_type::ACCEL, motion_type::GYRO]
-            .into_iter()
-            .enumerate()
-        {
-            imu.set_rate(kind, rates[slot], None);
-            pad.motion_rates[slot].set(rates[slot]);
-        }
+        start_motion(&mut imu, &pad.motion_rates, rates);
         pad.deck_imu = Some(imu);
     }
 

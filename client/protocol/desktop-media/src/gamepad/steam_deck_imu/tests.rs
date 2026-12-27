@@ -718,6 +718,68 @@ fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
     }
 }
 
+/// A remapped grip has the Deck read while the search for its motion still runs. What the PC asks
+/// of that reader meanwhile stands when the search ends.
+#[test]
+fn a_finished_search_keeps_the_rates_asked_of_a_grips_reader_since() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Steam Virtual Gamepad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        // What the PC asks for once the reader is there, and the rates that then hold.
+        for (asked, expected) in [
+            (vec![(motion_type::GYRO, 50)], [100, 50]),
+            (vec![(motion_type::GYRO, 0)], [100, 0]),
+            (
+                vec![(motion_type::ACCEL, 0), (motion_type::GYRO, 0)],
+                [0, 0],
+            ),
+            (vec![], [100, 200]),
+        ] {
+            let mut pads = Gamepads::default();
+            pads.configure(&crate::config::Settings::default());
+            pads.added(id).unwrap();
+            let (send, wait) = std::sync::mpsc::channel::<()>();
+            let probe = move || {
+                let _ = wait.recv_timeout(Duration::from_secs(2));
+                Some(PathBuf::from("test-deck-hidraw"))
+            };
+            assert!(pads.request_deck_motion_with(0, 1, 200, probe));
+            assert!(pads.request_deck_motion_with(0, 0, 100, || panic!("duplicate probe")));
+            pads.pads[0].deck_imu = Some(DeckImu::new(PathBuf::from("test-deck-hidraw")));
+            for (kind, rate) in asked {
+                pads.set_motion(0, kind, rate, None);
+            }
+            send.send(()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while pads.deck_search.is_some() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+                pads.finish_deck_search();
+            }
+            let shared = &pads.pads[0].deck_imu.as_ref().unwrap().shared;
+            let read = [&shared.accel_rate_hz, &shared.gyro_rate_hz];
+            assert_eq!(read.map(|rate| rate.load(Ordering::Acquire)), expected);
+            let known = pads.pads[0].motion_rates.each_ref().map(Cell::get);
+            assert_eq!(known, expected);
+            pads.close_all();
+        }
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
 #[test]
 fn extra_buttons_preserve_brief_taps_wake_loop_and_cancel_gen_resets_touches() {
     let imu = DeckImu::new(PathBuf::from("test-deck-hidraw"));
@@ -977,4 +1039,110 @@ fn a_reader_that_lost_its_device_waits_before_discovering_it_again() {
     imu.retry_at = Some(now + DECK_IMU_PROBE_BACKOFF);
     imu.stop();
     assert!(imu.reader_due(now), "a new stream starts immediately");
+}
+
+/// A game remaps one back grip of the Deck and nothing else does: its stream alone starts the
+/// Deck's own reader, whose reports reach the PC as the remapped button. On Linux the reports come
+/// through the calls that read the real hidraw node, here a named pipe in its place.
+#[test]
+fn a_games_grip_remap_reads_the_deck_only_for_its_stream() {
+    use crate::controller_layers::{ControlLayer, MappingLayers};
+    use nightjar_policy::controller::map_layers::Target;
+    const PADDLE4: usize = 19;
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Steam Virtual Gamepad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let read = |pads: &mut Gamepads| {
+            pads.deck_imu_probe.reset();
+            pads.refresh_deck_imu_with(Instant::now(), || Some(PathBuf::from("test-deck-hidraw")));
+            pads.pads[0].has_deck_imu()
+        };
+        assert!(!read(&mut pads), "nothing is remapped");
+
+        let mut layer = ControlLayer::default();
+        layer.set_button(PADDLE4, Some(Target::To(i64::from(button::X))));
+        let game = std::collections::BTreeMap::from([(pads.pads[0].key.clone(), layer)]);
+        pads.set_layers(MappingLayers {
+            game,
+            ..Default::default()
+        });
+        assert!(read(&mut pads), "the game's remap needs the grips");
+        pads.set_deck_imu_sending(true);
+        {
+            let imu = pads.pads[0].deck_imu.as_ref().unwrap();
+            assert!(imu.wants_reader());
+            let (mut ag, mut gg) = (RateGate::default(), RateGate::default());
+            let mut touches = DeckTouchTracker::default();
+            // After the pause every reader starts with, which a grip held before does not outlast.
+            let now = now_us() + 1_000;
+            let low = DECK_BTN_L_L5 | DECK_BTN_L_R5 | DECK_BTN_L_RIGHT_PAD_CLICK;
+            let high = DECK_BTN_H_L4 | DECK_BTN_H_R4;
+            let packet = full_deck_packet(low, high, (0, 0, 0), (0, 0, 0), [0; 3], [0; 3]);
+            for report in deck_reports(&packet) {
+                imu.shared
+                    .prepare_hid(&report, now, &mut ag, &mut gg, &mut touches);
+            }
+            let states = imu.step_extra(now_us() + 1_000 + grips::HOLD_US);
+            assert_eq!(states, [button::PADDLE4], "no other grip, no trackpad");
+            let sent = pads.pads[0].report_with_extra(states[0]).buttons;
+            assert_eq!(sent, button::X);
+        }
+
+        pads.set_layers(MappingLayers::default());
+        assert!(!pads.pads[0].has_deck_imu(), "the stream's end stops it");
+        assert!(!read(&mut pads));
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn deck_reports(packet: &[u8]) -> Vec<Vec<u8>> {
+    vec![packet.to_vec()]
+}
+
+/// `packet` as the reader's own open, poll and read hand it over.
+#[cfg(target_os = "linux")]
+fn deck_reports(packet: &[u8]) -> Vec<Vec<u8>> {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+        "nightjar-deck-{}-{}",
+        std::process::id(),
+        now_us()
+    ));
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is NUL-terminated.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let fd = open_readonly(&path).expect("opens without a writer, as it never blocks");
+    let mut deck = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let (mut buf, mut reports) = ([0u8; 128], Vec::new());
+    let mut take = |reports: &mut Vec<Vec<u8>>| {
+        poll_and_drain(&fd, 0, &mut buf, |report| {
+            reports.push(report.to_vec());
+            false
+        })
+    };
+    assert_eq!(take(&mut reports), Some(false), "nothing to read yet");
+    deck.write_all(packet).unwrap();
+    assert_eq!(take(&mut reports), Some(false));
+    drop(deck);
+    assert_eq!(take(&mut reports), None, "the Deck went away");
+    std::fs::remove_file(&path).unwrap();
+    reports
 }

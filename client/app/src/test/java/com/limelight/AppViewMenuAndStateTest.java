@@ -82,7 +82,9 @@ public class AppViewMenuAndStateTest {
             ReflectionHelpers.setField(activity, "uuidString", "menu-host");
             ReflectionHelpers.setField(activity, "appGridAdapter", new AppGridAdapter(activity, computer, "u", false));
             AppViewMenu menu = ReflectionHelpers.getField(activity, "viewMenu");
-            menu.showAppMenu(new AppView.AppObject(new NvApp("Halo", 101, false)), new View(activity));
+            NvApp target = new NvApp("Halo", 101, false);
+            target.setStableId("halo-install");
+            menu.showAppMenu(new AppView.AppObject(target), new View(activity));
             ActionSheet sheet = ReflectionHelpers.getField(menu, "activeSheet");
             java.util.ArrayList<View> rows = new java.util.ArrayList<>();
             sheet.getWindow().getDecorView().findViewsWithText(rows, activity.getString(R.string.settings_section_controller),
@@ -97,6 +99,7 @@ public class AppViewMenuAndStateTest {
             assertEquals("GAME", next.getStringExtra("mode"));
             assertEquals("menu-host", next.getStringExtra("host_uuid"));
             assertEquals(101, next.getIntExtra("app_id", -1));
+            assertEquals("halo-install", next.getStringExtra("app_stable_id"));
             assertEquals("emulated_controller", next.getStringExtra("focus_key"));
 
             // Resume stands for whichever game runs: nothing to set up, and never the main settings.

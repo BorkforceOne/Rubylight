@@ -92,7 +92,7 @@ final class GameDetailRows {
         show(settings, configurable);
         settings.setOnClickListener(view -> openSettings.accept(null));
         StreamProfileSummary summary = StreamProfileSummary.of(activity, computer, m.source != null ? m.source.appUuid : null,
-                m.source != null ? m.source.stableId() : null, m.appId);
+                activity.listedUuid, m.appId);
         String values = join(summary.layersOrMain(activity), summary.values);
         line(settings, values);
         settings.setContentDescription(join(text(R.string.game_settings_action), values));

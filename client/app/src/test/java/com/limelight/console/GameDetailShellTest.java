@@ -618,6 +618,8 @@ public class GameDetailShellTest {
         try {
             Detail page = loaded(controller);
             page.listedUuid = "T-PORTAL";
+            context.getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE).edit()
+                    .putString("tower/uuid:T-PORTAL", "{\"pad\":{\"b96\":0}}").commit();
             com.limelight.preferences.AppQuitOnLeave.setEnabled(page, "tower", "T-PORTAL", 99, true);
             page.render(model, launches);
             com.google.android.material.materialswitch.MaterialSwitch toggle =
@@ -629,7 +631,12 @@ public class GameDetailShellTest {
             assertTrue(com.limelight.preferences.AppQuitOnLeave.isEnabled(page, "tower", "T-PORTAL", 11));
             assertTrue(page.findViewById(R.id.detail_profile).performClick());
             assertEquals("T-PORTAL", shadowOf(page).getNextStartedActivity().getStringExtra("app_stable_id"));
+            View controls = page.findViewById(R.id.detail_controller);
+            assertEquals(page.getString(R.string.game_uses_overrides), line(controls));
+            assertTrue(controls.performClick());
+            assertEquals("T-PORTAL", shadowOf(page).getNextStartedActivity().getStringExtra("app_stable_id"));
         } finally {
+            context.getSharedPreferences("ControllerMapLayers", Context.MODE_PRIVATE).edit().clear().commit();
             context.getSharedPreferences("AppQuitOnLeave", Context.MODE_PRIVATE).edit().clear().commit();
             controller.pause().stop().destroy();
         }

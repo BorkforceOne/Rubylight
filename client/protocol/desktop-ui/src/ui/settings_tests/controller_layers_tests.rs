@@ -431,3 +431,24 @@ fn a_pressed_paddle_finds_its_row() {
         assert!(focused(&f, "Paddle 2"), "scope {scope}");
     }
 }
+
+#[test]
+fn a_paddle_cannot_move_focus_until_the_controller_test_releases_the_pad() {
+    let (mut f, held) = with_paddles();
+    let pads = f.pads.clone();
+    f.l.go(Screen::Settings);
+    f.l.open_controllers(ControllerScope::Main, &pads);
+    f.settle();
+    f.l.controller_test.start();
+    f.l.controller_test.finish();
+    held.store(1 << PADDLE1, Ordering::Relaxed);
+    f.frame(Vec::new());
+    assert!(f.l.controllers_captured());
+    assert!(!focus_in_row(&f, "Paddle 1"));
+    held.store(0, Ordering::Relaxed);
+    f.settle();
+    assert!(!f.l.controllers_captured());
+    held.store(1 << PADDLE1, Ordering::Relaxed);
+    f.settle();
+    assert!(focus_in_row(&f, "Paddle 1"));
+}
