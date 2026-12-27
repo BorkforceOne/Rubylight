@@ -37,7 +37,6 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
 - **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
 - **Browse games on TV.** In Games and All games, press Back to jump to the top and again to leave. Apple TV and LG TVs keep the selected row in view, show game names below the covers and scroll the top bar away to make room. On Home you can switch between Grid and List.
-
 - **HDR on Apple TV.** Turn on **Match Dynamic Range** or choose **4K HDR** on Apple TV. With only **Match Frame Rate** enabled, Nightjar may report HDR while the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR.
 
 ### Fixes
@@ -50,6 +49,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **TV menus and playback**
 
+- On Android TV and handhelds, Home could open without a visible selection. Nightjar now waits for the Play button to appear and leaves the selection alone if you’ve already moved it.
 - On Apple TV, **A** on a controller or **Select** on the remote now advances HDR calibration. Hold **Select** to reset the current step.
 - On older LG TVs, video could stay frozen while audio continued. If the decoder refuses pictures for five seconds, Nightjar now tries to restart it once. If playback still stalls, Nightjar ends the stream so you can reconnect.
 - On Apple TV and LG TVs, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
