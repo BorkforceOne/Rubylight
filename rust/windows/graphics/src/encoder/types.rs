@@ -94,8 +94,9 @@ pub(super) fn nvenc_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error
     if let Some(size) = size_failed(&error, "NVENC", adapter) {
         return size;
     }
+    // Still a [`NotOnThisGpu`], so that the startup check can tell it from a driver at fault.
     if let Some(missing) = error.downcast_ref::<NotOnThisGpu>() {
-        return anyhow::anyhow!("NVENC could not start on {adapter}: {missing}");
+        return NotOnThisGpu(format!("NVENC could not start on {adapter}: {missing}")).into();
     }
     // The cause names the apps holding the sessions; a driver update or
     // signing in frees none.
