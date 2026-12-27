@@ -104,6 +104,23 @@ impl Launcher {
         apps: &Arc<Vec<App>>,
         commands: &mut Vec<Command>,
     ) {
+        // A TV keeps captions even when the heading scrolls away. If the heading and a full
+        // row would no longer fit together, try one more column before scrolling the page.
+        // Measure from the start of the page, independent of scrolling and the pairing card.
+        let mut grid = CoverGrid::on(ui, self.grid_cover(ui.ctx()));
+        if self.tv {
+            let above = ui.cursor().top() - ui.max_rect().top();
+            let caption = Caption { lines: 2 };
+            let room = frame::page_rect(ui.ctx()).height() - above - caption.height() - space::S;
+            if cover_height(grid.width) > room {
+                let width = (ui.available_width() - POSTER_GAP * grid.columns as f32)
+                    / (grid.columns + 1) as f32;
+                let next = CoverGrid::on(ui, width.floor().max(1.0));
+                if next.columns == grid.columns + 1 && cover_height(next.width) <= room {
+                    grid = next;
+                }
+            }
+        }
         // The first pairing opens this page: here is where its player reads that they can start.
         if self.settings.setup_card_host == Some(host.id) && self.setup_card(ui, view) {
             commands.push(Command::SaveSettings);
@@ -118,7 +135,6 @@ impl Launcher {
                 standing(host, app, running == Some(app.id), hidden)
             })
             .collect();
-        let grid = CoverGrid::on(ui, self.grid_cover(ui.ctx()));
         let default = self.focus_screen.then(|| {
             running
                 .and_then(|id| shown.iter().position(|app| app.id == id))

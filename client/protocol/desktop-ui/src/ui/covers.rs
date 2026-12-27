@@ -46,7 +46,6 @@ impl CoverGrid {
     pub(super) fn of(form: Form, room: f32, least: f32) -> Self {
         let (gap, row_gap) = match form {
             Form::Phone => (12.0, 16.0),
-            // No names stand under the covers there.
             Form::Tv => (POSTER_GAP, POSTER_GAP),
             Form::Handheld | Form::Desktop => (POSTER_GAP, GRID_ROW_GAP),
         };
