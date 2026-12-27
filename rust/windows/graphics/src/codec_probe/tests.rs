@@ -32,8 +32,7 @@ fn the_selected_stream_preset_reaches_probe_and_card_check_encoders() {
         options.get("stream_preset").map(String::as_str),
         Some("reference")
     );
-    let mut probe = Config::default();
-    probe.values = options;
+    let probe = Config { values: options };
     let tuning =
         butterpollo_media_policy::nvenc::Tuning::new(&probe, &Negotiated::default()).unwrap();
     assert_eq!(tuning.vbv_increase, 400);
