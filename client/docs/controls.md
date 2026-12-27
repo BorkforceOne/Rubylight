@@ -148,7 +148,7 @@ Other controllers with GameSir's vendor number (`3537`) and the same kind of sec
 
 #### Steam Controller (2026)
 
-Nightjar can read a **Steam Controller (2026)** directly over USB (`28de:1302`) and its wireless puck (`28de:1304`) on both Android and desktop, forwarding dual capacitive trackpads, back grips, stick touch, gyro/accelerometer, firmware attributes, and host haptics and settings (`0x5504`, `0x5505`), while yielding cleanly when the controller or puck is forwarded over USB.
+Nightjar reads the **Steam Controller (2026)** directly over USB (`28de:1302`) and the wireless puck (`28de:1304`) on Android and desktop. On desktop it also reads the **Steam Machine’s built-in receiver** (`28de:1305`). Both receivers have one interface per paired controller. Nightjar forwards both trackpads, back grips, stick touch, gyro, accelerometer and firmware attributes, and returns haptics and settings from the PC (`0x5504`, `0x5505`). It releases the controller or receiver when you forward it over USB.
 
 Nightjar reserves the controller's mouse and keyboard mode, gyro mode, Steam watchdog, wireless report format and trackpad click pressures on every connection. It forwards other settings from the PC. After a reset, Nightjar restores gamepad mode and the requested gyro mode. It refreshes gamepad mode every second and keeps the gyro on while the PC requests motion. Android filters duplicate mouse and keyboard events when Nightjar drives all attached controllers of that model.
 
@@ -160,14 +160,15 @@ To try native controls, quit Nightjar and open it in Desktop Mode with Steam clo
 
 If Steam Input is also active, presses can register twice or reach the game while a Steam menu is open. Other Steam virtual gamepads can disappear from Nightjar while the direct controller is active. Remove the option and restart to undo it.
 
-In **Settings → Controller → Test controller**, press L4, R4, L5 and R5 without assigning them to other buttons. A directly connected puck appears as **Steam Controller (Wireless Puck)** in the controller list. The desktop test shows button presses, sticks and triggers. Check both trackpads and the gyro in a streamed game with **Motion controls** on and a game or Steam Input layout on the PC that uses them.
+In **Settings → Controller → Test controller**, press L4, R4, L5 and R5 without assigning them to other buttons. Both receivers appear as **Steam Controller (Wireless Puck)** once a controller connects. On a Steam Machine, look for `28de:1305, type steam, read by Nightjar's own driver` in the log. If it says `read by the system's driver`, Nightjar is getting the system gamepad instead. The desktop test shows button presses, sticks and triggers. Check both trackpads and the gyro in a streamed game with **Motion controls** on and a game or Steam Input layout on the PC that uses them.
 
-On Linux, direct Steam Controller (2026) access needs read/write permission on the controller's `/dev/hidraw*` nodes (USB `28de:1302`, Bluetooth LE `28de:1303`, and wireless puck `28de:1304`). The `.deb` and `.rpm` packages install `/usr/lib/udev/rules.d/70-nightjar-steam-controller.rules` with `TAG+="uaccess"` for desktop sessions and `GROUP="input"`, `MODE="0660"` for headless `--kms` setups without a logind seat (add your user to the `input` group and log back in, then replug the controller). For the AppImage, tarball, or Flatpak (which cannot install host udev rules), save the rule to `/etc/udev/rules.d/70-nightjar-steam-controller.rules`:
+On Linux, direct Steam Controller (2026) access needs read/write permission on the controller's `/dev/hidraw*` nodes (USB `28de:1302`, Bluetooth LE `28de:1303`, wireless puck `28de:1304` or built-in receiver `28de:1305`). The `.deb` and `.rpm` packages install `/usr/lib/udev/rules.d/70-nightjar-steam-controller.rules` with `TAG+="uaccess"` for desktop sessions and `GROUP="input"`, `MODE="0660"` for headless `--kms` setups without a logind seat (add your user to the `input` group and log back in, then replug the controller). The AppImage, tarball and Flatpak cannot install host udev rules. If access is denied, save just the line for your device in `/etc/udev/rules.d/70-nightjar-steam-controller.rules`.
 
 ```udev
 KERNEL=="hidraw*", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1302", MODE="0660", GROUP="input", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*:28DE:1303.*", MODE="0660", GROUP="input", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="28de", ATTRS{idProduct}=="1304", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="hidraw*", ENV{DEVPATH}=="*/0003:28DE:1305.*/hidraw/*", ATTRS{bInterfaceNumber}=="0[2-5]", MODE="0660", GROUP="input", TAG+="uaccess"
 ```
 
 Then run `sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change` (or replug the controller or puck). Without access, Nightjar shows a notice naming the `/dev/hidraw*` device instead of silently leaving the controller in lizard mode.

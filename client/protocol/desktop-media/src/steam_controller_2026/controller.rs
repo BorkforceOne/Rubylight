@@ -33,7 +33,7 @@ pub(crate) struct Sc26Controller {
     pub(crate) index: u8,
     pub(crate) sent_as: u8,
     /// `true` while the controller behind this handle sends state reports, over the cable
-    /// (`0x1302`), Bluetooth (`0x1303`) or a wireless puck (`0x1304`); `false` for a handle
+    /// (`0x1302`), Bluetooth (`0x1303`) or a receiver (`0x1304` or `0x1305`); `false` for a handle
     /// nothing reports on: an idle puck, a sleeping Bluetooth controller, one that fell silent.
     pub(crate) linked: bool,
     pub(crate) refused: bool,

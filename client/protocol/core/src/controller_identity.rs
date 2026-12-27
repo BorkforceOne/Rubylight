@@ -50,6 +50,8 @@ pub const STEAM_CONTROLLER_2026_USB: u16 = 0x1302;
 pub const STEAM_CONTROLLER_2026_BLE: u16 = 0x1303;
 /// The Steam Controller (2026)'s 2.4 GHz wireless puck USB product ID.
 pub const STEAM_CONTROLLER_2026_PUCK: u16 = 0x1304;
+/// Steam Machine's built-in Steam Controller (2026) wireless receiver.
+pub const STEAM_CONTROLLER_2026_NEREID: u16 = 0x1305;
 /// Controller numbers the protocol has.
 const MAX_CONTROLLERS: u8 = 16;
 
@@ -83,7 +85,7 @@ impl ControllerIdentity {
         is_steam_deck(self.vendor, self.product)
     }
 
-    /// Whether this is a physical Steam Controller (2026) over USB, BLE, or its wireless puck.
+    /// Whether this is a physical Steam Controller (2026) over USB, BLE, or a wireless receiver.
     pub fn is_steam_controller_2026(&self) -> bool {
         is_steam_controller_2026(self.vendor, self.product)
     }
@@ -143,12 +145,15 @@ pub fn is_steam_deck(vendor: u16, product: u16) -> bool {
 }
 
 /// Whether USB `vendor` and `product` are a physical Steam Controller (2026)
-/// over USB (`0x1302`), Bluetooth LE (`0x1303`), or its 2.4 GHz wireless puck (`0x1304`).
-pub fn is_steam_controller_2026(vendor: u16, product: u16) -> bool {
+/// over USB, Bluetooth LE, the wireless puck or the Steam Machine receiver.
+pub const fn is_steam_controller_2026(vendor: u16, product: u16) -> bool {
     vendor == VALVE
         && matches!(
             product,
-            STEAM_CONTROLLER_2026_USB | STEAM_CONTROLLER_2026_BLE | STEAM_CONTROLLER_2026_PUCK
+            STEAM_CONTROLLER_2026_USB
+                | STEAM_CONTROLLER_2026_BLE
+                | STEAM_CONTROLLER_2026_PUCK
+                | STEAM_CONTROLLER_2026_NEREID
         )
 }
 
@@ -189,6 +194,7 @@ mod tests {
             STEAM_CONTROLLER_2026_USB,
             STEAM_CONTROLLER_2026_BLE,
             STEAM_CONTROLLER_2026_PUCK,
+            0x1305, // Steam Machine receiver
         ] {
             let sc26 = ControllerIdentity {
                 controller: 0,
@@ -203,6 +209,7 @@ mod tests {
             (VALVE, 0x1102),
             (VALVE, 0x1142),
             (0x054C, STEAM_CONTROLLER_2026_PUCK),
+            (0x054C, 0x1305),
             (NINTENDO, STEAM_DECK),
         ] {
             assert!(!is_steam_controller_2026(vendor, product));

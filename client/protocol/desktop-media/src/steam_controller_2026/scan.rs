@@ -94,7 +94,7 @@ impl Sc26Manager {
                 }
                 None => {}
             }
-            if let Some(decoded) = sc26_hid::decode_input_report(report) {
+            if let Some(decoded) = sc26_hid::decode_input_report(report, is_puck) {
                 got_state = true;
                 // The first state report is what says a controller is there, over every
                 // connection: a puck's handle is open without one, and so is a sleeping
@@ -134,7 +134,7 @@ impl Sc26Manager {
         SyncDrainOutcome::Alive
     }
 
-    /// Scans for newly attached `28de:1302` / `28de:1304` HID interfaces, skipping any claimed by
+    /// Scans for newly attached Steam Controller HID interfaces, skipping any claimed by
     /// USB forwarding in `arbitration`. Returns slots removed if an already-open device vanished.
     pub fn scan(
         &mut self,

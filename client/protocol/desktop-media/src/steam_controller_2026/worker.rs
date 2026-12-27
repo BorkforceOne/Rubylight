@@ -590,7 +590,7 @@ fn drain_initial_worker_reports(
             }
             None => {}
         }
-        if let Some(decoded) = sc26_hid::decode_input_report(report) {
+        if let Some(decoded) = sc26_hid::decode_input_report(report, is_puck) {
             linked = true;
             initial_input = Some(decoded);
         } else if (linked || !is_puck)
@@ -890,7 +890,7 @@ fn run_device_actor(
                 }
                 None => {}
             }
-            if let Some(decoded) = sc26_hid::decode_input_report(report) {
+            if let Some(decoded) = sc26_hid::decode_input_report(report, dev.is_puck()) {
                 got_state = true;
                 // The first state report is what says a controller is there, over every
                 // connection: a puck's handle is open without one, and so is a sleeping

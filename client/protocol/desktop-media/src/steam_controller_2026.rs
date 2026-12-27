@@ -1,6 +1,6 @@
 //! Direct `SDL_hid_*` driver for the physical Steam Controller (2026) over USB (`28de:1302`),
-//! Bluetooth LE (`28de:1303`, HID-over-GATT), and its wireless puck (`28de:1304`) across Windows,
-//! Linux, and macOS.
+//! Bluetooth LE (`28de:1303`, HID-over-GATT), and wireless receivers (`28de:1304` and `28de:1305`)
+//! across Windows, Linux, and macOS.
 //!
 //! Claims the vendor HID interface (`usage_page == 0xFF00` on Windows/macOS and, read from the
 //! report descriptor, on Linux, or else the controller hidraw node by its interface number),

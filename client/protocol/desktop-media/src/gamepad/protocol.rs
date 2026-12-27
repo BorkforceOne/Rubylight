@@ -258,6 +258,7 @@ impl Gamepads {
         if self.sc26_disabled {
             return;
         }
+        self.sc26_rescan = false;
         // Exclude Steam Virtual Gamepad (`28de:11ff`) from reserved SDL slots so a newly linked
         // physical SC26 claims its slot cleanly before the duplicate virtual pad is evicted below.
         let used: Vec<u8> = self
@@ -409,12 +410,13 @@ impl Gamepads {
             }
         }
         let before_scan = self.sc26.count();
+        let force_scan = std::mem::take(&mut self.sc26_rescan);
         let (scan_removed, scan_removed_indices, scan_cancelled) = self.sc26.scan_ex(
             &self.arbitration,
             &used_buf[..used_len],
             self.one_player,
             self.controller_limit(),
-            false,
+            force_scan,
         );
         self.sc26.probe_needed();
         let mut suppressed_slots = Vec::new();

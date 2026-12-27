@@ -129,11 +129,13 @@ pub struct Gamepads {
     /// Controllers whose Bluetooth audio stopped this stream ([`Self::reap_bt_audio`]): not
     /// opened again until they reconnect (a new instance id) or the next stream starts.
     bt_audio_failed: Vec<SDL_JoystickID>,
-    /// Direct `SDL_hid_*` driver for physical Steam Controller (2026) (`28de:1302`/`1304`).
+    /// Direct HID driver for the Steam Controller (2026) over USB, Bluetooth and wireless receivers.
     sc26: crate::steam_controller_2026::Sc26Manager,
     /// When `true` (`settings.controllers == false`), SC26 HID is never opened so Lizard Mode
     /// stays untouched.
     sc26_disabled: bool,
+    /// Force a scan on the next poll, where a duplicate Steam virtual pad can be released.
+    sc26_rescan: bool,
     /// Split screen's other side reads the Steam Controllers (2026): every set of controllers
     /// opens all of them, and two would play them on both PCs.
     sc26_elsewhere: bool,
@@ -601,6 +603,12 @@ impl Gamepads {
             // Claimed directly by the SC26 HID driver so SDL does not open a duplicate handle.
             // Keep Lizard Mode untouched when controllers are disabled.
             if !self.sc26_disabled {
+                if self.pads.iter().any(|pad| pad.is_steam_virtual()) {
+                    // Only the poll and pre-launch paths can evict the virtual pad before
+                    // assigning slots. Scanning here would leave a lone controller on player 2.
+                    self.sc26_rescan = true;
+                    return Ok(());
+                }
                 let used: Vec<u8> = self.pads.iter().map(|p| p.index).collect();
                 let _ = self.sc26.scan(
                     &self.arbitration,

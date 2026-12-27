@@ -13,8 +13,9 @@ use nightjar_policy::sc26_hid::{
     ATTR_BOARD_REVISION, ATTR_BOOTLOADER_BUILD_TIME, ATTR_FIRMWARE_BUILD_TIME, BATTERY_REPORT_ID,
     BATTERY_REPORT_SIZE, CHARGE_CHARGING, CMD_GET_ATTRIBUTES_VALUES, CMD_GET_DEVICE_INFO,
     CMD_GET_STRING_ATTRIBUTE, FEATURE_REPORT_SIZE, FEATURES_REPORT_ID, HID_VENDOR_USAGE_PAGE,
-    INPUT_REPORT_ID, INPUT_REPORT_SIZE, SC26_PUCK_PRODUCT_ID, SC26_USB_PRODUCT_ID,
-    SETTING_IMU_MODE, SETTING_LIZARD_MODE, STRING_ATTR_BOARD_SERIAL, VALVE_VENDOR_ID, sc26_btn,
+    INPUT_REPORT_ID, INPUT_REPORT_SIZE, SC26_NEREID_PRODUCT_ID, SC26_PUCK_PRODUCT_ID,
+    SC26_USB_PRODUCT_ID, SETTING_IMU_MODE, SETTING_LIZARD_MODE, STRING_ATTR_BOARD_SERIAL,
+    VALVE_VENDOR_ID, sc26_btn,
 };
 use rubylight_protocol::controller_identity::ControllerIdentity;
 use rubylight_protocol::steam_controller::{
@@ -287,10 +288,22 @@ fn connects_sends_attributes_before_arrival_and_resends_on_reconnect() {
 
 #[test]
 fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
+    check_receiver_stream(SC26_PUCK_PRODUCT_ID, INPUT_REPORT_SIZE);
+}
+
+#[test]
+fn nereid_streams_compact_state_and_forwards_haptics_and_settings() {
+    check_receiver_stream(
+        SC26_NEREID_PRODUCT_ID,
+        nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE,
+    );
+}
+
+fn check_receiver_stream(pid: u16, report_size: usize) {
     use nightjar_policy::sc26_hid::{WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_REPORT_ID};
 
     let state = Arc::new(Mutex::new(MockState {
-        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-3")],
+        devices: vec![sc26_info(pid, "1-3")],
         in_reports: VecDeque::from([vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]]),
         fw_build_time: 0x6A4D_85E3,
         unit_serial: "PUCK99",
@@ -304,6 +317,9 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
     assert_eq!(mgr.count(), 1);
     mgr.announce_all(mgr.active_mask(), true, &mut q);
     let init_pkts = drain(&mut q);
+    let id = ControllerIdentity::decode(&init_pkts[0]).expect("receiver identity");
+    assert_eq!((id.vendor, id.product), (VALVE_VENDOR_ID, pid));
+    assert!(id.is_steam_controller_2026());
     let attrs = SteamAttributes::decode(&init_pkts[1]).expect("puck attributes");
     assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_PUCK);
 
@@ -319,9 +335,10 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
     }));
 
     // Push an input report (left grip touch 0x40_0000 + both trackpads + gyro) and battery report.
-    let mut input = vec![0u8; INPUT_REPORT_SIZE];
+    let mut input = vec![0u8; report_size];
     input[0] = INPUT_REPORT_ID;
     let bits = sc26_btn::A
+        | sc26_btn::L4
         | sc26_btn::LEFT_GRIP_TOUCH
         | sc26_btn::LEFT_PAD_TOUCH
         | sc26_btn::RIGHT_PAD_TOUCH;
@@ -351,7 +368,8 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
         }
         let lo = u16::from_le_bytes([p[16], p[17]]) as u32;
         let hi = u16::from_le_bytes([p[30], p[31]]) as u32;
-        ((hi << 16) | lo) & LEFT_GRIP_TOUCH_FLAG != 0
+        let expected = LEFT_GRIP_TOUCH_FLAG | nightjar_policy::gamepad_constants::button::PADDLE2;
+        ((hi << 16) | lo) & expected == expected
     }));
     assert!(
         pkts.iter()
@@ -738,10 +756,19 @@ fn linux_usage_page_zero_deduplicates_and_unannounced_vanish_emits_no_removal() 
 
 #[test]
 fn puck_opens_one_handle_per_paired_controller_and_yields_them_together() {
+    check_receiver_interfaces(SC26_PUCK_PRODUCT_ID);
+}
+
+#[test]
+fn nereid_opens_only_the_four_controller_interfaces_and_yields_them_together() {
+    check_receiver_interfaces(SC26_NEREID_PRODUCT_ID);
+}
+
+fn check_receiver_interfaces(pid: u16) {
     let node = |path: &str, usage_page: u16, interface_number: i32| HidDeviceInfo {
         path: path.into(),
         vid: VALVE_VENDOR_ID,
-        pid: SC26_PUCK_PRODUCT_ID,
+        pid,
         usage_page,
         interface_number,
         busid: Some("1-6".into()),
@@ -761,6 +788,13 @@ fn puck_opens_one_handle_per_paired_controller_and_yields_them_together() {
         node("/dev/hidraw7", 0, 5),
     ];
     assert_eq!(interfaces(&linux), [2, 3, 4, 5]);
+    // During hotplug a receiver can list only its own interface before the controller
+    // interfaces appear. Even without a bus ID it must never be opened as a controller.
+    for number in [0, 1, 6] {
+        let mut other = node("other", 0, number);
+        other.busid = None;
+        assert!(interfaces(&[other]).is_empty());
+    }
     // Windows: one interface can list its vendor collection twice.
     let windows = [
         node("mi_02&col03", HID_VENDOR_USAGE_PAGE, 2),
@@ -787,7 +821,7 @@ fn puck_opens_one_handle_per_paired_controller_and_yields_them_together() {
     // Forwarding the puck to the PC needs every one of its interfaces.
     let claim = registry.claim(
         registry.owner(),
-        usb_arbitration::Forwarded::new(VALVE_VENDOR_ID, SC26_PUCK_PRODUCT_ID, "1-6"),
+        usb_arbitration::Forwarded::new(VALVE_VENDOR_ID, pid, "1-6"),
     );
     let _ = mgr.arbitrate(&registry, &[], false, 16, None);
     assert_eq!((mgr.open_count(), mgr.paused_count()), (0, 4));
@@ -1659,6 +1693,14 @@ fn linux_hidraw_uevent_and_ioctl_helpers_parse_sc26_entries() {
         parse_hid_id_uevent(uevent),
         Some((VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID))
     );
+    let (vid, pid) = parse_hid_id_uevent("HID_ID=0003:000028DE:00001305\n").unwrap();
+    assert_eq!((vid, pid), (VALVE_VENDOR_ID, SC26_NEREID_PRODUCT_ID));
+    assert!(is_sc26_hid_ids(
+        vid,
+        pid,
+        0,
+        parse_hex_interface("05\n").unwrap()
+    ));
     assert_eq!(parse_hid_id_uevent("HID_NAME=NoId\n"), None);
     assert_eq!(parse_hex_interface("02\n"), Some(2));
     assert_eq!(parse_hex_interface("0a"), Some(10));
@@ -2126,13 +2168,19 @@ fn idle_puck_stays_open_without_slot_until_controller_links_and_handles_disconne
 
 #[test]
 fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
-    use nightjar_policy::sc26_hid::{
-        INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE, WIRELESS_EVENT_DISCONNECT,
-        WIRELESS_EVENT_REPORT_ID,
-    };
+    check_worker_link(SC26_PUCK_PRODUCT_ID);
+}
+
+#[test]
+fn nereid_worker_waits_for_a_controller_and_keeps_the_receiver_on_disconnect() {
+    check_worker_link(SC26_NEREID_PRODUCT_ID);
+}
+
+fn check_worker_link(pid: u16) {
+    use nightjar_policy::sc26_hid::{WIRELESS_EVENT_DISCONNECT, WIRELESS_EVENT_REPORT_ID};
 
     let state = Arc::new(Mutex::new(MockState {
-        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-11")],
+        devices: vec![sc26_info(pid, "1-11")],
         fw_build_time: 0x6A4D_85E3,
         unit_serial: "PUCK11",
         ..Default::default()
@@ -2163,10 +2211,11 @@ fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
     assert!(drain(&mut q).is_empty());
 
     // Deliver a wireless input report: worker probes off main thread and manager assigns slot 1.
-    let mut r45 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
-    r45[0] = INPUT_REPORT_WIRELESS_ID;
-    r45[2..6].copy_from_slice(&sc26_btn::B.to_le_bytes());
-    state.lock().unwrap().in_reports.push_back(r45);
+    state
+        .lock()
+        .unwrap()
+        .in_reports
+        .push_back(state_report(pid, sc26_btn::B));
 
     let deadline = Instant::now() + Duration::from_secs(2);
     while mgr.count() < 1 {
@@ -2208,6 +2257,19 @@ fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
     assert_eq!(mgr.open_count(), 1);
     assert_eq!(state.lock().unwrap().close_count, 0);
 
+    // A compact 0x42 is also a state report. It must restore the link on this same handle.
+    let mut compact = state_report(pid, sc26_btn::L4);
+    compact[0] = INPUT_REPORT_ID;
+    state.lock().unwrap().in_reports.push_back(compact);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while mgr.count() == 0 {
+        assert!(Instant::now() < deadline, "no link on compact state");
+        let _ = mgr.scan(&registry, &[0], false, 16, false);
+        let _ = mgr.drain_reports(true);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(mgr.active_mask(), 1 << 1);
+    assert_eq!(state.lock().unwrap().open_count, 1);
     mgr.shutdown();
 }
 
@@ -2245,6 +2307,7 @@ fn a_controller_that_stops_reporting_is_released_and_announced_again_when_it_rep
         (SC26_USB_PRODUCT_ID, LI_SCATTR_TRANSPORT_USB),
         (SC26_BLE_PRODUCT_ID, LI_SCATTR_TRANSPORT_BLE),
         (SC26_PUCK_PRODUCT_ID, LI_SCATTR_TRANSPORT_PUCK),
+        (SC26_NEREID_PRODUCT_ID, LI_SCATTR_TRANSPORT_PUCK),
     ] {
         let state = Arc::new(Mutex::new(MockState {
             devices: vec![sc26_info(pid, "1-20")],

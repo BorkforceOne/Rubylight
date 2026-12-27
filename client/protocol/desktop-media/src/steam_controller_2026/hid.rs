@@ -40,6 +40,14 @@ pub(super) fn is_sc26_hid_ids_for_os(
     if !sc26_hid::is_sc26(vid, pid) {
         return false;
     }
+    // Proteus and Nereid have four controller interfaces. Reject the receiver's own
+    // interface even when no controller interface or USB bus ID was found yet.
+    if sc26_hid::is_sc26_puck(vid, pid)
+        && interface_number >= 0
+        && !(2..=5).contains(&interface_number)
+    {
+        return false;
+    }
     if usage_page == HID_VENDOR_USAGE_PAGE {
         return true;
     }
@@ -122,7 +130,7 @@ pub(super) fn collect_sc26_candidate(
 /// The controller a wireless puck's interface belongs to: it has one interface for each controller
 /// paired to it, at the numbers SDL's `SDL_hidapi_steam_triton.c` (zlib) lists.
 fn puck_controller_interface(info: &HidDeviceInfo) -> Option<i32> {
-    (sc26_hid::is_sc26_puck(info.vid, info.pid) && (2..=5).contains(&info.interface_number))
+    (sc26_hid::is_sc26_puck(info.vid, info.pid) && info.interface_number >= 0)
         .then_some(info.interface_number)
 }
 

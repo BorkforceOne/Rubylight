@@ -1183,7 +1183,8 @@ fn sc26_suppresses_steam_virtual_gamepad_and_reports_connected_names() {
     use crate::config::Settings;
     use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
     use nightjar_policy::sc26_hid::{
-        HID_VENDOR_USAGE_PAGE, SC26_BLE_PRODUCT_ID, SC26_PUCK_PRODUCT_ID, VALVE_VENDOR_ID,
+        HID_VENDOR_USAGE_PAGE, SC26_BLE_PRODUCT_ID, SC26_NEREID_PRODUCT_ID, SC26_PUCK_PRODUCT_ID,
+        VALVE_VENDOR_ID,
     };
 
     const STEAM_VIRTUAL_PAD: (u16, u16) = (0x28DE, 0x11FF);
@@ -1324,6 +1325,35 @@ fn sc26_suppresses_steam_virtual_gamepad_and_reports_connected_names() {
         assert_eq!(pads.active_mask(), 0x1);
 
         pads.close_all();
+
+        // The Steam Machine also exposes a system gamepad for the same receiver. With
+        // direct access it must not take another slot beside the linked HID controller.
+        if sc26_direct_hid_allowed() {
+            devices.lock().unwrap().clear();
+            let system = virtual_pad((VALVE_VENDOR_ID, SC26_NEREID_PRODUCT_ID));
+            let mut pads = Gamepads {
+                sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&devices)))),
+                ..Default::default()
+            };
+            pads.added(steam_vpad).unwrap();
+            pads.poll_sc26(None, false);
+            assert_eq!(pads.pads.len(), 1);
+            devices.lock().unwrap().push(HidDeviceInfo {
+                path: "/dev/hidraw-nereid".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_NEREID_PRODUCT_ID,
+                usage_page: 0,
+                interface_number: 2,
+                busid: None,
+            });
+            pads.added(system).unwrap();
+            pads.poll_sc26(None, false);
+            assert!(pads.pads.is_empty());
+            assert_eq!(pads.connected_names(), ["Steam Controller (Wireless Puck)"]);
+            assert_eq!(pads.active_mask(), 1);
+            pads.close_all();
+            SDL_DetachVirtualJoystick(system);
+        }
         SDL_DetachVirtualJoystick(steam_vpad);
         SDL_DetachVirtualJoystick(xbox);
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
@@ -1432,7 +1462,9 @@ fn steam_virtual_gamepad_guid_matches_even_when_usb_id_rewritten() {
 #[test]
 fn steam_input_sc26_identity_reaches_automatic_without_inventing_native_controls() {
     use nightjar_core::input::packets::{capability, magic};
-    use nightjar_policy::sc26_hid::{SC26_PUCK_PRODUCT_ID, VALVE_VENDOR_ID};
+    use nightjar_policy::sc26_hid::{
+        SC26_NEREID_PRODUCT_ID, SC26_PUCK_PRODUCT_ID, VALVE_VENDOR_ID,
+    };
     use rubylight_protocol::controller_identity::ControllerIdentity;
 
     let arrival = |pads: &mut Gamepads, identity| {
@@ -1478,11 +1510,13 @@ fn steam_input_sc26_identity_reaches_automatic_without_inventing_native_controls
         assert_eq!(plain.2 & (button::PADDLE1 | button::TOUCHPAD), 0);
 
         // Steam's virtualgamepadinfo.txt can give SDL the real ID, but no extra inputs.
-        pads.pads[0].usb_id = (VALVE_VENDOR_ID, SC26_PUCK_PRODUCT_ID);
-        let launch = pads.launch_controllers(&Default::default(), &Default::default());
-        assert_eq!(launch.split(':').nth(1), Some("1"), "no ID at launch");
-        assert_eq!(arrival(&mut pads, false), plain);
-        assert_eq!(arrival(&mut pads, true), (CTYPE_STEAM, plain.1, plain.2));
+        for pid in [SC26_PUCK_PRODUCT_ID, SC26_NEREID_PRODUCT_ID] {
+            pads.pads[0].usb_id = (VALVE_VENDOR_ID, pid);
+            let launch = pads.launch_controllers(&Default::default(), &Default::default());
+            assert_eq!(launch.split(':').nth(1), Some("1"), "no ID at launch");
+            assert_eq!(arrival(&mut pads, false), plain);
+            assert_eq!(arrival(&mut pads, true), (CTYPE_STEAM, plain.1, plain.2));
+        }
         pads.pads[0].mapping.connect_as = CTYPE_XBOX;
         assert_eq!(arrival(&mut pads, true).0, CTYPE_XBOX);
         pads.forced_ctype = CTYPE_PS;
