@@ -178,11 +178,27 @@ impl LaunchState {
                 }
                 self.game_id = game.to_owned();
                 self.phase = Phase::Running;
+                let previous = (self.install_dir.clone(), self.exe.clone());
                 if !install_dir.is_empty() {
                     self.install_dir = install_dir;
                 }
-                if !exe.is_empty() {
-                    self.exe = exe;
+                // Older connectors can send a quoted File action. Check the same path
+                // for an absolute executable here and when matching it on Quit.
+                let path = exe.trim();
+                let path = path
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(path);
+                if !path.is_empty() {
+                    self.exe = if !path.contains('"') && crate::process::watches_program(path) {
+                        path.to_owned()
+                    } else {
+                        String::new()
+                    };
+                }
+                if previous.0 != self.install_dir || previous.1 != self.exe {
+                    self.tracked_audio.clear();
+                    self.tracked_audio_ready = false;
                 }
                 self.stopped = false;
                 self.missing_since = None;
@@ -253,8 +269,24 @@ impl LaunchState {
     pub(super) fn verifying(&self) -> bool {
         self.phase == Phase::Running && (self.stopped || self.pipe_closed)
     }
+    /// Local games can share an install folder. Only use the folder for a store
+    /// handoff without a game executable, even if the selected game has exited.
+    pub(super) fn process_folder(&self) -> &str {
+        if self.direct_game() {
+            ""
+        } else {
+            &self.install_dir
+        }
+    }
+    pub(super) fn direct_game(&self) -> bool {
+        let path = Path::new(&self.exe);
+        path.is_absolute()
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }
     pub(super) fn has_process_hint(&self) -> bool {
-        !self.install_dir.trim().is_empty() || Path::new(&self.exe).is_absolute()
+        !self.install_dir.trim().is_empty() || self.direct_game()
     }
     pub(super) fn poll(&mut self, at: Instant, alive: Option<bool>) {
         if !self.verifying() {

@@ -26,13 +26,11 @@ pub(crate) use commands::expand;
 pub use commands::{ClientCommands, MenuRun, app_bool, exit_timeout, pc_command, pc_command_names};
 use commands::{StateCommands, directory, inferred_working_dir, start_state_commands};
 
-pub(crate) use focus::store_client;
 #[cfg(test)]
-use focus::{
-    ExitAction, exit_action, focus_candidates, foreign_game, started_from_desktop, watches_program,
-};
+use focus::{ExitAction, exit_action, focus_candidates, foreign_game, started_from_desktop};
 use focus::{Focus, game_trees, only_opens_launchers};
 pub use focus::{FocusSnapshot, ForegroundCheck, ForegroundVerdict, ProcessScan, curtain_window};
+pub(crate) use focus::{store_client, watches_program};
 pub(crate) use frame_generation::Waits;
 
 pub(crate) use launch::SDL_GAMEPAD_ARG;

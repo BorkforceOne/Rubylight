@@ -6,6 +6,7 @@ use crate::state::Shared;
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::game_settings::Watched;
 use butterpollo_session::playnite::{self, Settings};
+use butterpollo_session::steam::Tracker;
 use butterpollo_win_io::playnite::Pipe;
 use serde_json::{Value, json};
 use std::{
@@ -54,7 +55,8 @@ impl Launch {
         if background {
             settings.focus_attempts = 0;
         }
-        let baseline = butterpollo_win_io::playnite::session_processes().unwrap_or_default();
+        let baseline = butterpollo_win_io::playnite::session_processes()
+            .context("checking which games were already running before launching Playnite")?;
         let baseline_set: Arc<HashSet<(u32, u64)>> =
             Arc::new(baseline.iter().map(|p| (p.pid, p.started)).collect());
         let state = Arc::new(Mutex::new(LaunchState {
@@ -66,6 +68,7 @@ impl Launch {
         let stop = Arc::new(AtomicBool::new(false));
         let worker = {
             let (state, stop, baseline_set) = (state.clone(), stop.clone(), baseline_set.clone());
+            let direct = Tracker::new(&baseline, "", Duration::ZERO);
             let (id, environment) = (id.to_owned(), environment.clone());
             std::thread::Builder::new()
                 .name("playnite-launch".into())
@@ -77,6 +80,7 @@ impl Launch {
                         &state,
                         &stop,
                         &baseline_set,
+                        direct,
                         plugin_ready,
                         &settings,
                     )
@@ -130,7 +134,7 @@ impl Launch {
             let cached = state
                 .tracked_audio_ready
                 .then(|| state.tracked_audio.clone());
-            (state.install_dir.clone(), state.exe.clone(), cached)
+            (state.process_folder().to_owned(), state.exe.clone(), cached)
         };
         if let Some(tracked) = cached {
             let live: HashSet<(u32, u64)> = processes.iter().map(|p| (p.pid, p.started)).collect();
@@ -178,6 +182,23 @@ impl Launch {
             baseline_set: Arc::default(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn from_game_started(
+        id: &str,
+        line: &str,
+        baseline: Vec<butterpollo_session::steam::Process>,
+    ) -> Self {
+        let mut launch = Self::with_game_processes(Vec::new());
+        launch.baseline_set = Arc::new(baseline.iter().map(|p| (p.pid, p.started)).collect());
+        launch.baseline = baseline;
+        let mut state = LaunchState {
+            fullscreen: id.is_empty(),
+            ..Default::default()
+        };
+        state.status(id, playnite::parse(line));
+        *launch.state.lock().unwrap() = state;
+        launch
+    }
     /// The game's folder, once Playnite has reported it.
     pub fn folder(&self) -> impl Fn() -> Option<String> + Send + 'static {
         let state = self.state.clone();
@@ -196,36 +217,54 @@ impl Launch {
     /// folder or matching its executable since the launch, then end them.
     pub fn stop(mut self, timeout: Duration) {
         self.stop_worker();
-        let (install_dir, exe) = {
+        let (install_dir, exe, observed) = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if !state.has_process_hint() || state.phase == Phase::Exited {
+            if state.phase == Phase::Exited {
                 return;
             }
-            (state.install_dir.clone(), state.exe.clone())
+            if !state.has_process_hint() {
+                if !state.game_id.is_empty() {
+                    tracing::warn!(
+                        "Playnite did not identify a game folder or executable, so the game may stay open"
+                    );
+                }
+                return;
+            }
+            (
+                state.process_folder().to_owned(),
+                state.exe.clone(),
+                state.tracked_audio.clone(),
+            )
         };
-        if let Ok(now) = butterpollo_win_io::playnite::session_processes() {
-            let mut tracked: BTreeMap<u32, u64> = BTreeMap::new();
+        let now = match butterpollo_win_io::playnite::session_processes() {
+            Ok(processes) => processes,
+            Err(error) => {
+                tracing::warn!(%error, "could not check which Playnite processes to close");
+                return;
+            }
+        };
+        // A local File action can name one executable in a folder shared by
+        // several games. Prefer that program and its children over the folder.
+        let mut game = Tracker::new(&self.baseline, &install_dir, Duration::ZERO);
+        if install_dir.is_empty() {
+            game.tracked = observed;
             for p in &now {
                 if p.started != 0
                     && !self.baseline_set.contains(&(p.pid, p.started))
                     && butterpollo_win_io::process::image_path(p.pid)
-                        .is_some_and(|path| playnite::game_process(&path, &install_dir, &exe))
+                        .is_some_and(|path| playnite::game_process(&path, "", &exe))
                 {
-                    tracked.insert(p.pid, p.started);
+                    game.seed(p.pid, p.started, &exe);
                 }
             }
-            if !install_dir.trim().is_empty() {
-                let mut tracker = butterpollo_session::steam::Tracker::new(
-                    &self.baseline,
-                    &install_dir,
-                    Duration::ZERO,
-                );
-                tracker.update(&now, butterpollo_win_io::process::image_path);
-                tracked.extend(tracker.tracked);
-            }
-            if !tracked.is_empty() {
-                butterpollo_win_io::process::stop_processes(&tracked, timeout);
-            }
+            game.update(&now, |_| None);
+        } else if Path::new(&install_dir).is_absolute()
+            && Path::new(&install_dir).parent().is_some()
+        {
+            game.update(&now, butterpollo_win_io::process::image_path);
+        }
+        if !game.tracked.is_empty() {
+            butterpollo_win_io::process::stop_processes(&game.tracked, timeout);
         }
     }
 
@@ -328,6 +367,7 @@ fn run(
     state: &Mutex<LaunchState>,
     stop: &AtomicBool,
     baseline: &HashSet<(u32, u64)>,
+    mut direct: Tracker,
     plugin_ready: bool,
     settings: &Settings,
 ) {
@@ -426,7 +466,7 @@ fn run(
         .watch
         .take();
     let mut poll_cache: HashMap<(u32, u64), bool> = HashMap::new();
-    let mut poll_cache_game: (String, String) = (String::new(), String::new());
+    let mut poll_cache_game = (String::new(), String::new(), String::new());
     // The connection stays open for the stream: Playnite keeps the
     // stream's environment for the game until it closes.
     while !stop.load(Ordering::Acquire) {
@@ -458,7 +498,7 @@ fn run(
                 );
             }
         }
-        let (should_check, check_game, install_dir, exe) = {
+        let (should_check, check_game, install_dir, exe, game_id) = {
             let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
             if guard.start_timeout(requested.elapsed()) {
                 tracing::warn!(
@@ -476,17 +516,22 @@ fn run(
             (
                 should_check,
                 check_game,
-                guard.install_dir.clone(),
+                guard.process_folder().to_owned(),
                 guard.exe.clone(),
+                guard.game_id.clone(),
             )
         };
         let scanned = if should_check {
-            if poll_cache_game.0 != install_dir || poll_cache_game.1 != exe {
+            if poll_cache_game.0 != install_dir
+                || poll_cache_game.1 != exe
+                || poll_cache_game.2 != game_id
+            {
                 poll_cache.clear();
-                poll_cache_game = (install_dir.clone(), exe.clone());
+                poll_cache_game = (install_dir.clone(), exe.clone(), game_id);
+                direct.tracked.clear();
             }
             checked = Instant::now();
-            Some(enumerate_for_poll_cached(
+            let mut result = enumerate_for_poll_cached(
                 check_game,
                 &install_dir,
                 &exe,
@@ -494,7 +539,21 @@ fn run(
                 &mut poll_cache,
                 butterpollo_win_io::playnite::session_processes,
                 butterpollo_win_io::process::image_path,
-            ))
+            );
+            if check_game
+                && install_dir.is_empty()
+                && let Ok(poll) = &mut result
+            {
+                // A short-lived game launcher can exit between looks. Carry only
+                // its verified process tree forward, never other games beside it.
+                for (&pid, &started) in &poll.matched {
+                    direct.seed(pid, started, &exe);
+                }
+                direct.update(&poll.processes, |_| None);
+                poll.matched.clone_from(&direct.tracked);
+                poll.alive = Some(!poll.matched.is_empty());
+            }
+            Some(result)
         } else {
             None
         };
@@ -507,7 +566,7 @@ fn run(
                 let previous = guard.phase.clone();
                 match scan {
                     Ok(poll) => {
-                        if check_game && guard.install_dir == install_dir && guard.exe == exe {
+                        if check_game && guard.process_folder() == install_dir && guard.exe == exe {
                             guard.tracked_audio = poll.matched;
                             guard.tracked_audio_ready = true;
                         }
@@ -546,7 +605,7 @@ fn run(
                 focus = playnite::Focus::arm(settings, Instant::now()).map(|f| (!game, f));
             }
             (
-                guard.install_dir.clone(),
+                guard.process_folder().to_owned(),
                 guard.exe.clone(),
                 guard.phase == Phase::Running && guard.has_process_hint(),
             )

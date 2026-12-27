@@ -626,7 +626,7 @@ pub(super) fn running_settings_unwatched(app: &App) -> bool {
 pub(super) const SETTINGS_WATCH: Duration = Duration::from_secs(5);
 /// Whether a game's settings files wait for `program`: not for a store client, a launcher or
 /// a shell, which stay open after the game.
-pub(super) fn watches_program(program: &str) -> bool {
+pub(crate) fn watches_program(program: &str) -> bool {
     const SHELLS: [&str; 6] = [
         "cmd.exe",
         "conhost.exe",

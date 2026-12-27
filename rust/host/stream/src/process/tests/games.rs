@@ -102,6 +102,78 @@ impl Drop for Folder {
 #[cfg(windows)]
 const ARGUMENTS: [&str; 3] = ["-n", "30", "127.0.0.1"];
 
+/// A local Playnite entry may have no install directory. Quit only the new instance
+/// of the selected file, even if another game runs beside it.
+#[test]
+fn playnite_quit_closes_only_the_selected_game() {
+    for (id, shared) in [("sample", false), ("", false), ("sample", true)] {
+        let mut folder = Folder::new();
+        let game = folder.program("Selected game.exe");
+        let other = folder.program("Other.exe");
+        let old = folder.start(&game);
+        let baseline = session_processes().unwrap();
+        let selected = folder.start(&game);
+        let neighbor = folder.start(&other);
+        let exe = butterpollo_win_io::process::image_path(selected).unwrap();
+        let dir = if shared {
+            folder.path.to_str().unwrap()
+        } else {
+            ""
+        };
+        let line = serde_json::json!({"type":"status","status":{
+            "name":"gameStarted","id":"sample","installDir":dir,"exe":format!(r#""{exe}""#)
+        }});
+        let mut app = RunningApp::with_environment(&App::desktop(), BTreeMap::new()).unwrap();
+        app.playnite = Some(crate::playnite::Launch::from_game_started(
+            id,
+            &line.to_string(),
+            baseline,
+        ));
+        app.exit_timeout = Duration::ZERO;
+        app.stop();
+        assert!(folder.ends_within(selected, Duration::from_secs(5)));
+        for pid in [old, neighbor] {
+            assert!(!folder.ends_within(pid, Duration::from_millis(150)));
+        }
+    }
+}
+
+#[test]
+fn playnite_quit_does_not_replace_a_missing_target_with_a_new_neighbor() {
+    let mut folder = Folder::new();
+    let game = folder.program("Running game.exe");
+    let other = folder.program("Other.exe");
+    let old = folder.start(&game);
+    let baseline = session_processes().unwrap();
+    let neighbor = folder.start(&other);
+    let line = serde_json::json!({"type":"status","status":{
+        "name":"gameStarted","id":"sample","installDir":folder.path,"exe":game
+    }});
+    let launch = crate::playnite::Launch::from_game_started("sample", &line.to_string(), baseline);
+    let audio = launch
+        .audio_processes(&session_processes().unwrap())
+        .unwrap();
+    launch.stop(Duration::ZERO);
+    for pid in [old, neighbor] {
+        assert!(!folder.ends_within(pid, Duration::from_millis(150)));
+    }
+    assert!(audio.is_empty());
+}
+
+#[test]
+fn desktop_quit_leaves_a_manually_opened_game_alone() {
+    let mut app = RunningApp::with_environment(&App::desktop(), BTreeMap::new()).unwrap();
+    let mut folder = Folder::new();
+    let program = folder.program("Manual.exe");
+    let pid = folder.start(&program);
+    assert!(
+        app.observe_foreground(pid, program.to_str().unwrap())
+            .is_none()
+    );
+    app.stop();
+    assert!(!folder.ends_within(pid, Duration::from_millis(150)));
+}
+
 /// A game its store started after the last look is closed with the app. An app whose game
 /// ended by itself closes nothing that has just started.
 #[test]
