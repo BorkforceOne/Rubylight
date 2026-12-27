@@ -1,0 +1,132 @@
+"""Verify Windows client test staging without starting a network listener."""
+import json, pathlib, sys, tempfile, unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import dev, windows_test_paths as paths
+
+EXPECTED = {'nightjar-core': 'nightjar_core', 'nightjar-core::session_loopback': 'session_loopback',
+            'rubylight-traverse': 'rubylight_traverse'}
+
+
+class TestPaths(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = pathlib.Path(tmp.name) / 'warm slot'
+        self.deps = self.target / 'debug' / 'deps'
+        self.deps.mkdir(parents=True)
+
+    def metadata(self, suffix='0123456789abcdef'):
+        bins = {}
+        for key, name in {**EXPECTED, 'nightjar-core::http_api': 'http_api'}.items():
+            src = self.deps / f'{name}-{suffix}.exe'
+            src.write_bytes((name + suffix).encode())
+            bins[key] = {'binary-name': name, 'binary-path': str(src)}
+        return {'rust-build-meta': {'target-directory': str(self.target)}, 'rust-binaries': bins}
+
+    def test_hash_changes_keep_the_same_paths_and_exact_selected_programs(self):
+        for suffix in ('1' * 16, '2' * 16):
+            data = self.metadata(suffix)
+            with paths.staged(data, self.target):
+                for key, info in data['rust-binaries'].items():
+                    name = info['binary-name']
+                    expected = name + ('-local-test.exe' if key in EXPECTED else f'-{suffix}.exe')
+                    self.assertEqual(self.deps / expected, pathlib.Path(info['binary-path']))
+                    self.assertEqual((self.deps / expected).read_bytes(), (name + suffix).encode())
+            self.assertFalse(list(self.deps.glob('*-local-test.exe')))
+            self.assertEqual(len(list(self.deps.glob(f'*-{suffix}.exe'))), 4)
+
+    def test_existing_program_is_preserved_and_partial_staging_is_removed(self):
+        other = self.deps / 'session_loopback-local-test.exe'
+        other.write_bytes(b'other run')
+        with self.assertRaisesRegex(OSError, 'occupied'), paths.staged(self.metadata(), self.target):
+            self.fail('collision did not stop the run')
+        self.assertEqual(other.read_bytes(), b'other run')
+        self.assertFalse((self.deps / 'nightjar_core-local-test.exe').exists())
+
+    def test_does_not_remove_a_replacement_or_copy_from_elsewhere(self):
+        data = self.metadata()
+        with paths.staged(data, self.target):
+            dst = self.deps / 'nightjar_core-local-test.exe'
+            dst.rename(self.deps / 'old.exe')
+            dst.write_bytes(b'different')
+        self.assertEqual(dst.read_bytes(), b'different')
+        data['rust-binaries']['nightjar-core']['binary-path'] = str(self.target / 'nightjar_core-0123456789abcdef.exe')
+        with self.assertRaises(ValueError), paths.staged(data, self.target):
+            self.fail('outside the build folder')
+
+    def test_build_outside_the_lease_and_linked_directories_are_rejected(self):
+        data = self.metadata()
+        with self.assertRaisesRegex(ValueError, 'leased slot'), paths.staged(data, self.target.parent):
+            self.fail('wrong lease')
+        unlinked = self.target / 'real-deps'
+        self.deps.rename(unlinked)
+        try:
+            self.deps.symlink_to(unlinked, target_is_directory=True)
+        except OSError:
+            # Windows developer mode is optional. A junction has the same reparse flag.
+            with mock.patch.object(pathlib.Path, 'lstat', return_value=mock.Mock(st_mode=0, st_file_attributes=1024)):
+                with self.assertRaisesRegex(ValueError, 'Linked path'):
+                    paths.check_path(self.deps)
+            return
+        with self.assertRaisesRegex(ValueError, 'Linked path'), paths.staged(data, self.target):
+            self.fail('escaped through a symlink')
+        self.assertFalse(list(unlinked.glob('*-local-test.exe')))
+
+    def test_cargo_target_triple_and_common_manual_arguments(self):
+        self.deps = self.target / 'x86_64-pc-windows-msvc' / 'debug' / 'deps'
+        self.deps.mkdir(parents=True)
+        with paths.staged(self.metadata(), self.target):
+            self.assertEqual(len(list(self.deps.glob('*-local-test.exe'))), 3)
+        manifest = ['--manifest-path', 'client/Cargo.toml']
+        build, run = paths.commands(['cargo', 'nextest', 'run', *manifest, '--package=nightjar-core',
+                                     '--features=features', '--filterset=test(net)', '--', 'needle'])
+        self.assertEqual(build[7:], [*manifest, '--package', 'nightjar-core', '--features', 'features'])
+        self.assertEqual(run, [*manifest, '--filterset', 'test(net)', '--', 'needle'])
+
+    def test_standard_check_preserves_the_profile_and_every_package(self):
+        cmd = dev.client_commands(dev.ROOT, ['nightjar-core', 'nightjar-policy'], use_nextest=True,
+                                  jobs=3, target=self.target, local=True)[0]
+        build, run = paths.commands(cmd)
+        self.assertEqual(build, ['cargo', 'nextest', 'list', '--list-type', 'binaries-only',
+                                 '--message-format', 'json', *cmd[3:]])
+        self.assertEqual(run, dev.nextest_args(dev.ROOT, profile='local'))
+        self.assertIsNone(paths.commands(['cargo', 'nextest', 'run', '-p', 'nightjar-policy']))
+        self.assertIsNone(paths.commands([*cmd, '--no-run']))
+        self.assertIsNone(paths.commands([*cmd, '--target', 'custom']))
+
+    def test_only_the_windows_client_runner_uses_its_leased_target(self):
+        log = self.target / 'check.log'
+        cmd = ['cargo', 'nextest', 'run', '-p', 'nightjar-core']
+        with mock.patch.object(dev, 'sys', platform='win32'), mock.patch.object(dev.shutil, 'which', return_value='cargo'), \
+                mock.patch.object(paths, 'run_tests', return_value=8) as runner, \
+                mock.patch.object(dev.subprocess, 'Popen', return_value=mock.Mock(wait=lambda: 0)) as plain:
+            self.assertEqual(dev.run(cmd, log, dev.ROOT, {}, client_target=self.target), 8)
+            self.assertEqual(runner.call_args.args[:4], (paths.commands(cmd), dev.ROOT, {}, self.target))
+            self.assertEqual(dev.run(cmd, log, dev.ROOT), 0)
+            self.assertEqual(dev.run(['cargo', 'test'], log, dev.ROOT, client_target=self.target), 0)
+            self.assertEqual(plain.call_count, 2)
+            self.assertEqual(runner.call_count, 1)
+
+    def test_build_and_test_failures_propagate_and_filters_survive(self):
+        data = self.metadata()
+        run = ['-E', 'test(ports)', '--', 'binding']
+        pair = paths.commands(['cargo', 'nextest', 'run', '--locked', '-p', 'nightjar-core', *run])
+        for build_status, test_status in [(8, 0), (0, 9), (0, 0)]:
+            def invoke(command, **kwargs):
+                if command[2] == 'list':
+                    self.assertIn('--locked', command)
+                    kwargs['stdout'].write(json.dumps(data).encode())
+                    return mock.Mock(wait=lambda: build_status)
+                self.assertEqual(command[:4], ['cargo', 'nextest', 'run', '--binaries-metadata'])
+                self.assertEqual(command[5:], run)
+                changed = json.loads(pathlib.Path(command[4]).read_bytes())
+                self.assertEqual(changed['rust-binaries'].keys(), data['rust-binaries'].keys())
+                self.assertTrue((self.deps / 'session_loopback-local-test.exe').is_file())
+                return mock.Mock(wait=lambda: test_status)
+
+            with mock.patch.object(paths.subprocess, 'Popen', side_effect=invoke) as start:
+                self.assertEqual(paths.run_tests(pair, dev.ROOT, {}, self.target), build_status or test_status)
+            self.assertEqual(start.call_count, 1 if build_status else 2)
+            self.assertFalse(list(self.deps.glob('*-local-test.exe')))

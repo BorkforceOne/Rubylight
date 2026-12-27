@@ -146,6 +146,11 @@ def main(argv, root=None, tools=None):
             if not program:
                 say('cargo is not on PATH')
                 return 127
+            if client and sys.platform == 'win32' and cargo_args[:2] == ['nextest', 'run']:
+                import windows_test_paths
+                pair = windows_test_paths.commands([program, *cargo_args])
+                if pair:
+                    return windows_test_paths.run_tests(pair, cwd, env, effective_target)
             return build_lock.wait_child(subprocess.Popen([program, *cargo_args], cwd=cwd, env=env))
     except KeyboardInterrupt:
         return 130

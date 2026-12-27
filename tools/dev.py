@@ -1528,7 +1528,7 @@ def _ensure_gradle_daemon(root, env, temp_dir=None):
         return False
 
 
-def run(command, log, cwd, env=None, shell=False, json_messages=False):
+def run(command, log, cwd, env=None, shell=False, json_messages=False, client_target=None):
     """Run one command of a check into its log, and note there how long it took (step_times())."""
     start = time.monotonic()
     words = command.split() if isinstance(command, str) else [str(word) for word in command]
@@ -1541,7 +1541,7 @@ def run(command, log, cwd, env=None, shell=False, json_messages=False):
             base.mkdir(parents=True, exist_ok=True)
             scratch = cleanup.enter_context(tempfile.TemporaryDirectory(dir=base, prefix='test-'))
             env = dict(env, TMPDIR=scratch)
-        code = _run(command, log, cwd, env, shell, json_messages)
+        code = _run(command, log, cwd, env, shell, json_messages, client_target)
     step = ' '.join([pathlib.PurePath(words[0]).name, *itertools.takewhile(lambda word: not word.startswith('-'), words[1:4])])
     with open(log, 'a', encoding='utf-8', errors='replace') as f:
         f.write(f'\n== took {time.monotonic() - start:.0f} s: {step}{" --no-run" if "--no-run" in words else ""}\n')
@@ -1561,7 +1561,7 @@ def step_times(log_text, least=10):
     return ', '.join(steps)
 
 
-def _run(command, log, cwd, env, shell, json_messages):
+def _run(command, log, cwd, env, shell, json_messages, client_target=None):
     with open(log, 'a', encoding='utf-8', errors='replace') as f:
         f.write(f'\n== {command if isinstance(command, str) else " ".join(map(str, command))}\n')
         f.flush()
@@ -1573,6 +1573,11 @@ def _run(command, log, cwd, env, shell, json_messages):
                 return 127
             command = [program, *command[1:]]
         try:
+            if sys.platform == 'win32' and client_target and not shell and command[1:3] == ['nextest', 'run']:
+                import windows_test_paths
+                pair = windows_test_paths.commands(command)
+                if pair:
+                    return windows_test_paths.run_tests(pair, cwd, env, client_target, f)
             if not json_messages:
                 return wait_child(subprocess.Popen(command, cwd=cwd, env=env, shell=shell, stdout=f, stderr=subprocess.STDOUT))
             with subprocess.Popen(command, cwd=cwd, env=env, shell=shell,
@@ -1938,7 +1943,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         ok = True
         for command in client_commands(root, check.items, use_nextest=has_nextest(env), jobs=int(jobs),
                                        target=target, local=local, check_only=check.check_only):
-            if run(command, log, root / CLIENT_WORKSPACE, env,
+            if run(command, log, root / CLIENT_WORKSPACE, env, client_target=target,
                    json_messages='--message-format=json' in command) != 0:
                 ok = False
                 # Before a push one failed test must not hide what Clippy has to say.
