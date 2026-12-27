@@ -265,7 +265,6 @@ impl Process {
                     command.env(key, &fps);
                 }
             }
-            let started = Instant::now();
             let (mut child, (_, _, output)) = Self::start(
                 command,
                 directory,
@@ -319,13 +318,9 @@ impl Process {
             if stage.is_none() {
                 tracing::warn!("Gamescope named no X display: a stream waits for the first window");
             }
-            let video = pipewire.game_video(node, child.pid)?;
-            if layer.is_some() {
-                compositor::startup(&child.handle, started, cancel)?;
-            }
             reservation.publish(
                 child.handle.try_clone()?,
-                video,
+                pipewire.game_video(node, child.pid)?,
                 runtime.join(format!("{display}-ei")),
                 mode,
                 stage,

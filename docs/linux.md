@@ -59,11 +59,10 @@ The [optional Rubylight Gamescope package](../packaging/gamescope/README.md)
 can follow the game's frame timing and keep fractional rates such as 59.94 Hz.
 Rubylight uses it automatically when installed. Keep system Gamescope installed
 for fallback where available.
-If the package is incomplete, fails to start or exits within two seconds,
-Rubylight logs the reason and tries system Gamescope once if installed. This can start
-the game command twice. The host waits until those two seconds have passed
-before opening the private stream. To use system Gamescope directly, set
-`RUBYLIGHT_GAMESCOPE=0` in the host's environment and restart the host.
+If the package is incomplete or does not get as far as opening its display,
+Rubylight logs the reason and tries system Gamescope once if installed. To use
+system Gamescope directly, set `RUBYLIGHT_GAMESCOPE=0` in the host's environment
+and restart the host.
 For HDR, enable HDR on the client before starting
 the game. The game needs a compatible Vulkan layer and the capture path must
 negotiate 10-bit BT.2020 PQ buffers.

@@ -1,31 +1,7 @@
 //! Optional Gamescope for a private launch. Only the matching compositor, helper and
 //! Vulkan layer understand this combination of fractional refresh, pacing and HDR.
 use super::{Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
-use std::{
-    env,
-    os::fd::OwnedFd,
-    time::{Duration, Instant},
-};
-
-/// Capture and input cannot move once published. Count discovery toward the
-/// startup window and keep the system launch off this path.
-pub(super) fn startup(
-    handle: &OwnedFd,
-    started: Instant,
-    cancel: Option<&CommandCancellation>,
-) -> Result<()> {
-    while let Some(left) = Duration::from_secs(2).checked_sub(started.elapsed()) {
-        anyhow::ensure!(
-            !cancel.is_some_and(CommandCancellation::requested),
-            "Gamescope launch cancelled"
-        );
-        anyhow::ensure!(
-            !super::super::wait_fd(handle, left.min(Duration::from_millis(50))),
-            "rubylight-gamescope exited during startup"
-        );
-    }
-    Ok(())
-}
+use std::env;
 
 fn package(binary: PathBuf) -> Option<PathBuf> {
     let binary = binary.canonicalize().ok()?;
@@ -264,7 +240,8 @@ fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
 }
 
 #[test]
-fn early_exit_retries_and_cancellation_does_not() {
+fn a_cancelled_launch_is_not_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let dir = temp
         .path()
@@ -278,42 +255,25 @@ fn early_exit_retries_and_cancellation_does_not() {
         "gamescopereaper",
         "rubylight-gamescope",
     ] {
-        std::fs::copy("/bin/true", dir.join(file)).unwrap();
+        let path = dir.join(file);
+        std::fs::write(&path, []).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    for cancelled in [false, true] {
-        let cancel = CommandCancellation::new().unwrap();
-        let mut calls = Vec::new();
-        let result = select(
-            Some("/bin/true".into()),
-            None,
-            || Some(dir.join("rubylight-gamescope")),
-            Rate(120_000),
-            false,
-            Some(&cancel),
-            |mut command, layer| {
-                assert!(!command.get_args().any(|a| a == "--hdr-enabled"));
-                calls.push(layer.is_some());
-                if layer.is_some() {
-                    let mut child = command.spawn()?;
-                    let handle = super::super::pidfd(child.id())?;
-                    if cancelled {
-                        cancel.cancel()?;
-                    }
-                    let result = startup(&handle, Instant::now(), Some(&cancel));
-                    child.wait()?;
-                    result?;
-                }
-                Ok(())
-            },
-        );
-        assert_eq!(result.is_err(), cancelled);
-        assert_eq!(
-            calls,
-            if cancelled {
-                vec![true]
-            } else {
-                vec![true, false]
-            }
-        );
-    }
+    let cancel = CommandCancellation::new().unwrap();
+    let mut calls = 0;
+    let result = select(
+        Some("/bin/true".into()),
+        None,
+        || Some(dir.join("rubylight-gamescope")),
+        Rate(120_000),
+        false,
+        Some(&cancel),
+        |_, _| -> Result<()> {
+            calls += 1;
+            cancel.cancel()?;
+            anyhow::bail!("cancelled")
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(calls, 1);
 }
