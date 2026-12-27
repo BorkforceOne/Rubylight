@@ -32,6 +32,8 @@
 #include "surfaces.h"
 #include "wave.h"
 #include "import.h"
+#include "priority.h"
+#include "worker.h"
 
 /* VULKAN is PyroWave and the frame warp; video codecs do not use it. */
 enum kind { SOFTWARE, VAAPI, NVENC, VULKAN };
@@ -55,6 +57,8 @@ struct rl_av {
 	AVBufferRef *vulkan, *vulkan_frames;
 	struct rl_convert *convert;        /* NVENC, VA-API and Vulkan */
 	struct rl_wave *wave;
+	struct rl_worker *worker;
+	int try_worker;
 	const struct rl_warp *warp;
 	size_t budget;
 	struct rl_surfaces *surfaces;              /* VA-API or CUDA output buffers */
@@ -366,6 +370,7 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 			fail(error, room, "opening Vulkan for PyroWave", ret);
 			goto fail;
 		}
+		e->try_worker = rl_priority_enabled() && !rl_priority_high(e->vulkan);
 		e->wave = rl_wave_open(e->vulkan, s, error, room);
 		if (e->wave) return e;
 		goto fail;
@@ -409,6 +414,7 @@ fail:
 
 void rl_av_close(struct rl_av *e)
 {
+	rl_worker_close(e->worker);
 	avcodec_free_context(&e->ctx);
 	avfilter_graph_free(&e->graph);
 	if (rl_convert_close(e->convert)) {
@@ -505,6 +511,11 @@ static int shared_vulkan(struct rl_av *e)
 		if (!e->vulkan) ret = AVERROR(ENOMEM);
 	} else {
 		ret = av_hwdevice_ctx_create_derived(&e->vulkan, AV_HWDEVICE_TYPE_VULKAN, e->drm, 0);
+		if (ret >= 0 && rl_priority_enabled()) {
+			int result = rl_priority_try(&e->vulkan);
+			if (result) fprintf(stderr, "Rubylight: Vulkan HIGH unavailable (%d), keeping normal GPU priority.\n", result);
+			else fprintf(stderr, "Rubylight: Vulkan HIGH enabled for GPU conversion and PyroWave.\n");
+		}
 		if (ret >= 0 && i < 8) {
 			known[i].fs = node.st_dev;
 			known[i].device = node.st_rdev;
@@ -516,7 +527,7 @@ static int shared_vulkan(struct rl_av *e)
 	return ret;
 }
 
-int rl_av_prepare(const char *device, char *error, size_t room)
+static int prepare(const char *device, int require_high, char *error, size_t room)
 {
 	if (rl_gpu_stopped()) return stopped(error, room);
 	struct rl_av e = { .device_name = (char *)device };
@@ -526,9 +537,21 @@ int rl_av_prepare(const char *device, char *error, size_t room)
 	log_line[0] = 0;
 	ret = av_hwdevice_ctx_create(&e.drm, AV_HWDEVICE_TYPE_DRM, device, NULL, 0);
 	if (ret >= 0) ret = shared_vulkan(&e);
+	if (ret >= 0 && require_high && !rl_priority_high(e.vulkan)) ret = AVERROR(EACCES);
 	av_buffer_unref(&e.vulkan);
 	av_buffer_unref(&e.drm);
 	return ret < 0 ? fail(error, room, "opening the GPU with Vulkan", ret) : 0;
+}
+
+int rl_av_prepare(const char *device, char *error, size_t room)
+{
+	return prepare(device, 0, error, room);
+}
+
+int rl_prepare_high(const char *node)
+{
+	char reason[256];
+	return prepare(node, 1, reason, sizeof(reason));
 }
 
 /* The way through Vulkan: the source is mapped into it and a shader of ours writes the planes. */
@@ -796,6 +819,14 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 	int ret;
 	if (rl_gpu_stopped()) return stopped(error, room);
 	if (!e->wave || !boundary || budget < 16) return fail(error, room, "invalid PyroWave request", AVERROR(EINVAL));
+	/* Only launch for a DMA-BUF stream, after delivering its first picture. */
+	if (image && e->by_dmabuf && e->try_worker) {
+		e->try_worker = 0;
+		e->worker = rl_worker_start(&e->s, e->device_name);
+	}
+	if (e->worker && rl_worker_frame(&e->worker, image, budget, boundary, bytes, count)) {
+		return 0;
+	}
 	if (image) {
 		AVFrame *converted = av_frame_alloc();
 		if (!converted) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
@@ -816,6 +847,7 @@ int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packe
 		    char *error, size_t room)
 {
 	if (rl_gpu_stopped()) return stopped(error, room);
+	if (rl_worker_copy(e->worker, count, packets, bytes, size)) return 0;
 	return rl_wave_packetize(e->wave, boundary, count, packets, bytes, size, error, room);
 }
 
