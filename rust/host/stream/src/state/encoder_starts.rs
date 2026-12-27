@@ -240,24 +240,8 @@ impl Drop for Start {
     }
 }
 
-/// A profile folder that goes with its test.
 #[cfg(test)]
-pub(crate) struct TestFolder(pub(crate) PathBuf);
-#[cfg(test)]
-impl TestFolder {
-    pub(crate) fn new() -> Self {
-        let folder =
-            std::env::temp_dir().join(format!("rubylight-starts-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&folder).unwrap();
-        Self(folder)
-    }
-}
-#[cfg(test)]
-impl Drop for TestFolder {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).ok();
-    }
-}
+use super::test_support::TestFolder;
 
 /// The note as it is on disk, if there is one.
 #[cfg(test)]

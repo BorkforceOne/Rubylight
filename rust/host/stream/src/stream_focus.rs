@@ -351,7 +351,7 @@ mod tests {
     }
     #[test]
     fn an_encoder_is_made_with_the_focus_in_force_and_its_start_is_noted() {
-        let folder = crate::state::encoder_starts::TestFolder::new();
+        let folder = crate::state::test_support::TestFolder::new();
         let starts = EncoderStarts::new(folder.0.clone());
         let note = || folder.note();
         let gpu = Gpu::default;
@@ -385,7 +385,7 @@ mod tests {
     }
     #[test]
     fn an_encoder_that_takes_maps_as_it_is_is_noted_with_focus_once_it_is_on() {
-        let folder = crate::state::encoder_starts::TestFolder::new();
+        let folder = crate::state::test_support::TestFolder::new();
         let starts = EncoderStarts::new(folder.0.clone());
         let (mut focus, requested, state, warnings) = start("", Support::Verified { delta: 10.0 });
         focus.encoder_starts(&starts, Gpu::default(), &Config::default());

@@ -887,7 +887,11 @@ class EnvironmentAndNextest(unittest.TestCase):
             def fake_run(cmd, log_path, cwd, env=None, shell=False, json_messages=False):
                 calls.append((cmd, json_messages))
                 return 1 if cmd[:3] == ['cargo', 'nextest', 'run'] and '--no-run' not in cmd else 0
-            with mock.patch.object(dev, 'host_env', return_value={'PATH': ''}), \
+            # A second Cargo stage starts while the host compiles.
+            with mock.patch.dict(os.environ, {'RUST_TEST_THREADS': '3'}, clear=True), \
+                    mock.patch.object(dev.build_lock.os, 'cpu_count', return_value=16), \
+                    mock.patch.object(dev.build_lock, 'busy_cargo_lanes', return_value=2), \
+                    mock.patch.object(dev, 'host_env', return_value={'PATH': '', 'NEXTEST_TEST_THREADS': '14'}), \
                     mock.patch.object(dev, 'has_nextest', return_value=True), \
                     mock.patch.object(dev.sys, 'platform', 'win32'), \
                     mock.patch.object(dev, 'run', side_effect=fake_run), \
@@ -895,8 +899,9 @@ class EnvironmentAndNextest(unittest.TestCase):
                     mock.patch.object(dev, 'end_user_idle') as idle_end:
                 ok = dev.execute(dev.Check('host', 'host', ['butterpollo-core']), ROOT, log, target)
             self.assertFalse(ok)
-            idle_begin.assert_called_once()
-            idle_end.assert_called_once_with(ROOT, {'PATH': ''}, ('100.0', '50.0'))
+            expected = {'PATH': '', 'NEXTEST_TEST_THREADS': '7', 'RUST_TEST_THREADS': '3'}
+            idle_begin.assert_called_once_with(ROOT, expected)
+            idle_end.assert_called_once_with(ROOT, expected, ('100.0', '50.0'))
             self.assertEqual([c[0][:2] for c in calls], [
                 ['cargo', 'fmt'],
                 ['cargo', 'clippy'],

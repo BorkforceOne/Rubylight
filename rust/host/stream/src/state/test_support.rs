@@ -11,6 +11,31 @@ use std::time::Duration;
 const TEST_HOST_CERT_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.pem");
 const TEST_HOST_KEY_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.key");
 
+/// Scratch storage for tests that do not need a full host.
+#[cfg(test)]
+pub(crate) struct TestFolder(pub(crate) std::path::PathBuf);
+
+#[cfg(test)]
+impl TestFolder {
+    pub(crate) fn new() -> Self {
+        let folder = std::env::temp_dir().join(format!("rubylight-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        Self(folder)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestFolder {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("cleaning {}: {error}", self.0.display());
+        }
+    }
+}
+
 pub struct Fixture {
     pub host: Shared,
 }

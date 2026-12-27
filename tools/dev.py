@@ -1202,6 +1202,12 @@ def _pyrowave_dir(env):
     return base / 'ButterpolloRust' / 'sdk' / 'pyrowave-a32b05e0'
 
 
+def _test_threads(env, lock_directory):
+    threads = str(build_lock.nextest_threads(active=build_lock.busy_cargo_lanes(lock_directory)))
+    for key in ('NEXTEST_TEST_THREADS', 'RUST_TEST_THREADS'):
+        env[key] = os.environ.get(key, threads)
+
+
 def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, incremental=False):
     env = _strip_target_dir_env(tool_env(fast=fast, lock_directory=lock_directory))
     sys_exe_dir = _python_dir(env)
@@ -1232,9 +1238,7 @@ def host_env(target, lock_directory=None, fast=False, set_target_dir_env=False, 
     if set_target_dir_env and target is not None:
         env['CARGO_TARGET_DIR'] = str(target)
     env['CARGO_BUILD_JOBS'] = str(build_lock.cargo_jobs(lock_directory))
-    threads = str(build_lock.nextest_threads())
-    env.setdefault('NEXTEST_TEST_THREADS', threads)
-    env.setdefault('RUST_TEST_THREADS', threads)
+    _test_threads(env, lock_directory)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
     if lock_directory is not None or not env.get('RUBYLIGHT_LOCK_DIRECTORY'):
         env['RUBYLIGHT_LOCK_DIRECTORY'] = str(build_lock.lock_directory(lock_directory))
@@ -1256,9 +1260,7 @@ def client_env(target, fast=False, lock_directory=None, set_target_dir_env=False
     if set_target_dir_env and target is not None:
         env['CARGO_TARGET_DIR'] = str(target)
     env['CARGO_BUILD_JOBS'] = str(build_lock.cargo_jobs(lock_directory))
-    threads = str(build_lock.nextest_threads())
-    env.setdefault('NEXTEST_TEST_THREADS', threads)
-    env.setdefault('RUST_TEST_THREADS', threads)
+    _test_threads(env, lock_directory)
     env.setdefault('CARGO_PROFILE_DEV_DEBUG', '0')
     # Nightjar's dev profile aborts on a panic, but tests always unwind: with a program in the same command Cargo
     # would compile all of its 190 dependencies twice.
@@ -1894,6 +1896,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         # Only the Windows idle monitor needs compilation outside the measured interval.
         if sys.platform == 'win32' and run([*test_cmd, '--no-run'], log, root, env) != 0:
             return False
+        # Other Cargo stages can start or finish while the host compiles.
+        _test_threads(env, lock_directory)
         mark = start_user_idle(root, env)
         try:
             ok = run(test_cmd, log, root, env) == 0

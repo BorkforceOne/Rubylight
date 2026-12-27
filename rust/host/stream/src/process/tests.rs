@@ -641,10 +641,10 @@ fn desktop_never_tracks_foreign_apps_and_browsers_are_excluded() {
 #[test]
 fn client_hooks_use_the_saved_environment_on_disconnect() {
     let elevated = butterpollo_win_io::process::user_environment().is_err();
-    let path = std::env::temp_dir().join(format!(
-        "butterpollo-client-hooks-{}.txt",
-        uuid::Uuid::new_v4()
-    ));
+    // A hook finishing after a failed assertion cannot recreate the marker
+    // once the test has dropped its private directory.
+    let folder = crate::state::test_support::TestFolder::new();
+    let path = folder.0.join("hooks.txt");
     let environment = BTreeMap::from([("MARKER".into(), path.to_string_lossy().into_owned())]);
     let extra = BTreeMap::from([
         (

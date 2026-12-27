@@ -197,9 +197,9 @@ def usable_build_threads(cpus=None):
     return (cpus - 2) if cpus >= 8 else cpus
 
 
-def nextest_threads(cpus=None):
-    """Default test thread cap: leave 1 physical core free on 8+ thread machines."""
-    return max(1, usable_build_threads(cpus))
+def nextest_threads(cpus=None, active=1):
+    """Share the available CPUs with other Cargo stages, including builds in other worktrees."""
+    return max(1, usable_build_threads(cpus) // max(1, active))
 
 
 def cargo_jobs(directory=None, cpus=None, active=None):

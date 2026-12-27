@@ -272,8 +272,10 @@ The Cargo slot count caps the Cargo stages at once: CPU threads per `-j 4`
 stage and memory above a 16 GB reserve per stage peak (7 GB of commit charge
 measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
 a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
-`RUBYLIGHT_CARGO_SLOTS` overrides it. When fewer Cargo stages are active, Cargo
-scales `-j` up dynamically (up to 12; `RUBYLIGHT_CARGO_JOBS` overrides it).
+`RUBYLIGHT_CARGO_SLOTS` overrides it. Cargo scales `-j` up to 16 as stages finish.
+Set `RUBYLIGHT_CARGO_JOBS` to override it. Rust tests share the available CPU
+threads across active Cargo stages. Explicit `NEXTEST_TEST_THREADS` and
+`RUST_TEST_THREADS` settings take precedence.
 `dev.py` also auto-enables `sccache` when found on `PATH` (starting its server
 detached with `SCCACHE_IDLE_TIMEOUT=3600`, plus `SCCACHE_CACHE_SIZE=40G` by
 default on Linux; `RUBYLIGHT_NO_SCCACHE=1` disables it), defaults

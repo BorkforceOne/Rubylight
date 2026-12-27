@@ -44,21 +44,14 @@ fn sdl_gamepad_hint_reaches_the_game_and_its_child_but_not_hooks() {
         Err(_) => std::env::var(raw).ok(),
     };
     let folder = &f.host.directory;
-    #[cfg(windows)]
-    let probe = folder.join("read-pad.cmd");
-    // Read each process's own environment, without expansion by its parent shell.
-    #[cfg(windows)]
-    std::fs::write(
-        &probe,
-        "@echo off\r\n> %1 set SDL_JOYSTICK_\r\nexit /b 0\r\n",
-    )
-    .unwrap();
     let command = |name: &str| {
         #[cfg(windows)]
         {
+            // Each hook already has its own shell. Only the game needs another
+            // process to check inheritance. SET reads that process's environment.
+            let child = if name == "game" { "cmd.exe /d /c " } else { "" };
             format!(
-                r#"cmd.exe /d /c call "{}" "{}""#,
-                probe.display(),
+                r#"{child}set SDL_JOYSTICK_>"{}""#,
                 folder.join(name).display()
             )
         }

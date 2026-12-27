@@ -310,6 +310,10 @@ class Lanes(unittest.TestCase):
         self.assertEqual(build_lock.cargo_jobs(self.root, cpus=4, active=1), 4)
         self.assertEqual(build_lock.nextest_threads(16), 14)
         self.assertEqual(build_lock.nextest_threads(4), 4)
+        self.assertEqual(build_lock.nextest_threads(16, active=2), 7)
+        self.assertEqual(build_lock.nextest_threads(16, active=4), 3)
+        self.assertEqual(build_lock.nextest_threads(2, active=3), 1)
+        self.assertEqual(build_lock.nextest_threads(4, active=0), 4)
         os.environ[build_lock.RESERVED_THREADS_ENV] = '1'
         try:
             self.assertEqual(build_lock.cargo_jobs(self.root, cpus=16, active=1), 15)
