@@ -43,7 +43,9 @@ to control the Mac. It asks when a stream starts, never at startup, and a stream
 Virtual displays use CoreGraphics' private `CGVirtualDisplay`, resolved when needed, so a macOS
 without it streams the Mac's own screen. One thread owns them all. macOS removes one only while the
 screen output is awake, so the owner holds it awake until the removal is seen. From 3840 pixels in
-width a virtual display is at double density, because macOS halves it otherwise.
+width a virtual display is at double density, because macOS halves it otherwise. macOS can bring a
+display it remembers back at an earlier size. A helper process (`--pick-display-mode`) then picks
+the wanted one, for the reason below.
 
 The stream's display is the main one, where macOS shows the lock screen and new windows. A process
 that changes the arrangement never again sees displays come and go, so a helper process

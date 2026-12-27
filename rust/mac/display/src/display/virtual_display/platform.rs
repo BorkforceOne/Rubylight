@@ -3,6 +3,7 @@
 use super::{
     Timing, UNAVAILABLE,
     owner::{Platform, VENDOR},
+    pick,
 };
 use crate::{awake, cg};
 use anyhow::{Context, Result, ensure};
@@ -15,13 +16,14 @@ use objc2::{
 };
 use objc2_core_foundation::{CGPoint, CGSize};
 use objc2_foundation::{NSArray, NSString};
+use std::time::Instant;
 
 pub(super) const MAX_PIXELS: u32 = 8192;
 
 /// Pixels per point. macOS starts a display this wide at half its size, so it gets the same pixels
 /// at double density, as on a 4K screen. Choosing the full size afterwards is no way out: such a
 /// display stays connected when it is released, and the next one never comes on.
-fn density(width: u32, height: u32) -> u32 {
+pub(super) fn density(width: u32, height: u32) -> u32 {
     let halves = width.is_multiple_of(2) && height.is_multiple_of(2);
     if width >= 3840 && halves { 2 } else { 1 }
 }
@@ -168,6 +170,10 @@ impl Platform for Mac {
                 Ok(())
             }
         })
+    }
+
+    fn pick(&self, id: u32, mode: Timing, until: Instant) -> Result<()> {
+        pick::pick(id, mode, until)
     }
 
     fn visible(&self, id: u32) -> bool {

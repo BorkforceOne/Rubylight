@@ -61,6 +61,10 @@ pub struct Args {
     #[cfg(target_os = "macos")]
     #[arg(long, hide = true, exclusive = true, value_name = "ID")]
     hold_main_display: Option<u32>,
+    /// Switches a virtual display to this mode, in millihertz.
+    #[cfg(target_os = "macos")]
+    #[arg(long, hide = true, exclusive = true, num_args = 4, value_names = ["ID", "WIDTH", "HEIGHT", "MHZ"])]
+    pick_display_mode: Option<Vec<u32>>,
     /// The NVIDIA component's check of NGX, in a process of its own; the
     /// value is the profile folder, for the component and its crash report.
     #[arg(long, hide = true, value_name = "PROFILE")]
@@ -164,6 +168,10 @@ pub fn run() -> Result<()> {
     #[cfg(target_os = "macos")]
     if let Some(display) = args.hold_main_display {
         return butterpollo_win_display::display_arrangement::hold_main_display(display);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(numbers) = &args.pick_display_mode {
+        return butterpollo_win_display::display::pick_display_mode(numbers);
     }
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();

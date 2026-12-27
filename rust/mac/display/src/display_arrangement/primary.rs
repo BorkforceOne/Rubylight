@@ -1,23 +1,19 @@
 //! A stream may choose the main display while keeping the desktop's relative placement.
 //!
-//! A process that changes the arrangement never again sees displays come and go: macOS then shows it
-//! a snapshot from each change it makes. The host has to see its virtual displays, so a helper
-//! process (`--hold-main-display ID`) makes the change. macOS undoes it when the helper ends, and
-//! the helper ends with the host, even after a crash.
+//! A helper process (`--hold-main-display ID`, see `helper.rs`) makes the change. macOS undoes it
+//! when the helper ends, and the helper ends with the host, even after a crash.
 
-use crate::display;
+use crate::{
+    display,
+    helper::{self, Helper},
+};
 use anyhow::{Context, Result, ensure};
 use butterpollo_media_policy::topology::Position;
 use objc2_core_graphics::{
-    CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
-    CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayBounds, CGDisplayConfigRef,
-    CGDisplayMirrorsDisplay, CGError, CGMainDisplayID,
+    CGConfigureDisplayOrigin, CGConfigureOption, CGDisplayBounds, CGDisplayMirrorsDisplay, CGError,
+    CGMainDisplayID,
 };
 use std::{
-    io::Read,
-    os::fd::AsRawFd,
-    process::{Child, Command, Stdio},
-    ptr,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -33,8 +29,6 @@ const SETTLE: Duration = Duration::from_secs(10);
 const LONGEST_WATCH: Duration = Duration::from_secs(5);
 /// For the helper's answer and the new main display together.
 const HELPER_BUDGET: Duration = Duration::from_secs(3);
-/// How long a killed helper holds up the display owner before another thread waits for it.
-const END_BUDGET: Duration = Duration::from_millis(500);
 /// How often a helper that ended by itself is replaced in one stream.
 const REPLACEMENTS: u8 = 3;
 
@@ -49,78 +43,9 @@ struct Active {
     _watch: mpsc::Sender<()>,
 }
 
-/// Holds a display as the main one until it is dropped.
-struct Helper(Option<Child>);
-
-impl Helper {
-    /// Runs `command` until it says that it changed the main display.
-    fn start(command: &mut Command, until: Instant) -> Result<Self> {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .context("could not start the main display helper")?;
-        let answers = child.stdout.take();
-        // Ends the helper when the rest fails.
-        let helper = Self(Some(child));
-        let mut answers = answers.context("the helper has no output")?;
-        let mut wait = libc::pollfd {
-            fd: answers.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let left = until.saturating_duration_since(Instant::now()).as_millis() as i32;
-        // SAFETY: `wait` is one live pollfd and its descriptor is open through the call.
-        let ready = unsafe { libc::poll(&mut wait, 1, left) };
-        ensure!(ready > 0, "the main display helper did not answer in time");
-        let mut answer = [0; 256];
-        let length = answers.read(&mut answer)?;
-        let answer = String::from_utf8_lossy(&answer[..length]);
-        ensure!(
-            answer.trim() == DONE,
-            "the main display helper could not do it: {}",
-            answer.trim()
-        );
-        Ok(helper)
-    }
-
-    /// Whether it ended by itself, which undid what it did.
-    fn ended(&mut self) -> bool {
-        self.0
-            .as_mut()
-            .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let Some(mut child) = self.0.take() else {
-            return;
-        };
-        let _ = child.kill();
-        let until = Instant::now() + END_BUDGET;
-        while let Ok(None) = child.try_wait() {
-            if Instant::now() >= until {
-                tracing::warn!("the main display helper has not ended yet");
-                std::thread::spawn(move || child.wait());
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
-
-const DONE: &str = "done";
-
 /// The helper process: makes `display` the main one until the host closes its standard input.
-#[allow(clippy::print_stdout)]
 pub fn hold_main_display(display: u32) -> Result<()> {
-    let made = make_main(display);
-    if let Err(error) = made {
-        println!("{error:#}");
-        return Err(error);
-    }
-    println!("{DONE}");
+    helper::answer(make_main(display))?;
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
     Ok(())
 }
@@ -233,9 +158,7 @@ impl Active {
         // What an earlier one did is undone already.
         self.helper = None;
         let until = Instant::now() + HELPER_BUDGET;
-        let mut command = Command::new(std::env::current_exe()?);
-        command.args(["--hold-main-display", &id.to_string()]);
-        self.helper = Some(Helper::start(&mut command, until)?);
+        self.helper = Some(Helper::of_host("--hold-main-display", &[id], until)?);
         while CGMainDisplayID() != id {
             // Another program holds the main display, or macOS is slow.
             ensure!(
@@ -388,33 +311,16 @@ fn make_main(main: u32) -> Result<()> {
         .filter(|&display| CGDisplayMirrorsDisplay(display) == 0)
         .map(|display| Ok((display, relative_to(position(display), origin)?)))
         .collect::<Result<Vec<_>>>()?;
-    let mut transaction: CGDisplayConfigRef = ptr::null_mut();
-    // SAFETY: A writable out pointer is provided. CoreGraphics owns the transaction until
-    // it is passed to Complete or Cancel exactly once.
-    let begin = unsafe { CGBeginDisplayConfiguration(&mut transaction) };
-    ensure!(
-        begin == CGError::Success && !transaction.is_null(),
-        "macOS could not start the display configuration ({})",
-        begin.0
-    );
-    for (display, position) in positions {
-        // SAFETY: The transaction is valid and the coordinates are in CoreGraphics display space.
-        let set = unsafe { CGConfigureDisplayOrigin(transaction, display, position.x, position.y) };
-        if set != CGError::Success {
-            // SAFETY: The pending transaction has not yet been completed or cancelled.
-            unsafe { CGCancelDisplayConfiguration(transaction) };
-            anyhow::bail!("macOS could not set the display origin ({})", set.0);
+    helper::configure(CGConfigureOption::ForAppOnly, |transaction| {
+        for (display, Position { x, y }) in positions {
+            // SAFETY: The transaction is live, and these are CoreGraphics display coordinates.
+            let set = unsafe { CGConfigureDisplayOrigin(transaction, display, x, y) };
+            if set != CGError::Success {
+                return set;
+            }
         }
-    }
-    // SAFETY: This is the live transaction. Complete consumes it even when the request fails.
-    let completed =
-        unsafe { CGCompleteDisplayConfiguration(transaction, CGConfigureOption::ForAppOnly) };
-    ensure!(
-        completed == CGError::Success,
-        "macOS could not change the main display ({})",
-        completed.0
-    );
-    Ok(())
+        CGError::Success
+    })
 }
 
 #[cfg(test)]
@@ -436,31 +342,6 @@ mod tests {
         assert!(!logins.settling(false, after(510)));
     }
 
-    fn helper(script: &str, budget: Duration) -> Result<Helper> {
-        let mut command = Command::new("/bin/sh");
-        Helper::start(command.args(["-c", script]), Instant::now() + budget)
-    }
-
-    #[test]
-    fn a_helper_lives_until_it_is_dropped() {
-        let mut held = helper("echo done; exec cat", SETTLE).unwrap();
-        assert!(!held.ended());
-        let pid = held.0.as_ref().unwrap().id() as i32;
-        drop(held);
-        // SAFETY: signal 0 only asks whether the process is there.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    }
-
-    #[test]
-    fn a_helper_that_ends_by_itself_is_noticed() {
-        let mut held = helper("echo done", SETTLE).unwrap();
-        let until = Instant::now() + SETTLE;
-        while !held.ended() {
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     #[test]
     fn a_helper_that_keeps_ending_is_given_up() {
         let mut active = Active {
@@ -472,7 +353,7 @@ mod tests {
         };
         assert!(!active.note_ended());
         for times in 1..=REPLACEMENTS + 1 {
-            active.helper = Some(helper("echo done", SETTLE).unwrap());
+            active.helper = Some(helper::script("echo done", SETTLE).unwrap());
             let until = Instant::now() + SETTLE;
             while !active.note_ended() {
                 assert!(Instant::now() < until);
@@ -482,16 +363,6 @@ mod tests {
             assert!(!active.note_ended(), "each end counts once");
         }
         assert!(active.ended > REPLACEMENTS);
-    }
-
-    #[test]
-    fn a_helper_that_refuses_ends_or_hangs_is_an_error_in_time() {
-        let error = |script, budget| helper(script, budget).err().unwrap().to_string();
-        assert!(error("echo the display is not on; exec cat", SETTLE).contains("is not on"));
-        assert!(error("exit 1", SETTLE).contains("could not do it"));
-        let began = Instant::now();
-        assert!(error("exec sleep 60", Duration::from_millis(100)).contains("in time"));
-        assert!(began.elapsed() < SETTLE);
     }
 
     #[test]

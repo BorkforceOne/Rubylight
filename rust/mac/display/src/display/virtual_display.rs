@@ -1,6 +1,7 @@
 //! The host's virtual display leases and the single thread that owns their native objects.
 
 pub(super) mod owner;
+mod pick;
 pub(super) mod platform;
 
 use super::Timing;
@@ -20,8 +21,9 @@ use std::{
 };
 
 pub(crate) use owner::VENDOR;
+pub use pick::pick_display_mode;
 const UNAVAILABLE: &str = "This version of macOS does not provide virtual displays";
-const COMMAND_BUDGET: Duration = Duration::from_secs(5);
+const COMMAND_BUDGET: Duration = Duration::from_secs(8);
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(1900);
 
 pub fn windows_build() -> Option<u32> {

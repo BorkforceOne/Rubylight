@@ -15,6 +15,10 @@ use std::{
 pub(crate) const VENDOR: u32 = 0x5254;
 pub(super) const POLL: Duration = Duration::from_millis(20);
 const APPEAR: Duration = Duration::from_millis(1500);
+/// From applying a mode to seeing it.
+const CHANGE: Duration = Duration::from_millis(2000);
+/// How long another mode may show before the right one is picked. Most come up within 60 ms.
+const OTHER_MODE: Duration = Duration::from_millis(200);
 const DISAPPEAR: Duration = Duration::from_millis(1500);
 const SERIALS: u32 = 8;
 
@@ -27,6 +31,8 @@ pub(in crate::display) trait Platform {
     fn online(&self) -> Result<Vec<OnlineDisplay>>;
     fn create(&self, serial: u32) -> Result<(u32, Self::Display)>;
     fn apply(&self, display: &Self::Display, mode: Timing) -> Result<()>;
+    /// Has macOS switch a display that is on to a mode that was applied to it.
+    fn pick(&self, id: u32, mode: Timing, until: Instant) -> Result<()>;
     fn visible(&self, id: u32) -> bool;
     fn shown(&self, id: u32) -> Option<Timing>;
     fn release(&self, display: Self::Display);
@@ -152,6 +158,35 @@ impl<P: Platform> Owner<P> {
             .is_some_and(|shown| timing_matches_exact(timing, shown))
     }
 
+    /// Applies `mode` and waits until the display shows it.
+    fn put(&self, native: &Native<P>, mode: Timing) -> Result<()> {
+        self.platform.apply(&native.display, mode)?;
+        let until = self.platform.now() + CHANGE;
+        let left = || until.saturating_duration_since(self.platform.now());
+        let shows = || Ok(self.shows(native.id, mode));
+        if self.wait(OTHER_MODE, shows)? {
+            return Ok(());
+        }
+        let on = self.wait(left(), || Ok(self.platform.shown(native.id).is_some()))?;
+        if on
+            && !shows()?
+            // Nothing here may wake a sleeping screen.
+            && self.platform.awake()?
+            && let Err(error) = self.platform.pick(native.id, mode, until)
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "macOS could not be asked for the virtual display's mode"
+            );
+        }
+        ensure!(
+            self.wait(left(), shows)?,
+            "macOS did not show the virtual display at {mode:?}, but at {:?}",
+            self.platform.shown(native.id)
+        );
+        Ok(())
+    }
+
     fn create_native(&mut self, key: Identity, mode: Timing) -> Result<Native<P>> {
         let hold = self.platform.hold()?;
         ensure!(
@@ -168,18 +203,10 @@ impl<P: Platform> Owner<P> {
         };
         let applied = (|| {
             ensure!(id != 0, "macOS returned no id for the virtual display");
-            self.platform.apply(&native.display, mode)?;
+            self.put(&native, mode)?;
             ensure!(
-                self.wait(APPEAR, || Ok(
-                    self.platform.visible(id) && self.shows(id, mode)
-                ))?,
-                "the virtual display did not appear at its requested mode, {mode:?}; it is {}, showing {:?}",
-                if self.platform.visible(id) {
-                    "on"
-                } else {
-                    "off"
-                },
-                self.platform.shown(id)
+                self.wait(APPEAR, || Ok(self.platform.visible(id)))?,
+                "the virtual display did not come on"
             );
             Ok(())
         })();
@@ -254,24 +281,10 @@ impl<P: Platform> Owner<P> {
         if before.mode == mode && self.shows(before.id, mode) {
             return Ok(before);
         }
-        let applied = self
-            .platform
-            .apply(&live.native.display, mode)
-            .and_then(|()| {
-                ensure!(
-                    self.wait(APPEAR, || Ok(self.shows(before.id, mode)))?,
-                    "macOS did not show the virtual display at its requested mode"
-                );
-                Ok(())
-            });
-        if let Err(error) = applied {
-            let restored = self
-                .platform
-                .apply(&live.native.display, before.mode)
-                .and_then(|()| self.wait(APPEAR, || Ok(self.shows(before.id, before.mode))));
-            if !matches!(restored, Ok(true)) {
+        if let Err(error) = self.put(&live.native, mode) {
+            if let Err(error) = self.put(&live.native, before.mode) {
                 tracing::warn!(
-                    ?restored,
+                    error = format!("{error:#}"),
                     "macOS could not restore the virtual display mode"
                 );
             }

@@ -12,6 +12,7 @@ pub mod display;
 pub mod display_arrangement;
 pub mod display_recovery;
 pub mod hdr_profile;
+pub(crate) mod helper;
 pub mod privacy_curtain;
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

@@ -19,6 +19,11 @@ struct Fake {
     linger: Cell<bool>,
     refused_mode: Cell<Option<Timing>>,
     lost_apply: Cell<Option<Timing>>,
+    /// What macOS shows whatever is applied, until a mode is picked.
+    remembered: Cell<Option<Timing>>,
+    picked: RefCell<Vec<Timing>>,
+    /// A helper that hangs and takes long to end.
+    pick_hangs: Cell<bool>,
     released: RefCell<Vec<u32>>,
 }
 
@@ -34,6 +39,9 @@ impl Default for Fake {
             linger: Cell::new(false),
             refused_mode: Cell::default(),
             lost_apply: Cell::default(),
+            remembered: Cell::default(),
+            picked: RefCell::default(),
+            pick_hangs: Cell::default(),
             released: RefCell::default(),
         }
     }
@@ -89,8 +97,21 @@ impl Platform for Fake {
             "fake refused the mode"
         );
         if self.lost_apply.get() != Some(mode) {
-            self.modes.borrow_mut().insert(*id, mode);
+            let shown = self.remembered.get().unwrap_or(mode);
+            self.modes.borrow_mut().insert(*id, shown);
         }
+        Ok(())
+    }
+
+    fn pick(&self, id: u32, mode: Timing, until: Instant) -> Result<()> {
+        assert!(self.now() < until);
+        self.picked.borrow_mut().push(mode);
+        if self.pick_hangs.get() {
+            self.now.set(until + Duration::from_millis(500));
+            anyhow::bail!("fake helper hangs");
+        }
+        ensure!(self.lost_apply.get() != Some(mode), "fake lists no mode");
+        self.modes.borrow_mut().insert(id, mode);
         Ok(())
     }
 
@@ -169,7 +190,7 @@ fn mode_changes_wait_for_coregraphics_and_keep_the_same_output() {
     owner.platform.lost_apply.set(Some(SMALLER));
     let started = owner.platform.now();
     assert!(owner.change(key, SMALLER).is_err());
-    assert_eq!(owner.platform.now() - started, APPEAR);
+    assert_eq!(owner.platform.now() - started, CHANGE);
     assert_eq!(owner.platform.shown(first.id), Some(INITIAL));
     assert_eq!(owner.view()[&key].mode, INITIAL);
     owner.platform.lost_apply.set(None);
@@ -179,6 +200,47 @@ fn mode_changes_wait_for_coregraphics_and_keep_the_same_output() {
         (first.id, first.generation, SMALLER)
     );
     assert_eq!(owner.platform.shown(first.id), Some(SMALLER));
+}
+
+#[test]
+fn a_display_macos_brings_back_at_another_size_gets_the_wanted_one() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("client");
+    acquired(&mut owner, key);
+    assert!(
+        owner.platform.picked.borrow().is_empty(),
+        "nothing to correct"
+    );
+    owner.release(key);
+    owner.maintain();
+    owner.platform.remembered.set(Some(INITIAL));
+    let (view, _) = owner
+        .acquire(key, SMALLER, &VirtualOptions::default())
+        .unwrap();
+    assert_eq!(owner.platform.shown(view.id), Some(SMALLER));
+    let faster = (1920, 1080, 120_000);
+    owner.change(key, faster).unwrap();
+    assert_eq!(owner.platform.shown(view.id), Some(faster));
+    assert_eq!(*owner.platform.picked.borrow(), [SMALLER, faster]);
+    owner.platform.awake.set(false);
+    assert!(owner.change(key, SMALLER).is_err());
+    assert_eq!(owner.platform.picked.borrow().len(), 2);
+}
+
+#[test]
+fn a_helper_that_hangs_leaves_the_caller_its_answer() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("client");
+    acquired(&mut owner, key);
+    owner.platform.remembered.set(Some((1280, 720, 60_000)));
+    owner.platform.pick_hangs.set(true);
+    let started = owner.platform.now();
+    assert!(owner.change(key, SMALLER).is_err());
+    let changing = owner.platform.now() - started;
+    assert_eq!(owner.platform.picked.borrow().len(), 2, "and back");
+    // Creating one may also wait for the last one's removal, for the screen and for the display.
+    let most = DISAPPEAR + APPEAR + changing / 2 + APPEAR;
+    assert!(changing.max(most) < super::super::COMMAND_BUDGET);
 }
 
 #[test]
