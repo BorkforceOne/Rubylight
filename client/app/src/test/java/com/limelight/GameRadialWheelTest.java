@@ -168,4 +168,25 @@ public class GameRadialWheelTest {
         assertTrue(connection.keys.isEmpty());
         assertFalse(game.radialWheel.isOverlayVisible());
     }
+
+    @Test public void releasingInputCancelsAPendingStartHold() {
+        game.prefConfig.gamepadRadialWheel = true;
+        game.radialWheel.bindView(new RadialQuickWheelView(game));
+        com.limelight.binding.input.ControllerHandler handler =
+                new com.limelight.binding.input.ControllerHandler(game, connection, game, game.prefConfig);
+        handler.setRadialWheelHost(game.radialWheel);
+        try {
+            assertTrue(handler.handleButtonDown(new KeyEvent(1000, 1000, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_BUTTON_START, 0, 0, 0, 0)));
+            handler.setInputEnabled(false);
+            idle(StartRadialWheelState.HOLD_DELAY_MS + 100);
+            assertFalse("a released press must not open the wheel later", game.radialWheel.isOverlayVisible());
+            assertTrue(handler.handleButtonUp(new KeyEvent(1000, 1500, KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_BUTTON_START, 0, 0, 0, 0)));
+            idle(StartRadialWheelState.HOLD_DELAY_MS + 100);
+            assertFalse(game.radialWheel.isOverlayVisible());
+        } finally {
+            handler.destroy();
+        }
+    }
 }

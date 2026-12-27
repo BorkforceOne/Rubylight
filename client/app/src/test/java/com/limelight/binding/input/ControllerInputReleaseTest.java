@@ -308,6 +308,119 @@ public class ControllerInputReleaseTest {
         }
     }
 
+    @Test
+    public void aReleasedControllerSendsNothingButLetsBackThrough() {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        RecordingConnection connection = new RecordingConnection();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        ControllerHandler handler = new ControllerHandler(activity, connection, null, prefs);
+        ControllerHandler.InputDeviceContext context = ReflectionHelpers.getField(handler, "defaultContext");
+        context.assignedControllerNumber = true;
+        try {
+            handler.setInputEnabled(false);
+            connection.states.clear();
+            int[] keys = {KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_UP,
+                    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+                    KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START};
+            for (int key : keys) {
+                assertTrue(handler.handleButtonDown(new KeyEvent(1000, 1000, KeyEvent.ACTION_DOWN, key, 0, 0, 0, 0)));
+            }
+            for (int key : keys) {
+                assertTrue(handler.handleButtonUp(new KeyEvent(1000, 1100, KeyEvent.ACTION_UP, key, 0, 0, 0, 0)));
+            }
+            assertTrue("no button or chord reaches the host", connection.states.isEmpty());
+            assertFalse(handler.handleButtonDown(new KeyEvent(1000, 1200, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_BACK, 0, 0, 0, 0)));
+            assertFalse(handler.handleButtonUp(new KeyEvent(1000, 1300, KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_BACK, 0, 0, 0, 0)));
+            assertTrue(connection.states.isEmpty());
+            assertEquals(0, context.inputMap);
+        } finally {
+            handler.destroy();
+        }
+    }
+
+    @Test
+    public void aReleasedHandheldBackIsAndroidsBack() {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        RecordingConnection connection = new RecordingConnection();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.backAsGuide = true;
+        ControllerHandler handler = new ControllerHandler(activity, connection, null, prefs) {
+            @Override protected boolean[] findInternalGamepadAndSelect() { return new boolean[] {true, true, true}; }
+        };
+        handler.setInputEnabled(false);
+        try {
+            KeyEvent down = new KeyEvent(1000, 1000, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK,
+                    0, 0, -1, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD);
+            KeyEvent up = new KeyEvent(1000, 1100, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK,
+                    0, 0, -1, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD);
+            assertFalse(handler.handleHandheldBackAsGuide(down));
+            assertFalse(handler.handleHandheldBackAsGuide(up));
+            assertTrue(connection.states.isEmpty());
+        } finally {
+            handler.destroy();
+        }
+    }
+
+    @Test
+    public void aReleasedControllersBackOpensTheStreamMenuOnceWithoutFinishingTheStream() {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        RecordingConnection connection = new RecordingConnection();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        ControllerHandler handler = new ControllerHandler(activity, connection, null, prefs);
+        handler.setInputEnabled(false);
+        ReflectionHelpers.setField(activity, "controllerHandler", handler);
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        ReflectionHelpers.setField(activity, "conn", connection);
+        ReflectionHelpers.setField(activity, "connected", true);
+        ReflectionHelpers.setField(activity, "foreground", true);
+        ReflectionHelpers.setField(activity, "grabbedInput", false);
+        try {
+            assertFalse(activity.handleKeyDown(new KeyEvent(1000, 1000, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_BACK, 0, 0, 1, 0, 0, android.view.InputDevice.SOURCE_GAMEPAD)));
+            KeyEvent up = new KeyEvent(1000, 1100, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK,
+                    0, 0, 1, 0, KeyEvent.FLAG_TRACKING, android.view.InputDevice.SOURCE_GAMEPAD);
+            assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_BACK, up));
+            assertEquals(1, activity.menuCount);
+            assertFalse(activity.isFinishing());
+            assertTrue(connection.states.isEmpty());
+        } finally {
+            handler.destroy();
+        }
+    }
+
+    @Test
+    public void releasingInputDropsAHeldGuideAndALateReleaseChangesNothing() {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        RecordingConnection connection = new RecordingConnection();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.guideMenuHoldMs = 1000;
+        ControllerHandler handler = new ControllerHandler(activity, connection, null, prefs);
+        ControllerHandler.InputDeviceContext context = ReflectionHelpers.getField(handler, "defaultContext");
+        context.assignedControllerNumber = true;
+        context.hasMode = context.hasSelect = true;
+        try {
+            assertTrue(handler.handleButtonDown(new KeyEvent(1000, 1000, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_BUTTON_MODE, 0, 0, 0, 0)));
+            assertTrue(context.guideHold.active());
+            connection.states.clear();
+            handler.setInputEnabled(false);
+            assertEquals(0, context.inputMap);
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(2000));
+            assertEquals("the cancelled Guide hold never opens the menu", 0, activity.menuCount);
+            assertTrue(handler.handleButtonUp(new KeyEvent(1000, 3100, KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_BUTTON_MODE, 0, 0, 0, 0)));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(100));
+            assertEquals(0, activity.menuCount);
+            assertTrue(connection.states.isEmpty());
+        } finally {
+            handler.destroy();
+        }
+    }
+
     public static class MenuGame extends Game {
         int menuCount;
         int leaves;

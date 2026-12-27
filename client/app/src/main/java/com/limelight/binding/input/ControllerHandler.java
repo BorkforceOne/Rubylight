@@ -430,6 +430,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         if (enabled) padShortcuts.reload();
         inputEnabled = enabled;
         if (!enabled) {
+            RadialWheelHost wheel = radialWheelHost;
+            if (wheel != null) wheel.dismiss(true);
             releaseInput();
             if (sensorsEnabled && !stopped) {
                 motion.stopSensors(false);

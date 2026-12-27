@@ -75,8 +75,11 @@ final class ControllerButtonRouter {
                 handler.classifier.backIsSpareButton())) {
             return false;
         }
-        if (handler.stopped || !handler.inputEnabled) {
+        if (handler.stopped) {
             return true;
+        }
+        if (!handler.inputEnabled) {
+            return false;
         }
 
         // The built-in pad's own Guide: with the on-screen controls on controller 1, its number, not theirs
@@ -114,8 +117,11 @@ final class ControllerButtonRouter {
     }
 
     boolean handleButtonUp(KeyEvent event) {
-        if (handler.stopped || !handler.inputEnabled) {
+        if (handler.stopped) {
             return true;
+        }
+        if (!handler.inputEnabled) {
+            return event.getKeyCode() != KeyEvent.KEYCODE_BACK;
         }
         ControllerHandler.InputDeviceContext context = handler.getContextForEvent(event);
         if (context == null) {
@@ -267,8 +273,11 @@ final class ControllerButtonRouter {
     }
 
     boolean handleButtonDown(KeyEvent event) {
-        if (handler.stopped || !handler.inputEnabled) {
+        if (handler.stopped) {
             return true;
+        }
+        if (!handler.inputEnabled) {
+            return event.getKeyCode() != KeyEvent.KEYCODE_BACK;
         }
         ControllerHandler.InputDeviceContext context = handler.getContextForEvent(event);
         if (context == null) {

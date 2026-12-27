@@ -116,6 +116,7 @@ final class ControllerGamepadRouter {
         if (context.guideHold.cancelPending()) {
             handler.mainThreadHandler.removeCallbacks(context.guideHoldRunnable);
         }
+        context.guideHeldDown = null;
         if (context.guideTapEnd != null) {
             handler.mainThreadHandler.removeCallbacks(context.guideTapEnd);
             context.guideTapEnd = null;
