@@ -785,6 +785,85 @@ fn smoothness_on_fractional_panel_does_not_falsely_drop_one_refresh_old_frames()
 }
 
 #[test]
+fn balanced_does_not_start_a_second_wait_from_a_host_timed_picture() {
+    // At 60 fps on 240 Hz the first two pictures have already been assigned a
+    // display interval by HostTimes when the display falls back to V-Sync.
+    let mut pacer =
+        Pacer::new(PacingMode::HostTimes, 4_167).with_frame_pacing(FramePacing::Balanced, 60);
+    pacer.accept(decoded(100_000));
+    let first = pacer.next_due().unwrap();
+    assert_eq!(pacer.take_due(first).0.unwrap().decoded.ready_us, 100_000);
+    pacer.accept(decoded(101_430));
+    let second = pacer.next_due().unwrap();
+    assert!(second > 101_430);
+    pacer.mode = PacingMode::Vsync;
+    let (shown, dropped) = pacer.take_due(second);
+    assert_eq!(shown.unwrap().decoded.ready_us, 101_430);
+    assert_eq!(dropped, 0);
+
+    // The third picture would otherwise wait behind the second for a full
+    // stream tick, by which point the fourth would replace it.
+    pacer.accept(decoded(107_200));
+    assert_eq!(pacer.next_due(), Some(107_200));
+    assert_eq!(pacer.take_due(107_200).0.unwrap().decoded.ready_us, 107_200);
+    pacer.accept(decoded(114_700));
+    let next = pacer.next_due().unwrap();
+    assert!(next.abs_diff(121_783) <= 1);
+    let (shown, dropped) = pacer.take_due(next);
+    assert_eq!(shown.unwrap().decoded.ready_us, 114_700);
+    assert_eq!(dropped, 0);
+
+    // A second switch must not reuse the previous Balanced deadline.
+    pacer.mode = PacingMode::HostTimes;
+    pacer.set_held_refreshes(1);
+    pacer.mode = PacingMode::Vsync;
+    pacer.set_held_refreshes(1);
+    pacer.accept(decoded(130_000));
+    assert_eq!(pacer.next_due(), Some(130_000));
+}
+
+#[test]
+fn a_host_timed_picture_without_a_hold_does_not_delay_the_one_behind_it() {
+    let mut pacer =
+        Pacer::new(PacingMode::HostTimes, 4_167).with_frame_pacing(FramePacing::Balanced, 60);
+    for _ in 0..rubylight_protocol::present_clock::BEHIND_AFTER_FRAMES {
+        pacer.observe_decode_queue(3);
+    }
+    pacer.accept(decoded(100_000));
+    pacer.observe_decode_queue(0);
+    pacer.accept(decoded(101_000));
+
+    pacer.mode = PacingMode::Vsync;
+    let (shown, dropped) = pacer.take_due(102_000);
+    assert_eq!(dropped, 0);
+    let shown = shown.unwrap();
+    assert_eq!(shown.present_us, shown.decoded.ready_us);
+    assert_eq!(pacer.next_due(), Some(104_167));
+}
+
+#[test]
+fn an_unspaced_picture_starts_balanced_when_the_display_switches_before_the_flip() {
+    // The picture had no host deadline. Without starting Balanced on it,
+    // a queued successor could be shown just 1 ms later.
+    for (mode, refreshes) in [(PacingMode::Vsync, 4), (PacingMode::Immediate, 1)] {
+        let mut pacer = Pacer::new(mode, 4_167).with_frame_pacing(FramePacing::Balanced, 60);
+        pacer.set_held_refreshes(refreshes);
+        pacer.accept(decoded(100_000));
+        pacer.mode = PacingMode::Vsync;
+        pacer.set_held_refreshes(1);
+        assert!(pacer.take_due(100_000).0.is_some());
+
+        pacer.accept(decoded(101_000));
+        assert!(pacer.take_due(101_000).0.is_none(), "{mode:?}");
+        let next = pacer.next_due().unwrap();
+        assert!(next.abs_diff(114_583) <= 1, "{mode:?} due at {next}");
+        let (shown, dropped) = pacer.take_due(next);
+        assert_eq!(shown.unwrap().decoded.ready_us, 101_000);
+        assert_eq!(dropped, 0);
+    }
+}
+
+#[test]
 fn balanced_follows_the_stream_clock_through_bursts_on_faster_displays() {
     // With no flip timestamps, the next turn may open half a refresh early. Repeated
     // early takes must not subtract half a refresh from *every* stream period.

@@ -1544,6 +1544,7 @@ impl Streaming {
                     late: p.late,
                     uploaded: false,
                     phase_sampled: p.phase_sampled,
+                    host_timed: p.host_timed,
                 });
             }
         }

@@ -507,6 +507,8 @@ pub struct Pending {
     /// True once this picture's readiness was already fed to `stream::phase::Phase` so a
     /// refused `skipped_picture` retry never double-samples the same frame.
     pub phase_sampled: bool,
+    /// A HostTimes picture can remain queued across a change of mode, even with zero hold.
+    pub host_timed: bool,
 }
 
 pub struct Pacer {
@@ -736,7 +738,7 @@ impl Pacer {
     /// Updates how many display refreshes fractional V-Sync holds each picture for (1 when off).
     pub fn set_held_refreshes(&mut self, refreshes: u32) {
         let clamped = refreshes.max(1);
-        if clamped > 1 {
+        if clamped > 1 || self.mode != PacingMode::Vsync {
             self.next_balanced_ns = 0;
         }
         self.held_refreshes = clamped;
@@ -872,6 +874,7 @@ impl Pacer {
             late,
             uploaded: false,
             phase_sampled: false,
+            host_timed: self.mode == PacingMode::HostTimes,
         });
     }
 
@@ -985,6 +988,9 @@ impl Pacer {
         if !keeps_every_picture
             && let Some(shown) = &chosen
             && self.balanced_on_clock()
+            // A picture timed by the host clock can still be queued when V-Sync
+            // takes over. A second wait can let the next picture be replaced.
+            && !shown.host_timed
         {
             self.next_balanced_ns = video_pacing::next_frame_time_ns_for_vsync(
                 self.next_balanced_ns,

@@ -508,6 +508,7 @@ fn evicting_drops_the_oldest_waiting_picture_first_so_the_decoder_is_never_starv
         late: false,
         uploaded: false,
         phase_sampled: false,
+        host_timed: false,
     };
     assert!(
         !shared.evict_oldest(),
@@ -559,6 +560,7 @@ fn a_hold_spike_with_host_times_keeps_every_picture_and_the_pool_has_a_surface_f
                 late: false,
                 uploaded: false,
                 phase_sampled: false,
+                host_timed: false,
             }
         }));
         for i in 0..shared.queue_limit - 1 {
@@ -640,6 +642,7 @@ fn at_the_pool_limit_with_every_pacer_picture_due_the_oldest_pacer_picture_goes(
         late: false,
         uploaded: false,
         phase_sampled: false,
+        host_timed: false,
     }));
     lock(&shared.frames).push_back(decoded(10));
     shared.queue_pooled(decoded(11), 4);
@@ -665,6 +668,7 @@ fn pooled_insert_accounts_for_both_a_full_queue_and_a_due_surface() {
         late: false,
         uploaded: false,
         phase_sampled: false,
+        host_timed: false,
     });
     shared.queue(decoded(2));
     shared.queue(decoded(3));

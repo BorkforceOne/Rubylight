@@ -1879,6 +1879,7 @@ mod cleanup_tests {
             late: false,
             uploaded: false,
             phase_sampled: false,
+            host_timed: false,
         });
 
         decoder.cleanup();

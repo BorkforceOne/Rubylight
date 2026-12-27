@@ -575,6 +575,7 @@ fn a_pacer_backlog_never_starves_the_decoder() {
             late: false,
             uploaded: false,
             phase_sampled: false,
+            host_timed: false,
         });
     }
     assert!(crate::stream::pipeline::lock(&shared.frames).is_empty());
