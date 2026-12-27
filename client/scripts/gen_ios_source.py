@@ -10,6 +10,28 @@ import re
 import zipfile
 
 
+def check_extensions(archive, entries, info):
+    """Older IPAs have no widget. Only the matching Nightjar WidgetKit bundle adds no permissions."""
+    root = "Payload/Nightjar.app/PlugIns/NightjarWidget.appex/"
+    extensions = [p for p in entries if ".appex/" in p or p.endswith(".appex")]
+    if not extensions:
+        return
+    plist = root + "Info.plist"
+    binary = root + "NightjarWidget"
+    if (any(not p.startswith(root) or ".appex" in p[len(root):] for p in extensions)
+            or entries.count(plist) != 1 or entries.count(binary) != 1 or not archive.getinfo(binary).file_size):
+        raise ValueError("unexpected or incomplete Nightjar extension")
+    widget = plistlib.loads(archive.read(plist))
+    shared = ("CFBundleVersion", "CFBundleShortVersionString", "CFBundleSupportedPlatforms", "MinimumOSVersion")
+    if (widget.get("CFBundleIdentifier") != info["CFBundleIdentifier"] + ".widget"
+            or widget.get("CFBundlePackageType") != "XPC!"
+            or widget.get("CFBundleExecutable") != "NightjarWidget"
+            or widget.get("NSExtension") != {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+            or any(widget.get(key) != info.get(key) for key in shared)
+            or any(key.endswith("UsageDescription") for key in widget)):
+        raise ValueError("Nightjar widget does not match the device app")
+
+
 def build_source(ipa: Path, version: str, repository: str, date: str) -> dict:
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("the iOS source only lists stable releases")
@@ -19,14 +41,14 @@ def build_source(ipa: Path, version: str, repository: str, date: str) -> dict:
         plist = "Payload/Nightjar.app/Info.plist"
         entries = archive.namelist()
         bundles = {p.split("/")[1] for p in entries if p.startswith("Payload/") and p.split("/")[1].endswith(".app")}
-        if (bundles != {"Nightjar.app"} or entries.count(plist) != 1
-                or any(".appex/" in p for p in entries)):
-            raise ValueError("expected one Nightjar app without extensions")
+        if bundles != {"Nightjar.app"} or entries.count(plist) != 1:
+            raise ValueError("expected one Nightjar app")
         info = plistlib.loads(archive.read(plist))
-    if (info.get("CFBundleIdentifier") != "io.github.ramazankara.nightjar.ios"
-            or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]
-            or info.get("CFBundleShortVersionString") != version):
-        raise ValueError("Nightjar device bundle does not match the release")
+        if (info.get("CFBundleIdentifier") != "io.github.ramazankara.nightjar.ios"
+                or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]
+                or info.get("CFBundleShortVersionString") != version):
+            raise ValueError("Nightjar device bundle does not match the release")
+        check_extensions(archive, entries, info)
     privacy = {k: v for k, v in info.items() if k.endswith("UsageDescription")}
     required = {"NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSCameraUsageDescription"}
     if not required.issubset(privacy) or not all(isinstance(v, str) and v.strip() for v in privacy.values()):
