@@ -37,6 +37,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'Linux host', de: 'Linux-Host' }, by: [['Joar Fogler', github('JorreFog')], ['ouryuk', github('ouryuk')]] },
       { role: { en: 'Steam Controller input and reconnects', de: 'Eingaben und Wiederverbindung beim Steam Controller' }, by: [['Jonathan LoBue', github('jlobue10')]] },
       { role: { en: 'Browsing games on TV', de: 'Spiele auf dem Fernseher durchsuchen' }, by: [['freender', github('freender')]] },
+      { role: { en: 'Right-click with the Magic Remote', de: 'Rechtsklick mit der Magic Remote' }, by: [['Schllek', github('Schllek')]] },
       { role: { en: 'Controller layouts for each PC and game', de: 'Controller-Belegung für einzelne PCs und Spiele' }, by: [['NickMagic25', github('NickMagic25')]] },
       { role: { en: 'Nightjar on Apple TV', de: 'Nightjar auf dem Apple TV' }, by: [['Wan Arif', github('zerofltexx')]] },
       { role: { en: 'iPhone Duo and folding screens', de: 'iPhone Duo und faltbare Displays' }, by: [['Cliwen21', github('cliwen21')]] },

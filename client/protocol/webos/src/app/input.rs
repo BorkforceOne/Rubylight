@@ -11,7 +11,7 @@ use nightjar_desktop_ui::nav_repeat;
 use nightjar_desktop_ui::ui::{Launcher, Screen};
 use rubylight_protocol::text_input::NoticeKind;
 
-use crate::input::{self, Nav, StreamKey};
+use crate::input::{self, ButtonSource, Nav, StreamKey};
 use crate::logf;
 use crate::pads::Action as PadAction;
 use crate::sdl::{self, Event as SdlEvent};
@@ -126,7 +126,7 @@ impl<'a> App<'a> {
                 for vk in keys {
                     let _ = q.send_keyboard(0x8000 | vk, false, 0, 0);
                 }
-                for button in mouse {
+                for button in mouse.into_keys() {
                     let _ = q.send_mouse_button(button, false);
                 }
             });
@@ -235,18 +235,17 @@ impl<'a> App<'a> {
                 if self.streaming_input() {
                     if let Some(button) = input::mouse_button_for(b, self.stream_mouse_nav_buttons)
                     {
-                        if down {
-                            self.held_mouse_buttons.insert(button);
-                        } else {
-                            self.held_mouse_buttons.remove(&button);
-                        }
+                        let changed =
+                            ButtonSource::Mouse.changed(&mut self.held_mouse_buttons, button, down);
                         let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
                         let (cx, cy, cw, ch) = self.pointer_on_picture(x, y);
                         self.with_input(|q| {
                             if send_abs {
                                 let _ = q.send_mouse_position(cx, cy, cw, ch);
                             }
-                            let _ = q.send_mouse_button(button, down);
+                            if changed {
+                                let _ = q.send_mouse_button(button, down);
+                            }
                         });
                     }
                 } else {
@@ -509,6 +508,13 @@ impl<'a> App<'a> {
                     self.with_input(|q| {
                         let _ = q.send_keyboard(0x8000 | vk, down, modifiers, 0);
                     });
+                }
+                StreamKey::Mouse(button) => {
+                    if ButtonSource::Remote.changed(&mut self.held_mouse_buttons, button, down) {
+                        self.with_input(|q| {
+                            let _ = q.send_mouse_button(button, down);
+                        });
+                    }
                 }
                 StreamKey::CloseKeyboard => self.close_stream_keyboard(),
                 StreamKey::OpenMenu => self.open_menu(),
