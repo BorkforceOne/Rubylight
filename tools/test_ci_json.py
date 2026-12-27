@@ -1,4 +1,4 @@
-import contextlib, io, json, pathlib, sys, unittest
+import contextlib, io, json, pathlib, sys, tempfile, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -292,6 +292,85 @@ class CiJsonAndDigest(unittest.TestCase):
         started = dict(tools, event='workflow_dispatch')
         code, out, _ = self._invoke(['--json', '--dispatch', 'tools'], [], [started])
         self.assertEqual((code, json.loads(out)['readiness']), (0, 'dispatch_only'))
+
+    mac = _run_item(10, 'Nightjar macOS', event='workflow_dispatch')
+    ios = _run_item(11, 'Nightjar iOS', event='workflow_dispatch')
+    android = _run_item(12, 'Nightjar Android')
+    batch_jobs = {10: _jobs(*ci.CHECKS['macos']), 11: _jobs(*ci.CHECKS['ios']), 12: _jobs(*ci.CHECKS['android'])}
+
+    def resume(self, *snapshots, wanted='macos,ios', extra=(), files=(), jobs=None, **options):
+        argv = ['--resume', '--json', *extra]
+        if wanted:
+            argv.extend(['--dispatch', wanted])
+        runs = [[{'headBranch': 'wip/test', **r} for r in group] for group in snapshots]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ci.build_lock, 'lock_directory', return_value=pathlib.Path(tmp)):
+            code, out, calls = self._invoke(argv, *runs, files=files, jobs_by_id=jobs or self.batch_jobs, **options)
+        data = json.loads(out)
+        self.assertEqual(code, data['exit_code'])
+        self.assertEqual(data['ready'], data['readiness'] == 'ready')
+        return data, [c for c in calls if c[:2] in (('workflow', 'run'), ('run', 'rerun'))]
+
+    def test_resume_attaches_to_both_macs_and_verifies_the_whole_batch(self):
+        tools = _run_item(1, 'Developer workflow checks')
+        waiting = [dict(self.mac, status='queued', conclusion=''), self.ios, tools]
+        passed = [self.mac, self.ios, tools]
+        jobs = {**self.batch_jobs, 1: TOOLS}
+        data, started = self.resume(waiting, waiting, passed, files=['tools/dev.py'], jobs=jobs)
+        self.assertEqual((data['exit_code'], data['ready'], started), (0, True, []))
+        self.assertEqual(data['expected'], ['Developer workflow checks', 'Nightjar iOS', 'Nightjar macOS'])
+        self.assertEqual(data['optional'], {})
+        for runs, kwargs, reason in (
+                (passed, dict(jobs=jobs, files=None), 'unknown_scope'),
+                (passed, dict(jobs=jobs, heads=[self.mac['headSha'], 'new']), 'stale'),
+                (passed, dict(jobs={**jobs, 11: jobs[11][:-1]}), 'missing'),
+                (passed, dict(jobs={**jobs, 1: TOOLS[1:]}), 'missing'),
+                (passed[:2], dict(files=['tools/dev.py']), 'missing')):
+            data, started = self.resume(runs, **kwargs)
+            self.assertEqual((data['exit_code'], data['readiness'], started), (2, reason, []))
+
+    def test_resume_only_starts_missing_dispatch_after_linux_compiles(self):
+        others = [self.mac, self.android, dict(self.ios, headSha='old'),
+                  dict(self.ios, headBranch='wip/other'), dict(self.ios, event='push')]
+        data, started = self.resume(others, others, others, [*others, self.ios], wanted='macos,ios,ios')
+        self.assertEqual(started, [('workflow', 'run', 'nightjar-ios.yml', '--ref', 'wip/test')])
+        self.assertTrue(data['ready'])
+        data, started = self.resume(others, jobs={12: _jobs('desktop-lint', conclusion='failure')})
+        self.assertEqual((data['exit_code'], data['status'], started), (1, 'not_compiled', []))
+        data, started = self.resume(others, others, [*others, self.ios])
+        self.assertTrue(data['ready'])
+        self.assertEqual(started, [], 'an iOS run appeared while waiting for Linux')
+        data, started = self.resume(others, heads=[self.mac['headSha'], 'new'], extra=['--anyway'])
+        self.assertEqual((data['readiness'], started), ('stale', []))
+
+    def test_resume_does_not_restart_failed_attempts_even_without_a_machine(self):
+        failed = dict(self.mac, attempt=2, conclusion='failure')
+        jobs = {**self.batch_jobs, 10: [dict(name='DMG', conclusion='cancelled', steps=[])]}
+        for wanted in ('macos,ios', ''):
+            data, started = self.resume([failed, self.mac, self.ios], wanted=wanted, jobs=jobs)
+            self.assertEqual((data['exit_code'], data['status'], started), (1, 'failed', []))
+        self.assertFalse(self.resume([failed, self.mac, self.ios], jobs=jobs)[0]['ready'])
+
+    def test_resume_follows_another_local_watcher_and_times_out_without_relaunching(self):
+        with mock.patch.object(ci.build_lock.HandleSlot, 'try_take', return_value=False):
+            data, started = self.resume([self.mac], [self.mac, self.ios])
+            self.assertEqual((data['ready'], started), (True, []))
+            data, started = self.resume([self.mac], extra=['--timeout', '0', '--settle', '60'])
+            self.assertEqual((data['exit_code'], data['ready'], started), (3, False, []))
+            self.assertEqual(data['missing'], ['Nightjar iOS'])
+        for branch in ('main', 'topic'):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                ci.main([branch, '--resume', '--dispatch', 'macos'])
+
+    def test_expect_head_refuses_the_wrong_candidate_before_reading_or_starting_runs(self):
+        sha = 'a' * 40
+        args = ['--json', '--expect-head', sha.upper(), '--resume', '--dispatch', 'macos,ios']
+        code, out, calls = self._invoke(args, sha='b' * 40)
+        self.assertEqual((code, json.loads(out)['readiness'], calls), (2, 'stale', []))
+        runs = [dict(r, headSha=sha) for r in (self.mac, self.ios)]
+        data, started = self.resume(runs, sha=sha, extra=['--expect-head', sha.upper()])
+        self.assertEqual((data['ready'], started), (True, []))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ci.main(['wip/test', '--expect-head', sha[:9]])
 
     def test_only_the_same_commits_verified_gate_source_can_supply_skipped_tests(self):
         host = _run_item(9, 'Rubylight Windows')

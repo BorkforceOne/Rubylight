@@ -188,11 +188,25 @@ the table names its steps of 10 seconds and more. The Cargo stages build in a wa
 target pool `C:\src\rl-target-pool` (`-Pool` chooses another; `-TargetDir` one folder instead). These are
 development results and may include uncommitted changes.
 
+#### Validate a fixed commit
+
+For a combined build, keep the candidate checkout clean and continue edits in a separate worktree. Pass the full commit ID selected for the batch to `python3 tools/dev.py check --local --expect-head <sha>`. A different commit or uncommitted changes stop the run. Keep logs outside the source tree. Normal development checks still accept local edits. When the checkout or comparison base changes during a run, queued builds can stop before compilation and the result goes stale.
+
 #### Pick up a check run
 
 Run `python3 tools/dev.py handoff` for the latest run or pass the folder printed beside `Logs`. Each check saves its result, even if a later check stops. Add `--json` to inspect `scope`, `checks` and `remaining`. Exit 0 covers only the selected scope, including any focus or compile-only limits.
 
 Skips and work assigned with `--elsewhere` give `status: partial` even if `passed` is true. Interrupted runs are `incomplete`. Changes to HEAD, the merge base or dirty files make results `stale`. Dirty submodules can make them `unverified`.
+
+Use `python3 tools/dev.py handoff --compact` for the commit, coverage limits, remaining checks, next step and logs. A lead can read all builders on this machine in one call, with the same shared log directory. For example, from the integration checkout run
+
+```sh
+python3 tools/dev.py handoff --worktrees . ../controller-fix ../android-fix --json
+```
+
+This reads the latest summary per worktree, including failed or interrupted runs. Exit 2 means at least one summary is unavailable. Exit 1 means checks remain or a result is stale or failed. Exit 0 applies to each selected scope only. A focused pass still needs the combined check. Builders sharing a checkout can pass individual run directories to `handoff` instead.
+
+`python3 tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]` reads the default local check summaries for all worktrees by UTC start day, up to but excluding the end date. Status counts include unfinished runs. Durations and wait counts cover finished runs only. Older or unreadable records are counted separately. Parallel stages and runs overlap, so summed waits and stale durations can exceed wall time. Compare similar batches using [release timings](../rust/release/README.md#measure-the-wait) for elapsed time.
 
 To combine platforms, run `python3 tools/dev.py check --local` on clean Linux and Windows checkouts with the same commit and base. Copy the Windows `summary.json` outside the Linux checkout, then run on Linux
 
@@ -299,6 +313,14 @@ Start the Mac checks once per finished batch with `-Dispatch macos,ios`.
 Main reuses Nightjar workflows that passed on the same commit. For the host, tests, Clippy, console and Linux checks must all pass in one run. Release candidates and releases require the `checks` job. It links the evidence and rejects skipped, partial or mismatched results. Main always builds its own host package and reruns the tests on Mondays.
 
 `tools\dev.ps1 ci wip/<topic>` watches the remote branch until the first failure. Use `python3 tools/ci.py --keep-going` to wait for all jobs. If the last push skipped a workflow you need, use `-Dispatch` with names from `host,android,macos,ios,webos,windows,windows-arm64,tools,www`. A dispatch watches only those workflows. Check the branch separately.
+
+For a finished batch, one integrator can watch the required jobs and both Macs together. Use the commit already checked on the laptop.
+
+```sh
+python3 tools/ci.py wip/my-topic --resume --dispatch macos,ios --expect-head <sha> --json
+```
+
+This attaches to existing dispatches on that branch and commit, starts missing ones and leaves failed attempts for investigation. Use the same command after interruption. Without `--dispatch`, `--resume` only observes the regular batch and starts no jobs. Keep one owner across machines. Wait for the final verdict and verify the SHA, exit code and `ready` before proceeding.
 
 For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`. Check `sha` and `ready` before advancing. Polling can exit zero while jobs run. Inspect `readiness`, `missing_jobs` and `reused_from` for the reason. Allow log reads to verify reuse. Resolve failures under `optional` too, as they affect `status`. Device checks and release approval remain separate.
 

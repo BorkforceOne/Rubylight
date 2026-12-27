@@ -10,7 +10,14 @@ The candidate commit supplies `client/`. An existing host tag may point to a dif
 
 After committing both sets of final notes, run `python3 tools/release_prep.py --audit-only` on a clean checkout with full history and the previous release tag. A draft, an older manifest, a missing range or a skipped check leaves the audit unverified.
 
-For a handoff, keep a local JSON file outside the repository and pass `--evidence <file>`. Copy the following fields from the same candidate's status JSON as evidence becomes available.
+Use `--compact` for the open checks grouped by status, the first blocker, separate follow-up and the next step. To start a handoff, `--evidence-template` prints only the candidate identifiers available now. Save that JSON in a new file outside the repository. It omits unverified fields and prints `{}` if the checkout fails the candidate check. It never reads an existing evidence file or copies manual results.
+
+```sh
+python3 tools/release_prep.py --status --evidence-template --no-gh
+python3 tools/release_prep.py --status --compact --no-gh --evidence ../evidence.json
+```
+
+Omit `--no-gh` to check both repositories. Add missing fields from the same candidate's status JSON as evidence becomes available. If identifiers change, recheck the affected results before recording them against the new identifiers.
 
 | Evidence | Fields |
 | --- | --- |

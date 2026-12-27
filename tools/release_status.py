@@ -119,6 +119,10 @@ def candidate(root, version, head, clean):
     return check("candidate", "passed", f"Both versions are {version}.")
 
 
+def outstanding(rows):
+    return [row for row in rows if row["status"] not in ("passed", "recorded")]
+
+
 def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
     _, sha, _ = prep.git_stdout(root, "rev-parse", "--verify", "HEAD")
     head = sha.strip()
@@ -186,7 +190,7 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
             state = {"success": "passed", "missing": "missing", "in_progress": "pending", "queued": "pending",
                      "waiting": "pending", "pending": "pending"}.get(result, "failed")
             follow.append(check(name, state, result, f"Review {name} separately."))
-    blocked = next((r for r in checks if r["status"] not in ("passed", "recorded")), None)
+    blocked = outstanding(checks)
     if tagged and nj["tagged"]:
         state, action = "tagged", "Both tags exist. Verify the published assets and post-release checks."
     elif tagged or nj["tagged"]:
@@ -194,7 +198,7 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
         existing = "Rubylight" if tagged else "Nightjar"
         action = f"{existing} is tagged. Preserve that tag and verify the other project's release separately."
     elif blocked:
-        state, action = "blocked", blocked["next"]
+        state, action = "blocked", blocked[0]["next"]
     else:
         state, action = "awaiting_approval", "Review the evidence and request explicit maintainer approval for each tag."
     return dict(version=version, candidate_sha=head, host_sha=host_sha, client_tree=tree, mirror_sha=nj["mirror_sha"],
@@ -203,18 +207,59 @@ def snapshot(root, version, manifest_path, evidence_path=None, offline=False):
                 status=state, next=action)
 
 
-def report(root, version, manifest, evidence, offline, as_json):
+def evidence_template(status):
+    """Only copy identifiers verified for this candidate, never prior results."""
+    rows = {row["id"]: row for row in status["checks"]}
+    if rows["candidate"]["status"] != "passed":
+        return {}
+    fields = {key: status[key] for key in ("version", "candidate_sha", "client_tree")}
+    if rows["notes_credits"]["status"] == "passed":
+        fields["audit_base"] = status["audit_base"]
+    # With unknown tag state, host_sha is just a provisional lookup against HEAD.
+    if status["host_tagged"] is not None and status["host_sha"]:
+        fields["host_sha"] = status["host_sha"]
+        if rows.get("host_signing", {}).get("status") == "passed":
+            fields["artifact_id"] = rows["host_signing"]["artifact_id"]
+            marker = rows.get("signed_driver_update", {}).get("sha256sums")
+            if marker:
+                fields["sha256sums"] = marker
+    if status["mirror_sha"]:
+        fields["mirror_sha"] = status["mirror_sha"]
+        proof = rows.get("nightjar_provenance", {}).get("evidence_id")
+        if proof:
+            fields["evidence_id"] = proof
+    return fields
+
+
+def print_compact(status):
+    groups = {}
+    rows = outstanding(status["checks"])
+    for row in rows:
+        groups.setdefault(row["status"], []).append(row["id"])
+    for state, names in groups.items():
+        print(f"{state:11} {', '.join(names)}")
+    if rows:
+        print(f"{rows[0]['id']}  {rows[0]['detail']}")
+    follow = outstanding(status["follow_up"])
+    if follow:
+        print("Separate follow-up  " + ", ".join(f"{r['id']} ({r['status']})" for r in follow))
+
+
+def report(root, version, manifest, evidence, offline, as_json, *, compact=False, template=False):
     status = snapshot(root, version, manifest, evidence, offline)
-    if as_json:
-        print(json.dumps(status, indent=2))
+    if as_json or template:
+        print(json.dumps(evidence_template(status) if template else status, indent=2))
     else:
         print(f"Release {version}  {status['status']}  {status['candidate_sha']}")
-        for key in ("host_sha", "client_tree", "mirror_sha"):
-            print(f"{key:14} {status[key] or 'unverified'}")
-        for group in ("checks", "follow_up"):
-            if group == "follow_up":
-                print("Separate follow-up")
-            for row in status[group]:
-                print(f"{row['status']:11} {row['id']}  {row['detail']}")
+        if compact:
+            print_compact(status)
+        else:
+            for key in ("host_sha", "client_tree", "mirror_sha"):
+                print(f"{key:14} {status[key] or 'unverified'}")
+            for group in ("checks", "follow_up"):
+                if group == "follow_up":
+                    print("Separate follow-up")
+                for row in status[group]:
+                    print(f"{row['status']:11} {row['id']}  {row['detail']}")
         print("Next  " + status["next"])
     return 0 if status["status"] == "awaiting_approval" else 1

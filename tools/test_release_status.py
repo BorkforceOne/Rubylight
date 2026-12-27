@@ -83,8 +83,56 @@ class Handoff(unittest.TestCase):
             self.assertEqual(self.path.read_text() if contents else self.path.exists(), contents or False)
             self.assertFalse((self.path.parent / "review-packet.json").exists())
             self.assertEqual(prep.clean_head(self.root), self.head)
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            prep.main(["--status", "--skip-gates"])
+        for options in (["--status", "--skip-gates"], ["--compact"], ["--evidence-template"],
+                        ["--status", "--compact", "--json"], ["--status", "--evidence-template", "--compact"],
+                        ["--status", "--evidence-template", "--evidence", str(self.evidence)]):
+            with self.subTest(options=options), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                prep.main(options)
+
+    def test_offline_handoff_cannot_invent_remote_ids_or_refresh_a_stale_audit(self):
+        self.manifest["head_sha"] = self.base
+        contents = json.dumps(self.manifest)
+        self.path.write_text(contents, encoding="utf-8")
+        args = ["--root", str(self.root), "--status", "--manifest", str(self.path), "--no-gh"]
+        template, compact = io.StringIO(), io.StringIO()
+        with (mock.patch.object(prep, "run_release_prep", side_effect=AssertionError),
+              mock.patch.object(status, "_get", side_effect=AssertionError),
+              mock.patch.object(status, "_ci", side_effect=AssertionError)):
+            with contextlib.redirect_stdout(template):
+                self.assertEqual(prep.main([*args, "--evidence-template"]), 1)
+            with contextlib.redirect_stdout(compact):
+                self.assertEqual(prep.main([*args, "--compact", "--evidence", str(self.evidence)]), 1)
+        self.assertEqual(json.loads(template.getvalue()), dict(version=self.version, candidate_sha=self.head,
+                                                              client_tree=self.tree))
+        self.assertIn("Manifest belongs to another", compact.getvalue())
+        self.assertIn("--audit-only", compact.getvalue())
+        self.assertIn("main_ci", compact.getvalue())
+        self.assertNotIn("passed", compact.getvalue())
+        self.assertEqual(self.path.read_text(), contents)
+        self.assertFalse(self.evidence.exists())
+        self.assertEqual(prep.clean_head(self.root), self.head)
+
+    def test_evidence_template_cannot_transfer_results_or_pass_as_evidence(self):
+        template = status.evidence_template(self.snapshot())
+        expected = ("version", "candidate_sha", "client_tree", "audit_base", "host_sha", "mirror_sha",
+                    "artifact_id", "sha256sums", "evidence_id")
+        self.assertEqual(template, {field: self.record[field] for field in expected})
+        self.record = template
+        result = self.snapshot()
+        self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("recorded", [row["status"] for row in result["checks"]])
+        (self.root / "uncommitted").write_text("different")
+        self.assertEqual(status.evidence_template(self.snapshot()), {})
+
+    def test_compact_keeps_approval_and_follow_up_separate(self):
+        result = self.snapshot()
+        output = io.StringIO()
+        with mock.patch.object(status, "snapshot", return_value=result), contextlib.redirect_stdout(output):
+            self.assertEqual(prep.main([self.version, "--status", "--compact", "--evidence", str(self.evidence)]), 0)
+        self.assertIn("awaiting_approval", output.getvalue())
+        self.assertIn("Separate follow-up  Nightjar macOS (failed)", output.getvalue())
+        self.assertIn(result["next"], output.getvalue())
+        self.assertNotIn("recorded", output.getvalue())
 
     def test_recheck_on_resume_and_never_approve(self):
         self.assertEqual(status.RELEASE_BUILDS, set(self.batch["expected"]))

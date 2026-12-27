@@ -7,7 +7,7 @@ fragments is 100% idempotent.
 
 Usage:
     python3 tools/release_prep.py [version] --status [--manifest <path>]
-        [--evidence <path>] [--json] [--no-gh]
+        [--evidence <path>] [--json | --compact | --evidence-template] [--no-gh]
     python3 tools/release_prep.py <version> [--nightjar-code <int>]
         [--manifest <path>] [--prev-tag <tag>] [--changelog-en <path>]
         [--skip-gates] [--json] [--dry-run] [--audit-only] [--no-gh]
@@ -1878,10 +1878,19 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip local static/verification gates.",
     )
-    parser.add_argument(
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
         "--json",
         action="store_true",
         help="Print structured JSON summary to stdout.",
+    )
+    output.add_argument(
+        "--compact", action="store_true",
+        help="Show outstanding checks and the next step for --status.",
+    )
+    output.add_argument(
+        "--evidence-template", action="store_true",
+        help="Print observed candidate identifiers as JSON for --status, without manual results.",
     )
     parser.add_argument(
         "--dry-run",
@@ -1921,8 +1930,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
-    if args.evidence and not args.status:
-        parser.error("--evidence requires --status")
+    if not args.status and (args.evidence or args.compact or args.evidence_template):
+        parser.error("--evidence, --compact and --evidence-template require --status")
+    if args.evidence_template and args.evidence:
+        parser.error("--evidence-template cannot be combined with --evidence")
     if args.status and (args.audit_only or args.skip_gates or args.dry_run or args.prev_tag
                         or args.changelog_en or args.nightjar_code is not None):
         parser.error("--status cannot be combined with preparation options")
@@ -1936,7 +1947,8 @@ def main(argv: list[str] | None = None) -> int:
 
             version = normalize_version(raw_version)
             return release_status.report(root, version, args.manifest or default_manifest_path(version),
-                                         args.evidence, args.no_gh, args.json)
+                                         args.evidence, args.no_gh, args.json,
+                                         compact=args.compact, template=args.evidence_template)
         result = run_release_prep(
             root=root,
             version=raw_version,

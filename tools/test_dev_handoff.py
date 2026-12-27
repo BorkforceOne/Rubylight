@@ -73,6 +73,51 @@ class Handoff(unittest.TestCase):
         self.check('--fast', checks=[dev.Check('host', 'host', ['one'])])
         self.assertEqual(self.handoff()['checks'][0]['coverage'], 'compile')
 
+    def test_compact_keeps_scope_and_coverage_without_item_lists(self):
+        checks = [dev.Check('host', 'host', ['one'], check_only=['two']), dev.Check('app', 'gradle')]
+        self.check('--local', '--elsewhere', 'app', '--paths', 'file.py', checks=checks)
+        data = self.handoff('--compact', code=1)
+        self.assertEqual(data['mode'], 'local')
+        self.assertTrue(data['focused'])
+        self.assertEqual(data['remaining'], ['app'])
+        self.assertEqual(data['checks'], {'host': 'PASS', 'app': 'SKIP'})
+        self.assertEqual(data['compile_only'], ['host'])
+        self.assertEqual(data['path_count'], 1)
+        self.assertNotIn('file.py', json.dumps(data))
+        self.assertTrue((pathlib.Path(data['log_dir']) / 'summary.json').is_file())
+        self.check('--fast', checks=[dev.Check('host', 'host', ['one'])])
+        row = self.handoff('--compact')
+        self.assertEqual(row['mode'], 'fast')
+        self.assertIn('combined diff', row['next'])
+
+    def test_worktrees_recheck_each_root_and_show_the_latest_failure(self):
+        self.check('--local')
+        other = self.root.parent / 'second'
+        dev.git('worktree', 'add', '-q', '--detach', str(other), root=self.root)
+        (other / 'file.py').write_bytes(b'other')
+        with mock.patch.object(dev, 'ROOT', other):
+            self.check('--local')
+            self.check('--local', execute=[False])
+        args = ['--worktrees', str(self.root), str(other)]
+        rows = self.handoff(*args, code=1)
+        self.assertEqual([x['status'] for x in rows], ['passed', 'failed'])
+        self.assertIn('tools-py.log', rows[1]['next'])
+        self.file.write_bytes(b'changed')
+        rows = self.handoff(*args, str(self.root.parent / 'missing'), code=2)
+        self.assertEqual([x['status'] for x in rows], ['stale', 'failed', 'unavailable'])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.main(['handoff', *args]), 1)
+        self.assertIn('stale', out.getvalue())
+        self.assertIn('tools-py.log', out.getvalue())
+
+    def test_compact_rejects_malformed_latest_summary_without_falling_back(self):
+        self.check('--local')
+        bad = self.logs / self.root.name / 'z-last' / 'summary.json'
+        bad.parent.mkdir()
+        for invalid in ('{"worktree":', '{}'):
+            bad.write_text(invalid)
+            self.assertEqual(self.handoff('--compact', code=2)['status'], 'unavailable')
+
     def test_an_interrupted_run_supersedes_an_old_pass_and_keeps_finished_steps(self):
         self.check()
         with self.assertRaises(KeyboardInterrupt):
@@ -80,6 +125,7 @@ class Handoff(unittest.TestCase):
                        execute=[True, KeyboardInterrupt()])
         data = self.handoff(code=1)
         self.assertEqual(data['status'], 'incomplete')
+        self.assertEqual(self.handoff('--compact', code=1)['status'], 'incomplete')
         self.assertEqual(data['remaining'], ['two'])
         self.assertEqual(data['checks'][0]['result'], 'PASS')
         self.assertFalse(data['passed'])
@@ -173,6 +219,10 @@ class Handoff(unittest.TestCase):
         local = self.handoff(str(self.linux), code=1)
         report = self.handoff(str(self.linux), '--windows', str(self.windows.parent))
         self.assertEqual(report['status'], 'passed')
+        combined = self.handoff(str(self.linux), '--windows', str(self.windows), '--compact')
+        self.assertEqual(combined['windows']['covered'], report['windows']['covered'])
+        self.assertEqual(combined['remaining'], [])
+        self.assertIn('windows/host', combined['compile_only'])
         self.assertEqual(report['local_status'], 'partial')
         self.assertEqual(report['remaining'], [])
         self.assertEqual(report['windows']['covered'], ['host-windows', 'interop', 'service', 'release-py-win'])

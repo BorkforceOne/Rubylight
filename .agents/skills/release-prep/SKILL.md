@@ -9,7 +9,7 @@ description: Prepare or audit releases, notes, signing, hardware validation, tag
 
 ## Prepare and audit
 
-- To resume, run `python3 tools/release_prep.py --status` on the release commit. Pass the same `--manifest` if customized. [Evidence and timing](../../../rust/release/README.md#resume-a-release) covers offline use and recording manual results. Status cannot authorize a tag or upload.
+- To resume, run `python3 tools/release_prep.py --status --compact` on the release commit. Use the same `--manifest` if customized. Replace `--compact` with `--evidence-template` to start a new handoff with observed identifiers. [Evidence and timing](../../../rust/release/README.md#resume-a-release) covers offline use and recording manual results. Status cannot authorize a tag or upload.
 - Check `rust/release/service_inputs.py` for current inputs. On change, bump `rust/service/Cargo.toml` and run `python3 rust/release/service_inputs.py --update`. Otherwise preserve verified binary reuse via `previous_service.py`.
 - In `rust/web/` run `npm run texts prune` and `npm run texts check`, then `npm run texts missing` for what the console still shows in English.
 - From root run `python3 tools/release_prep.py <version>` (preview with `--dry-run`, optional `--nightjar-code <int>`). Reuse the same `--manifest <path>` after interruption. Check host and Android bumps, notes, credits, review packet and static gates. Polish both drafts and rerun with `--audit-only`.

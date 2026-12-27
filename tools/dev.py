@@ -1,8 +1,10 @@
 """Run the smallest set of checks for what changed in this worktree.
 
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
-       python tools/dev.py handoff [RUN] [--windows RUN] [--json]
-       python tools/dev.py check [--base REF] [--dry-run] [--fast] [--log-dir DIR]
+       python tools/dev.py handoff [RUN] [--windows RUN] [--compact] [--json]
+       python tools/dev.py handoff --worktrees DIR ... [--json]
+       python tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]
+       python tools/dev.py check [--base REF] [--expect-head SHA] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
        python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
@@ -2109,6 +2111,9 @@ def main(argv=None):
     if argv[:1] == ['handoff']:
         import dev_handoff
         return dev_handoff.main(argv[1:])
+    if argv[:1] == ['stats']:
+        import dev_stats
+        return dev_stats.main(argv[1:])
     if argv[:1] == ['cargo']:
         import dev_cargo  # it imports this module
         return dev_cargo.main(argv[1:])
@@ -2119,13 +2124,15 @@ def main(argv=None):
         import maccheck
         return maccheck.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0],
-                                     epilog='See also: plan [topic], handoff [run], cargo, wincheck, maccheck.')
+                                     epilog='See also: plan [topic], handoff [run], stats, cargo, wincheck, maccheck.')
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
     parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')
     parser.add_argument('--jobs', type=int, help='test-suite: parallel worker count')
     parser.add_argument('--slot', type=pathlib.Path, help="claim-slot: the slot's lock file, which the caller holds")
     parser.add_argument('--base', default='origin/main', help='compare against the merge base with this ref')
+    parser.add_argument('--expect-head', type=str.lower, metavar='SHA',
+                        help='check only a clean checkout at this full commit SHA')
     parser.add_argument('--dry-run', action='store_true', help='print the plan only')
     parser.add_argument('--fast', action='store_true',
                         help='run static checks, cargo check --tests, and svelte-check only')
@@ -2145,6 +2152,8 @@ def main(argv=None):
     parser.add_argument('--pool', type=pathlib.Path,
                         help='warm target pool (default: machine pool with the machine locks, else beside them)')
     args = parser.parse_args(argv)
+    if args.expect_head is not None and (args.command != 'check' or not re.fullmatch('[a-f0-9]{40}', args.expect_head)):
+        parser.error('--expect-head requires check and a full 40-character commit SHA')
     if args.lock_timeout < 0:
         parser.error('--lock-timeout must be nonnegative')
     root = ROOT
@@ -2161,8 +2170,12 @@ def main(argv=None):
     import dev_handoff
     if not args.dry_run:
         build_lock.end_children_with_me()
+    if not args.dry_run or args.expect_head:
         # A file added while we select checks was never part of that selection.
         before = dev_handoff.snapshot(root, args.paths)
+        if args.expect_head and not dev_handoff.clean_candidate(root, args.expect_head, before):
+            print(f'--expect-head requires a clean checkout at {args.expect_head}.', file=sys.stderr)
+            return 1
     if args.paths is None:
         merge_base, paths = changed(args.base, root)
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
@@ -2187,6 +2200,11 @@ def main(argv=None):
     if unchecked:
         shown = ', '.join(unchecked[:8]) + (f' and {len(unchecked) - 8} more' if len(unchecked) > 8 else '')
         print(f'No check for {len(unchecked)} files (docs and the like): {shown}')
+    if args.expect_head and (not checks or args.dry_run):
+        now = dev_handoff.snapshot(root, args.paths)
+        if now != before or not dev_handoff.clean_candidate(root, args.expect_head, now):
+            print('Checkout changed while planning checks.', file=sys.stderr)
+            return 1
     if not checks:
         print('Nothing to check.')
         return 0
@@ -2204,6 +2222,9 @@ def main(argv=None):
     print_lock = threading.Lock()
     targets_lock = threading.Lock()
     stop_event = threading.Event()
+    # Share one post-selection check across all the lightweight stages.
+    if not report.revalidate():
+        stop_event.set()
     cargo_limit = max(1, build_lock.cargo_slots())
     cargo_sem = threading.Semaphore(cargo_limit)
 
@@ -2211,13 +2232,13 @@ def main(argv=None):
         with print_lock:
             print(*a, **k)
 
-    def run_one(idx, check):
+    def run_one(idx, check, queued=False):
         log = log_dir / f'{check.name}.log'
         if stop_event.is_set():
             return
         safe_say(f'-- {check.name}: {check.describe()}', flush=True)
         log.write_text('', encoding='utf-8')
-        waited, start = 0.0, time.monotonic()
+        wait, start = '', time.monotonic()
         try:
             # Each stage takes its own lanes; pure Python/static suites take none.
             groups = stage_groups(check, root, args)
@@ -2225,10 +2246,18 @@ def main(argv=None):
                                args.lock_timeout, say=safe_say) if groups else contextlib.nullcontext()
             with stage as lease:
                 target = None
+                if lease and lease.waited >= 1:
+                    # Preserve time in the queue even when this stage cannot start.
+                    wait = f'{lease.waited:.0f} s'
+                    report.record(idx, 'PENDING', '', wait, '')
+                if stop_event.is_set():
+                    return
+                # Check after acquiring build lanes or waiting behind another suite.
+                if (lease or queued) and not report.revalidate():
+                    stop_event.set()
+                    return
                 if lease:
-                    if stop_event.is_set():
-                        return
-                    waited, start = lease.waited, time.monotonic()
+                    start = time.monotonic()
                     target = stage_target(check, lease.taken, root, args.target_dir)
                     if target is not None:
                         with targets_lock:
@@ -2244,16 +2273,16 @@ def main(argv=None):
             ok = False
         if not ok and not args.keep_going:
             stop_event.set()
-        report.record(idx, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s',
-                      f'{waited:.0f} s' if waited >= 1 else '', check.describe() if ok else str(log))
+        report.record(idx, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s', wait,
+                      check.describe() if ok else str(log))
 
     def run_cargo(idx, check):
         with cargo_sem:
             run_one(idx, check)
 
     def run_lane(items):
-        for idx, check in items:
-            run_one(idx, check)
+        for position, (idx, check) in enumerate(items):
+            run_one(idx, check, queued=position > 0)
 
     cargo_items = []
     lane_queues = {}

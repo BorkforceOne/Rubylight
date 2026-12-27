@@ -32,6 +32,14 @@ def snapshot(root, explicit=None, run=None):
     return head, digest.hexdigest()
 
 
+def clean_candidate(root, expected, before):
+    # A diff against HEAD can hide a staged change undone only in the working tree.
+    head, fingerprint = before
+    return head == expected and bool(fingerprint) and not dev.git(
+        '--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal',
+        '--ignore-submodules=none', root=root)
+
+
 def coverage(check, fast):
     """The scope of a check. Only PASS means the whole scope succeeded."""
     if check.kind in ('host', 'client', 'service', 'interop'):
@@ -79,6 +87,8 @@ class Report:
             targets={}, finished=False, status='incomplete',
             checks=[dict(selection(c, args.fast), result='SKIP' if c.skip else 'PENDING',
                          time='', wait='', detail=c.skip) for c in checks])
+        if args.expect_head:
+            self.data['scope']['expect_head'] = args.expect_head
         self._save()
 
     def record(self, idx, result, took, wait, detail):
@@ -86,13 +96,23 @@ class Report:
             self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
             self._save()
 
+    def revalidate(self):
+        """Once drift is seen, restoring the checkout cannot rescue this run."""
+        with self.lock:
+            if self.data['status'] == 'stale':
+                return False
+            if current(self.data, self.root, self.run):
+                return True
+            self.data['status'] = 'stale'
+            self._save()
+            return False
+
     def finish(self, targets):
+        valid = self.revalidate()
         for row in self.data['checks']:
             if row['result'] == 'PENDING':
-                row.update(result='NOT RUN', detail='earlier check failed')
+                row.update(result='NOT RUN', detail='earlier check failed' if valid else 'checkout or base changed')
         self.data.update(finished=True, targets=targets)
-        if self.data['fingerprint'] and not current(self.data, self.root, self.run):
-            self.data['status'] = 'stale'
         self._save()
         return self.data
 
@@ -121,7 +141,10 @@ def current(data, root, run):
         return False
     try:
         scope = data['scope']
-        if snapshot(root, scope['paths'], run) != (data['head'], data['fingerprint']):
+        now = snapshot(root, scope['paths'], run)
+        if now != (data['head'], data['fingerprint']):
+            return False
+        if scope.get('expect_head') and not clean_candidate(root, scope['expect_head'], now):
             return False
         return scope['base'] is None or dev.git(
             'merge-base', 'HEAD', scope['base'], root=root).strip() == scope['merge_base']
@@ -192,51 +215,107 @@ def combine(local, root, path):
     return report
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('run', nargs='?', type=pathlib.Path, help='check log directory or summary.json (default: latest here)')
-    parser.add_argument('--windows', type=pathlib.Path,
-                        help='trusted Windows run directory or summary.json for this clean Linux --local diff')
-    parser.add_argument('--json', action='store_true')
-    args = parser.parse_args(argv)
-    root = dev.ROOT
-
-    def unavailable(reason):
-        if args.json:
-            print(json.dumps(dict(status='unavailable', passed=False, next=reason)))
-        else:
-            print(reason, file=sys.stderr)
-        return 2
-
-    if args.run:
-        files = [args.run / 'summary.json' if args.run.is_dir() else args.run]
+def read_summary(root, run=None, windows=None):
+    """Use the newest run even if a previous run passed. Never infer success from an old log."""
+    if run:
+        files = [run / 'summary.json' if run.is_dir() else run]
     else:
         folder = dev.default_log_root() / dev.worktree_name(root)
         files = sorted(folder.glob('*/summary.json'), reverse=True)
     for path in files:
         try:
-            data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_fields if args.windows else None)
+            data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
         except (OSError, ValueError, RecursionError) as e:
-            return unavailable(f'Cannot read {path}: {e}')
-        if not isinstance(data, dict):
-            return unavailable(f'Invalid check summary in {path}.')
-        if args.run or data.get('worktree') == str(root):
+            raise ValueError(f'Cannot read {path}: {e}') from e
+        if not isinstance(data, dict) or not isinstance(data.get('worktree'), str):
+            raise ValueError(f'Invalid check summary in {path}.')
+        if run or data.get('worktree') == str(root):
             break
     else:
-        return unavailable('No check summary for this worktree. Run python3 tools/dev.py check --local.')
+        raise ValueError('No check summary for this worktree. Run python3 tools/dev.py check --local.')
     if 'fingerprint' not in data:
-        return unavailable('This summary predates content checks. Rerun the check.')
-    if args.windows:
+        raise ValueError('This summary predates content checks. Rerun the check.')
+    if windows:
         try:
-            data = combine(data, root, args.windows)
+            data = combine(data, root, windows)
         except (OSError, ValueError, KeyError, TypeError, RecursionError, SystemExit) as e:
-            return unavailable(f'Cannot combine checks: {e}')
+            raise ValueError(f'Cannot combine checks: {e}') from e
     elif not current(data, root, path.resolve().parent):
         data.update(status='stale', passed=False)
         data['status'], data['next'] = verdict(data)
+    return dict(data, log_dir=str(path.resolve().parent))
+
+
+def compact(data):
+    """Keep the coverage limits and the route to the full logs, omit file and package lists."""
+    row = {k: data[k] for k in ('worktree', 'head', 'platform', 'status', 'remaining', 'next', 'log_dir',
+                               'elapsed_seconds', 'finished')}
+    scope = data['scope']
+    row['mode'] = 'fast' if scope['fast'] else 'local' if scope['local'] else 'full'
+    row['focused'] = scope['paths'] is not None
+    row['base'] = scope['base']
+    row['path_count'] = len(data['paths'])
+    row['unchecked_count'] = len(data['unchecked'])
+    row['checks'] = {c['name']: c['result'] for c in data['checks']}
+    row['compile_only'] = [c['name'] for c in data['checks'] if c['coverage'] == 'compile' or c['check_only']]
+    if 'windows' in data:
+        win = data['windows']
+        row['windows'] = dict(summary=win['summary'], covered=win['covered'])
+        row['compile_only'] += ['windows/' + c['name'] for c in win['checks'] if c['check_only']]
+    return row
+
+
+def print_compact(row):
+    title = f"{row['worktree']}  {row['status']}"
+    if row['status'] == 'unavailable':
+        print(f"{title}  {row['next']}")
+        return
+    scope = 'explicit paths' if row['focused'] else f"diff against {row['base']}"
+    print(f"{title}  {row['head'][:10]}  {row['platform']} {row['mode']} ({scope})  "
+          f"{row['path_count']} files  {row['elapsed_seconds']} s")
+    if row['unchecked_count']:
+        print(f"  Files without a matching check: {row['unchecked_count']}")
+    if row['compile_only']:
+        print('  Includes compile-only coverage: ' + ', '.join(row['compile_only']))
+    if 'windows' in row:
+        print('  Covered on Windows: ' + (', '.join(row['windows']['covered']) or 'none'))
+    if row['remaining'] and row['status'] != 'partial':
+        print('  Remaining: ' + ', '.join(row['remaining']))
+    print(f"  {row['next']}  Logs: {row['log_dir']}")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run', nargs='?', type=pathlib.Path, help='check log directory or summary.json (default: latest here)')
+    parser.add_argument('--windows', type=pathlib.Path,
+                        help='trusted Windows run directory or summary.json for this clean Linux --local diff')
+    parser.add_argument('--compact', action='store_true', help='omit item lists and per-check details')
+    parser.add_argument('--worktrees', nargs='+', type=pathlib.Path, metavar='DIR',
+                        help='compact status for the latest local check in each listed worktree')
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args(argv)
+    if args.worktrees and (args.run or args.windows):
+        parser.error('--worktrees reads the latest local runs only, omit RUN and --windows')
+    rows = []
+    code = 0
+    for root in args.worktrees or [dev.ROOT]:
+        root = root.resolve()
+        try:
+            data = read_summary(root, args.run, args.windows)
+            row = compact(data) if args.compact or args.worktrees else data
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+            row = dict(worktree=str(root), status='unavailable', passed=False, next=str(e))
+        rows.append(row)
+        code = max(code, 2 if row['status'] == 'unavailable' else int(row['status'] != 'passed'))
     if args.json:
-        print(json.dumps(dict(data, log_dir=str(path.resolve().parent)), indent=2))
+        print(json.dumps(rows if args.worktrees else rows[0], indent=None if args.compact or args.worktrees else 2))
+    elif args.compact or args.worktrees:
+        for row in rows:
+            print_compact(row)
+    elif rows[0]['status'] == 'unavailable':
+        print(rows[0]['next'], file=sys.stderr)
     else:
+        data = rows[0]
         scope = data['scope']
         mode = 'fast' if scope['fast'] else 'local' if scope['local'] else 'full'
         source = 'explicit paths' if scope['paths'] is not None else f"diff against {scope['base']}"
@@ -252,5 +331,5 @@ def main(argv):
             print(f"Windows report: {data['windows']['summary']}")
             print("Local skips covered by Windows: " + (', '.join(data['windows']['covered']) or 'none'))
             print(f"Combined: {data['status']}")
-        print(f"Logs: {path.parent}\nNext: {data['next']}")
-    return 0 if data['status'] == 'passed' else 1
+        print(f"Logs: {data['log_dir']}\nNext: {data['next']}")
+    return code
