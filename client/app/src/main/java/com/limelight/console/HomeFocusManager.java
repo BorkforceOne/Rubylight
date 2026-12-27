@@ -53,6 +53,7 @@ final class HomeFocusManager {
     private final Host host;
     private int columns = 2;
     private int lastWidthPx;
+    private int modelVersion;
 
     HomeFocusManager(Host host) {
         this.host = host;
@@ -308,9 +309,19 @@ final class HomeFocusManager {
         if (list.isInTouchMode()) return;
         host.setFocusPending(false);
         if (front != null || start.game != null && start.game.badge != HomeModel.Badge.NONE) {
-            list.post(() -> {
-                View play = stagePlay();
-                if (play == null || !play.requestFocus()) host.setFocusPending(true);
+            // The first post can beat the TV's stage frame or the layout of a handheld's stage row.
+            list.post(new Runnable() {
+                private final int version = modelVersion;
+                private final boolean initial = host.isAtStart();
+                private int attempts;
+
+                @Override public void run() {
+                    if (version != modelVersion || initial && !host.isAtStart()
+                            || !list.isShown() || list.isInTouchMode()) return;
+                    if (focusPlay()) return;
+                    if (initial && ++attempts < FOCUS_TRIES) list.postOnAnimation(this);
+                    else host.setFocusPending(true);
+                }
             });
         } else if (shelves != null) {
             restoreFocus(shelves.initialFocus(), 0);
@@ -423,6 +434,7 @@ final class HomeFocusManager {
 
     /** Submits the model; when a card had focus, the same card (by its stable id) has it afterwards. */
     void submitKeepingFocus(HomeModel model) {
+        modelVersion++;
         ConsoleHomeAdapter shelves = host.shelves();
         if (shelves == null) {
             submitGridKeepingFocus(model);

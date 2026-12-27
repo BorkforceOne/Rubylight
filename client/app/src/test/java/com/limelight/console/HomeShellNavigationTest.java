@@ -41,6 +41,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
@@ -169,6 +170,99 @@ public class HomeShellNavigationTest extends HomeShellCase {
             at = now;
         }
         return at;
+    }
+
+    /** Submit once and drain the posted focus request before the TV frame or the handheld's first row. */
+    private void startBeforeStage(HomeShellTest.Home home) throws Exception {
+        ConsoleRig rig = new ConsoleRig(temporary.newFolder());
+        try {
+            rig.transport.reply("tower", "library", ok(library("t",
+                    NativeApiFixtures.game("portal", 1, "Portal", null, true))));
+            rig.transport.reply("tower", "session", ok(NativeApiFixtures.session("streaming", "you",
+                    "{\"install_id\":\"portal\",\"app_id\":1,\"title\":\"Portal\"}", "[]")));
+            HomeModel model = HomeModel.of(rig.repository.refresh(Collections.singletonList(
+                    nativeHost("tower", "Tower", true))), Collections.singleton("tower"));
+            Object root = ReflectionHelpers.callInstanceMethod(home.getWindow().getDecorView(), "getViewRootImpl");
+            ReflectionHelpers.callInstanceMethod(root, "ensureTouchMode",
+                    ReflectionHelpers.ClassParameter.from(boolean.class, false));
+            shadowOf(Looper.getMainLooper()).idle();
+            // The empty list has taken focus before a card or Play can receive it.
+            RecyclerView list = list(home);
+            list.setFocusable(true);
+            list.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+            assertTrue(list.requestFocus());
+            shadowOf(Looper.getMainLooper()).idle();
+            // Hold the list's traversal so its barrier cannot defer the posted focus request until after layout.
+            list.suppressLayout(true);
+            ShadowChoreographer.setPaused(true);
+            ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+            HomeFocusManager focus = ReflectionHelpers.getField(home, "focus");
+            focus.submitKeepingFocus(model);
+            focus.focusFirstCard(false);
+            shadowOf(Looper.getMainLooper()).idle();
+            list.suppressLayout(false);
+            GameStage stage = home.findViewById(R.id.home_stage);
+            assertTrue("Play is not ready yet", stage == null || !stage.isShown());
+        } finally {
+            rig.close();
+        }
+    }
+
+    private void checkDelayedPlay() throws Exception {
+        try (ActivityController<HomeShellTest.Home> controller = home()) {
+            HomeShellTest.Home home = controller.get();
+            startBeforeStage(home);
+            layOut(home);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64));
+            GameStage stage = home.findViewById(R.id.home_stage);
+            assertTrue(stage.play().isShown());
+            assertSame("Play takes focus without another refresh", stage.play(), home.getWindow().getDecorView().findFocus());
+            assertFalse(ReflectionHelpers.<Boolean>getField(home, "focusPending"));
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void televisionWaitsForTheStageFrame() throws Exception {
+        checkDelayedPlay();
+    }
+
+    @Test
+    @Config(qualifiers = "w853dp-h480dp-land-xhdpi")
+    public void handheldWaitsForTheStageRow() throws Exception {
+        chooseGrid();
+        checkDelayedPlay();
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void aLatePlayDoesNotTakeFocusBackFromTheBar() throws Exception {
+        try (ActivityController<HomeShellTest.Home> controller = home()) {
+            HomeShellTest.Home home = controller.get();
+            startBeforeStage(home);
+            home.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+            View tab = home.findViewById(R.id.shell_home);
+            assertTrue(tab.requestFocus());
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64));
+            assertTrue(home.findViewById(R.id.home_stage).isShown());
+            assertSame(tab, home.getWindow().getDecorView().findFocus());
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void searchCancelsTheWaitForPlay() throws Exception {
+        try (ActivityController<HomeShellTest.Home> controller = home()) {
+            HomeShellTest.Home home = controller.get();
+            startBeforeStage(home);
+            View lens = home.findViewById(R.id.home_search);
+            lens.performClick();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32));
+            assertTrue(home.findViewById(R.id.home_search_field).isFocused());
+            home.getOnBackPressedDispatcher().onBackPressed();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64));
+            assertSame(lens, home.getWindow().getDecorView().findFocus());
+        }
     }
 
     /** Home waits for the first key to place its start. Once a key has placed focus, a refresh must not take it back there. */
