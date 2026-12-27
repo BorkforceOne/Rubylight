@@ -2778,6 +2778,9 @@ export class WorkStream implements SurfaceInputStream {
         return;
       }
 
+      // Like a late success, a refusal without a transfer ID can no longer be matched after timeout.
+      // Transfer failures and permission changes above must still be handled.
+      if (this.controlDesynced) return;
       // Capture the failed operation before settling it can dispatch the next one.
       const request = this.activeControlRpc?.kind;
       if (this.activeControlRpc) {

@@ -1423,9 +1423,13 @@ test('opening Files replaces the timeout notice with a single recovery action', 
   await files.getByRole('button', { name: 'Close files' }).click();
   await page.clock.fastForward(16_000);
   await page.locator('.live-notice').getByText('Could not load shared folders.').waitFor();
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work_error', message: 'Late folder refusal' }));
+  await page.locator('.live-notice').getByText('Could not load shared folders.').waitFor();
   await open.click();
   await files.getByRole('alert').getByText('Reconnect to Work to use files again.').waitFor();
   assert.equal(await page.getByRole('alert').count(), 1);
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'work-error', message: 'Late folder refusal' }));
+  assert.equal(await page.locator('.live-notice').count(), 0);
 });
 
 test('Files refreshes once per policy change and stops offering a retry after a timeout', async (t) => {

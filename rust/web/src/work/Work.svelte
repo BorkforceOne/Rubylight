@@ -1093,6 +1093,7 @@
               loadingFolder = false;
               loadingMoreFolder = false;
               folderError = message;
+              if (controlFailure) return;
               if (activeDrawer === 'files') {
                 if (request !== 'files_list_shares') void loadSharesAndInitialListing(myId, mySignal);
                 return;

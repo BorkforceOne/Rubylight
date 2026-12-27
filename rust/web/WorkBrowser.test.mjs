@@ -1900,8 +1900,9 @@ test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updat
 test('Wave 19B-Fix2 H2: uncorrelated RPC A timeout desyncs control pipe so late A reply can never complete RPC B', async () => {
   await withMockWebRtc(async () => {
     const controlReadyEvents = [];
+    const failures = [];
     const { live, control } = await connectAuthenticatedWorkStream({
-      callbacks: { onControlReady: (r) => controlReadyEvents.push(r) },
+      callbacks: { onControlReady: (r) => controlReadyEvents.push(r), onWorkError: (e) => failures.push(e) },
       visit: 73,
     });
 
@@ -1914,6 +1915,11 @@ test('Wave 19B-Fix2 H2: uncorrelated RPC A timeout desyncs control pipe so late 
     assert.equal(control.sent.length, 1, 'request B must NEVER be transmitted on a desynchronized channel');
     assert.equal(live.isControlReady(), false);
     assert.deepEqual(controlReadyEvents, [true, false]);
+    assert.deepEqual(failures.map(e => e.request), ['clipboard_write']);
+    control.deliver({ type: 'work_error', message: 'Late refusal' });
+    assert.equal(failures.length, 1, 'a late refusal cannot replace the timeout');
+    control.deliver({ type: 'work_error', message: 'Shared folders changed' });
+    assert.equal(failures[1]?.policyChanged, true, 'policy invalidation still reaches the page');
 
     // Late clipboard_written from A arrives — must be ignored and must not re-enable or resolve new RPC C.
     control.deliver({ type: 'clipboard_written' });
