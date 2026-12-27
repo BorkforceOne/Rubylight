@@ -1027,7 +1027,7 @@ impl Streaming {
                     if let Some(mic) = &mut self.microphone {
                         mic.note_audio_devices_changed();
                     }
-                    if !self.audio_only() && self.controller_audio_available() {
+                    if self.controller_audio_available() {
                         pads.auto_audio();
                         self.session.input(|q| pads.announce_new(q));
                     }
@@ -1042,7 +1042,7 @@ impl Streaming {
                         mic.note_audio_devices_changed();
                     }
                     pads.removed_audio_device(event.adevice.which);
-                    if !self.audio_only() && self.sends_controllers() {
+                    if self.sends_controllers() {
                         self.session.input(|q| pads.announce_new(q));
                     }
                     self.route_microphones(pads);
