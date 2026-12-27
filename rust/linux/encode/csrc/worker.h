@@ -8,5 +8,6 @@ void rl_worker_close(struct rl_worker *worker);
 int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, size_t budget,
 		    size_t boundary, size_t *bytes, size_t *count);
 int rl_worker_copy(struct rl_worker *worker, size_t *count, void *packets, void *bytes, size_t size);
+int rl_worker_prime(struct rl_av *encoder);
 int rl_prepare_high(const char *node);
 #endif

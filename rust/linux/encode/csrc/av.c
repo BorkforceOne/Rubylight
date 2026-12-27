@@ -370,7 +370,7 @@ struct rl_av *rl_av_open(const struct rl_settings *s, void *vaapi, char *error, 
 			fail(error, room, "opening Vulkan for PyroWave", ret);
 			goto fail;
 		}
-		e->try_worker = rl_priority_enabled() && !rl_priority_high(e->vulkan);
+		e->try_worker = rl_priority_worker() && !rl_priority_high(e->vulkan);
 		e->wave = rl_wave_open(e->vulkan, s, error, room);
 		if (e->wave) return e;
 		goto fail;
@@ -514,7 +514,6 @@ static int shared_vulkan(struct rl_av *e)
 		if (ret >= 0 && rl_priority_enabled()) {
 			int result = rl_priority_try(&e->vulkan);
 			if (result) fprintf(stderr, "Rubylight: Vulkan HIGH unavailable (%d), keeping normal GPU priority.\n", result);
-			else fprintf(stderr, "Rubylight: Vulkan HIGH enabled for GPU conversion and PyroWave.\n");
 		}
 		if (ret >= 0 && i < 8) {
 			known[i].fs = node.st_dev;
@@ -554,6 +553,41 @@ int rl_prepare_high(const char *node)
 	return prepare(node, 1, reason, sizeof(reason));
 }
 
+static enum AVPixelFormat wave_format(const struct rl_settings *s)
+{
+	return s->yuv444 ? (s->ten_bit ? AV_PIX_FMT_YUV444P16 : AV_PIX_FMT_YUV444P) :
+			   (s->ten_bit ? AV_PIX_FMT_YUV420P16 : AV_PIX_FMT_YUV420P);
+}
+
+/* The secure worker has no user shader cache. Compile and run the actual
+ * converter and wavelet transform before the host starts waiting for replies.
+ * No captured buffer is borrowed while the host encodes locally. */
+int rl_worker_prime(struct rl_av *e)
+{
+	char error[256];
+	static const uint8_t black[64 * 64 * 4];
+	AVFrame *rgb = av_frame_alloc(), *planes = av_frame_alloc();
+	AVBufferRef *frames = av_hwframe_ctx_alloc(e->vulkan);
+	int ok = 0;
+	if (!rgb || !planes || !frames) goto done;
+	AVHWFramesContext *pool = (AVHWFramesContext *)frames->data;
+	pool->format = AV_PIX_FMT_VULKAN;
+	pool->sw_format = AV_PIX_FMT_BGR0;
+	pool->width = pool->height = 64;
+	if (av_hwframe_ctx_init(frames) < 0 || av_hwframe_get_buffer(frames, rgb, 0) < 0 ||
+	    av_hwframe_transfer_data(rgb, &(AVFrame){
+		.format = AV_PIX_FMT_BGR0, .width = 64, .height = 64,
+		.data = { (uint8_t *)black }, .linesize = { 64 * 4 } }, 0) < 0) goto done;
+	e->convert = rl_convert_open(e->vulkan, &e->s, wave_format(&e->s), RL_PLANAR, 0, error, sizeof(error));
+	ok = e->convert && rl_convert_run(e->convert, rgb, planes, &(struct rl_view){0}, e->wave,
+					 240000, error, sizeof(error)) >= 0;
+done:
+	av_frame_free(&planes);
+	av_frame_free(&rgb);
+	av_buffer_unref(&frames);
+	return ok;
+}
+
 /* The way through Vulkan: the source is mapped into it and a shader of ours writes the planes. */
 static int make_convert(struct rl_av *e, const struct rl_dmabuf *image, char *error, size_t room)
 {
@@ -577,8 +611,7 @@ static int make_convert(struct rl_av *e, const struct rl_dmabuf *image, char *er
 		if (e->warp) target = RL_WARP;
 		else if (e->wave) {
 			target = RL_PLANAR;
-			output = e->s.yuv444 ? (e->s.ten_bit ? AV_PIX_FMT_YUV444P16 : AV_PIX_FMT_YUV444P) :
-					       (e->s.ten_bit ? AV_PIX_FMT_YUV420P16 : AV_PIX_FMT_YUV420P);
+			output = wave_format(&e->s);
 		}
 		e->convert = rl_convert_open(e->vulkan, &e->s, output, target, image->view.packing, error, room);
 		if (!e->convert) return AVERROR_EXTERNAL;

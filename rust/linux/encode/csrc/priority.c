@@ -7,12 +7,21 @@
 #include <libavutil/mem.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
+/* HIGH for the devices of this process: the worker's own, or on the user's word. */
 int rl_priority_enabled(void)
 {
 	const char *value = getenv("RUBYLIGHT_GPU_PRIORITY");
 	return value && !strcmp(value, "high");
+}
+
+/* The packaged worker takes over PyroWave unless the user says normal. */
+int rl_priority_worker(void)
+{
+	const char *value = getenv("RUBYLIGHT_GPU_PRIORITY");
+	return !value || strcmp(value, "normal");
 }
 
 #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 34, 100) && defined(VK_KHR_global_priority)
@@ -110,11 +119,14 @@ static VkResult create(AVVulkanDeviceContext *vk)
 		}
 	}
 	if (!compute) return VK_ERROR_FEATURE_NOT_PRESENT;
-	return make(vk->phys_dev, &(VkDeviceCreateInfo){
+	VkResult result = make(vk->phys_dev, &(VkDeviceCreateInfo){
 		.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &vk->device_features,
 		.queueCreateInfoCount = used, .pQueueCreateInfos = queues,
 		.enabledExtensionCount = vk->nb_enabled_dev_extensions,
 		.ppEnabledExtensionNames = vk->enabled_dev_extensions }, vk->alloc, &vk->act_dev);
+	if (result == VK_SUCCESS)
+		fprintf(stderr, "Rubylight: Vulkan queue priority %d granted (pid %ld).\n", high.globalPriority, (long)getpid());
+	return result;
 }
 
 int rl_priority_try(AVBufferRef **device)

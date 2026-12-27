@@ -112,6 +112,10 @@ int rl_worker_frame(struct rl_worker **worker, const struct rl_dmabuf *image, si
 		*worker = fallback(w, "GPU worker failed or timed out");
 		return 0;
 	}
+	if (w->ready == 1) {
+		fprintf(stderr, "Rubylight: first PyroWave picture received from the HIGH priority GPU worker.\n");
+		w->ready = 2;
+	}
 	*bytes = w->reply.bytes;
 	*count = w->reply.count;
 	return 1;

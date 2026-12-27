@@ -181,14 +181,14 @@ Work opens all the same, and Rubylight's start page says why:
 
 ## Picture and latency
 
-- To try higher GPU priority when a game fills the card, start the host with
-  `RUBYLIGHT_GPU_PRIORITY=high`. Unset it or use `normal` and restart to compare.
-  The default is normal. This requests HIGH for Vulkan colour conversion and
-  PyroWave. It leaves VA-API and NVENC hardware encoding priorities alone.
-  On drivers that require permission, the system package can run PyroWave
-  DMA-BUF pictures in a separate worker. Only that worker gets `CAP_SYS_NICE`.
-  It drops the capability after opening the GPU. If unavailable, the host
-  keeps encoding locally. Higher priority may cost the game frames.
+- PyroWave keeps up when a game fills the card: the system package encodes it in
+  a small worker of its own, whose GPU work goes before the game's. The game then
+  draws fewer frames, because the stream really gets its pictures. Only that worker
+  gets `CAP_SYS_NICE`, and it drops the capability once the GPU is open. Where it
+  cannot start, the host encodes as before. Start the host with
+  `RUBYLIGHT_GPU_PRIORITY=normal` to switch it off. `high` also asks for the
+  higher priority inside the host itself, for drivers that give it to everybody.
+  VA-API and NVENC keep their own priorities.
 
 - Choose a GPU with VA-API on AMD or Intel, or NVENC on NVIDIA. For CPU encoding,
   choose **Software** explicitly. Automatic reports an unavailable hardware encoder.

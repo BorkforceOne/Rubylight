@@ -53,6 +53,7 @@ static void denied(void)
 }
 #endif
 
+int rl_worker_prime(struct rl_av *e) { return 0; }
 int rl_prepare_high(const char *node) { return -1; }
 struct rl_av *rl_av_open(const struct rl_settings *s, void *va, char *error, size_t room) { return NULL; }
 int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, size_t boundary,

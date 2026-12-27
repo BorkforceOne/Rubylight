@@ -90,7 +90,8 @@ int rl_worker_main(void)
 	if (!getauxval(AT_SECURE) || clearenv() || chdir("/") || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
 	    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || !parent()) return 1;
 	/* Never search the invoking user's home for driver settings or layers. */
-	if (setenv("HOME", "/nonexistent", 1) || setenv("VK_LOADER_LAYERS_DISABLE", "~all~", 1) ||
+	if (setenv("MESA_SHADER_CACHE_DISABLE", "true", 1) ||
+	    setenv("HOME", "/nonexistent", 1) || setenv("VK_LOADER_LAYERS_DISABLE", "~all~", 1) ||
 	    setenv("RUBYLIGHT_GPU_PRIORITY", "high", 1)) return 1;
 	void *psx = dlopen("libpsx.so.2", RTLD_NOW | RTLD_LOCAL);
 	all_threads call = psx ? (all_threads)dlsym(psx, "psx_syscall3") : NULL;
@@ -101,7 +102,7 @@ int rl_worker_main(void)
 	    start.version != 1 || start.node < 128 || start.node > 255) return 1;
 	char node[64], error[256];
 	snprintf(node, sizeof(node), "/dev/dri/renderD%u", start.node);
-	if (rl_prepare_high(node) < 0 || !drop(call) || unsetenv("RUBYLIGHT_GPU_PRIORITY")) return 1;
+	if (rl_prepare_high(node) < 0 || !drop(call) || setenv("RUBYLIGHT_GPU_PRIORITY", "normal", 1)) return 1;
 	struct stat st;
 	int seals = fcntl(fd, F_GET_SEALS);
 	if (fstat(fd, &st) || st.st_size != sizeof(struct rl_output) ||
@@ -113,5 +114,5 @@ int rl_worker_main(void)
 	start.settings.device = node;
 	start.settings.preset = start.settings.options = NULL;
 	struct rl_av *encoder = rl_av_open(&start.settings, NULL, error, sizeof(error));
-	return encoder ? serve(encoder, out) : 1;
+	return encoder && rl_worker_prime(encoder) ? serve(encoder, out) : 1;
 }
