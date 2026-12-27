@@ -151,8 +151,7 @@ mod tests {
 
     #[test]
     fn a_root_replaced_by_a_pipe_never_waits_for_a_writer() {
-        use rustix::fs::{CWD, Mode, mkfifoat};
-        use std::{sync::mpsc, thread, time::Duration};
+        use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc, thread, time::Duration};
 
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("share");
@@ -161,7 +160,9 @@ mod tests {
         std::os::unix::fs::symlink(&root, &link).unwrap();
         SharedFolder::open(&link).unwrap();
         fs::remove_dir(&root).unwrap();
-        mkfifoat(CWD, &root, Mode::RUSR | Mode::WUSR).unwrap();
+        let pipe = CString::new(root.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `pipe` is a NUL-terminated path. rustix has no call for this on macOS.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
         for path in [&root, &link] {
             let path = path.clone();
             let (send, receive) = mpsc::channel();

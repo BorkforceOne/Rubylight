@@ -66,6 +66,10 @@ class Plan(unittest.TestCase):
                     planned, unchecked = dev.plan([path], ROOT, platform=platform, local=True)
                     self.assertEqual(unchecked, [])
                     self.assertIn(crate, next(c.items for c in planned if c.name == 'host'))
+            with self.subTest(path=path, platform='darwin'):
+                planned, _ = dev.plan([path], ROOT, platform='darwin', local=True)
+                crates = [item for c in planned if c.name == 'host' for item in c.items]
+                self.assertEqual('rubylight-mac-io' in crates, 'opus' in path)
 
     def test_core_change_checks_its_dependants(self):
         planned, _ = checks('rust/core/config/src/lib.rs')

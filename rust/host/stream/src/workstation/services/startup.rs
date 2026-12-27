@@ -1094,7 +1094,7 @@ fn install(
     let until = patience_ends();
     for app in &policy.applications {
         // One that is gone must not take the others with it.
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let program = app.path.as_path();
         #[cfg(windows)]
         let program = match installed_program(&app.path) {
@@ -1289,7 +1289,7 @@ fn refused_check(stage: &'static str, error: &anyhow::Error, reason: &'static st
 
 fn pin_application(
     #[cfg(windows)] program: &Found,
-    #[cfg(target_os = "linux")] program: &Path,
+    #[cfg(not(windows))] program: &Path,
     until: Instant,
 ) -> std::result::Result<ApprovedExecutable, &'static str> {
     patiently(program, until).map_err(|error| refused_check("application_err", &error, CONFIG))

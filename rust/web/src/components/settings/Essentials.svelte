@@ -79,11 +79,11 @@
   {/if}
 {/each}
 
-<Panel flush>
-  {#if !macHost}<WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />{/if}
-</Panel>
-
 {#if !macHost}
+  <Panel flush>
+    <WakeRow details="/settings/pc#{groupAnchor('Sleep and wake')}" />
+  </Panel>
+
   <Panel title="For one game or device" level={3} flush>
     <PlaceList
       places={[

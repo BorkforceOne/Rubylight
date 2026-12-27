@@ -113,7 +113,7 @@ impl Guard {
         bail!("Display scale changes aren't available on macOS yet")
     }
 
-    pub fn apply_virtual_mode(&self, stage: &str) {
+    pub fn apply_stream_mode(&self, stage: &str) {
         if !self.attached_existing
             && let Some(display) = &self.virtual_display
             && let Err(error) = display.request(Owner::repair_mode)
@@ -204,7 +204,7 @@ impl Guard {
 
     pub fn resume(&mut self) -> Result<bool> {
         let recovered = self.feed()?;
-        self.apply_virtual_mode("resume");
+        self.apply_stream_mode("resume");
         Ok(recovered)
     }
 

@@ -180,7 +180,7 @@ fn restrict(file: &File, mode: u32) -> Result<()> {
     Ok(())
 }
 
-/// Give only the host's user access to `folder` and the files in it.
+/// Give only the host's user access to `folder` and everything in it.
 pub fn restrict_to_administrators(folder: &Path) -> Result<()> {
     let checked =
         open_unfollowed(folder, true).with_context(|| format!("opening {}", folder.display()))?;
@@ -191,7 +191,9 @@ pub fn restrict_to_administrators(folder: &Path) -> Result<()> {
         if kind.is_symlink() {
             return Err(ReparsePoint(entry.path()).into());
         }
-        if kind.is_file() {
+        if kind.is_dir() {
+            restrict_to_administrators(&entry.path())?;
+        } else if kind.is_file() {
             let file = open_unfollowed(&entry.path(), false)?;
             let mode = file.metadata()?.mode() & 0o700;
             restrict(&file, mode)?;
@@ -307,10 +309,11 @@ mod private_group_tests {
 fn an_access_list_does_not_survive_a_restriction() {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("private");
-    std::fs::create_dir(&folder).unwrap();
-    let secret = folder.join("secret");
+    let inner = folder.join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    let secret = inner.join("secret");
     std::fs::write(&secret, "x").unwrap();
-    for path in [&folder, &secret] {
+    for path in [&folder, &inner, &secret] {
         std::fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
         let added = std::process::Command::new("/bin/chmod")
             .args(["+a", "everyone allow read,write"])
@@ -319,7 +322,7 @@ fn an_access_list_does_not_survive_a_restriction() {
             .unwrap();
         assert!(added.success());
     }
-    let open = |path: &Path| open_unfollowed(path, path == folder).unwrap();
+    let open = |path: &Path| open_unfollowed(path, path != secret).unwrap();
     assert!(has_access_list(&open(&secret)));
     assert!(
         open_file_writers(&open(&secret))
@@ -327,7 +330,7 @@ fn an_access_list_does_not_survive_a_restriction() {
             .contains(&EVERYONE.to_owned())
     );
     restrict_to_administrators(&folder).unwrap();
-    for path in [&folder, &secret] {
+    for path in [&folder, &inner, &secret] {
         assert!(!has_access_list(&open(path)));
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o700);
     }

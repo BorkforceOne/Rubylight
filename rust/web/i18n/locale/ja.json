@@ -3244,6 +3244,7 @@
 "Older usbip-win2 version installed ({installed})": "古いバージョンの usbip-win2 がインストールされています（{installed}）",
 "On": "オン",
 "On Linux, run <rubylight_help/> as the user who runs Rubylight to see the local sign-in options.": "Linux では、Rubylight を実行しているユーザーとして <rubylight_help/> を実行すると、ローカル サインインのオプションを確認できます。",
+"On a Mac, run <program/> as the user who runs Rubylight to see the local sign-in options.": "Mac では、Rubylight を実行しているユーザーとして <program/> を実行すると、ローカル サインインのオプションを確認できます。",
 "On a virtual display its HDR option stays grey, whatever Windows says, and no HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or an HDMI or DisplayPort dummy plug that reports HDR, then open this page again. Without one, the game streams in SDR.": "仮想ディスプレイでは、Windows の表示にかかわらず、ゲームの HDR の項目は灰色のままです。また、この PC のグラフィックカードには HDR ディスプレイが接続されていません。HDR 対応のモニターやテレビ、または HDR 対応と認識される HDMI か DisplayPort のダミープラグを接続してから、このページを開き直してください。接続しない場合、ゲームは SDR でストリーミングされます。",
 "On a virtual display its HDR option stays grey, whatever Windows says. {display} is a real HDR display: stream the game from there, in that display's resolution, and turn HDR on in the game.": "仮想ディスプレイでは、Windows の表示にかかわらず、ゲームの HDR の項目は灰色のままです。{display} は実際の HDR ディスプレイです。そのディスプレイの解像度でゲームをストリーミングし、ゲームで HDR をオンにしてください。",
 "On an always-on computer on this network, install Nightjar's desktop client and pair it with this PC.": "このネットワークで常時稼働しているコンピューターに Nightjar のデスクトップクライアントをインストールし、この PC とペアリングします。",

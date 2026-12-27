@@ -3244,6 +3244,7 @@
 "Older usbip-win2 version installed ({installed})": "已安裝較舊的 usbip-win2 版本（{installed}）",
 "On": "開啟",
 "On Linux, run <rubylight_help/> as the user who runs Rubylight to see the local sign-in options.": "在 Linux 上，請以執行 Rubylight 的使用者身分執行 <rubylight_help/>，查看本機登入選項。",
+"On a Mac, run <program/> as the user who runs Rubylight to see the local sign-in options.": "在 Mac 上，請以執行 Rubylight 的使用者身分執行 <program/>，查看本機登入選項。",
 "On a virtual display its HDR option stays grey, whatever Windows says, and no HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or an HDMI or DisplayPort dummy plug that reports HDR, then open this page again. Without one, the game streams in SDR.": "在虛擬顯示器上，無論 Windows 如何顯示，遊戲的 HDR 選項都是灰色的，而且這部電腦的顯示卡沒有連接 HDR 顯示器。請連接 HDR 顯示器或電視，或支援 HDR 的 HDMI 或 DisplayPort 虛擬顯示接頭，然後重新開啟此頁面。否則，遊戲會以 SDR 串流。",
 "On a virtual display its HDR option stays grey, whatever Windows says. {display} is a real HDR display: stream the game from there, in that display's resolution, and turn HDR on in the game.": "在虛擬顯示器上，無論 Windows 如何顯示，遊戲的 HDR 選項都是灰色的。{display} 是真實的 HDR 顯示器：請以該顯示器的解析度從那裡串流遊戲，並在遊戲中開啟 HDR。",
 "On an always-on computer on this network, install Nightjar's desktop client and pair it with this PC.": "在此網路上一部保持開機的電腦安裝 Nightjar 桌面版用戶端，並與這部電腦配對。",

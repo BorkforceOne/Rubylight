@@ -1,7 +1,7 @@
 //! The console runs independently of desktop notifications and menu-bar controls.
 use anyhow::{Result, bail};
-use butterpollo_session::tray::Icon;
 pub use butterpollo_session::tray::{Action, status};
+use butterpollo_session::tray::{Icon, QuitGame};
 pub use status::WorkStatus;
 use std::{path::PathBuf, sync::mpsc, time::Instant};
 pub const PAGE_ENTER_PIN: &str = "/devices?pair=pin";
@@ -21,8 +21,8 @@ pub fn notices_due() -> Option<Instant> {
 pub fn try_notify(_title: &str, _text: &str) -> Result<()> {
     bail!("Desktop notification delivery isn't available on macOS yet")
 }
-pub fn launch_error(_app: &str, _code: u32) {}
-pub fn show_app(_icon: Icon, _app: Option<&str>, _summary: Option<&str>) {}
+pub fn launch_error(_app: &str, _code: u32, _game: Option<QuitGame>) {}
+pub fn show_app(_icon: Icon, _app: Option<(&str, QuitGame)>, _summary: Option<&str>) {}
 pub fn show_workstation(_work: Option<WorkStatus>) {}
 pub fn show_update(_version: Option<&str>) {}
 pub fn show_problem(_problem: Option<&str>) {}

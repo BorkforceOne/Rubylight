@@ -636,6 +636,7 @@ fn capabilities(h: &Host, access: Option<Access>, console: bool) -> (ServerMessa
         body.audio_sample_rate = 0;
         body.bitrates_kbps.clear();
         body.hdr = false;
+        body.extensions.continue_here = None;
     }
     body.extensions.access = access;
     (ServerMessage::Capabilities(body), (probe, offer, access))

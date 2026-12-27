@@ -961,7 +961,7 @@ pub(super) async fn store_apps(method: Method) -> Response {
     if method != Method::GET {
         return error(StatusCode::METHOD_NOT_ALLOWED, "GET required");
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     return error(StatusCode::NOT_FOUND, "Store apps require Windows");
     #[cfg(windows)]
     match tokio::task::spawn_blocking(workstation::store_apps::list).await {

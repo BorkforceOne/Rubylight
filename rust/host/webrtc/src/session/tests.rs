@@ -661,7 +661,6 @@ async fn same_app_switch_allows_resume_alongside_remote_monitor_and_enforces_web
     f.host.stop.store(true, Ordering::Release);
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn quit_queued_behind_a_failed_pause_and_play_keeps_the_first_game() {
     use butterpollo_session::webrtc::protocol::ErrorCode;
@@ -762,6 +761,7 @@ async fn quit_queued_behind_a_failed_pause_and_play_keeps_the_first_game() {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn late_stop_streams_refusal_emits_failed_host_session_status() {
     use butterpollo_session::{

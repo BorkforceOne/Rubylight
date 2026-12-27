@@ -1142,7 +1142,7 @@ impl Services for DesktopServices {
             };
             self.rpc(s, desktop, &allowed)
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let sequence = first_picture(self.rpc(s, first, &allowed)?, desktop)?;
         #[cfg(windows)]
         let sequence = match opens.filter(|&id| {

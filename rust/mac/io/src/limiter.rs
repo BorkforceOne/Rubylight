@@ -85,7 +85,12 @@ pub fn pending_sign_in() -> bool {
 pub fn display_read_due(window_due: bool, following: bool) -> bool {
     window_due || following
 }
-pub fn follow_queue_clamp(_rendered_fps_milli: u32, _gpu_busy_percent: Option<u8>) {}
+pub fn follow_queue_clamp(
+    _rendered_fps_milli: u32,
+    _gpu_busy_percent: Option<u8>,
+    _card_full: bool,
+) {
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInApply {
     Idle,

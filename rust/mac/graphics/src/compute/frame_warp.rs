@@ -14,6 +14,18 @@ impl FrameWarpGpu {
         bail!("Frame Warp isn't available on macOS yet")
     }
 
+    pub fn for_image_beside(image: &GpuImage) -> Result<Option<Self>> {
+        Self::for_image(image).map(Some)
+    }
+
+    pub fn runs_beside(&self) -> bool {
+        match self.0 {}
+    }
+
+    pub fn leave(self) -> Result<()> {
+        match self.0 {}
+    }
+
     pub fn accepts(&self, _image: &GpuImage) -> bool {
         match self.0 {}
     }

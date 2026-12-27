@@ -599,7 +599,7 @@ fn split_games_pair_is_refused_as_coop_and_hides_pause() {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         app_cfg.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(windows))]
     {
         app_cfg.cmd = "exec sleep 30".into();
     }

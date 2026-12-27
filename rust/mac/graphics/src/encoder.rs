@@ -225,6 +225,19 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         if bitrate > 0 {
             self.kbps = bitrate;
         }
@@ -246,7 +259,7 @@ impl Encoder {
             self.next += 1;
             self.last_submitted = Some(now);
         }
-        self.poll()
+        self.poll_into(output)
     }
 
     pub fn encode(&mut self, image: &Image, idr: bool, bitrate: u32) -> Result<Vec<Encoded>> {
@@ -383,6 +396,10 @@ impl Encoder {
 
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         self.worker.take()
+    }
+
+    pub fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
+        self.worker.take_into(output)
     }
 
     /// Waits for the pictures still on their way.

@@ -3244,6 +3244,7 @@
 "Older usbip-win2 version installed ({installed})": "이전 버전의 usbip-win2가 설치됨({installed})",
 "On": "사용",
 "On Linux, run <rubylight_help/> as the user who runs Rubylight to see the local sign-in options.": "Linux에서는 Rubylight를 실행하는 사용자 계정으로 <rubylight_help/> 명령을 실행하면 로컬 로그인 옵션을 확인할 수 있습니다.",
+"On a Mac, run <program/> as the user who runs Rubylight to see the local sign-in options.": "Mac에서는 Rubylight를 실행하는 사용자 계정으로 <program/> 명령을 실행하면 로컬 로그인 옵션을 확인할 수 있습니다.",
 "On a virtual display its HDR option stays grey, whatever Windows says, and no HDR display is connected to this PC's graphics card. Connect an HDR monitor or TV, or an HDMI or DisplayPort dummy plug that reports HDR, then open this page again. Without one, the game streams in SDR.": "가상 디스플레이에서는 Windows의 표시와 상관없이 게임의 HDR 옵션이 회색으로 남으며, 이 PC의 그래픽 카드에 연결된 HDR 디스플레이가 없습니다. HDR 모니터나 TV 또는 HDR을 지원한다고 알리는 HDMI나 DisplayPort 더미 플러그를 연결한 다음 이 페이지를 다시 여세요. 연결하지 않으면 게임은 SDR로 스트리밍됩니다.",
 "On a virtual display its HDR option stays grey, whatever Windows says. {display} is a real HDR display: stream the game from there, in that display's resolution, and turn HDR on in the game.": "가상 디스플레이에서는 Windows의 표시와 상관없이 게임의 HDR 옵션이 회색으로 남습니다. {display}은(는) 실제 HDR 디스플레이입니다. 그 디스플레이의 해상도로 게임을 스트리밍하고 게임에서 HDR을 켜세요.",
 "On an always-on computer on this network, install Nightjar's desktop client and pair it with this PC.": "이 네트워크에 있는 항상 켜 두는 컴퓨터에 Nightjar 데스크톱 클라이언트를 설치하고 이 PC와 페어링하세요.",

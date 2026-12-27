@@ -3,4 +3,4 @@
   import { MAC_UNAVAILABLE } from '../lib/platform';
 </script>
 
-<Unavailable title="Workstations" text={MAC_UNAVAILABLE.work} />
+<Unavailable title="Work" text={MAC_UNAVAILABLE.work} />

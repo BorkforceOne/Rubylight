@@ -249,7 +249,7 @@ impl<'a> Host<'a> {
         } else {
             steam::downloading(root)
         };
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         let downloading = steam::downloading(root);
         self.downloads = Some((Instant::now(), downloading));
         downloading

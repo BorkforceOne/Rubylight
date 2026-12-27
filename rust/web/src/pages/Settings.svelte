@@ -573,7 +573,7 @@
   {#if !linuxHost && setting.key === 'capture_window' && (model.value === 'window' || model.value === 'window_focus')}
     <p class="host-note">Only Windows Graphics Capture (WGC) can capture a single window.</p>
   {/if}
-  {#if !linuxHost && !inactive && recoveryBeside(setting.key, values)}
+  {#if windowsHost && !inactive && recoveryBeside(setting.key, values)}
     {@const chord = restoreChord(values.dd_snapshot_restore_hotkey)}
     <div class="host-note">
       <Button size="sm" href="/settings/picture?setting=dd_snapshot_restore_hotkey">Emergency restore hotkey</Button>
@@ -581,7 +581,7 @@
       {#if chord}Ends all streams and restores your monitors.{/if}
     </div>
   {/if}
-  {#if !linuxHost && !inactive && (setting.key === 'virtual_sink' ? virtualSinkShown : setting.key === 'play_audio_on_pc' && !virtualSinkShown)}
+  {#if windowsHost && !inactive && (setting.key === 'virtual_sink' ? virtualSinkShown : setting.key === 'play_audio_on_pc' && !virtualSinkShown)}
     <AudioRoute {values} metadata={session.metadata} />
   {/if}
   {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
@@ -607,7 +607,7 @@
 
 {#snippet rows(group: Group)}
   <div class="rows">
-    {#if !linuxHost && group.settings.some(item => item.key === 'encoder' || item.key === 'virtual_display_mode')}
+    {#if windowsHost && group.settings.some(item => item.key === 'encoder' || item.key === 'virtual_display_mode')}
       <PictureRoute {values} metadata={session.metadata} onautomatic={() => { reset('adapter_name'); reset('adapter_pnp_id'); }} />
     {/if}
     <!-- Keyed by object: a key may be listed in two categories. -->

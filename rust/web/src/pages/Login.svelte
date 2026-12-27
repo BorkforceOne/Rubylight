@@ -7,6 +7,7 @@
   import Field from '../components/Field.svelte';
   import PasswordField from '../components/shell/PasswordField.svelte';
   import { ApiError, api } from '../lib/api';
+  import { macHost } from '../lib/platform';
   import { navigate, query } from '../lib/router.svelte';
   import { checkSession } from '../lib/session.svelte';
 
@@ -71,6 +72,8 @@
           {#if program.toLowerCase().endsWith('.exe')}
             <p>On this PC, open the Windows Start menu and choose <strong>Reset Rubylight password</strong>. Approve the administrator prompt, then set a new password.</p>
             <p>Using the portable version? Hold Shift while opening <strong>Start Rubylight.exe</strong>.</p>
+          {:else if macHost}
+            <p>On a Mac, run <code>"{program}" --help</code> as the user who runs Rubylight to see the local sign-in options.</p>
           {:else}
             <p>On Linux, run <code>rubylight --help</code> as the user who runs Rubylight to see the local sign-in options.</p>
           {/if}

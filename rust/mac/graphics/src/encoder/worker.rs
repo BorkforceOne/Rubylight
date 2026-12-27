@@ -156,13 +156,20 @@ impl Worker {
     }
 
     pub fn take(&self) -> Result<Vec<Encoded>> {
+        let mut done = Vec::new();
+        self.take_into(&mut done)?;
+        Ok(done)
+    }
+
+    pub fn take_into(&self, done: &mut Vec<Encoded>) -> Result<()> {
         let mut output = lock(&self.0.output);
         if output.ready.is_empty()
             && let Some(error) = output.error.take()
         {
             return Err(error);
         }
-        Ok(std::mem::take(&mut output.ready))
+        done.append(&mut output.ready);
+        Ok(())
     }
 
     pub fn finish(&self) -> Result<Vec<Encoded>> {

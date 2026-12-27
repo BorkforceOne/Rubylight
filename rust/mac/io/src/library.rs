@@ -13,29 +13,12 @@ pub use tracking::Marker;
 
 use anyhow::{Context, Result};
 use butterpollo_session::library::{self, Game, Launch, Source};
-use serde::Serialize;
+pub use butterpollo_session::library::{Discovery, SourceStatus};
 use serde_json::Value;
 use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-
-#[derive(Serialize)]
-pub struct SourceStatus {
-    pub source: Source,
-    pub name: &'static str,
-    pub state: &'static str,
-    pub errors: Vec<String>,
-    /// Windows named no signed-in user, so the source's games were not read (Microsoft Store
-    /// and Xbox, or per-user Epic Games Launcher at the sign-in screen): [`Discovery::skipped`],
-    /// not "not installed".
-    #[serde(skip)]
-    pub signed_out: bool,
-}
-pub struct Discovery {
-    pub sources: Vec<SourceStatus>,
-    pub games: Vec<Game>,
-}
 
 fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -94,19 +77,7 @@ fn catalogue(folder: &Path, errors: &mut Vec<String>) -> Vec<PathBuf> {
 }
 fn add(result: Result<Option<Game>>, games: &mut Vec<Game>, errors: &mut Vec<String>) {
     match result {
-        Ok(Some(mut game)) => {
-            let install_dir = Path::new(&game.install_dir);
-            if !install_dir.is_dir() {
-                return;
-            }
-            if game.cover.is_none() {
-                game.cover = ["cover.png", "cover.jpg", "folder.jpg"]
-                    .iter()
-                    .map(|file| install_dir.join(file))
-                    .find(|file| file.is_file());
-            }
-            games.push(game);
-        }
+        Ok(Some(game)) => games.extend(game.installed_with_cover()),
         Ok(None) => {}
         // With its causes: the outermost context alone names only the record or package.
         Err(error) => errors.push(format!("{error:#}")),
@@ -503,25 +474,6 @@ fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<S
     }
 }
 
-impl Discovery {
-    /// The sources the scan did not read: turned off in the settings, or not readable while no
-    /// user is signed in ([`Self::signed_out`]).
-    pub fn skipped(&self) -> impl Iterator<Item = Source> + '_ {
-        self.sources
-            .iter()
-            .filter(|status| status.state == "disabled" || status.signed_out)
-            .map(|status| status.source)
-    }
-    /// The sources not read because Windows named no signed-in user: their games keep the state
-    /// an earlier scan found (`Scan::carrying`).
-    pub fn signed_out(&self) -> impl Iterator<Item = Source> + '_ {
-        self.sources
-            .iter()
-            .filter(|status| status.signed_out)
-            .map(|status| status.source)
-    }
-}
-
 /// Runs `work` at the lowest CPU and disk priority, so reading a library's files never competes
 /// with a running stream. Hold no lock in it.
 pub fn in_background<T: Send>(work: impl FnOnce() -> T + Send) -> T {
@@ -678,27 +630,16 @@ fn gog(folder: &Path) -> Result<Vec<Game>> {
 }
 
 pub fn discover(settings: &library::Settings) -> Discovery {
-    let mut sources = vec![];
-    let mut games = vec![];
     let heroic = heroic();
+    // Without its folder of records the launcher says nothing about which games are installed.
     let epic_data = crate::user_folder::application_support()
         .map(|folder| folder.join("Epic/EpicGamesLauncher/Data"))
-        .filter(|folder| folder.is_dir());
-    for source in Source::ALL {
-        let mut status = SourceStatus {
-            source,
-            name: source.name(),
-            state: "disabled",
-            errors: vec![],
-            signed_out: false,
-        };
-        if !settings.enabled(source) {
-            sources.push(status);
-            continue;
-        }
+        .filter(|folder| folder.join("Manifests").is_dir());
+    Discovery::scan(settings, |status, games| {
+        let source = status.source;
         let errors = &mut status.errors;
-        let available = match source {
-            Source::Steam => steam(settings.steam_include_shortcuts, &mut games, errors),
+        match source {
+            Source::Steam => steam(settings.steam_include_shortcuts, games, errors),
             Source::Epic | Source::Gog => {
                 if let Some(folder) = &heroic {
                     let found = if source == Source::Epic {
@@ -709,7 +650,7 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                     match found {
                         Ok(found) => {
                             for game in found {
-                                add(Ok(Some(game)), &mut games, errors);
+                                add(Ok(Some(game)), games, errors);
                             }
                         }
                         Err(error) => errors.push(format!("{error:#}")),
@@ -717,42 +658,22 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 }
                 let own = epic_data.as_ref().filter(|_| source == Source::Epic);
                 if let Some(data) = own {
-                    epic_launcher(data, &mut games, errors);
+                    epic_launcher(data, games, errors);
                 }
                 heroic.is_some() || own.is_some()
             }
             Source::Local => {
-                local(settings, &mut games, errors);
+                local(settings, games, errors);
                 true
             }
             Source::Rom => {
-                roms(settings, &mut games, errors);
+                roms(settings, games, errors);
                 true
             }
             // These launchers are Windows programs, or keep no records here that are read yet.
             Source::Battlenet | Source::Ea | Source::Ubisoft | Source::Microsoft => false,
-        };
-        if !errors.is_empty() {
-            // One launcher's trouble never hides the others: its games found so far stay.
-            tracing::warn!(
-                source = source.key(),
-                ?errors,
-                "the launcher scan is incomplete"
-            );
         }
-        status.state = if !status.errors.is_empty() {
-            "error"
-        } else if available {
-            "available"
-        } else {
-            "unavailable"
-        };
-        sources.push(status);
-    }
-    Discovery {
-        sources,
-        games: library::finish(games),
-    }
+    })
 }
 
 #[cfg(test)]

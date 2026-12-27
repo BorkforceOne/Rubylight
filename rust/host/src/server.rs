@@ -721,7 +721,9 @@ async fn run_logged(
     };
     #[cfg(target_os = "macos")]
     let _seat = butterpollo_win_io::process::SeatWatch::start(stop_inactive_login(&h))
-        .inspect_err(|error| tracing::warn!(%error, "switching to another user does not end streams"))
+        .inspect_err(
+            |error| tracing::warn!(%error, "switching to another user does not end streams"),
+        )
         .ok();
     let media = stream::Media::new(h.clone(), bind)?;
     #[cfg(windows)]

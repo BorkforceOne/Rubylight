@@ -8,7 +8,6 @@
 
 use anyhow::{Result, bail};
 
-#[cfg(target_arch = "x86_64")]
 use super::parallel;
 
 pub(super) const fn gf_mul(mut a: u8, mut b: u8) -> u8 {

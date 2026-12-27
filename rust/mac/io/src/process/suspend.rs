@@ -2,6 +2,12 @@
 use super::handle::Handle;
 use butterpollo_session::quick_suspend::{self, Resumed};
 
+/// Nobody has measured yet how a Mac keeps a paused game beside a second one, so it is not
+/// offered: a missing measurement is never a yes.
+pub fn available_memory() -> Option<u64> {
+    None
+}
+
 /// Why a process could not be suspended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SuspendError {

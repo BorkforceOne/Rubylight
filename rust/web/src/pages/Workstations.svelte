@@ -967,7 +967,7 @@
 
 {#if macHost}
 <div class="page">
-  <PageHeader title="Workstations" />
+  <PageHeader title="Work" />
   <Unavailable text={MAC_UNAVAILABLE.work} />
 </div>
 {:else}

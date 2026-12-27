@@ -77,7 +77,7 @@
   const uid = $props.id();
   /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
-  const draft = new AppDraft(untrack(() => app ?? (!linuxHost && query('pair') === 'games' ? blankGamePair() : undefined)));
+  const draft = new AppDraft(untrack(() => app ?? (windowsHost && query('pair') === 'games' ? blankGamePair() : undefined)));
   const pair = $derived(draft.app['split-games']);
   const sides = ['first', 'second'] as const;
   const sharedDisplay = 'One entry starts both games. The stream shows the full desktop and mixes audio from both games.';
@@ -452,7 +452,7 @@
         }}>Edit game</Button>
       {/snippet}
     </GameStudioHeader>
-    {#if savedName}<RecentClips game={savedName} />{/if}
+    {#if savedName && !macHost}<RecentClips game={savedName} />{/if}
   {/if}
 
   <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
