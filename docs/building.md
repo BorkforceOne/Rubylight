@@ -190,7 +190,7 @@ development results and may include uncommitted changes.
 
 #### Validate a fixed commit
 
-For a combined build, keep the candidate checkout clean and continue edits in a separate worktree. Pass the full commit ID selected for the batch to `python3 tools/dev.py check --local --expect-head <sha>`. A different commit or uncommitted changes stop the run. Keep logs outside the source tree. Normal development checks still accept local edits. When the checkout or comparison base changes during a run, queued builds can stop before compilation and the result goes stale.
+For a combined build, keep the candidate checkout clean and continue edits in a separate worktree. Pass the full commit ID selected for the batch to `python3 tools/dev.py check --local --expect-head <sha>` or `tools\dev.ps1 check -Local -ExpectHead <sha>`. A different commit or uncommitted changes stop the run. Keep logs outside the source tree. Normal development checks still accept local edits. When the checkout or comparison base changes during a run, queued builds can stop before compilation and the result goes stale.
 
 #### Pick up a check run
 
@@ -320,7 +320,7 @@ For a finished batch, one integrator can watch the required jobs and both Macs t
 python3 tools/ci.py wip/my-topic --resume --dispatch macos,ios --expect-head <sha> --json
 ```
 
-This attaches to existing dispatches on that branch and commit, starts missing ones and leaves failed attempts for investigation. Use the same command after interruption. Without `--dispatch`, `--resume` only observes the regular batch and starts no jobs. Keep one owner across machines. Wait for the final verdict and verify the SHA, exit code and `ready` before proceeding.
+The PowerShell equivalent is `tools\dev.ps1 ci wip/my-topic -Resume -Dispatch 'macos,ios' -ExpectHead <sha>`. This attaches to existing Mac dispatches on that branch and commit, requires the Intel test, starts missing workflows and leaves failed attempts for investigation. For other workflows, a matching push also counts. Use the same command after interruption. Without `--dispatch`, `--resume` only observes the regular batch and starts no jobs. Keep one owner across machines. Wait for the final verdict and verify the SHA, exit code and `ready` before proceeding.
 
 For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`. Check `sha` and `ready` before advancing. Polling can exit zero while jobs run. Inspect `readiness`, `missing_jobs` and `reused_from` for the reason. Allow log reads to verify reuse. Resolve failures under `optional` too, as they affect `status`. Device checks and release approval remain separate.
 

@@ -251,6 +251,8 @@ def compact(data):
     row = {k: data[k] for k in ('worktree', 'head', 'platform', 'status', 'remaining', 'next', 'log_dir',
                                'elapsed_seconds', 'finished')}
     scope = data['scope']
+    if not data['finished']:
+        row['started_at'] = data['started_at']
     row['mode'] = 'fast' if scope['fast'] else 'local' if scope['local'] else 'full'
     row['focused'] = scope['paths'] is not None
     row['base'] = scope['base']
@@ -271,8 +273,9 @@ def print_compact(row):
         print(f"{title}  {row['next']}")
         return
     scope = 'explicit paths' if row['focused'] else f"diff against {row['base']}"
+    took = f"{row['elapsed_seconds']} s" if row['finished'] else f"started {row['started_at'][:19]} UTC"
     print(f"{title}  {row['head'][:10]}  {row['platform']} {row['mode']} ({scope})  "
-          f"{row['path_count']} files  {row['elapsed_seconds']} s")
+          f"{row['path_count']} files  {took}")
     if row['unchecked_count']:
         print(f"  Files without a matching check: {row['unchecked_count']}")
     if row['compile_only']:

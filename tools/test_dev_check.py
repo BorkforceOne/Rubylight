@@ -34,6 +34,19 @@ class CheckExecution(unittest.TestCase):
         path, = self.logs.glob('*/summary.json')
         return json.loads(path.read_text(encoding='utf-8'))
 
+    def test_lane_timeout_counts_actual_wait_without_execution_time(self):
+        self.plan.return_value = ([dev.Check('web', 'web')], [])
+        clock = mock.Mock()
+        clock.monotonic.return_value = 10
+        clock.sleep.side_effect = lambda _: setattr(clock.monotonic, 'return_value', 16)
+        with mock.patch.object(dev, 'time', clock), mock.patch.object(dev.build_lock, 'time', clock), \
+                mock.patch.object(dev.build_lock, 'web_lanes', return_value=[]):
+            self.assertEqual(self.check('--lock-timeout', '4', '--lock-directory', str(self.logs / 'locks')), 1)
+        self.execute.assert_not_called()
+        row, = self.summary()['checks']
+        self.assertEqual((row['result'], row['wait'], row['time']), ('FAIL', '6 s', '0 s'))
+        self.assertIn('still waiting', pathlib.Path(row['detail']).read_text(encoding='utf-8'))
+
     def test_waiting_cargo_rechecks_before_claim_and_blocks_the_queue_even_if_restored(self):
         self.plan.return_value = ([dev.Check('host', 'host'), dev.Check('service', 'service')], [])
         self.file.write_bytes(b'dirty')

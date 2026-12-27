@@ -24,7 +24,8 @@ first red job, while others still run, and names it; it cancels nothing
 Use JSON ready and readiness for the batch verdict. Polling still reports all observed runs, including
 optional ones. A plain --dispatch watches only new runs, so cannot establish batch readiness.
 Use --resume --dispatch macos,ios on wip/** to watch the entire batch including both Macs.
-It starts only missing dispatches for this branch and commit, never reruns a failure.
+It starts only missing workflows for this branch and commit, never reruns a failure.
+Pushes also count for non-Mac workflows. A resumed Mac batch requires the Intel test.
 --resume alone watches without starting or retrying any workflow.
 """
 import argparse, functools, hashlib, json, pathlib, re, subprocess, sys, time
@@ -64,8 +65,10 @@ DISPATCH = [k for k in WORKFLOWS if k != 'mirror']
 DISPATCH_ALL = [k for k in DISPATCH if k not in ('www', 'windows-arm64')]
 # The Macs, and the quick job that must have compiled the commit before one is used.
 SCARCE = ('macos', 'ios')
+MAC_WORKFLOWS = frozenset(WORKFLOW_NAMES[k] for k in SCARCE)
 OPTIONAL = (*SCARCE, 'windows-arm64')
 COMPILES = ('android', 'desktop-lint')
+SETTLE_SECONDS = 90
 _ANSI_RE = log_digest.ANSI_RE
 _ISO_TS_RE = log_digest.ISO_TS_RE
 
@@ -230,8 +233,11 @@ def runs_for(branch, sha, dispatches=()):
         data = json.loads(raw or '[]')
         if dispatches and (not raw or len(data) >= limit or any(not r.get('headBranch') for r in data)):
             raise SystemExit('Incomplete run list. Cannot safely resume dispatches.')
+    # Only the Macs require a manual run on wip/**. Other pushes compete with
+    # manual runs for the latest verdict, including a failure after a green run.
+    manual = MAC_WORKFLOWS.intersection(dispatches)
     return [r for r in data if r['headSha'] == sha and r.get('headBranch', branch) == branch
-            and (r['workflowName'] not in dispatches or r['event'] == 'workflow_dispatch') and (
+            and (r['workflowName'] not in manual or r['event'] == 'workflow_dispatch') and (
         r['event'] in ('push', 'workflow_dispatch') or
         # A non-push upstream run triggers a skipped mirror. It says nothing
         # about the real mirror push for this commit.
@@ -242,6 +248,10 @@ def runs_for(branch, sha, dispatches=()):
 def run_order(r):
     # A rerun keeps its original creation time. IDs break ties between dispatches in the same second.
     return r.get('startedAt') or r['createdAt'], r['databaseId'], r.get('attempt', 1)
+
+
+def latest_runs(runs):
+    return {r['workflowName']: r for r in sorted(runs, key=run_order)}
 
 
 def run_view(run_id, fields='jobs'):
@@ -285,7 +295,7 @@ def wait_until_compiled(branch, sha, args, earlier=(), deadline=None, dispatches
 
 def only_lacked_a_machine(run_info):
     """Whether a failed run of the Macs has no other fault than jobs GitHub found no machine for in half an hour."""
-    if run_info['conclusion'] != 'failure' or run_info['workflowName'] not in {WORKFLOW_NAMES[k] for k in SCARCE}:
+    if run_info['conclusion'] != 'failure' or run_info['workflowName'] not in MAC_WORKFLOWS:
         return False
     jobs = run_view(run_info['databaseId']).get('jobs', [])
     bad = [job for job in jobs if job.get('conclusion') not in ('success', 'skipped')]
@@ -452,7 +462,7 @@ def reused_from(key, run_info, gate):
                 'sha': sha, 'url': f'{prefix}{run_id}'}
 
 
-def check_jobs(key, branch, run_info, payload, allow_logs):
+def check_jobs(key, branch, run_info, payload, allow_logs, *, resume=False):
     jobs = passed_jobs(payload['database_id'], payload['attempt'])
     missing = missing_jobs(jobs, CHECKS[key])
     gate = jobs.get('gate', {})
@@ -469,6 +479,9 @@ def check_jobs(key, branch, run_info, payload, allow_logs):
         # main must still build its own packages, even after taking over the tests.
         local = ('checks', 'windows', 'linux-package', 'installed') if branch == 'main' else ('checks',)
         missing.extend(missing_jobs(jobs, local))
+    if resume and key == 'macos' and branch.startswith('wip/'):
+        # A previous dispatch could have opted out of the Intel runner.
+        missing.extend(missing_jobs(jobs, ('Desktop on macos-15-intel',)))
     if key == 'mirror' and not missing:
         # A green gate can skip both the app token and the push step immediately after it.
         steps = jobs['mirror'].get('steps', [])
@@ -518,12 +531,12 @@ def main(argv=None):
                         ' or all (' + ','.join(DISPATCH_ALL) + ')')
     parser.add_argument('--resume', action='store_true',
                         help='watch the whole batch without retries. With --dispatch on wip/**, require the named '
-                             'dispatches and start only those missing for this branch and commit')
+                             'workflows and start only those missing for this branch and commit')
     parser.add_argument('--expect-head', type=str.lower, metavar='SHA',
                         help='require this full commit SHA on the remote branch before watching or starting CI')
     parser.add_argument('--anyway', action='store_true', help='start the Macs without waiting for Linux to compile the commit')
     parser.add_argument('--timeout', type=float, default=5400, help='give up watching after this many seconds')
-    parser.add_argument('--settle', type=float, default=90, help='how long to wait for expected runs to appear')
+    parser.add_argument('--settle', type=float, default=SETTLE_SECONDS, help='how long to wait for expected runs to appear')
     parser.add_argument('--poll', type=float, default=30)
     parser.add_argument('--keep-going', action='store_true', help='wait for every run, also after a job failed')
     parser.add_argument('--no-wait', action='store_true', help='print a snapshot. Exit 0 can mean checks are still pending')
@@ -560,6 +573,12 @@ def watch(branch, args, wanted, locks):
         if not as_json:
             print(*a, **k)
 
+    def stop_dispatching(runs, key):
+        names = dispatches | MAC_WORKFLOWS if key in SCARCE else dispatches
+        return not args.keep_going and any(
+            (r['status'] == 'completed' and r['conclusion'] != 'success') or red_jobs(r)
+            for name, r in latest_runs(runs).items() if name in names)
+
     def cannot_start(reason, message, code):
         if as_json:
             _emit_json({
@@ -587,9 +606,11 @@ def watch(branch, args, wanted, locks):
         for key in sorted(dict.fromkeys(wanted), key=lambda k: k in SCARCE):
             name = WORKFLOW_NAMES[key]
             if name in attached:
-                say(f'watching existing {name} dispatch')
+                say(f'watching existing {name} run')
                 continue
             if args.resume:
+                if stop_dispatching(existing, key):
+                    break
                 # Another local watcher may be waiting for Linux, or its dispatch may
                 # not yet be visible on GitHub. Follow its run instead of racing it.
                 candidate = hashlib.sha256(f'{branch}\n{sha}'.encode()).hexdigest()
@@ -598,6 +619,12 @@ def watch(branch, args, wanted, locks):
                     say(f'another watcher is starting {name}')
                     continue
                 locks.callback(slot.release)
+                # The last watcher may have exited after sending the request but
+                # before GitHub listed the run. A marker never proves a pass.
+                pending = slot.path.with_suffix('.pending')
+                if pending.exists() and time.time() - pending.stat().st_mtime < SETTLE_SECONDS:
+                    say(f'waiting for the recent {name} dispatch')
+                    continue
             gated = key in SCARCE and not args.anyway
             if gated:
                 earlier = before if dispatch_only and COMPILES[0] in wanted else ()
@@ -606,8 +633,11 @@ def watch(branch, args, wanted, locks):
                     return cannot_start('not_compiled', *refused)
             if args.resume:
                 # Linux may have taken minutes. Check both the runs and the ref again.
-                if any(r['workflowName'] == name for r in runs_for(branch, sha, dispatches)):
-                    say(f'watching existing {name} dispatch')
+                existing = runs_for(branch, sha, dispatches)
+                if stop_dispatching(existing, key):
+                    break
+                if any(r['workflowName'] == name for r in existing):
+                    say(f'watching existing {name} run')
                     continue
             # GitHub dispatches on the branch, not on a commit.
             if gated or args.resume or args.expect_head:
@@ -615,6 +645,8 @@ def watch(branch, args, wanted, locks):
                 if head != sha:
                     why = 'stale' if args.resume or args.expect_head else 'not_compiled'
                     return cannot_start(why, f'{branch} moved from {sha[:9]} to {(head or "nothing")[:9]}. Run this again.', 2)
+            if args.resume:
+                pending.touch()
             gh('workflow', 'run', WORKFLOWS[key], '--ref', branch)
             say(f'started {WORKFLOWS[key]} on {branch}')
     if dispatch_only:
@@ -643,7 +675,7 @@ def watch(branch, args, wanted, locks):
             found = [r for r in found if r['event'] == 'workflow_dispatch' and r['databaseId'] not in before
                      and r['workflowName'] in want_names]
         # The newest run per workflow (a re-run or a later dispatch replaces it).
-        latest = {r['workflowName']: r for r in sorted(found, key=run_order)}
+        latest = latest_runs(found)
         state = {(n, r['status'], r['conclusion']) for n, r in latest.items()}
         if state != last:
             for n, status, conclusion in sorted(state - last if args.resume else state):
@@ -721,7 +753,7 @@ def watch(branch, args, wanted, locks):
             if args.digest_lines > 0:
                 logs = fetch_failed_logs(r['databaseId'], red.get(name, ()))
         if not dispatch_only and name in keys and complete and r['conclusion'] == 'success':
-            check_jobs(keys[name], branch, r, payload, args.digest_lines > 0)
+            check_jobs(keys[name], branch, r, payload, args.digest_lines > 0, resume=args.resume)
         return payload, failed, logs
 
     # Gate logs and the original jobs of each reused run are independent reads.

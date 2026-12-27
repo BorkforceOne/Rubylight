@@ -803,7 +803,9 @@ class StageLease:
             if holder != last:
                 self.say(f'{self.label} waiting: {holder}', flush=True)
                 last = holder
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
+                self.waited = now - start
                 raise TimeoutError(f'{self.label}: still waiting after {self.timeout:g}s: {holder}. No lock removed.')
             time.sleep(self.poll)
         self.waited = time.monotonic() - start

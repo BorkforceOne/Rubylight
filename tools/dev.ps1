@@ -27,7 +27,9 @@ param(
     [string] $Pool,
     [ValidateRange(0, 86400)][int] $LockTimeout = 1800,
     [string] $Dispatch,
-    [switch] $NoWait
+    [switch] $NoWait,
+    [string] $ExpectHead,
+    [switch] $Resume
 )
 function Resolve-RubylightPython {
     $pyLauncher = Get-Command py -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -62,10 +64,14 @@ if ($Command -eq 'ci') {
     $py = @("$PSScriptRoot\ci.py", $Branch)
     if ($Dispatch) { $py += @('--dispatch', $Dispatch) }
     if ($NoWait) { $py += '--no-wait' }
+    if ($Resume) { $py += '--resume' }
+    if ($PSBoundParameters.ContainsKey('ExpectHead')) { $py += @('--expect-head', $ExpectHead) }
     & $python @py
     exit $LASTEXITCODE
 }
+if ($Resume) { throw '-Resume is only for ci' }
 $py = @("$PSScriptRoot\dev.py", $Command, '--base', $Base)
+if ($PSBoundParameters.ContainsKey('ExpectHead')) { $py += @('--expect-head', $ExpectHead) }
 if ($LogDir) { $py += @('--log-dir', $LogDir) }
 if ($TargetDir) { $py += @('--target-dir', $TargetDir) }
 if ($Paths) {

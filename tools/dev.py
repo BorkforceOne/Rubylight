@@ -2239,12 +2239,15 @@ def main(argv=None):
         safe_say(f'-- {check.name}: {check.describe()}', flush=True)
         log.write_text('', encoding='utf-8')
         wait, start = '', time.monotonic()
+        waiting = None
         try:
             # Each stage takes its own lanes; pure Python/static suites take none.
             groups = stage_groups(check, root, args)
-            stage = StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
-                               args.lock_timeout, say=safe_say) if groups else contextlib.nullcontext()
-            with stage as lease:
+            if groups:
+                waiting = StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
+                                     args.lock_timeout, say=safe_say)
+            with waiting or contextlib.nullcontext() as lease:
+                waiting = None
                 target = None
                 if lease and lease.waited >= 1:
                     # Preserve time in the queue even when this stage cannot start.
@@ -2268,6 +2271,9 @@ def main(argv=None):
                              fast=args.fast, lock_directory=args.lock_directory,
                              local=args.local, incremental=use_incremental(args))
         except (OSError, RuntimeError) as error:
+            if waiting is not None and isinstance(error, TimeoutError):
+                wait = f'{waiting.waited:.0f} s' if waiting.waited >= 1 else ''
+                start = time.monotonic()  # No check ran while waiting for the lane.
             with log.open('a', encoding='utf-8') as out:
                 out.write(str(error) + '\n')
             ok = False
