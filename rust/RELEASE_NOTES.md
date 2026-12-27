@@ -22,8 +22,8 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
-- **@ObsoleteSavior** explained how [Steam Input could show a Steam Controller in Nightjar while the PC saw an Xbox controller](https://github.com/RamazanKara/nightjar/issues/471).
-- **@Senescento** reported [getting stuck on the controller test page with a USB controller](https://github.com/RamazanKara/nightjar/issues/446).
+- **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
+- **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).

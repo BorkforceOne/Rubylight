@@ -24,8 +24,8 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
 - **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
-- **@ObsoleteSavior** explained how [Steam Input could show a Steam Controller in Nightjar while the PC saw an Xbox controller](https://github.com/RamazanKara/nightjar/issues/471).
-- **@Senescento** reported [getting stuck on the controller test page with a USB controller](https://github.com/RamazanKara/nightjar/issues/446).
+- **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
+- **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
 - **@VirtualGIT20** shared [frame timing reports](https://github.com/RamazanKara/Rubylight/issues/144) and [recordings after reconnecting](https://github.com/RamazanKara/nightjar/issues/7). **@what9000**, **@c7r4x** and **@Dur-K** compared [pacing in games](https://github.com/RamazanKara/Rubylight/issues/291). **@Dur-K** also asked for [small receiver buffers to stay protected at a fixed rate](https://github.com/RamazanKara/Rubylight/issues/339).
@@ -53,7 +53,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 ### Games and clips
 
-- On desktop, Home can load a paired PC’s game library faster. On Android, **Wake and play** can continue as soon as the PC comes online.
+- On desktop, Home can load a paired PC’s game library faster. On Android, **Wake and play** can continue as soon as the PC comes online. It keeps the original PC pairing when retrying.
 - Game pages show artwork, time played and clips from your PC. Choose **Get game info from Steam** to send that game’s numeric ID directly to Steam. You don’t need an API key.
 - Choose **Share** on a new clip. Android uses a temporary copy and leaves your Movies library alone. iPhone opens the share sheet. On desktop, paste the copied file into another app.
 - On iPhone and iPad, Auto follows the system text size where space allows. Swipe back through the launcher or hold a game to see its actions. A widget opens the most recent visible game, Games or PCs. On supported devices from iOS 16.2, a Live Activity shows status and elapsed time, hides game and PC names and stays off when you use a Nightjar PIN.
@@ -63,13 +63,16 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 ### Fixes
 
-**Controller test on Android**
+**Controllers on Android**
 
+- An 8BitDo Pro 3 receiver in Xbox mode could appear as a keyboard and leave the controller unresponsive. Nightjar can now use its Xbox interface while Android keeps the keyboard.
+- **Controller test** now sends rumble to the selected USB controller. Moving another device no longer changes that controller’s trigger readings. The page also shows which USB driver is reading the buttons.
 - After a USB permission prompt, you could get stuck on the controller test page. Hold the right face button for a second, then release it to leave the page. That’s B on an Xbox layout or A on a Switch layout.
 
 **Steam Controller (2026)**
 
-- When Steam Input shares a known Steam Controller ID, Nightjar now sends it with the correct controller type. With Steam running on Windows and the virtual controller driver available, Rubylight can pick the Steam Controller on Automatic. Steam Input can still send only an Xbox layout. See [direct controller access on SteamOS](https://github.com/RamazanKara/nightjar/blob/v8.1.6/docs/controls.md#steam-controller-2026) for gyro, trackpads and back buttons.
+- Nightjar now recognizes the Steam Machine’s built-in wireless receiver. For direct access to the gyro, trackpads and back buttons, start Nightjar in Desktop Mode with Steam closed. Flatpak users may need to [allow receiver access on Linux](https://github.com/RamazanKara/nightjar/blob/v8.1.6/docs/controls.md#steam-controller-2026).
+- When Steam Input shares a known Steam Controller ID, Nightjar now sends it with the correct controller type. With Steam running on Windows and the virtual controller driver available, Rubylight can pick the Steam Controller on Automatic. Steam Input may still supply only an Xbox layout.
 - Linux could miss a controller connected by cable. You can now use its trackpads, gyro and back buttons over USB.
 - Steam could switch off gamepad mode or the gyro over USB or the wireless puck. Nightjar keeps both available. Android also filters duplicate mouse and keyboard events from controllers Nightjar is handling.
 - Input could stay held when a controller went to sleep. Nightjar releases it after three seconds of silence and reconnects when the controller wakes. This works on desktop and with the wireless puck on Android.
@@ -84,7 +87,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 **Picture and sound**
 
-- Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover short bursts of missing video packets faster.
+- Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover one, two or three missing video packets faster.
 - On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
 - On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
 - On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
