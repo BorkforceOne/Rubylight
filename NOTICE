@@ -1060,6 +1060,11 @@ Added and changed for Nightjar on 2026-12-28:
 - input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
   controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
   authentication packets sent to every controller (commit 6d254ff0).
+Its moonlight-common-c (https://github.com/moonlight-stream/moonlight-common-c, GPL-3.0) brought
+three fixes by Cameron Gutman, adapted in client/protocol/client/src/ on the same day: text on the
+keyboard channel (17d684d, input/packets.rs and input/queue.rs), reliable changes of the pen's tool
+(1f82657, input/queue/send.rs and poll.rs) and no sound packets without content (412c37d and
+4757559, audio/queue.rs and audio/mod.rs).
 
 Share on wired Xbox controllers (Nightjar Android)
 
