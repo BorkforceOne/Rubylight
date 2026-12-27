@@ -99,12 +99,16 @@ class Report:
             self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
             self._save()
 
+    def web_install(self, idx, fingerprint):
+        with self.lock:
+            self.data['checks'][idx]['npm_lock'] = fingerprint
+
     def revalidate(self):
         """Once drift is seen, restoring the checkout cannot rescue this run."""
         with self.lock:
             if self.data['status'] == 'stale':
                 return False
-            if current(self.data, self.root, self.run) and (not self.verify_inputs or self.verify_inputs()):
+            if current(self.data, self.root, self.run) and (not self.verify_inputs or self.verify_inputs(self.data)):
                 return True
             self.data['status'] = 'stale'
             self._save()
@@ -192,6 +196,9 @@ def check_plan(data, root, platform, head, base, paths):
     return checks
 
 
+WINDOWS_SUITES = {'host-windows': 'host', 'release-py-win': 'release-py', 'interop': 'interop', 'service': 'service'}
+
+
 def combine(local, root, path):
     """Compare a trusted copy supplied by the user. Nothing here authenticates a remote result."""
     if path.is_dir():
@@ -210,12 +217,11 @@ def combine(local, root, path):
     if not current(local, root, None):
         raise ValueError('Combining summaries requires a current, clean checkout.')
     suites = {c.name: set(c.items + c.check_only) for c in remote}
-    names = {'host-windows': 'host', 'release-py-win': 'release-py', 'interop': 'interop', 'service': 'service'}
     covered = []
     for check in checks:
-        if check.name in names and check.skip.startswith('windows-only:'):
+        if check.name in WINDOWS_SUITES and check.skip.startswith('windows-only:'):
             items = {name.removesuffix(' (Windows half)') for name in check.items}
-            if items and items <= suites.get(names[check.name], set()):
+            if items and items <= suites.get(WINDOWS_SUITES[check.name], set()):
                 covered.append(check.name)
     remaining = [name for name in local['remaining'] if name not in covered]
     report = dict(local, local_status=local['status'], remaining=remaining, passed=not remaining,

@@ -1833,6 +1833,14 @@ def web_dependencies(web, log, refresh=False, env=None):
     return True
 
 
+def skip_javascript(check, log, reason):
+    """Keep the Python result, but leave the combined suite outstanding."""
+    check.skip = f'Python passed, skipping {reason}'
+    with log.open('a', encoding='utf-8') as out:
+        out.write(f'== {check.skip}\n')
+    return True
+
+
 def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock_directory=None,
             local=False, incremental=False):
     if not log.exists():
@@ -1986,31 +1994,29 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         if not run_unittest_parallel(root, 'client/scripts', ['test_*.py'], log, env):
             return False
         mjs_tests = sorted(p.relative_to(root).as_posix() for p in (root / 'client/scripts').glob('*.test.mjs'))
-        if mjs_tests and shutil.which('node', path=env.get('PATH')):
-            if run(['node', '--test', *mjs_tests], log, root, env=env) != 0:
-                return False
-        return True
+        if not mjs_tests:
+            return skip_javascript(check, log, 'client/scripts/*.test.mjs: no tests found')
+        if not shutil.which('node', path=env.get('PATH')):
+            return skip_javascript(check, log, 'client/scripts/*.test.mjs: Node not found')
+        return run(['node', '--test', *mjs_tests], log, root, env=env) == 0
     if check.kind == 'decky':
         env = tool_env(fast=fast, lock_directory=lock_directory)
         if not run_unittest_parallel(root, 'client/decky/tests', ['test_*.py'], log, env):
             return False
         steam_test = root / 'client/decky/tests/steam.test.mjs'
+        if not steam_test.is_file():
+            return skip_javascript(check, log, f'{steam_test.name}: file missing')
         node_bin = shutil.which('node', path=env.get('PATH'))
-        if steam_test.is_file() and node_bin:
-            ver = subprocess.run([node_bin, '--version'], capture_output=True, text=True, env=env)
-            m = re.match(r'^v(\d+)\.(\d+)', (ver.stdout or '').strip())
-            node_ver = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-            if (node_ver[0] == 22 and node_ver[1] >= 18) or node_ver >= (23, 6):
-                node_cmd = [node_bin, '--test', str(steam_test)]
-            elif (node_ver[0] == 22 and node_ver[1] >= 6) or (node_ver[0] == 23 and node_ver[1] < 6):
-                node_cmd = [node_bin, '--experimental-strip-types', '--test', str(steam_test)]
-            else:
-                node_cmd = None
-                with log.open('a', encoding='utf-8') as out:
-                    out.write(f'== skipping {steam_test.name}: Node {ver.stdout.strip()} < 22.6 (needs native TS stripping)\n')
-            if node_cmd and run(node_cmd, log, root, env=env) != 0:
-                return False
-        return True
+        if not node_bin:
+            return skip_javascript(check, log, f'{steam_test.name}: Node not found')
+        ver = subprocess.run([node_bin, '--version'], capture_output=True, text=True, env=env)
+        version = (ver.stdout or '').strip()
+        m = re.match(r'^v(\d+)\.(\d+)', version)
+        node_ver = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+        if node_ver < (22, 6):
+            return skip_javascript(check, log, f'{steam_test.name}: Node {version} needs native TS stripping (22.6+)')
+        flags = ['--experimental-strip-types'] if node_ver < (22, 18) or (23, 0) <= node_ver < (23, 6) else []
+        return run([node_bin, *flags, '--test', str(steam_test)], log, root, env=env) == 0
     if check.kind == 'generated':
         env = tool_env(fast=fast, lock_directory=lock_directory)
         py = preferred_python(env)
@@ -2305,6 +2311,9 @@ def execute_plan(root, args, log_dir, checks, report):
                 ok = execute(check, root, log, target, args.fresh_dependencies,
                              fast=args.fast, lock_directory=args.lock_directory,
                              local=args.local, incremental=use_incremental(args))
+                if ok and args.reuse and check.kind == 'web':
+                    import dev_reuse
+                    report.web_install(idx, dev_reuse.npm_lock(root, check.name))
         except (OSError, RuntimeError) as error:
             if waiting is not None and isinstance(error, TimeoutError):
                 wait = f'{waiting.waited:.0f} s' if waiting.waited >= 1 else ''
@@ -2314,7 +2323,8 @@ def execute_plan(root, args, log_dir, checks, report):
             ok = False
         if not ok and not args.keep_going:
             stop_event.set()
-        report.record(idx, 'PASS' if ok else 'FAIL', f'{time.monotonic() - start:.0f} s', wait,
+        result = 'FAIL' if not ok else 'SKIP' if check.skip else 'PASS'
+        report.record(idx, result, f'{time.monotonic() - start:.0f} s', wait,
                       check.describe() if ok else str(log))
 
     def run_cargo(idx, check):

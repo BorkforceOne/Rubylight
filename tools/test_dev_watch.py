@@ -57,6 +57,17 @@ class Watch(unittest.TestCase):
         with mock.patch.object(release_prep, 'clean_head', return_value=None):
             self.assertEqual(self.observe(*args, code=1)[0]['changes'], {'candidate': 'stale'})
 
+    def test_signed_driver_failure_interrupts_other_observations(self):
+        sha = 'a' * 40
+        rows = [dict(id='main_ci', status='stale', next='Check CI'),
+                dict(id='signed_driver_update', status='failed', next='Stop and inspect signed files')]
+        with mock.patch.object(release_prep, 'clean_head', return_value=sha), \
+                mock.patch.object(release_status, 'snapshot', return_value={'candidate_sha': sha}), \
+                mock.patch.object(release_flow, 'plan', return_value=rows):
+            event, = self.observe('release', '--expect-head', sha, '--stage', 'main_ci', code=1)
+        self.assertEqual(event['changes'], {'signed_driver_update': 'failed'})
+        self.assertIn('Stop', event['action'])
+
     def test_play_observes_exact_bundle_without_edits_or_key_disclosure(self):
         publisher = mock.Mock()
         client = types.ModuleType('googleapiclient.discovery')

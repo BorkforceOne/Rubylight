@@ -1078,12 +1078,54 @@ class Execution(unittest.TestCase):
             (root / 'client/decky/tests').mkdir(parents=True)
             (root / 'client/decky/tests/steam.test.mjs').write_text('', encoding='utf-8')
             log = root / 'decky.log'
+            check = dev.Check('decky', 'decky')
             with mock.patch.object(dev, 'tool_env', return_value={'PATH': ''}), \
                     mock.patch.object(dev, 'run_unittest_parallel', return_value=True), \
                     mock.patch.object(dev.shutil, 'which', return_value='node'), \
                     mock.patch.object(dev.subprocess, 'run', return_value=mock.Mock(stdout='v20.1.0\n')):
-                self.assertTrue(dev.execute(dev.Check('decky', 'decky'), root, log, None))
+                self.assertTrue(dev.execute(check, root, log, None))
+            self.assertIn('skipping steam.test.mjs: Node v20.1.0', check.skip)
             self.assertIn('skipping steam.test.mjs: Node v20.1.0', log.read_text(encoding='utf-8'))
+
+    def test_missing_node_keeps_python_results_but_both_script_suites_remain_partial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            for name in ('client/decky/tests/steam.test.mjs', 'client/scripts/one.test.mjs'):
+                (root / name).parent.mkdir(parents=True)
+                (root / name).touch()
+            planned = [dev.Check('decky', 'decky'), dev.Check('client-scripts', 'client_scripts')]
+            with mock.patch.object(dev, 'ROOT', root), mock.patch.object(dev, 'git', return_value='abc123\n'), \
+                    mock.patch.object(dev, 'plan', return_value=(planned, [])), \
+                    mock.patch.object(dev, 'tool_env', return_value={'PATH': ''}), \
+                    mock.patch.object(dev, 'run_unittest_parallel', return_value=True) as python, \
+                    mock.patch.object(dev.shutil, 'which', return_value=None), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(dev.main(['check', '--local', '--log-dir', directory]), 0)
+            self.assertEqual(python.call_count, 2)
+            data = json.loads(next(root.glob('*/summary.json')).read_text(encoding='utf-8'))
+            self.assertEqual(data['status'], 'partial')
+            self.assertEqual(data['remaining'], ['decky', 'client-scripts'])
+            for row in data['checks']:
+                self.assertEqual(row['result'], 'SKIP')
+                self.assertIn('Python passed', row['detail'])
+                self.assertIn('Node not found', row['detail'])
+
+    def test_supported_node_runs_decky_and_respects_the_script_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            script = root / 'client/decky/tests/steam.test.mjs'
+            script.parent.mkdir(parents=True)
+            script.touch()
+            for version, flag, code in [('v22.6', True, 0), ('v22.18', False, 0), ('v23.5', True, 0), ('v23.6', False, 1)]:
+                check = dev.Check('decky', 'decky')
+                with self.subTest(version=version), mock.patch.object(dev, 'tool_env', return_value={}), \
+                        mock.patch.object(dev, 'run_unittest_parallel', return_value=True), \
+                        mock.patch.object(dev.shutil, 'which', return_value='node'), \
+                        mock.patch.object(dev.subprocess, 'run', return_value=mock.Mock(stdout=version)), \
+                        mock.patch.object(dev, 'run', return_value=code) as run:
+                    self.assertEqual(dev.execute(check, root, root / 'decky.log', None), code == 0)
+                    flags = ['--experimental-strip-types'] if flag else []
+                    self.assertEqual(run.call_args.args[0], ['node', *flags, '--test', str(script)])
+                    self.assertFalse(check.skip)
 
     def test_extract_failure_lines_preserves_windows_drive_letter_paths(self):
         host_log = (

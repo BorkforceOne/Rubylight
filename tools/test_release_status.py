@@ -184,6 +184,17 @@ class Handoff(unittest.TestCase):
         for key in ("host_signing", "signed_driver_update", "hardware", "host_tag", "nightjar_tag"):
             self.assertEqual(stages[key]["status"], "blocked")
 
+    def test_failed_driver_test_keeps_cleanup_visible_when_main_ci_is_unavailable(self):
+        self.batch.clear()
+        cleanup = "Stop and arrange immediate removal of failed signed files."
+        self.host[2][-1] = dict(id="signed_driver_update", status="failed", next=cleanup)
+        stages = self.stages()
+        self.assertEqual(stages["main_ci"]["status"], "unverified")
+        self.assertEqual(stages["host_signing"]["status"], "blocked")
+        self.assertEqual(stages["signed_driver_update"]["status"], "failed")
+        self.assertEqual(stages["signed_driver_update"]["next"], cleanup)
+        self.assertEqual(stages["host_tag"]["status"], "blocked")
+
     def test_serial_signing_requires_a_clear_login_queue(self):
         self.host[2][2:] = [dict(id="host_signing", status="missing", next="Inspect sign attempts.")]
         dry = self.client["checks"][1]

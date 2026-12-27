@@ -85,6 +85,7 @@ class Reuse(unittest.TestCase):
         (self.root / '.git/info/exclude').write_text('www/node_modules/\nwww/.npmrc\n')
         npm = self.root / 'www/node_modules'
         npm.mkdir(parents=True)
+        (npm / '.package-lock.json').write_bytes(b'installed')
         self.plan.return_value = ([dev.Check('www', 'web')], [])
         with mock.patch.object(dev, 'stage_groups', return_value=[]):
             self.assertEqual(self.check(), 0)
@@ -94,6 +95,23 @@ class Reuse(unittest.TestCase):
             self.assertEqual(self.check(), 0)
             self.assertEqual(self.check(), 0)
         self.assertEqual(self.execute.call_count, 3)
+
+    def test_install_changed_at_lane_release_never_gets_a_receipt(self):
+        (self.root / '.git/info/exclude').write_text('www/node_modules/\n')
+        installed = self.root / 'www/node_modules/.package-lock.json'
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b'tested')
+        self.plan.return_value = ([dev.Check('www', 'web')], [])
+
+        @contextlib.contextmanager
+        def lane(*a, **k):
+            yield mock.Mock(waited=0, taken={})
+            installed.write_bytes(b'replaced')
+
+        with mock.patch.object(dev, 'StageLease', side_effect=lane):
+            self.assertEqual(self.check(), 1)
+        self.assertEqual(json.loads(self.latest().read_text())['status'], 'stale')
+        self.assertFalse(list(self.logs.glob('*.passed')))
 
     def test_updated_base_tip_is_stale_even_with_unchanged_merge_base(self):
         other = self.git('commit-tree', 'HEAD^{tree}', '-p', 'base', '-m', 'other')
@@ -129,6 +147,7 @@ class Reuse(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.check(), 1)
         self.assertEqual(self.execute.call_count, 2)
+        self.assertFalse(list(self.logs.glob('*.passed')))
 
     def test_occupied_lock_times_out_without_taking_it_or_reusing_a_pass(self):
         self.assertEqual(self.check(), 0)

@@ -1,7 +1,7 @@
 """Run a frozen team's combined check, then resume with trusted laptop evidence before WIP CI."""
 import argparse, pathlib, re, subprocess, sys
 
-import ci, dev, dev_handoff, dev_team
+import dev, dev_handoff, dev_reuse, dev_team
 
 
 def verify_team(batch, head):
@@ -33,16 +33,18 @@ def main(argv):
         verify_team(args.batch, args.expect_head)
         if not args.windows:
             return dev.main(['check', '--local', '--reuse', '--base', args.base, '--expect-head', args.expect_head])
-        summary = dev_handoff.read_summary(dev.ROOT, windows=args.windows)
-        if (summary['status'] != 'passed' or summary['head'] != args.expect_head
-                or summary['scope']['base'] != args.base or summary['scope'].get('expect_head') != args.expect_head):
-            raise ValueError('Combined checks do not cover the pinned candidate and base. Inspect dev.py handoff.')
-        if not args.dispatch_macs:
-            print(f"Combined checks passed for {args.expect_head}. Review the batch before pushing wip/{args.batch}.")
-            return 0
-        # The dispatch is explicit. Never push, advance main, tag, or publish from this command.
-        return ci.main([f'wip/{args.batch}', '--resume', '--events', '--expect-head', args.expect_head,
-                        '--dispatch', 'macos,ios'])
-    except (OSError, ValueError, TypeError, KeyError) as error:
+        root = dev.ROOT
+        folder = dev.default_log_root() / dev.worktree_name(root)
+        with dev_reuse.owner(root, folder, args.expect_head, 0) as (proof, _):
+            args.base_commit = dev_handoff.base_commit(root, args.base)
+            dev_reuse.verified(root, args, proof, dev_reuse.inputs(root, args), windows=args.windows)
+            if not args.dispatch_macs:
+                print(f"Combined checks passed for {args.expect_head}. Review the batch before pushing wip/{args.batch}.")
+                return 0
+            # The dispatch is explicit. Never push, advance main, tag, or publish from this command.
+            return subprocess.call([sys.executable, '-B', str(root / 'tools' / 'ci.py'), f'wip/{args.batch}',
+                                    '--resume', '--events', '--expect-head', args.expect_head,
+                                    '--dispatch', 'macos,ios'], cwd=root)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, SystemExit) as error:
         print(f'Batch stopped. {error}', file=sys.stderr)
         return 2

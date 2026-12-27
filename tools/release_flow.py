@@ -89,7 +89,8 @@ def plan(status):
             stage.update(status="manual", next=f"Check notes.py v{status['version']} and signed_files.py others. "
                          "Review login history with the maintainer before signing-check.yml with keep=true and this commit.")
         waiting = [name for name in needs if stages[name]["status"] not in DONE]
-        if waiting:
+        # A failed check can require immediate cleanup even if its prerequisites changed.
+        if waiting and stage["status"] != "failed":
             stage.update(status="blocked", next="Wait for " + ", ".join(waiting))
         stages[key] = stage
 
