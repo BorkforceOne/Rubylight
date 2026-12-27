@@ -1,0 +1,59 @@
+Punktfunk 0011 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/Backends/HeadlessBackend.cpp b/src/Backends/HeadlessBackend.cpp
+index 3168c88fbf9035788ef8a2b09e44fb68a377980e..1de15403ba0a03071fcdc39003259470dd66f1a8 100644
+--- a/src/Backends/HeadlessBackend.cpp
++++ b/src/Backends/HeadlessBackend.cpp
+@@ -12,0 +13,2 @@ extern std::vector<uint32_t> g_customRefreshRates;
++// `--adaptive-sync` / Steam's gamescope_control toggle (steamcompmgr.cpp).
++extern gamescope::ConVar<bool> cv_adaptive_sync;
+@@ -55 +57,4 @@ namespace gamescope
+-			return false;
++			// Engaged purely by request (`--adaptive-sync`, or Steam's toggle through
++			// gamescope_control): a headless output has no scanout cycle to honor, so
++			// "supported" and "active" collapse into "asked for".
++			return cv_adaptive_sync;
+@@ -61,0 +67,6 @@ namespace gamescope
++        // A headless output is the ideal adaptive-sync display: its vblank is synthetic
++        // (no scanout exists to be respected), so nothing stops a paint from following the
++        // game's commit immediately. Without this, the compose timer quantizes game
++        // presents onto a fictional grid — a frame finished just after the paint sampled
++        // waits out a full period, and a consumer of the PipeWire node (a streaming host)
++        // receives fewer unique frames than the session rate.
+@@ -62,0 +74,9 @@ namespace gamescope
++        {
++            return true;
++        }
++
++        // Present() above completes instantly and queues nothing, so this connector paces
++        // nobody — see PacesPresents() in backend.h. With VRR active the framerate limiter
++        // is therefore the ONLY pace the focused app has; steamcompmgr consults this
++        // before letting "target ≈ refresh" stand the limiter down.
++        virtual bool PacesPresents() const override
+diff --git a/src/backend.h b/src/backend.h
+index ed1e30b33eebedb0cb222c04ec817aca46449bbe..feb3757d66d709e90cfc75caad2e281089897c62 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -191,0 +192,6 @@ namespace gamescope
++        // Whether this connector's Present() itself paces flips — a real display's
++        // vblank/VRR cycle, or a nested host compositor's throttle. `false` means presents
++        // complete immediately (headless), so any pacing must come from software: the
++        // framerate limiter must never stand down in deference to such a "display".
++        virtual bool PacesPresents() const { return true; }
++
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index a8ffb287e2dafdd168403901c55cf9bd0e2832f4..0e894cc8da66500ef07a439d544b6fab94ef8761 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -7717,0 +7718,6 @@ static bool steamcompmgr_should_vblank_window( bool bShouldLimitFPS, uint64_t vb
++		// "Close enough to the refresh rate" skips the limiter in deference to the
++		// display's own pacing. A connector that does not pace presents (headless)
++		// offers no such deference — the limiter is the only pace there, at any target.
++		if ( !GetBackend()->GetCurrentConnector()->PacesPresents() )
++			bCloseEnough = false;
++

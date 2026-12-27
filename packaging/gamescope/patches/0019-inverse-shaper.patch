@@ -1,0 +1,17 @@
+Punktfunk 0019 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/color_helpers.cpp b/src/color_helpers.cpp
+index 037dbc6d376c73b6b841ea8ef5bb04f845f2c67c..9e6d50788bad1980a986d63eb2623e11bf6bdf08 100644
+--- a/src/color_helpers.cpp
++++ b/src/color_helpers.cpp
+@@ -478,0 +479,5 @@ inline float FindLutInv(const float * start,
++    // Past the last entry, continue the last segment. A 3D LUT grid point above the shaper's
++    // range still bounds the cell below it, so it needs the source value that point stands for.
++    if ( val > *end && end > start && *end > *( end - 1 ) )
++        return ( (float)( end - start ) + startOffset + ( val - *end ) / ( *end - *( end - 1 ) ) ) * scale;
++

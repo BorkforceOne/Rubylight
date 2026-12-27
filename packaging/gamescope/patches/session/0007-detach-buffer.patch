@@ -1,0 +1,50 @@
+Punktfunk 0007 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream. See ../../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index c84b19c2f4a8cc6db5217360e5f31cf741f9cf55..c683b3a5f2c8df35a9e8f31123123ffc323aaaf6 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -88,2 +88,7 @@ static void destroy_buffer(struct pipewire_buffer *buffer) {
+-		assert(false); // unreachable
+-	}	
++		// A buffer that never reached the point of choosing a type owns nothing to
++		// release. The association fixes above should make this unreachable, but a
++		// capture stream is not worth aborting a whole session over.
++		pwr_log.errorf("destroy_buffer: buffer has no data type (%d); nothing to release",
++			(int) buffer->type);
++		break;
++	}
+@@ -241,0 +247,7 @@ static void request_buffer(struct pipewire_state *state)
++	if (buffer == nullptr) {
++		// add_buffer bailed for this slot, so it carries no state. Hand it back
++		// rather than dereferencing nothing.
++		pwr_log.errorf("dequeued a buffer with no state; requeuing");
++		pw_stream_queue_buffer(state->stream, pw_buffer);
++		return;
++	}
+@@ -537,0 +550,4 @@ static void stream_handle_add_buffer(void *user_data, struct pw_buffer *pw_buffe
++	// Associate the two halves NOW, not after the last `goto error` below: every error
++	// path deletes this buffer, and a slot left holding a stale pointer is one the next
++	// remove_buffer dereferences.
++	pw_buffer->user_data = buffer;
+@@ -657,2 +672,0 @@ static void stream_handle_add_buffer(void *user_data, struct pw_buffer *pw_buffe
+-	pw_buffer->user_data = buffer;
+-
+@@ -661,0 +676 @@ error:
++	pw_buffer->user_data = nullptr;
+@@ -667,0 +683,10 @@ static void stream_handle_remove_buffer(void *data, struct pw_buffer *pw_buffer)
++	if (buffer == nullptr) {
++		return;
++	}
++
++	// The LAST point at which both halves of the association are still known. Clearing
++	// buffer->buffer below makes the pw_buffer unreachable from the pipewire_buffer, and
++	// a buffer that is still `copying` is deleted later, on the steamcompmgr thread —
++	// with no way to reach back here. Sever the link now or the slot is left pointing at
++	// memory that is about to be freed.
++	pw_buffer->user_data = nullptr;

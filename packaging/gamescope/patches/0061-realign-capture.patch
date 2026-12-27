@@ -1,0 +1,22 @@
+Punktfunk 0061 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 2abf53ff3ed8f9dbd742fe3faf2f86985ed1d427..9cc7a14a3fa8f5e1392332733eff55677eefe0ff 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3275 +3275,9 @@ static void paint_pipewire()
+-				return;
++			{
++				// A game at exactly that rate can sit ahead of this schedule and never fall back
++				// onto it. Once a second an early frame goes out and the schedule restarts from it.
++				static uint64_t s_ulNextRephaseNs = 0;
++				if ( ulNow < s_ulNextRephaseNs )
++					return;
++				s_ulNextRephaseNs = ulNow + 1'000'000'000ul;
++				s_ulNextPushNs = ulNow;
++			}
