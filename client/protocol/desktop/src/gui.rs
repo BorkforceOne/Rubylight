@@ -997,11 +997,15 @@ impl Gui {
                 | SDL_EVENT_FINGER_CANCELED => {
                     let f = event.tfinger;
                     // The Mac trackpad is already a mouse here. Its raw contacts belong to streams.
+                    // For an unknown touch ID SDL checks the video driver's ResetTouch callback.
+                    // Standalone events (including the GUI tests) may have no video driver.
                     #[cfg(target_os = "macos")]
-                    if matches!(
-                        SDL_GetTouchDeviceType(f.touchID),
-                        SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE | SDL_TOUCH_DEVICE_INDIRECT_RELATIVE
-                    ) {
+                    if SDL_WasInit(SDL_INIT_VIDEO) != 0
+                        && matches!(
+                            SDL_GetTouchDeviceType(f.touchID),
+                            SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE | SDL_TOUCH_DEVICE_INDIRECT_RELATIVE
+                        )
+                    {
                         return false;
                     }
                     let at = point(f.x * scale.size.x, f.y * scale.size.y);
