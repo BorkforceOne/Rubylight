@@ -134,6 +134,8 @@ pub(super) fn launch_with_environment(
     environment: Result<BTreeMap<String, String>>,
 ) -> Result<RunningApp> {
     let background = args.get(BACKGROUND_ARG).is_some_and(|v| v == "1");
+    let pair = super::split_games::check_app(app)?.is_some();
+    anyhow::ensure!(!pair || !background, "These games need a display to share.");
     #[cfg(target_os = "linux")]
     if app_bool(app, "gamescope", false) {
         // A console launch has no streaming display or input reservation. Refuse before
@@ -187,6 +189,9 @@ pub(super) fn launch_with_environment(
             // commands wait until a user signs in.
             let mut placeholder = app.clone();
             placeholder.cmd.clear();
+            placeholder
+                .extra
+                .remove(butterpollo_session::split_games::KEY);
             placeholder.prep.clear();
             placeholder.extra.remove("detached");
             placeholder.extra.remove("state-cmd");
@@ -475,7 +480,7 @@ pub(super) fn launch_with_environment(
         };
     // Lossless Scaling scales the focused window; it would pull the game in
     // front of the person using the PC.
-    let lossless = if fullscreen || background {
+    let lossless = if fullscreen || background || pair {
         None
     } else {
         let fps = mode
@@ -511,7 +516,7 @@ pub(super) fn launch_with_environment(
         return Err(error);
     }
     let exit_grace = std::time::Duration::from_secs(config.game_exit_grace_secs());
-    let steam_big_picture = resolve_steam_big_picture(background, args, &app, &config);
+    let steam_big_picture = !pair && resolve_steam_big_picture(background, args, &app, &config);
     let cancellation = h.launch_cancellation();
     let mut running = match RunningApp::with_environment_cancellable_options(
         &app,
@@ -520,6 +525,9 @@ pub(super) fn launch_with_environment(
         exit_grace,
         steam_big_picture.then(|| h.directory.clone()),
         sdl_gamepad,
+        #[cfg(windows)]
+        args.get(super::split_games::OUTPUT)
+            .map_or("", String::as_str),
     ) {
         Ok(running) => running,
         Err(error) => {

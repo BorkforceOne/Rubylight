@@ -12,6 +12,13 @@ public final class LaunchWarning {
 
     private LaunchWarning() {}
 
+    /** A pair with one controller can still start. Offer setup help when alerts are on. */
+    public static boolean alert(String code, boolean hidden) {
+        return always(code) || !hidden && (VIRTUAL_DISPLAY_UNAVAILABLE.equals(code)
+                || VIRTUAL_DISPLAY_DISABLED_BY_CLIENT.equals(code)
+                || "split_game_controllers".equals(code));
+    }
+
     /** Whether the warning is about whose saves the game opens, and so shows with warnings hidden too. */
     public static boolean always(String code) {
         return STEAM_ACCOUNT_KEPT.equals(code);

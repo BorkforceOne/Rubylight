@@ -100,6 +100,8 @@ Every new capability is added in lockstep to `client/protocol/policy/src/http/ca
 
 ## 7. Items Requiring Zero Wire Changes
 
+[Two games on one TV](44-two-games-on-one-tv.md) uses a regular app and the existing, open-ended launch warning code `split_game_controllers` with plain text when fewer than two controller slots are sent. It adds no field, request or capability.
+
 - **Wave 0 (`01`, `02`)**, **Wave 1 (`07`, `21`, `27`, `28`, `29`)**, **Wave 2 (`12`, `24`)**, **Wave 4 (`16`, `17`)**, and **Wave 5 (`18`, `19`, `20`)** require zero new control message IDs or wire protocol changes (`12` reuses existing `0x5532` reconfigure; `24` reuses existing `0x553A` TLS USB tunnel).
 
 ## 8. Vibepollo Interop & Adopted Wire Contracts (`22`, `23`, `25`, `26`)

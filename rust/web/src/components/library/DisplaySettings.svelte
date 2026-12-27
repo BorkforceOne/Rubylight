@@ -148,6 +148,7 @@
       hint="How Rubylight adjusts the physical monitor when not using a virtual display."
       options={ACTIVATION}
     />
+    {#if !draft.app['split-games']}
     <ChoiceField
       {draft}
       key="capture-window"
@@ -195,6 +196,7 @@
           options={FRAME}
         />
       {/if}
+    {/if}
     {/if}
     <NumberField
       {draft}

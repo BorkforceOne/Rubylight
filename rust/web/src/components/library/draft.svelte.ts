@@ -3,6 +3,7 @@
 import type { Tristate } from '../TristateField.svelte';
 import type { App, PrepCommand } from '../../lib/api';
 import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
+import { toAsciiLowerCase, validateWindowsDrivePath } from '../../lib/workstations';
 import { toBoolean } from '../settings/values';
 import { coverPath } from './cover-art';
 import { GAME_FILES_KEY, gameFileEntries, gameFileRows, gameFilesError, type GameFileRow } from './gamefiles';
@@ -129,6 +130,28 @@ export type TextKey =
   | 'cover-style';
 export function blankApp(): App {
   return { name: '', cmd: '', 'working-dir': '', 'prep-cmd': [] };
+}
+
+export function blankGamePair(): App {
+  return {
+    ...blankApp(),
+    cmd: 'rubylight:split-games',
+    'split-games': { first: '', second: '', layout: 'side-by-side' },
+    'capture-window': 'display',
+  };
+}
+
+function gamePairErrors(pair: App['split-games']) {
+  const errors: Partial<Record<'first' | 'second', string>> = {};
+  if (!pair) return errors;
+  for (const side of ['first', 'second'] as const) {
+    const result = validateWindowsDrivePath(pair[side], true);
+    if (!result.ok) errors[side] = result.reason;
+  }
+  if (!errors.first && !errors.second && toAsciiLowerCase(pair.first) === toAsciiLowerCase(pair.second)) {
+    errors.second = 'Choose a different game for each side.';
+  }
+  return errors;
 }
 
 /** JSON with object keys sorted, for comparing records. */
@@ -319,8 +342,9 @@ export class AppDraft {
   );
   readonly changed = $derived(this.gameOverrideInvalid || stable(this.record()) !== this.#baseline || Object.values(this.cascadeInvalid).some(Boolean));
   readonly nameMissing = $derived(this.app.name.trim() === '');
+  readonly pairErrors = $derived(gamePairErrors(this.app['split-games']));
   readonly invalid = $derived(
-    this.nameMissing || this.gameOverrideInvalid ||
+    this.nameMissing || Object.keys(this.pairErrors).length > 0 || this.gameOverrideInvalid ||
       this.radeonError !== '' ||
       this.filesError !== '' ||
       this.settingsFilesError !== '' ||
@@ -335,6 +359,7 @@ export class AppDraft {
     const found: string[] = [];
     if (this.gameOverrideInvalid) found.push('A custom setting for this game is out of range.');
     if (this.nameMissing) found.push('Enter a name.');
+    found.push(...Object.values(this.pairErrors));
     if (this.radeonError) found.push(this.radeonError);
     if (this.filesError) found.push(this.filesError);
     if (this.settingsFilesError) found.push(this.settingsFilesError);

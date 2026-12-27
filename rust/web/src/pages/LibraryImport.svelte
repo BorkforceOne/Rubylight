@@ -10,6 +10,7 @@
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
   import { returnFocus } from '../lib/design/focus';
+  import { linuxHost } from '../lib/platform';
   import { link } from '../lib/router.svelte';
 
   let catalog = $state<LibraryDiscovery | null>(null);
@@ -150,6 +151,7 @@
     {#snippet actions()}
       <Button icon="refresh" onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>
       <Button href="/library/new">Choose a program</Button>
+      {#if !linuxHost}<Button href="/library/new?pair=games">Two games on one TV</Button>{/if}
     {/snippet}
   </PageHeader>
 
@@ -284,6 +286,12 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     min-width: 0;
+  }
+  /* Wrap the three actions before a long title breaks in the middle of a word. */
+  @media (min-width: 601px) {
+    .page > :global(.page-header) {
+      grid-template-columns: minmax(min(40%, 16rem), 1fr) minmax(0, auto);
+    }
   }
   .back {
     display: inline-flex;

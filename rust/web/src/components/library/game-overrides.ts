@@ -36,7 +36,8 @@ const optIns = ['virtual-display', 'virtual-screen', 'virtual-display-primary', 
 
 export function gameOverrides(app: App) {
   const keys = Object.entries(app['config-overrides'] ?? {}).filter(([key, value]) => allowed.has(key) && isSet(value)).map(([key]) => key);
-  const fields = streamFields.filter(key => isSet(app[key]));
+  // Both windows need the display. Resetting stream preferences must keep that choice.
+  const fields = streamFields.filter(key => isSet(app[key]) && !(app['split-games'] && key === 'capture-window'));
   for (const key of optIns) {
     if (flagValue(app[key], false)) fields.push(key);
   }

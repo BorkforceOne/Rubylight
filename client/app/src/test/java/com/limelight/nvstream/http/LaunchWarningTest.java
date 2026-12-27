@@ -22,6 +22,15 @@ public class LaunchWarningTest {
     }
 
     @Test
+    public void splitGamesControllerHintRespectsHiddenWarnings() {
+        assertTrue(LaunchWarning.alert("split_game_controllers", false));
+        assertFalse(LaunchWarning.alert("split_game_controllers", true));
+        assertTrue(LaunchWarning.alert("steam_account_kept", true));
+        assertTrue(LaunchWarning.alert("virtual_display_unavailable", false));
+        assertFalse(LaunchWarning.alert(null, false));
+    }
+
+    @Test
     public void onlyAnotherSteamAccountShowsWithWarningsHidden() {
         assertTrue(LaunchWarning.always("steam_account_kept"));
         assertFalse(LaunchWarning.always("virtual_display_unavailable"));

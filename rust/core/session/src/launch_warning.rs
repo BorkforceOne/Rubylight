@@ -5,7 +5,7 @@
 
 use crate::session::Warning;
 pub use rubylight_protocol::launch_warning::{
-    MAX_CODE_BYTES, MAX_LINE_BREAKS, MAX_MESSAGE_BYTES, STEAM_ACCOUNT_KEPT,
+    MAX_CODE_BYTES, MAX_LINE_BREAKS, MAX_MESSAGE_BYTES, PAIR_CONTROLLERS, STEAM_ACCOUNT_KEPT,
     VIRTUAL_DISPLAY_DISABLED_BY_CLIENT, VIRTUAL_DISPLAY_UNAVAILABLE, code, is_control_or_format,
     message,
 };
@@ -18,6 +18,7 @@ const SETUP_WARNINGS: &[(&str, &str)] = &[
     ("display_second_screen", "display_second_screen"),
     ("display_scale", "display_scale"),
     ("display_layout", "display_layout"),
+    (PAIR_CONTROLLERS, PAIR_CONTROLLERS),
 ];
 
 /// The launch's warning: the first setup fallback among the session's warnings, cleaned.
@@ -64,6 +65,21 @@ mod tests {
         );
         assert_eq!(pick(&warnings[..1]), None);
         assert_eq!(pick(&[warning("display_virtual", "<b>x</b>")]), None);
+    }
+
+    #[test]
+    fn split_games_controller_hint_never_hides_a_display_warning() {
+        let hint = warning(PAIR_CONTROLLERS, "Choose Separate players.");
+        assert_eq!(
+            pick(std::slice::from_ref(&hint)),
+            Some((PAIR_CONTROLLERS.into(), hint.message.clone()))
+        );
+        assert_eq!(
+            pick(&[hint, warning("display_layout", "Display unavailable.")])
+                .unwrap()
+                .0,
+            "display_layout"
+        );
     }
 
     #[test]

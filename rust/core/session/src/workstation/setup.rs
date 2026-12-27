@@ -661,7 +661,7 @@ fn linux_path(path: &Path) -> Result<(), ()> {
         .ok_or(())
 }
 
-fn validate_windows_drive_path(path: &Path, require_exe: bool) -> Result<(), ()> {
+pub(crate) fn validate_windows_drive_path(path: &Path, require_exe: bool) -> Result<(), ()> {
     let raw = path.to_str().ok_or(())?;
     let bytes = raw.as_bytes();
     // Match `rust/windows/io/src/workstation/identity/launch.rs:708-785`:

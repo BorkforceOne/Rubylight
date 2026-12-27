@@ -198,6 +198,7 @@ export interface PrepCommand {
 export interface App {
   name: string;
   cmd: string;
+  'split-games'?: { first: string; second: string; layout: 'side-by-side' | 'top-bottom' };
   'working-dir': string;
   'prep-cmd': PrepCommand[];
   uuid?: string;

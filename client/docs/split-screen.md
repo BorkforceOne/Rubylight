@@ -2,6 +2,14 @@
 
 [Nightjar docs](index.md) › [For developers](index.md#for-developers) · [Code map](code-map.md) · [Features](features.md)
 
+## One Windows PC
+
+In the Rubylight console, open **Games → Add games → Two games on one TV**, choose two different game executables and a layout, and save the pair. In Nightjar, choose **Controllers → Separate players** and start the saved pair from the regular game library. This uses one stream and one decoder. The TV shows the entire streamed display and plays both games’ audio.
+
+Both games must run in resizable windows and accept different controls while either window has focus. Set each game to its own controller. **Quit game** closes both. [Setup and compatibility checks](https://github.com/RamazanKara/Rubylight/blob/main/docs/play-together.md#two-games-on-one-tv).
+
+## Two PCs
+
 Split screen plays two games from two different PCs on one screen at once: side by side, or one above the other. Each side is a stream of its own, from its own PC, with its own controllers, its own sound output and its own microphone. Any Moonlight-compatible host works; nothing on the PC changes.
 
 This page says what the player gets and how both clients build it.

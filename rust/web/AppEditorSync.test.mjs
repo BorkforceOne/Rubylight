@@ -91,6 +91,34 @@ test('a brand-new app form guides gently instead of showing a red error alert be
   assert.doesNotMatch(fresh, /role="alert"/);
 });
 
+test('a pair takes only distinct local game files and always shows both windows', async () => {
+  const { AppDraft, blankGamePair } = await server.ssrLoadModule('/src/components/library/draft.svelte.ts');
+  const { resetGameOverrides } = await server.ssrLoadModule('/src/components/library/game-overrides.ts');
+  const draft = new AppDraft(blankGamePair());
+  assert.equal(draft.changed, false);
+  draft.app.name = 'Game night';
+  const pair = draft.app['split-games'];
+  pair.first = 'C:\\Game One\\one.exe';
+  for (const bad of ['', 'two.exe', '\\\\server\\two.exe', 'C:\\..\\two.exe', 'C:\\link.lnk', '"C:\\two.exe"', 'C:\\two.exe --play', pair.first.toLowerCase()]) {
+    pair.second = bad;
+    assert.ok(draft.invalid && draft.pairErrors.second, bad);
+    assert.deepEqual(draft.problems, [draft.pairErrors.second]);
+  }
+  pair.second = 'D:\\Two.EXE';
+  assert.equal(draft.invalid, false);
+  resetGameOverrides(draft.app);
+  const record = draft.record();
+  assert.equal(record['capture-window'], 'display');
+  const html = editor(record);
+  assert.match(html, /Left game[\s\S]*Right game/);
+  assert.match(html, /full desktop[\s\S]*Separate players/);
+  assert.doesNotMatch(html, /rubylight:split-games|Program or command|More launch options|Run as administrator|Stream in the background|What to stream/);
+  assert.doesNotMatch(html, /lossless scaling|frame generation/i);
+  assert.match(editor({}), /Frame generation[\s\S]*Legacy frame generation capture fix[\s\S]*Lossless Scaling/);
+  draft.reset(draft.saved);
+  assert.equal(draft.app['split-games'].first, '');
+});
+
 test('the game header truthfully names local PC launch and organizes stream vs advanced settings', () => {
   const saved = editor({});
   assert.match(saved, /title="Starts on this PC \(does not start a stream\)"[^>]*>[\s\S]*?Launch on PC/);

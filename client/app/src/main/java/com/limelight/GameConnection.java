@@ -725,11 +725,11 @@ final class GameConnection {
                         game.getString(R.string.launch_warning_virtual_display_unavailable),
                         game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
                 if (warning != null) {
-                    boolean known = com.limelight.nvstream.http.LaunchWarning.VIRTUAL_DISPLAY_UNAVAILABLE.equals(warningCode)
-                            || com.limelight.nvstream.http.LaunchWarning.VIRTUAL_DISPLAY_DISABLED_BY_CLIENT.equals(warningCode);
-                    boolean always = com.limelight.nvstream.http.LaunchWarning.always(warningCode);
-                    if (always || known && !game.prefConfig.disableWarnings) game.messages.alert(warning, Toast.LENGTH_LONG);
-                    else game.messages.note(warning);
+                    if (com.limelight.nvstream.http.LaunchWarning.alert(warningCode, game.prefConfig.disableWarnings)) {
+                        game.messages.alert(warning, Toast.LENGTH_LONG);
+                    } else {
+                        game.messages.note(warning);
+                    }
                 }
             }
             if (game.app.getRole() != NvApp.Role.INPUT_ONLY && !game.app.isControlAction()) {

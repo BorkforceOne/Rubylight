@@ -73,6 +73,7 @@ impl RunningApp {
             return None;
         }
         if !self.launches
+            || self.keep_foreign
             || self.steam.is_some()
             || self.playnite.is_some()
             || self.foreign.contains_key(&pid)

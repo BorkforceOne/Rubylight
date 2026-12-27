@@ -1,0 +1,1 @@
+- **Two games on one TV.** In Games → Add games, save two different Windows games side by side or one above the other. Start the pair from Nightjar for one shared picture and sound. Both games need resizable windows and separate controls that work while the other game has focus.

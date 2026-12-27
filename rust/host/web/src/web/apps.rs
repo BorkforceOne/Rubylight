@@ -125,6 +125,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             if butterpollo_stream::process::app_bool(&app, "gamescope", false) {
                 butterpollo_stream::gamescope::validate_app(&app)?;
             }
+            butterpollo_stream::process::split_games::check_app(&app)?;
             if let Some(overrides) = app.extra.get("config-overrides") {
                 butterpollo_session::device_overrides::check_config_overrides(overrides, false)?;
             }

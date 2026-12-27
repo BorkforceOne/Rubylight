@@ -548,6 +548,14 @@ fn launch_back_half(
     let app_id = launch.app_id;
     let id = launch.id.clone();
     card_answers(h, role)?;
+    // Refuse an incompatible pair before pausing or replacing the current game.
+    if let Some(game) = app.as_ref()
+        && crate::process::split_games::check_app(game)?.is_some()
+        && (coop.is_some()
+            || !crate::stream::pair_display(&launch, &crate::stream::effective_config(h, &launch)?))
+    {
+        return Err(LaunchFailure(400, "Two games on one TV needs the whole display. Turn off background streaming and single-window capture for this pair.").into());
+    }
     #[cfg(target_os = "linux")]
     let mut app = app;
     #[cfg(target_os = "linux")]

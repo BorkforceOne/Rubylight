@@ -40,7 +40,7 @@
   import { guardNavigation, link, query } from '../../lib/router.svelte';
   import { commandFor, coverKey } from '../../lib/paths';
   import { canPauseAndPlay, type PauseOffer, closeApp, confirmClose, coverPath, isRunningApp, launchApp, runningName, saveApp } from './app';
-  import { AppDraft, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
+  import { AppDraft, blankGamePair, FLAGS, type FlagKey, type NumberKey } from './draft.svelte';
   import { LAUNCHER_NAMES, deleteMessage, launcherOf } from './selection.svelte';
 
   let {
@@ -77,7 +77,10 @@
   const uid = $props.id();
   /** Where every app's behavior defaults are: Settings › Games, App behavior. */
   const APP_BEHAVIOR = '/settings/games#app-behavior';
-  const draft = new AppDraft(untrack(() => app));
+  const draft = new AppDraft(untrack(() => app ?? (!linuxHost && query('pair') === 'games' ? blankGamePair() : undefined)));
+  const pair = $derived(draft.app['split-games']);
+  const sides = ['first', 'second'] as const;
+  const sharedDisplay = 'One entry starts both games. The stream shows the full desktop and mixes audio from both games.';
   // Keep the blank baseline so the user must review and save a new entry.
   untrack(() => {
     if (!app && splitScreen) draft.app = { ...splitScreen };
@@ -123,7 +126,7 @@
           .filter((key) => draft.flag(key) !== FLAGS[key]).length +
         (draft.virtualDisplay() !== '' ? 1 : 0) +
         (['virtual-display-layout', 'display-output', 'dd-configuration-option', 'capture-window', 'capture-window-exe', 'capture-window-title', 'capture-window-closed', 'capture-window-frame'] as const)
-          .filter((key) => draft.text(key).trim() !== '').length +
+          .filter((key) => !(pair && key === 'capture-window') && draft.text(key).trim() !== '').length +
         (draft.number('scale-factor') !== undefined ? 1 : 0),
       video:
         (['prefer-10bit-sdr', 'native-pen-touch'] as const).filter((key) => draft.tristate(key) !== '').length +
@@ -308,8 +311,9 @@
 
   /** Open every panel with a problem and bring the first one into view. */
   async function reviewProblems() {
-    if (draft.nameMissing) editOpen = true;
-    if (draft.problems.length > Number(draft.nameMissing)) streamOpen = true;
+    const editProblems = Number(draft.nameMissing) + Object.keys(draft.pairErrors).length;
+    if (editProblems) editOpen = true;
+    if (draft.problems.length > editProblems) streamOpen = true;
     if (draft.gameOverrideInvalid) overridesOpen = true;
     if (draft.menuError) menuOpen = true;
     if (draft.radeonError) radeonOpen = true;
@@ -404,7 +408,7 @@
   </a>
 
   {#if isNew}
-    <PageHeader title="New app" subtitle={splitScreen
+    <PageHeader title="New app" subtitle={pair ? sharedDisplay : splitScreen
       ? 'Review the command before saving. This entry runs as administrator and uses Xbox One controllers.'
       : 'Give it a name and the command to run, then save.'} />
   {:else}
@@ -454,7 +458,7 @@
   <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>
     <div class="fields-group" id="{uid}-edit" hidden={!isNew && !editOpen}>
     <div class="top">
-      <Panel title="General">
+      <Panel title={pair ? 'Two games on one TV' : 'General'} description={pair && !isNew ? sharedDisplay : undefined}>
         <div class="fields">
           <Field
             label="Name"
@@ -463,6 +467,28 @@
           >
             <input id="{uid}-name" class="input" autocomplete="off" required bind:value={draft.app.name} />
           </Field>
+          {#if pair}
+            {@const horizontal = pair.layout === 'side-by-side'}
+            <Field label="Game layout" id="{uid}-layout">
+              <select id="{uid}-layout" class="select" bind:value={pair.layout}>
+                <option value="side-by-side">Side by side</option>
+                <option value="top-bottom">Top and bottom</option>
+              </select>
+            </Field>
+            {#each sides as side (side)}
+              {@const id = `${uid}-${side}`}
+              {@const label = side === 'first' ? (horizontal ? 'Left game' : 'Top game') : (horizontal ? 'Right game' : 'Bottom game')}
+              {@const error = draft.changed || attemptedSave ? draft.pairErrors[side] : undefined}
+              <Field {id} {label} {error}>
+                <PathPicker kind="executable" value={pair[side]} onpick={(path) => (pair[side] = path)}>
+                  <input {id} class="input mono" autocomplete="off" spellcheck="false" required
+                    aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} bind:value={pair[side]} />
+                </PathPicker>
+              </Field>
+            {/each}
+            <p class="note">Choose each game’s .exe file. Both games need resizable windows. Each must keep playing and respond to its own controller while the other window is active.</p>
+            <p class="note">In Nightjar, choose Separate players. Assign a different controller in each game’s settings.</p>
+          {:else}
           <Field
             label="Program or command"
             id="{uid}-cmd"
@@ -498,6 +524,7 @@
           </Field>
           <DetachedList id="{uid}-detached" bind:rows={draft.detached} />
           </details>
+          {/if}
         </div>
       </Panel>
 
@@ -506,7 +533,7 @@
       </Panel>
     </div>
 
-    {#if !linuxHost && draft.saved.uuid && editOpen && onsplit}
+    {#if !linuxHost && !pair && draft.saved.uuid && editOpen && onsplit}
       <PlayTogether uuid={draft.saved.uuid} {draft} {onsplit} />
     {/if}
 
@@ -552,7 +579,7 @@
     <section class="more-group" aria-labelledby="{uid}-stream-group">
       <h2 class="group-heading" id="{uid}-stream-group">Stream &amp; display</h2>
       <div class="group-list">
-        <Panel collapsible bind:open={displayOpen} title="Display" description="Virtual display, monitor choice and window capture for this app.">
+        <Panel collapsible bind:open={displayOpen} title="Display" description={pair ? sharedDisplay : 'Virtual display, monitor choice and window capture for this app.'}>
           {#snippet facts()}{@render foldMeta(customized.display, displayProblems)}{/snippet}
           {#if linuxHost}
             <Field label="Run in a private Gamescope display" id="{uid}-gamescope"
@@ -595,6 +622,7 @@
         <Panel collapsible bind:open={behaviorOpen} title="Behavior" description="How the game starts, keeps running and closes.">
           {#snippet facts()}{@render foldMeta(customized.behavior, behaviorProblems)}{/snippet}
           <div class="toggles">
+            {#if !pair}
             {#if !linuxHost || draft.flag('elevated')}
               {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
             {/if}
@@ -608,6 +636,7 @@
               'Wait for all app processes',
               'Treats the app as running until every process it launched exits.',
             )}
+            {/if}
             {@render flag(
               'allow-client-commands',
               'Run device connect and disconnect commands',
@@ -618,7 +647,7 @@
               'Skip global pause and resume commands',
               'Skips the host-wide pause and resume commands configured in Settings.',
             )}
-            {#if !linuxHost || draft.flag('background-stream')}
+            {#if !pair && (!linuxHost || draft.flag('background-stream'))}
             <div>
               {@render flag(
                 'background-stream',
@@ -711,7 +740,7 @@
           <GameSettingsFiles {draft} id="{uid}-settings-files" />
         </Panel>
 
-        {#if !linuxHost}
+        {#if !linuxHost && !pair}
         <Panel collapsible bind:open={losslessOpen} title="Lossless Scaling" description="Upscaling and frame generation by Lossless Scaling while the app runs.">
           {#snippet facts()}{@render foldMeta(customized.lossless, losslessProblems)}{/snippet}
           <LosslessSettings {draft} />

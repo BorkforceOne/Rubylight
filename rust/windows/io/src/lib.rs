@@ -82,6 +82,8 @@ pub mod session_lock;
 #[cfg(windows)]
 pub mod shared_folder;
 #[cfg(windows)]
+pub mod split_games;
+#[cfg(windows)]
 pub mod steam;
 #[cfg(all(windows, test))]
 mod test_support;

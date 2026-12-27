@@ -48,6 +48,10 @@ pub struct Args {
     pub quick_suspend_watch: Option<u32>,
     #[arg(long, hide = true)]
     pub crash_reporter: bool,
+    /// Two windowed games in the signed-in user's app job. No profile or server.
+    #[cfg(windows)]
+    #[arg(long, hide = true, exclusive = true)]
+    split_games: Option<String>,
     #[cfg(target_os = "linux")]
     #[arg(long, hide = true, exclusive = true)]
     pairing_popup: bool,
@@ -138,6 +142,10 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    #[cfg(windows)]
+    if let Some(request) = &args.split_games {
+        return butterpollo_win_io::split_games::run(request);
+    }
     #[cfg(target_os = "linux")]
     if args.pairing_popup {
         // The helper uses its own main thread for SDL. It never loads a profile.

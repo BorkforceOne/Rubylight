@@ -45,15 +45,17 @@
       hint="Sends 10-bit SDR instead of HDR when a device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
       bind:value={() => draft.tristate('prefer-10bit-sdr'), (value) => draft.setTristate('prefer-10bit-sdr', value)}
     />
-    <ChoiceField
-      {draft}
-      key="frame-generation-mode"
-      label="Frame generation"
-      hint="Tells the host this app generates frames so the frame limiter paces the stream correctly."
-      empty="None"
-      same="none"
-      options={linuxHost ? GENERATION.filter((item) => item.value !== 'lossless-scaling') : GENERATION}
-    />
+    {#if !draft.app['split-games']}
+      <ChoiceField
+        {draft}
+        key="frame-generation-mode"
+        label="Frame generation"
+        hint="Tells the host this app generates frames so the frame limiter paces the stream correctly."
+        empty="None"
+        same="none"
+        options={linuxHost ? GENERATION.filter((item) => item.value !== 'lossless-scaling') : GENERATION}
+      />
+    {/if}
     <ChoiceField
       {draft}
       key="gamepad"
@@ -69,16 +71,18 @@
     />
   </div>
 
-  <div class="toggles">
-    <Toggle
-      label="Legacy frame generation capture fix"
-      hint={generates
-        ? 'Not used: Frame generation above is set and takes its place.'
-        : 'Legacy pacing fix for generated frames on physical monitors. Prefer Frame generation above for new apps.'}
-      disabled={generates}
-      bind:checked={() => draft.flag('gen1-framegen-fix'), (value) => draft.setFlag('gen1-framegen-fix', value)}
-    />
-  </div>
+  {#if !draft.app['split-games']}
+    <div class="toggles">
+      <Toggle
+        label="Legacy frame generation capture fix"
+        hint={generates
+          ? 'Not used: Frame generation above is set and takes its place.'
+          : 'Legacy pacing fix for generated frames on physical monitors. Prefer Frame generation above for new apps.'}
+        disabled={generates}
+        bind:checked={() => draft.flag('gen1-framegen-fix'), (value) => draft.setFlag('gen1-framegen-fix', value)}
+      />
+    </div>
+  {/if}
 </div>
 
 <style>

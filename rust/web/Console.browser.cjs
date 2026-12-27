@@ -759,6 +759,43 @@ test('an empty library offers installed imports and manual additions', async t =
   assert.equal(await page.getByRole('link', { name: 'Add games', exact: true }).first().getAttribute('href'), '/library/import');
 });
 
+test('two games on one TV save and reopen as one ordinary library entry', async t => {
+  const apps = [];
+  const first = 'C:\\Games\\First Game.exe', second = 'D:\\Games\\Second.exe';
+  const { page, writes } = await fixture(t, { apps, api(method, path, request) {
+    if (path === '/api/browse') return { json: { path: 'C:\\Games', parent: '', entries: [{ type: 'file', name: 'First Game.exe', path: first }] } };
+    if (path === '/api/apps' && method === 'POST') {
+      apps[0] = { ...request.postDataJSON(), uuid: 'pair' };
+      return { json: { status: true, uuid: 'pair' } };
+    }
+  } });
+  await page.goto(base + '/library');
+  await page.getByRole('link', { name: 'Add games' }).click();
+  await page.getByRole('link', { name: 'Two games on one TV' }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await field('Name').fill('Game night');
+  await page.getByRole('button', { name: 'Browse' }).first().click();
+  await page.getByRole('button', { name: /First Game.exe/ }).click();
+  assert.equal(await field('Left game').inputValue(), first);
+  await field('Right game').fill(first.toLowerCase());
+  assert(await save.isDisabled());
+  await field('Game layout').selectOption('top-bottom');
+  await field('Bottom game').fill(second);
+  await save.click();
+  await page.waitForURL(base + '/library/pair');
+  assert.deepEqual(apps, [{ uuid: 'pair', name: 'Game night', cmd: 'rubylight:split-games', 'working-dir': '', 'prep-cmd': [],
+    'capture-window': 'display', 'split-games': { first, second, layout: 'top-bottom' } }]);
+  await page.getByRole('button', { name: 'Edit game' }).click();
+  assert.equal(await field('Top game').inputValue(), first);
+  assert.equal(await field('Bottom game').inputValue(), second);
+  await field('Game layout').selectOption('side-by-side');
+  await save.click();
+  await save.waitFor({ state: 'hidden' });
+  assert.deepEqual(apps[0]['split-games'], { first, second, layout: 'side-by-side' });
+  assert.deepEqual(writes, ['/api/apps', '/api/apps']);
+});
+
 test('a squeezed Browse button keeps its label on one line', async t => {
   const { page } = await fixture(t);
   await page.goto(base + '/library/new');

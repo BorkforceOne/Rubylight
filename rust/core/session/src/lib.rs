@@ -62,6 +62,7 @@ pub mod session;
 pub mod session_history;
 pub mod session_state;
 pub mod settings_backup;
+pub mod split_games;
 pub mod state;
 pub mod steam;
 pub mod steam_big_picture;

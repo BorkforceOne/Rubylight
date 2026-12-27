@@ -134,6 +134,13 @@ fn application_finished_with(
                 .as_ref()
                 .filter(|(generation, _)| generation == &app.generation)
                 .map(|(_, running)| *running);
+            #[cfg(windows)]
+            if let Some(notices) = &app.pair_notices
+                && let Some(text) = notices.next_message()
+            {
+                h.warnings
+                    .event("split_games", text, Duration::from_secs(30));
+            }
             match app.exited_prechecked(scan, watched, adopted_running, h.quick_suspend.returns()) {
                 Ok(finished) => finished,
                 Err(error) => {

@@ -139,6 +139,12 @@ fn played(h: &Shared, device: &str) -> Result<Played, Refused> {
         .find(|stream| stream.launch.role == Role::Stream)
         .ok_or(Refused::Access(pc_access::Refused::NoStream))?;
     let app = crate::stream::library_app(h, &stream.launch).ok_or(Refused::NoGame)?;
+    if app
+        .extra
+        .contains_key(butterpollo_session::split_games::KEY)
+    {
+        return Err(Refused::NoGame);
+    }
     let config = crate::stream::effective_config(h, &stream.launch).map_err(Refused::Failed)?;
     if !installed(h) {
         return Err(Refused::NotInstalled);

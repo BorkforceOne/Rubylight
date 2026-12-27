@@ -885,6 +885,27 @@ pub(super) fn prepare_launch_app(
         process_args.insert("clientName".into(), launch.client.name.clone());
         process_args.insert("clientUuid".into(), launch.client.uuid.clone());
         host_decides(&mut process_args, sdl_gamepad, steam_account);
+        if app.is_some_and(|game| {
+            game.extra
+                .contains_key(butterpollo_session::split_games::KEY)
+        }) {
+            let display = launch
+                .preparation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .context("These games need a display to share.")?
+                .prepared()
+                .display
+                .output();
+            process_args.insert(crate::process::split_games::OUTPUT.into(), display);
+            if !two_controllers(args) {
+                launch.warnings.set(
+                    butterpollo_session::launch_warning::PAIR_CONTROLLERS,
+                    "For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.",
+                );
+            }
+        }
         // The host decides this, never the client's launch query. Always write an explicit
         // `"1"` or `"0"` so a per-device/per-app `false` override or Nucleus Co-op launch
         // overrides a global `steam_big_picture = true` cleanly.
@@ -1170,11 +1191,41 @@ fn host_decides(args: &mut Args, sdl_gamepad: bool, steam_account: String) {
         if sdl_gamepad { "1" } else { "0" }.into(),
     );
     args.insert(crate::steam_account::ARG.into(), steam_account);
+    args.remove(crate::process::split_games::OUTPUT);
+}
+
+/// The launch has validated the arrivals. A controller plugged in later also
+/// works, so fewer than two here is only a hint, never a launch refusal.
+fn two_controllers(args: &Args) -> bool {
+    if let Some(value) = args.get("rlControllers") {
+        return value.contains(',');
+    }
+    crate::controller_sessions::stock_bitmap_spec(args).is_some_and(|spec| spec.contains(','))
 }
 
 #[cfg(test)]
 mod host_decides_tests {
     use super::*;
+
+    #[test]
+    fn split_games_counts_independent_controllers_and_ignores_client_display() {
+        let mut args = Args::from([
+            ("gcmap".into(), "2".into()),
+            (
+                crate::process::split_games::OUTPUT.into(),
+                "wrong display".into(),
+            ),
+        ]);
+        assert!(!two_controllers(&args));
+        args.insert("gcmap".into(), "5".into());
+        assert!(two_controllers(&args));
+        args.insert("rlControllers".into(), "0:1:0:0".into());
+        assert!(!two_controllers(&args));
+        args.insert("rlControllers".into(), "0:1:0:0,1:1:0:0".into());
+        assert!(two_controllers(&args));
+        host_decides(&mut args, false, String::new());
+        assert!(!args.contains_key(crate::process::split_games::OUTPUT));
+    }
 
     #[test]
     fn a_client_can_not_name_the_steam_account_or_the_gamepad_mode() {

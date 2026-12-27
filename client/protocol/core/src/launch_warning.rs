@@ -29,6 +29,9 @@ pub const VIRTUAL_DISPLAY_DISABLED_BY_CLIENT: &str = "virtual_display_disabled_b
 /// device. The message says why. Rubylight's own code.
 pub const STEAM_ACCOUNT_KEPT: &str = "steam_account_kept";
 
+/// A shared-display game pair started with fewer than two controller slots.
+pub const PAIR_CONTROLLERS: &str = "split_game_controllers";
+
 /// A code made only of `[a-z0-9_]`, 1 to 64 bytes; anything else is rejected.
 pub fn code(raw: &str) -> Option<String> {
     let raw = raw.trim();

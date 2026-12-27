@@ -16,7 +16,7 @@ use windows::{
 /// How often one window is moved back before it is left alone: a game that
 /// returns itself to the primary monitor on every frame or mode change must
 /// not be fought for the whole stream.
-const MOVE_LIMIT: u32 = 5;
+pub(crate) const MOVE_LIMIT: u32 = 5;
 
 #[derive(Default)]
 pub struct Keeper {
@@ -50,12 +50,12 @@ pub struct Pass {
     pub released_clip: bool,
 }
 
-struct Candidate {
-    window: HWND,
-    pid: u32,
-    rect: Rect,
+pub(crate) struct Candidate {
+    pub(crate) window: HWND,
+    pub(crate) pid: u32,
+    pub(crate) rect: Rect,
     monitor: Rect,
-    maximized: bool,
+    pub(crate) maximized: bool,
 }
 
 impl Keeper {
@@ -257,7 +257,7 @@ pub(crate) fn restore_throttle(process: &OwnedHandle, previous: &PROCESS_POWER_T
     }
 }
 
-fn windows_of(processes: &BTreeSet<u32>) -> Vec<Candidate> {
+pub(crate) fn windows_of(processes: &BTreeSet<u32>) -> Vec<Candidate> {
     struct Scan<'a> {
         processes: &'a BTreeSet<u32>,
         found: Vec<Candidate>,
@@ -332,7 +332,7 @@ fn windows_of(processes: &BTreeSet<u32>) -> Vec<Candidate> {
     scan.found
 }
 
-fn rect_of(rect: RECT) -> Rect {
+pub(crate) fn rect_of(rect: RECT) -> Rect {
     Rect {
         x: rect.left,
         y: rect.top,
@@ -341,11 +341,16 @@ fn rect_of(rect: RECT) -> Rect {
     }
 }
 
-fn move_window(candidate: &Candidate, to: Rect) -> bool {
-    // SAFETY: the window handle came from EnumWindows; a window that closed
-    // since makes these calls fail harmlessly. The asynchronous forms never
-    // wait for a hung game's message loop.
+pub(crate) fn move_window(candidate: &Candidate, to: Rect) -> bool {
+    // SAFETY: the window handle came from EnumWindows. Recheck its owner in
+    // case the handle was reused. The asynchronous forms never wait for a
+    // hung game's message loop.
     unsafe {
+        let mut owner = 0;
+        GetWindowThreadProcessId(candidate.window, Some(&mut owner));
+        if owner != candidate.pid {
+            return false;
+        }
         if candidate.maximized {
             // Maximizing shows and activates the window, so a maximized game
             // is restored without activation and sized to the display instead.
@@ -361,7 +366,7 @@ fn move_window(candidate: &Candidate, to: Rect) -> bool {
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
         );
         if let Err(error) = &moved {
-            tracing::debug!(%error, "background stream window could not be moved");
+            tracing::debug!(%error, "game window could not be moved");
         }
         moved.is_ok()
     }

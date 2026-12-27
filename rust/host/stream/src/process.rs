@@ -18,6 +18,7 @@ mod launch;
 mod lifecycle;
 #[cfg(test)]
 mod parity_tests;
+pub mod split_games;
 
 #[cfg(test)]
 use commands::client_stream_environment;
@@ -101,6 +102,8 @@ pub struct RunningApp {
     pub id: u32,
     pub name: String,
     pub child: Option<Process>,
+    #[cfg(windows)]
+    pub(crate) pair_notices: Option<butterpollo_win_io::split_games::Notices>,
     pub owner: String,
     /// The identity of the virtual display the game is on, as streams lease it:
     /// not the owner's as such, since a press moves the owner while the game
@@ -394,6 +397,8 @@ impl RunningApp {
             id: app.id(),
             name: app.name.clone(),
             child: None,
+            #[cfg(windows)]
+            pair_notices: None,
             owner: environment
                 .get("SUNSHINE_CLIENT_UUID")
                 .cloned()
@@ -517,6 +522,8 @@ impl RunningApp {
             exit_grace,
             None,
             false,
+            #[cfg(windows)]
+            "",
         )
     }
     /// As [`Self::with_environment_cancellable_grace`], optionally entering stream-scoped Steam
@@ -528,7 +535,12 @@ impl RunningApp {
         exit_grace: Duration,
         steam_big_picture_dir: Option<std::path::PathBuf>,
         sdl_gamepad: bool,
+        #[cfg(windows)] split_output: &str,
     ) -> Result<Self> {
+        #[cfg(not(windows))]
+        split_games::check_app(app)?;
+        #[cfg(windows)]
+        let pair = split_games::check_app(app)?;
         let stopped = || cancel.is_some_and(CommandCancellation::requested);
         let mut running = Self::base(app, environment);
         let commands: Vec<PrepCommand> = serde_json::from_value(
@@ -747,6 +759,11 @@ impl RunningApp {
         }
         // A detached command may be the whole game launch. With a main
         // command, detached helpers keep the original environment.
+        #[cfg(windows)]
+        if let Some(pair) = pair {
+            running.start_pair(&pair, split_output, sdl_gamepad, cancel)?;
+            return Ok(running);
+        }
         let game_environment = launch::game_environment(
             &running.environment,
             sdl_gamepad

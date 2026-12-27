@@ -596,6 +596,17 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     Ok(config)
 }
 
+/// A shared game display cannot satisfy a private stream or a window-only request.
+pub(crate) fn pair_display(launch: &Launch, config: &Config) -> bool {
+    !launch.runs_apart()
+        && !butterpollo_session::background::enabled(config)
+        && butterpollo_media_policy::app_window::settings(config).is_none()
+        && !crate::display_session::window_capture(config)
+        && !effective_output_name(launch, config)
+            .trim()
+            .starts_with("window:")
+}
+
 /// The warning of a stream whose capture method cannot capture a window.
 const APP_WINDOW_METHOD: &str = "capture_app_window_method";
 
@@ -908,6 +919,29 @@ pub(super) fn video_send_thread(config: &Config) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_games_requires_a_shared_display() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let mut config = effective_config(&f.host, &launch).unwrap();
+        assert!(pair_display(&launch, &config));
+        for (key, value) in [
+            ("capture_window", "window"),
+            ("capture_window", "window_focus"),
+            ("output_name", "window:42/1@display"),
+            ("background_stream", "true"),
+        ] {
+            config.values.insert(key.into(), value.into());
+            assert!(!pair_display(&launch, &config), "{key}={value}");
+            config.values.remove(key);
+        }
+        launch
+            .client
+            .extra
+            .insert("output_name_override".into(), "window:1/2@display".into());
+        assert!(!pair_display(&launch, &config));
+    }
 
     fn negotiated(width: u32, height: u32) -> butterpollo_media_policy::rtsp::Negotiated {
         butterpollo_media_policy::rtsp::Negotiated {

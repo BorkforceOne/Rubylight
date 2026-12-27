@@ -53,12 +53,9 @@ impl Streaming {
                 }
                 Notice::LaunchWarning(warning) => {
                     if let Some(text) = launch_warning_text(&warning) {
-                        // One surface per warning: the Control Center line only, no toast beside
-                        // it. The protocol carries no severity and the two known codes are
-                        // continuations, not failures, so there is no known-severe set to toast
-                        // for; a severity field would be a separate protocol decision. Another
-                        // Steam account is the exception: it decides whose saves the game opens.
-                        if warning.code == nightjar_core::http::launch_warning::STEAM_ACCOUNT_KEPT {
+                        // Keep setup notices in Control Center. Surface a missing second pad
+                        // at launch if warnings are on. A Steam account change always shows.
+                        if launch_alert(&warning.code, self.settings.hide_connection_warnings) {
                             self.show_toast(text.clone());
                         }
                         self.launch_notice = Some(text);
@@ -829,6 +826,11 @@ fn apply_host_abr_notice(
     }
 }
 
+fn launch_alert(code: &str, hidden: bool) -> bool {
+    use nightjar_core::http::launch_warning::{PAIR_CONTROLLERS, STEAM_ACCOUNT_KEPT};
+    code == STEAM_ACCOUNT_KEPT || (!hidden && code == PAIR_CONTROLLERS)
+}
+
 /// What a launch warning shows: the PC's own cleaned text, else this app's text for a known code;
 /// an unknown code without text shows nothing.
 fn launch_warning_text(warning: &nightjar_core::http::LaunchWarning) -> Option<String> {
@@ -849,6 +851,14 @@ fn launch_warning_text(warning: &nightjar_core::http::LaunchWarning) -> Option<S
 mod tests {
     use super::*;
     use nightjar_core::http::foundation::AbrConfigured;
+
+    #[test]
+    fn split_games_controller_hint_respects_hidden_warnings() {
+        assert!(launch_alert("split_game_controllers", false));
+        assert!(!launch_alert("split_game_controllers", true));
+        assert!(launch_alert("steam_account_kept", true));
+        assert!(!launch_alert("other", false));
+    }
 
     #[test]
     fn launch_warnings_prefer_the_pcs_text_and_know_two_codes() {
