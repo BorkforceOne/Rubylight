@@ -25,6 +25,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
 - **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
+- **@ludipraxa** described [playing together on one TV](https://github.com/RamazanKara/Rubylight/issues/405), found [which virtual controllers appeared in setup](https://github.com/RamazanKara/Rubylight/issues/406) and asked to [keep the USB receiver on that device for one game](https://github.com/RamazanKara/nightjar/issues/478).
 - **@Kirihi147** tracked down [crackling on Windows](https://github.com/RamazanKara/nightjar/issues/475) by comparing audio settings. **@davidigea** traced [two misplaced keys on Spanish keyboards](https://github.com/RamazanKara/nightjar/issues/476) to their physical positions.
 - **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
@@ -45,6 +46,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 ### Settings and controls
 
+- To keep a USB receiver on this device for one game, turn off **Automatic USB forwarding** in that game’s stream settings. You can still attach devices manually. Other games keep their saved choices.
 - **Quick settings** groups smoothness, picture, sound and controls. In Bitrate, choose Auto, Adjust sooner or Manual. Work shows what this device can do.
 - **Auto** uses recent measurements from this PC and network to choose a starting bitrate. A lower bitrate can reduce stutter and soften fine detail. You can undo an automatic stream tip on Home. After a playback failure, Nightjar can try reconnecting once with simpler video settings for that stream.
 - New Android installs use **HDR Auto** for brighter highlights when the screen and decoder support HDR. This can use more bandwidth. Updates keep your choice.

@@ -23,6 +23,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
 - **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
+- **@ludipraxa** described [playing together on one TV](https://github.com/RamazanKara/Rubylight/issues/405), found [which virtual controllers appeared in setup](https://github.com/RamazanKara/Rubylight/issues/406) and asked to [keep the USB receiver on that device for one game](https://github.com/RamazanKara/nightjar/issues/478).
 - **@Kirihi147** tracked down [crackling on Windows](https://github.com/RamazanKara/nightjar/issues/475) by comparing audio settings. **@davidigea** traced [two misplaced keys on Spanish keyboards](https://github.com/RamazanKara/nightjar/issues/476) to their physical positions.
 - **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
@@ -43,6 +44,8 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Update the Playnite connector and restart Playnite so it can identify the game’s play action.
 
 #### Using the console
+
+For two players sharing a screen, edit a supported game and choose **Play together → Set up split screen**. Review and save the separate entry. It opens the co-op helper as administrator with the game selected and uses Xbox One controllers. Assign the controllers and choose a layout in the helper.
 
 Game pages bring artwork, time played and clips together. After a game, share a new clip or download it if your browser can’t share files.
 
